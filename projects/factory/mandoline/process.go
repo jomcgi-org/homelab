@@ -16,15 +16,7 @@ func capture(parent context.Context, program, root string, env, args []string) c
 	defer stop()
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir, cmd.Env = root, env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-	cmd.WaitDelay = time.Second
+	KillGroupOnCancel(cmd)
 	budget := captureBudget{left: outputLimit, stop: stop}
 	stdout := boundedStream{budget: &budget}
 	stderr := boundedStream{budget: &budget}
@@ -37,6 +29,21 @@ func capture(parent context.Context, program, root string, env, args []string) c
 		err = ctx.Err()
 	}
 	return captured{stdout.buf.Bytes(), stderr.buf.Bytes(), err, budget.truncated}
+}
+
+// KillGroupOnCancel starts cmd in its own process group. Context
+// cancellation, and cmd.Cancel, kill the whole group, and the kernel kills
+// the command if its parent dies.
+func KillGroupOnCancel(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = time.Second
 }
 
 type captureBudget struct {

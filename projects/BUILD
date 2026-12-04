@@ -17,6 +17,18 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/cloudnative-pg/tests:__pkg__"],
 )
 
+# The preflight parser test reads the real catalogues.
+exports_files(
+    [
+        "factory/INVARIANTS.yaml",
+        "factory/kagent-postgres/INVARIANTS.yaml",
+        "factory/reviewer/INVARIANTS.yaml",
+        "home-cluster/INVARIANTS.yaml",
+        "home-cluster/platform/INVARIANTS.yaml",
+    ],
+    visibility = ["//projects/factory/preflight:__pkg__"],
+)
+
 py_library(
     name = "projects",
     srcs = ["__init__.py"],
@@ -149,4 +161,16 @@ py_test(
     ],
     env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
     deps = ["@pip//pyyaml"],
+)
+
+# The reviewer's arbiter test classifies the real catalogue rows
+# (//projects/factory/reviewer/review:review_test).
+filegroup(
+    name = "invariant_catalogues",
+    srcs = [
+        "factory/INVARIANTS.yaml",
+        "home-cluster/INVARIANTS.yaml",
+        "home-cluster/platform/INVARIANTS.yaml",
+    ],
+    visibility = ["//projects/factory/reviewer/review:__pkg__"],
 )

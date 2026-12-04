@@ -16,7 +16,7 @@ export const HUB_FINAL = "hub-final";
 
 /** The day someone last checked every statement on the page. Bump it only
  * after reading the page against the repository. */
-export const REVIEWED = "2026-11-24";
+export const REVIEWED = "2026-12-02";
 /** A page older than this says so at the top. */
 export const STALE_AFTER_DAYS = 90;
 
@@ -82,7 +82,7 @@ export const layout = [
   },
   {
     title: "Cloud hub",
-    body: "The older cluster in the cloud. Its services are moving to the home cluster one at a time.",
+    body: `The cloud hub was retired on 2026-11-25. Its code is kept at the ${HUB_FINAL} tag.`,
   },
   {
     title: "This site",
@@ -194,10 +194,12 @@ export const method = {
   ],
 };
 
-export type Status = "live" | "moving" | "experiment" | "retired";
+export type Status =
+  "live" | "moving" | "not-deployed" | "experiment" | "retired";
 export const STATUS_LABEL: Record<Status, string> = {
   live: "Live",
   moving: "Moving",
+  "not-deployed": "Not deployed",
   experiment: "Experiment",
   retired: "Retired",
 };
@@ -241,7 +243,7 @@ export const groups: ProjectGroup[] = [
       },
       {
         name: "capacity-forecast",
-        what: "Forecasts memory use for the reviewer pool.",
+        what: "Forecasts memory use for the reviewer, coder and Hindsight pods.",
         status: "live",
         path: "projects/capacity-forecast",
       },
@@ -277,7 +279,7 @@ export const groups: ProjectGroup[] = [
       {
         name: "trips",
         what: "Trips day by day, with photos.",
-        status: "moving",
+        status: "not-deployed",
         path: "projects/trips",
       },
       {

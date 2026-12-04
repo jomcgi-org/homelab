@@ -214,7 +214,8 @@ func TestMintAgentsDownscopesAndWritesSecrets(t *testing.T) {
 		}
 	}
 	s := h.secret(t, "factory-homelab")
-	if s.Labels[InjectableLabel] != "true" || s.Annotations[ExpiresAnnotation] == "" {
+	// Pin the public Secret contract also checked by the ESO chart test.
+	if len(s.Data) != 1 || len(s.Data["basic"]) == 0 || s.Labels["substrate.ate.dev/injectable"] != "true" || s.Annotations[ExpiresAnnotation] == "" {
 		t.Fatalf("secret metadata = %v %v", s.Labels, s.Annotations)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(string(s.Data[BasicKey]))

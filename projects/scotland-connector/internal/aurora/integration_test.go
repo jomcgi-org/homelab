@@ -109,9 +109,16 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 	}
 	methodText, openAPIText := api.Documents()
 	m := mcp.New(svc, metrics, log, mcp.ServerInfo{Name: "fixture"}, nil, methodText, openAPIText)
-	assert := func(want string) {
+	assert := func(at, want string) {
 		t.Helper()
-		q := url.Values{"lat": {"58"}, "lon": {"-4"}, "at": {"2026-12-01T23:00:00Z"}}
+		q := url.Values{"lat": {"58"}, "lon": {"-4"}}
+		args := map[string]any{"lat": 58, "lon": -4}
+		wantAt := first.NOAA.ForecastAt.Format(time.RFC3339)
+		if at != "" {
+			args["at"] = at
+			q.Set("at", at)
+			wantAt = at
+		}
 		r := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", "/v1/aurora?"+q.Encode(), nil)
 		req.Header.Set("If-None-Match", "*")
@@ -123,7 +130,11 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 		if err := json.Unmarshal(r.Body.Bytes(), &rest); err != nil {
 			t.Fatal(err)
 		}
-		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aurora","arguments":{"lat":58,"lon":-4,"at":"2026-12-01T23:00:00Z"}}}`
+		encoded, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aurora","arguments":` + string(encoded) + `}}`
 		r = httptest.NewRecorder()
 		m.ServeHTTP(r, httptest.NewRequest("POST", "/mcp", strings.NewReader(body)))
 		var rpc struct {
@@ -141,14 +152,16 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 			t.Fatalf("parity: %s != %s (%s)", x, y, r.Body)
 		}
 		d := rest["data"].(map[string]any)
-		if d["verdict"] != want {
+		if d["at"] != wantAt || d["verdict"] != want {
 			t.Fatalf("want %s: %s", want, x)
 		}
 		if len(rest["meta"].(map[string]any)["sources"].([]any)) != 3 || d["policy"] != aurora.Policy {
 			t.Fatal("missing provenance")
 		}
 	}
-	assert("go")
+	assert("", "go")
+	assert("2026-12-01T23:00:00Z", "go")
+	assert("2026-12-01T23:00:01Z", "unknown")
 	// Both parse failure and fetch failure retain the same source timestamps.
 	g.body = []byte(`{"schema":1}`)
 	g.tag = "broken"
@@ -160,13 +173,13 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 		t.Fatal("failed replacement")
 	}
 	now = now.Add(aurora.NOAAMaxAge)
-	assert("unknown")
+	assert("", "unknown")
 	g.fail = false
 	g.notModified = true
 	if err := st.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	assert("unknown")
+	assert("", "unknown")
 	if requests != 2 {
 		t.Fatalf("request path collected upstream: %d", requests)
 	}
@@ -185,7 +198,7 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 				for _, l := range metric.Label {
 					labels[l.GetName()] = l.GetValue()
 				}
-				if labels["tool"] == "aurora" && labels["surface"] == surface && metric.Counter.GetValue() == 3 {
+				if labels["tool"] == "aurora" && labels["surface"] == surface && metric.Counter.GetValue() == 5 {
 					found = true
 				}
 			}
@@ -199,11 +212,12 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 func TestDefaultOffAndParameterParity(t *testing.T) {
 	svc := &connector.Service{Now: func() time.Time { return fixture.AuroraNow }}
 	lat, lon := 58.0, -4.0
-	e, err := svc.Aurora(connector.AuroraParams{Lat: &lat, Lon: &lon, At: "2026-12-01T23:00:00Z"})
+	valid, empty, malformed := "2026-12-01T23:00:00Z", "", "2026-12-01T23:00:00"
+	e, err := svc.Aurora(connector.AuroraParams{Lat: &lat, Lon: &lon, At: &valid})
 	if err != nil || e.Data.(aurora.Assessment).Verdict != "unknown" {
 		t.Fatal(e, err)
 	}
-	for _, p := range []connector.AuroraParams{{At: "2026-12-01T23:00:00Z"}, {Lat: ptr(90), Lon: &lon, At: "2026-12-01T23:00:00Z"}, {Lat: &lat, Lon: &lon, At: ""}, {Lat: &lat, Lon: &lon, At: "2026-12-01T23:00:00"}, {Lat: ptr(math.Inf(1)), Lon: &lon, At: "2026-12-01T23:00:00Z"}, {Lat: ptr(math.NaN()), Lon: &lon, At: "2026-12-01T23:00:00Z"}} {
+	for _, p := range []connector.AuroraParams{{At: &valid}, {Lat: ptr(90), Lon: &lon, At: &valid}, {Lat: &lat, Lon: &lon, At: &empty}, {Lat: &lat, Lon: &lon, At: &malformed}, {Lat: ptr(math.Inf(1)), Lon: &lon, At: &valid}, {Lat: ptr(math.NaN()), Lon: &lon, At: &valid}} {
 		if _, err := svc.Aurora(p); err == nil {
 			t.Fatal("invalid params accepted", p)
 		}
@@ -212,7 +226,7 @@ func TestDefaultOffAndParameterParity(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	metrics := meter.New(reg)
 	api, _ := httpapi.New(svc, metrics, log, "")
-	for _, q := range []string{"lat=58&lon=-4&at=x", "lat=NaN&lon=-4&at=2026-12-01T23:00:00Z", "lat=58&lat=59&lon=-4", "lat=58&lon=-4&extra=x", strings.Repeat("x", 1025)} {
+	for _, q := range []string{"lat=58&lon=-4&at=%ZZ", "lat=58&lon=-4&at=x", "lat=NaN&lon=-4&at=2026-12-01T23:00:00Z", "lat=58&lat=59&lon=-4", "lat=58&lon=-4&extra=x", strings.Repeat("x", 1025)} {
 		r := httptest.NewRecorder()
 		api.ServeHTTP(r, httptest.NewRequest("GET", "/v1/aurora?"+q, nil))
 		if r.Code != 400 {

@@ -150,7 +150,7 @@ spec:
             sources:
               - podCertificate:
                   signerName: podidentity.podcert.ate.dev/identity
-                  keyType: ECDSAP256
+                  keyType: ECDSAP384
                   credentialBundlePath: credential-bundle.pem
         # The CA of the serving certificates of the ate API and the router.
         - name: router-ca

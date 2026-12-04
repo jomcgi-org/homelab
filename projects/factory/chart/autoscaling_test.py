@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy" / "values.yaml")
@@ -55,10 +57,7 @@ def _render(
     ]
     for s in sets or []:
         argv += ["--set", s]
-    run = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if run.returncode != 0:
-        raise RuntimeError(run.stderr)
-    return [d for d in yaml.safe_load_all(run.stdout) if d]
+    return render_chart(argv)
 
 
 def _one(docs, kind, ns, name):
@@ -74,7 +73,14 @@ def _one(docs, kind, ns, name):
 
 
 def _hpas(docs):
-    return [d for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
+    """Worker pool HPAs. The webhook receiver's own CPU HPA is not one
+    (chart_test.py covers it)."""
+    return [
+        d
+        for d in docs
+        if d["kind"] == "HorizontalPodAutoscaler"
+        and d["metadata"]["name"] != "factory-github-receiver"
+    ]
 
 
 def _reaper_env(docs, name: str) -> str | None:
@@ -355,6 +361,52 @@ def test_the_ignore_check_catches_a_pool_with_no_entry():
     assert _unignored(on, app) == set()
 
 
+def _connector_binding(docs, name: str) -> dict[str, Any]:
+    cm = _one(docs, "ConfigMap", "factory", "factory-connector")
+    (binding,) = [
+        b
+        for b in yaml.safe_load(cm["data"]["config.yaml"])["bindings"]
+        if b["name"] == name
+    ]
+    return binding
+
+
+def test_the_coder_pool_name_is_a_value_every_consumer_follows():
+    # HOME-1388 moves the coder Agent and WorkerPool from homelab-codex to
+    # factory-agents in stages. repositories[].pool names both; the deploy
+    # values leave it unset, and the old name set explicitly changes nothing.
+    assert _render(defaults=False) == _render(
+        ["repositories[0].pool=homelab-codex"], defaults=False
+    )
+    docs = _render(["repositories[0].pool=factory-agents"], defaults=False)
+    ns, name = _CODER[0], "factory-agents"
+    pool = _one(docs, "WorkerPool", ns, name)
+    assert pool["metadata"]["labels"]["kagent.dev/worker-pool-name"] == name
+    assert pool["spec"]["template"]["serviceAccountName"] == f"{name}-worker"
+    _one(docs, "ServiceAccount", ns, f"{name}-worker")
+    assert _one(docs, "Agent", ns, name)["spec"]["harnessRef"] == {"name": "codex"}
+    assert _one(docs, "Harness", ns, "codex")["spec"]["substrate"]["workerPoolRef"] == {
+        "name": name
+    }
+    hpa = _one(docs, "HorizontalPodAutoscaler", ns, name)
+    assert hpa["spec"]["scaleTargetRef"]["name"] == name
+    (metric,) = hpa["spec"]["metrics"]
+    assert metric["external"]["metric"]["selector"]["matchLabels"]["pool"] == name
+    assert f"{ns}/{name}=2" in _reaper_pools(docs).split(",")
+    assert _connector_binding(docs, "homelab")["kagentAgent"] == name
+    # Argo CD ignores the replicas of the new name too.
+    assert _unignored(docs, yaml.safe_load(_APPLICATION.read_text())) == set()
+    # Nothing keeps the old name, and the review and planner bindings, which
+    # copy the repository entry, keep theirs.
+    names = {
+        (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs
+    }
+    assert not {n for n in names if n[2].startswith(_CODER[1])}
+    assert ("WorkerPool", *_REVIEW) in names
+    assert ("Agent", *_REVIEW) in names
+    assert ("Agent", "factory-r-homelab-planner", "homelab-planner") in names
+
+
 def test_deploy_values_let_the_coder_pool_scale_to_zero_behind_a_send_wait():
     # The coder pool follows demand between 0 and 32 workers. Its concurrency
     # (16, the schema's maximum) only sets the pool's first replica count. A
@@ -466,3 +518,45 @@ def _seconds(duration: str) -> int:
     """A Go duration of whole minutes or seconds, in seconds."""
     unit = {"s": 1, "m": 60}[duration[-1]]
     return int(duration[:-1]) * unit
+
+
+def test_retirement_waits_for_activation():
+    docs = _render(defaults=False)
+    assert _hpas(docs)
+    for doc in docs:
+        assert not doc["metadata"]["name"].startswith(
+            (
+                "protect-workers.",
+                "attest-drained-",
+                "worker-drain-marker.",
+                "limit-drain-write.",
+            )
+        )
+        if doc["kind"] == "WorkerPool":
+            assert "factory.jomcgi.dev/drain-before-scale-down" not in doc[
+                "metadata"
+            ].get("annotations", {})
+
+
+def test_replica_reduction_requires_explicit_idle_cost():
+    docs = _render(["workers.drainBeforeScaleDown=true"], defaults=False)
+    for hpa in _hpas(docs):
+        namespace = hpa["metadata"]["namespace"]
+        pool = hpa["spec"]["scaleTargetRef"]["name"]
+        worker_pool = _one(docs, "WorkerPool", namespace, pool)
+        assert (
+            worker_pool["metadata"]["annotations"][
+                "factory.jomcgi.dev/drain-before-scale-down"
+            ]
+            == "true"
+        )
+        name = f"protect-workers.{namespace}.{pool}"
+        policy = _one(docs, "ValidatingAdmissionPolicy", None, name)["spec"]
+        binding = _one(docs, "ValidatingAdmissionPolicyBinding", None, name)["spec"]
+        assert binding == {"policyName": name, "validationActions": ["Deny"]}
+        match = policy["matchConstraints"]
+        assert match["objectSelector"]["matchLabels"] == {"ate.dev/worker-pool": pool}
+        assert match["resourceRules"][0]["operations"] == ["DELETE"]
+        assert policy["validations"][0]["expression"].endswith(
+            "oldObject.metadata.annotations['controller.kubernetes.io/pod-deletion-cost'] == '0'"
+        )

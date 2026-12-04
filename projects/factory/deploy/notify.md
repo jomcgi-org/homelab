@@ -66,3 +66,52 @@ and check GitHub for open and closed PRs on the item's branch. Check the connect
 GitHub access if lookups are failing. Once the connector discovers and records the
 PR, its mark clears. If the branch still has no PR, escalate the work item and
 branch to the delivery owner before attempting another create.
+
+## FactoryIdleRoundsParked
+
+Find "revision round ended without a new commit" in the connector log. It
+names the work item, run, PR and head. Many parked PRs at the same time
+point to a shared cause: coder pushes fail, but the coders report success.
+Push from a coder session to a scratch branch, then read the remote ref with
+`git ls-remote`. Check the push guard, branch protection and the coder's
+GitHub credential. After you repair the cause, each parked PR still waits
+for a new commit or for feedback from a new source. Feedback from the same
+source on the same head does not act again.
+
+## FactoryMergeQueueNeedsPerson
+
+Find "merge queue removal" with `needs_person=true` in the connector log. It
+names the work item, PR, head, GitHub's removal reason and the action. The
+HOME issue has a comment for the same removal.
+
+- `action=capped` with `reason=failed_checks` or a timeout: the queue removed the
+  same green head 3 times. Read the merge-group checks on the PR. A shared
+  cause, such as a reviewer rate limit, can remove many PRs at once. After
+  you repair it, enqueue each head again by hand.
+- `action=round_limit` or `rebase_limit`: no round remains. Fix the branch,
+  or close the PR.
+- `action=parked`: a round pushed nothing on a removed or conflicting head.
+  A branch with a merge commit fails with `invalid_merge_commit`: rebuild it
+  as one commit on main and push with `--force-with-lease`.
+
+## FactoryKagentSendRefused
+
+Find "kagent did not accept the send" in the connector log. The `run` field
+names the run, and `factory_connector_oldest_refused_send_timestamp_seconds`
+gives the first refused call. Check that run's kagent session for a task that
+still runs, and check that its worker pool has a ready worker. A send that
+kagent accepts, or a run that closes, clears the alert.
+
+## BosunDiscordGatewayDisconnected
+
+Check the bridge target on Prometheus's Targets page, then inspect the bridge pod's logs in the `factory-discord` namespace. Repeated
+gateway URL errors point to Discord API access. For connection errors, check
+the bridge's outbound WebSocket access and Discord service status. The bridge
+retries automatically. A READY or RESUMED dispatch restores the gauge to 1.
+
+## BosunDiscordBridgeMissing
+
+Check pod status and events in `factory-discord`. For a restarting bridge,
+inspect the previous container's logs for a fatal gateway close code. If
+the pod is running, inspect the bridge target on Prometheus's Targets page
+for discovery and scrape errors.

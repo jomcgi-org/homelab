@@ -14,7 +14,8 @@ import (
 const recoveryLifecycle = "session lifecycle requires fencing"
 
 // recoveryReason is sticky for lifecycle uncertainty: READY after a revert is
-// not an independent acknowledgment that the previous physical writer stopped.
+// not an independent acknowledgment that the previous physical writer
+// stopped. Only deletion is (auto_attest.go).
 func (e *Engine) recoveryReason(ctx context.Context, a *store.Attempt) (string, error) {
 	if a.Error == "" {
 		return "", nil
@@ -49,9 +50,10 @@ func (e *Engine) originalVisible(ctx context.Context, a *store.Attempt) (bool, e
 	})
 }
 
-// recoverHeld records immutable evidence and, only after explicit external
-// fencing attestation, applies one current recovery decision. It never infers
-// cessation from a controller lifecycle state or an empty task listing.
+// recoverHeld records immutable evidence and, only after a fencing
+// attestation, applies one current recovery decision. An operator attests,
+// or autoAttest does when kagent reports every session deleted
+// (auto_attest.go). It never infers cessation from an empty task listing.
 func (e *Engine) recoverHeld(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, reason string) error {
 	var hold *store.Recovery
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
@@ -70,8 +72,14 @@ func (e *Engine) recoverHeld(ctx context.Context, r *store.Run, wi *store.WorkIt
 			return err
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recovery-held/%d", a.ID), r.ID, "",
-			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf("The factory is holding %s run %d attempt %d. An operator must fence every possible copy and retired dispatcher before recovery. Inspect the exact target with `connector recovery inspect %s`; the factory does not infer physical termination from a missing task or session.", wi.IssueKey, r.ID, a.Seq, wi.IssueKey)})
+			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf("The factory is holding %s run %d attempt %d. The factory attests it by itself once kagent reports every session of the hold deleted; otherwise an operator must fence every possible copy and retired dispatcher. Inspect the exact target with `connector recovery inspect %s`; the factory does not infer physical termination from a missing task.", wi.IssueKey, r.ID, a.Seq, wi.IssueKey)})
 	})
+	if err == nil && hold.State == "pending" {
+		// HOME-1557: the connector attests conclusive evidence itself.
+		if _, err := e.autoAttest(ctx, hold); err != nil {
+			return err
+		}
+	}
 	if err != nil || hold.State != "attested" {
 		return err
 	}

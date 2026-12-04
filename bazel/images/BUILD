@@ -29,6 +29,7 @@ multirun(
         "//projects/factory-landing:image.push",
         "//projects/factory-public/chart:chart.push",
         "//projects/factory-storyboard/chart:chart.push",
+        "//projects/factory-storyboard/harness:image.push",
         "//projects/factory-storyboard:image.push",
         "//projects/factory/alert-relay/image:image.push",
         "//projects/factory/broker/image:image.push",

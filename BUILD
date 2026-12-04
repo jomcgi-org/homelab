@@ -102,10 +102,11 @@ sh_test(
     ],
 )
 
-# The factory harness toolchain guards read MODULE.bazel.
+# The schema and factory harness toolchain guards read MODULE.bazel.
 exports_files(
     ["MODULE.bazel"],
     visibility = [
+        "//bazel/helm:__pkg__",
         "//projects/factory/harness/claude:__pkg__",
         "//projects/factory/harness/codex:__pkg__",
     ],
@@ -118,13 +119,22 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"],
 )
 
+# The preflight parser test reads the real catalogues and their template.
+exports_files(
+    [
+        "INVARIANTS.yaml",
+        "docs/templates/INVARIANTS.yaml",
+    ],
+    visibility = ["//projects/factory/preflight:__pkg__"],
+)
+
 exports_files(
     ["renovate.json"],
     visibility = ["//projects/home-cluster/platform/renovate/chart:__pkg__"],
 )
 
 # Produce aspect_rules_py targets rather than rules_python
-# gazelle:map_kind py_binary py_venv_binary @aspect_rules_py//py/private/py_venv:defs.bzl
+# gazelle:map_kind py_binary py_venv_binary //bazel/tools/py_binary:defs.bzl
 # gazelle:map_kind py_library py_library @aspect_rules_py//py:defs.bzl
 # gazelle:map_kind py_test py_test //bazel/tools/pytest:defs.bzl
 #

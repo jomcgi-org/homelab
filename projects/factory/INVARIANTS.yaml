@@ -364,7 +364,7 @@ invariants:
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
   - projects/factory/connector/dispatch/admission.go
-  - projects/home-cluster/platform/prometheus/resources/rules.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-119-1
@@ -397,4 +397,81 @@ invariants:
   mechanism:
   - projects/factory/broker/config/config.go
   test: //projects/factory/broker/config:config_test
+  state: live
+- id: HOME-1392-1
+  statement: A coder send reaches kagent no later than kagent.CoderSendTimeout after the attempt's sent_at, which is the clock at the MarkIssued commit; a later call sends nothing.
+  mechanism:
+  - projects/factory/connector/dispatch/engine.go
+  test: //projects/factory/connector/dispatch:dispatch_test
+  state: live
+# HOME-1457-2: reaper_test holds the Go replay (TestReaperLeaseModelReplay).
+# The TLA+ proof is
+# //projects/factory/connector/internal/reaper/specs:reaper_lease_test, and
+# :reaper_lease_bug_bare_close_unacquirable_test is its negative control.
+- id: HOME-1457-2
+  statement: When a reaper releases its lease, or fails to take it, its PostgreSQL session keeps no advisory lock; the session unlocks or the pool closes it.
+  mechanism:
+  - projects/factory/connector/internal/reaper/lease.go
+  - projects/factory/connector/internal/reaper/specs
+  test: //projects/factory/connector/internal/reaper:reaper_test
+  state: live
+# HOME-1513-1: queue_replay_test holds the Go replay (TestMergeQueueModelReplay).
+# The TLA+ proof is
+# //projects/factory/connector/specs/merge_queue:merge_queue_test, and
+# :merge_queue_bug_bar_head_test is its negative control.
+- id: HOME-1513-1
+  statement: After a merge queue removal, a factory PR is re-queued at most twice at the same green head, sent to a round, merged, stopped or surfaced by an alert; it never parks silently, and a stopped delivery never stays enqueued.
+  mechanism:
+  - projects/factory/connector/dispatch/queue_removal.go
+  - projects/factory/connector/specs/merge_queue
+  test: //projects/factory/connector/dispatch:dispatch_test
+  state: live
+# HOME-1522: fix verdicts. The TLA+ proofs are in
+# //projects/factory/connector/specs/fix_verdict; each invariant has a
+# :fix_verdict_bug_*_test negative control (README.md there).
+- id: HOME-1522-1
+  statement: The connector writes a delivery-metrics fix's verdict only after a verified Argo CD deployment that holds the fix, and only after the window that starts at that deployment ends and settles.
+  mechanism:
+  - projects/factory/connector/dispatch/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict
+  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_polls_test
+  state: live
+- id: HOME-1522-2
+  statement: A fix verdict is written once and never changes, also after a connector restart or a duplicate poll.
+  mechanism:
+  - projects/factory/connector/dispatch/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict
+  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_polls_test
+  state: live
+- id: HOME-1522-3
+  statement: The connector files no delivery-metrics fix whose fingerprint has a pending verdict, and files a rejected fingerprint again only with a new cause.
+  mechanism:
+  - projects/factory/connector/store/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict
+  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_test
+  state: live
+- id: HOME-1522-4
+  statement: A revert in the window rejects a fix, and another fix to the same metric that rolls out between its baseline and its window end, or too few merged PRs at the longest window, makes it inconclusive.
+  mechanism:
+  - projects/factory/connector/planner/fixverdict.go
+  - projects/factory/connector/specs/fix_verdict
+  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_confound_test
+  state: live
+# Replay: TestReviewRoundModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+- id: HOME-1524-1
+  statement: With idle retry enabled, a blocked review round that loses up to two pushes can repeat on the unchanged head after the guard recovers, unless a person holds the PR.
+  mechanism:
+  - projects/factory/connector/dispatch/delivery.go
+  - projects/factory/connector/specs
+  test: //projects/factory/connector/specs:review_round_test
+  state: live
+# Replay: TestSessionMergeModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+# The TLA+ proof is //projects/factory/connector/specs/session_merge:session_merge_test;
+# :session_merge_bug_no_scan_test is its negative control.
+- id: HOME-1572-1
+  statement: A merged PR with no work item moves each open issue that a Closes line names to Done once, or files an Activate follow-up first; it never changes a human-owned, closed or Refs-only issue, and a periodic scan recovers a lost webhook.
+  mechanism:
+  - projects/factory/connector/dispatch/session_merge.go
+  - projects/factory/connector/specs/session_merge
+  test: //projects/factory/connector/dispatch:dispatch_test
   state: live

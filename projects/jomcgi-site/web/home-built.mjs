@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
 import { hub, latestPosts, posts } from "./site-inputs.mjs";
-import { robots, llms, webmanifest } from "./machine-readable.mjs";
+import { atom, robots, llms, webmanifest } from "./machine-readable.mjs";
 import { PUBLIC_BASE } from "./hub/src/lib/public/seo.js";
 
 export function checkHome(dist) {
@@ -93,9 +93,21 @@ export function checkHome(dist) {
   assert.equal(all("canvas").length, 1);
   assert.equal(all("[style]").length, 0);
   assert.equal(find('a[href*="notes"]'), null);
+  const lines = read(".well-known/security.txt").toString().split("\n");
+  assert.match(lines[1], /^Expires: (\S+)$/);
+  const days = (Date.parse(lines[1].slice(9)) - Date.now()) / 86_400_000;
+  assert.ok(days >= 150 && days <= 200, "security.txt expiry");
+  assert.deepEqual(lines, [
+    "Contact: mailto:joe@jomcgi.dev",
+    lines[1],
+    "Preferred-Languages: en",
+    "Canonical: https://jomcgi.dev/.well-known/security.txt",
+    "",
+  ]);
   for (const [file, expected] of Object.entries({
     "robots.txt": robots(),
     "llms.txt": llms(posts),
+    "blog/atom.xml": atom(posts),
     "manifest.webmanifest": JSON.stringify(webmanifest()),
   }))
     assert.equal(read(file).toString(), expected, file);

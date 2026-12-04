@@ -42,11 +42,16 @@ type REST struct {
 // ReplyComponent is a Components V2 text display, media gallery,
 // or separator (layout.go).
 type ReplyComponent struct {
-	Type    int         `json:"type"`
-	Content string      `json:"content,omitempty"`
-	Items   []MediaItem `json:"items,omitempty"`
-	Divider *bool       `json:"divider,omitempty"`
-	Spacing int         `json:"spacing,omitempty"`
+	Components []ReplyComponent `json:"components,omitempty"`
+	Label      string           `json:"label,omitempty"`
+	Style      int              `json:"style,omitempty"`
+	CustomID   string           `json:"custom_id,omitempty"`
+	Disabled   bool             `json:"disabled,omitempty"`
+	Type       int              `json:"type"`
+	Content    string           `json:"content,omitempty"`
+	Items      []MediaItem      `json:"items,omitempty"`
+	Divider    *bool            `json:"divider,omitempty"`
+	Spacing    int              `json:"spacing,omitempty"`
 }
 
 // MediaItem is one media gallery item; URL names an uploaded file as

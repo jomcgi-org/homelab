@@ -22,6 +22,20 @@ test(
   },
 );
 
+test("the release serves the security contact as plain text", async (t) => {
+  const dist = resolve(process.env.SITE_CHECK_DIST ?? "../web/dist");
+  const server = await serveRelease(dist, "prod");
+  t.after(() => server.close());
+  const path = "/.well-known/security.txt";
+  const response = await fetch(server.origin + path);
+  assert.equal(response.status, 200);
+  assert.equal(
+    response.headers.get("content-type"),
+    "text/plain; charset=utf-8",
+  );
+  assert.equal(await response.text(), readFileSync(dist + path, "utf8"));
+});
+
 test("public trip day loads its display derivative", async (t) => {
   isolateBrowserCache(t);
   const sources = JSON.parse(

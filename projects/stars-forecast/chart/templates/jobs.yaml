@@ -10,6 +10,10 @@
 {{- if and $resource.kind (eq $resource.kind "CronJob") (eq $resource.metadata.name "refresh") }}
 {{- /* The inputs hook and its network policy sync in wave 0. Refresh
 waits for them, so its first run finds grid and climatology in Garage. */}}
+{{- if $.Values.campingMembership.enabled }}
+{{- $writer := first $resource.spec.jobTemplate.spec.template.spec.containers }}
+{{- $_ := set $writer "env" (append $writer.env (dict "name" "CAMPING_MEMBERSHIP_ENABLED" "value" "true")) }}
+{{- end }}
 {{- if $.Values.openNames.enabled }}
 {{- $writer := first $resource.spec.jobTemplate.spec.template.spec.containers }}
 {{- $_ := set $writer "env" (append $writer.env (dict "name" "OS_OPEN_NAMES_STATE" "value" "true")) }}

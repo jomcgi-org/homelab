@@ -644,11 +644,13 @@ func (s *Store) WorkItemByIssue(ctx context.Context, issueID int64) (*WorkItem, 
 
 // NewWorkItem describes the work item a run creates.
 type NewWorkItem struct {
-	FirstArm string
-	Binding  Binding
-	IssueID  int64
-	IssueKey string
-	AgentKey string
+	FirstArm             string
+	ComplexityRating     int
+	ComplexityMapVersion string
+	Binding              Binding
+	IssueID              int64
+	IssueKey             string
+	AgentKey             string
 }
 
 // ResolveWorkItem finds or creates the run's work item and links the run to
@@ -688,10 +690,10 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 				armAgent += "-" + n.FirstArm
 			}
 			w, err = scanWork(tx.QueryRowContext(ctx, `
-				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control')) RETURNING `+workCols,
+				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm, complexity_rating, complexity_source, complexity_map_version)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control'), nullif($9::integer,0), case when $9<>0 then 'label' end, nullif($10,'')) RETURNING `+workCols,
 				n.Binding.Name, n.IssueID, n.IssueKey, n.Binding.BranchPrefix+n.IssueKey, n.AgentKey,
-				n.Binding.KagentNamespace, armAgent, n.FirstArm))
+				n.Binding.KagentNamespace, armAgent, n.FirstArm, n.ComplexityRating, n.ComplexityMapVersion))
 			if err != nil {
 				return err
 			}
@@ -1294,6 +1296,22 @@ func (s *Store) MarkIssued(ctx context.Context, w *Writer, a *Attempt, expectedR
 	return issued, err
 }
 
+// OldestRefusedSend returns the first call time of the oldest attempt of an
+// open run whose every call kagent refused (not accepted or placement wait),
+// or the zero time. Such an attempt is ready to send again with issues > 0.
+// On 2026-12-03 three runs had refusals every 5 min for 5 to 6 hours, and no
+// alert read this state.
+func (s *Store) OldestRefusedSend(ctx context.Context) (time.Time, error) {
+	var oldest sql.NullTime
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT min(a.first_sent_at) FROM delivery_attempt a JOIN run r ON r.id = a.run_id
+		WHERE a.state = 'sending' AND a.issues > 0 AND r.state NOT IN ('closed', 'stale')`).Scan(&oldest)
+	if err != nil || !oldest.Valid {
+		return time.Time{}, err
+	}
+	return oldest.Time, nil
+}
+
 // MarkNotAccepted persists a definitive refusal of a call made from sending.
 // A crash before this write leaves ambiguity and therefore cannot resend.
 func (s *Store) MarkNotAccepted(ctx context.Context, a *Attempt) error {
@@ -1647,14 +1665,22 @@ func (s *Store) EnqueueOnce(ctx context.Context, q Querier, kind, dedupe string,
 	return n > 0, err
 }
 
+// OutboxKeyExists reports whether an item with this dedupe key was queued.
+func (s *Store) OutboxKeyExists(ctx context.Context, dedupe string) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox WHERE dedupe_key = $1)`, dedupe).Scan(&ok)
+	return ok, err
+}
+
 // PendingOutbox lists undelivered side effects that are due, in order. A
 // failing item backs off, so it does not hold newer ones back.
-func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int) ([]*OutboxItem, error) {
+func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int, includeRetain bool) ([]*OutboxItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, kind, dedupe_key, coalesce(run_id, 0), coalesce(agent_key, ''), payload, tries,
 			send_started_at IS NOT NULL
 		FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
-		ORDER BY id LIMIT $2`, now, limit)
+		AND ($3 OR kind <> 'retain')
+		ORDER BY id LIMIT $2`, now, limit, includeRetain)
 	if err != nil {
 		return nil, err
 	}

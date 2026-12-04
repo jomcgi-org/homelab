@@ -142,3 +142,9 @@ def test_open_names_off_removes_the_job_and_the_read():
     docs = render("openNames.enabled=false")
     assert not [d for d in docs if d["metadata"].get("name") == "places"]
     assert "OS_OPEN_NAMES" not in yaml.safe_dump_all(docs)
+
+
+def test_camping_membership_flag():
+    for values, enabled in [((), False), (("campingMembership.enabled=true",), True)]:
+        workload = str(cronjob(render("refreshEnabled=true", *values), "refresh"))
+        assert ("CAMPING_MEMBERSHIP_ENABLED" in workload) == enabled

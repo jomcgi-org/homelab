@@ -1,6 +1,7 @@
 """Publish one complete snapshot. A failed source read aborts the cycle."""
 
 import hashlib
+import narrative
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from connector_source import (
     pull_requests,
     reviews,
     reviews_view_ready,
+    revert_column_ready,
     session_messages,
 )
 from delivery_stats import delivery_statistics
@@ -86,6 +88,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             "migration has not applied; this cycle published nothing"
         )
         return None
+    revert_ready = revert_column_ready(cursor)
     review_ready = reviews_view_ready(cursor)
     if not review_ready:
         LOG.warning(
@@ -100,14 +103,15 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
     for item in sorted(board, key=lambda row: row["identifier"]):
         if item["projectId"] != project["project"]["id"] or item.get("archivedAt"):
             continue
-        # The store holds no labels. A private or security issue stops here,
-        # before any connector read, so a newly labelled issue stops
-        # publishing on the next cycle.
+        # The publish rule (publishrule/rule.json) runs here on the board's
+        # live labels, before any connector read, so a newly labelled issue
+        # stops publishing on the next cycle. A board outside the rule's
+        # projects publishes nothing.
         if not public_issue(
-            {"project": key, "labels": [labels[i] for i in item["labelIds"]]}, {key}
+            {"project": key, "labels": [labels[i] for i in item["labelIds"]]}
         ):
             continue
-        row = delivery(cursor, key, item["id"])
+        row = delivery(cursor, key, item["id"], revert_ready)
         if not row:
             continue
         if row["issue_key"] != item["identifier"]:
@@ -284,7 +288,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
                     session["id"],
                     session["issueKey"],
                 )
-    stats, charts = delivery_statistics(rows)
+    stats, charts = delivery_statistics(rows, datetime.now(timezone.utc))
     shipped = sorted(
         (r for r in rows if r["merged_at"]), key=lambda r: r["merged_at"], reverse=True
     )
@@ -359,10 +363,31 @@ def main():
             )
     if docs is None:
         return
+    s3 = boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"])
+    now = datetime.now(timezone.utc)
+    if url := os.environ.get("STORYBOARD_AGENT_URL"):
+        state_store = boto3.client(
+            "s3",
+            endpoint_url=os.environ["NARRATIVE_AWS_ENDPOINT_URL"],
+            region_name=os.environ["NARRATIVE_AWS_REGION"],
+            aws_access_key_id=os.environ["NARRATIVE_AWS_ACCESS_KEY_ID"],
+            aws_secret_access_key=os.environ["NARRATIVE_AWS_SECRET_ACCESS_KEY"],
+        )
+        narrative.refresh(
+            s3,
+            os.environ["BUCKET"],
+            state_store,
+            os.environ["NARRATIVE_BUCKET"],
+            now,
+            docs[0],
+            docs[1],
+            lambda facts: narrative.invoke(url, facts, now.isoformat()),
+            gitleaks,
+        )
     publish(
-        boto3.client("s3", endpoint_url=os.environ["AWS_ENDPOINT_URL"]),
+        s3,
         os.environ["BUCKET"],
-        datetime.now(timezone.utc),
+        now,
         *docs,
     )
 

@@ -1,5 +1,6 @@
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+# gazelle:exclude mandoline.py
 # gazelle:exclude score.py
 
 py_test(
@@ -9,4 +10,11 @@ py_test(
         "cases.json",
         "score.py",
     ],
+)
+
+py_test(
+    name = "mandoline_test",
+    srcs = ["mandoline_test.py"],
+    data = ["mandoline.py"],
+    deps = ["@pip//pytest"],
 )

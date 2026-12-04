@@ -7,10 +7,13 @@ import (
 	"math"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
+
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
 )
 
 type walk struct {
+	*camping.Membership
 	SummitNames *[]string     `json:"summit_names,omitempty"`
 	ID          string        `json:"id"`
 	Name        string        `json:"name"`

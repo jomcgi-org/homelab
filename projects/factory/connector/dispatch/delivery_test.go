@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +39,7 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
+	probeEnqueue    bool
 	mergedListing   []github.PullRequest
 	listedMergeTime time.Time
 	scanRevert      func(time.Time, time.Time, func(int) error) (*time.Time, error)
@@ -70,6 +73,8 @@ type fakeGitHub struct {
 	baseReads        []string
 	baseErr          error
 	branchErr        map[string]error
+	// removals are the latest merge queue removal of each PR (HOME-1513).
+	removals map[int]*github.MergeQueueRemoval
 	// onEnqueue runs as an enqueue is accepted.
 	onEnqueue func()
 	onChecks  func()
@@ -78,6 +83,8 @@ type fakeGitHub struct {
 	files     map[int][]github.PullRequestFile
 	filesErr  error
 	fileReads int
+	// commits are each PR's commits, oldest first (session merges).
+	commits map[int][]github.PullRequestCommit
 }
 
 // close closes a PR, as a person does.
@@ -514,6 +521,8 @@ func (g *fakeGitHub) Statuses(_ context.Context, _, sha string) ([]github.Status
 	return append([]github.Status(nil), g.statuses[sha]...), nil
 }
 
+var errProbeEnqueue = errors.New("observed enqueue at expected head")
+
 func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -525,6 +534,9 @@ func (g *fakeGitHub) EnqueuePullRequest(_ context.Context, _, nodeID, head strin
 		g.sync(p)
 		if p.pr.HeadSHA != head {
 			return "", errors.New("github: graphql UNPROCESSABLE: head changed")
+		}
+		if g.probeEnqueue {
+			return "", errProbeEnqueue
 		}
 		g.enqueues = append(g.enqueues, head)
 		p.queue = "QUEUED"
@@ -600,10 +612,14 @@ func (v *env) delivered() string {
 }
 
 func (v *env) deliverSubject(subject string) string {
+	return v.deliverHead(subject, "sha-1")
+}
+
+func (v *env) deliverHead(subject, head string) string {
 	v.t.Helper()
 	v.its.add(1, "coder", 101, "HL-7", "Fix the flaky test.")
 	v.tick(v.e)
-	v.gh.push("factory/HL-7", "sha-1", subject)
+	v.gh.push("factory/HL-7", head, subject)
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
@@ -811,6 +827,38 @@ func TestStoppedCreateAppearsAfterTimeout(t *testing.T) {
 		t.Fatalf("late PR state %s, comment %q", v.gh.byNumber(1).pr.State, v.gh.stopComment)
 	}
 	checkPending(false)
+}
+
+// TestRefusedSendMetric: an open run's attempt whose every call kagent
+// refused shows its first call time; a closed run shows nothing.
+func TestRefusedSendMetric(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+	refused := func() float64 {
+		t.Helper()
+		if err := v.e.RefreshDispatchMetrics(v.ctx, v.snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return testutil.ToFloat64(v.snapshot.OldestRefusedSend)
+	}
+	if got := refused(); got != 0 {
+		t.Fatalf("oldest refused send = %v with an accepted send, want 0", got)
+	}
+	first := time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC)
+	if _, err := v.st.DB.Exec(`UPDATE delivery_attempt SET state = 'sending', execution_possible = false,
+		issues = 3, first_sent_at = $1, task_id = NULL WHERE run_id = 1`, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); got != float64(first.Unix()) {
+		t.Fatalf("oldest refused send = %v, want %v", got, float64(first.Unix()))
+	}
+	if _, err := v.st.DB.Exec(`UPDATE run SET state = 'closed' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused(); got != 0 {
+		t.Fatalf("oldest refused send = %v for a closed run, want 0", got)
+	}
 }
 
 func TestUnresolvedPRCreateMetrics(t *testing.T) {
@@ -1279,8 +1327,27 @@ func TestRefusedContinuationAfterRevertFails(t *testing.T) {
 	if v.kg.reverts != 1 || a.State != store.AttemptFailed || a.Error != "kagent definitively refused every send" {
 		t.Fatalf("attempt = %+v, reverts = %d; want the existing failure after one revert", a, v.kg.reverts)
 	}
-	if next := v.latest(round.ID); next.ID == original.ID || next.Reverted || v.work(101).EngineeringRetries != 1 {
+	next := v.latest(round.ID)
+	if next.ID == original.ID || next.Reverted || v.work(101).EngineeringRetries != 1 {
 		t.Fatalf("next = %+v, retries = %d; want the existing engineering retry", next, v.work(101).EngineeringRetries)
+	}
+	// The retry must not go to the session that refused every send: its
+	// runtime cannot resume, so it would refuse the retry too and keep the
+	// slot for another budget (HOME-1516). It opens a fresh session with the
+	// recorded brief and the round's context, and the sweep deletes the old one.
+	if next.Kind != "initial" || next.ContextID != "" || v.work(101).SessionID != "" {
+		t.Fatalf("next = %+v, work session = %q; want a fresh session", next, v.work(101).SessionID)
+	}
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1]
+	text := last.msg.Parts[0].Text
+	if last.msg.ContextID != "" {
+		t.Fatalf("retry went to session %q; want a new session", last.msg.ContextID)
+	}
+	for _, want := range []string{"Issue 101 description.", "## Replacement session", "Handle the timeout."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("fresh-session retry lacks %q", want)
+		}
 	}
 }
 
@@ -1670,7 +1737,7 @@ func TestConflictingHeadStartsOneRebaseRound(t *testing.T) {
 			if len(rounds) != 1 || rounds[0].Trigger != "rebase" {
 				t.Fatalf("rounds = %+v, want one rebase", rounds)
 			}
-			for _, want := range []string{"Rebase round 1", "conflicts with main", "rebase on origin/main", "resolve", "rerun the affected tests", "push", feedback} {
+			for _, want := range []string{"Rebase round 1", "conflicts with main", "rebase on origin/main", "resolve", "rerun the affected tests", "--force-with-lease", "Never merge the old head", feedback} {
 				if !strings.Contains(rounds[0].Prompt, want) {
 					t.Errorf("prompt lacks %q: %s", want, rounds[0].Prompt)
 				}
@@ -1789,17 +1856,57 @@ func TestUnknownMergeabilityWaits(t *testing.T) {
 			if len(v.rounds()) != 0 || len(v.gh.Enqueues()) != 0 || len(v.events()) != 0 {
 				t.Fatal("unknown mergeability acted")
 			}
+			// No webhook says when mergeability is known: the PR is polled
+			// again 15 s later, well before the review poll interval.
 			v.gh.conflict(1)
-			v.poll()
+			v.clk.Advance(16 * time.Second)
+			v.tick(v.e)
 			if len(v.rounds()) != 1 {
-				t.Fatal("known conflict did not start a round on the next poll")
+				t.Fatal("known conflict did not start a round 16 s later")
 			}
 		})
 	}
 }
 
+func TestHumanGateConflictCooldown(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	mark := func(head string) {
+		v.gh.check(head, "semgrep-review", 200, "failure")
+		v.gh.summarize(head, "semgrep-review", humanHold)
+		v.gh.check(head, "test", 100, "failure")
+		v.gh.review(1, "CHANGES_REQUESTED", "reviewer", head, "Please fix.")
+	}
+	const thread = "Rename the helper before merging."
+	v.gh.thread(1, "helper.go", 12, "reviewer", thread)
+	mark("sha-1")
+	v.poll()
+	if len(v.events()) != 0 || len(v.rounds()) != 0 {
+		t.Fatal("marked head acted before conflict")
+	}
+	v.gh.conflict(1)
+	v.poll()
+	if len(v.events()) != 1 || v.work(101).RebaseRounds != 1 {
+		t.Fatal("expected only the conflict to act")
+	}
+	sends := v.kg.Sends()
+	prompt := sends[len(sends)-1].msg.Parts[0].Text
+	if !strings.Contains(prompt, "rebase on origin/main") || strings.Contains(prompt, thread) || strings.Contains(prompt, "Unresolved review threads") {
+		t.Fatalf("expected only conflict feedback in dispatched prompt: %s", prompt)
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: rebase")
+	mark("sha-2")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rebased.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	if len(v.events()) != 1 || len(v.rounds()) != 1 {
+		t.Fatal("second conflicting head acted during cooldown")
+	}
+}
+
 func TestConflictRespectsHoldsAndStops(t *testing.T) {
-	for _, hold := range []string{"human", "needs-human", "marker", "stopped", "stop during checks", "canceled issue"} {
+	for _, hold := range []string{"human", "needs-human", "stopped", "stop during checks", "canceled issue"} {
 		t.Run(hold, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.delivered()
@@ -1808,7 +1915,6 @@ func TestConflictRespectsHoldsAndStops(t *testing.T) {
 			switch hold {
 			case "human", "needs-human":
 				v.gh.label(1, hold)
-			case "marker":
 				v.gh.check("sha-1", "semgrep-review", 200, "failure")
 				v.gh.summarize("sha-1", "semgrep-review", humanHold)
 			case "stopped", "stop during checks":
@@ -1829,7 +1935,7 @@ func TestConflictRespectsHoldsAndStops(t *testing.T) {
 			if w := v.work(101); w.RebaseRounds != 0 || w.ReviewRounds != 0 || len(v.rounds()) != 0 || len(v.gh.Enqueues()) != 0 {
 				t.Fatalf("held conflict acted: %+v", w)
 			}
-			if hold == "human" || hold == "needs-human" || hold == "marker" {
+			if hold == "human" || hold == "needs-human" {
 				if len(v.events()) != 0 {
 					t.Fatal("held events were consumed")
 				}
@@ -2670,6 +2776,119 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	}
 	if w := v.work(101); w.State != store.WorkReview {
 		t.Fatalf("work item = %s, want review", w.State)
+	}
+}
+
+// TestReviewRoundModelReplay covers the 2026-12-03 push-guard
+// incident: a round that pushed nothing gets up to two fresh sessions,
+// without a round from the budget, and two idle retries park the PR.
+// A third no-effect turn exhausts the two retry keys.
+func TestReviewRoundModelReplay(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	session := v.work(101).SessionID
+	v.gh.green("sha-1")
+	v.poll()
+	if idle := v.idleComments(); len(idle) != 0 {
+		t.Fatalf("idle-round comments = %q, want a retry first", idle)
+	}
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds = %d, want the first round and its retry", n)
+	}
+	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkActive {
+		t.Fatalf("work item = %+v, want one review round and an active retry", w)
+	}
+	sends := v.kg.Sends()
+	last := sends[len(sends)-1]
+	if last.msg.ContextID == session {
+		t.Fatalf("the retry went to the idle round's session %s", session)
+	}
+	text := last.msg.Parts[0].Text
+	for _, want := range []string{"Retry:", "git ls-remote origin refs/heads/factory/HL-7", "Fix it."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("retry prompt lacks %q: %s", want, text)
+		}
+	}
+	var said bool
+	for _, c := range v.its.Comments() {
+		said = said || strings.Contains(c.body, "repeats that round in a new kagent session")
+	}
+	if !said {
+		t.Fatal("the retry was not reported on the issue")
+	}
+
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	v.poll()
+	if w := v.work(101); len(v.rounds()) != 3 || w.ReviewRounds != 1 || w.State != store.WorkActive {
+		t.Fatalf("want a second retry within the original budget, got %+v", w)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Still no push.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	idle := v.idleComments()
+	if len(idle) != 1 || !strings.Contains(idle[0], "Review round 1 of 2 for HL-7") {
+		t.Fatalf("idle-round comments = %q, want one after the idle retry", idle)
+	}
+	if n := len(v.rounds()); n != 3 {
+		t.Fatalf("rounds = %d, want no third retry on the same head", n)
+	}
+	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
+		t.Fatalf("work item = %+v, want it parked in review", w)
+	}
+}
+
+// Replay the witness Round, NoEffect, Retry, NoEffect, Retry, Push against the same fixtures.
+func TestReviewRoundModelRetryPush(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	v.gh.green("sha-1")
+	v.poll()
+	if n := len(v.rounds()); n != 2 {
+		t.Fatalf("rounds before push = %d, want the first round and its retry", n)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	if n := len(v.rounds()); n != 3 {
+		t.Fatalf("rounds before recovery push = %d, want three", n)
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix: address review")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed factory/HL-7.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.green("sha-2")
+	v.poll()
+	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+	if err != nil || pr == nil || pr.HeadSHA != "sha-2" || len(v.idleComments()) != 0 {
+		t.Fatalf("PR = %+v, err = %v, idle comments = %v, want the advanced head", pr, err, v.idleComments())
+	}
+}
+
+// An activation follow-up can correctly push nothing, so its idle round
+// parks without a retry.
+func TestIdleRoundOfAnActivationFollowupIsNotRetried(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.IdleRetry = true
+	v.idleRound()
+	if _, err := v.st.DB.Exec(`INSERT INTO activation_followup (work_item_id, issue_id, issue_key) VALUES ($1, 101, 'HL-7')`,
+		v.work(101).ID); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.green("sha-1")
+	v.poll()
+	v.poll()
+	if idle := v.idleComments(); len(idle) != 1 {
+		t.Fatalf("idle-round comments = %q, want one", idle)
+	}
+	if n := len(v.rounds()); n != 1 {
+		t.Fatalf("rounds = %d, want no retry", n)
 	}
 }
 
@@ -4356,30 +4575,34 @@ func TestIssueReviewQueueMatchesCurrentRepositoryAndHead(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
 	binding := v.cfg.Bindings[0]
+	var complete atomic.Bool
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/review-queue" {
 			t.Errorf("queue path = %q", r.URL.Path)
 		}
 		repo := binding.Owner + "/" + binding.Repo
-		fmt.Fprintf(w, `{"observedAt":"2026-11-21T01:00:00Z","complete":true,
+		fmt.Fprintf(w, `{"observedAt":"2026-11-21T01:00:00Z","complete":%t,
 			"active":[{"repository":%q,"pullRequest":1,"head":"old-head"}],
 			"waiting":[
 				{"repository":"other/repo","pullRequest":1,"head":"sha-1","position":1},
 				{"repository":%q,"pullRequest":2,"head":"sha-1","position":2},
 				{"repository":%q,"pullRequest":1,"head":"sha-1","position":3,"priority":"urgent"}
-			]}`, repo, repo, repo)
+			]}`, complete.Load(), repo, repo, repo)
 	}))
 	defer source.Close()
-	got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
-	if err != nil || got == nil || got.Phase != "queued" || got.Position != 3 || got.Head != "sha-1" {
-		t.Fatalf("issue review = %+v, %v", got, err)
-	}
 	if unrelated, err := v.e.IssueReviewQueue(v.ctx, 999, source.URL, source.Client()); err != nil || unrelated != nil {
 		t.Fatalf("unrelated issue review = %+v, %v", unrelated, err)
 	}
-	queue, err := v.e.ProjectReviews(v.ctx, binding.ItsaplanProject, source.URL, source.Client())
-	if err != nil || len(queue.Items) != 1 || queue.Items[0].IssueID != 101 || queue.Items[0].Position != 3 || queue.Items[0].Priority != "urgent" || queue.Items[0].Reason == "" {
-		t.Fatalf("project queue = %+v, %v", queue, err)
+	for _, wantPosition := range []int{0, 3, 0, 3} {
+		complete.Store(wantPosition != 0)
+		got, err := v.e.IssueReviewQueue(v.ctx, 101, source.URL, source.Client())
+		if err != nil || got == nil || got.Phase != "queued" || got.Position != wantPosition || got.Head != "sha-1" {
+			t.Fatalf("issue review = %+v, %v", got, err)
+		}
+		queue, err := v.e.ProjectReviews(v.ctx, binding.ItsaplanProject, source.URL, source.Client())
+		if err != nil || len(queue.Items) != 1 || queue.Items[0].Phase != "queued" || queue.Items[0].IssueID != 101 || queue.Items[0].Position != wantPosition || queue.Items[0].Priority != "urgent" || queue.Items[0].Reason == "" {
+			t.Fatalf("project queue = %+v, %v", queue, err)
+		}
 	}
 
 	v.gh.push("factory/HL-7", "sha-2", "fix(test): update head")
@@ -4568,6 +4791,8 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 	v.delivered()
 	head := capRounds(v, 1)
 	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
 	v.gh.reviewerState(head, true, "high")
 	v.poll()
 
@@ -4607,6 +4832,8 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 
 	head = capRounds(v, 10)
 	v.gh.check(head, "semgrep-review", 200, "failure")
+	v.gh.reviewerState(head, false, "medium")
+	v.poll()
 	v.gh.reviewerState(head, true, "high")
 	v.poll()
 	if w := v.work(101); w.State != store.WorkStopped || w.Recuts != 1 || w.RecutPR != 2 || !w.RecutClosed {
@@ -4614,6 +4841,23 @@ func TestCappedHighFindingStartsRecut(t *testing.T) {
 	}
 	if prs := v.gh.PRs(); prs[1].pr.State != "closed" {
 		t.Fatalf("PR past the re-cut bound = %s", prs[1].pr.State)
+	}
+	for _, key := range []string{fmt.Sprintf("comment/round/%d/1", w.ID), fmt.Sprintf("comment/round-limit/%d", w.ID)} {
+		var exists bool
+		if err := v.st.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM outbox WHERE dedupe_key = $1)`, key).Scan(&exists); err != nil || !exists {
+			t.Fatalf("legacy outbox key %s: exists=%v err=%v", key, exists, err)
+		}
+	}
+	for _, want := range []string{"started review round 1 of 2 for HL-7 on PR #2", "bound of 2 review rounds on PR #2"} {
+		count := 0
+		for _, c := range v.its.Comments() {
+			if strings.Contains(c.body, want) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("got %d comments containing %q, want one", count, want)
+		}
 	}
 	var stopped bool
 	for _, c := range v.its.Comments() {
@@ -4723,14 +4967,31 @@ func TestCapOutcomeActsOnARecordedRoundLimit(t *testing.T) {
 	}
 }
 
+func TestConnectorStartsWithMemoryRetainOff(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_KEY", "")
+	v := newEnv(t)
+	v.e.Release()
+	var logs strings.Builder
+	v.log = slog.New(slog.NewTextHandler(&logs, nil))
+	v.e = v.engine("connector-b")
+	v.tick(v.e)
+	if !strings.Contains(logs.String(), "memory retain is off") {
+		t.Fatalf("startup logs: %s", logs.String())
+	}
+}
+
 // invariant: FACT-21
 func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_KEY", "")
 	v := newDeliveryEnv(t)
 	requests := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("missing retain authorization")
 		}
 		requests <- string(data)
 	}))
@@ -4751,6 +5012,14 @@ func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
 	}
 	v.gh.merge(1, "merge-sha")
 	v.poll()
+	v.poll()
+	var tries int
+	if err := v.st.DB.QueryRowContext(v.ctx, "SELECT tries FROM outbox WHERE kind = 'retain' AND delivered_at IS NULL AND abandoned_at IS NULL").Scan(&tries); err != nil || tries != 0 || len(requests) != 0 {
+		t.Fatalf("pending retain: tries=%d requests=%d err=%v", tries, len(requests), err)
+	}
+	t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+	v.e.Release()
+	v.e = v.engine("connector-b")
 	v.poll()
 	if len(requests) != 1 {
 		t.Fatalf("got %d retains", len(requests))

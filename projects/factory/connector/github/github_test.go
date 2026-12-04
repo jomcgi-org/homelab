@@ -633,6 +633,40 @@ func TestPullRequestDetailAndEnqueue(t *testing.T) {
 	}
 }
 
+func TestMergeQueueRemoval(t *testing.T) {
+	var body string
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !strings.Contains(req.Query, "REMOVED_FROM_MERGE_QUEUE_EVENT") || req.Variables["number"] != float64(9276) ||
+			req.Variables["owner"] != "example-org" || req.Variables["name"] != "homelab" {
+			t.Errorf("query = %q, variables = %v", req.Query, req.Variables)
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	defer gh.Close()
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
+	ctx := context.Background()
+
+	body = `{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[
+		{"reason":"invalid_merge_commit","createdAt":"2026-12-04T05:02:49Z"}]}}}}}`
+	got, err := c.MergeQueueRemoval(ctx, "example-org/homelab", 9276)
+	if err != nil || got == nil || got.Reason != "invalid_merge_commit" || !got.At.Equal(time.Date(2026, 12, 4, 5, 2, 49, 0, time.UTC)) {
+		t.Fatalf("removal = %+v, %v", got, err)
+	}
+	body = `{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[]}}}}}`
+	if got, err := c.MergeQueueRemoval(ctx, "example-org/homelab", 9276); err != nil || got != nil {
+		t.Fatalf("no removal = %+v, %v", got, err)
+	}
+	body = `{"data":{"repository":{"pullRequest":null}}}`
+	if _, err := c.MergeQueueRemoval(ctx, "example-org/homelab", 9276); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing PR error = %v", err)
+	}
+}
+
 // slowBroker holds each mint until released, counting the mints.
 type slowBroker struct {
 	fakeBroker
@@ -1387,9 +1421,154 @@ func TestTreeHeadsAndTruncatedCompare(t *testing.T) {
 	if !strings.Contains(query, "checkRuns(last: 5,") {
 		t.Fatalf("the query does not read the newest check runs:\n%s", query)
 	}
+	// GitHub prices the read by the nodes it asks for: one suite a commit
+	// and 25 events cost 2 points, where 5 suites and 100 events cost 22.
+	if !strings.Contains(query, "checkSuites(first: 1,") || gql["last"] != float64(headsChunk) {
+		t.Fatalf("the heads read asks for more than it needs: last %v\n%s", gql["last"], query)
+	}
 	cmp, err := c.CompareCommits(ctx, "example-org/homelab", "a", "c")
 	if err != nil || !cmp.Truncated || len(cmp.Files) != MaxCompareFiles || cmp.MergeBase != "mb-1" {
 		t.Fatalf("compare = %d files, truncated %v, err %v", len(cmp.Files), cmp.Truncated, err)
+	}
+}
+
+// A heads read in chunks gives the heads, cursor and truncation of one
+// read of the same events.
+func TestPullRequestHeadsReadsChunks(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		events, last        int
+		before              string
+		wantFirst, wantLast int
+		wantReads           []int
+		truncated           bool
+	}{
+		{name: "small PR", events: 5, last: 100, wantFirst: 1, wantLast: 5, wantReads: []int{25}},
+		{name: "one full chunk", events: 25, last: 100, wantFirst: 1, wantLast: 25, wantReads: []int{25}},
+		{name: "three chunks", events: 60, last: 100, wantFirst: 1, wantLast: 60, wantReads: []int{25, 25, 25}},
+		{name: "bounded by last", events: 130, last: 100, wantFirst: 31, wantLast: 130, wantReads: []int{25, 25, 25, 25}, truncated: true},
+		{name: "partial last chunk", events: 60, last: 30, wantFirst: 31, wantLast: 60, wantReads: []int{25, 5}, truncated: true},
+		{name: "small page", events: 60, last: 20, wantFirst: 41, wantLast: 60, wantReads: []int{20}, truncated: true},
+		{name: "before a cursor", events: 60, last: 100, before: "c41", wantFirst: 1, wantLast: 40, wantReads: []int{25, 25}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads []int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct{ Variables map[string]any }
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				last := int(req.Variables["last"].(float64))
+				reads = append(reads, last)
+				end := tc.events
+				if before, ok := req.Variables["before"].(string); ok {
+					end, _ = strconv.Atoi(strings.TrimPrefix(before, "c"))
+					end--
+				}
+				start := max(1, end-last+1)
+				nodes := []any{}
+				for i := start; i <= end; i++ {
+					nodes = append(nodes, map[string]any{"__typename": "PullRequestCommit", "commit": map[string]any{"oid": fmt.Sprintf("s%d", i)}})
+				}
+				// A push between chunks changes the head that later chunks see.
+				head := "head-first"
+				if len(reads) > 1 {
+					head = "head-later"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+					"headRefOid": head,
+					"timelineItems": map[string]any{
+						"pageInfo": map[string]any{"hasPreviousPage": start > 1, "startCursor": fmt.Sprintf("c%d", start)},
+						"nodes":    nodes,
+					},
+				}}}})
+			}))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+			h, err := c.PullRequestHeadsPage(context.Background(), "example-org/homelab", 7, CheckRunFilter{Name: "factory review", AppID: 1}, tc.before, tc.last)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []Head
+			for i := tc.wantFirst; i <= tc.wantLast; i++ {
+				want = append(want, Head{SHA: fmt.Sprintf("s%d", i)})
+			}
+			if !reflect.DeepEqual(h.Heads, want) || h.Truncated != tc.truncated || h.StartCursor != fmt.Sprintf("c%d", tc.wantFirst) {
+				t.Fatalf("heads %v, truncated %v, cursor %q", h.Heads, h.Truncated, h.StartCursor)
+			}
+			if !reflect.DeepEqual(reads, tc.wantReads) {
+				t.Fatalf("reads = %v, want %v", reads, tc.wantReads)
+			}
+			// The engine compares HeadSHA with the listed head: it is the
+			// head of the first (newest) chunk, however many chunks follow.
+			if h.HeadSHA != "head-first" {
+				t.Fatalf("HeadSHA = %q after %d reads, want the first chunk's head", h.HeadSHA, len(reads))
+			}
+		})
+	}
+}
+
+// Later chunks keep force pushes and suite overflow, an empty older chunk
+// keeps the oldest cursor read, and a failed chunk fails the whole read.
+func TestPullRequestHeadsChunkEdges(t *testing.T) {
+	full := func(from int) string {
+		var nodes []string
+		for i := from; i < from+headsChunk; i++ {
+			nodes = append(nodes, fmt.Sprintf(`{"__typename":"PullRequestCommit","commit":{"oid":"s%d"}}`, i))
+		}
+		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"head-first","timelineItems":{"pageInfo":{"hasPreviousPage":true,"startCursor":"c%d"},"nodes":[%s]}}}}}`, from, strings.Join(nodes, ","))
+	}
+	older := `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":false,"startCursor":"c1"},"nodes":[
+		{"__typename":"HeadRefForcePushedEvent","beforeCommit":{"oid":"gone","checkSuites":{"pageInfo":{"hasNextPage":true},"nodes":[]}},"afterCommit":{"oid":"s1"}}]}}}}}`
+	empty := `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasPreviousPage":true,"startCursor":""},"nodes":[]}}}}}`
+	for _, tc := range []struct {
+		name      string
+		pages     []string
+		status    int // of the second read
+		want      []string
+		cursor    string
+		truncated bool
+	}{
+		{name: "force push in an older chunk", pages: []string{full(2), older}, want: []string{"gone", "s1"}, cursor: "c1"},
+		{name: "empty older chunk", pages: []string{full(2), empty}, cursor: "c2", truncated: true},
+		{name: "failed older chunk", pages: []string{full(2), older}, status: http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				if reads == 2 && tc.status != 0 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				_, _ = w.Write([]byte(tc.pages[reads-1]))
+			}))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+			h, err := c.PullRequestHeads(context.Background(), "example-org/homelab", 7, CheckRunFilter{Name: "factory review", AppID: 1})
+			if tc.status != 0 {
+				if err == nil || h != nil {
+					t.Fatalf("a failed chunk returned %+v, %v", h, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, head := range h.Heads[:len(h.Heads)-headsChunk] {
+				got = append(got, head.SHA)
+				// A suite past the one read may hide a review: read it through REST.
+				if head.SHA == "gone" && (!head.Checked || !head.Active) {
+					t.Fatalf("suite overflow lost: %+v", head)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) || h.Heads[len(h.Heads)-headsChunk].SHA != "s2" || h.StartCursor != tc.cursor || h.Truncated != tc.truncated {
+				t.Fatalf("heads %v, cursor %q, truncated %v", h.Heads, h.StartCursor, h.Truncated)
+			}
+			// Older chunks carry no head here: HeadSHA stays the first chunk's.
+			if h.HeadSHA != "head-first" {
+				t.Fatalf("HeadSHA = %q, want the first chunk's head", h.HeadSHA)
+			}
+		})
 	}
 }
 
@@ -1838,4 +2017,216 @@ func TestReviewedBlocking(t *testing.T) {
 	if _, _, _, _, ok := ReviewedBlocking("no state"); ok {
 		t.Fatal("text without a state passed")
 	}
+}
+
+func TestConditionalPRStateAndQuota(t *testing.T) {
+	const repo = "example-org/homelab"
+	srv := &conditionalServer{}
+	remaining := 4999
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" || r.URL.Path != "/repos/"+repo+"/pulls/7" {
+			http.Error(w, "unexpected request", 403)
+			return
+		}
+		w.Header().Set("X-RateLimit-Resource", "core")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+		srv.ServeHTTP(w, r)
+	}))
+	defer gh.Close()
+	observed := 0
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}, ETags: &ETagCache{}, ObserveQuota: func(repository, resource string, left, limit int) {
+		observed++
+		if repository != repo || resource != "core" || left != remaining || limit != 5000 {
+			t.Fatalf("quota for %s/%s = %d/%d", repository, resource, left, limit)
+		}
+	}}
+	for _, change := range []struct {
+		sha, state string
+		version    int
+	}{{"a", "open", 1}, {"a", "open", 1}, {"b", "closed", 2}} {
+		srv.mu.Lock()
+		srv.version = change.version
+		srv.body = fmt.Sprintf(`{"number":7,"state":%q,"head":{"sha":%q},"user":{"login":"joe"}}`, change.state, change.sha)
+		srv.mu.Unlock()
+		pr, err := c.GetPullRequest(context.Background(), repo, 7)
+		if err != nil || pr.HeadSHA != change.sha || pr.State != change.state {
+			t.Fatalf("PR = %+v, error %v", pr, err)
+		}
+	}
+	if srv.full != 2 || srv.unmod != 1 || observed != 3 {
+		t.Fatalf("full=%d unchanged=%d quota observations=%d", srv.full, srv.unmod, observed)
+	}
+}
+
+// Each answered request reports what it cost: the reviewer counts cold
+// reads after a restart apart from free 304s and changed bodies.
+func TestObserveRequestReportsKind(t *testing.T) {
+	const repo = "example-org/homelab"
+	srv := &conditionalServer{body: `{"number":7,"state":"open","head":{"sha":"a"},"user":{"login":"joe"}}`, version: 1}
+	unauthorized, limited := true, false
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/graphql" && limited:
+			_, _ = w.Write([]byte(`{"errors":[{"type":"RATE_LIMITED","message":"limited"}]}`))
+		case r.URL.Path == "/graphql":
+			_, _ = w.Write([]byte(`{"data":{}}`))
+		case r.URL.Path == "/repos/"+repo+"/pulls/9" && unauthorized:
+			unauthorized = false
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/repos/"+repo+"/pulls/9":
+			_, _ = w.Write([]byte(`{"number":9,"state":"open","head":{"sha":"b"},"user":{"login":"joe"}}`))
+		case r.Method == http.MethodPatch:
+			_, _ = w.Write([]byte(`{"id":1,"head_sha":"a"}`))
+		case r.URL.Path == "/repos/"+repo+"/pulls/8":
+			http.NotFound(w, r)
+		default:
+			srv.ServeHTTP(w, r)
+		}
+	}))
+	defer gh.Close()
+	var got []RequestObservation
+	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}, ETags: &ETagCache{}, ObserveRequest: func(o RequestObservation) { got = append(got, o) }}
+	ctx := context.Background()
+	for _, version := range []int{1, 1, 2} {
+		srv.mu.Lock()
+		srv.version = version
+		srv.mu.Unlock()
+		if _, err := c.GetPullRequest(ctx, repo, 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.GetPullRequest(ctx, repo, 8); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing PR: %v", err)
+	}
+	if _, err := c.UpdateCheckRun(ctx, repo, 1, CheckRunWrite{Status: "in_progress"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.graphql(ctx, repo, "query Probe($n: Int) { viewer { login } }", nil, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	// A GraphQL error in a 200 spends the GraphQL budget like any query.
+	limited = true
+	if err := c.graphql(ctx, repo, "query Probe($n: Int) { viewer { login } }", nil, &struct{}{}); err == nil {
+		t.Fatal("a GraphQL error was not returned")
+	}
+	limited = false
+	// A 401 drops the token and the retry is a separate, cold read.
+	if _, err := c.GetPullRequest(ctx, repo, 9); err != nil {
+		t.Fatal(err)
+	}
+	want := []RequestObservation{
+		{"pulls", "first_read"},
+		{"pulls", "not_modified"},
+		{"pulls", "changed"},
+		{"pulls", "error"},
+		{"check-runs", "write"},
+		{"graphql/Probe", "graphql"},
+		{"graphql/Probe", "graphql"},
+		{"pulls", "error"},
+		{"pulls", "first_read"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("observed %v, want %v", got, want)
+	}
+	for _, tc := range []struct {
+		cache, conditional bool
+		want               string
+	}{{false, false, "uncached"}, {true, false, "uncached"}} {
+		if k := requestKind(http.MethodGet, "/repos/o/r/activity", tc.cache, tc.conditional, false, 200); k != tc.want {
+			t.Fatalf("kind = %q, want %q", k, tc.want)
+		}
+	}
+	// A cache at its bound counts each eviction; the evicted path's next
+	// read is a first_read.
+	small := &ETagCache{Max: 1}
+	small.put("a", "e1", nil)
+	small.put("b", "e2", nil)
+	small.put("b", "e3", nil)
+	if small.Evictions() != 1 || small.Len() != 1 {
+		t.Fatalf("evictions %d, entries %d", small.Evictions(), small.Len())
+	}
+}
+
+// Entries lists least recently used first, and Restore keeps a path the
+// cache already holds and stays within Max.
+func TestETagCacheEntriesAndRestore(t *testing.T) {
+	c := &ETagCache{Max: 2}
+	c.put("/a", "ea", []byte("a"))
+	c.put("/b", "eb", []byte("b"))
+	c.get("/a") // /a is now the most recently used.
+	got := c.Entries()
+	want := []ETagEntry{{Path: "/b", ETag: "eb", Body: []byte("b")}, {Path: "/a", ETag: "ea", Body: []byte("a")}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("entries %v, want %v", got, want)
+	}
+	fresh := &ETagCache{Max: 3}
+	fresh.put("/a", "newer", []byte("A"))
+	if n := fresh.Restore(append(want, ETagEntry{Path: "/c", ETag: "ec"}, ETagEntry{Path: "/empty"})); n != 2 {
+		t.Fatalf("restored %d, want 2 (/b and /c; /a is held, /empty has no ETag)", n)
+	}
+	if etag, _, ok := fresh.get("/a"); !ok || etag != "newer" {
+		t.Fatalf("/a = %q, %v: a held entry was replaced", etag, ok)
+	}
+	// Restore stays within Max: the least recently used entries go first.
+	small := &ETagCache{Max: 1}
+	if small.Restore(want); small.Len() != 1 || small.Evictions() != 1 {
+		t.Fatalf("len %d, evictions %d", small.Len(), small.Evictions())
+	}
+	if etag, _, ok := small.get("/a"); !ok || etag != "ea" {
+		t.Fatal("the most recently used entry was not the one kept")
+	}
+}
+
+func FuzzGraphQLResponse(f *testing.F) {
+	for _, seed := range []string{
+		`{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"no"}]}`,
+		`{"data":{},"errors":[0],"errors":[]}`,
+		`{"data":{},"errors":[{"message":"partial"}],"errors":[]}`,
+		`{"data":{}}`,
+		`{"data":null}`,
+		`{}`,
+		"",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		var envelope struct {
+			Data   json.RawMessage
+			Errors []gqlError
+		}
+		var want map[string]any
+		invalid := json.Unmarshal([]byte(input), &envelope) != nil || json.Unmarshal(envelope.Data, &want) != nil || want == nil || len(envelope.Errors) > 0
+		// Struct decoding only retains the last slice. Inspect every top-level
+		// member of an otherwise valid envelope for earlier error entries.
+		if !invalid {
+			dec := json.NewDecoder(strings.NewReader(input))
+			_, _ = dec.Token()
+			for dec.More() {
+				key, err := dec.Token()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var raw json.RawMessage
+				if err := dec.Decode(&raw); err != nil {
+					t.Fatal(err)
+				}
+				if strings.EqualFold(key.(string), "errors") {
+					var entries []json.RawMessage
+					if err := json.Unmarshal(raw, &entries); err != nil || len(entries) > 0 {
+						invalid = true
+						break
+					}
+				}
+			}
+		}
+		var out map[string]any
+		err := decodeGraphQLResponse([]byte(input), &out)
+		if invalid && err == nil {
+			t.Fatal("accepted invalid response")
+		}
+		if !invalid && (err != nil || !reflect.DeepEqual(out, want)) {
+			t.Fatalf("decoded %v, error %v", out, err)
+		}
+	})
 }

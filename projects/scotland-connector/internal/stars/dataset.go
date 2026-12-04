@@ -82,20 +82,28 @@ type Dataset struct {
 	index   grid
 }
 
+// CompactHour encodes a clear-twilight sample in the connector snapshot.
+type CompactHour struct {
+	Unix  int64   `json:"t"`
+	Cloud float64 `json:"c"`
+	Dark  bool    `json:"d,omitempty"`
+}
+
 type sitesDoc struct {
 	FetchedAt *string `json:"fetched_at"`
 	Darkness  string  `json:"darkness"`
 	Sites     []struct {
-		ForecastFetchedAt *string `json:"forecast_fetched_at"`
-		ID                string  `json:"id"`
-		WarningRegion     string  `json:"warning_region"`
-		NearbyPlace       string  `json:"nearby_place"`
-		Lat               float64 `json:"lat"`
-		Lon               float64 `json:"lon"`
-		AltitudeM         float64 `json:"altitude_m"`
-		LPZone            string  `json:"lp_zone"`
-		ClearDark         int     `json:"clear_dark_hours"`
-		ClearTwilight     int     `json:"clear_twilight_hours"`
+		ForecastFetchedAt *string       `json:"forecast_fetched_at"`
+		ID                string        `json:"id"`
+		WarningRegion     string        `json:"warning_region"`
+		NearbyPlace       string        `json:"nearby_place"`
+		Lat               float64       `json:"lat"`
+		Lon               float64       `json:"lon"`
+		AltitudeM         float64       `json:"altitude_m"`
+		LPZone            string        `json:"lp_zone"`
+		ClearDark         int           `json:"clear_dark_hours"`
+		ClearTwilight     int           `json:"clear_twilight_hours"`
+		ClearHours        []CompactHour `json:"clear_hours"`
 		BestHours         []struct {
 			Time  string  `json:"time"`
 			Cloud float64 `json:"cloud_area_fraction"`
@@ -162,7 +170,7 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 			LPZone:        raw.LPZone,
 			ClearDark:     raw.ClearDark,
 			ClearTwilight: raw.ClearTwilight,
-			Hours:         make([]Hour, 0, len(raw.BestHours)),
+			Hours:         make([]Hour, 0, len(raw.BestHours)+len(raw.ClearHours)),
 			cosLat:        math.Cos(raw.Lat * math.Pi / 180),
 		}
 		if raw.ForecastFetchedAt != nil && *raw.ForecastFetchedAt != "" {
@@ -171,6 +179,12 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 				return nil, fmt.Errorf("stars: site %s forecast_fetched_at: %w", raw.ID, err)
 			}
 			site.ForecastFetchedAt = t.UTC()
+		}
+		for _, h := range raw.ClearHours {
+			if h.Unix <= 0 {
+				return nil, fmt.Errorf("stars: site %q invalid clear hour", raw.ID)
+			}
+			site.Hours = append(site.Hours, Hour{Unix: h.Unix, Night: NightDay(time.Unix(h.Unix, 0)), Cloud: float32(h.Cloud), Dark: h.Dark})
 		}
 		for _, h := range raw.BestHours {
 			t, err := time.Parse(time.RFC3339, h.Time)

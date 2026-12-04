@@ -100,7 +100,7 @@ func TestDelivery(t *testing.T) {
 			defer discord.Close()
 			a := alert{Status: tc.status, StartsAt: time.Unix(100, 0), EndsAt: time.Unix(220, 0), Labels: map[string]string{"severity": "critical"}, Annotations: map[string]string{"summary": "Quota exhausted", "action": "Reset the grant", "description": "Primary resets at 14:30 UTC. Weekly resets Friday.", "runbook": "https://example.org/runbook", "graph": graphExpr}}
 			file := t.TempDir() + "/webhook-url"
-			r := relay{http.DefaultClient, prom.URL, file}
+			r := relay{client: http.DefaultClient, prometheus: prom.URL, webhookFile: file}
 			if err := os.WriteFile(file, []byte(discord.URL+"/old"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -161,6 +161,57 @@ func TestEmbedLimits(t *testing.T) {
 		}
 		if status == "firing" && !strings.Contains(e.Description, "[Runbook](https://example.org)\nStarted <t:") {
 			t.Fatal("lost alert context")
+		}
+	}
+}
+
+func TestRetryBatchAndMetrics(t *testing.T) {
+	var calls []string
+	var limited time.Time
+	discord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var payload struct{ Embeds []embed }
+		if err := json.Unmarshal([]byte(req.FormValue("payload_json")), &payload); err != nil {
+			t.Error(err)
+			return
+		}
+		title := payload.Embeds[0].Title
+		calls = append(calls, title)
+		switch len(calls) {
+		case 1:
+			limited = time.Now()
+			w.Header().Set("Retry-After", "0.05")
+			w.WriteHeader(429)
+		case 2:
+			if time.Since(limited) < 50*time.Millisecond {
+				t.Error("retried early")
+			}
+		case 3:
+			w.WriteHeader(503)
+		}
+	}))
+	defer discord.Close()
+	file := t.TempDir() + "/webhook"
+	if err := os.WriteFile(file, []byte(discord.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := relay{client: discord.Client(), webhookFile: file}
+	const batch = `{"version":"4","alerts":[{"fingerprint":"a","annotations":{"summary":"a"}},{"fingerprint":"b","annotations":{"summary":"b"}},{"fingerprint":"c","annotations":{"summary":"c"}}]}`
+	for _, want := range []int{502, 204} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(batch)))
+		if w.Code != want {
+			t.Fatalf("status %d, want %d", w.Code, want)
+		}
+	}
+	if !reflect.DeepEqual(calls, []string{"🟠 a", "🟠 a", "🟠 b", "🟠 c", "🟠 b"}) {
+		t.Fatal(calls)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	for outcome, n := range map[string]int{"delivered": 3, "failed": 1, "skipped": 2} {
+		line := fmt.Sprintf("alert_relay_deliveries_total{outcome=%q} %d\n", outcome, n)
+		if !strings.Contains(w.Body.String(), line) {
+			t.Errorf("missing %q", line)
 		}
 	}
 }

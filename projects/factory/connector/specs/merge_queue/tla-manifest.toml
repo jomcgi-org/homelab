@@ -1,0 +1,87 @@
+# Code that merge_queue.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. A store method that
+# the engine calls has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "merge_queue.tla"
+
+[[anchor]]
+name = "Enqueue"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "gateOpen"
+
+[[anchor]]
+name = "Enqueue"
+kind = "action"
+file = "projects/factory/connector/store/delivery.go"
+symbol = "Store.MarkEnqueued"
+
+[[anchor]]
+name = "Dequeue"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.stoppedPR"
+
+[[anchor]]
+name = "Requeue"
+kind = "action"
+file = "projects/factory/connector/dispatch/queue_removal.go"
+symbol = "Engine.requeueAfterRemoval"
+
+[[anchor]]
+name = "Requeue"
+kind = "action"
+file = "projects/factory/connector/dispatch/queue_removal.go"
+symbol = "Engine.requeueCount"
+
+[[anchor]]
+name = "Eject"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.ejected"
+
+[[anchor]]
+name = "Eject"
+kind = "action"
+file = "projects/factory/connector/dispatch/queue_removal.go"
+symbol = "queueRemovalClass"
+
+[[anchor]]
+name = "Eject"
+kind = "action"
+file = "projects/factory/connector/store/delivery.go"
+symbol = "Store.MarkEjected"
+
+[[anchor]]
+name = "CoderIdle"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.idleRound"
+
+[[anchor]]
+name = "HeadEvent"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.reviewEvents"
+
+[[anchor]]
+name = "HumanPush"
+kind = "action"
+file = "projects/factory/connector/dispatch/delivery.go"
+symbol = "Engine.queueHeadChanged"
+
+[[anchor]]
+name = "R1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/queue_removal.go"
+symbol = "Engine.queueRemoval"
+
+[[anchor]]
+name = "R2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/queue_removal.go"
+symbol = "Engine.requeueCount"

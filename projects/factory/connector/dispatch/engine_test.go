@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,6 +31,7 @@ type env struct {
 	t        *testing.T
 	ctx      context.Context
 	st       *store.Store
+	dsn      string
 	clk      *clock
 	its      *fakeItsaplan
 	kg       *fakeKagent
@@ -39,14 +41,18 @@ type env struct {
 	m        *metrics.Metrics
 	e        *dispatch.Engine
 
+	log  *slog.Logger
 	plan dispatch.Itsaplan // Optional client override, retained across writer restarts.
+	// stall, when set, is the transport of the writer replay's engines.
+	stall *stallingTasks
 
 	accounting *sql.DB
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(pgtest.NewDB(t))
+	dsn := pgtest.NewDB(t)
+	st, err := store.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +61,7 @@ func newEnv(t *testing.T) *env {
 	// Outbox items come due on the engine's clock, not the database's.
 	st.Now = clk.Now
 	v := &env{
-		t: t, ctx: context.Background(), st: st, clk: clk, its: newFakeItsaplan(clk.Now), kg: newFakeKagent(clk.Now),
+		t: t, ctx: context.Background(), st: st, dsn: dsn, clk: clk, its: newFakeItsaplan(clk.Now), kg: newFakeKagent(clk.Now),
 		m: metrics.New(nil), snapshot: metrics.NewDispatchSnapshot(),
 	}
 	v.cfg = dispatch.Config{
@@ -94,7 +100,7 @@ func (v *env) engineWithTasks(holder string, tasks dispatch.Tasks) *dispatch.Eng
 	if plan == nil {
 		plan = v.its
 	}
-	e := dispatch.New(cfg, v.st, plan, tasks, v.kg, gh, v.m, nil)
+	e := dispatch.New(cfg, v.st, plan, tasks, v.kg, gh, v.m, v.log)
 	// Postgres releases a closed session's advisory lock asynchronously.
 	deadline := time.Now().Add(5 * time.Second)
 	for {

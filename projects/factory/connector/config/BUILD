@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/connector/config",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/factory/connector/kagent",
         "//projects/factory/connector/planner",
         "//projects/factory/connector/provenance",
         "@in_gopkg_yaml_v3//:yaml_v3",
@@ -16,4 +17,15 @@ go_test(
     name = "config_test",
     srcs = ["config_test.go"],
     embed = [":config"],
+)
+
+# The package sources, for the spec drift check: ../specs/tla-manifest.toml
+# anchors symbols here, and //bazel/tla:drift.py reads their callees.
+filegroup(
+    name = "tla_anchored_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//projects/factory/connector/specs:__pkg__"],
 )

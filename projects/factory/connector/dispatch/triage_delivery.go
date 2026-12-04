@@ -250,9 +250,12 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 	default:
 		return "refused", "no_cause", nil
 	}
-	prompt := recutPrompt(wi, b, pr, d, review, why, ci)
+	prompt, err := e.recutPrompt(ctx, wi, b, pr, d, review, why, ci)
+	if err != nil {
+		return "", "", err
+	}
 	var round *store.Run
-	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
 			return err

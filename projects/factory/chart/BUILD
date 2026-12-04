@@ -1,9 +1,18 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
+# gazelle:python_library_naming_convention render_helper
+
+py_library(
+    name = "render_helper",
+    srcs = ["render_helper.py"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@pip//pyyaml"],
+)
 
 filegroup(
     name = "deferred_adapter",
@@ -51,6 +60,14 @@ helm_chart(
         "//projects/factory:__subpackages__",  # keep
         "//visibility:public",
     ],
+)
+
+# The collector's worker log boundary test renders the package. The chart
+# sources would add this directory's tests to that pytest run.
+alias(
+    name = "collector_test_chart",
+    actual = ":chart.package",
+    visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
 )
 
 # Kept here, not generated from deploy/application.yaml, because gazelle
@@ -102,6 +119,8 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/external-secrets:checks/allowed.yaml",
+        "//projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
@@ -113,9 +132,11 @@ py_test(
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "SUBSTRATE_EGRESS_CONFIG": "$(rootpath //projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml)",
         "SUBSTRATE_NETWORK_POLICY": "$(rootpath //projects/home-cluster/platform/substrate/resources:network-policy.yaml)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -144,6 +165,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -192,6 +214,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -218,6 +241,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -235,6 +259,8 @@ py_test(
         "//projects/factory/deploy:deploy_values",
         "//projects/home-cluster/platform/garage/resources:garage_init.py",
         "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "charts/**",
@@ -248,6 +274,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -274,6 +301,7 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -300,7 +328,62 @@ py_test(
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
+        ":render_helper",
         "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "arbiter_test",
+    srcs = ["arbiter_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/chart/configcheck",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "fable_test",
+    srcs = ["fable_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
         "@pip//pyyaml",
     ],
 )
@@ -325,7 +408,37 @@ py_test(
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "ci_kick_test",
+    srcs = ["ci_kick_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "CI_KICK_SCRIPT": "$(rootpath files/ci_kick.py)",
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(
@@ -354,6 +467,20 @@ py_test(
     env = {
         "SCRIPT": "$(rootpath files/leaderboard.py)",
         "QUERY": "$(rootpath files/leaderboard.sql)",
+    },
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "tla_check_test",
+    srcs = ["tla_check_test.py"],
+    data = [
+        "files/tla_check.py",
+        "//bazel/tla:everystate.sh",
+    ],
+    env = {
+        "SCRIPT": "$(rootpath files/tla_check.py)",
+        "WRAPPER": "$(rootpath //bazel/tla:everystate.sh)",
     },
     deps = ["@pip//pytest"],
 )

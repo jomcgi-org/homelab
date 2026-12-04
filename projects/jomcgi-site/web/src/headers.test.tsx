@@ -12,6 +12,11 @@ const hikes = rule("/hikes");
 const hikesCsp = policy(hikes);
 
 describe("static hosting headers", () => {
+  it("serves the blog feed as Atom", () => {
+    expect(rule("/blog/atom.xml")).toContain(
+      "Content-Type: application/atom+xml; charset=utf-8",
+    );
+  });
   it("permits the analytics script and collector on trips pages", () => {
     for (const path of ["/trips", "/trips/*"]) {
       const directives = policy(rule(path)).split("; ");

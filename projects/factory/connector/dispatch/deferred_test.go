@@ -25,6 +25,16 @@ func (f *fakeItsaplan) Project(context.Context, string) (*itsaplan.Project, erro
 	return f.deferredProject, nil
 }
 
+func (f *fakeItsaplan) ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.archivedReads++
+	if f.archivedErr != nil {
+		return nil, f.archivedErr
+	}
+	return append([]itsaplan.Issue(nil), f.archived...), nil
+}
+
 func (f *fakeItsaplan) ProjectIssues(context.Context, string) ([]itsaplan.Issue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -540,5 +550,196 @@ func TestDeferredUnknownStopOrderNotifiesOnceAcrossRestart(t *testing.T) {
 	}
 	if len(v.its.deferredWrites) != 0 || testutil.ToFloat64(v.m.DeferredStarted) != 0 {
 		t.Fatal("ambiguous request started while awaiting reconciliation")
+	}
+}
+
+// TestBoardReadRecordsTheStoryboardWithheldFlag covers HOME-1163 and
+// HOME-1169: each board read records the storyboard's publish rule per
+// issue, follows label changes, withholds an unknown label, and rewrites no
+// unchanged row. Each archive read reconciles every recorded key: a
+// published or archived key on neither list, an empty board included, is
+// withheld as absent, and factory_reader stops reading it.
+// archiveEvery matches dispatch's hourly archive read.
+const archiveEvery = time.Hour
+
+func TestBoardReadRecordsTheStoryboardWithheldFlag(t *testing.T) {
+	v := deferredEnv(t)
+	v.e.Release()
+	v.cfg.Bindings[0].ItsaplanProject = "HOME"
+	v.e = v.engine("withheld-test")
+	v.its.deferredProject.Labels = append(v.its.deferredProject.Labels, itsaplan.ProjectLabel{ID: 9, Name: "Security"})
+	issue := v.its.issues[118]
+	issue.Identifier, issue.StartDate = "HOME-118", "2099-01-01"
+	v.its.issues[119] = &itsaplan.Issue{ID: 119, ProjectID: 9, Identifier: "OTHER-119"}
+	flag := func() (bool, string, string) {
+		t.Helper()
+		var withheld bool
+		var reason, version string
+		if err := v.st.DB.QueryRow(`SELECT withheld, reason, xmin::text FROM factory_private.issue_withheld WHERE issue_key = 'HOME-118'`).Scan(&withheld, &reason, &version); err != nil {
+			t.Fatal(err)
+		}
+		return withheld, reason, version
+	}
+	v.tick(v.e)
+	withheld, reason, version := flag()
+	if withheld || reason != "" {
+		t.Fatalf("unlabelled HOME issue = %v %q", withheld, reason)
+	}
+	v.tick(v.e)
+	if _, _, again := flag(); again != version {
+		t.Fatalf("an unchanged board rewrote the row: %s -> %s", version, again)
+	}
+	for _, tc := range []struct {
+		labels   []int64
+		withheld bool
+		reason   string
+	}{
+		{[]int64{8, 9}, true, "label:Security"},
+		{[]int64{8, 99}, true, "label:unknown"},
+		{[]int64{8}, false, ""},
+	} {
+		issue.LabelIDs = tc.labels
+		v.tick(v.e)
+		if withheld, reason, _ := flag(); withheld != tc.withheld || reason != tc.reason {
+			t.Errorf("labels %v = %v %q, want %v %q", tc.labels, withheld, reason, tc.withheld, tc.reason)
+		}
+	}
+	// An archived issue keeps its flag, and the archive is read once, not
+	// on every tick.
+	v.its.issues[120] = &itsaplan.Issue{ID: 120, ProjectID: 7, Identifier: "HOME-120"}
+	v.its.archived = []itsaplan.Issue{*issue}
+	delete(v.its.issues, 118)
+	reads := v.its.archivedReads
+	v.tick(v.e)
+	v.tick(v.e)
+	if withheld, reason, _ := flag(); withheld || reason != "archived" {
+		t.Errorf("archived issue = %v %q, want published archived", withheld, reason)
+	}
+	if got := v.its.archivedReads - reads; got != 1 {
+		t.Errorf("archive reads = %d, want 1", got)
+	}
+	// A label added to the archived issue is seen within the hour.
+	v.its.archived[0].LabelIDs = []int64{9}
+	v.clk.Advance(archiveEvery)
+	v.tick(v.e)
+	if withheld, reason, _ := flag(); !withheld || reason != "label:Security" {
+		t.Errorf("archived issue labelled security = %v %q", withheld, reason)
+	}
+	v.its.archived[0].LabelIDs = []int64{8}
+	v.clk.Advance(archiveEvery)
+	v.tick(v.e)
+	// factory_reader reads a key's triage row only while it is published.
+	if _, err := v.st.DB.Exec(`INSERT INTO triage_index (issue_key, issue_id, title, status, description_sha256)
+ VALUES ('HOME-118', 118, 't', 'Todo', 'x'), ('HOME-120', 120, 't', 'Todo', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sql.Open("postgres", strings.Replace(v.dsn, "user=factory_connector", "user=factory_reader", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	readable := func(key string) bool {
+		t.Helper()
+		var n int
+		if err := reader.QueryRow(`SELECT count(*) FROM triage_index WHERE issue_key = $1`, key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	flagOf := func(key string) (bool, string) {
+		t.Helper()
+		var withheld bool
+		var reason string
+		if err := v.st.DB.QueryRow(`SELECT withheld, reason FROM factory_private.issue_withheld WHERE issue_key = $1`, key).Scan(&withheld, &reason); err != nil {
+			t.Fatal(err)
+		}
+		return withheld, reason
+	}
+	if !readable("HOME-118") {
+		t.Fatal("archived published HOME-118 is not readable")
+	}
+	// An archived issue that leaves the archive too, such as one deleted,
+	// is withheld as absent at the next hourly read.
+	v.its.archived = nil
+	v.clk.Advance(archiveEvery)
+	v.tick(v.e)
+	if withheld, reason := flagOf("HOME-118"); !withheld || reason != "absent" || readable("HOME-118") {
+		t.Errorf("archived issue gone from the archive = %v %q, readable %v", withheld, reason, readable("HOME-118"))
+	}
+	// Back on the board, it is published again.
+	v.its.issues[118] = issue
+	v.tick(v.e)
+	if withheld, reason := flagOf("HOME-118"); withheld || reason != "" || !readable("HOME-118") {
+		t.Errorf("issue back on the board = %v %q, readable %v", withheld, reason, readable("HOME-118"))
+	}
+	// A published issue on neither list, such as one moved to INTSEC, is
+	// withheld at once.
+	delete(v.its.issues, 118)
+	v.tick(v.e)
+	if withheld, reason := flagOf("HOME-118"); !withheld || reason != "absent" || readable("HOME-118") {
+		t.Errorf("issue off the board = %v %q, readable %v", withheld, reason, readable("HOME-118"))
+	}
+	v.its.issues[118] = issue
+	v.tick(v.e)
+	// An empty board read reconciles every key too.
+	if !readable("HOME-120") {
+		t.Fatal("published HOME-120 is not readable")
+	}
+	delete(v.its.issues, 118)
+	delete(v.its.issues, 120)
+	v.tick(v.e)
+	for _, key := range []string{"HOME-118", "HOME-120"} {
+		if withheld, reason := flagOf(key); !withheld || reason != "absent" || readable(key) {
+			t.Errorf("%s after an empty board = %v %q, readable %v", key, withheld, reason, readable(key))
+		}
+	}
+	v.its.issues[118] = issue
+	v.tick(v.e)
+	if withheld, reason, _ := flag(); withheld || reason != "" {
+		t.Errorf("issue back on the board = %v %q", withheld, reason)
+	}
+	// Only issues of the read project are recorded.
+	var n int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM factory_private.issue_withheld WHERE issue_key = 'OTHER-119'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("other project rows = %d, %v", n, err)
+	}
+}
+
+// TestWithheldFlagFailureKeepsDeferredStarts covers HOME-1169: an archive
+// read that fails is reported but never stops the binding's deferred starts.
+func TestWithheldFlagFailureKeepsDeferredStarts(t *testing.T) {
+	v := deferredEnv(t)
+	v.its.archivedErr = errors.New("archive unavailable")
+	v.tick(v.e)
+	assertDeferred(t, v)
+	if v.its.archivedReads != 1 {
+		t.Fatalf("archive reads = %d", v.its.archivedReads)
+	}
+}
+
+// TestBoardLabelsRecordedWhileTheArchiveFails covers HOME-1169: a failing
+// archive read never keeps a new security label on the board from being
+// recorded, so the flag fails closed.
+func TestBoardLabelsRecordedWhileTheArchiveFails(t *testing.T) {
+	v := deferredEnv(t)
+	v.e.Release()
+	v.cfg.Bindings[0].ItsaplanProject = "HOME"
+	v.e = v.engine("withheld-archive-test")
+	v.its.deferredProject.Labels = append(v.its.deferredProject.Labels, itsaplan.ProjectLabel{ID: 9, Name: "Security"})
+	issue := v.its.issues[118]
+	issue.Identifier, issue.StartDate = "HOME-118", "2099-01-01"
+	v.its.archivedErr = errors.New("archive unavailable")
+	issue.LabelIDs = []int64{8, 9}
+	v.tick(v.e)
+	var withheld bool
+	var reason string
+	if err := v.st.DB.QueryRow(`SELECT withheld, reason FROM factory_private.issue_withheld WHERE issue_key = 'HOME-118'`).Scan(&withheld, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if !withheld || reason != "label:Security" {
+		t.Fatalf("labelled issue with the archive down = %v %q", withheld, reason)
+	}
+	if v.its.archivedReads == 0 {
+		t.Fatal("the archive was not read")
 	}
 }

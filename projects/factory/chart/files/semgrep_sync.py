@@ -7,8 +7,9 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import sleep
 from uuid import uuid4
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -69,8 +70,19 @@ def request(url, headers, method="GET", body=None):
         headers={**headers, "Content-Type": "application/json"},
         method=method,
     )
-    with urlopen(req, timeout=30) as response:
-        return json.load(response)
+    retries = 3 if method == "GET" else 0
+    for attempt in range(retries + 1):
+        try:
+            with urlopen(req, timeout=30) as response:
+                return json.load(response)
+        except HTTPError as error:
+            if attempt == retries or not 500 <= error.code < 600:
+                raise
+            error.close()
+        except (ConnectionError, TimeoutError, URLError):
+            if attempt == retries:
+                raise
+        sleep(2 ** (attempt + 1))
 
 
 def findings_pages(get, slug, product):

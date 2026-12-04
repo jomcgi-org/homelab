@@ -14,11 +14,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,6 +32,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/lib/pq"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -146,13 +153,15 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 		scrape.MustRegister(success)
 		if refresh(ctx, snapshot) == nil {
 			success.Set(1)
-			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp)
+			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp, snapshot.OldestRefusedSend,
+				snapshot.PendingRecoveryHolds, snapshot.OldestRecoveryHold)
 		}
 		promhttp.HandlerFor(prometheus.Gatherers{reg, scrape}, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 	})
 }
 
 func run(log *slog.Logger) error {
+	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tp, err := tracing.Init(ctx)
@@ -209,7 +218,7 @@ func run(log *slog.Logger) error {
 	}
 	defer st.DB.Close()
 	st.CurrentCrash = currentCrash
-	if err := migrations.Apply(ctx, st.DB); err != nil {
+	if err := applyMigrations(ctx, log, st.DB); err != nil {
 		return err
 	}
 	// factory_sql's logins (HOME-1170) may appear after this start, when
@@ -223,6 +232,13 @@ func run(log *slog.Logger) error {
 			log.Warn("factory_sql reader grants failed", "err", err)
 		} else if made > 0 {
 			log.Info("factory_sql reader grants made", "grants", made)
+		}
+		// factory_reader's embargo cannot cover another role's relation
+		// (HOME-1163); factory-observe refuses its calls while it reads one.
+		if unowned, err := migrations.Unowned(gctx, st.DB); err != nil {
+			log.Warn("factory_sql ownership check failed", "err", err)
+		} else if len(unowned) > 0 {
+			log.Warn("factory_sql cannot secure relations owned by another role", "relations", unowned)
 		}
 	}
 	grantReaders()
@@ -270,7 +286,7 @@ func run(log *slog.Logger) error {
 		review := dispatch.ReviewPolicy{
 			TrustedReviewers: b.TrustedReviewers, MaxReviewRounds: *b.MaxReviewRounds, DoneColumn: b.DoneColumn,
 			MaxRebaseRounds: *b.MaxRebaseRounds, MaxSplitRounds: *b.MaxSplitRounds,
-			DeferAtReviewCap: b.DeferAtReviewCap, MaxRecuts: *b.MaxRecuts,
+			DeferAtReviewCap: b.DeferAtReviewCap, MaxRecuts: *b.MaxRecuts, IdleRetry: *b.IdleRetry,
 			HoldLabels: dispatch.DefaultHoldLabels,
 		}
 		for _, c := range b.RequiredChecks {
@@ -290,6 +306,8 @@ func run(log *slog.Logger) error {
 				KagentAgent: b.KagentAgent, BranchPrefix: b.BranchPrefix,
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
+			ComplexityMap:     b.ComplexityMap,
+			CriteriaHoldFrom:  b.CriteriaHoldFrom,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,
 			Agents:            b.Agents,
@@ -318,12 +336,21 @@ func run(log *slog.Logger) error {
 	// open PR's statuses and check runs every reviewPoll. At most 256
 	// bodies of up to 256 KiB: 64 MiB within the 256 MiB memory limit.
 	githubETags := &github.ETagCache{Max: 256, MaxBody: 256 << 10}
+	// GitHub calls by kind, to compare quota use with and without webhook
+	// wakeups (HOME-1096). Kinds as in the reviewer's metric.
+	githubRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "factory_connector_github_requests_total",
+		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, graphql, error). " +
+			"graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; not_modified is free.",
+	}, []string{"operation", "kind"})
+	reg.MustRegister(githubRequests)
+	observeRequest := func(o github.RequestObservation) { githubRequests.WithLabelValues(o.Operation, o.Kind).Inc() }
 	var gh dispatch.GitHub
 	var quota dispatch.QuotaSource
 	if cfg.BrokerURL != "" {
 		bearer := &kagent.TokenSource{Path: cfg.BrokerTokenFile}
 		gh = &github.Client{
-			BaseURL: cfg.GitHubURL, RateLimit: githubLimits, ETags: githubETags,
+			BaseURL: cfg.GitHubURL, RateLimit: githubLimits, ETags: githubETags, ObserveRequest: observeRequest,
 			Tokens: &github.BrokerTokens{URL: cfg.BrokerURL, Bearer: bearer},
 		}
 		quota = &github.BrokerQuota{URL: cfg.BrokerURL, Bearer: bearer}
@@ -359,6 +386,7 @@ func run(log *slog.Logger) error {
 		ReissueInterval: time.Duration(cfg.File.Intervals.ReissueInterval),
 		DispatchWindow:  time.Duration(cfg.File.Intervals.DispatchWindow),
 		ReviewPoll:      time.Duration(cfg.File.Intervals.ReviewPoll),
+		GitHubFacts:     githubWakeups,
 		Quota:           quota,
 		QuotaStall:      time.Duration(cfg.File.Intervals.QuotaStall),
 		TaskLease:       time.Duration(cfg.File.Intervals.TaskLease),
@@ -376,6 +404,9 @@ func run(log *slog.Logger) error {
 		PlannerSchedules:      cfg.File.PlannerSchedules,
 		PlannerTracked:        cfg.File.PlannerTracked,
 		Planner:               plannerRuntime(cfg.File.Planner),
+		FixVerdicts:           fixVerdicts(cfg.File.FixVerdicts),
+		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
+		SessionMerges:         sessionMerges(cfg.File.SessionMerges),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,
@@ -406,6 +437,15 @@ func run(log *slog.Logger) error {
 	// messages. Unset, decisions stay pending.
 	if f := os.Getenv("FACTORY_CONNECTOR_JOE_ARCHIVE_URL_FILE"); f != "" {
 		eng.JoeMessages = &dispatch.ArchiveMessages{URLFile: f}
+	}
+	// Fix verdicts read the rollout from the factory's Argo CD Application
+	// (HOME-1522).
+	if fv := cfg.File.FixVerdicts; fv != nil {
+		releases, err := newArgoRelease(fv.ArgoNamespace, fv.ArgoApplication)
+		if err != nil {
+			return err
+		}
+		eng.Releases = releases
 	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
 	// The engine's poll loop is the only caller, so the map needs no lock.
@@ -484,7 +524,7 @@ func run(log *slog.Logger) error {
 	var statusGitHub status.GitHub
 	if cfg.BrokerURL != "" {
 		reader := &github.Client{
-			BaseURL: cfg.GitHubURL, HTTP: statusHTTP, RateLimit: githubLimits, ETags: githubETags,
+			BaseURL: cfg.GitHubURL, HTTP: statusHTTP, RateLimit: githubLimits, ETags: githubETags, ObserveRequest: observeRequest,
 			Tokens: &github.BrokerTokens{
 				URL: cfg.BrokerURL, HTTP: statusHTTP,
 				Bearer: &kagent.TokenSource{Path: cfg.BrokerTokenFile},
@@ -528,10 +568,12 @@ func run(log *slog.Logger) error {
 		decision.Projects = append(decision.Projects, b.ItsaplanProject)
 	}
 	statusMux := http.NewServeMux()
+	registerStoryboardRoute(statusMux, kube, storyboardNarrative(cfg.KagentURL, tokens, beginAttempt))
 	statusMux.Handle("/status", statusHandler)
 	statusMux.Handle("POST /decide", decisionAccess(kube, decision))
 	statusServer := &http.Server{
 		Addr: cfg.StatusAddr, Handler: statusMux,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second,
 	}
 	go func() {
@@ -653,8 +695,26 @@ func run(log *slog.Logger) error {
 		cancel(err)
 	}()
 
+	// With GitHub webhook wakeups, a committed fact starts a tick at once
+	// instead of at the next poll (HOME-1096).
+	var wake <-chan *pq.Notification
+	if githubWakeups {
+		listener := pq.NewListener(cfg.DatabaseURL, time.Second, time.Minute, func(_ pq.ListenerEventType, err error) {
+			if err != nil {
+				log.Warn("GitHub state listener", "error", err)
+			}
+		})
+		defer listener.Close()
+		go func() {
+			if err := listener.Listen("github_state"); err != nil {
+				log.Warn("cannot listen for GitHub state", "error", err)
+			}
+		}()
+		wake = listener.Notify
+	}
 	tick := time.NewTicker(time.Duration(cfg.File.Intervals.Poll))
 	defer tick.Stop()
+	var lastTick time.Time
 	smokeDone := false
 	for {
 		if !smokeDone {
@@ -664,6 +724,7 @@ func run(log *slog.Logger) error {
 				smokeDone = true
 			}
 		}
+		lastTick = time.Now()
 		if err := eng.Tick(ctx); err != nil {
 			if errors.Is(err, store.ErrNotWriter) {
 				// Another process took over; exit so nothing writes twice.
@@ -680,8 +741,82 @@ func run(log *slog.Logger) error {
 			}
 			return context.Canceled
 		case <-tick.C:
+		case <-wake:
+			// Gather the rest of a CI burst into one tick, and start wake
+			// ticks at least 2 s apart: every phase runs on each tick.
+			gather := time.After(max(250*time.Millisecond, 2*time.Second-time.Since(lastTick)))
+		burst:
+			for {
+				select {
+				case <-wake:
+				case <-gather:
+					break burst
+				case <-ctx.Done():
+					break burst
+				}
+			}
 		}
 	}
+}
+
+// storyboardNarrative accepts facts only. The connector owns the destination,
+// operation, message identity and credentials used at the trusted listener.
+func storyboardNarrative(base string, tokens *kagent.TokenSource, begin func(context.Context, string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		facts, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil || !json.Valid(facts) {
+			http.Error(w, "invalid narrative input", http.StatusBadRequest)
+			return
+		}
+		id := fmt.Sprintf("storyboard/%x", sha256.Sum256(append([]byte(r.Header.Get("X-Storyboard-Attempt")+"\x00"), facts...)))
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "SendMessage", "params": map[string]any{
+			"configuration": map[string]bool{"returnImmediately": false},
+			"message":       map[string]any{"messageId": id, "role": "ROLE_USER", "parts": []map[string]string{{"text": string(facts)}}},
+		}})
+		if err != nil {
+			http.Error(w, "encoding failed", 500)
+			return
+		}
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+"/agents/storyboard-agent/storyboard", bytes.NewReader(body))
+		if err != nil {
+			http.Error(w, "invalid upstream", 500)
+			return
+		}
+		token, err := tokens.Token()
+		if err != nil {
+			http.Error(w, "upstream credential unavailable", 503)
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("A2A-Version", "1.0")
+		client := http.Client{Timeout: 95 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(100 * time.Second)); err != nil {
+			http.Error(w, "deadline unavailable", 500)
+			return
+		}
+		if err := begin(req.Context(), id); err != nil {
+			http.Error(w, "writer unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			http.Error(w, "agent unavailable", 502)
+			return
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			http.Error(w, "agent request failed", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, io.LimitReader(res.Body, 131073))
+	}
+}
+
+func registerStoryboardRoute(mux *http.ServeMux, kube kubernetes.Interface, dispatch http.Handler) {
+	reviewer := auth.Reviewer{Client: kube, Audience: "factory-storyboard-narrative"}
+	mux.Handle("POST /storyboard/narrative", reviewer.Require([]string{"system:serviceaccount:factory:factory-storyboard"}, dispatch))
 }
 
 func decisionAccess(kube kubernetes.Interface, handler http.Handler) http.Handler {
@@ -710,9 +845,52 @@ func plannerRuntime(p *config.Planner) *dispatch.PlannerRuntime {
 	if p == nil {
 		return nil
 	}
-	return &dispatch.PlannerRuntime{
+	rt := &dispatch.PlannerRuntime{
 		AgentKey:   p.AgentKey,
 		Agent:      kagent.AgentRef{Namespace: p.KagentNamespace, Name: p.KagentAgent},
 		RunTimeout: time.Duration(p.RunTimeout),
+	}
+	for name, a := range p.Agents {
+		if rt.Agents == nil {
+			rt.Agents = map[string]kagent.AgentRef{}
+		}
+		rt.Agents[name] = kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}
+	}
+	return rt
+}
+
+// applyMigrations retries migrations.Apply in process. A first apply of
+// HOME-1163 takes short table locks that a long read can refuse (lock
+// timeout or deadlock); each migration rolls back whole, so a retry is safe,
+// and the pod does not crash-loop on a busy minute.
+func applyMigrations(ctx context.Context, log *slog.Logger, db *sql.DB) error {
+	const tries = 6
+	wait := 5 * time.Second
+	var err error
+	for i := 1; i <= tries; i++ {
+		if err = migrations.Apply(ctx, db); err == nil {
+			return nil
+		}
+		if i == tries {
+			break
+		}
+		log.Warn("migrations failed; retrying", "try", i, "of", tries, "in", wait, "err", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 60*time.Second)
+	}
+	return err
+}
+
+func sessionMerges(c *config.SessionMerges) *dispatch.SessionMerges {
+	if c == nil {
+		return nil
+	}
+	return &dispatch.SessionMerges{
+		Project: c.Project, Interval: time.Duration(c.Interval), Lookback: time.Duration(c.Lookback),
+		StuckAfter: time.Duration(c.StuckAfter), SessionUser: c.SessionUser,
 	}
 }

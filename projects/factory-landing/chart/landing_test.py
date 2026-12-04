@@ -109,6 +109,21 @@ def test_private_status_app():
     )
     before["CiliumNetworkPolicy"]["spec"]["egress"] = egress
 
+    selector = before["Deployment"]["spec"]["selector"]
+    assert pod.pop("topologySpreadConstraints") == [
+        {
+            "maxSkew": 1,
+            "topologyKey": "kubernetes.io/hostname",
+            "whenUnsatisfiable": "ScheduleAnyway",
+            "labelSelector": selector,
+        }
+    ]
+    assert docs.pop("PodDisruptionBudget") == {
+        "apiVersion": "policy/v1",
+        "kind": "PodDisruptionBudget",
+        "metadata": {"name": "factory-landing"},
+        "spec": {"maxUnavailable": 1, "selector": selector},
+    }
     assert docs.pop("ServiceAccount")["metadata"]["name"] == "factory-landing"
     assert pod.pop("serviceAccountName") == "factory-landing"
     assert pod.pop("volumes") == [

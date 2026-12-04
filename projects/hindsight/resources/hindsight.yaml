@@ -68,6 +68,8 @@ spec:
             - name: http
               containerPort: 8888
           env:
+            - name: HINDSIGHT_API_WORKER_ID
+              value: hindsight
             - name: HINDSIGHT_API_PORT
               value: "8888"
             - name: HINDSIGHT_API_DATABASE_URL

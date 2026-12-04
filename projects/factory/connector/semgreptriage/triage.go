@@ -1,5 +1,5 @@
 // Package semgreptriage is the Semgrep API write-back that services share:
-// the reviewer's PR-time triage (HOME-121) and the daily INTSEC triage
+// the reviewer's PR-time triage (HOME-121) and the INTSEC triage
 // (HOME-86). The caller holds the key and chooses the finding ID itself;
 // model text never reaches the ID or the triage state.
 package semgreptriage
@@ -23,7 +23,7 @@ const Base = "https://semgrep.dev/api/v1/deployments"
 // Ignore marks one finding Ignored with a reason and a note. It returns the
 // IDs that Semgrep reports as triaged, and true only when that is exactly
 // the requested ID. The reviewer's PR-time triage uses this strict check.
-// issueType is "sast" or "sca".
+// issueType is "sast", "sca" or "secrets".
 func Ignore(ctx context.Context, client *http.Client, key, org, issueType string, id int64, reason, note string) ([]int64, bool) {
 	ids, ok := post(ctx, client, key, org, issueType, id, reason, note)
 	return ids, ok && len(ids) == 1 && ids[0] == id
@@ -39,7 +39,7 @@ func IgnoreIncluding(ctx context.Context, client *http.Client, key, org, issueTy
 }
 
 func post(ctx context.Context, client *http.Client, key, org, issueType string, id int64, reason, note string) ([]int64, bool) {
-	if key == "" || org == "" || id <= 0 || (issueType != "sast" && issueType != "sca") {
+	if key == "" || org == "" || id <= 0 || (issueType != "sast" && issueType != "sca" && issueType != "secrets") {
 		return nil, false
 	}
 	body, _ := json.Marshal(map[string]any{"issue_type": issueType, "limit": 1, "issue_ids": []int64{id}, "new_triage_state": "ignored", "new_triage_reason": reason, "new_note": note})

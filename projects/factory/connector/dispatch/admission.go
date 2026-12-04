@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
@@ -169,6 +171,50 @@ func (e *Engine) admissionIssue(ctx context.Context, r *store.Run, id int64) (*i
 	return is, err
 }
 
+const criteriaReason = "Run held until the issue description has a countable Done when list from a trusted editor."
+
+func (e *Engine) admitCriteria(ctx context.Context, r *store.Run, b *Binding, issue *itsaplan.Issue) (bool, error) {
+	var exempt bool
+	err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM activation_followup WHERE issue_id=$1
+		UNION ALL
+		SELECT 1 FROM planner_proposal WHERE issue_id=$1 OR (issue_id IS NULL AND issue_key=$2)
+	)`, issue.ID, issue.Identifier).Scan(&exempt)
+	if err != nil || exempt {
+		return exempt, err
+	}
+	if len(criteria.Parse(issue.Description, false)) > 0 {
+		var authors []string
+		err := e.readAdmission(ctx, r, "criteria-authors", r.IssueKey, func(ctx context.Context) error {
+			var err error
+			authors, err = e.its.IssueTextAuthors(ctx, issue)
+			return err
+		})
+		if err != nil {
+			return false, e.admissionFailure(ctx, r, criteriaReason, err)
+		}
+		if len(authors) == 2 && authors[1] != "" {
+			var project *itsaplan.Project
+			err = e.readAdmission(ctx, r, "criteria-members", b.ItsaplanProject, func(ctx context.Context) error {
+				var err error
+				project, err = e.its.GetProject(ctx, b.ItsaplanProject)
+				return err
+			})
+			if err != nil {
+				return false, e.admissionFailure(ctx, r, criteriaReason, err)
+			}
+			if project != nil && issue.ProjectID > 0 && project.Project.ID == issue.ProjectID && project.Project.Key == b.ItsaplanProject {
+				for _, a := range project.Assignees {
+					if a.UserID == authors[1] && a.Kind == "member" && (a.Username == "joe" || a.Username == "joesessions") {
+						return true, nil
+					}
+				}
+			}
+		}
+	}
+	return false, e.holdAdmission(ctx, r, criteriaReason, []admissionNotice{{key: fmt.Sprintf("comment/admission/criteria/%d", r.ID), issueID: issue.ID, body: criteriaReason}})
+}
+
 func (e *Engine) admissionColumns(ctx context.Context, r *store.Run, project string) ([]itsaplan.Column, error) {
 	var columns []itsaplan.Column
 	err := e.readAdmission(ctx, r, "columns", project, func(callCtx context.Context) error {
@@ -253,10 +299,14 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	if done, err := e.terminalRoot(ctx, r, states[root.ColumnID]); err != nil || done {
 		return false, err
 	}
+	if withdrawn(root, states[root.ColumnID]) {
+		return false, e.failRun(ctx, e.st.DB, r, "delivery stopped: the issue has no delegate, so its delegation was withdrawn")
+	}
 	if states[root.ColumnID] == "" {
 		return false, e.holdAdmission(ctx, r, "Waiting for the issue's current workflow state.", nil)
 	}
-	if strings.TrimSpace(root.Description) == "" {
+	criteriaEnabled := !b.CriteriaHoldFrom.IsZero() && !r.CreatedAt.Before(b.CriteriaHoldFrom)
+	if !criteriaEnabled && strings.TrimSpace(root.Description) == "" {
 		return false, e.holdAdmission(ctx, r, "Waiting for an issue brief: the description is empty.", []admissionNotice{briefNotice(r)})
 	}
 	issues := map[int64]*itsaplan.Issue{root.ID: root}
@@ -395,6 +445,12 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 		sort.Strings(waiting)
 		return false, e.holdAdmission(ctx, r, "Waiting for completed blockers: "+strings.Join(waiting, ", ")+".", notices)
 	}
+	if criteriaEnabled {
+		ok, err := e.admitCriteria(ctx, r, b, current)
+		if !ok || err != nil {
+			return false, err
+		}
+	}
 	if strings.TrimSpace(current.Description) == "" {
 		return false, e.holdAdmission(ctx, r, "Waiting for an issue brief: the description is empty.", []admissionNotice{briefNotice(r)})
 	}
@@ -434,6 +490,14 @@ func (e *Engine) terminalRoot(ctx context.Context, r *store.Run, state string) (
 		return false, err
 	}
 	return true, e.failRun(ctx, e.st.DB, r, "delivery stopped: the issue is in a "+state+" column")
+}
+
+// withdrawn reports an issue that a person moved back to the backlog with
+// no delegate before its run started, as Joe's deferral does (HOME-1557).
+// Removing the delegate does not end the run in itsaplan, so admission ends
+// it instead of holding it forever.
+func withdrawn(is *itsaplan.Issue, state string) bool {
+	return state == "backlog" && (is.DelegateUserID == nil || *is.DelegateUserID == "")
 }
 
 func sameBlockers(a, b *itsaplan.Issue) bool {
@@ -581,6 +645,21 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 		timestamp = float64(oldest.Time.Unix())
 	}
 	snapshot.OldestPRCreateTimestamp.Set(timestamp)
+	refused, err := e.st.OldestRefusedSend(ctx)
+	if err != nil {
+		return err
+	}
+	timestamp = 0
+	if !refused.IsZero() {
+		timestamp = float64(refused.Unix())
+	}
+	snapshot.OldestRefusedSend.Set(timestamp)
+	pending, age, err := e.st.PendingRecoveries(ctx)
+	if err != nil {
+		return err
+	}
+	snapshot.PendingRecoveryHolds.Set(float64(pending))
+	snapshot.OldestRecoveryHold.Set(age)
 	return nil
 }
 

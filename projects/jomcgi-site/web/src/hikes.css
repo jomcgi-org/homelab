@@ -10,9 +10,8 @@
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
-.hikes-page button,
-.hikes-page input,
-.hikes-page select {
+.hikes-page > p > button,
+.hikes-map button {
   min-height: 44px;
   max-width: 100%;
   padding: 0.5rem 0.75rem;
@@ -21,12 +20,13 @@
   background: var(--color-background-surface);
   border: 1px solid var(--color-border-emphasized);
 }
-.hikes-page button,
+.hikes-page > p > button,
+.hikes-map button,
 .hikes-page summary {
   cursor: pointer;
 }
-.hikes-page button:hover,
-.hikes-page button[aria-pressed="true"] {
+.hikes-page > p > button:hover,
+.hikes-map button:hover {
   background: var(--color-background-muted);
   font-weight: 700;
 }
@@ -45,13 +45,6 @@
   align-items: end;
   gap: 0.75rem;
   margin-block: 1rem;
-}
-.hikes-controls label {
-  display: grid;
-  gap: 0.25rem;
-}
-.hikes-limits input {
-  width: 9rem;
 }
 .hikes-days {
   display: flex;
@@ -105,7 +98,7 @@
   gap: 0.5rem;
   margin-block: 0.5rem;
 }
-.hikes-results span,
+.hikes-results li > span,
 .hikes-credits {
   color: var(--color-text-secondary);
 }

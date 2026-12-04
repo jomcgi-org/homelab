@@ -39,7 +39,8 @@ const INTRO = `# Joe McGinley
 ## Scotland connector
 
 - [Scotland connector](${PUBLIC_BASE}/scotland): free, read-only MCP server and REST API for planning and checking Scottish trips. \`plan\` takes a point and up to seven days and returns, for each day, the Walkhighlands walks that fit the weather and the best road-accessible dark-sky sites for the night, each with a go or marginal verdict and its reason, or a note saying why nothing suits. \`check\` takes named walks on dates or points on nights and says whether each is on (go, marginal, no, or unknown past the hourly forecast), when, and what else suits. Pass coordinates; no sign-up or key.
-- MCP endpoint: https://scotland-mcp.jomcgi.dev/mcp (Streamable HTTP, tools \`plan\` and \`check\`)
+- MCP endpoint: https://scotland-mcp.jomcgi.dev/mcp (Streamable HTTP, tools with published data: \`plan\`, \`check\`, \`light\` and \`outlook\`)
+- Data sources: MET Norway, Copernicus CERRA, OpenStreetMap, Natural Earth, Walkhighlands, Met Office weather warnings (Met Office website terms of use (RSS)), Met Office UKV (CC BY-SA 4.0), OS Open Names and OS Boundary-Line (Open Government Licence v3.0).
 - Claude Code plugin: \`claude plugin marketplace add ${PUBLIC_BASE}/scotland/marketplace.json\`, then \`claude plugin install scotland@jomcgi\`
 - [OpenAPI spec](https://scotland-mcp.jomcgi.dev/v1/openapi.json): the REST contract
 - [Method](https://scotland-mcp.jomcgi.dev/v1/method): how verdicts are decided, and the data sources to credit
@@ -73,4 +74,41 @@ export function llms(posts) {
 
 export function webmanifest() {
   return manifest("jomcgi.dev", "jomcgi");
+}
+
+function xml(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function atom(posts) {
+  const published = posts
+    .filter((post) => post.published !== false)
+    .sort(
+      (a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug),
+    );
+  const blog = PUBLIC_BASE + "/blog";
+  const entries = published.map(({ slug, date, title, summary }) => {
+    const url = blog + "/" + encodeURIComponent(slug);
+    return `  <entry>
+    <id>${url}</id>
+    <title>${xml(title)}</title>
+    <link href="${url}" />
+    <updated>${new Date(date).toISOString()}</updated>
+    <summary>${xml(summary)}</summary>
+  </entry>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Joe McGinley’s Blog</title>
+  <author><name>Joe McGinley</name></author>
+  <id>${blog}/atom.xml</id>
+  <link rel="self" href="${blog}/atom.xml" />
+  <link href="${blog}" />
+  <updated>${new Date(published[0]?.date ?? 0).toISOString()}</updated>
+${entries.join("\n")}
+</feed>
+`;
 }

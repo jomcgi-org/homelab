@@ -8,13 +8,14 @@ import copy
 import importlib.util
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
+
+from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
@@ -98,13 +99,18 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445).
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
     ]
     for override in overrides or []:
         argv += ["--set", override]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return [d for d in yaml.safe_load_all(result.stdout) if d]
+    return render_chart(argv)
 
 
 def _ours(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -171,7 +177,7 @@ def test_images_are_upstream_by_digest() -> None:
         image = _one(docs, "Deployment", f"factory-itsaplan-{component}")["spec"][
             "template"
         ]["spec"]["containers"][0]["image"]
-        assert image.startswith(f"ghcr.io/croffasia/itsaplan-{component}:1.10.0@")
+        assert image.startswith(f"ghcr.io/croffasia/itsaplan-{component}:1.13.0@")
 
 
 @pytest.mark.parametrize("broker_enabled", [True, False])
@@ -853,6 +859,98 @@ def test_disabled_triage_fix_agent_drops_to_read(bootstrap):
     } == {("work_items", "read")}
 
 
+def test_tla_agent_gets_home_read_create_and_comment_only(bootstrap, monkeypatch):
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [
+        {"username": "factory-tla", "name": "Scheduled TLA+ check"}
+    ]
+    published = []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append((name, data))
+    )
+    bootstrap.ensure_agents(api, 1, 3)
+    name, data = published[0]
+    assert name.endswith("factory-tla")
+    assert data["projectKey"] == "HOME"
+    assert api.agent["projects"] == [{"id": 3}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    assert api.role["name"] == "TLA check tickets"
+    assert api.member["roleId"] == api.role["id"]
+    # itsaplan checks work_items edit for a comment on a repeat failure.
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read"), ("work_items", "create"), ("work_items", "edit")}
+
+
+def test_disabled_tla_agent_drops_to_read(bootstrap):
+    api = ReviewerBootstrapAPI()
+    api.agents["factory-tla"] = {"id": 9, "username": "factory-tla"}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == "TLA check tickets"
+    assert {
+        (r, a)
+        for r, actions in api.role["permissions"].items()
+        for a, allowed in actions.items()
+        if allowed
+    } == {("work_items", "read")}
+
+
+def test_tla_agent_cannot_be_read_only(bootstrap):
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [
+        {"username": "factory-tla", "name": "x", "readOnly": True}
+    ]
+    with pytest.raises(SystemExit, match="cannot be a readOnly agent"):
+        bootstrap.ensure_agents(api, 1, 3)
+
+
+def test_tla_checks_provision_their_tracker_agent() -> None:
+    off = json.loads(
+        _one(_render(), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    assert "factory-tla" not in [a["username"] for a in off["agents"]]
+    docs = _render(["tlaChecks.enabled=true"])
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    (agent,) = [a for a in config["agents"] if a["username"] == "factory-tla"]
+    assert not agent.get("readOnly")
+    assert not agent.get("triggerOnAssign") and not agent.get("triggerOnMention")
+    assert config["coordinator"] != "factory-tla"
+    role = _one(docs, "Role", "factory-itsaplan-bootstrap")["rules"]
+    assert "factory-itsaplan-agent-factory-tla" in role[1]["resourceNames"]
+    # The report reads the key the bootstrap writes.
+    for mode in ("hourly", "daily"):
+        job = _one(docs, "CronJob", f"factory-tla-{mode}")
+        pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        (report,) = [c for c in pod["containers"] if c["name"] == "report"]
+        (key,) = [e for e in report["env"] if e["name"] == "PLAN_KEY"]
+        assert key["valueFrom"]["secretKeyRef"] == {
+            "name": "factory-itsaplan-agent-factory-tla",
+            "key": "apiKey",
+        }
+    # No connector agent may use the TLA key.
+    connector = _one(docs, "ConfigMap", "factory-connector")
+    assert "factory-tla" not in json.dumps(connector["data"])
+
+
+def test_tla_agent_name_is_reserved() -> None:
+    with pytest.raises(RuntimeError, match="reserved for the scheduled TLA"):
+        _render(
+            [
+                "connector.enabled=false",
+                "reviewer.goalReasons.enabled=false",
+                "itsaplan.bootstrap.agents[0].username=factory-tla",
+                "itsaplan.bootstrap.agents[0].name=x",
+            ]
+        )
+
+
 def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypatch):
     api = ReviewerBootstrapAPI()
     api.fail_role = True
@@ -1065,7 +1163,13 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
         (_DEPENDABOT_ON, True),
     )
     for flag, on in cases:
-        docs = _render(["semgrepSync.enabled=true", *flag])
+        # Start from "off": the deploy values turn Dependabot on (HOME-1161).
+        off = [
+            "semgrepSync.dependabot.enabled=false",
+            "semgrepSync.dependabot.appId=",
+            "semgrepSync.dependabot.installationId=",
+        ]
+        docs = _render(["semgrepSync.enabled=true", *off, *flag])
         spec = _one(docs, "CronJob", name)["spec"]["jobTemplate"]["spec"]
         (container,) = spec["template"]["spec"]["containers"]
         tokens = [v for v in container["env"] if v["name"] == "DEPENDABOT_TOKEN"]
@@ -1083,14 +1187,25 @@ def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
         ]
         if on:
             (token,) = tokens
+            # Optional, so a failed mint cannot stop the Semgrep sync.
             assert token["valueFrom"]["secretKeyRef"] == {
                 "name": "factory-dependabot-sync-token",
                 "key": "token",
+                "optional": True,
             }
             assert fqdns == ["semgrep.dev", "api.github.com"]
             assert {d["kind"] for d in minting} == _DEPENDABOT_KINDS
         else:
             assert tokens == [] and fqdns == ["semgrep.dev"] and minting == []
+
+
+def test_deploy_values_turn_dependabot_on():
+    deploy = yaml.safe_load(
+        (Path(__file__).parents[1] / "deploy" / "values.yaml").read_text()
+    )
+    dependabot = deploy["semgrepSync"]["dependabot"]
+    assert dependabot["enabled"] is True
+    assert dependabot["appId"].isdigit() and dependabot["installationId"].isdigit()
 
 
 def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name():

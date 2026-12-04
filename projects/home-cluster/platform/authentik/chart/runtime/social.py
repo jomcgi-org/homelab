@@ -4,6 +4,7 @@ from base64 import b32decode
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from datetime import timedelta
 from time import sleep, time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from django.db import connections
 from requests import Session
 from django.test import Client
 from django.urls import reverse
+from django.utils.timezone import now
 
 from authentik.blueprints.v1.importer import Importer
 from authentik.core.models import Application, AuthenticatedSession, Group, User
@@ -20,6 +22,7 @@ from authentik.policies.denied import AccessDeniedResponse
 from authentik.policies.engine import PolicyEngine
 from authentik.sources.oauth.clients.oauth2 import OAuth2Client
 from authentik.stages.authenticator.oath import totp
+from authentik.stages.invitation.models import Invitation
 
 for filename in (
     "factory-auth.yaml",
@@ -74,13 +77,18 @@ def sessions(username):
 
 
 def callback(
-    browser, identifier, email="friend@example.org", provider="discord", guilds=()
+    browser,
+    identifier,
+    email="friend@example.org",
+    provider="discord",
+    guilds=(),
+    verified=True,
 ):
     profile = {
         "id": identifier,
         "username": "friend",
         "email": email,
-        "verified_email" if provider == "google" else "verified": True,
+        "verified_email" if provider == "google" else "verified": verified,
         "name": "Friend",
     }
     with (
@@ -106,13 +114,36 @@ def executor(flow):
     )
 
 
-def advance(browser, response):
+def advance(browser, response, choose_totp=True):
     # Silent stages redirect back to the same executor URL. Each redirect
     # consumes a stage, so Django's generic redirect-cycle check is unsuitable.
     for _ in range(20):
         if response.status_code != 302:
             assert response.status_code == 200
-            return response.json()
+            challenge = response.json()
+            options = challenge.get("configuration_stages") or []
+            if (
+                choose_totp
+                and challenge["component"] == "ak-stage-authenticator-validate"
+                and options
+                and not challenge.get("device_challenges")
+            ):
+                # MFA setup offers a passkey or TOTP; these tests enrol TOTP.
+                stage = next(
+                    option
+                    for option in options
+                    if option["meta_model_name"].endswith("authenticatortotpstage")
+                )
+                response = browser.post(
+                    response.request["PATH_INFO"],
+                    {
+                        "component": challenge["component"],
+                        "selected_stage": stage["pk"],
+                    },
+                    content_type="application/json",
+                )
+                continue
+            return challenge
         response = browser.get(response.url)
     raise AssertionError("Flow did not reach a challenge or complete")
 
@@ -362,3 +393,83 @@ def exercise_mfa_waiver():
 
 
 exercise_mfa_waiver()
+
+
+def exercise_household_invite():
+    # An invitation with a household_email lets that verified Google address
+    # through to MFA, then adds household and deletes the invitation.
+    inviter = User.objects.create(username="household-inviter")
+
+    def invite(name, email, expires=timedelta(days=7)):
+        return Invitation.objects.create(
+            name=name,
+            created_by=inviter,
+            expires=now() + expires,
+            fixed_data={"household_email": email},
+        )
+
+    def enroll(identifier, email, verified=True):
+        browser = Client(HTTP_HOST="localhost")
+        response = callback(browser, identifier, email, "google", verified=verified)
+        assert response.status_code == 302
+        advance(browser, browser.get(executor("enrollment")))
+        return User.objects.get(username="google-" + identifier)
+
+    def sign_in(identifier, email, verified=True):
+        browser = Client(HTTP_HOST="localhost")
+        return browser, callback(
+            browser, identifier, email, "google", verified=verified
+        )
+
+    household = Group.objects.get(name="household")
+    url = executor("authentication")
+
+    # The account exists before the invitation: no groups, pending access.
+    user = enroll("81", "invitee@example.org")
+    assert not user.groups.exists()
+    assert isinstance(sign_in("81", "invitee@example.org")[1], AccessDeniedResponse)
+
+    # An unverified address and a different address are not matched.
+    invite("invitee", "Invitee@Example.org")
+    assert isinstance(
+        sign_in("81", "invitee@example.org", verified=False)[1], AccessDeniedResponse
+    )
+    other = enroll("82", "other@example.org")
+    assert isinstance(sign_in("82", "other@example.org")[1], AccessDeniedResponse)
+    assert not other.groups.exists()
+
+    # MFA setup offers a passkey and TOTP.
+    browser, response = sign_in("81", "invitee@example.org")
+    picker = advance(browser, browser.get(url), choose_totp=False)
+    assert picker["component"] == "ak-stage-authenticator-validate", picker
+    assert sorted(o["meta_model_name"] for o in picker["configuration_stages"]) == [
+        "authentik_stages_authenticator_totp.authenticatortotpstage",
+        "authentik_stages_authenticator_webauthn.authenticatorwebauthnstage",
+    ]
+
+    # The matching address reaches MFA; the grant comes after it.
+    browser, response = sign_in("81", "invitee@example.org")
+    assert response.status_code == 302
+    challenge = advance(browser, browser.get(url))
+    assert challenge["component"] == "ak-stage-authenticator-totp", challenge
+    assert not User.objects.get(pk=user.pk).groups.exists()
+    finish_setup(browser, url, challenge)
+    assert sessions("google-81") == 1
+    assert list(user.groups.values_list("name", flat=True)) == ["household"]
+    assert not Invitation.objects.filter(name="invitee").exists()
+
+    # The used invitation grants nothing on a later sign-in.
+    user.groups.remove(household)
+    browser, response = sign_in("81", "invitee@example.org")
+    challenge = advance(browser, browser.get(url))
+    assert challenge["component"] == "ak-stage-authenticator-validate", challenge
+    assert not user.groups.exists()
+
+    # An expired invitation grants nothing.
+    late = enroll("83", "late@example.org")
+    invite("late", "late@example.org", expires=timedelta(minutes=-1))
+    assert isinstance(sign_in("83", "late@example.org")[1], AccessDeniedResponse)
+    assert not late.groups.exists()
+
+
+exercise_household_invite()

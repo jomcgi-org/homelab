@@ -23,6 +23,8 @@ type DeliveryMetrics struct {
 	Windows  []MetricsWindow `json:"windows"`
 	Open     OpenWork        `json:"open"`
 	Outliers Outliers        `json:"outliers"`
+	// FixVerdicts lists the filed fixes and their verdicts (HOME-1522).
+	FixVerdicts []FixVerdictRow `json:"fix_verdicts"`
 }
 
 // MetricsWindow holds the PRs merged in [From, To).
@@ -175,6 +177,9 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 	}
 	m.Outliers = outliers(current)
 	if m.Open, err = s.openWork(ctx, q, now); err != nil {
+		return nil, err
+	}
+	if m.FixVerdicts, err = s.FixVerdicts(ctx, q.Project); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -361,8 +366,9 @@ func (m *DeliveryMetrics) Encode(max int) ([]byte, error) {
 	o := c.Outliers
 	open := c.Open
 	lists := []*[]ItemRow{&o.ByReviews, &o.ByTokens, &o.ByHours, &open.Oldest, &open.AtCap}
+	fixes := c.FixVerdicts
 	for {
-		c.Outliers, c.Open = o, open
+		c.Outliers, c.Open, c.FixVerdicts = o, open, fixes
 		raw, err := json.Marshal(c)
 		if err != nil {
 			return nil, err
@@ -376,6 +382,11 @@ func (m *DeliveryMetrics) Encode(max int) ([]byte, error) {
 				*l = (*l)[:len(*l)-1]
 				shrunk = true
 			}
+		}
+		// Open fixes sort first, so the oldest decided verdict goes first.
+		if len(fixes) > 0 {
+			fixes = fixes[:len(fixes)-1]
+			shrunk = true
 		}
 		if !shrunk {
 			return nil, fmt.Errorf("delivery metrics: %d bytes without item rows, limit %d", len(raw), max)

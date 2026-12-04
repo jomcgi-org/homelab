@@ -79,3 +79,34 @@ func (e *Engine) ServeQueue(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(snapshot)
 }
+
+// mergeSnapshot replaces the focused PRs' entries of old with those of a
+// focused pass, including an older head's entry of a PR the pass reports.
+// The merged order is not the scheduling order, so the merged snapshot is
+// never complete and its positions are not shown; a full pass restores both.
+func mergeSnapshot(old, part QueueSnapshot, focus *Focus) QueueSnapshot {
+	type pullRequest struct {
+		repository string
+		number     int
+	}
+	reported := map[pullRequest]bool{}
+	for _, en := range append(slices.Clone(part.Waiting), part.QuotaHeld...) {
+		reported[pullRequest{en.Repository, en.PullRequest}] = true
+	}
+	keep := func(entries []QueueEntry) []QueueEntry {
+		out := make([]QueueEntry, 0, len(entries))
+		for _, en := range entries {
+			if !focus.PRs[en.PullRequest] && !focus.Heads[en.Head] && !reported[pullRequest{en.Repository, en.PullRequest}] {
+				out = append(out, en)
+			}
+		}
+		return out
+	}
+	merged := QueueSnapshot{ObservedAt: part.ObservedAt}
+	merged.Waiting = append(keep(old.Waiting), part.Waiting...)
+	merged.QuotaHeld = append(keep(old.QuotaHeld), part.QuotaHeld...)
+	for i := range merged.Waiting {
+		merged.Waiting[i].Position = i + 1
+	}
+	return merged
+}

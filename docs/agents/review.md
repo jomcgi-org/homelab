@@ -16,6 +16,14 @@ required checks cover the current head: the reviewer service for the
 `factory review` check. A passing review permits landing. Whether and when
 to land stays with the landing owner, and a hold on landing still applies.
 
+On a docs, test or spike PR, the goal check's criterion findings advise and
+do not block
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)).
+The service sets the class from the changed paths and the trusted issue
+title, never from PR text or labels (`projects/factory/REVIEW.md` "What the
+agent sees"). The stated-problem finding, the code review and the human gate
+block on every PR.
+
 Factory work authored by `jomcgi-factory[bot]` needs Joe's APPROVED review
 when it touches a gated path or has a `human-gate` finding. Sessions Joe
 guides as `jomcgi` may use approval by authorship under his

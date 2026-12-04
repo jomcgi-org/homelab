@@ -1,0 +1,26 @@
+# promtool unit tests for relay.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - relay.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="prometheus",deployment="alert-relay"}'
+        values: "1 0x6"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AlertRelayDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AlertRelayDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              action: "Restore one ready alert-relay replica."
+              graph: "min(kube_deployment_status_replicas_available{namespace=\"prometheus\",deployment=\"alert-relay\"}) or vector(0)"
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/AlertRelayDown"
+              summary: "Alert relay has 0 available replicas (minimum 1)"

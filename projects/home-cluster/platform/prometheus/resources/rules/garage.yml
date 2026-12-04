@@ -1,0 +1,36 @@
+groups:
+  - name: garage
+    rules:
+      - alert: GarageNodeDown
+        expr: '(count(max by (pod) (up{job="garage"}) == 1) or vector(0)) < 3 or min(cluster_connected_nodes{job="garage"}) < 3'
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Garage has fewer than three reachable nodes"
+          action: "Check scrape targets and run garage status on a live pod."
+          graph: 'min(label_replace((count(max by (pod) (up{job="garage"}) == 1) or vector(0)), "source", "scrapes", "", "") or label_replace(min(cluster_connected_nodes{job="garage"}), "source", "membership", "", ""))'
+          threshold: "3"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"
+      - alert: GarageClusterUnhealthy
+        expr: 'min(cluster_healthy{job="garage"}) == 0'
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Garage reports an unhealthy cluster"
+          action: "Check node membership and roles with garage status."
+          graph: 'min(cluster_healthy{job="garage"})'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"
+      - alert: GarageResyncErrors
+        expr: 'max by (pod) (block_resync_errored_blocks{job="garage"}) > 0'
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Garage pod {{ $labels.pod }} has errored resync blocks"
+          action: "Check the reporting pod logs for block or I/O errors."
+          graph: 'max by (pod) (block_resync_errored_blocks{job="garage"})'
+          threshold: "0"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"

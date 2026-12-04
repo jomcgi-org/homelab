@@ -35,6 +35,20 @@ func TestIgnoreSendsOneFindingAndConfirmsIt(t *testing.T) {
 	}
 }
 
+func TestIgnoreSendsASecretsFinding(t *testing.T) {
+	var sent map[string]any
+	client := Client(roundTrip(func(r *http.Request) (*http.Response, error) {
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		return reply(200, `{"num_triaged":1,"triaged_issues":[691234]}`), nil
+	}))
+	if _, ok := IgnoreIncluding(context.Background(), client, "k", "org", "secrets", 691234, "false_positive", "test fixture"); !ok {
+		t.Fatal("not confirmed")
+	}
+	if sent["issue_type"] != "secrets" || sent["issue_ids"].([]any)[0] != float64(691234) {
+		t.Fatalf("body %v", sent)
+	}
+}
+
 func TestIgnoreRefusesWideOrFailedUpdates(t *testing.T) {
 	for name, body := range map[string]string{
 		"two":   `{"num_triaged":2,"triaged_issues":[42,43]}`,
@@ -50,7 +64,7 @@ func TestIgnoreRefusesWideOrFailedUpdates(t *testing.T) {
 	if _, ok := Ignore(context.Background(), client, "k", "org", "sast", 42, "false_positive", "n"); ok {
 		t.Error("500 confirmed")
 	}
-	if _, ok := Ignore(context.Background(), client, "k", "org", "secrets", 42, "false_positive", "n"); ok {
+	if _, ok := Ignore(context.Background(), client, "k", "org", "dependabot", 42, "false_positive", "n"); ok {
 		t.Error("unsupported issue type confirmed")
 	}
 }

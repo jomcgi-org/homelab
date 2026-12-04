@@ -38,7 +38,10 @@ spec:
       app.kubernetes.io/instance: external-secrets
       app.kubernetes.io/name: external-secrets-webhook
   ingress:
-    - fromEntities: [kube-apiserver]
+    # The k3s API server runs in the host network, so a call to a webhook pod
+    # on another node arrives as remote-node, and on its own node as host.
+    # Without them every admission call timed out (2026-12-03).
+    - fromEntities: [kube-apiserver, host, remote-node]
       toPorts:
         - ports:
             - port: "10250"

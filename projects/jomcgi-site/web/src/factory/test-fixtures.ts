@@ -5,7 +5,7 @@ import type {
   ObjectPath,
 } from "../../../../factory-storyboard/schema/types";
 import { validate } from "../../../../factory-storyboard/schema/validate";
-import { createLoader, sha256 } from "./data";
+import { createLoader, entryOf, sha256 } from "./data";
 
 const objects = import.meta.glob<string>(
   "../../../../factory-storyboard/fixtures/objects/*.json",
@@ -60,4 +60,22 @@ export async function replaceObject(
     files.get("/data/factory/manifest.json")!.replaceAll(oldPath, path),
   );
   return path;
+}
+
+/** The fixture files with the story's index of every issue, as a publisher
+ * that writes the index makes them. `change` can alter the index. */
+export async function indexedFiles(
+  change: (entries: unknown[]) => unknown[] = (entries) => entries,
+): Promise<Map<string, string>> {
+  const files = fixtureFiles();
+  const manifest = fixtureManifest();
+  const story = JSON.parse(files.get(`/data/factory/${manifest.story}`)!);
+  const issues = Object.values(manifest.issues).map((path) =>
+    entryOf(JSON.parse(files.get(`/data/factory/${path}`)!)),
+  );
+  await replaceObject(files, manifest.story, {
+    ...story,
+    issues: change(issues),
+  });
+  return files;
 }

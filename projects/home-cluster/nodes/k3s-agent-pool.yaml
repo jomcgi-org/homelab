@@ -1,0 +1,11 @@
+# k3s drop-in for agent nodes (projects/home-cluster/README.md, "Agent
+# nodes"; Joe, 2026-12-03). install-node.sh installs it as
+# /etc/rancher/k3s/config.yaml.d/50-agent-pool.yaml when FACTORY_AGENT_NODE
+# is true, and removes it otherwise. bootstrap-nodes.sh sets it on every
+# joining server, not on the first server (the operator workstation node).
+#
+# Factory workers, the atelet and the snapshot Garage require this label.
+# k3s applies node-label only when a node registers. For a node that is
+# already in the cluster, kubectl label makes the live label match.
+node-label:
+  - factory.jomcgi.dev/agents=true

@@ -45,6 +45,9 @@ type fakeAPI struct {
 	failCreate, failResume, failList, failDelete atomic.Uint32
 	down                                         atomic.Bool
 	resumeSlow                                   atomic.Bool // Resume returns RESUMING, Get later returns RUNNING
+	// afterList runs once, after a List read its last page and before the
+	// response leaves. The caller then holds a snapshot that later calls made stale.
+	afterList atomic.Pointer[func()]
 
 	creates, resumes, deletes atomic.Int64
 	previewMissing            atomic.Int64
@@ -256,6 +259,16 @@ func (f *fakeAPI) ListActors(ctx context.Context, req *ateapi.ListActorsRequest)
 	if f.failList.Load() != 0 {
 		return nil, status.Error(codes.Code(f.failList.Load()), "list failed")
 	}
+	resp := f.listPage(req.GetOptions().GetPageToken())
+	if resp.NextPageToken == "" {
+		if hook := f.afterList.Swap(nil); hook != nil {
+			(*hook)()
+		}
+	}
+	return resp, nil
+}
+
+func (f *fakeAPI) listPage(tok string) *ateapi.ListActorsResponse {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var all []string
@@ -264,7 +277,7 @@ func (f *fakeAPI) ListActors(ctx context.Context, req *ateapi.ListActorsRequest)
 	}
 	sort.Strings(all)
 	start := 0
-	if tok := req.GetOptions().GetPageToken(); tok != "" {
+	if tok != "" {
 		fmt.Sscanf(tok, "%d", &start)
 	}
 	end := min(start+f.pageMax, len(all))
@@ -275,7 +288,7 @@ func (f *fakeAPI) ListActors(ctx context.Context, req *ateapi.ListActorsRequest)
 	if end < len(all) {
 		resp.NextPageToken = fmt.Sprint(end)
 	}
-	return resp, nil
+	return resp
 }
 
 // fakeRouter stands in for the router and the child behind it.

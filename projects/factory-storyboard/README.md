@@ -27,6 +27,12 @@ current content hash.
 
 The story carries its headline, narrative, goal chapters and progress,
 named stats, chart series, work in progress and recently shipped issues.
+The story's optional `issues` index lists every published issue with its
+goal, title, state and the times it opened, merged and last changed. A
+reader lists and counts issues from it without reading each issue object
+([UX review](https://github.com/jomcgi-org/homelab/issues/9193)). The index
+is complete or absent: a reader ignores one that does not list exactly the
+manifest's issues.
 Goals carry their chapter, issue keys and burn-up measurements. Issues carry
 one ordered timeline with issue creation, session turns, PRs, review rounds,
 checks, merge queue changes and merge. Sessions carry individual turns, tool
@@ -169,34 +175,28 @@ flowchart LR
   B --> P
 ```
 
-1. The migration only adds. The chart 0.1.10 publisher keeps reading
-   `storyboard_tasks` and `storyboard_task_messages`.
-2. A new publisher cycle that starts before the migration applies logs
+1. A new publisher cycle that starts before the migration applies logs
    `connector view storyboard_prose_messages is absent` and writes nothing. The
    last manifest stays. The next cycle after the migration publishes.
-3. A cycle that starts before the bootstrap writes the key logs
+2. A cycle that starts before the bootstrap writes the key logs
    `itsaplan key not bootstrapped yet; skipping this cycle` and exits 0.
    The chart marks the key reference `optional`, so the pod starts without
    it. The last manifest stays. The next cycle after the bootstrap
    publishes.
 
-To roll back the publisher, lower `targetRevision` in
-`deploy/application.yaml` to the last chart published before HOME-543. CI
-advances that pin after each publish, so read it from the file at the parent
-of the HOME-543 merge commit (`git show <merge>^:projects/factory-storyboard/deploy/application.yaml`),
-not from this README. Those charts read `ITSAPLAN_KEY` from Secret
-`factory-storyboard-readers`. Its
+To roll back the publisher, set `targetRevision` in `deploy/application.yaml`
+to `0.4.51`, the last chart pinned before HOME-543. This publisher reads
+`storyboard_messages` and `storyboard_delivery`. It loads `ITSAPLAN_KEY`
+from Secret `factory-storyboard-readers`. Its
 OnePasswordItem syncs that Secret from 1Password item
 `k8s-homelab/factory-storyboard-readers`. If that item does not exist, the
 Job's pod cannot start and nothing publishes. The last manifest stays.
 
-To publish on a chart from before HOME-543, create that item with field `ITSAPLAN_KEY`.
+To publish with chart 0.4.51, create that item with field `ITSAPLAN_KEY`.
 Copy the value from key `apiKey` of Secret
 `factory/factory-itsaplan-agent-factory-storyboard`, which the factory chart
-keeps. If the bootstrap rotates that key, copy it again. Chart 0.2.40 and
-earlier also need field `APPROVED_HISTORY` with the value `{}`. The old
-views and the `storyboard_approved_message` table stay for those charts
-until HOME-527 drops them.
+keeps. If the bootstrap rotates that key, copy it again.
+Rollbacks require a publisher compatible with the current connector views.
 
 After publisher rollout, run
 `node projects/factory-storyboard/verify-rollout.mjs --mirror-only`
@@ -270,3 +270,43 @@ The second command must print 0. Use the primary's pod name if
 without a new migration. Until the HOME-518 follow-up, the chart 0.1.10
 views and their grants also stay. To remove the grants as well, add a forward
 migration that revokes them.
+
+## Delivery metrics
+
+Deploy frequency counts public factory PRs merged in the seven days preceding
+publication and divides by seven, including idle days. Change failure rate is
+the percentage of those merges with a connector-recorded revert on main within
+168 hours. Recent merges can still acquire a revert. Time to restore is the
+median elapsed hours from original merge to revert merge among those failures.
+An empty cohort shows “no data”, including restore time when no revert was
+observed. Issue-to-merge lead time measures time from issue creation to merge
+across public shipped issues.
+
+## Generated narrative
+
+With `narrative.enabled` on, the publisher sends the tool-free kagent agent a JSON
+object containing public statistics, project summaries and up to twenty recent
+shipments and twenty active issues. The publisher posts these facts to the factory connector. Kubernetes TokenReview
+checks the dedicated audience and the publisher service account. The connector
+quotes the facts in a new SendMessage to the storyboard Agent, which uses the
+broker model relay. Deploy the updated connector before enabling generation.
+The scheduled writer records the input digest and attempt time in
+`narrative-attempt.json` in the private Garage bucket `storyboard-state` before dispatch.
+The enabled chart declares its read-write Garage claim. The publisher needs the
+claim credential before its first generated story. Each attempt
+requires changed facts and at least one hour since the previous attempt.
+The writer secret-scans candidate prose before accepting it. A valid answer supplies the headline and paragraphs for the story
+and each project. The headline limit is 120 characters. Each section allows
+one to four paragraphs of up to 400 characters. Numbers require known
+`{{stat:key}}` references. Issue identifiers, links and markup are excluded.
+If generation fails, the publisher reuses the last accepted prose from the committed
+manifest, or the static headline and empty paragraphs on first install.
+
+Set `narrative.harnessDigest` to the published storyboard harness digest.
+Its Claude Code launcher supplies an empty tool set.
+Set `narrative.relayURL` to the broker Claude Code relay and `narrative.snapshotLocation` in the deployment configuration to the worker's snapshot storage location before enabling generation.
+
+The value defaults to off. Provision storyboard-agent independently with the substrate-workers label and privileged pod security before activation. Disabling generation leaves the namespace intact. Workers require nodes labeled factory.jomcgi.dev/agents=true. Activation requires kagent, Substrate and broker
+model access for the storyboard-agent namespace. Turning it off restores the
+static story on the next publish. The attempt marker stays in the bucket and
+old snapshot objects follow normal publisher retention.

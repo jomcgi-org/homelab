@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
@@ -85,6 +88,9 @@ func dataset[T any](ctx context.Context, b bucket, name string, meta map[string]
 	size, err := file.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return "", err
+	}
+	if name == "connector-sites" && size > 64<<20 {
+		return "", fmt.Errorf("connector snapshot exceeds 64 MiB: %d bytes", size)
 	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return "", err
@@ -161,7 +167,16 @@ type window struct {
 	Cloud float64 `json:"cloud_area_fraction"`
 	Dark  bool    `json:"dark"`
 }
+
+// The connector uses clear_hours for the complete forecast.
+type connectorSite struct {
+	result
+	Hours []stars.CompactHour `json:"clear_hours"`
+}
+
 type result struct {
+	*camping.Membership
+	all []stars.CompactHour
 	site
 	NearbyPlace string `json:"nearby_place,omitempty"`
 	// WarningRegion is the Met Office warning region of the site's council
@@ -175,7 +190,7 @@ type result struct {
 // newResult starts a site's row. The warning region comes from the embedded
 // council table, so every refresh assigns it, whatever the forecast fetch did.
 func newResult(s site) result {
-	return result{site: s, WarningRegion: warnregion.Lookup(s.Lat, s.Lon), Best: []window{}}
+	return result{site: s, Membership: camping.Lookup(s.Lat, s.Lon), WarningRegion: warnregion.Lookup(s.Lat, s.Lon), Best: []window{}}
 }
 
 type (
@@ -283,6 +298,43 @@ func refresh(sites []site, cache map[string]forecast, wait func(), client *http.
 	return ok
 }
 
+type archivedHour struct {
+	Site     string    `json:"site_id"`
+	Valid    time.Time `json:"valid_hour"`
+	Cloud    float64   `json:"cloud_area_fraction"`
+	Sun      float64   `json:"sun_elevation_deg"`
+	Fetched  string    `json:"forecast_fetched_at"`
+	Archived time.Time `json:"archived_at"`
+}
+
+func archiveElapsed(ctx context.Context, state bucket, cache map[string]forecast, cutoff time.Time) error {
+	for id, f := range cache {
+		for _, h := range f.Hours {
+			if !h.Time.Before(cutoff) {
+				break
+			}
+			valid := h.Time.UTC()
+			key := fmt.Sprintf("archive/%s/%s/%s.json", valid.Format("2006-01-02"), base64.RawURLEncoding.EncodeToString([]byte(id)), valid.Format("150405"))
+			_, err := state.Get(ctx, state.name, key, "", 1<<20)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, r2.ErrNotFound) {
+				return err
+			}
+			row := archivedHour{id, valid, h.Cloud, h.Sun, f.Fetched, time.Now().UTC()}
+			data, err := json.Marshal(row)
+			if err != nil {
+				return err
+			}
+			if err := state.Put(ctx, state.name, key, data, "private"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 const shards = 64
 
 func shardKey(i int) string { return fmt.Sprintf("forecast/%02d.json", i) }
@@ -356,18 +408,28 @@ func run(ctx context.Context, mode string) error {
 	cutoff := now.Truncate(time.Hour)
 	client := &http.Client{Timeout: 30 * time.Second}
 	wait := pace()
+	publishConnector := os.Getenv("STARS_PUBLISH_CONNECTOR_SITES") == "true"
 	sites := make([]result, len(grid))
 	darkness := "none"
 	var latest *string
 	successes := 0
+	archive := os.Getenv("STARS_ARCHIVE_ELAPSED") == "true"
 	for j, group := range groups {
-		if len(group) == 0 {
+		if len(group) == 0 && !archive {
 			continue
 		}
 		key := shardKey(j)
 		cache := map[string]forecast{}
 		if err = state.read(ctx, key, &cache); err != nil && !errors.Is(err, r2.ErrNotFound) {
 			return err
+		}
+		if archive {
+			if err := archiveElapsed(ctx, state, cache, cutoff); err != nil {
+				return err
+			}
+		}
+		if len(group) == 0 {
+			continue
 		}
 		for id := range cache {
 			if _, ok := positions[id]; !ok {
@@ -376,6 +438,21 @@ func run(ctx context.Context, mode string) error {
 		}
 		n := refresh(group, cache, wait, client)
 		successes += n
+		if archive && n > 0 {
+			for _, f := range cache {
+				if len(f.Hours) == 0 || !f.Hours[0].Time.Before(cutoff) {
+					continue
+				}
+				// Preserve newly fetched elapsed rows through an archive failure.
+				if _, err := state.write(ctx, key, cache); err != nil {
+					return err
+				}
+				if err := archiveElapsed(ctx, state, cache, cutoff); err != nil {
+					return err
+				}
+				break
+			}
+		}
 		changed := n > 0
 		for id, f := range cache {
 			i := sort.Search(len(f.Hours), func(i int) bool { return !f.Hours[i].Time.Before(cutoff) })
@@ -415,6 +492,9 @@ func run(ctx context.Context, mode string) error {
 				r.Twilight++
 				if dark {
 					r.Dark++
+				}
+				if publishConnector {
+					r.all = append(r.all, stars.CompactHour{Unix: h.Time.Unix(), Cloud: h.Cloud, Dark: dark})
 				}
 				if len(r.Best) < 25 {
 					r.Best = append(r.Best, window{h.Time.UTC().Format("2006-01-02T15:04:05+00:00"), h.Cloud, dark})
@@ -458,6 +538,17 @@ func run(ctx context.Context, mode string) error {
 	if err != nil {
 		return err
 	}
+	if publishConnector {
+		full := make([]connectorSite, len(sites))
+		for i, row := range sites {
+			row.Best = nil
+			full[i] = connectorSite{row, row.all}
+		}
+		files["connectorSites"], err = dataset(ctx, public, "connector-sites", payload, full)
+		if err != nil {
+			return err
+		}
+	}
 	delete(payload, "total_sites")
 	delete(payload, "nearby_place_source")
 	delete(payload, "warning_region_source")
@@ -470,8 +561,11 @@ func run(ctx context.Context, mode string) error {
 	if err != nil {
 		return err
 	}
-	_, err = public.write(ctx, "latest.json", map[string]any{"files": files})
-	return err
+	index, err := json.Marshal(map[string]any{"files": files})
+	if err != nil {
+		return err
+	}
+	return public.PublishLatest(ctx, public.name, state.Client, state.name, index)
 }
 
 func main() {

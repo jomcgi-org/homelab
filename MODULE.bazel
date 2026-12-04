@@ -14,7 +14,7 @@ bazel_lib.jq()
 use_repo(bazel_lib, "jq_linux_amd64", "jq_toolchains")
 
 bazel_dep(name = "buildifier_prebuilt", version = "8.2.0.2")
-bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.8.2")
 bazel_dep(name = "rules_multitool", version = "1.9.0")
 bazel_dep(name = "bazelrc-preset.bzl", version = "1.5.0")
@@ -64,12 +64,12 @@ single_version_override(
 
 bazel_dep(name = "rules_multirun", version = "0.13.0")
 bazel_dep(name = "tar.bzl", version = "0.6.0")
-bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.17")
 bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4")
 
-# Kubernetes 1.36.3 strict schemas for //bazel/helm:chart_admissibility_test.
-# strip_prefix exposes only the hub version instead of every historical schema
+# Kubernetes 1.37.3 strict schemas for //bazel/helm:chart_admissibility_test.
+# strip_prefix exposes only the selected version instead of every historical schema
 # directory in the upstream archive.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
@@ -238,7 +238,7 @@ filegroup(
 )
 
 http_archive(
-    name = "kubernetes_json_schema_1_36_3",
+    name = "kubernetes_json_schema_1_37_3",
     build_file_content = """
 exports_files(glob(["*.json"]), visibility = ["//visibility:public"])
 
@@ -248,9 +248,9 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 """,
-    sha256 = "586a17a884fba2229149fdc394c94b3a38a39c90921386b130c40f4f1f4857be",
-    strip_prefix = "kubernetes-json-schema-5a69f8365c9d3ed7de997f5365e22481cf775fa2/v1.36.3-standalone-strict",
-    urls = ["https://github.com/yannh/kubernetes-json-schema/archive/5a69f8365c9d3ed7de997f5365e22481cf775fa2.tar.gz"],
+    sha256 = "37999226422dc35c96c862ebdd2690bb66eb998eb0a6be4a586dc019574eca0b",
+    strip_prefix = "kubernetes-json-schema-e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1/v1.37.3-standalone-strict",
+    urls = ["https://github.com/yannh/kubernetes-json-schema/archive/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1.tar.gz"],
 )
 
 # kubeconform is a test-only Linux tool. CI and the BuildBuddy executors are
@@ -318,55 +318,7 @@ use_repo(buildbuddy, "buildbuddy_toolchain")
 
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
 multitool.hub(lockfile = "//bazel/tools:tools.lock.json")
-use_repo(
-    multitool,
-    "multitool",
-    # Per-platform repos for tools packaged into the OCI tools image.
-    # These are internal repos created by rules_multitool for each tool+platform
-    # combination, needed by multitool_tar.bzl to package platform-specific binaries.
-    "multitool.argocd.linux_arm64",
-    "multitool.argocd.linux_x86_64",
-    "multitool.argocd.macos_arm64",
-    "multitool.bb.linux_arm64",
-    "multitool.bb.linux_x86_64",
-    "multitool.bb.macos_arm64",
-    "multitool.buildifier.linux_arm64",
-    "multitool.buildifier.linux_x86_64",
-    "multitool.buildifier.macos_arm64",
-    "multitool.buildozer.linux_arm64",
-    "multitool.buildozer.linux_x86_64",
-    "multitool.buildozer.macos_arm64",
-    "multitool.claude.linux_arm64",
-    "multitool.claude.linux_x86_64",
-    "multitool.claude.macos_arm64",
-    "multitool.crane.linux_arm64",
-    "multitool.crane.linux_x86_64",
-    "multitool.crane.macos_arm64",
-    "multitool.gh.linux_arm64",
-    "multitool.gh.linux_x86_64",
-    "multitool.gh.macos_arm64",
-    "multitool.gofumpt.linux_arm64",
-    "multitool.gofumpt.linux_x86_64",
-    "multitool.gofumpt.macos_arm64",
-    "multitool.helm.linux_arm64",
-    "multitool.helm.linux_x86_64",
-    "multitool.helm.macos_arm64",
-    "multitool.kind.linux_arm64",
-    "multitool.kind.linux_x86_64",
-    "multitool.kind.macos_arm64",
-    "multitool.op.linux_arm64",
-    "multitool.op.linux_x86_64",
-    "multitool.op.macos_arm64",
-    "multitool.ruff.linux_arm64",
-    "multitool.ruff.linux_x86_64",
-    "multitool.ruff.macos_arm64",
-    "multitool.shellcheck.linux_arm64",
-    "multitool.shellcheck.linux_x86_64",
-    "multitool.shellcheck.macos_arm64",
-    "multitool.shfmt.linux_arm64",
-    "multitool.shfmt.linux_x86_64",
-    "multitool.shfmt.macos_arm64",
-)
+use_repo(multitool, "multitool")
 
 #########################
 # Go
@@ -379,9 +331,6 @@ go_sdk.nogo(nogo = "//bazel/tools/lint:nogo")
 
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
-
-# The guest runs the same bzlmod repository mapping as //:gazelle.
-use_repo(go_deps, "bazel_gazelle_go_repository_config")
 
 # Fix for konnectivity-client proto generation issue
 # Use the upstream BUILD files instead of gazelle-generated ones
@@ -403,11 +352,23 @@ go_deps.gazelle_override(
     path = "github.com/spiffe/go-spiffe/v2",
 )
 
+# go-native-netcdf drops the chunk layout of a dataset when the object header
+# holds the Data Layout message before the Datatype message. It then returns
+# the chunks as one stream, with shifted rows and chunk padding in the grid.
+# Met Office UKV wind speed and cloud base files have that header order
+# (HOME-1194). The hikes-writer test TestDecodeUKVProviderLayout fails without
+# the patch. Drop the patch when the pinned version keeps the layout.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//:bazel/patches/go_native_netcdf_chunk_layout.patch"],
+    path = "github.com/batchatco/go-native-netcdf",
+)
+
 # All *direct* Go dependencies of the module have to be listed explicitly.
 # Run 'bazel mod tidy' to update this.
 # org_golang_google_grpc_cmd_protoc_gen_go_grpc pins the plugin that
 # regenerates the checked-in ateapi .pb.go files (go.mod; tools/setup-local-tests.sh).
-use_repo(go_deps, "com_github_batchatco_go_native_netcdf", "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_go_containerregistry", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_prometheus_client_golang", "com_github_spf13_cobra", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
+use_repo(go_deps, "com_github_batchatco_go_native_netcdf", "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_go_containerregistry", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_parquet_go_parquet_go", "com_github_prometheus_client_golang", "com_github_spf13_cobra", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
 
 #########################
 # JavaScript and pnpm package manager
@@ -547,7 +508,7 @@ oci.pull(
     image = "ghcr.io/jomcgi-org/kagent/codex-harness",
     platforms = ["linux/amd64"],
 )
-use_repo(oci, "factory_codex_upstream_linux_amd64")
+use_repo(oci, "factory_codex_upstream", "factory_codex_upstream_linux_amd64")
 
 # The INTSEC audit image's tools (projects/factory/harness/claude, HOME-235):
 # Python, the Go release go.mod names, and a Go module proxy directory for
@@ -582,18 +543,56 @@ oci.pull(
 )
 use_repo(oci, "pgvector_pg16", "pgvector_pg16_linux_amd64")
 
-# Private Semgrep mandoline CLI: the one layer of ghcr.io/jomcgi/mandoline:0.25.0,
+# Private Semgrep mandoline CLI: the one layer of ghcr.io/jomcgi/mandoline:0.27.1,
 # pinned by image digest. The package stays private; CI authenticates with its
 # GHCR login. Only //bazel/tools/mandoline can see the layer.
 private_oci_layer = use_repo_rule("//bazel/tools/mandoline:private_layer.bzl", "private_oci_layer")
 
 private_oci_layer(
     name = "mandoline_layer",
-    digest = "sha256:c64906d143c02ed0c7ee29f9a906014e5956ed6ab0912e25b347f0665c258ba8",
-    layer = "sha256:66b6393de1bb8775c42540abb88e1068b8403921f71c141d23133dff92c245f1",
+    digest = "sha256:fddbf82f879efde19024b51243ced8dde447ad5b0f4dc23525066a359c9a7e4a",
+    layer = "sha256:804e5fb19c88d4416b2af37d9cfe9181887650aaee4d3e290a31cb777c0341df",
     registry = "ghcr.io",
     repository = "jomcgi/mandoline",
     visibility_to = ["//bazel/tools/mandoline:__pkg__"],
+)
+
+# Standalone @mariozechner/pi-coding-agent and the Alpine sandbox launcher.
+http_archive(
+    name = "factory_patchelf",
+    build_file_content = 'exports_files(["bin/patchelf"])',
+    sha256 = "ce84f2447fb7a8679e58bc54a20dc2b01b37b5802e12c57eece772a6f14bf3f0",
+    urls = ["https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0-x86_64.tar.gz"],
+)
+
+http_file(
+    name = "factory_pi",
+    sha256 = "ebd457b17d572794371af2b764e5f2c9819b01b21f91dc77f0cc793bf0147e28",
+    urls = ["https://github.com/badlogic/pi-mono/releases/download/v0.62.0/pi-linux-x64.tar.gz"],
+)
+
+http_file(
+    name = "factory_explorer_busybox",
+    sha256 = "e2a8dd5f0d83411b35cb0d6940e160d43060e8687379757ef9f7ad610955f99b",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-static-1.37.0-r21.apk"],
+)
+
+http_file(
+    name = "factory_bwrap",
+    sha256 = "614479055804640f5f161358ec9d2043f6bb332776facdce8d9b630bfbeea2e5",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/bubblewrap-0.12.0-r0.apk"],
+)
+
+http_file(
+    name = "factory_musl",
+    sha256 = "359890bc7c4dc5fee7a85192de60a471c987e4664767288578beca60a44db2c8",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/musl-1.2.5-r13.apk"],
+)
+
+http_file(
+    name = "factory_libcap",
+    sha256 = "9850759bbb16f1ff6d1a49dc99947ef1401e1c10e5ca24f8380e69ba19f077c9",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcap2-2.78-r0.apk"],
 )
 
 # Base of the private Codex+mandoline harness image (projects/factory/harness/codex).
@@ -613,7 +612,7 @@ use_repo(oci, "codex_harness", "codex_harness_linux_amd64")
 # harness_image_test checks it.
 oci.pull(
     name = "claude_harness",
-    digest = "sha256:ab29129ca8bd3b91bc021d07e2a05bd2462a3773ff64e376f39c68d3020f6b0a",
+    digest = "sha256:aa3654090a426abd1ac2e985a8a432f05e86f58f69202b80a3e45086234303c9",
     image = "ghcr.io/jomcgi-org/kagent/claude-harness",
     platforms = ["linux/amd64"],
 )
@@ -639,16 +638,16 @@ use_repo(oci, "hermes_agent", "hermes_agent_linux_amd64")
 # parts, HOME-939; a refused turn leaves the chain, HOME-909; a 402 turn
 # reports insufficient_credits, HOME-938; a compaction summary becomes the
 # channel handoff note, HOME-944; scanner, 429 and 5xx turns report their
-# reason, HOME-504; answer text streams as it is written, HOME-909. #15
-# changes only the runner (go/harness), so the controller stays on #14
-# (trace relay) and #16 (Claude Code 2.1.329), without #15.
+# reason, HOME-504; answer text streams as it is written, HOME-909. The
+# controller build 6d75d008f7f4 (#18) holds #15 too; #16 to #18 do not
+# change the Hermes runner, so the runner stays at 296c73d91061.
 oci.pull(
     name = "hermes_runner",
     digest = "sha256:eded2b0c5af6a9dbc8794317a0cb0ce56e2a765941d0b0dfe4fd4e9eb80b9188",
     image = "ghcr.io/jomcgi-org/kagent/hermes-runner",
     platforms = ["linux/amd64"],
 )
-use_repo(oci, "hermes_runner_linux_amd64")
+use_repo(oci, "hermes_runner", "hermes_runner_linux_amd64")
 
 #########################
 # PostgreSQL test fixtures — extract PG16 + pgvector binaries from OCI
@@ -659,10 +658,12 @@ use_repo(postgres, "postgres_test")
 # fetched before test execution. Each test starts its own PostgreSQL fixture.
 new_git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "new_git_repository")
 
+ITSAPLAN_COMMIT = "52f87275434853618e8852085d22461d92c33a83"  # v1.13.0
+
 new_git_repository(
     name = "itsaplan_source",
     build_file_content = 'exports_files(["package.json"])',
-    commit = "6c7c2fe2cb9d810d29c68e054de25876b47434f8",  # v1.10.0
+    commit = ITSAPLAN_COMMIT,
     remote = "https://github.com/croffasia/itsaplan.git",
 )
 
@@ -671,12 +672,13 @@ itsaplan_fixture = use_repo_rule("//projects/factory/tests/itsaplan:fixture.bzl"
 itsaplan_fixture(
     name = "itsaplan_test",
     source = "@itsaplan_source//:package.json",
+    source_commit = ITSAPLAN_COMMIT,
 )
 
 itsaplan_fixture(
     name = "itsaplan_web_inputs",
-    manifest_patch = "//projects/factory/itsaplan-web:next-security.patch",
     source = "@itsaplan_source//:package.json",
+    source_commit = ITSAPLAN_COMMIT,
     workspace = "web",
 )
 
@@ -805,6 +807,12 @@ http_archive(
         ("timestral_license", "LICENSE", "648194727930df730890e9f9affdbcc5c930d406d6829559b25ca3d5a973fc8c"),
     ]
 ]
+
+# Prebuilt TLC model checker (bazel/tla): the jar plus a vendored Temurin 21 JRE
+# run natively on the amd64 executor. The connector specs in
+# projects/factory/connector/specs use it (HOME-1357).
+tla = use_extension("//bazel/tla:repositories.bzl", "tla")
+use_repo(tla, "everystate_linux_amd64", "temurin21_jre_linux_amd64", "tla2tools")
 
 http_test_fixture = use_extension("//bazel/tools/http/test:fixture.bzl", "fixture", dev_dependency = True)
 use_repo(http_test_fixture, "http_archive_fixture")

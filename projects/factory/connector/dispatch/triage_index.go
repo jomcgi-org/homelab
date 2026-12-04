@@ -44,20 +44,21 @@ const (
 )
 
 // indexRow is one index entry as the snapshot gives it: a JSON array of
-// key, priority, status, size, blockedBy, rank and text. Text is the summary,
+// key, priority, status, size, blockedBy, rank, text and human ownership. Text is the summary,
 // or the title until a triage run writes a summary.
 type indexRow struct {
 	Key, Priority, Status, Size, BlockedBy string
 	Rank                                   int
 	Text                                   string
+	HumanOwned                             bool
 }
 
 func (r indexRow) MarshalJSON() ([]byte, error) {
-	return json.Marshal([]any{r.Key, r.Priority, r.Status, r.Size, r.BlockedBy, r.Rank, r.Text})
+	return json.Marshal([]any{r.Key, r.Priority, r.Status, r.Size, r.BlockedBy, r.Rank, r.Text, r.HumanOwned})
 }
 
 func (r *indexRow) UnmarshalJSON(b []byte) error {
-	return json.Unmarshal(b, &[]any{&r.Key, &r.Priority, &r.Status, &r.Size, &r.BlockedBy, &r.Rank, &r.Text})
+	return json.Unmarshal(b, &[]any{&r.Key, &r.Priority, &r.Status, &r.Size, &r.BlockedBy, &r.Rank, &r.Text, &r.HumanOwned})
 }
 
 func descriptionHash(d string) string {
@@ -344,16 +345,11 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		e.countRefusal(roleCoordinator, "triage_project", err)
 		return fmt.Errorf("triage project: %w", err)
 	}
-	closed, human, agents := map[int64]bool{}, map[int64]bool{}, map[string]bool{}
+	closed := map[int64]bool{}
 	for _, c := range project.Columns {
 		closed[c.ID] = c.StateType == "completed" || c.StateType == "canceled"
 	}
-	for _, l := range project.Labels {
-		human[l.ID] = strings.EqualFold(l.Name, "human") || strings.EqualFold(l.Name, "needs-human")
-	}
-	for _, a := range project.Assignees {
-		agents[a.UserID] = a.Kind == "agent"
-	}
+	human, agents := triageOwners(project)
 	var errs []error
 	for _, p := range pending {
 		result, err := e.applyPriority(ctx, p, closed, human, agents)
@@ -396,13 +392,8 @@ func (e *Engine) applyPriority(ctx context.Context, p pendingPriority, closed, h
 	if is.Priority != nil {
 		live = *is.Priority
 	}
-	// An assignee the project does not list as an agent counts as a person.
-	humanOwned := is.AssigneeUserID != "" && !agents[is.AssigneeUserID] && (is.DelegateUserID == nil || *is.DelegateUserID == "")
-	for _, id := range is.LabelIDs {
-		humanOwned = humanOwned || human[id]
-	}
 	switch {
-	case is.Identifier != p.Target || closed[is.ColumnID] || is.ArchivedAt != nil || humanOwned || live == "urgent":
+	case is.Identifier != p.Target || closed[is.ColumnID] || is.ArchivedAt != nil || triageHumanOwned(*is, human, agents) || live == "urgent":
 		return "refused", nil
 	case live == p.Want:
 		return "done", nil
@@ -778,4 +769,24 @@ func (e *Engine) writeTriageDigest(ctx context.Context, tx *sql.Tx, day string) 
 	body := fmt.Sprintf("Triage applied %d priority changes on %s (UTC):\n\n%s\n\nThe model's reasons, as untrusted data:\n\n%s\n> %s\n%s",
 		changes, day, strings.Join(lines, "\n"), planner.EvidenceOpen, line, planner.EvidenceClose)
 	return e.st.Enqueue(ctx, tx, store.OutboxComment, "triage-digest/"+day, 0, "", commentPayload{IssueID: issue.Int64, Body: body, Once: true})
+}
+
+func triageOwners(project *itsaplan.Project) (map[int64]bool, map[string]bool) {
+	human, agents := map[int64]bool{}, map[string]bool{}
+	for _, l := range project.Labels {
+		human[l.ID] = strings.EqualFold(l.Name, "human") || strings.EqualFold(l.Name, "needs-human")
+	}
+	for _, a := range project.Assignees {
+		agents[a.UserID] = a.Kind == "agent"
+	}
+	return human, agents
+}
+
+func triageHumanOwned(is itsaplan.Issue, human map[int64]bool, agents map[string]bool) bool {
+	// An assignee the project does not list as an agent counts as a person.
+	humanOwned := is.AssigneeUserID != "" && !agents[is.AssigneeUserID] && (is.DelegateUserID == nil || *is.DelegateUserID == "")
+	for _, id := range is.LabelIDs {
+		humanOwned = humanOwned || human[id]
+	}
+	return humanOwned
 }

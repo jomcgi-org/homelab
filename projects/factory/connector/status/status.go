@@ -28,6 +28,7 @@ const (
 )
 
 type NeedsYou struct {
+	HandoffID      int64    `json:"handoffId,omitempty"`
 	ChoiceRevision string   `json:"choiceRevision,omitempty"`
 	Choices        []string `json:"choices,omitempty"`
 	Key            string   `json:"key"`
@@ -72,7 +73,7 @@ type Store interface {
 }
 
 type Plan interface {
-	NeedsYou(context.Context, string, string) ([]itsaplan.IssueSummary, error)
+	NeedsYou(context.Context, context.Context, string, string) ([]itsaplan.IssueSummary, error)
 	RecentIssueTitles(context.Context, string) (map[int64]string, error)
 	GetIssueSummary(context.Context, int64) (*itsaplan.IssueSummary, error)
 }
@@ -93,11 +94,13 @@ func (s *Source) Load(ctx context.Context) (*Snapshot, error) {
 	out := &Snapshot{NeedsYou: []NeedsYou{}, InFlight: []InFlight{}, Shipped: []Shipped{}}
 	bindings := map[string]config.Binding{}
 	names := make([]string, 0, len(s.Bindings))
+	feedCtx, cancelFeeds := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelFeeds()
 	ownerMissing := false
 	for _, b := range s.Bindings {
 		bindings[b.Name] = b
 		names = append(names, b.Name)
-		issues, err := s.Plan.NeedsYou(ctx, b.ItsaplanProject, "joe")
+		issues, err := s.Plan.NeedsYou(ctx, feedCtx, b.ItsaplanProject, "joe")
 		if errors.Is(err, itsaplan.ErrNotMember) {
 			ownerMissing = true
 			continue
@@ -109,7 +112,7 @@ func (s *Source) Load(ctx context.Context) (*Snapshot, error) {
 			link := strings.NewReplacer("{issueId}", strconv.FormatInt(issue.ID, 10),
 				"{issue}", url.PathEscape(issue.Identifier)).Replace(s.IssueURL)
 			out.NeedsYou = append(out.NeedsYou, NeedsYou{
-				Key: issue.Identifier, Title: issue.Title, Choices: issue.Choices, ChoiceRevision: issue.ChoiceRevision,
+				Key: issue.Identifier, Title: issue.Title, Choices: issue.Choices, ChoiceRevision: issue.ChoiceRevision, HandoffID: issue.HandoffID,
 				Priority: issue.Priority, URL: link, CreatedAt: issue.CreatedAt,
 			})
 		}

@@ -124,6 +124,11 @@ setup() {
 			show)
 				[[ $# == 5 && $2 == chart && $3 == "$repository/demo" && $4 == --version ]] || unexpected "show: $*"
 				printf '%s\n' "$5" >>"$stubs/show.calls"
+				if [[ -f $stubs/show.error ]]; then
+					cat "$stubs/show.error" >&2
+					[[ ! -f $stubs/once ]] || rm "$stubs/show.error"
+					exit 1
+				fi
 				if [[ $5 == "$computed" ]]; then
 					exists=$published
 				elif [[ $5 == "$escalated" ]]; then
@@ -361,6 +366,35 @@ done
 for name in orphan aligned versionfail missingtgz recovery escalationfail empty unchanged collision; do
 	expect "$name uses only expected stub operations" no \
 		"$([[ -e "$TMP/$name-stubs/unexpected" ]] && echo yes || echo no)" "fixture contract"
+done
+
+for name in transient persistent forbidden; do
+	ws=$(setup "$name" 0.2.0 0.3.3 no yes 0 0.3.3)
+	stubs="$TMP/$name-stubs"
+	error='503 Service Unavailable'
+	attempts=4
+	case $name in
+	transient)
+		touch "$stubs/once"
+		attempts=2
+		;;
+	forbidden)
+		error='403 Forbidden'
+		attempts=1
+		;;
+	esac
+	echo "$error" >"$stubs/show.error"
+	rc=0
+	out=$(run_push "$ws" "$name") || rc=$?
+	expect "$name lookup count" "$attempts" "$(wc -l <"$stubs/show.calls" | tr -d ' ')" "$out"
+	if [[ $name == transient ]]; then
+		expect "retry publishes" 0 "$rc" "$out"
+		expect "retry pushes once" 1 "$(wc -l <"$stubs/push.calls" | tr -d ' ')" "$out"
+	else
+		expect "$name fails" 1 "$rc" "$out"
+		expect "$name reports registry error" yes "$(grep -Fq "ERROR: helm show failed: $error" <<<"$out" && echo yes || echo no)" "$out"
+		no_push "$name"
+	fi
 done
 
 if [[ "$FAILURES" -gt 0 ]]; then

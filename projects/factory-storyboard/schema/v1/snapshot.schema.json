@@ -146,6 +146,34 @@
       "required": ["issueKey", "goalId", "title", "state"],
       "additionalProperties": false
     },
+    "issueEntry": {
+      "type": "object",
+      "properties": {
+        "issueKey": {
+          "$ref": "#/definitions/issueKey"
+        },
+        "goalId": {
+          "$ref": "#/definitions/id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/state"
+        },
+        "openedAt": {
+          "$ref": "#/definitions/time"
+        },
+        "mergedAt": {
+          "$ref": "#/definitions/time"
+        },
+        "updatedAt": {
+          "$ref": "#/definitions/time"
+        }
+      },
+      "required": ["issueKey", "goalId", "title", "state"],
+      "additionalProperties": false
+    },
     "burnPoint": {
       "type": "object",
       "properties": {
@@ -277,6 +305,12 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/issueSummary"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/issueEntry"
           }
         },
         "charts": {

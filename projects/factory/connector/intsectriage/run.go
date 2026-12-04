@@ -47,14 +47,26 @@ type Semgrep interface {
 	Ignore(ctx context.Context, org, issueType string, id int64, reason, note string) ([]int64, bool)
 }
 
+// Dependabot dismisses Dependabot alerts with the job's own GitHub token
+// (vulnerability_alerts write, homelab only).
+type Dependabot interface {
+	// Dismiss dismisses one alert of the advisory ghsa. It returns nil when
+	// the alert is already not open, and an error when the alert belongs to
+	// another advisory.
+	Dismiss(ctx context.Context, number int64, ghsa, reason, comment string) error
+}
+
 // Job is one run.
 type Job struct {
-	Config   Config
-	Tracker  Tracker
-	Fixes    Fixes
-	Semgrep  Semgrep
-	Sessions intsecaudit.Sessions
-	Tasks    intsecaudit.Tasks
+	Config  Config
+	Tracker Tracker
+	Fixes   Fixes
+	Semgrep Semgrep
+	// Dependabot is nil while the chart's intsecTriage.dependabot flag is
+	// off: Dependabot false positives then get the label for Joe.
+	Dependabot Dependabot
+	Sessions   intsecaudit.Sessions
+	Tasks      intsecaudit.Tasks
 	// RunID names this run (the Kubernetes Job's name).
 	RunID string
 	Poll  time.Duration
@@ -87,8 +99,10 @@ type targets struct {
 	open             map[int64]bool
 }
 
-// Run triages once. It starts the model only when an issue changed, and it
-// reports an unavailable dependency in a run comment and its exit status.
+// Run triages once. It starts the model only when an issue changed and no
+// session failed for the same issues in the last retryAfter. It reports an
+// unavailable dependency in its exit status, and in a run comment at most
+// once per reason in retryAfter.
 func (j *Job) Run(ctx context.Context) error {
 	timeout, err := j.Config.Validate()
 	if err != nil {
@@ -113,14 +127,22 @@ func (j *Job) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
+	last, lastErr := j.lastRun(ctx, parent, t.me)
 	unavailable := func(reason string, cause error) error {
 		j.Log.WarnContext(ctx, "intsec-triage unavailable", "reason", reason, "error", cause)
+		// One comment per reason in retryAfter: the job runs every 15 minutes.
+		if last != nil && last.recent(j.Now()) && last.body == UnavailableComment(reason) {
+			return fmt.Errorf("%w: %s", ErrUnavailable, reason)
+		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		if err := j.Tracker.Comment(cctx, parent, UnavailableComment(reason)); err != nil {
 			j.Log.WarnContext(ctx, "intsec-triage run comment", "error", err)
 		}
 		return fmt.Errorf("%w: %s", ErrUnavailable, reason)
+	}
+	if lastErr != nil {
+		return unavailable("the run comments could not be read", lastErr)
 	}
 	org, err := j.Semgrep.Deployment(ctx)
 	if err != nil {
@@ -135,6 +157,13 @@ func (j *Job) Run(ctx context.Context) error {
 	}
 	if len(pending) == 0 {
 		j.Log.InfoContext(ctx, "intsec-triage: no INTSEC issue changed; the model did not run", "skipped", skipped)
+		return nil
+	}
+	// A session that kagent never accepted did not run the model: no backoff.
+	if last != nil && last.status == "failed" && last.recent(j.Now()) && last.covers(pending) &&
+		!intsecaudit.NotAccepted("triage", FailedReason(last.body)) {
+		j.Log.InfoContext(ctx, "intsec-triage: the last session failed for the same issues; the model did not run",
+			"changed", len(pending), "retry_after", last.at.Add(retryAfter))
 		return nil
 	}
 	counts := Counts{Changed: len(pending), Skipped: skipped}
@@ -163,7 +192,14 @@ func (j *Job) Run(ctx context.Context) error {
 	if failure != "" {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := j.Tracker.Comment(cctx, parent, FailedComment(failure)); err != nil {
+		// Only a session that ran the model blocks the same issues.
+		var ids []int64
+		if !intsecaudit.NotAccepted("triage", failure) {
+			for _, f := range pending {
+				ids = append(ids, f.IssueID)
+			}
+		}
+		if err := j.Tracker.Comment(cctx, parent, FailedComment(failure, ids)); err != nil {
 			j.Log.WarnContext(ctx, "intsec-triage failure comment", "error", err)
 		}
 		return errors.New("intsec-triage: " + failure)
@@ -203,6 +239,8 @@ func (j *Job) Run(ctx context.Context) error {
 			counts.Rotate++
 		case OutcomeIgnored:
 			counts.Ignored++
+		case OutcomeDismissed:
+			counts.Dismissed++
 		case OutcomeDismissal:
 			counts.Dismissal++
 		}
@@ -271,6 +309,52 @@ func (j *Job) intsec(ctx context.Context) (targets, []itsaplan.Issue, error) {
 	}
 	issues, err := j.Tracker.ProjectIssues(ctx, j.Config.Project)
 	return t, issues, err
+}
+
+// runRecord is the job's newest run comment on the parent issue.
+type runRecord struct {
+	body, status string
+	issues       map[int64]bool
+	// at is zero when the API time does not parse; such a record is never
+	// recent.
+	at time.Time
+}
+
+func (r *runRecord) recent(now time.Time) bool {
+	return !r.at.IsZero() && now.Sub(r.at) < retryAfter
+}
+
+// covers is true when every pending issue was pending in the recorded run.
+func (r *runRecord) covers(pending []Finding) bool {
+	for _, f := range pending {
+		if !r.issues[f.IssueID] {
+			return false
+		}
+	}
+	return true
+}
+
+// lastRun reads the job's newest run comment, or nil when it has none.
+func (j *Job) lastRun(ctx context.Context, parent int64, me string) (*runRecord, error) {
+	var rec *runRecord
+	_, err := j.Tracker.FindComment(ctx, parent, func(c itsaplan.FeedItem) bool {
+		if c.ActorUserID != me {
+			return false
+		}
+		status, issues, ok := ParseRun(c.Body)
+		if !ok {
+			return false
+		}
+		rec = &runRecord{body: c.Body, status: status, issues: issues}
+		if at, err := time.Parse(time.RFC3339Nano, c.CreatedAt); err == nil {
+			rec.at = at
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
 }
 
 // home resolves the HOME columns and the rotation assignee.
@@ -438,7 +522,7 @@ func (j *Job) apply(ctx context.Context, t targets, org string, f Finding, v Ver
 			return "", fmt.Errorf("file the %s issue: %w", outcome, err)
 		}
 		ticket = created.Identifier
-	case v.Verdict == FalsePositive && (f.Product == "sast" || f.Product == "sca"):
+	case v.Verdict == FalsePositive && f.SemgrepID > 0:
 		ids, ok := j.Semgrep.Ignore(ctx, org, f.Product, f.SemgrepID, v.Reason, "INTSEC triage (HOME-86): "+v.Note)
 		if !ok {
 			return "", errors.New("Semgrep did not confirm the ignore of this finding")
@@ -449,6 +533,18 @@ func (j *Job) apply(ctx context.Context, t targets, org string, f Finding, v Ver
 			}
 		}
 		outcome = OutcomeIgnored
+	case v.Verdict == FalsePositive && f.Product == "dependabot" && j.Dependabot != nil && len(f.Alerts) > 0:
+		// The alert numbers come from the sync's finding data, never from
+		// v. A partial failure leaves the issue pending; the next run skips
+		// the alerts that are no longer open.
+		comment := intsecaudit.Plain("INTSEC triage (HOME-86): "+v.Note, maxDismissChars)
+		for _, n := range f.Alerts {
+			if err := j.Dependabot.Dismiss(ctx, n, f.GHSA, dependabotReasons[v.Reason], comment); err != nil {
+				return "", fmt.Errorf("dismiss Dependabot alert %d: %w", n, err)
+			}
+		}
+		also = f.Alerts
+		outcome = OutcomeDismissed
 	case v.Verdict == FalsePositive:
 		if err := j.Tracker.AddIssueLabels(ctx, j.Config.Project, f.IssueID, t.dismissLabel); err != nil {
 			return "", fmt.Errorf("label the issue: %w", err)

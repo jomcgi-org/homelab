@@ -38,6 +38,13 @@ export interface IssueSummary {
   title: string;
   state: State;
 }
+/** One issue in the story's index of every published issue. */
+export interface IssueEntry extends IssueSummary {
+  openedAt?: string;
+  mergedAt?: string;
+  // The time of the issue's last timeline event.
+  updatedAt?: string;
+}
 export interface Story {
   version: 1;
   kind: "story";
@@ -48,6 +55,9 @@ export interface Story {
   goals: GoalSummary[];
   workInProgress: IssueSummary[];
   recentlyShipped: IssueSummary[];
+  // Every published issue, so a reader lists them without reading each
+  // issue object. Absent from a snapshot written before the index existed.
+  issues?: IssueEntry[];
   charts: {
     shippedPerWeek: Point[];
     issueToMergeHours: Point[];

@@ -23,6 +23,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -45,7 +46,7 @@ func input(t *testing.T, key string) string {
 // Exercise the API server's RBAC authorizer against the actual chart grants.
 func TestActionPermissions(t *testing.T) {
 	ctx := context.Background()
-	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "--set", "runbookRevert.enabled=true", "-f", input(t, "DEPLOY_VALUES")).Output()
+	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "-s", "templates/repositories.yaml", "-s", "templates/reviewer-repositories.yaml", "--set", "runbookRevert.enabled=true,workers.drainBeforeScaleDown=true", "-f", input(t, "DEPLOY_VALUES")).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +91,9 @@ func TestActionPermissions(t *testing.T) {
 		}
 		if err != nil {
 			t.Fatal(err)
+		}
+		if (obj.GetKind() == "Role" || obj.GetKind() == "RoleBinding") && !strings.Contains(obj.GetName(), "runbook") && !strings.HasPrefix(obj.GetName(), "attest-drained-") {
+			continue
 		}
 		if obj.GetKind() == "ValidatingWebhookConfiguration" {
 			var config registration.ValidatingWebhookConfiguration
@@ -170,15 +174,21 @@ func TestActionPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pool := range []struct{ owner, namespace, prefix string }{
-		{"factory-connector", "factory-r-homelab", "homelab-codex-"},
-		{"factory-reviewer", "factory-r-homelab-review", "homelab-reviewer-"},
+	// The coder pool moves from homelab-codex to factory-agents (HOME-1388):
+	// both names stay valid until the old pool is gone.
+	for _, pool := range []struct {
+		owner, namespace string
+		prefixes         []string
+	}{
+		{"factory-connector", "factory-r-homelab", []string{"homelab-codex-", "factory-agents-"}},
+		{"factory-reviewer", "factory-r-homelab-review", []string{"homelab-reviewer-"}},
 	} {
-		t.Run(pool.owner, func(t *testing.T) { testWorkerScope(t, client, user, pool.owner, pool.namespace, pool.prefix) })
+		t.Run(pool.owner, func(t *testing.T) { testWorkerScope(t, client, user, pool.owner, pool.namespace, pool.prefixes) })
 	}
+	testScaleDownAdmission(t, cfg, client)
 }
 
-func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns, prefix string) {
+func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns string, prefixes []string) {
 	ctx := t.Context()
 	_, err := client.CoreV1().ServiceAccounts(ns).Create(ctx, &v1.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "default"}}, meta.CreateOptions{})
 	if err != nil {
@@ -188,7 +198,12 @@ func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns,
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"unrelated", prefix + "12345678-abcde"} {
+	names := []string{"unrelated"}
+	for _, prefix := range prefixes {
+		names = append(names, prefix+"12345678-abcde")
+	}
+	for _, name := range names {
+		prefix := strings.TrimSuffix(name, "12345678-abcde")
 		pod, err := client.CoreV1().Pods(ns).Create(ctx, &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: v1.PodSpec{Containers: []v1.Container{{Name: "worker", Image: "pause"}}}}, meta.CreateOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -269,5 +284,85 @@ func testWorkerScope(t *testing.T, client, user kubernetes.Interface, owner, ns,
 
 		}
 
+	}
+}
+
+func testScaleDownAdmission(t *testing.T, cfg *rest.Config, client kubernetes.Interface) {
+	ctx := t.Context()
+	for _, pool := range []struct{ ns, name string }{
+		{"factory-r-homelab", "homelab-codex"},
+		{"factory-r-homelab-review", "homelab-reviewer"},
+	} {
+		for _, tc := range []struct{ name, cost, label string }{
+			{"busy", "1", pool.name},
+			{"unknown", "", pool.name},
+			{"stale", "0", pool.name},
+			{"idle", "0", pool.name},
+			{"outside", "1", "unmanaged"},
+		} {
+			pod := &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: tc.name, Labels: map[string]string{"ate.dev/worker-pool": tc.label}}, Spec: v1.PodSpec{Containers: []v1.Container{{Name: "worker", Image: "pause"}}}}
+			if tc.cost != "" {
+				pod.Annotations = map[string]string{"controller.kubernetes.io/pod-deletion-cost": tc.cost}
+			}
+			created, err := client.CoreV1().Pods(pool.ns).Create(ctx, pod, meta.CreateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			controllerCfg := rest.CopyConfig(cfg)
+			controllerCfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:ate-system:ate-controller", Groups: []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:ate-system"}}
+			controller := kubernetes.NewForConfigOrDie(controllerCfg).CoreV1().Pods(pool.ns)
+			marker := map[string]string{"factory.jomcgi.dev/drained-worker-uid": string(created.UID)}
+			for _, mutation := range []map[string]any{
+				{"metadata": map[string]any{"annotations": marker}, "spec": map[string]any{"containers": []map[string]string{{"name": "worker", "image": "other"}}}},
+				{"metadata": map[string]any{"annotations": marker, "managedFields": []map[string]any{{}}}},
+				{"metadata": map[string]any{"annotations": marker, "finalizers": []string{"example.com/hold"}}},
+				{"metadata": map[string]any{"annotations": marker, "labels": map[string]string{"extra": "changed"}}},
+				{"metadata": map[string]any{"annotations": map[string]string{"factory.jomcgi.dev/drained-worker-uid": string(created.UID), "other": "changed"}}},
+			} {
+				data, err := json.Marshal(mutation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := controller.Patch(ctx, created.Name, types.MergePatchType, data, meta.PatchOptions{FieldManager: "factory-worker-retirement", DryRun: []string{meta.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "limit-drain-write") {
+					t.Fatalf("unrelated controller mutation: %v", err)
+				}
+			}
+			if tc.name == "outside" {
+				data, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": marker}})
+				if _, err := controller.Patch(ctx, created.Name, types.MergePatchType, data, meta.PatchOptions{FieldManager: "factory-worker-retirement", DryRun: []string{meta.DryRunAll}}); err == nil {
+					t.Fatal("attested unmanaged pod")
+				}
+			}
+			if tc.name == "idle" || tc.name == "busy" {
+				created.Annotations["factory.jomcgi.dev/drained-worker-uid"] = string(created.UID)
+				if _, err := client.CoreV1().Pods(pool.ns).Update(ctx, created, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "Only ate-controller") {
+					t.Fatalf("unauthorized drained marker: %v", err)
+				}
+				patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": created.Annotations}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := controller.Patch(ctx, created.Name, types.MergePatchType, patch, meta.PatchOptions{FieldManager: "factory-worker-retirement"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, identity := range []string{"system:serviceaccount:kube-system:replicaset-controller", "system:kube-controller-manager", "operator"} {
+				config := rest.CopyConfig(cfg)
+				config.Impersonate = rest.ImpersonationConfig{UserName: identity, Groups: []string{"system:masters"}}
+				user := kubernetes.NewForConfigOrDie(config)
+				deny := tc.label == pool.name && tc.name != "idle" && identity != "operator"
+				deadline := time.Now().Add(10 * time.Second)
+				for {
+					err := user.CoreV1().Pods(pool.ns).Delete(ctx, tc.name, meta.DeleteOptions{DryRun: []string{meta.DryRunAll}})
+					if (!deny && err == nil) || (deny && err != nil && strings.Contains(err.Error(), "Scale-down requires a drained worker")) {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("%s deleting %s/%s: deny=%t, error=%v", identity, pool.ns, tc.name, deny, err)
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+			}
+		}
 	}
 }

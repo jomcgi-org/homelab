@@ -72,6 +72,15 @@ spec:
         name: microvm
   template:
     serviceAccountName: microvm-worker
+    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"): the
+    # atelet runs only there.
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
     # The worker's limit is the per-actor ceiling; the guest's own memory
     # comes from the ActorTemplate. The request is a scheduling reservation
     # only: on 2026-11-22 the nodes had 509Mi, 257Mi and 13Mi of memory left

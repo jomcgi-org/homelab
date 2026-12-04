@@ -12,6 +12,20 @@
 {{- if and (include "factory.kagentInstall" .) (not ($auth.serviceAccount | default dict).authority) }}
 {{- fail "reviewer.enabled needs kagent.config.server.auth.serviceAccount.authority" }}
 {{- end }}
+{{- /* The arbiter session (HOME-1445) needs its Agent (templates/arbiter.yaml). */}}
+{{- if and ((.Values.reviewer.arbiter | default dict).enabled) (not .Values.arbiter.enabled) }}
+{{- fail "reviewer.arbiter.enabled needs arbiter.enabled: the arbiter's Agent renders only then" }}
+{{- end }}
+{{- with .Values.reviewer.arbiter }}
+{{- /* An enabled arbiter that can identify no proposer would judge its own proposals. The service check arrives with #9356. */}}
+{{- if and .enabled (not (or .proposerLogins .proposerBranchPrefixes .proposerIssueAuthors)) }}
+{{- fail "reviewer.arbiter.enabled needs a proposerLogins, proposerBranchPrefixes or proposerIssueAuthors entry: the arbiter never decides on its own proposal" }}
+{{- end }}
+{{- /* The service defaults are threshold 2 and window 10, and it refuses a window below the threshold. */}}
+{{- if lt (int (.overturnWindow | default 10)) (int (.overturnThreshold | default 2)) }}
+{{- fail "reviewer.arbiter.overturnThreshold must be at most overturnWindow (10 when unset)" }}
+{{- end }}
+{{- end }}
 {{- $a := .Values.agents.reviewer | default dict }}
 {{- if not $a }}
 {{- fail "reviewer.enabled needs agents.reviewer" }}

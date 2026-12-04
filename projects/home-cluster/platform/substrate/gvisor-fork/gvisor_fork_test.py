@@ -175,7 +175,7 @@ def test_asset_job_reaches_only_garage_and_github_releases() -> None:
     assert garage["toEndpoints"] == [
         {
             "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "garage",
+                "k8s:io.kubernetes.pod.namespace": "garage-snapshots",
                 "app.kubernetes.io/name": "garage",
             }
         }
@@ -457,19 +457,22 @@ def test_kvm_pool_template_sets_only_the_account_the_placement_and_the_resources
         v.strip() and not k.startswith("ate.dev/") and ".ate.dev/" not in k
         for k, v in template["annotations"].items()
     )
-    # Node-1 is preferred, not required: a drained or tainted node-1 must not
-    # leave the single worker pending.
-    assert set(template["nodeAffinity"]) == {
-        "preferredDuringSchedulingIgnoredDuringExecution"
-    }
-    (term,) = template["nodeAffinity"][
-        "preferredDuringSchedulingIgnoredDuringExecution"
-    ]
-    assert term["weight"] == 100
-    assert term["preference"] == {
-        "matchExpressions": [
-            {"key": "kubernetes.io/hostname", "operator": "In", "values": ["node-1"]}
-        ]
+    # Agent nodes only, where the atelet runs (projects/home-cluster/README.md,
+    # "Agent nodes").
+    assert template["nodeAffinity"] == {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+                {
+                    "matchExpressions": [
+                        {
+                            "key": "factory.jomcgi.dev/agents",
+                            "operator": "In",
+                            "values": ["true"],
+                        }
+                    ]
+                }
+            ]
+        }
     }
 
 
@@ -1209,8 +1212,8 @@ def test_staged_images_name_the_published_fork_digests() -> None:
         + "kubectl-ate:fork-c7f37a993862@sha256:"
         + "7e9c7b9d285a5c3bfd897da797acf88521c526ed478af618d5d8958c3241e7a6",
         "worker": _FORK_IMAGES
-        + "ateworker-gvisor:fork-c7f37a993862@sha256:"
-        + "e6d5716a890a7ce202aef1a4d18656a85e853bfa6eedfdf93a4847040b59e4c1",
+        + "ateworker-gvisor:fork-8aafbf768247@sha256:"
+        + "3a1db9bdf8eb6243be863c362a75e9e09e235f433915f28ce62788c68ddb07e9",
     }
 
 

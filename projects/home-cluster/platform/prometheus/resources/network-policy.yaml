@@ -31,9 +31,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-connector
+        # The reviewer's runbook owner reads alerts before a revert (HOME-1411).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer
+            app.kubernetes.io/name: factory-reviewer-runbook
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
             app.kubernetes.io/name: capacity-forecast
@@ -72,6 +73,14 @@ spec:
             - port: "9090"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: otel-collector
+            app.kubernetes.io/instance: otel-collector
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
     # Node and pod discovery.
     - toEntities: [kube-apiserver]
       toPorts:
@@ -146,9 +155,24 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-connector
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: scotland-connector
+            app.kubernetes.io/name: scotland-connector
       toPorts:
         - ports:
             - port: "9090"
+              protocol: TCP
+    # The runbook owners' heal metrics (HOME-1536).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-connector
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-reviewer-runbook
+      toPorts:
+        - ports:
+            - port: "9091"
               protocol: TCP
     - toEndpoints:
         - matchLabels:
@@ -178,6 +202,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: egress-scan
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atelet
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: ate-api-server
       toPorts:
         - ports:
             - port: "9090"
@@ -229,6 +259,13 @@ spec:
       toPorts:
         - ports:
             - port: "9093"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus-pushgateway
+      toPorts:
+        - ports:
+            - port: "9091"
               protocol: TCP
 ---
 apiVersion: cilium.io/v2
@@ -449,4 +486,31 @@ spec:
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+---
+# The Pushgateway accepts writes, so it admits only the factory TLA+ check's
+# pushes and Prometheus's scrape, and no host or API server peer. It calls
+# nothing, so it has no egress rule.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prometheus-pushgateway
+  namespace: prometheus
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus-pushgateway
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+        # projects/factory/chart/templates/tla-checks.yaml (HOME-1382).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-tla
+      toPorts:
+        - ports:
+            - port: "9091"
               protocol: TCP

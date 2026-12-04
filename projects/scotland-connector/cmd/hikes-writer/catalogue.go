@@ -79,6 +79,49 @@ func coordinate(v float64) string {
 	return s
 }
 
+type missingFields []string
+
+func (fields missingFields) Error() string {
+	return "incomplete walk: missing " + strings.Join(fields, ", ")
+}
+
+func summitNames(heading *html.Node) *[]string {
+	block := heading.NextSibling
+	for block != nil && block.Type != html.ElementNode {
+		block = block.NextSibling
+	}
+	if block == nil || (block.Data != "div" && block.Data != "dl") {
+		return nil
+	}
+	return summitBlockNames(block)
+}
+
+func summitBlockNames(block *html.Node) *[]string {
+	names := []string{}
+	none := false
+scan:
+	for n := range block.Descendants() {
+		if n.Type == html.TextNode && strings.EqualFold(strings.TrimSpace(n.Data), "none") {
+			none = true
+		}
+		if n.Type != html.ElementNode {
+			continue
+		}
+		switch n.Data {
+		case "h1", "h2", "h3", "h4", "h5", "h6":
+			break scan
+		case "a":
+			if name := content(n); attr(n, "href") != "" && name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 && !none {
+		return nil
+	}
+	return &names
+}
+
 func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 	doc, err := html.Parse(r)
 	if err != nil {
@@ -86,6 +129,8 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 	}
 	var links []string
 	var w walk
+	var legacyNames []string
+	hillsEnabled := os.Getenv("HIKES_HILLS_ENABLED") == "true"
 	haveCoords, haveDistance, haveAscent := false, false, false
 	for n := range doc.Descendants() {
 		if n.Type != html.ElementNode {
@@ -144,6 +189,14 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 				}
 			}
 		case "dt", "h2":
+			if n.Data == "h2" && strings.EqualFold(content(n), "Summits Climbed") {
+				if hillsEnabled && (inside(n, "id", "col") || inside(n, "class", "route-main-col")) {
+					if names := summitNames(n); names != nil {
+						w.SummitNames = names
+					}
+				}
+				continue
+			}
 			if n.Data == "dt" && !inside(n, "id", "col") {
 				continue
 			}
@@ -161,20 +214,14 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			if n.Data == "h2" && !inside(n.Parent, "class", label) {
 				continue
 			}
-			if n.Data == "dt" && os.Getenv("HIKES_HILLS_ENABLED") == "true" {
+			if hillsEnabled && n.Data == "dt" && w.SummitNames == nil {
 				switch strings.TrimSuffix(strings.TrimSuffix(label, ":"), "s") {
 				case "munro", "munro top", "corbett", "graham", "donald", "summit":
-					names := []string{}
-					for a := range value.Descendants() {
-						if a.Type == html.ElementNode && a.Data == "a" && content(a) != "" {
-							names = append(names, content(a))
+					if names := summitBlockNames(value); names != nil {
+						if legacyNames == nil {
+							legacyNames = []string{}
 						}
-					}
-					if len(names) > 0 || strings.EqualFold(content(value), "none") {
-						if w.SummitNames != nil {
-							names = append(*w.SummitNames, names...)
-						}
-						w.SummitNames = &names
+						legacyNames = append(legacyNames, (*names)...)
 					}
 				}
 			}
@@ -195,9 +242,31 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			}
 		}
 	}
+	if w.SummitNames == nil && legacyNames != nil {
+		w.SummitNames = &legacyNames
+	}
 	if level == 3 {
-		if !haveCoords || !haveDistance || !haveAscent || w.Duration <= 0 || w.Name == "" || w.URL == "" {
-			return nil, w, fmt.Errorf("incomplete walk")
+		var missing missingFields
+		if w.Name == "" {
+			missing = append(missing, "name")
+		}
+		if w.URL == "" {
+			missing = append(missing, "URL")
+		}
+		if !haveCoords {
+			missing = append(missing, "coordinates")
+		}
+		if !haveDistance {
+			missing = append(missing, "distance")
+		}
+		if !haveAscent {
+			missing = append(missing, "ascent")
+		}
+		if w.Duration <= 0 {
+			missing = append(missing, "time")
+		}
+		if len(missing) > 0 {
+			return nil, w, missing
 		}
 		w.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(coordinate(w.Lat)+","+coordinate(w.Lon))).String()
 	}
@@ -205,9 +274,14 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 }
 
 func catalogue() ([]walk, error) {
+	return crawlCatalogue(fetch, 500*time.Millisecond)
+}
+
+func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay time.Duration) ([]walk, error) {
 	byID := map[string]walk{}
 	urls := []string{"https://www.walkhighlands.co.uk/"}
-	count := 0
+	count, skipped := 0, 0
+	missing := map[string]int{}
 	for level := 0; level <= 3; level++ {
 		seen := map[string]bool{}
 		var next []string
@@ -220,7 +294,7 @@ func catalogue() ([]walk, error) {
 			if err != nil {
 				return nil, err
 			}
-			err = fetch(address, func(r io.Reader) error {
+			err = fetchPage(address, func(r io.Reader) error {
 				links, w, err := page(r, base, level)
 				if err != nil {
 					return err
@@ -233,11 +307,23 @@ func catalogue() ([]walk, error) {
 				return nil
 			})
 			if err != nil {
+				if level == 3 {
+					skipped++
+					if fields, ok := err.(missingFields); ok {
+						for _, field := range fields {
+							missing[field]++
+						}
+					}
+				}
 				log.Printf("catalogue %s: %v", address, err)
 			}
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(delay)
 		}
 		urls = next
+	}
+	log.Printf("catalogue summary: pages=%d skipped=%d name=%d URL=%d coordinates=%d distance=%d ascent=%d time=%d", count+skipped, skipped, missing["name"], missing["URL"], missing["coordinates"], missing["distance"], missing["ascent"], missing["time"])
+	if skipped > count {
+		return nil, fmt.Errorf("skipped more than half of route pages (%d of %d)", skipped, count+skipped)
 	}
 	if count == 0 {
 		return nil, fmt.Errorf("no publishable routes fetched")

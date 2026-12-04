@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
 
@@ -40,7 +41,7 @@ const (
 
 const (
 	// maxCriteria bounds the criteria one answer may judge.
-	maxCriteria = 50
+	maxCriteria = criteria.Max
 	// maxGoalDiff bounds the patch text in the goal prompt.
 	maxGoalDiff = 60000
 	// maxActivationStep bounds the head's Activation step in the goal prompt.
@@ -83,6 +84,92 @@ type GoalCheck struct {
 	// Activation: step this answer judged, or "" when there was none. A later
 	// head with another step, or none, judges every criterion again.
 	Activation string `json:"activation,omitempty"`
+	// Class is the head's goal class (goalClass): docs, test or spike, or ""
+	// for any other head. The service sets it on every review of the head,
+	// and the State keeps it so that a replay renders the same findings.
+	Class string `json:"class,omitempty"`
+}
+
+// Goal classes (HOME-1127). On a docs, test or spike head, a not_met or
+// unclear criterion finding advises and does not block. The overall finding,
+// the code review and the human gate block as on any other head
+// ([Joe's decision]).
+//
+// [Joe's decision]: https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235
+const (
+	goalClassDocs  = "docs"
+	goalClassTest  = "test"
+	goalClassSpike = "spike"
+)
+
+// advisoryClass says the class is one whose criterion findings advise.
+func advisoryClass(class string) bool {
+	return class == goalClassDocs || class == goalClassTest || class == goalClassSpike
+}
+
+// goalClass classes a head from facts its author cannot declare: the paths
+// GitHub lists for the PR and the trusted issue title.
+//
+//   - docs: every changed path is Markdown or under a docs/ directory.
+//   - test: every changed path is a test file (*_test.go, test_*.py,
+//     *_test.py) or under a tests/ directory.
+//   - spike: the first word of the issue title is "Spike", and the issue
+//     text has only trusted authors and editors.
+//
+// Both sides of a rename count. A path under a templates/ directory is never
+// docs or test: Helm renders every file there. A head with docs and test
+// paths together has no class, and neither does an empty or a full file
+// list, because GitHub lists at most MaxFilePages pages. The PR's title,
+// description, labels, commits and branch never set the class.
+func goalClass(issue *IssueEvidence, files []github.PullRequestFile) string {
+	docs, test := false, false
+	if n := len(files); n > 0 && n < github.MaxFilePages*github.MaxListed {
+		docs, test = true, true
+		for _, f := range files {
+			paths := []string{f.Path}
+			if f.PreviousPath != "" {
+				paths = append(paths, f.PreviousPath)
+			}
+			for _, p := range paths {
+				d, t := pathClass(p)
+				docs, test = docs && d, test && t
+			}
+		}
+	}
+	switch {
+	case docs:
+		return goalClassDocs
+	case test:
+		return goalClassTest
+	case issue != nil && issue.Trusted && !issue.Clipped && spikeTitle(issue.Title):
+		return goalClassSpike
+	}
+	return ""
+}
+
+// pathClass says whether one changed path is docs and whether it is test.
+func pathClass(p string) (docs, test bool) {
+	parts := strings.Split(p, "/")
+	dirs, base := parts[:len(parts)-1], parts[len(parts)-1]
+	if base == "" || slices.Contains(dirs, "templates") {
+		return false, false
+	}
+	lower := strings.ToLower(base)
+	docs = strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") || slices.Contains(dirs, "docs")
+	test = strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, "_test.py") ||
+		(strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")) || slices.Contains(dirs, "tests")
+	return docs, test
+}
+
+// spikeTitle says the title's first word is "Spike", in any case. "Spikes in
+// latency" is no spike.
+func spikeTitle(title string) bool {
+	title = strings.TrimSpace(title)
+	if len(title) < len("spike") || !strings.EqualFold(title[:len("spike")], "spike") {
+		return false
+	}
+	rest := []rune(title[len("spike"):])
+	return len(rest) == 0 || !(unicode.IsLetter(rest[0]) || unicode.IsDigit(rest[0]))
 }
 
 // activationDigest names an Activation step in the public State without
@@ -176,13 +263,13 @@ func ParseGoal(reply string) (*goalAnswer, error) {
 
 // verifyOwnership checks the complete criterion against the tracker snapshot.
 func (a *goalAnswer) verifyOwnership(in *IssueContext) {
-	criteria := criterionTexts(in, true)
+	texts := criterionTexts(in, true)
 	for i, c := range a.Criteria {
 		if c.Verdict != goalOwned {
 			continue
 		}
 		a.Criteria[i].Verdict = goalNotMet
-		if len(criteria) != len(a.Criteria) {
+		if len(texts) != len(a.Criteria) {
 			continue
 		}
 		desc, ok := in.FollowUps[a.followUps[c.Criterion]]
@@ -190,11 +277,11 @@ func (a *goalAnswer) verifyOwnership(in *IssueContext) {
 			continue
 		}
 		// Accept a top-level task list or an explicit acceptance section.
-		if listItem.MatchString(strings.TrimLeft(desc, "\r\n")) {
+		if criteria.StartsItem(strings.TrimLeft(desc, "\r\n")) {
 			desc = "Done when\n" + desc
 		}
-		for _, item := range parseCriterionList(desc, true) {
-			if strings.EqualFold(strings.Join(strings.Fields(item), " "), strings.Join(strings.Fields(criteria[c.Criterion-1]), " ")) {
+		for _, item := range criteria.Parse(desc, true) {
+			if strings.EqualFold(strings.Join(strings.Fields(item), " "), strings.Join(strings.Fields(texts[c.Criterion-1]), " ")) {
 				a.Criteria[i].Verdict = goalOwned
 				break
 			}
@@ -242,8 +329,17 @@ func (g *GoalCheck) explainsUnclear(reply string) bool {
 	return true
 }
 
+// goalReasonsPrivate tells the author how to read the private reasons. The
+// reasons never reach GitHub: they come from the private issue. Keep it no
+// longer than the text it replaced: 50 criteria must fit in one check.
+const goalReasonsPrivate = "The goal check's reasons are private, because the issue is: " +
+	"docs/agents/reference.md \"Private goal reasons\" says how to read them."
+
 // goalFindings renders a goal check. Each word is the service's: the issue
-// key, a criterion number and fixed text. A nil check is unavailable.
+// key, a criterion number, the head's goal class and fixed text. A nil check
+// is unavailable. On a docs, test or spike head (GoalCheck.Class), a not_met
+// or unclear criterion is low and its title ends "(advisory)". The overall
+// finding keeps its severity on every head.
 func goalFindings(key string, g *GoalCheck) []Finding {
 	if g == nil {
 		return []Finding{{
@@ -253,7 +349,8 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	}
 	var out []Finding
 	// title is the title's start; subject names what the goal check judged.
-	add := func(id, title, subject, verdict string) {
+	// advisory lowers a not_met or unclear verdict: only a criterion's.
+	add := func(id, title, subject, verdict string, advisory bool) {
 		f := Finding{ID: id, Verdict: verdict}
 		switch verdict {
 		case goalOwned:
@@ -262,8 +359,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		case goalNotMet:
 			f.Severity, f.Title = SeverityMedium, title+"not met"
 			f.Detail = "The goal check found that the diff does not meet " + subject +
-				". Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " +
-				"The goal check's reasons are private, because the issue is: the delivery owner reads them in the reviewer's goal audit record for this head."
+				". Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " + goalReasonsPrivate
 		case goalUnclear:
 			f.Severity, f.Title, f.Kind = SeverityMedium, title+"unverified", KindEvidence
 			f.Detail = "Missing evidence, not a confirmed defect: the goal check cannot verify the PR against " + subject +
@@ -276,19 +372,24 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		default:
 			return
 		}
+		if advisory && (verdict == goalNotMet || verdict == goalUnclear) {
+			f.Severity, f.Advisory = SeverityLow, true
+			f.Title += " (advisory)"
+			f.Detail = "Advisory on a " + g.Class + " PR: a criterion finding does not block. " + f.Detail
+		}
 		out = append(out, f)
 	}
 	if g.Overall == goalNotMet {
 		out = append(out, Finding{
 			ID: key + ":goal", Severity: SeverityHigh, Verdict: goalNotMet, Title: key + ": stated problem not addressed",
-			Detail: "The goal check found that the PR does not address the stated problem of " + key + ".",
+			Detail: "The goal check found that the PR does not address the stated problem of " + key + ". " + goalReasonsPrivate,
 		})
 	} else {
-		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall)
+		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall, false)
 	}
 	for _, c := range g.Criteria {
 		n := strconv.Itoa(c.Criterion)
-		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict)
+		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict, advisoryClass(g.Class))
 	}
 	return out
 }
@@ -421,105 +522,8 @@ func criterionTexts(in *IssueContext, ownership bool) []string {
 	if goalKey(in) == "" || !in.Issue.Trusted {
 		return nil
 	}
-	return parseCriterionList(in.Issue.Description, ownership)
+	return criteria.Parse(in.Issue.Description, ownership)
 }
-
-func parseCriterionList(description string, ownership bool) []string {
-	var criteria []string
-	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
-	content := 0                    // the column where the last item's text starts
-	text := strings.ReplaceAll(strings.ReplaceAll(description, "\r\n", "\n"), "\r", "\n")
-	// Comments, code blocks and HTML can hide or fake list items, anywhere
-	// in a line. Rather than parse them, count nothing when the issue has an
-	// HTML tag start, "```" or "~~~". Such an issue, for example one with a
-	// diagram, keeps main's rules. A comparison such as "< 200 ms" counts.
-	// Thematic breaks and setext underlines change what nearby lines mean.
-	if htmlStart.MatchString(text) || strings.Contains(text, "```") || strings.Contains(text, "~~~") || ruleLine.MatchString(text) {
-		return nil
-	}
-	for raw := range strings.SplitSeq(text, "\n") {
-		line := strings.TrimSpace(raw)
-		heading := strings.ToLower(strings.Trim(line, "#* :"))
-		// A line indented four or more is an indented code block, not a heading.
-		if (heading == "done when" || heading == "acceptance criteria") && !strings.HasPrefix(strings.ReplaceAll(raw, "\t", "    "), "    ") {
-			if state != 0 {
-				return nil
-			}
-			state = 1
-			continue
-		}
-		if state == 0 || line == "" {
-			continue
-		}
-		marker := listMarker.MatchString(raw)
-		m := listItem.FindStringSubmatch(raw)
-		switch {
-		case m != nil && state == 1:
-			// The words start after the marker: m[1]+m[2] or m[3].
-			if !strings.ContainsFunc(raw[len(m[1])+len(m[2])+len(m[3]):], func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-				return nil // An item needs words; "* * *" is a thematic break.
-			}
-			// Five or more columns, or a tab, after the marker start an
-			// indented code block in the item, not a task.
-			width := len(m[1]) + len(m[2]) + len(m[3])
-			gap := raw[width:]
-			spaces := len(gap) - len(strings.TrimLeft(gap, " "))
-			if ownership && (spaces >= 5 || strings.HasPrefix(gap[spaces:], "\t")) {
-				return nil
-			}
-			content = width + spaces
-			kind := m[3]
-			if m[1] != "" {
-				if m[1] != strconv.Itoa(items+1) {
-					return nil
-				}
-				kind = "n" + m[2]
-			}
-			if (style != "" && style != kind) || items >= maxCriteria {
-				return nil
-			}
-			style = kind
-			items++
-			criteria = append(criteria, strings.TrimSpace(listPrefix.ReplaceAllString(raw, "")))
-		case marker:
-			return nil
-		case raw != strings.TrimLeft(raw, " \t"):
-			if items == 0 {
-				return nil
-			}
-			// A continuation indented four or more columns past the item's
-			// text is a code block inside the item.
-			if expanded := strings.ReplaceAll(raw, "\t", "    "); ownership && len(expanded)-len(strings.TrimLeft(expanded, " ")) >= content+4 {
-				return nil
-			}
-			criteria[items-1] += " " + line
-		case items > 0:
-			// Unindented prose can continue a Markdown item. Do not transfer
-			// ownership based on a partial item.
-			if ownership {
-				return nil
-			}
-			state = 2 // The list ended.
-		default:
-			return nil
-		}
-	}
-	return criteria
-}
-
-var (
-	// listItem is a top-level item marker: a number and "." or ")", or a
-	// bullet. issueCriteria also requires words on the marker line.
-	listItem   = regexp.MustCompile(`^(?:([0-9]{1,9})([.)])|([-*+]))(?:[ \t]+(?:\[[ xX]\][ \t]+)?\S|[ \t]*$)`)
-	listPrefix = regexp.MustCompile(`^(?:[0-9]+[.)]|[-*+])[ \t]+(?:\[[ xX]\][ \t]+)?`)
-	// listMarker includes nested and empty items.
-	listMarker = regexp.MustCompile(`^[ \t]*(?:[0-9]{1,9}[.)]|[-*+])(?:[ \t]|$)`)
-	// htmlStart is the start of an HTML tag, comment or declaration.
-	htmlStart = regexp.MustCompile(`<[A-Za-z/!?]`)
-	// ruleLine is a line of only rule characters: a thematic break or a
-	// setext heading underline.
-	ruleLine = regexp.MustCompile(`(?m)^[ \t]*(?:(?:[-*_][ \t]*){3,}|=+[ \t]*)$`)
-)
 
 // goalKey is the issue a goal check judges the PR against, or "" when none
 // applies: only a trusted author's resolved issue with its full text.
@@ -538,7 +542,18 @@ func goalKey(in *IssueContext) string {
 func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullRequest, round int, in *inputs, r *Report, activation string, l *slog.Logger) (answer *GoalCheck) {
 	ctx, span := otel.Tracer("factory-reviewer").Start(ctx, "goal check", reviewAttributes(pr, round))
 	ctx = withUsage(ctx, span)
+	var issue *IssueEvidence
+	if in.issues != nil {
+		issue = in.issues.Issue
+	}
+	class := goalClass(issue, in.files)
+	span.SetAttributes(attribute.String("review.goal.class", class))
 	defer func() {
+		if answer != nil {
+			// The cached answer too: the class is a fact of this head's
+			// file list and issue evidence, not of the model's reply.
+			answer.Class = class
+		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {
 			span.SetAttributes(attribute.String("review.verdict", "unavailable"))
@@ -680,7 +695,7 @@ func exposureStatements(text string) []string {
 	var out []string
 	// Raw HTML blocks (including pre and blockquote) have their own nesting
 	// rules. They cannot establish a top-level Markdown statement here.
-	if htmlStart.MatchString(strings.ReplaceAll(text, "<!--", "")) {
+	if criteria.ContainsHTML(strings.ReplaceAll(text, "<!--", "")) {
 		return nil
 	}
 	var fence string

@@ -1,4 +1,4 @@
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # gazelle:python_generation_mode file
@@ -13,6 +13,11 @@ exports_files(
         "//projects/factory/chart:__pkg__",
         "//projects/home-cluster/platform/network-policy/tests:__pkg__",
     ],
+)
+
+exports_files(
+    ["atenet-egress-config.yaml"],
+    visibility = ["//projects/factory/chart:__pkg__"],
 )
 
 py_venv_binary(

@@ -3,6 +3,7 @@ import { act } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Root } from "./root";
+import { StarsCard } from "./stars-card";
 import { StarsPage } from "./stars-page";
 import { makeSummary } from "../../data/stars-summary.mjs";
 import type { Snapshot } from "./stars-model";
@@ -84,6 +85,22 @@ const advance = (milliseconds: number) =>
   });
 
 describe("stars static and interactive page", () => {
+  it.each([
+    ["Whitekirk", "near Whitekirk (56.052°N 2.617°W)"],
+    [undefined, "56.052°N 2.617°W"],
+  ] as const)("labels a site card with nearby place %s", (place, label) => {
+    render(
+      <StarsCard
+        site={{ id: "fixture", lat: 56.052, lon: -2.617, nearby_place: place }}
+        mode="live"
+        darkness="astronomical"
+        nights={new Set()}
+        now={now}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 2, name: label })).toBeTruthy();
+  });
   it("keeps a stale publication timestamp when the full forecast loads", async () => {
     vi.useFakeTimers();
     page();

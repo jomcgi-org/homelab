@@ -56,7 +56,7 @@ func TestWarningsStoreRevalidationAndRestart(t *testing.T) {
 	if e := s.Refresh(ctx); e != nil || s.Current() != original || get.tag != "first" {
 		t.Fatal(e)
 	}
-	v, _ := warnings.Apply(s.Current(), "gr", now.Add(warnings.MaxAge+time.Nanosecond), now, now.Add(time.Hour), verdict.Go, "")
+	v, _, _ := warnings.Apply(s.Current(), "gr", now.Add(warnings.MaxAge+time.Nanosecond), now, now.Add(time.Hour), verdict.Go, "")
 	if v != verdict.Unknown {
 		t.Fatal("304 rejuvenated source", v)
 	}
@@ -71,7 +71,7 @@ func TestWarningsStoreRevalidationAndRestart(t *testing.T) {
 	if e := restarted.Refresh(ctx); e != nil {
 		t.Fatal(e)
 	}
-	v, _ = warnings.Apply(restarted.Current(), "gr", now.Add(warnings.MaxAge+time.Nanosecond), now, now.Add(time.Hour), verdict.Go, "")
+	v, _, _ = warnings.Apply(restarted.Current(), "gr", now.Add(warnings.MaxAge+time.Nanosecond), now, now.Add(time.Hour), verdict.Go, "")
 	if v != verdict.Unknown {
 		t.Fatal("restart/package rejuvenated source")
 	}
@@ -124,7 +124,7 @@ func TestWarningsReplacementAndWithdrawal(t *testing.T) {
 		if e := s.Refresh(context.Background()); e != nil {
 			t.Fatal(e)
 		}
-		v, why := warnings.Apply(s.Current(), "gr", snap.CreatedAt, now, now.Add(time.Hour), verdict.Go, "")
+		v, why, _ := warnings.Apply(s.Current(), "gr", snap.CreatedAt, now, now.Add(time.Hour), verdict.Go, "")
 		want := verdict.Go
 		if severity == "Yellow" {
 			want = verdict.Marginal

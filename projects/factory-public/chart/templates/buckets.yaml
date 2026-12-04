@@ -1,3 +1,11 @@
+{{- range .Values.buckets }}
+{{- range (default dict .public).sources }}
+{{- if has .bucket ($.Values.activeRetainedSources | default list) }}
+{{- $_ := set . "retainPrevious" true }}
+{{- $_ := set . "suspend" false }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $_ := set .Values.workloads.health "args" (list (required "factory health script is missing" (.Files.Get "files/health.py"))) -}}
 {{- /* The HOME-415 alert check: ALERT_TEST is "true" only when healthAlertTest is true. */ -}}
 {{- $alertTest := ternary "true" "false" (eq (toString .Values.healthAlertTest) "true") -}}

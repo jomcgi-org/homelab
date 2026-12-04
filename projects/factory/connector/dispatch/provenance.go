@@ -330,3 +330,35 @@ func observedStart(t *kagent.Task, branch string) string {
 	}
 	return ""
 }
+
+func (e *Engine) rateWorkItem(ctx context.Context, r *store.Run, b *Binding, item *store.NewWorkItem) error {
+	issue := r.AdmissionIssue
+	if issue == nil {
+		var err error
+		issue, err = e.admissionIssue(ctx, r, r.IssueID)
+		if err != nil {
+			return err
+		}
+	}
+	if len(issue.LabelIDs) == 0 {
+		return nil
+	}
+	var project *itsaplan.Project
+	err := e.readAdmission(ctx, r, "complexity-labels", b.ItsaplanProject, func(callCtx context.Context) error {
+		var err error
+		project, err = e.its.GetProject(callCtx, b.ItsaplanProject)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	labels, err := provenance.LabelNames(issue, project)
+	if err != nil {
+		return err
+	}
+	item.FirstArm, item.ComplexityRating = b.ComplexityMap.Select(r.IssueKey, b.Arms, labels)
+	if item.ComplexityRating != 0 {
+		item.ComplexityMapVersion = b.ComplexityMap.Version
+	}
+	return nil
+}

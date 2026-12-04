@@ -5,7 +5,7 @@ to Prometheus on 9090, so the API server's proxied reads arrive from any
 node. Every node host process can therefore reach 9090 directly. That is
 safe only while Prometheus has no write endpoint, its sample limits bound
 one request's memory, and no other policy here admits a host-like peer: in
-particular Alertmanager, which accepts writes.
+particular Alertmanager and the Pushgateway, which accept writes.
 """
 
 from pathlib import Path
@@ -98,3 +98,35 @@ def test_only_the_prometheus_pod_admits_host_peers():
         "matchLabels": {"app.kubernetes.io/name": "prometheus"}
     }
     assert rule == PROXY_RULE
+
+
+def test_pushgateway_admits_only_its_pusher_and_prometheus():
+    # The Pushgateway accepts writes: the factory TLA+ check pushes to it
+    # (HOME-1382). Its wipe and shutdown endpoints stay off.
+    (deployment,) = [d for d in docs("pushgateway.yaml") if d["kind"] == "Deployment"]
+    (container,) = deployment["spec"]["template"]["spec"]["containers"]
+    for arg in container.get("command", []) + container.get("args", []):
+        assert not arg.startswith(WRITE_FLAGS), arg
+    (policy,) = [
+        d
+        for d in docs("network-policy.yaml")
+        if d["metadata"]["name"] == "prometheus-pushgateway"
+    ]
+    assert policy["spec"]["endpointSelector"] == {
+        "matchLabels": {"app.kubernetes.io/name": "prometheus-pushgateway"}
+    }
+    assert "egress" not in policy["spec"]
+    assert policy["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {"matchLabels": {"app.kubernetes.io/name": "prometheus"}},
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-tla",
+                    }
+                },
+            ],
+            "toPorts": [{"ports": [{"port": "9091", "protocol": "TCP"}]}],
+        }
+    ]

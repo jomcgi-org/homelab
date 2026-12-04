@@ -130,9 +130,9 @@ export function StarsCard({
             </table>
           </details>
           <p>
-            Hours with the sun below -12 deg and under 10% cloud, from the ERA5
-            reanalysis seasonal baseline. Taller bars are the months this spot
-            clears most.
+            Hours with the sun below -12 deg and under 10% cloud, from the
+            Copernicus CERRA regional reanalysis seasonal baseline. Taller bars
+            are the months this spot clears most.
           </p>
         </>
       ) : hours.length ? (

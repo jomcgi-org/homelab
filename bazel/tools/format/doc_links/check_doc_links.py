@@ -1,4 +1,4 @@
-"""Reject references to the retired ADR tree.
+"""Check inline repository paths and reject references to the retired ADR tree.
 
 ADR files were removed on 2026-09-06 under #4667. Decision rationale now lives
 in each domain's ``ARCHITECTURE.md``. This checker guards that references to a
@@ -39,17 +39,62 @@ _REL_MD_LINK_RE = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
 # A fenced code block. Links inside one are illustrations, not references:
 # the (since harvested) static-docs-site ADR demonstrated link rewriting with
 # deliberately unresolvable example paths, and flagging those would be wrong.
-_FENCE_RE = re.compile(r"^\s*(```|~~~)", re.MULTILINE)
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?! )| )")
 
 
 def strip_code_fences(text: str) -> str:
     """Text with fenced code blocks removed, line count preserved for clarity."""
-    out, in_fence = [], False
+    out = []
+    fence = ""
+    paragraph = False
+    in_html_comment = False
+    list_indents = [0]
     for line in text.splitlines():
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
+        content = line.expandtabs(4)
+        if content.strip():
+            indent = len(content) - len(content.lstrip(" "))
+            while list_indents[-1] > indent:
+                paragraph = False
+                in_html_comment = False
+                list_indents.pop()
+                fence = ""
+        content = content[list_indents[-1] :]
+        if not fence and not in_html_comment:
+            while item := _LIST_ITEM_RE.match(content):
+                # Only an ordered list starting at one can interrupt prose.
+                if paragraph and item[1] and int(item[1]) != 1:
+                    break
+                paragraph = False
+                list_indents.append(list_indents[-1] + item.end())
+                content = content[item.end() :]
+        # A block comment interrupts prose and owns each line through its closer.
+        if in_html_comment or (not fence and re.match(r"^ {0,3}<!--", content)):
+            in_html_comment = "-->" not in content
+            paragraph = False
+            out.append(line)
             continue
-        out.append("" if in_fence else line)
+        match = _FENCE_RE.match(content)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip(" \t"):
+                fence = ""
+            out.append("")
+        elif match and (match[1][0] == "~" or "`" not in match[2]):
+            paragraph = False
+            fence = match[1]
+            out.append("")
+        else:
+            # Blank lines, headings and thematic breaks end a paragraph.
+            block_end = re.fullmatch(
+                r" {0,3}(?:#{1,6}(?: +.*)?|=+ *|-+ *|(?:[-] *){3,}|(?:[*] *){3,}|(?:_ *){3,})",
+                content,
+            )
+            paragraph = bool(
+                content.strip()
+                and not block_end
+                and (paragraph or not content.startswith("    "))
+            )
+            out.append(line)
     return "\n".join(out)
 
 
@@ -173,11 +218,53 @@ def tracked_files(repo_root: pathlib.Path) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def check_inline_paths(
+    rel_path: str, text: str, roots: set[str], repo_root: pathlib.Path
+) -> list[str]:
+    if (
+        not rel_path.endswith(".md")
+        or rel_path == "docs/archive.md"
+        or rel_path.startswith(
+            ("docs/audits/", "docs/posts/", ".factory/goal-evidence/")
+        )
+    ):
+        return []
+    violations = []
+    for number, line in enumerate(strip_code_fences(text).splitlines(), 1):
+        for span in re.finditer(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", line):
+            path = re.sub(r":\d+(?:-\d+)?$", "", span[2])
+            if "/" not in path or path.split("/", 1)[0] not in roots:
+                continue
+            if not re.fullmatch(r"[\w./+@-]+", path) or "..." in path:
+                continue
+            if not (repo_root / path).exists():
+                violations.append(
+                    f"{rel_path}:{number}: missing repository path: {path}"
+                )
+    return violations
+
+
+# Retain these repository namespaces even after their last tracked file is removed.
+_DOCUMENT_PATH_ROOTS = {
+    ".claude",
+    ".factory",
+    ".github",
+    "bazel",
+    "docs",
+    "projects",
+    "tools",
+}
+
+
 def check(repo_root: pathlib.Path) -> list[str]:
     """Return human-readable violation lines; empty means every reference resolves."""
 
     violations: list[str] = []
-    for rel_path in tracked_files(repo_root):
+    files = tracked_files(repo_root)
+    roots = _DOCUMENT_PATH_ROOTS | {
+        path.split("/", 1)[0] for path in files if "/" in path
+    }
+    for rel_path in files:
         if not should_scan(rel_path):
             continue
         try:
@@ -185,15 +272,16 @@ def check(repo_root: pathlib.Path) -> list[str]:
         except (OSError, UnicodeDecodeError):
             continue
         violations.extend(check_file(rel_path, text))
+        violations.extend(check_inline_paths(rel_path, text, roots, repo_root))
     return violations
 
 
 def main() -> int:
     violations = check(pathlib.Path.cwd())
     if not violations:
-        print("ADR references intact")
+        print("Document references intact")
         return 0
-    print("ADR link check failed:", file=sys.stderr)
+    print("Document reference check failed:", file=sys.stderr)
     for v in violations:
         print(f"  - {v}", file=sys.stderr)
     return 1

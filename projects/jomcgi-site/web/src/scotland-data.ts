@@ -35,7 +35,11 @@ export const marketplace = {
 
 export const facts = [
   { k: "MCP", v: MCP_URL, code: true },
-  { k: "Tools", v: "plan, check", code: true },
+  {
+    k: "Tools with published data",
+    v: "plan, check, light, outlook",
+    code: true,
+  },
   { k: "Covers", v: "Scotland, mainland and islands" },
   { k: "Forecast", v: "MET Norway, refreshed every two to three hours" },
   {
@@ -77,6 +81,26 @@ export const setups = [
 export const curl = `curl '${BASE}/v1/plan?lat=57.19&lon=-3.83'`;
 
 export const sources = [
+  {
+    name: "Met Office weather warnings",
+    use: "regional warnings · © Crown copyright",
+    licence: "Met Office website terms of use (RSS)",
+  },
+  {
+    name: "Met Office UKV",
+    use: "summit forecasts · Contains Met Office data licensed under CC BY-SA 4.0",
+    licence: "CC BY-SA 4.0",
+  },
+  {
+    name: "OS Open Names",
+    use: "nearby place names · Contains OS data © Crown copyright and database right 2026",
+    licence: "Open Government Licence v3.0",
+  },
+  {
+    name: "OS Boundary-Line",
+    use: "warning region boundaries · Contains OS data © Crown copyright and database right 2026",
+    licence: "Open Government Licence v3.0",
+  },
   { name: "MET Norway", use: "cloud forecast", licence: "CC BY 4.0" },
   {
     name: "Copernicus CERRA",

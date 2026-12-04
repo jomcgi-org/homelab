@@ -3,6 +3,7 @@ package itsaplan
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -14,6 +15,7 @@ func TestDecisionResumesAfterComment(t *testing.T) {
 	label := strings.Repeat("東京&", 900)
 	decision := "Decision: " + label
 	sessionUser := "other-member"
+	eventID := 71
 	comments, patches := 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" && r.Header.Get("x-api-key") != "coordinator" {
@@ -34,7 +36,7 @@ func TestDecisionResumesAfterComment(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"issueId": 99, "kind": "comment", "actorUserId": "sessions", "editedAt": nil, "body": decision})
 				w.Write([]byte(","))
 			}
-			w.Write([]byte(`{"issueId":99,"kind":"activity","action":"delegate","payload":{"from":{"id":"coder","value":"Coder"}}}]}`))
+			fmt.Fprintf(w, `{"id":%d,"issueId":99,"kind":"activity","action":"delegate","payload":{"from":{"id":"coder","value":"Coder"}}}]}`, eventID)
 		case "/api/auth/sign-in/email":
 			var credentials map[string]string
 			json.NewDecoder(r.Body).Decode(&credentials)
@@ -69,12 +71,15 @@ func TestDecisionResumesAfterComment(t *testing.T) {
 	defer srv.Close()
 	stopped := true
 	handler := DecisionHandler{WithFence: func(_ context.Context, id int64, write func() error) (bool, error) {
+		if eventID == 72 {
+			eventID++
+		}
 		if stopped {
 			return false, nil
 		}
 		return true, write()
 	}, Plan: &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator"}, HTTP: srv.Client()}, Projects: []string{"HOME"}, Password: func() (string, error) { return "test-password", nil }}
-	issues, err := handler.Plan.NeedsYou(context.Background(), "HOME", "joe")
+	issues, err := handler.Plan.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
 	if err != nil || len(issues) != 1 || len(issues[0].Choices) != 2 || issues[0].Choices[1] != label || len(issues[0].ChoiceRevision) != 64 {
 		t.Fatal("missing displayed choice or revision", err)
 	}
@@ -93,6 +98,16 @@ func TestDecisionResumesAfterComment(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != want {
 			t.Fatalf("got %d, want %d", rec.Code, want)
+		}
+	}
+	for _, current := range []int{73, 72} {
+		eventID = current
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/decide", strings.NewReader(`{"key":"HOME-42","choice":2,"handoffId":72}`))
+		req.Header.Set("If-Match", strconv.Quote(issues[0].ChoiceRevision))
+		handler.ServeHTTP(rec, req)
+		if rec.Code != 409 {
+			t.Fatalf("stale handoff: got %d", rec.Code)
 		}
 	}
 	if comments != 1 || patches != 2 {

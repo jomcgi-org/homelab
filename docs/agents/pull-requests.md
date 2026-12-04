@@ -78,7 +78,7 @@ Refs HOME-N
 | Evidence | always | Each line is a command and its result, with a failure's error inline. Raw output goes in a `<details>` block. List each check or claim you could not verify, and why. A docs-only change says so in one line. |
 | Rollout | deployable changes | What restarts, what data or schema changes, the rollback lever, and the live check after merge. The reviewer rates the risk from these facts. |
 | Review findings | after a round raised findings | One line per finding ID, with the head it was raised on and the answer. The reviewer's PR comment holds the detail. A medium or high finding about state the reviewer cannot read clears with Joe's decision (below). |
-| Related | always | `Refs HOME-N` on its own line when a HOME issue tracks the work, then one line per link. A small explicit request can use its PR as the record (`docs/agents/ship.md`). |
+| Related | always | `Refs HOME-N` on its own line when a HOME issue tracks the work. Only the session PR that finishes the issue adds `Closes HOME-N` on its own line, and `Activation: <step>` when a live step remains (`docs/agents/reference.md` "Delivery mechanics"). Then one line per link. A small explicit request can use its PR as the record (`docs/agents/ship.md`). |
 
 Update an invariant when the PR establishes or changes a system guarantee.
 Use the existing invariant ID when a fix restores that guarantee.
@@ -112,10 +112,11 @@ without following one. Prefix each line in Related with how it relates:
 - `Follows`: the PR or issue this builds on.
 - `Fixes`: the PR that introduced the bug, with its subject.
 - `Blocks`, `Blocked by` or `Replaces`: another PR or issue.
-- `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge.
+- `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge. A
+  HOME issue needs `Closes HOME-N` on its own line with no bullet, like
+  `Refs`; the connector ignores `- Closes HOME-N`.
 - `Decision`: where Joe made a decision that the change relies on. The
-  code review gets no itsaplan text and no evidence read from it, because
-  the issue and its decisions are private and the review is public. When
+  code review never takes a decision from itsaplan or factory-db text. When
   the code review must rely on the decision, link Joe's comment on the PR.
 - `Evidence`: a log query, dashboard or comment that holds the proof.
 

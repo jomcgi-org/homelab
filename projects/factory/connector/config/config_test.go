@@ -113,6 +113,12 @@ func TestParseRejectsUnknownAgentAndFields(t *testing.T) {
 	if _, err := Parse([]byte(strings.Replace(sample, "poll: 2s", "poll: 2s\n  dispatchWindow: 150s", 1))); err == nil {
 		t.Fatal("dispatch window shorter than timeout plus reservation accepted")
 	}
+	if _, err := Parse([]byte(strings.Replace(sample, "poll: 2s", "poll: 2s\n  dispatchWindow: 6m", 1))); err == nil {
+		t.Fatal("task lease shorter than the dispatch window accepted")
+	}
+	if _, err := Parse([]byte(strings.Replace(sample, "poll: 2s", "poll: 2s\n  dispatchWindow: 6m\n  taskLease: 6m", 1))); err != nil {
+		t.Fatalf("task lease equal to the dispatch window: %v", err)
+	}
 }
 
 func TestParseReviewPolicy(t *testing.T) {
@@ -308,6 +314,29 @@ func TestParseAlertTickets(t *testing.T) {
 	}
 }
 
+func TestParseFixVerdicts(t *testing.T) {
+	const good = `fixVerdicts:
+  chart: projects/factory/chart
+  argoNamespace: argocd
+  argoApplication: software-factory
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil || f.FixVerdicts == nil || f.FixVerdicts.ArgoApplication != "software-factory" {
+		t.Fatalf("fixVerdicts = %+v, %v", f.FixVerdicts, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "projects/factory/chart", "projects/../chart", 1),
+		strings.Replace(good, "projects/factory/chart", "/etc/chart", 1),
+		strings.Replace(good, "argoNamespace: argocd", "argoNamespace: Argo_CD", 1),
+		strings.Replace(good, "argoApplication: software-factory", "argoApplication: \"\"", 1),
+		good + "  extra: true\n",
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}
+
 func TestParsePlannerSchedules(t *testing.T) {
 	const schedule = `  - name: delivery-health
     namespace: homelab:factory
@@ -383,6 +412,66 @@ plannerTracked:
 	}
 }
 
+func TestParsePlannerAgents(t *testing.T) {
+	const runtime = `planner:
+  agentKey: homelab-planner
+  apiKeyFile: /keys/planner
+  kagentNamespace: factory-r-homelab-planner
+  kagentAgent: homelab-planner
+`
+	const agents = `  agents:
+    fable:
+      kagentNamespace: factory-fable
+      kagentAgent: fable
+`
+	const schedule = `plannerSchedules:
+  - name: fable-reliability
+    namespace: homelab:fable
+    minInterval: 144h
+    cooldown: 720h
+    perRun: 5
+    issueTitle: Check a reliability finding
+    instructions: Verify the finding on main.
+    inputs: [reliability-evidence]
+    reproGate: true
+`
+	// Without agents, the planner block and its schedules parse as before.
+	f, err := Parse([]byte(sample + runtime + schedule))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Planner.Agents != nil || f.PlannerSchedules[0].Agent != "" || !f.PlannerSchedules[0].ReproGate {
+		t.Fatalf("planner = %+v, schedules = %+v", f.Planner, f.PlannerSchedules)
+	}
+	f, err = Parse([]byte(sample + runtime + agents + schedule + "    agent: fable\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Planner.Agents["fable"]; got != (PlannerAgent{KagentNamespace: "factory-fable", KagentAgent: "fable"}) || f.PlannerSchedules[0].Agent != "fable" {
+		t.Fatalf("agents = %+v, schedules = %+v", f.Planner.Agents, f.PlannerSchedules)
+	}
+	for name, input := range map[string]string{
+		"unknown agent":        runtime + agents + schedule + "    agent: mythos\n",
+		"agent with no map":    runtime + schedule + "    agent: fable\n",
+		"agent of wrong case":  runtime + agents + schedule + "    agent: Fable\n",
+		"agent no namespace":   runtime + strings.Replace(agents, "      kagentNamespace: factory-fable\n", "", 1) + schedule,
+		"agent no name":        runtime + strings.Replace(agents, "      kagentAgent: fable\n", "", 1) + schedule,
+		"agent key shape":      runtime + strings.Replace(agents, "    fable:", "    Fable/x:", 1) + schedule,
+		"agent unknown field":  runtime + agents + "      model: claude\n" + schedule,
+		"gate of another type": runtime + strings.Replace(schedule, "reproGate: true", "reproGate: strict", 1),
+		"unknown input":        runtime + strings.Replace(schedule, "reliability-evidence", "reliability", 1),
+	} {
+		if _, err := Parse([]byte(sample + input)); err == nil {
+			t.Errorf("%s: invalid planner config accepted", name)
+		}
+	}
+	// With the runtime off no schedule runs, so the chart's rendering of a
+	// schedule that names an agent still parses.
+	if _, err := Parse([]byte(sample + schedule + "    agent: fable\n")); err != nil {
+		t.Fatalf("schedule with an agent and no planner block: %v", err)
+	}
+}
+
 func TestParseDrainAgent(t *testing.T) {
 	drain := strings.Replace(sample, "agents:\n  - key: coder\n", "agents:\n  - key: retired\n    apiKeyFile: /keys/retired\n    drain: true\n  - key: coder\n", 1)
 	f, err := Parse([]byte(drain))
@@ -398,5 +487,30 @@ func TestParseDrainAgent(t *testing.T) {
 	bound := strings.Replace(drain, "agents: [coder]", "agents: [coder, retired]", 1)
 	if _, err := Parse([]byte(bound)); err == nil || !strings.Contains(err.Error(), "drain agent") {
 		t.Fatalf("binding a drain agent: err = %v", err)
+	}
+}
+
+func TestParseRecoveryAutoAttest(t *testing.T) {
+	const good = `
+recoveryAutoAttest:
+  prometheusURL: http://prometheus.prometheus.svc:9090
+  tries: 5
+  interval: 5m
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := f.RecoveryAutoAttest; a == nil || a.Tries != 5 || a.Interval != Duration(5*time.Minute) {
+		t.Fatalf("recoveryAutoAttest = %+v", a)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "http://prometheus.prometheus.svc:9090", "https://prometheus.example.com", 1),
+		strings.Replace(good, "tries: 5", "tries: 0", 1),
+		strings.Replace(good, "interval: 5m", "interval: 10s", 1),
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
 	}
 }

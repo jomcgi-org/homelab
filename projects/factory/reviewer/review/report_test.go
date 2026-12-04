@@ -1,6 +1,7 @@
 package review
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -1630,5 +1631,51 @@ func TestFileListCountsBulkDeletionsPastTheLimit(t *testing.T) {
 	}
 	if !strings.Contains(out, "(7 more whole-file deletions and unchanged moves") || !strings.Contains(out, "--diff-filter=DR origin/main...h`") {
 		t.Fatalf("the rest are counted:\n%s", out)
+	}
+}
+
+func TestModelPassRequiresEachCompletedHeadRun(t *testing.T) {
+	files := []github.PullRequestFile{{Path: "projects/factory/connector/specs/work_item_writer_edits.cfg"}, {Path: "projects/factory/connector/specs/tla-manifest.lock.json"}}
+	r := Report{SimulationHead: shaA}
+	for _, mode := range []string{"check", "simulate"} {
+		r.ModelRuns = append(r.ModelRuns, modelRun{Head: shaA, Mode: mode, Config: "work_item_writer.cfg", Status: "complete"})
+	}
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted missing touched config")
+	}
+	r.ModelRuns = append(r.ModelRuns, modelRun{Head: shaA, Mode: "check", Config: "work_item_writer_edits.cfg", Status: "complete"})
+	if err := r.applyModelRuns(shaA, files); err != nil {
+		t.Fatal(err)
+	}
+	r.SimulationHead = ""
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted missing simulation")
+	}
+	r.SimulationHead = shaA
+	r.ModelRuns[0].Status = "incomplete"
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted truncated run")
+	}
+	r.ModelRuns[0].Status = "complete"
+	r.ModelRuns[0].Head = "another head"
+	if r.applyModelRuns(shaA, files) == nil {
+		t.Fatal("accepted stale run")
+	}
+}
+
+func TestLargeModelTraceReferencesTaskEvidence(t *testing.T) {
+	var text strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&text, "%x", sha256.Sum256([]byte(fmt.Sprint(i))))
+	}
+	raw, _ := json.Marshal(text.String())
+	run := modelRun{Head: shaA, Mode: "conform", Input: "-observed.jsonl", Config: "pool_sweep.cfg", Status: "violation", Trace: base64.StdEncoding.EncodeToString(raw)}
+	r := Report{ModelRuns: []modelRun{run}}
+	if err := r.applyModelRuns(shaA, nil); err != nil {
+		t.Fatal(err)
+	}
+	f := r.Findings[0]
+	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg --trace=-observed.jsonl") || r.ModelRuns[0].Trace != run.Trace {
+		t.Fatal(f)
 	}
 }

@@ -70,3 +70,4 @@ bb-out/
 
 # Local fixture-preview build output for the Grimoire web app.
 dist-preview/
+/projects/factory/connector/cmd/connector/connector

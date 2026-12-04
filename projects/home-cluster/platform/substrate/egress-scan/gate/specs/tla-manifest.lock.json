@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "pool_sweep.tla",
+  "anchors": [
+    {
+      "name": "Handout",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.fallbackChild",
+      "body": "sha256:0cfb809872c01a99194cac0ffb36273f5ee39b2801412efa74e1d6b3c3f1b3ea",
+      "callee_slice": "sha256:d646d1cdaf5441cec18aa4c1807468f750167cb96e6c2bc51fa1f780b86c6352",
+      "callees": {
+        "pool.createOne": "sha256:83a925730c5e38e8ba2b150f22f7c0d68ba2c9217dab0fbc9a4741a1dc272dd3",
+        "pool.newName": "sha256:e4c2379921d6a155ddab6d18e4fe057c8aa3d85d6dc37499cda713f78da2c3fa",
+        "pool.noteFailureLocked": "sha256:f174259d5ab39fb46f62f4cf300eca2529b4b5211db9e5579de5f1cfc22e2eb2",
+        "pool.signal": "sha256:419ed52b097fdc17f5ec14434a2172daac7fd76c674824acc81c44e3d22ca8f1"
+      }
+    },
+    {
+      "name": "Handout",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.claim",
+      "body": "sha256:2e4dd2fb3bdea0cd26a7489cbc5155407fa81229cd704c2cb0a73fb3048664c4",
+      "callee_slice": "sha256:c6a907dd956aee9ca127f71e0f0f340e34fe7308615bd79a8e0d67e3bf3f2301",
+      "callees": {
+        "pool.deleteAsync": "sha256:bd8ee280c30e882fae11362f145f1ef7b2b291653149528f87124592dc33d2f9",
+        "pool.gaugesLocked": "sha256:c599625c3a7ce242dc3982dd81c0681f6b8b4123b97ddeebf9f57aeff1f545b5",
+        "pool.signal": "sha256:419ed52b097fdc17f5ec14434a2172daac7fd76c674824acc81c44e3d22ca8f1"
+      }
+    },
+    {
+      "name": "List",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.listOwn",
+      "body": "sha256:a906a83eaa89bbd7f783f4e8f8359e7dbd024240fb9a6d67c04f8a9d95977165",
+      "callee_slice": "sha256:1d036ce506e9f86fdc838d7887996b837b63809dbf8c1fd5058959c20feca47c",
+      "callees": {
+        "pool.observe": "sha256:c150d976b3892dd348cb018073ce6cf454e1e40f5b68b03c39ceb8e02f2c9127"
+      }
+    },
+    {
+      "name": "Sweep",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.sweep",
+      "body": "sha256:124275513fa5e3b54e50bec87621043c6eb4a4aa5b333cead85f1a9be56c08f9",
+      "callee_slice": "sha256:d89aa39e535e71502465699e276b4187d6f35a3f76022ac4b07fafec8de0313c",
+      "callees": {
+        "pool.deleteAsync": "sha256:bd8ee280c30e882fae11362f145f1ef7b2b291653149528f87124592dc33d2f9",
+        "pool.listOwn": "sha256:a906a83eaa89bbd7f783f4e8f8359e7dbd024240fb9a6d67c04f8a9d95977165"
+      }
+    },
+    {
+      "name": "Delete",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.deleteAsync",
+      "body": "sha256:bd8ee280c30e882fae11362f145f1ef7b2b291653149528f87124592dc33d2f9",
+      "callee_slice": "sha256:096625fcbfb54c5540d1319711a178431415daa2c16e5ee9fed33fd38b03a55d",
+      "callees": {
+        "pool.deleteOne": "sha256:e1453a939bd0b9ef81d2b59b30d50ad4afceb666c2ccf64eeaa778c0413aabdd"
+      }
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.newName",
+      "body": "sha256:e4c2379921d6a155ddab6d18e4fe057c8aa3d85d6dc37499cda713f78da2c3fa",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/config.go",
+      "symbol": "config.prefix",
+      "body": "sha256:ee52473d2ff457e37c79e2228d31d7b6dbc5da90366e8cacd8e8c58c4fcbed8d",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.replenish",
+      "body": "sha256:42ba144e65ca1b2bbfd3a5afff95f7be4925243e26ee19dd589ca082a00d8e88",
+      "callee_slice": "sha256:c173d9577ca2f8978f74e15ea9c174a479d9d019eb416849d98ae1f4fe69d1ca",
+      "callees": {
+        "pool.createOne": "sha256:83a925730c5e38e8ba2b150f22f7c0d68ba2c9217dab0fbc9a4741a1dc272dd3",
+        "pool.gaugesLocked": "sha256:c599625c3a7ce242dc3982dd81c0681f6b8b4123b97ddeebf9f57aeff1f545b5",
+        "pool.noteFailureLocked": "sha256:f174259d5ab39fb46f62f4cf300eca2529b4b5211db9e5579de5f1cfc22e2eb2",
+        "pool.signal": "sha256:419ed52b097fdc17f5ec14434a2172daac7fd76c674824acc81c44e3d22ca8f1"
+      }
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/pool.go",
+      "symbol": "pool.fallbackChild",
+      "body": "sha256:0cfb809872c01a99194cac0ffb36273f5ee39b2801412efa74e1d6b3c3f1b3ea",
+      "callee_slice": "sha256:d646d1cdaf5441cec18aa4c1807468f750167cb96e6c2bc51fa1f780b86c6352",
+      "callees": {
+        "pool.createOne": "sha256:83a925730c5e38e8ba2b150f22f7c0d68ba2c9217dab0fbc9a4741a1dc272dd3",
+        "pool.newName": "sha256:e4c2379921d6a155ddab6d18e4fe057c8aa3d85d6dc37499cda713f78da2c3fa",
+        "pool.noteFailureLocked": "sha256:f174259d5ab39fb46f62f4cf300eca2529b4b5211db9e5579de5f1cfc22e2eb2",
+        "pool.signal": "sha256:419ed52b097fdc17f5ec14434a2172daac7fd76c674824acc81c44e3d22ca8f1"
+      }
+    },
+    {
+      "name": "G1",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/config.go",
+      "symbol": "parseConfig",
+      "body": "sha256:4c0f165552514b45ffe7a9ada8136ccf38369e97a9b73eb5543d65196b50a798",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "G1",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/substrate/egress-scan/gate/config.go",
+      "symbol": "config.validate",
+      "body": "sha256:4e83e34f52a9e59c4342338ce6baa7d210540bf627c77b2a4ec45b7cfdc7c9cf",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    }
+  ]
+}

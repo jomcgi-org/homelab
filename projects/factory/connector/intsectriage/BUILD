@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "intsectriage",
     srcs = [
+        "dependabot.go",
         "run.go",
         "triage.go",
     ],
@@ -18,6 +19,7 @@ go_library(
 go_test(
     name = "intsectriage_test",
     srcs = [
+        "dependabot_test.go",
         "run_test.go",
         "triage_test.go",
     ],

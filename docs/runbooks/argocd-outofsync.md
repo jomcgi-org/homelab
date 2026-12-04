@@ -18,10 +18,9 @@ Look at `status.sync.status`, `status.operationState` (phase, message, startedAt
 
 **Cause:** ArgoCD's repo-server can serve a stale cached render of the chart.
 
-**Fix:** a hard-refresh annotation, which forces the repo-server to re-pull and re-render:
+**Fix:** if you have read-only access, give the Application name to a cluster operator with permission to patch Applications in the `argocd` namespace. The operator can force the repo-server to re-pull and re-render with a hard refresh:
 
 ```bash
-# Joe-run: agent cluster access is read-only
 kubectl -n argocd annotate application <app> argocd.argoproj.io/refresh=hard --overwrite
 ```
 
@@ -39,7 +38,7 @@ This has recurred at least three times: whenever git values and the OCI chart di
 
 **Cause:** a code merge without a chart version bump republishes the SAME chart version with new image tags. ArgoCD's last sync operation succeeded against what it pulled at the time, but the pull is mutated underneath it, so the diff never converges. This is largely prevented since the idempotent-publish change in `bazel/helm/push.sh.tpl`, but can still surface if a merge slips through without a version bump.
 
-**Fix:** since ADR platform/009 decision 1 there is no bump PR to open, because PRs carry no chart version. The version is computed and published on main and then committed back by `chart-version-bot`. If a merge has not deployed, check whether that write-back commit landed: `git log --author=chart-version-bot -3 origin/main`. If main CI's publish went green but the write-back did not, the chart is in the registry and main simply does not reference it yet, so re-run the action rather than opening a bump PR. Another sync is not the fix in either case.
+**Fix:** PRs carry no chart version. The version is computed and published on main and then committed back by `chart-version-bot`. If a merge has not deployed, check whether that write-back commit landed: `git log --author=chart-version-bot -3 origin/main`. If main CI's publish went green but the write-back did not, the chart is in the registry and main simply does not reference it yet, so re-run the action rather than opening a bump PR. Another sync is not the fix in either case.
 
 ## Main pr-checks run killed by the workflow wall clock before the publish
 
@@ -69,19 +68,11 @@ First seen on 1e63fee7 (invocation 06feb469): #4862 refreshed 14 apko locks, all
 
 **Cause:** `ServerSideApply=true` changes what the diff means. Client-side apply does a 3-way merge against `last-applied-configuration` and treats a field that is in live but absent from both desired and last-applied as somebody else's, so server defaults are invisible. SSA diffs on field OWNERSHIP instead: a field the chart never declared is missing from the predicted state while the apiserver has defaulted it into live, and that gap can never close.
 
-Seen on all five SSA apps at once (2026-08-14): Gateway API defaulting `parentRefs.group/kind` and `backendRefs.group/kind/weight` on HTTPRoutes, and Envoy Gateway defaulting `remoteJWKS.cacheDuration: 300s` on SecurityPolicies. The tell is that the identical live objects under non-SSA apps (longhorn and monolith) stayed Synced.
-
-**Diagnose:** the sync status alone will not say which field. Pull ArgoCD's own view and diff the two states it computed:
-
-```bash
-bazel/tools/cluster/scripts/argocd-api.sh /api/v1/applications/<app>/managed-resources
-```
-
-Each item carries `normalizedLiveState` and `predictedLiveState`. Diff those two per item. There is no `.diff` field on the item, so a filter like `select(.diff != "")` matches nothing and reports every app clean.
+**Diagnose:** sign in to [factory Argo CD](https://factory-argocd.jomcgi.dev) through Authentik, open the Application, and inspect the diff for the OutOfSync resource to identify the defaulted field.
 
 **Fix:** DECLARE the defaulted field in the chart, so ArgoCD owns it and the prediction matches live. Prefer that to ignoring the field. An ignore also hides real changes to it, and the list for this class naturally includes `backendRefs[].weight`, which is live traffic shaping: a deliberate weight change would be silently dropped while the app still reported Synced. Same lesson as `/spec/replicas` in `projects/home-cluster/platform/argocd/chart/values.yaml`.
 
-Ignore only when the manifest comes from an upstream chart you cannot edit. Kyverno's CRDs on the retired hub were the example: the chart emits `annotations: {}` and `labels: {}`, the apiserver drops empty maps on write, and `{} != absent`, so a normalizer deletes the map only when it is already empty.
+Ignore only when the manifest comes from an upstream chart you cannot edit.
 
 ## ignoreDifferences at the Application level
 
@@ -97,24 +88,13 @@ diff failed with `associative list with keys has an element that omits key field
 created the invalid comparison input. Preserve the key and let the API server
 default TCP during the server-side dry run when the upstream chart omits it.
 
-**Historic note (v3.1.6).** The global normalizer is still the right home for anything that should apply fleet-wide, and is the only option for a resource no single Application owns: `projects/home-cluster/platform/argocd/chart/values.yaml`, under `resource.customizations.ignoreDifferences`. This was proven by checking `/api/v1/applications/<app>/managed-resources` and confirming `normalizedLiveState` was unaffected by an app-level ignore but respected a global one. See [ArgoCD API access without the UI](#argocd-api-access-without-the-ui) below for how to query that endpoint.
+**Historic note (v3.1.6).** The global normalizer is still the right home for anything that should apply fleet-wide, and is the only option for a resource no single Application owns: `projects/home-cluster/platform/argocd/chart/values.yaml`, under `resource.customizations.ignoreDifferences`. This was proven by checking `/api/v1/applications/<app>/managed-resources` and confirming `normalizedLiveState` was unaffected by an app-level ignore but respected a global one.
 
 ## Stuck sync operation
 
-**Symptom:** an operation has been running (or "hung") far longer than it should, and selfHeal is not recovering it.
+[ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) fires after one hour with a Running or Terminating operation, a Failed or Error operation on an unsynced app, or Degraded or Missing health. OutOfSync alone after a successful sync is drift.
 
-**Cause:** selfHeal does not recover a wedged operation; it only re-triggers a new sync, which can wedge again the same way.
-
-**Fix:** terminate the stuck operation directly:
-
-```bash
-# Joe-run: agent cluster access is read-only
-kubectl -n argocd patch application <app> --type merge -p '{"status":{"operationState":{"phase":"Terminating"}}}'
-```
-
-The Application CRD has no status subresource, so a plain merge patch on `status` is correct here, this is not a workaround. It takes 20-40 seconds to take effect: do not conclude the patch failed if nothing has changed after 5 seconds.
-
-An agent has read-only cluster access. Capture the `operationState` JSON and give Joe the patch.
+Factory Applications retry failed automated syncs indefinitely with backoff (`retry.limit: -1`). With `retry.refresh: true`, the next retry picks up a fix merged to main. If the cause was fixed outside Git while retries are running, an authorized Argo CD operator can select **Terminate**, then **Sync**. The factory grants admin access to the `factory-operators` and `authentik Admins` groups. [Factory RBAC](../../projects/home-cluster/platform/argocd/chart/values-factory.yaml)
 
 ## Fleet-wide freeze via the root app
 
@@ -132,7 +112,7 @@ Known wedge modes:
 kubectl -n argocd get application <app> -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
 ```
 
-**Fix:** correct the git issue (remove the stuck hook, the dangling reference or the kept Job), then hard-refresh the Application.
+**Fix:** correct the git issue (remove the stuck hook, the dangling reference or the kept Job), then follow the [hard-refresh operator handoff](#stale-chart-render-cache).
 
 ## App is Degraded but no resource in the tree looks degraded
 
@@ -149,22 +129,6 @@ git log origin/main -- <svc>/chart/Chart.yaml
 ```
 
 Match the chart version currently synced against the version history here, and confirm your commit is actually included in that version, not just that some newer version deployed.
-
-## ArgoCD API access without the UI
-
-There is no ArgoCD MCP server. For anything not covered by `kubectl get applications`, use:
-
-```bash
-bazel/tools/cluster/scripts/argocd-api.sh <api-path> [curl-args...]
-# e.g.
-bazel/tools/cluster/scripts/argocd-api.sh /api/v1/applications/software-factory/managed-resources
-```
-
-It handles the port-forward, reads the admin password from `argocd-initial-admin-secret`, exchanges it for a session JWT, and calls the path with that token. Two things that bite if you hand-roll this instead:
-
-- The path prefix and scheme are configuration, not constants. Both live in `argocd-cmd-params-cm`. The script reads both from the cluster rather than hardcoding them. Getting either wrong fails as an EMPTY response, not an error, which reads as "this app has no diff".
-- The session POST needs `-H 'Content-Type: application/json'`, otherwise the API returns 415.
-- Admin credentials come from the `argocd-initial-admin-secret` secret in the `argocd` namespace, base64-decoded.
 
 ## CI flakes (not an ArgoCD issue, but shows up in the same investigations)
 

@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/config"
@@ -61,12 +63,15 @@ func TestHandlerAuthenticatesEveryCredentialRoute(t *testing.T) {
 		{http.MethodPost, "/admin/codex/login", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/connector-token?repository=o/r", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/codex/quota", http.StatusUnauthorized, "unauthenticated"},
+		{http.MethodGet, "/claude/quota", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, ""},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/responses", http.StatusUnauthorized, "actor_unauthenticated"},
 		{http.MethodPost, "/anthropic/v1/messages", http.StatusNotFound, "not_found"},
 		{http.MethodPost, "/anthropic/v1/messages/count_tokens", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/v1/other", http.StatusNotFound, "not_found"},
+		{http.MethodPost, "/v1/telemetry/mandoline", http.StatusUnauthorized, ""},
+		{http.MethodGet, "/v1/telemetry/mandoline", http.StatusMethodNotAllowed, ""},
 	})
 }
 
@@ -95,6 +100,7 @@ func TestClaudeRoutesAreOptionalAndUseOnlyRelayListener(t *testing.T) {
 		})
 	}
 	checkRoutes(t, d.adminHandler(cfg, http.NotFoundHandler()), []routeCase{
+		{http.MethodPost, "/v1/telemetry/mandoline", 404, ""},
 		{http.MethodPost, "/anthropic/v1/messages", 404, ""},
 		{http.MethodPost, "/anthropic/v1/messages/count_tokens", 404, ""},
 	})
@@ -376,6 +382,7 @@ func TestSplitListenersSeparateRoutes(t *testing.T) {
 		{http.MethodPost, "/admin/codex/login", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/connector-token?repository=o/r", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/codex/quota", http.StatusNotFound, "not_found"},
+		{http.MethodGet, "/claude/quota", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, "not_found"},
 		{http.MethodGet, "/metrics", http.StatusNotFound, "not_found"},
@@ -386,6 +393,7 @@ func TestSplitListenersSeparateRoutes(t *testing.T) {
 		{http.MethodPost, "/admin/codex/login", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/connector-token?repository=o/r", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/codex/quota", http.StatusUnauthorized, "unauthenticated"},
+		{http.MethodGet, "/claude/quota", http.StatusUnauthorized, "unauthenticated"},
 		{http.MethodGet, "/github/reviewer-token?repository=o/r", http.StatusNotFound, ""},
 		{http.MethodGet, "/github/reviewer-comments?repository=o/r&number=1&page=1", http.StatusNotFound, ""},
 		{http.MethodPost, "/v1/responses", http.StatusNotFound, ""},
@@ -457,9 +465,13 @@ func TestReviewerTokenAdmitsOnlyReviewerSubjects(t *testing.T) {
 		{"/runs/reviewer/task-pin", "reviewer-token", http.StatusMethodNotAllowed},
 		// Both dispatchers can read quota; unrelated subjects remain refused.
 		{"/codex/quota", "reviewer-token", http.StatusOK},
+		{"/claude/quota", "reviewer-token", http.StatusOK},
 		{"/codex/quota", "unknown-token", http.StatusUnauthorized},
+		{"/claude/quota", "unknown-token", http.StatusUnauthorized},
 		{"/codex/quota", "actor-token", http.StatusForbidden},
+		{"/claude/quota", "actor-token", http.StatusForbidden},
 		{"/codex/quota", "connector-token", http.StatusOK},
+		{"/claude/quota", "connector-token", http.StatusOK},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		req.Header.Set("Authorization", "Bearer "+tc.token)
@@ -632,5 +644,38 @@ func TestLeaderboardTokenBoundaries(t *testing.T) {
 	}
 	if mints.Load() != 1 {
 		t.Errorf("got %d mints, want 1", mints.Load())
+	}
+}
+
+func TestQuotaMetricProviders(t *testing.T) {
+	store := quota.NewStore()
+	now := time.Now().UTC()
+	want := map[string]float64{"codex": 0, "claude": 1}
+	for provider, status := range map[string]string{"codex": "allowed", "claude": "rejected"} {
+		if err := store.Put(provider, quota.Observation{Status: status, ObservedAt: now.Format(time.RFC3339Nano)}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry := prometheus.NewPedanticRegistry()
+	registry.MustRegister(quotaCollector(store))
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "factory_broker_quota_exhausted" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			for _, label := range metric.Label {
+				if label.GetName() == "provider" {
+					got[label.GetValue()] = metric.GetGauge().GetValue()
+				}
+			}
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("quota readings = %v, want %v", got, want)
 	}
 }

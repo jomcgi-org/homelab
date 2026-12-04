@@ -40,3 +40,42 @@ subjects:
   - kind: ServiceAccount
     name: garage-init
     namespace: garage
+---
+# The same for the snapshot Garage (garage-snapshots namespace, one copy of
+# each object, HOME-136): its garage-init fills ate-snapshots-rf1-s3 with the
+# key of its own ate-snapshots bucket and its S3 endpoint. The snapshot
+# sidecars and the asset Jobs read it after the cutover
+# (projects/home-cluster/README.md, "Snapshot store").
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ate-snapshots-rf1-s3
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garage-snapshots-init
+  namespace: ate-system
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [ate-snapshots-rf1-s3]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garage-snapshots-init
+  namespace: ate-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garage-snapshots-init
+subjects:
+  - kind: ServiceAccount
+    name: garage-init
+    namespace: garage-snapshots

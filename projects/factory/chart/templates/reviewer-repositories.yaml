@@ -7,6 +7,7 @@
 {{- /* Memory is for the coding binding only (HOME-130). */}}
 {{- $_ := unset $binding "memory" }}
 {{- $_ := unset $binding "mcpServers" }}
+{{- $_ := unset $binding "pool" }}
 {{- $_ := set $binding "namespace" (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) }}
 {{- $_ := set $binding "agent" "reviewer" }}
 {{- /* invariant: FACT-13 */}}

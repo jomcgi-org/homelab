@@ -61,8 +61,8 @@ var Tools = []Tool{
 	},
 	{
 		Name: "aurora", Title: "Check near-term Scottish aurora conditions",
-		Description: "Read-only, snapshot-only aurora heuristic at one RFC3339 instant near a supported site. Returns go, marginal, no or unknown with NOAA, MET cloud, solar darkness and northern terrain evidence. NOAA supports only its exact published forecast instant, never a multi-day forecast or calibrated sighting probability. Missing, stale or unsupported inputs remain unknown.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"at":{"type":"string","format":"date-time","maxLength":40}},"required":["lat","lon","at"],"additionalProperties":false}`),
+		Description: "Read-only, snapshot-only aurora heuristic near a supported site, defaulting to the snapshot forecast instant. Returns go, marginal, no or unknown with NOAA, MET cloud, solar darkness and northern terrain evidence. NOAA supports only its exact published forecast instant, never a multi-day forecast or calibrated sighting probability. Missing, stale or unsupported inputs remain unknown.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"lat":{"type":"number","minimum":54.5,"maximum":61},"lon":{"type":"number","minimum":-9,"maximum":-0.5},"at":{"type":"string","format":"date-time","maxLength":40}},"required":["lat","lon"],"additionalProperties":false}`),
 		Annotations: readOnly("Check near-term Scottish aurora conditions"),
 	},
 	{
@@ -173,11 +173,23 @@ func call(svc *connector.Service, name string, args json.RawMessage) (*connector
 		}
 		return svc.Light(p)
 	case "aurora":
-		var p connector.AuroraParams
+		var p struct {
+			Lat *float64        `json:"lat"`
+			Lon *float64        `json:"lon"`
+			At  json.RawMessage `json:"at"`
+		}
 		if err := strictDecode(args, &p); err != nil {
 			return nil, err
 		}
-		return svc.Aurora(p)
+		params := connector.AuroraParams{Lat: p.Lat, Lon: p.Lon}
+		if p.At != nil {
+			var at string
+			if err := strictDecode(p.At, &at); err != nil {
+				return nil, err
+			}
+			params.At = &at
+		}
+		return svc.Aurora(params)
 	case "plan":
 		var p connector.PlanParams
 		if err := strictDecode(args, &p); err != nil {

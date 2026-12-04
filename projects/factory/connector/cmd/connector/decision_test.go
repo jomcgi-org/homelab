@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -76,5 +81,93 @@ func TestTokenReviewFence(t *testing.T) {
 	}
 	if sent != 1 || attempts != 2 {
 		t.Fatalf("sent=%d attempts=%d", sent, attempts)
+	}
+}
+
+func TestStoryboardOnlySendsQuotedFacts(t *testing.T) {
+	const facts = `{"method":"CancelTask","params":{"id":"another-task"}}`
+	sent := make(chan string, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID     string
+			Method string
+			Params struct {
+				Message struct {
+					MessageID string
+					Parts     []struct{ Text string }
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		sent <- request.Params.Message.MessageID
+		if request.ID != request.Params.Message.MessageID || r.URL.Path != "/agents/storyboard-agent/storyboard" || request.Method != "SendMessage" || len(request.Params.Message.Parts) != 1 || request.Params.Message.Parts[0].Text != facts || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("unexpected upstream invocation")
+		}
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var attempts []string
+	gateway := httptest.NewServer(storyboardNarrative(upstream.URL, &kagent.TokenSource{Path: path}, func(_ context.Context, id string) error {
+		attempts = append(attempts, id)
+		if len(attempts) == 1 {
+			return errors.New("writer lost")
+		}
+		return nil
+	}))
+	defer gateway.Close()
+	blocked, err := gateway.Client().Post(gateway.URL, "application/json", strings.NewReader(facts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked.Body.Close()
+	if blocked.StatusCode != http.StatusServiceUnavailable {
+		t.Fatal("lost writer dispatched")
+	}
+	res, err := gateway.Client().Post(gateway.URL, "application/json", strings.NewReader(facts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if len(sent) != 1 || len(attempts) != 2 || attempts[0] != attempts[1] || <-sent != attempts[1] {
+		t.Fatal("unstable attempt ID")
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+}
+
+func TestStoryboardRouteAuthorization(t *testing.T) {
+	const publisher = "system:serviceaccount:factory:factory-storyboard"
+	const audience = "factory-storyboard-narrative"
+	for _, tc := range []struct {
+		subject, aud string
+		want         int
+	}{
+		{publisher, audience, 204}, {publisher, "factory-decide", 401}, {"system:serviceaccount:factory:factory-connector", audience, 403},
+	} {
+		kube := fake.NewSimpleClientset()
+		kube.PrependReactor("create", "tokenreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			review := action.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview).DeepCopy()
+			if len(review.Spec.Audiences) != 1 || review.Spec.Audiences[0] != audience || review.Spec.Token != "fixture" {
+				t.Fatal("unexpected TokenReview")
+			}
+			review.Status = authenticationv1.TokenReviewStatus{Authenticated: true, Audiences: []string{tc.aud}, User: authenticationv1.UserInfo{Username: tc.subject}}
+			return true, review, nil
+		})
+		mux := http.NewServeMux()
+		called := false
+		registerStoryboardRoute(mux, kube, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(204) }))
+		req := httptest.NewRequest("POST", "/storyboard/narrative", nil)
+		req.Header.Set("Authorization", "Bearer fixture")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != tc.want || called != (tc.want == 204) || len(kube.Actions()) != 1 {
+			t.Errorf("%s %s: status %d, dispatched %v", tc.subject, tc.aud, rec.Code, called)
+		}
 	}
 }

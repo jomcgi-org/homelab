@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
@@ -726,7 +728,6 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		}
 	}
 	v.tick(v.e)
-	v.held(1)
 	select {
 	case first := <-reads:
 		if first.id != 102 || first.remaining <= time.Second || first.remaining > v.cfg.AdmissionReadTimeout {
@@ -735,6 +736,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("dependency read did not start")
 	}
+	v.held(1)
 	v.clk.Advance(61 * time.Second)
 	if err := v.e.Heartbeats(v.ctx); err != nil {
 		t.Fatal(err)
@@ -743,7 +745,7 @@ func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 		t.Fatal("a dependency read prevented the held run's lease renewal")
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for v.kg.Executions() == 0 && time.Now().Before(deadline) {
+	for (v.kg.Executions() == 0 || v.run(1).State != store.RunDispatched) && time.Now().Before(deadline) {
 		v.tick(v.e)
 	}
 	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
@@ -1333,5 +1335,125 @@ func TestQueuedRunsAreClaimedOnlyWhileASlotIsFree(t *testing.T) {
 	}
 	if n := claimed(); n != 2 {
 		t.Fatalf("claimed %d runs on the first free tick, want concurrency+1 = 2", n)
+	}
+}
+
+func (f *fakeItsaplan) IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error) {
+	return []string{"joe-id", f.criteriaEditor}, nil
+}
+
+func TestCriteriaAdmission(t *testing.T) {
+	const wantReason = "Run held until the issue description has a countable Done when list from a trusted editor."
+
+	v := newEnv(t)
+	v.e.Release()
+	v.cfg.Bindings[0].CriteriaHoldFrom = time.Unix(1, 0)
+	v.e = v.engine("connector-a")
+	v.its.add(1, "coder", 101, "HL-1", "Do it.")
+	v.its.issues[101].ProjectID = 1
+	for desc, count := range criteriatest.Counts {
+		if count != 0 {
+			continue
+		}
+		v.its.issues[101].Description = desc
+		v.tick(v.e)
+		v.held(1)
+	}
+	if reason := v.run(1).HoldReason; reason != wantReason {
+		t.Fatalf("hold reason = %q, want %q", reason, wantReason)
+	}
+	if cs := v.its.Comments(); len(cs) != 1 || cs[0].issueID != 101 || !strings.Contains(cs[0].body, wantReason) {
+		t.Fatalf("criteria notices = %+v", cs)
+	}
+	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {
+		t.Fatalf("slots with missing criteria = %d: %v", n, err)
+	}
+	for desc, count := range criteriatest.Counts {
+		if count > 0 {
+			v.its.issues[101].Description = desc
+			break
+		}
+	}
+	v.tick(v.e)
+	v.held(1)
+	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {
+		t.Fatalf("held slots %d: %v", n, err)
+	}
+	v.its.criteriaEditor = "joe-id"
+	v.tick(v.e)
+	if v.kg.Calls() == 0 {
+		t.Fatal("trusted criteria did not release hold")
+	}
+}
+
+func TestCriteriaAdmissionExemptsRecordedIssues(t *testing.T) {
+	for _, kind := range []string{"activation", "planner"} {
+		t.Run(kind, func(t *testing.T) {
+			v := newEnv(t)
+			v.its.add(1, "coder", 101, "HL-1", "Parent")
+			v.tick(v.e)
+			if kind == "activation" {
+				if err := v.st.RecordActivationFollowup(v.ctx, v.st.DB, v.run(1).WorkItemID, 102, "HL-2"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				_, err := v.st.DB.ExecContext(v.ctx, `
+                INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run)
+                VALUES ('criteria-test','criteria:test','delegate','1 day','1 day',1);
+                INSERT INTO planner_run(run_id,schedule) VALUES ('criteria-run','criteria-test');
+                INSERT INTO planner_proposal(run_id,fingerprint,disposition,issue_key,issue_id)
+                VALUES ('criteria-run','criteria:test:a:b','delegate','HL-2',102)`)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.e.Release()
+			v.cfg.Bindings[0].CriteriaHoldFrom = time.Unix(1, 0)
+			v.e = v.engine("connector-a")
+			v.its.add(2, "coder", 102, "HL-2", "Follow-up")
+			v.tick(v.e)
+			if v.latest(2) == nil {
+				t.Fatal("exempt issue did not start")
+			}
+		})
+	}
+}
+
+func TestCriteriaCutoffPreservesAlreadyClaimedRun(t *testing.T) {
+	v := newEnv(t)
+	v.its.add(1, "coder", 101, "HL-1", "Do it.")
+	v.dependency(101, 102, "HL-2", 2)
+	v.tick(v.e)
+	v.held(1)
+	v.e.Release()
+	v.cfg.Bindings[0].CriteriaHoldFrom = v.run(1).CreatedAt.Add(time.Second)
+	v.e = v.engine("connector-a")
+	v.its.moveTo(102, 3, "")
+	v.tick(v.e)
+	if v.latest(1) == nil {
+		t.Fatal("claim predating the cutoff did not start")
+	}
+}
+
+// HOME-1557: a person moved a held run's issue to the backlog with no
+// delegate (Joe's deferral of HOME-1527). Admission ends the run instead of
+// holding it.
+func TestWithdrawnDelegationStopsHeldRun(t *testing.T) {
+	v := newEnv(t)
+	v.its.add(1, "coder", 101, "HL-1", "Do it.")
+	v.dependency(101, 102, "HL-2", 2)
+	v.tick(v.e)
+	v.held(1)
+	v.its.mu.Lock()
+	v.its.columns = append(v.its.columns, itsaplan.Column{ID: 5, Name: "Backlog", StateType: "backlog", Position: 4})
+	v.its.mu.Unlock()
+	v.its.moveTo(101, 5, "") // the fake issue has no delegate
+	v.tickReconciliation(2, time.Minute)
+	if r := v.run(1); r.State != store.RunClosed || v.kg.Executions() != 0 {
+		t.Fatalf("withdrawn run = %+v executions=%d", r, v.kg.Executions())
+	}
+	res := v.its.Results(1)
+	if len(res) != 1 || res[0].Status != "failed" || !strings.Contains(res[0].Error, "no delegate") {
+		t.Fatalf("withdrawn run result = %+v", res)
 	}
 }

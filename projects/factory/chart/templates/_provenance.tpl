@@ -2,6 +2,9 @@
 {{- define "factory.bindingPrompt" -}}
 {{- $r := .binding -}}
 {{- $prompt := (index .root.Values.agents $r.agent).systemPrompt -}}
+{{- if and (eq $r.agent "reviewer") (hasPrefix "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" ($r.workloadImage | default "")) -}}
+{{- $prompt = printf "%s\n%s" $prompt (printf (.root.Files.Get "files/reviewer-mandoline.txt") (int .root.Values.reviewer.mandolineCallBudget)) -}}
+{{- end -}}
 {{- if eq $r.agent "planner" -}}
 {{- range .root.Values.connector.plannerSchedules -}}
 {{- if .actions -}}
@@ -14,6 +17,16 @@
 {{- end -}}
 {{- if $r.memory -}}
 {{- $prompt = printf "%s\n%s" $prompt (.root.Files.Get "files/memory-prompt.txt") -}}
+{{- end -}}
+{{- /* A private Mandoline harness image has the `mandoline` wrapper (HOME-1460). */ -}}
+{{- if regexMatch "^ghcr[.]io/jomcgi/homelab/projects/factory/(harness/(codex|claude)|reviewer/harness)@" (or $r.harnessImage $r.workloadImage "") -}}
+{{- $prompt = printf "%s\n%s" $prompt (.root.Files.Get "files/mandoline-prompt.txt") -}}
+{{- end -}}
+{{- if include "factory.factorySQLOn" .root -}}
+{{- $prompt = printf "%s\n%s" $prompt (.root.Files.Get "files/factory-sql-prompt.txt") -}}
+{{- if eq $r.agent "reviewer" -}}
+{{- $prompt = printf "%s%s" $prompt (.root.Files.Get "files/factory-sql-review-prompt.txt") -}}
+{{- end -}}
 {{- end -}}
 {{- $prompt -}}
 {{- end -}}

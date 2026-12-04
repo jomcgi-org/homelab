@@ -171,13 +171,10 @@ func TestStoryboardMessages(t *testing.T) {
 		t.Fatalf("previous publisher's view includes prose: %d, %v", previousProse, err)
 	}
 
-	// The migration only adds: the chart 0.1.10 publisher's approval table
-	// and digest views stay through the rollback window.
-	// TestStoryboardDeliveryPrivileges covers their rows and grants.
 	for _, name := range []string{"storyboard_approved_message", "storyboard_tasks", "storyboard_task_messages"} {
 		var exists bool
-		if err := st.DB.QueryRow(`SELECT to_regclass('public.' || $1) IS NOT NULL`, name).Scan(&exists); err != nil || !exists {
-			t.Fatalf("%s is gone: %t (%v)", name, exists, err)
+		if err := st.DB.QueryRow(`SELECT to_regclass('public.' || $1) IS NOT NULL`, name).Scan(&exists); err != nil || exists {
+			t.Fatalf("%s exists: %t (%v)", name, exists, err)
 		}
 	}
 	// Another login cannot read the view, and the publisher login reads

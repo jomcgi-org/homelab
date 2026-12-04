@@ -42,6 +42,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "homelab-intsec-fix" -}}
 {{- fail "homelab-intsec-fix is reserved for the daily INTSEC triage" -}}
 {{- end -}}
+{{- if eq (lower .username) "factory-tla" -}}
+{{- fail "factory-tla is reserved for the scheduled TLA+ check" -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -69,14 +72,21 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.intsecTriageFixAgentKey" .) "name" "Daily INTSEC triage") -}}
 {{- end -}}
+{{- /* HOME read, create and comment, for TLA+ check tickets (bootstrap.py, TLA_AGENT). */ -}}
+{{- if .Values.tlaChecks.enabled -}}
+{{- $agents = append $agents (dict "username" (include "factory.tlaAgentKey" .) "name" "Scheduled TLA+ check") -}}
+{{- end -}}
 {{- toJson $agents -}}
 {{- end -}}
 
 {{/* The itsaplan agent of the weekly INTSEC audit (HOME-235). */}}
 {{- define "factory.intsecAuditAgentKey" -}}homelab-intsec{{- end }}
 
-{{/* The HOME itsaplan agent of the daily INTSEC triage (HOME-86). */}}
+{{/* The HOME itsaplan agent of the INTSEC triage (HOME-86). */}}
 {{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
+
+{{/* The HOME itsaplan agent of the scheduled TLA+ check (HOME-1382). */}}
+{{- define "factory.tlaAgentKey" -}}factory-tla{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
 {{- define "factory.itsaplanKeep" -}}
@@ -190,6 +200,18 @@ volumeMounts:
 "true" when the INTSEC sync reads Dependabot alerts: the flag is on and the
 GitHub App's id and installation id are set (dependabot-token.yaml).
 */}}
+{{/* The INTSEC triage's Dependabot write token (HOME-86): the same App as
+the sync's token, so it needs that token on. */}}
+{{- define "factory.dependabotTriageToken" -}}
+{{- $t := .Values.intsecTriage -}}
+{{- if and .Values.intsecAudit.enabled $t.enabled $t.dependabot.enabled -}}
+{{- if not (include "factory.dependabotToken" .) -}}
+{{- fail "intsecTriage.dependabot needs semgrepSync.dependabot with the App's ids: both use the GitHub App factory-dependabot-sync" -}}
+{{- end -}}
+true
+{{- end }}
+{{- end }}
+
 {{- define "factory.dependabotToken" -}}
 {{- $d := .Values.semgrepSync.dependabot }}
 {{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}

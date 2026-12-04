@@ -18,7 +18,7 @@ func TestRunPinsAndCachesTheDiff(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "mandoline")
 	if err := os.WriteFile(program, []byte(`#!/bin/sh
 if [ "$1" = --version ]; then
-    echo 'mandoline 0.25.0 fixture'
+    echo 'mandoline 0.27.1 fixture'
     exit 0
 fi
 if [ "$1 $2" = 'pack list' ]; then
@@ -246,7 +246,7 @@ func TestRunCompletesWithFetchedAssignedMain(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "mandoline")
 	if err := os.WriteFile(program, []byte(`#!/bin/sh
 if [ "$1" = --version ]; then
-    echo 'mandoline 0.25.0 fixture'
+    echo 'mandoline 0.27.1 fixture'
     exit 0
 fi
 if [ "$1 $2" = 'pack list' ]; then
@@ -305,4 +305,10 @@ func git(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v\n%s", args, err, result)
 	}
 	return strings.TrimSpace(string(result))
+}
+
+func TestBrokerOriginIsTheTaskPinOrigin(t *testing.T) {
+	if BrokerOrigin+"/v1/task-analysis-pin" != taskPinURL || strings.HasSuffix(BrokerOrigin, "/") || strings.Contains(BrokerOrigin, "/v1") {
+		t.Fatalf("origin %q", BrokerOrigin)
+	}
 }

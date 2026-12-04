@@ -645,10 +645,10 @@ test("the release fixture applies _redirects like the Worker's asset server", ()
 
 test("a stamped stars page matches its release outside the summary markers", () => {
   const release = Buffer.from(
-    `<main><h1>Stars</h1>${SUMMARY_START}<p>build</p>${SUMMARY_END}<p>release-trailer</p></main>`,
+    `<main><h1>Stars</h1>${SUMMARY_START}<p>build</p>${SUMMARY_END}<span id="stars-os-credit"></span><p>release-trailer</p></main>`,
   );
   const summary = makeSummary(
-    { sites: [] },
+    { sites: [{ nearby_place: "Whitekirk", lat: 56.052, lon: -2.617 }] },
     Date.parse("2026-11-18T06:00:00Z"),
   );
   const stamped = Buffer.from(stampSummary(release.toString(), summary));

@@ -1,0 +1,69 @@
+# promtool unit tests for capacity-shadow.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - capacity-shadow.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod="homelab-reviewer-a",container="worker"}'
+        values: '100x389 200 stale _x10'
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod="homelab-reviewer-a",container="sidecar"}'
+        values: '20x390 stale _x10'
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod="homelab-reviewer-b",container="worker"}'
+        values: '110x390 stale _x10'
+    promql_expr_test:
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 6h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="forecast"}'
+            value: 0
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 6h30m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="baseline"}'
+            value: 1
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="forecast"}'
+            value: 1
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 6h35m
+        exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod="homelab-reviewer-a",container="worker"}'
+        values: '100x65'
+      - series: 'capacity_forecast_memory_budget_bytes{job="capacity-forecast",namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral",horizon_seconds="1800"}'
+        values: '_x31 90x10'
+      - series: 'capacity_forecast_target_timestamp_seconds{job="capacity-forecast",namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral",horizon_seconds="1800"}'
+        values: '_x31 3600x10'
+    promql_expr_test:
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{policy="timestral"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
+            value: 1
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{policy="timestral"}'
+        eval_time: 1h5m
+        exp_samples: []
+
+  # Evaluate four minutes after each wall-clock boundary. The later lookup
+  # sees the next batch, so the scored budget must come from the earlier one.
+  - start_timestamp: 1970-01-01T00:04:00Z
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod="homelab-reviewer-a",container="worker"}'
+        values: '100x65'
+      - series: 'capacity_forecast_memory_budget_bytes{job="capacity-forecast",namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral",horizon_seconds="1800"}'
+        values: '_x26 90x4 110x4'
+      - series: 'capacity_forecast_target_timestamp_seconds{job="capacity-forecast",namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral",horizon_seconds="1800"}'
+        values: '_x26 3600x4 3900x4'
+    promql_expr_test:
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{policy="timestral"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
+            value: 1

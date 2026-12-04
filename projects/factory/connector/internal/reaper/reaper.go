@@ -54,8 +54,15 @@ func actorPlacement(proto []byte) (placement, uint64, time.Time) {
 	return placement{string(bytesField(w, 1)), string(bytesField(w, 3)), string(bytesField(w, 4))}, intField(status, 1), time.Unix(int64(intField(updated, 1)), int64(intField(updated, 2)))
 }
 
+// CoderWorkerPod reports whether pod is named as a worker of the coder pool.
+// The pool moves from homelab-codex to factory-agents (HOME-1388), so both
+// names stay valid until the old pool is gone.
+func CoderWorkerPod(pod string) bool {
+	return strings.HasPrefix(pod, "homelab-codex-") || strings.HasPrefix(pod, "factory-agents-")
+}
+
 func (p placement) allowed() bool {
-	return p.uid != "" && ((p.namespace == "factory-r-homelab" && strings.HasPrefix(p.pod, "homelab-codex-")) || (p.namespace == "factory-r-homelab-review" && strings.HasPrefix(p.pod, "homelab-reviewer-")))
+	return p.uid != "" && ((p.namespace == "factory-r-homelab" && CoderWorkerPod(p.pod)) || (p.namespace == "factory-r-homelab-review" && strings.HasPrefix(p.pod, "homelab-reviewer-")))
 }
 
 func suspendExpired(p placement, state uint64, updated, now time.Time) bool {

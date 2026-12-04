@@ -153,6 +153,10 @@ GitHub tokens the broker mints for that ServiceAccount.
   "kagentAgent" (include "factory.plannerAgentName" .)
   "runTimeout" .Values.planner.runTimeout
 ) }}
+{{- /* More Agents that a schedule's `agent` can select (HOME-1459). Empty renders no key: a connector image without the field rejects it. */}}
+{{- with $c.plannerAgents }}
+{{- $_ := set $config.planner "agents" . }}
+{{- end }}
 {{- end }}
 {{- $bb := $c.buildbuddy | default dict }}
 {{- if $bb.enabled }}
@@ -183,6 +187,25 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- with $c.alertTickets }}
 {{- if .enabled }}
 {{- $_ := set $config "alertTickets" (omit . "enabled") }}
+{{- end }}
+{{- end }}
+{{- /* Fix verdicts (HOME-1522): the Argo CD Application whose deployments verify a fix's rollout. */}}
+{{- $fv := $c.fixVerdicts | default dict }}
+{{- if $fv.enabled }}
+{{- $_ := set $config "fixVerdicts" (dict
+  "chart" (required "connector.fixVerdicts.chart is required" $fv.chart)
+  "argoNamespace" (required "connector.fixVerdicts.argoNamespace is required" $fv.argoNamespace)
+  "argoApplication" (required "connector.fixVerdicts.argoApplication is required" $fv.argoApplication)
+) }}
+{{- end }}
+{{- with $c.recoveryAutoAttest }}
+{{- if .enabled }}
+{{- $_ := set $config "recoveryAutoAttest" (omit . "enabled") }}
+{{- end }}
+{{- end }}
+{{- with $c.sessionMerges }}
+{{- if .enabled }}
+{{- $_ := set $config "sessionMerges" (omit . "enabled") }}
 {{- end }}
 {{- end }}
 {{- $configYAML := toYaml $config }}
@@ -284,6 +307,7 @@ spec:
                 secretKeyRef:
                   name: hindsight-connector
                   key: token
+                  optional: true
             - name: FACTORY_MEMORY_REPO
               value: {{ printf "%s/%s" .owner .repo | quote }}
             - name: FACTORY_MEMORY_URL
@@ -305,6 +329,10 @@ spec:
                 secretKeyRef:
                   name: {{ $c.database.secretName }}
                   key: DATABASE_URL
+            {{- if $c.githubStateWakeups }}
+            - name: FACTORY_CONNECTOR_GITHUB_WAKEUPS
+              value: "true"
+            {{- end }}
             {{- if .Values.discord.requests.decisions }}
             # Joe's triage decisions (HOME-386): the archive login that reads
             # only Joe's own Discord messages, to check each decision's source.
@@ -569,6 +597,40 @@ metadata:
 spec:
   itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "connector.triageDigestWebhook.item is required" $c.triageDigestWebhook.item) | quote }}
 {{- end }}
+{{- end }}
+{{- $fv := .Values.connector.fixVerdicts | default dict }}
+{{- if and .Values.connector.enabled $fv.enabled }}
+---
+# HOME-1522: the connector reads one Argo CD Application, the factory's own,
+# to verify a delivery-metrics fix's rollout. get on that name only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "factory.connectorName" . }}-fix-verdicts
+  namespace: {{ $fv.argoNamespace }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [{{ $fv.argoApplication | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "factory.connectorName" . }}-fix-verdicts
+  namespace: {{ $fv.argoNamespace }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "factory.connectorName" . }}-fix-verdicts
+subjects:
+  - kind: ServiceAccount
+    namespace: {{ .Values.broker.namespace }}
+    name: {{ include "factory.connectorName" . }}
 {{- end }}
 {{- if and .Values.connector.enabled .Values.broker.enabled }}
 ---

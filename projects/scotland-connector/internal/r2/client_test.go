@@ -2,7 +2,10 @@ package r2
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,5 +96,97 @@ func TestNewRejectsBadConfig(t *testing.T) {
 	}
 	if _, err := New("https://r2.example.com", "auto", Credentials{}, nil); err == nil {
 		t.Error("New accepted empty credentials")
+	}
+}
+
+func TestPreviousManifestReader(t *testing.T) {
+	key := func(digit string) string { return "walks-" + strings.Repeat(digit, 64) + ".json" }
+	manifest := func(k string) []byte { body, _ := json.Marshal(map[string]string{"walks": k}); return body }
+	objects := map[string]string{key("a"): "old", key("b"): "recent", key("c"): "current", "latest.json": string(manifest(key("a")))}
+	private := map[string]string{}
+	metadata := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bucketObjects := objects
+		k, public := strings.CutPrefix(r.URL.Path, "/public/")
+		if !public {
+			var ok bool
+			k, ok = strings.CutPrefix(r.URL.Path, "/private/")
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			bucketObjects = private
+		}
+		if public && k == "retention.json" {
+			t.Error("writer accessed ledger in mirror source")
+		}
+		switch {
+		case r.URL.Query().Get("list-type") == "2":
+			fmt.Fprint(w, "<ListBucketResult>")
+			for k := range bucketObjects {
+				fmt.Fprintf(w, "<Contents><Key>%s</Key></Contents>", k)
+			}
+			fmt.Fprint(w, "</ListBucketResult>")
+		case r.Method == "DELETE":
+			delete(bucketObjects, k)
+		case r.Method == "PUT":
+			b, _ := io.ReadAll(r.Body)
+			bucketObjects[k] = string(b)
+			metadata[k] = r.Header.Get(retentionHeader)
+		default:
+			b, ok := bucketObjects[k]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set(retentionHeader, metadata[k])
+			w.Header().Set("ETag", "etag")
+			fmt.Fprint(w, b)
+		}
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "auto", Credentials{"test", "test"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	publish := func(k string) {
+		t.Helper()
+		if err := c.PublishLatest(context.Background(), "public", c, "private", manifest(k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(key("b"))
+	if _, ok := private["retention.json"]; !ok {
+		t.Fatal("private ledger missing")
+	}
+	publish(key("b")) // first observation after a was superseded
+	now = now.Add(23 * time.Hour)
+	held := objects["latest.json"]
+	publish(key("c"))
+	publish(key("c"))
+	now = now.Add(2 * time.Hour)
+	publish(key("c"))
+	if _, ok := objects[key("a")]; ok {
+		t.Fatal("expired object still present")
+	}
+	var reader map[string]string
+	if err := json.Unmarshal([]byte(held), &reader); err != nil {
+		t.Fatal(err)
+	}
+	if objects[reader["walks"]] != "recent" || objects[key("c")] != "current" {
+		t.Fatal("lost a retained payload")
+	}
+	now = now.Add(25 * time.Hour)
+	// A rolled-back writer publishes b, then c, without updating the ledger.
+	for _, key := range []string{key("b"), key("c")} {
+		if err := c.Put(context.Background(), "public", "latest.json", manifest(key), "public, max-age=60"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(key("c"))
+	if objects[key("b")] != "recent" {
+		t.Fatal("rollback reuse lost its grace window")
 	}
 }

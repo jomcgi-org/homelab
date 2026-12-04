@@ -64,6 +64,11 @@ spec:
       # Chromium runs with --no-sandbox (the image's entrypoint): gVisor is
       # the sandbox between page code and the node.
       runtimeClassName: gvisor
+      {{- with include "factory.agentNodeAffinity" . }}
+      affinity:
+        nodeAffinity:
+          {{- . | nindent 10 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:

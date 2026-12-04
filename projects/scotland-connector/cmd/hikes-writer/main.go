@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
+
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
 )
@@ -154,7 +156,13 @@ func merge(data *snapshot, updates []walk) {
 			added++
 		}
 	}
-	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks", len(updates), len(updates)-added, added, len(data.Walks))
+	withSummits := 0
+	for _, w := range data.Walks {
+		if w.SummitNames != nil && len(*w.SummitNames) > 0 {
+			withSummits++
+		}
+	}
+	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks, %d with summit names", len(updates), len(updates)-added, added, len(data.Walks), withSummits)
 }
 
 func run(mode string) error {
@@ -164,6 +172,9 @@ func run(mode string) error {
 		return err
 	}
 	bucket := os.Getenv("BUCKET")
+	if mode == "transport" {
+		return publishTransport(ctx, c, bucket)
+	}
 	if mode == "bootstrap" {
 		// Argo CD runs this hook on every sync. After the first generation
 		// it stops here, without the lock, so a sync never waits on a writer.
@@ -310,7 +321,11 @@ func run(mode string) error {
 	}
 	m.Walks = key
 	index, _ := json.Marshal(m)
-	return c.Put(ctx, bucket, "latest.json", index, "public, max-age=60")
+	ledger, err := r2.New(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), r2.Credentials{AccessKeyID: os.Getenv("STATE_AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("STATE_AWS_SECRET_ACCESS_KEY")}, nil)
+	if err != nil {
+		return err
+	}
+	return c.PublishLatest(ctx, bucket, ledger, os.Getenv("STATE_BUCKET"), index)
 }
 
 // publishHills downloads DoBIH, writes the content-named hill index and
@@ -356,6 +371,7 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 		w.Hours = keep
 		// Every write derives the region from the start point, so a seeded
 		// or merged walk never keeps a stale one.
+		w.Membership = camping.Lookup(w.Lat, w.Lon)
 		w.WarningRegion = warnregion.Lookup(w.Lat, w.Lon)
 		if i > 0 {
 			buf.WriteByte(',')
@@ -369,6 +385,12 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 }
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "sepa" {
+		if err := sepa(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "roadworks" {
 		if err := roadworks(); err != nil {
 			log.Fatal(err)
@@ -382,7 +404,7 @@ func main() {
 		return
 	}
 	if len(os.Args) != 2 {
-		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks or ukv")
+		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks, sepa, transport or ukv")
 	}
 	if err := run(os.Args[1]); err != nil {
 		log.Fatal(err)

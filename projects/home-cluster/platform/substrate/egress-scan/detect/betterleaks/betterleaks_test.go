@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	blconfig "github.com/betterleaks/betterleaks/v2/config"
+	blscan "github.com/betterleaks/betterleaks/v2/scan"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/detect"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/egress-scan/detect/detecttest"
 )
@@ -138,6 +140,35 @@ func TestASecretAcrossAnInternalChunkBoundaryIsFound(t *testing.T) {
 	}
 }
 
+func TestBearerFilterExcludesOnlyKagentPlaceholder(t *testing.T) {
+	cfg, err := blconfig.ParseTOMLString(extraRules, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range cfg.Rules {
+		if rule.ID != "egress-authorization-bearer" {
+			continue
+		}
+		// Feed both credentials to the embedded filter. The production bearer
+		// regex would discard the Basic header before its filter could run.
+		rule.Regex = `Authorization: (?:Bearer|Basic) ([a-z-]+)`
+		scanner, err := blscan.New(&blconfig.Config{Rules: []blconfig.Rule{rule}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for header, want := range map[string]int{
+			"Authorization: Bearer kagent-credential-injected": 0,
+			"Authorization: Basic factory-placeholder":         1,
+		} {
+			if got := len(scanner.ScanString(header)); got != want {
+				t.Errorf("%s: got %d findings, want %d", header, got, want)
+			}
+		}
+		return
+	}
+	t.Fatal("missing bearer rule")
+}
+
 // The two Authorization rules report for now: a finding is counted and does not
 // deny. A block finding next to them still denies.
 func TestAuthorizationRulesReportAndOthersBlock(t *testing.T) {
@@ -146,6 +177,16 @@ func TestAuthorizationRulesReportAndOthersBlock(t *testing.T) {
 		Name: Name, Mode: detect.ModeEnforce, FailureMode: detect.FailDeny,
 		Limits: detect.Limits{MaxInputBytes: 512 << 10, Deadline: 5 * time.Second},
 	})
+	const placeholder = "Authorization: Bearer kagent-credential-injected"
+	if v := h.Scan(context.Background(), detect.Input{Bytes: []byte(placeholder)}); v.Deny || len(v.Findings) != 0 {
+		t.Errorf("kagent placeholder: want no finding or denial, got %s", v)
+	}
+	for _, header := range []string{placeholder + "X", "Authorization: Basic factory-placeholder\n" + placeholder + "X"} {
+		v := h.Scan(context.Background(), detect.Input{Bytes: []byte(header)})
+		if len(v.Findings) != 1 || v.Findings[0].RuleID != "egress-authorization-bearer" {
+			t.Errorf("extended token: want one bearer finding, got %s", v)
+		}
+	}
 	byName := map[string]detecttest.Sample{}
 	for _, s := range detecttest.Corpus(20261124) {
 		byName[s.Name] = s

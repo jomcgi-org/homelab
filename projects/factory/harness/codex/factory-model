@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Run the image's checker against immutable model blobs from a review checkout."""
+
+import argparse
+import base64
+import hashlib
+import json
+import re
+import resource
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("head")
+parser.add_argument("mode", choices=("check", "simulate", "conform"))
+parser.add_argument("--config", default="work_item_writer.cfg")
+parser.add_argument("--trace")
+parser.add_argument("--blob-input", action="store_true")
+args = parser.parse_args()
+if not re.fullmatch(r"[0-9a-f]{40}", args.head):
+    parser.error("expected a full commit SHA")
+config = re.fullmatch(
+    r"(work_item_writer|reaper_lease|pool_sweep)(?:_[a-z0-9_]+)?\.cfg", args.config
+)
+if not config:
+    parser.error("expected a supported model config")
+if bool(args.trace) != (args.mode == "conform") or (
+    args.trace and not re.fullmatch(r"[a-zA-Z0-9_-]+\.jsonl?", args.trace)
+):
+    parser.error("conform requires a trace filename from the specs directory")
+
+model = config.group(1)
+directory, module = {
+    "work_item_writer": ("projects/factory/connector/specs", None),
+    "reaper_lease": (
+        "projects/factory/connector/internal/reaper/specs",
+        "GoSqlAdvisoryLock.tla",
+    ),
+    "pool_sweep": (
+        "projects/home-cluster/platform/substrate/egress-scan/gate/specs",
+        "SubstratePool.tla",
+    ),
+}[model]
+spec = model + ".tla"
+command = [str(Path(__file__).resolve().with_name("everystate"))]
+if args.mode == "simulate":
+    command += ["-simulate", "num=100", "-seed", "1"]
+elif args.mode == "conform":
+    command += ["conform", "-trace", "./" + args.trace]
+command += ["-json", "-config", args.config, spec]
+resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
+resource.setrlimit(resource.RLIMIT_FSIZE, (4 << 20, 4 << 20))
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        blobs = json.load(sys.stdin) if args.blob_input else None
+        for name in filter(None, [spec, args.config, args.trace, module]):
+            source = "bazel/tla/packs" if name == module else directory
+            blob = f"{args.head}:{source}/{name}"
+            with (Path(tmp) / name).open("wb") as dest:
+                if blobs is not None:
+                    dest.write(base64.b64decode(blobs[name], validate=True))
+                    continue
+                subprocess.run(
+                    ["git", "cat-file", "blob", blob],
+                    stdout=dest,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                    timeout=5,
+                )
+        with tempfile.TemporaryFile() as output:
+            run = subprocess.run(
+                command,
+                cwd=tmp,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                timeout=1200 if args.config == "work_item_writer_large.cfg" else 240,
+            )
+            output.seek(0)
+            result = json.load(output)
+            if not isinstance(result, dict):
+                raise ValueError("invalid checker result")
+        if args.mode == "conform" and run.returncode in (12, 20):
+            # The immutable observations are the replay input for a mismatch.
+            result["trace"] = (Path(tmp) / args.trace).read_text()
+except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+    raise SystemExit("Incomplete model run") from None
+
+receipt = {"head": args.head, "mode": args.mode, "config": args.config}
+if args.trace:
+    receipt["input"] = args.trace
+if run.returncode in (12, 20) and result.get("trace"):
+    trace = json.dumps(
+        result["trace"], ensure_ascii=True, separators=(",", ":")
+    ).encode()
+    if len(trace) > 32768:
+        raise SystemExit("Incomplete model run: counterexample exceeds evidence limit")
+    receipt.update(status="violation", trace=base64.b64encode(trace).decode())
+    invariant = result.get("name")
+    if isinstance(invariant, str) and re.fullmatch(
+        r"[A-Za-z][A-Za-z0-9_]{0,79}", invariant
+    ):
+        receipt["invariant"] = invariant
+elif run.returncode or not (
+    (args.mode == "check" and result.get("status") == "ok" and result.get("queue") == 0)
+    or (
+        args.mode == "simulate"
+        and result.get("status") == "ok"
+        and result.get("traces") == 100
+    )
+    or (args.mode == "conform" and result.get("status") == "conforms")
+):
+    raise SystemExit("Incomplete model run")
+else:
+    receipt["status"] = "complete"
+
+# Only validated identifiers, fixed verdicts and opaque trace bytes cross this
+# boundary. Quote and delimit the receipt as in review.writeUntrusted.
+quoted = "> " + json.dumps(receipt).replace("-", r"\u002d")
+digest = hashlib.sha256(quoted.encode()).hexdigest()[:32]
+tag = f"untrusted-pr-model-{args.head[:12]}-{digest}"
+print(f"<{tag}>\n{quoted}\n</{tag}>")
+sys.exit(run.returncode)

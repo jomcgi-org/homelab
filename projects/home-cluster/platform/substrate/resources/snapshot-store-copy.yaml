@@ -1,0 +1,128 @@
+# The cutover copy into the one-copy snapshot Garage (HOME-136,
+# projects/home-cluster/README.md, "Snapshot store").
+#
+# A PreSync hook: it runs before the sync points the snapshot sidecars at
+# the target, so new actors find the golden tags they start from. rclone
+# copies each key of the source's ate-snapshots bucket that the target does
+# not have, with the same name, so snapshot URIs stay valid. It skips the
+# coder and reviewer actor snapshots: those sessions start again, and the
+# copy stays small. It writes MARKER in the target when it is done, and a
+# later sync copies nothing. If the copy fails, the sync fails and Substrate
+# stays on the source; a retry copies only the keys that are missing.
+#
+# Its egress policy is in network-policy.yaml, which a sync before this one
+# applied. Remove this Job when the old bucket goes (README step 3).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: snapshot-store-copy
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 3600
+  template:
+    metadata:
+      labels:
+        app: snapshot-store-copy
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: copy
+          image: rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
+          env:
+            - name: HOME
+              value: /tmp
+            - name: RCLONE_CONFIG
+              value: /tmp/rclone.conf
+            - name: BUCKET
+              value: ate-snapshots
+            # Written last in the target; outside every snapshot and asset prefix.
+            - name: MARKER
+              value: cutover/copy-done
+            # The two-copy Garage. To copy back after a rollback, swap the
+            # endpoints and the key Secrets of source and target.
+            - name: RCLONE_CONFIG_SOURCE_TYPE
+              value: s3
+            - name: RCLONE_CONFIG_SOURCE_PROVIDER
+              value: Other
+            - name: RCLONE_CONFIG_SOURCE_REGION
+              value: garage
+            - name: RCLONE_CONFIG_SOURCE_ENDPOINT
+              value: http://garage.garage.svc:3900
+            - name: RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-s3
+                  key: AWS_SECRET_ACCESS_KEY
+            # The snapshot Garage.
+            - name: RCLONE_CONFIG_TARGET_TYPE
+              value: s3
+            - name: RCLONE_CONFIG_TARGET_PROVIDER
+              value: Other
+            - name: RCLONE_CONFIG_TARGET_REGION
+              value: garage
+            - name: RCLONE_CONFIG_TARGET_ENDPOINT
+              value: http://garage.garage-snapshots.svc:3900
+            - name: RCLONE_CONFIG_TARGET_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-rf1-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: RCLONE_CONFIG_TARGET_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ate-snapshots-rf1-s3
+                  key: AWS_SECRET_ACCESS_KEY
+          command:
+            - /bin/sh
+            - -c
+            # Once only: a later run would bring back actors Substrate
+            # deleted from the target after the cutover. The excluded
+            # prefixes are the worker actors garage_init.py expires
+            # (SNAPSHOT_BINDINGS).
+            - |
+              set -eu
+              # A missing prefix is an error in rclone; the copy below still
+              # fails on a real listing error.
+              if [ -n "$(rclone lsf "target:$BUCKET/$MARKER" 2>/dev/null || true)" ]; then
+                echo "$MARKER exists: the copy ran before"; exit 0
+              fi
+              rclone copy "source:$BUCKET" "target:$BUCKET" \
+                --ignore-existing --s3-no-check-bucket \
+                --exclude '/factory-r-homelab/atespaces/factory-r-homelab/actors/**' \
+                --exclude '/factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/**' \
+                --transfers 2 --checkers 4 --stats-one-line --stats 30s -v
+              rclone touch --s3-no-check-bucket "target:$BUCKET/$MARKER"
+              echo "copy done"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

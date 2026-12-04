@@ -6,7 +6,7 @@
 # gazelle:exclude coverage_test.py
 
 load("@aspect_rules_py//py:defs.bzl", "py_library")
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv_binary")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The application charts on the factory cluster: each ../<project>/deploy
@@ -21,6 +21,11 @@ APPLICATIONS = [
     "jomcgi-site",
     "scotland-connector",
     "stars-forecast",
+]
+
+APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS] + [
+    "//projects/grimoire/data:application.yaml",
+    "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
 ]
 
 py_library(
@@ -52,10 +57,12 @@ py_test(
     srcs = ["coverage_test.py"],
     data = [
         "//projects:factory_kustomization",
-        "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
-    ] + ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS],
+        "//projects/factory-landing/deploy:namespace.yaml",
+    ] + APPLICATION_MANIFESTS,
     env = {
+        "APPLICATION_MANIFESTS": " ".join(["$(rootpath {})".format(m) for m in APPLICATION_MANIFESTS]),
         "APPLICATIONS": " ".join(APPLICATIONS),
+        "LANDING_NAMESPACE": "$(rootpath //projects/factory-landing/deploy:namespace.yaml)",
         "KUSTOMIZATION": "$(rootpath //projects:factory_kustomization)",
     },
     deps = [

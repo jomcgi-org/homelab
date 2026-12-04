@@ -25,7 +25,7 @@ func run() error {
 		Coordinator: "coordinator",
 		Keys:        map[string]string{"coordinator": os.Getenv("TEST_READ_KEY")},
 	}
-	issues, err := plan.NeedsYou(ctx, "HOME", "joe")
+	issues, err := plan.NeedsYou(ctx, ctx, "HOME", "joe")
 	if err != nil || len(issues) != 1 || len(issues[0].Choices) != 2 || issues[0].Choices[1] != "Wait" {
 		return fmt.Errorf("expected one handoff with Wait as choice 2")
 	}

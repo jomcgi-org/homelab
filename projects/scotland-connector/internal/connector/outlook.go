@@ -111,8 +111,11 @@ func (s *Service) Outlook(p LightParams) (*Envelope, error) {
 			res.Days = append(res.Days, day)
 		}
 	}
-	meta := s.meta(ds, nil, now, []Source{sourceCERRA, {Name: "Local astronomical calculation", URL: "https://github.com/jomcgi-org/homelab/tree/main/projects/scotland-connector/internal/astro", Use: "solar and lunar altitude"}})
-	return &Envelope{Data: res, Meta: meta, ETag: etag("outlook", meta.DataVersion, meta.AsOf, canonical(q)), Results: len(res.Months)}, nil
+	meta := s.meta(ds, nil, now, []Source{sourceCERRA, astronomySource("solar and lunar altitude")})
+	if res.SiteID != "" {
+		meta.Sources = append(meta.Sources, sourceFalchi)
+	}
+	return &Envelope{Data: res, Meta: meta, ETag: etag("outlook-v3", meta.DataVersion, meta.AsOf, canonical(q)), Results: len(res.Months)}, nil
 }
 
 func (res *outlookResult) rankMonths(site *stars.Site, from, to time.Time) {

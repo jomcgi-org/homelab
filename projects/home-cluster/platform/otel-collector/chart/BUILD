@@ -34,17 +34,24 @@ argocd_app(
 # an empty allowlist there is no otlp receiver, no traces pipeline, and no OTLP
 # port, and the metrics pipeline never accepts arbitrary OTLP. The data glob
 # materializes the chart as runfiles so helm can render it during the test.
+# The worker log boundary test renders the factory chart package. The chart
+# sources are not data here: pytest would collect the factory chart's tests.
 py_test(
     name = "collector_optin_test",
     srcs = ["collector_optin_test.py"],
+    args = ["$(rootpath collector_optin_test.py)"],
     data = [
         "Chart.yaml",
         "values.yaml",
         "values-factory.yaml",
+        "//projects/factory/chart:collector_test_chart",
+        "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
         "@multitool//tools/otelcol-contrib",
     ] + glob(["templates/**/*"]),
     env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "FACTORY_CHART": "$(rootpath //projects/factory/chart:collector_test_chart)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
         "OTELCOL_BIN": "$(rootpath @multitool//tools/otelcol-contrib)",
     },

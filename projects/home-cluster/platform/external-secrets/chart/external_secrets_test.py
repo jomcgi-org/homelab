@@ -265,7 +265,7 @@ def test_cilium_allows_only_the_api_server_and_never_world(docs):
     }
     assert webhook["ingress"] == [
         {
-            "fromEntities": ["kube-apiserver"],
+            "fromEntities": ["kube-apiserver", "host", "remote-node"],
             "toPorts": [{"ports": [{"port": "10250", "protocol": "TCP"}]}],
         }
     ]

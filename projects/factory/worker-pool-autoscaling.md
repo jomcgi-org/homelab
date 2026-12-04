@@ -10,6 +10,8 @@ scale a workload to and from zero from an Object or External metric
 
 **State.** The chart renders an HPA only for a pool with
 `agents.<name>.autoscaling.enabled`. The coder pool (`homelab-codex`) has it on.
+It moves to `factory-agents` in stages (HOME-1388). Until then the reaper,
+the runbook revert and Argo CD accept both names.
 All parts are on main:
 
 | Part | PR | Adds |
@@ -75,8 +77,41 @@ actor holds no worker and is unaffected.
 - The reaper marks a worker that hosts an actor with a higher
   `pod-deletion-cost`, so the ReplicaSet removes idle workers first.
 
-An actor placed on a worker between two reaper passes (15 s) can still lose
-its worker. The turn then recovers as any lost worker does.
+On 2026-12-04 workers disappeared during suspend. The census already counted
+assigned RESUMING, RUNNING and SUSPENDING actors. A replica floor controls
+how many workers survive, while deletion cost only ranks otherwise equal
+candidates. The exact ranking and annotations at deletion time are unverified.
+
+Keep each assigned worker in the floor through suspend completion. A cost of
+0 nominates an idle candidate. Until the owning ReplicaSet has surplus pods,
+the worker stays available for placement. On scale-down, the Substrate
+controller drains one idle candidate and checks the actor allocation returned
+by `DrainWorker`. Placement and drain serialize on the Worker row. An
+assignment that won the race remains allocated through suspend, and a
+draining worker cannot take a new assignment.
+[Placement transaction](https://github.com/jomcgi-org/substrate/blob/8aafbf76824720abb3de915653df15b35ea620ce/cmd/ateapi/internal/store/atepg/worker_assignment.go#L72-L136)
+and [drain operation](https://github.com/jomcgi-org/substrate/blob/8aafbf76824720abb3de915653df15b35ea620ce/cmd/ateapi/internal/controlapi/worker.go#L245-L265).
+
+The ReplicaSet delete policy requires both cost 0 and the drained pod UID.
+Desired replicas can therefore fall while the pods remain. When allocation
+reaches zero, the controller records the UID and finishes deletion with a UID
+precondition. A rebound in demand replaces a retired worker. This also lets a
+rollout reduce the old ReplicaSet while pool-wide demand stays constant.
+
+From the merged Homelab checkout, a publisher with the pinned Go toolchain
+and registry write access runs
+`bash projects/home-cluster/platform/substrate/worker-retirement/build.sh --publish`.
+The script tests the patched worker syncer before publishing atecontroller.
+Pin the resulting tag and digest for atecontroller in the Substrate render
+script and rendered Deployment. Roll out the controller and updated reaper first.
+The controller may patch only its drain marker on a worker in these pools.
+After verifying the controller digest and a successful census in both pools,
+set `workers.drainBeforeScaleDown: true` in the deployment values and sync
+the factory chart. It defaults to false so ordinary autoscaling continues
+through the first rollout. Revert by clearing the flag.
+Previously drained workers remain unavailable
+until their pods are replaced. Deletion-cost and drained-UID annotations
+persist for the lifetime of those pods.
 
 **Cold start.** A run that arrives at zero waits for a worker. The path:
 
@@ -112,7 +147,8 @@ room", in only these cases:
   leader. The HPA has no value then either, because its `actors` series comes
   from the same census, so a pool at zero stays at zero. Fix the reaper first.
 - `workerWait` passed with no worker: the pool could not start in time (no
-  node fits the pod, or the metric has no value).
+  agent node fits the pod, or the metric has no value). Workers run only on
+  agent nodes ([ARCHITECTURE.md](ARCHITECTURE.md#agent-nodes)).
 
 Known limit: the reservation counts only the sends of one connector process.
 An actor that another caller places in the same 15 s window can still take the

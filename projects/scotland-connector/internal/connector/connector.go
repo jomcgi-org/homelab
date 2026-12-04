@@ -212,8 +212,14 @@ var (
 		URL:         "https://www.openstreetmap.org/copyright",
 		Use:         "road access filter for the dark-sky site grid",
 	}
-	// The light-pollution render the grid samples is not attributed until its
-	// licence is confirmed (#7253).
+	// The dark-sky grid samples a render of the atlas.
+	sourceFalchi = Source{
+		Name:        "World Atlas of Artificial Night Sky Brightness",
+		Attribution: "Falchi et al. (2016)",
+		License:     "CC BY-NC 4.0",
+		URL:         "https://doi.org/10.5880/GFZ.1.4.2016.001",
+		Use:         "non-commercial selection of dark-sky sites from the light-pollution render",
+	}
 	sourceNaturalEarth = Source{
 		Name:        "Natural Earth",
 		Attribution: "Made with Natural Earth",
@@ -264,6 +270,16 @@ func (s *Service) meta(sky *stars.Dataset, wk *walks.Dataset, now time.Time, sou
 		m.ForecastFetchedAt = &f
 	}
 	return m
+}
+
+func astronomySource(use string) Source {
+	return Source{
+		Name:        "Local astronomical calculation",
+		Attribution: "Truncated Meeus lunar/solar series; NOAA sunrise equation",
+		License:     "MPL 2.0",
+		URL:         "https://github.com/jomcgi-org/homelab/tree/main/projects/scotland-connector/internal/astro",
+		Use:         use,
+	}
 }
 
 func etag(parts ...string) string {

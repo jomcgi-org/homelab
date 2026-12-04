@@ -3,18 +3,18 @@
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: GithubAccessToken
 metadata:
-  name: home-70-allowed-scoped-generator
+  name: factory-homelab-git
   namespace: factory-credentials
 spec:
-  appID: "1"
-  installID: "1"
+  appIDRef: {name: factory-homelab-git, key: app-id}
+  installIDRef: {name: factory-homelab-git, key: installation-id}
   repositories: [homelab]
   permissions:
-    contents: read
+    contents: write
   auth:
     privateKey:
       secretRef:
-        name: home-70-nonexistent-key
+        name: factory-homelab-git
         key: private-key
 ---
 apiVersion: rbac.authorization.k8s.io/v1

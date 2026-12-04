@@ -22,7 +22,13 @@ function interval(rate: Rate | null) {
 
 export function FactoryOutcomes({ arms = snapshot }: { arms?: Arm[] }) {
   return (
-    <section className="table-wrap">
+    // The table scrolls sideways on narrow screens, so keyboard users must be
+    // able to focus its region (axe scrollable-region-focusable).
+    <section
+      className="table-wrap"
+      aria-label="Factory outcomes"
+      tabIndex={arms.length ? 0 : undefined}
+    >
       <h2>Factory outcomes</h2>
       {arms.length === 0 ? (
         <p>Awaiting the first reviewed factory results.</p>

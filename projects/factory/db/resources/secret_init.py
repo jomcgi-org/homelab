@@ -129,6 +129,13 @@ LOGINS = [
         "factory-discord",
         "bosun-gloves-reader-db",
     ),
+    # factory_sql for the coder, reviewer and planner agents (HOME-1163).
+    (
+        "factory-db-factory-reader-login",
+        "factory_reader",
+        "factory-discord",
+        "factory-reader-db",
+    ),
     # history_sql (HOME-909): one login per Discord server.
     (
         "factory-db-discord-sql-185442367703220224-login",
@@ -167,6 +174,7 @@ DATABASES = {
     "factory_observe": "factory_connector",
     "bosun_reader": "factory_connector",
     "bosun_gloves_reader": "factory_connector",
+    "factory_reader": "factory_connector",
     "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",

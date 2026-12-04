@@ -16,7 +16,8 @@ postgres:
 atelet:
   enabled: false
 
-# Snapshots live in Garage's ate-snapshots bucket (resources/garage-snapshots.yaml).
+# Snapshots live in the ate-snapshots bucket of the one-copy snapshot Garage
+# (garage-snapshots namespace, HOME-136; resources/garage-snapshots.yaml).
 # The chart's bundled rustfs stays off. resources/snapshot-store.yaml still runs
 # the old rustfs, kept for rollback until it is removed.
 rustfs:
@@ -35,18 +36,18 @@ objectStorePlugin:
     - name: AWS_REGION
       value: garage
     - name: AWS_ENDPOINT_URL
-      value: http://garage.garage.svc:3900
+      value: http://garage.garage-snapshots.svc:3900
     - name: AWS_S3_USE_PATH_STYLE
       value: "true"
     - name: AWS_ACCESS_KEY_ID
       valueFrom:
         secretKeyRef:
-          name: ate-snapshots-s3
+          name: ate-snapshots-rf1-s3
           key: AWS_ACCESS_KEY_ID
     - name: AWS_SECRET_ACCESS_KEY
       valueFrom:
         secretKeyRef:
-          name: ate-snapshots-s3
+          name: ate-snapshots-rf1-s3
           key: AWS_SECRET_ACCESS_KEY
 
 atenetRouter:
@@ -92,6 +93,29 @@ credentialProvider:
     # entry grants the atespace its read-only git token only.
     - atespace: factory-r-homelab-planner
       allowedNamespaces: [factory-r-homelab-planner]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
+    # The INTSEC audit and triage Agents (projects/factory/chart,
+    # intsecAudit): the Workers AI token only, when intsecAudit.workersAI
+    # renders it (HOME-1458). The provider reads the namespace only through
+    # the chart's Role on that one Secret.
+    - atespace: factory-intsec
+      allowedNamespaces: [factory-intsec]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
+    # The Fable reliability agent and the Arbiter (projects/factory/chart,
+    # fable and arbiter): the Workers AI token only, when fable.workersAI or
+    # arbiter.workersAI renders it (HOME-1442, HOME-1445). The provider reads
+    # each namespace only through the chart's Role on that one Secret.
+    - atespace: factory-fable
+      allowedNamespaces: [factory-fable]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
+    - atespace: factory-arbiter
+      allowedNamespaces: [factory-arbiter]
       secretSelector:
         matchLabels:
           substrate.ate.dev/injectable: "true"

@@ -59,3 +59,9 @@ filegroup(
     ),
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
+
+py_test(
+    name = "substrate_dashboard_test",
+    srcs = ["substrate_dashboard_test.py"],
+    data = ["dashboards/factory-agents.json"],
+)

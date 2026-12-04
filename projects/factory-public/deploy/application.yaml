@@ -12,9 +12,17 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-public
-    targetRevision: 0.75.37
+    targetRevision: 0.88.27
     helm:
       releaseName: factory-public
+      # Keep legacy mirrors suspended across chart-pin rollbacks.
+      valuesObject:
+        activeRetainedSources: [stars-forecast, hikes]
+      # Load this chart revision's complete lists before applying indexed overrides.
+      valueFiles: [values.yaml]
+      parameters:
+        - {name: "buckets[0].public.sources[0].suspend", value: "true"}
+        - {name: "buckets[0].public.sources[1].suspend", value: "true"}
   destination:
     server: https://kubernetes.default.svc
     namespace: factory-public
@@ -53,6 +61,8 @@ spec:
   syncPolicy:
     managedNamespaceMetadata:
       labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
         pod-security.kubernetes.io/warn: restricted
         pod-security.kubernetes.io/audit: restricted
     automated:

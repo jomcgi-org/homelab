@@ -31,7 +31,9 @@ The Zigbee2MQTT web UI has no route. Reach it with
 
 The **Heating** dashboard (`resources/heating-dashboard.yaml`) has one dial per
 room and Comfort, Night and Away buttons for the whole house. Change it in
-git; the UI shows it read-only.
+git; the UI shows it read-only. If a valve reports a fault, **Valve faults**
+shows its room and status on the Heating dashboard. First check the named
+radiator valve for a warning on its display.
 
 ```mermaid
 flowchart LR
@@ -49,11 +51,27 @@ first sign-in creates the person's HA user: `authentik Admins` become admins,
 HA sets the role only at that first sign-in. To change it later, edit the
 user in Settings → People.
 
-To add a person:
+To add a person, invite their email
+([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1433#comment-21475)):
 
-1. In Authentik, add their account to the `household` group.
-2. On their phone, open home.jomcgi.dev, sign in, open **Heating** and add it
-   to the home screen. Profile → **Dashboard** sets it as their default.
+1. In the Authentik admin interface, open **Directory → Invitations** and
+   create an invitation. Set an expiry, leave **Flow** empty, and set
+   **Fixed data** to `{"household_email": "<their email>"}`.
+2. Ask them to open home.jomcgi.dev and sign in with Google, Discord or
+   GitHub, using that verified email. After they set up a passkey or a TOTP code,
+   Authentik adds them to `household` and deletes the invitation.
+3. On their phone, open **Heating** and add it to the home screen.
+   Profile → **Dashboard** sets it as their default.
+
+```mermaid
+flowchart LR
+  I[Invitation: household_email] --> S[Social sign-in, verified email]
+  S -->|email matches| M[Passkey or TOTP setup]
+  M --> G[household + invitation deleted]
+  S -->|no match| P[Pending access]
+```
+
+To add an existing account by hand, add it to the `household` group.
 
 The owner's password login is the break-glass:
 `https://home.jomcgi.dev/?skip_oidc_redirect=true`.
@@ -98,7 +116,9 @@ a change in Settings → System → Network is lost at the next restart.
 ## Backup and restore
 
 Two CronJobs copy each volume to the Garage bucket `home-assistant-backups`
-(`resources/backup.yaml`). Garage keeps a copy on each of the three nodes.
+(`resources/backup.yaml`). Garage keeps two copies of each object across three nodes.
+With [write quorum 1](../home-cluster/README.md#replication-and-consistency),
+writes can continue with one node down.
 
 | CronJob | Volume | UTC | Object |
 | --- | --- | --- | --- |

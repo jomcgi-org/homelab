@@ -520,10 +520,8 @@ def test_compatibility_holds_override_non_major_automerge():
             assert rule["platformAutomerge"] is False
             held_packages.update(rule["matchPackageNames"])
     assert held_packages == {
-        "firecracker-microvm/firecracker",
         "kata-containers/kata-containers",
         "k3s-io/k3s",
-        "weave-hand/loom",
         "yannh/kubernetes-json-schema",
     }
 

@@ -1,0 +1,37 @@
+spec = "jobs.tla"
+
+[[anchor]]
+name = "Claim"
+kind = "action"
+file = "bazel/tla/testdata/anchors/worker.go"
+symbol = "Worker.ClaimJob"
+
+[[anchor]]
+name = "Claim"
+kind = "action"
+file = "bazel/tla/testdata/anchors/worker.go"
+symbol = "claimJob"
+
+[[anchor]]
+name = "Run"
+kind = "action"
+file = "bazel/tla/testdata/anchors/tool.py"
+symbol = "Runner.run_once"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "bazel/tla/testdata/anchors/tool.py"
+symbol = "wait_for"
+
+[[anchor]]
+name = "Finish"
+kind = "action"
+file = "bazel/tla/testdata/anchors/view.ts"
+symbol = "renderRow"
+
+[[anchor]]
+name = "Finish"
+kind = "action"
+file = "bazel/tla/testdata/anchors/view.ts"
+symbol = "Table.sortRows"

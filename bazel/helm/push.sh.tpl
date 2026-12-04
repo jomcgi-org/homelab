@@ -21,6 +21,34 @@ else
 fi
 
 readonly HELM="$(rlocation "{{HELM}}")"
+
+# Return 2 only for an absent chart. All other registry failures stop publication.
+registry_helm() {
+  local output error attempt
+  local transient='(^|[[:space:]:])5[0-9]{2}([[:space:]:]|$)|timeout|timed out|deadline exceeded|(^|[^[:alnum:]_])eof([^[:alnum:]_]|$)'
+  local permanent='(^|[[:space:]:])(401|403)([[:space:]:]|$)|unauthorized|forbidden|digest.*(mismatch|does not match)'
+  for attempt in 1 2 3 4; do
+    if output=$("$HELM" "$@" 2>&1); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    error=${output,,}
+    if [[ $error =~ $permanent ]]; then
+      break
+    elif [[ $error =~ $transient ]]; then
+      if (( attempt == 4 )); then break; fi
+      echo "Retrying helm $1 after attempt $attempt: $output" >&2
+      sleep "$((1 << (attempt - 1)))"
+    elif [[ $1 == show && ( $error == *"not found"* || $error == *"manifest unknown"* || $error =~ (^|[[:space:]:])404([[:space:]:]|$) ) ]]; then
+      return 2
+    else
+      break
+    fi
+  done
+  echo "ERROR: helm $1 failed: $output" >&2
+  return 1
+}
+
 readonly CHART_TGZ="$(rlocation "{{CHART_TGZ}}")"
 readonly CHECK_MISSED_BUMP="$(rlocation "{{CHECK_MISSED_BUMP}}")"
 
@@ -155,11 +183,9 @@ if [[ "$CURRENT_BRANCH" == "main" ]]; then
         CHART_VERSION="$COMPUTED_VERSION"
       fi
 
-      set +e
-      SHOW_OUT=$("${HELM}" show chart "${REPOSITORY}/${CHART_NAME}" --version "${CHART_VERSION}" 2>&1)
-      SHOW_RC=$?
-      set -e
-      if [[ $SHOW_RC -eq 0 ]]; then
+      show_rc=0
+      registry_helm show chart "${REPOSITORY}/${CHART_NAME}" --version "$CHART_VERSION" >/dev/null || show_rc=$?
+      if [[ $show_rc -eq 0 ]]; then
         # DIGEST CONTENT IS THE AUTHORITY, NOT THE COMMIT WALK.
         #
         # chart-version.sh decides a bump from a walk over conventional
@@ -250,15 +276,13 @@ if [[ "$CURRENT_BRANCH" == "main" ]]; then
         echo "Escalated ${CHART_NAME}: ${CHART_VERSION} -> ${ESCALATED_VERSION}"
         CHART_VERSION="$ESCALATED_VERSION"
 
-        # Re-check the ESCALATED version. SHOW_OUT below describes the old one,
+        # Re-check the ESCALATED version. The first lookup describes the old one,
         # and reusing a published version is the exact mutation this branch
         # exists to prevent, so the escalation has to be verified free rather
         # than assumed free.
-        set +e
-        SHOW_OUT=$("${HELM}" show chart "${REPOSITORY}/${CHART_NAME}" --version "${CHART_VERSION}" 2>&1)
-        SHOW_RC=$?
-        set -e
-        if [[ $SHOW_RC -eq 0 ]]; then
+        show_rc=0
+        registry_helm show chart "${REPOSITORY}/${CHART_NAME}" --version "$CHART_VERSION" >/dev/null || show_rc=$?
+        if [[ $show_rc -eq 0 ]]; then
           {
             echo "ERROR: escalated version ${CHART_NAME} ${CHART_VERSION} is ALSO already published."
             echo "Publishing in place would mutate a deployed chart. This needs a human."
@@ -266,12 +290,8 @@ if [[ "$CURRENT_BRANCH" == "main" ]]; then
           exit 1
         fi
       fi
-      if echo "$SHOW_OUT" | grep -qiE 'not found|manifest unknown|404'; then
-        echo "Publishing ${CHART_NAME}: ${CURRENT_VERSION} -> ${CHART_VERSION}"
-      else
-        echo "WARNING: could not check whether ${CHART_NAME} ${CHART_VERSION} already exists; pushing anyway (legacy behavior). Check output:"
-        echo "$SHOW_OUT" | head -5
-      fi
+      if [[ $show_rc -ne 2 ]]; then exit "$show_rc"; fi
+      echo "Publishing ${CHART_NAME}: ${CURRENT_VERSION} -> ${CHART_VERSION}"
 
       # Stamp the package outside the Bazel build. Kargo can use the source
       # commit of a deployed chart to verify that it covers a merge.
@@ -347,6 +367,6 @@ fi
 echo "Pushing Helm chart: ${PUSH_TGZ}"
 echo "  Repository: ${REPOSITORY}"
 
-"${HELM}" push "${PUSH_TGZ}" "${REPOSITORY}"
+registry_helm push "${PUSH_TGZ}" "${REPOSITORY}"
 
 echo "Successfully pushed chart to ${REPOSITORY}"

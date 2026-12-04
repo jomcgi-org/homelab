@@ -1,7 +1,7 @@
 # Factory itsaplan integration tests
 
 `//projects/factory/tests/itsaplan:integration_test` runs in normal PR CI.
-It exercises the chart adapter against itsaplan v1.10.0's real route guard,
+It exercises the chart adapter against itsaplan v1.13.0's real route guard,
 authorization, comment, issue-update and run-enqueue services. PostgreSQL
 triggers fail or suppress the enqueue after the delegate write to verify
 transaction rollback and recovery. Other cases check concurrent retries,

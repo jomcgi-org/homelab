@@ -126,3 +126,78 @@ def test_relative_links_only_apply_inside_the_adr_tree():
 def test_anchor_suffix_is_stripped():
     text = "[020](020-deprecate-context-forge-mcp-gateway.md#decision)"
     assert c.find_relative_links(f"{PREFIX}agents/003-x.md", text) == [REAL]
+
+
+def test_inline_repository_paths(tmp_path):
+    (tmp_path / "projects").mkdir()
+    text = "```\n`projects/example`\n```\n`projects/missing` `projects/*` `projects/<name>` `projects/`"
+    assert c.check_inline_paths("README.md", text, {"projects"}, tmp_path) == [
+        "README.md:4: missing repository path: projects/missing"
+    ]
+    for doc in (
+        "docs/audits/a.md",
+        "docs/posts/a.md",
+        "docs/archive.md",
+        ".factory/goal-evidence/a.md",
+    ):
+        assert c.check_inline_paths(doc, text, {"projects"}, tmp_path) == []
+
+
+def test_only_compatible_fence_ends_example(tmp_path):
+    for marker in ("`", "~"):
+        other = "~" if marker == "`" else "`"
+        lines = [
+            marker * 4 + "md",
+            marker * 3,
+            other * 4,
+            marker * 4 + "text",
+            "`projects/example`",
+            marker * 5,
+            "`projects/missing`",
+        ]
+        assert c.check_inline_paths(
+            "a.md", "\n".join(lines), {"projects"}, tmp_path
+        ) == ["a.md:7: missing repository path: projects/missing"]
+
+
+def test_deleted_root_still_checked(tmp_path, monkeypatch):
+    monkeypatch.setattr(c, "tracked_files", lambda root: ["README.md"])
+    (tmp_path / "README.md").write_text("`tools/setup-local-tests.sh`")
+    assert c.check(tmp_path) == [
+        "README.md:1: missing repository path: tools/setup-local-tests.sh"
+    ]
+
+
+def test_fence_in_ordered_list(tmp_path):
+    text = """100. Example
+
+     ```md
+     `projects/example` [example](003-context-forge.md)
+     ```
+
+See `projects/missing` and [020](020-deprecate-context-forge-mcp-gateway.md).
+"""
+    assert c.check_inline_paths("a.md", text, {"projects"}, tmp_path) == [
+        "a.md:7: missing repository path: projects/missing"
+    ]
+    assert c.find_relative_links(f"{PREFIX}agents/999-x.md", text) == [REAL]
+
+
+def test_ordered_marker_cannot_interrupt_paragraph(tmp_path):
+    text = "See the notes below.\n2. ~~~\n   See `projects/missing` and [003](003-context-forge.md)."
+    assert c.check_inline_paths("a.md", text, {"projects"}, tmp_path) == [
+        "a.md:3: missing repository path: projects/missing"
+    ]
+    assert c.find_relative_links(REAL, text) == [GONE]
+
+
+def test_list_fence_after_html_comment(tmp_path):
+    for comment in ("<!-- note -->", "<!-- note\n~~~\n-->"):
+        text = (
+            f"{comment}\n2. ~~~\n   `projects/example` [example](003-context-forge.md)\n"
+            "   ~~~\nSee `projects/missing` [020](020-deprecate-context-forge-mcp-gateway.md)"
+        )
+        assert c.check_inline_paths("a.md", text, {"projects"}, tmp_path) == [
+            f"a.md:{len(text.splitlines())}: missing repository path: projects/missing"
+        ]
+        assert c.find_relative_links(REAL, text) == [REAL]

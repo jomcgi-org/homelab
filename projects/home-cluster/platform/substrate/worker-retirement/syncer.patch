@@ -1,0 +1,15 @@
+diff --git a/cmd/atecontroller/internal/workersync/syncer.go b/cmd/atecontroller/internal/workersync/syncer.go
+index 429b134b..1e16d533 100644
+--- a/cmd/atecontroller/internal/workersync/syncer.go
++++ b/cmd/atecontroller/internal/workersync/syncer.go
+@@ -318,0 +319,3 @@ func (s *WorkerPoolSyncer) createOrUpdateWorker(ctx context.Context, key workerK
++			if pool.Annotations["factory.jomcgi.dev/drain-before-scale-down"] == "true" {
++				return s.retireUnscheduled(ctx, key, pod)
++			}
+@@ -346,0 +350,6 @@ func (s *WorkerPoolSyncer) createOrUpdateWorker(ctx context.Context, key workerK
++	if pool.Annotations["factory.jomcgi.dev/drain-before-scale-down"] == "true" {
++		if handled, err := s.retireSurplus(ctx, key, pod, w); handled || err != nil {
++			return err
++		}
++	}
++

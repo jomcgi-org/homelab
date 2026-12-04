@@ -19,7 +19,7 @@ run_install() {
 	local node="$1"
 	shift
 	ssh -n "${node}" 'rm -rf /tmp/factory-node && mkdir -p /tmp/factory-node'
-	scp -q "${HERE}"/{install-node.sh,cap-ate.sh,audit-policy.yaml,k3s-config.yaml,authentication-config.yaml,pod-security.yaml,registries.yaml,containerd-runsc.toml,99-factory.conf,factory-ksm.conf,factory-ksm-qemu.conf,ksm-off.sh,zram-generator.conf,kubelet-swap.conf,k3s-gogc.conf,factory-firewall.nft,factory-firewall.service,install-t3-socket.sh,t3-cluster.socket,t3-cluster.service} \
+	scp -q "${HERE}"/{install-node.sh,cap-ate.sh,audit-policy.yaml,k3s-config.yaml,k3s-agent-pool.yaml,authentication-config.yaml,pod-security.yaml,registries.yaml,containerd-runsc.toml,99-factory.conf,factory-ksm.conf,factory-ksm-qemu.conf,ksm-off.sh,zram-generator.conf,kubelet-swap.conf,k3s-gogc.conf,factory-firewall.nft,factory-firewall.service,install-t3-socket.sh,t3-cluster.socket,t3-cluster.service} \
 		"${node}:/tmp/factory-node/"
 	ssh "${node}" "$@"
 	ssh -n "${node}" 'rm -rf /tmp/factory-node'
@@ -45,7 +45,9 @@ wait_node() {
 	return 1
 }
 
-run_install "${FIRST}" 'sudo bash /tmp/factory-node/install-node.sh init'
+# Agent nodes (README "Agent nodes"): every joining server. The first server
+# is the operator workstation node and runs no agent workloads.
+run_install "${FIRST}" 'sudo FACTORY_AGENT_NODE=false bash /tmp/factory-node/install-node.sh init'
 wait_node "${FIRST}"
 
 token="$(ssh "${FIRST}" 'sudo cat /var/lib/rancher/k3s/server/token')"
@@ -53,7 +55,7 @@ for node in "${JOINERS[@]}"; do
 	# The token goes over stdin: on the command line it would reach sudo's log
 	# and the node's process list.
 	run_install "${node}" \
-		"sudo bash -c 'read -r K3S_TOKEN && export K3S_TOKEN && bash /tmp/factory-node/install-node.sh join https://${FIRST_IP}:6443'" \
+		"sudo bash -c 'read -r K3S_TOKEN && export K3S_TOKEN && FACTORY_AGENT_NODE=true bash /tmp/factory-node/install-node.sh join https://${FIRST_IP}:6443'" \
 		<<<"${token}"
 	wait_node "${node}"
 done

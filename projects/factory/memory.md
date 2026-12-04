@@ -76,8 +76,8 @@ retain mission keeps reusable lessons, incidents, decisions and pointers with
 their issue, PR or commit, and drops chatter, logs and credentials. Two label
 groups have `tag: true`, so extraction tags each fact. `app:<path>` names the
 one project the fact is mainly about: a directory under `projects/`,
-`projects/home-cluster/platform/`, `projects/platform-gke/` or `projects/home-cluster/platform/`,
-or one of those three groups' own roots. `kind:` is `lesson`, `incident`,
+or under `projects/home-cluster/platform/`,
+or one of their roots. `kind:` is `lesson`, `incident`,
 `decision` or `reference`. Consolidation builds observations per `app:*`
 tag. Hindsight puts every tag a scope glob matches into one scope, so `app`
 takes one value: a fact about two projects would otherwise reach neither

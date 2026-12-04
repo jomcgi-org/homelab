@@ -460,7 +460,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		if sky = s.Data.Current(); sky == nil {
 			return nil, ErrUnavailable
 		}
-		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth)
+		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	if err := q.WeatherLimits.needsComplete(wk); err != nil {
 		return nil, err
@@ -509,8 +509,8 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		}
 	}
 	meta := s.meta(sky, wk, now, sources)
-	screen.annotate(&meta)
 	meta.Notes = []string{"Verdicts are go, marginal, no or unknown. Reasons use UK local time. Hourly weather is unknown beyond hourly_until. Individual walks and sites can lose coverage earlier."}
+	screen.annotate(&meta)
 	if wk != nil {
 		if note := roadworksNote(s.RoadworksData != nil, roads, now); note != "" {
 			meta.Notes = append(meta.Notes, note)
@@ -524,7 +524,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		options = append(options, day.Walks...)
 	}
 	hillMeta(&meta, wk, options)
-	parts := []string{"plan-v3", meta.DataVersion, meta.AsOf, canonical(q)}
+	parts := []string{"plan-v5", meta.DataVersion, meta.AsOf, canonical(q)}
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}

@@ -59,7 +59,15 @@ authentik:
   # average stayed under 0.1 core. A null limit is not an option: Argo CD
   # rendered it as a zero limit, which the API rejects (HOME-131).
   server:
-    replicas: 1
+    replicas: 2
+    topologySpreadConstraints:
+      - topologyKey: kubernetes.io/hostname
+        maxSkew: 1
+        minDomains: 2
+        whenUnsatisfiable: DoNotSchedule
+    pdb:
+      enabled: true
+      minAvailable: 1
     resources:
       requests:
         memory: 896Mi

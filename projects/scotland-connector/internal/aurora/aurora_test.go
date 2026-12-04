@@ -142,6 +142,15 @@ func TestAssessment(t *testing.T) {
 	}
 }
 
+func TestNearestSiteOutsideCoverage(t *testing.T) {
+	s := snapshot(t)
+	site := s.Sites[0]
+	a := aurora.Assess(s, *site.Lat+0.045, *site.Lon, s.NOAA.ForecastAt, fixture.AuroraNow)
+	if a.Verdict != "unknown" || a.SiteID != site.ID || a.SiteLat == nil || *a.SiteLat != *site.Lat || a.SiteLon == nil || *a.SiteLon != *site.Lon || a.DistanceKm == nil || *a.DistanceKm < 4.9 || *a.DistanceKm > 5.1 {
+		t.Fatalf("nearest site hint: %+v", a)
+	}
+}
+
 func TestSolarPolicy(t *testing.T) {
 	// Shift all source and weather times together so only solar geometry changes.
 	for _, tc := range []struct {

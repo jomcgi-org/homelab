@@ -227,6 +227,18 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
+  name: factory-db-factory-reader-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_reader
+---
+apiVersion: v1
+kind: Secret
+metadata:
   name: factory-db-discord-sql-185442367703220224-login
   namespace: factory-db
   annotations:
@@ -352,6 +364,7 @@ rules:
       - factory-db-observe-login
       - factory-db-bosun-reader-login
       - factory-db-bosun-gloves-reader-login
+      - factory-db-factory-reader-login
       - factory-db-discord-sql-185442367703220224-login
       - factory-db-discord-sql-1290668195249917964-login
       - factory-db-discord-sql-1501965852042330302-login

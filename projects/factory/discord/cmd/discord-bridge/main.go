@@ -278,6 +278,39 @@ func run(log *slog.Logger) error {
 		close(backfillDone)
 	}
 
+	gateway := &discord.Gateway{
+		REST:      rest,
+		Token:     botToken,
+		OnReady:   onReady,
+		OnMessage: func(m discord.Message) { bridge.Handle(work, m) },
+		// Off the gateway's reader: a confirmed share signs and posts.
+		OnReaction: func(r discord.ReactionAdd) { go bridge.HandleReaction(work, r) },
+		Places:     bridge.Places,
+		Log:        log,
+		Intents:    intents,
+	}
+	if base := os.Getenv("DISCORD_DECISION_CONNECTOR"); base != "" {
+		user, err := fileValue(os.Getenv("DISCORD_OPERATOR_USER_FILE"))()
+		if err != nil || user == "" {
+			log.Error("escalation recipient unavailable")
+		} else {
+			gateway.Decisions = &discord.Decisions{REST: rest, Base: base, Operator: user, Token: fileValue("/var/run/secrets/kagent/decide")}
+			go gateway.Decisions.Run(ctx, log)
+		}
+	}
+	if archiver != nil {
+		gateway.OnArchive = archiver.Event
+	}
+	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "factory_discord_gateway_connected",
+		Help: "Whether the current Discord gateway session is ready or resumed.",
+	}, func() float64 {
+		if gateway.Connected() {
+			return 1
+		}
+		return 0
+	}))
+
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, fileValue("/var/run/secrets/factory-notify/app-password"), rest))
@@ -291,20 +324,6 @@ func run(log *slog.Logger) error {
 	}()
 	defer server.Close()
 
-	gateway := &discord.Gateway{
-		REST:      rest,
-		Token:     botToken,
-		OnReady:   onReady,
-		OnMessage: func(m discord.Message) { bridge.Handle(work, m) },
-		// Off the gateway's reader: a confirmed share signs and posts.
-		OnReaction: func(r discord.ReactionAdd) { go bridge.HandleReaction(work, r) },
-		Places:     bridge.Places,
-		Log:        log,
-		Intents:    intents,
-	}
-	if archiver != nil {
-		gateway.OnArchive = archiver.Event
-	}
 	log.Info("discord bridge starting", "guilds", len(policy.Guilds), "agent", cfg.agent, "intents", intents,
 		"backfill", backfill != nil, "archive", archiver != nil)
 	err = gateway.Run(ctx)

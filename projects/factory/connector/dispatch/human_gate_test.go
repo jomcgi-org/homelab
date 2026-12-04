@@ -27,6 +27,10 @@ func (f *fakeItsaplan) GetProject(_ context.Context, project string) (*itsaplan.
 		Columns:   append(append([]itsaplan.Column(nil), f.columns...), itsaplan.Column{ID: 5, Name: "Backlog", StateType: "backlog"}),
 		Assignees: []itsaplan.Assignee{{UserID: "joe-id", Username: "joe", Kind: "member"}, {UserID: "coder-user", Username: "coder", Kind: "agent"}, {UserID: "codex-user", Username: "task-agent", Kind: "agent"}},
 	}
+	p.Assignees = append(p.Assignees, f.extraAssignees...)
+	p.Labels = append(p.Labels, f.projectLabels...)
+	p.Project.ID = 1
+	p.Project.Key = project
 	p.Permissions.WorkItems.Read = !f.activationMissingPermissions
 	p.Permissions.WorkItems.Create = !f.activationMissingPermissions
 	p.Permissions.WorkItems.Edit = !f.activationMissingPermissions
@@ -963,4 +967,17 @@ func TestHumanGateMergeDuringSearchFailure(t *testing.T) {
 	if h.AppliedRevision != h.Revision {
 		t.Fatal("merge update was not acknowledged")
 	}
+}
+
+// A work item whose only pull request was recut has no live head. The poll
+// skips it instead of dereferencing a nil pull request.
+func TestHumanGateSkipsWorkItemWithOnlyARecutPullRequest(t *testing.T) {
+	v := newHumanGateEnv(t)
+	v.readyGate("sha-1")
+	v.poll()
+	v.gateIssue(1, "sha-1")
+	if _, err := v.st.DB.Exec(`UPDATE pull_request SET state = 'recut'`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
 }

@@ -62,6 +62,14 @@ describe("homelab page", () => {
     }
   });
 
+  it("labels Trips as not deployed", () => {
+    mount();
+    const row = screen.getByRole("link", { name: "trips" }).closest("li");
+    expect(row?.querySelector(".homelab-status")?.textContent).toBe(
+      "Not deployed",
+    );
+  });
+
   it("lists every project once, with a known status and a repository link", () => {
     const { container } = mount();
     const names = allProjects.map((project) => project.name);

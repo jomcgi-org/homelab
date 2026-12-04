@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:tar.bzl", "tar")
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -21,6 +22,17 @@ genrule(
     outs = ["bin/mandoline"],
     cmd = "tar -xzf $< -O usr/local/bin/mandoline > $@ && chmod 0755 $@",
     executable = True,
+    visibility = ["//projects/factory:__subpackages__"],
+)
+
+# The real binary at /usr/local/libexec/mandoline-bin, for images whose
+# /usr/local/bin/mandoline is the factory wrapper
+# (//projects/factory/mandoline/wrapper/cmd/mandoline).
+tar(
+    name = "libexec_layer",
+    srcs = [":mandoline"],
+    compress = "gzip",
+    mtree = ["./usr/local/libexec/mandoline-bin type=file mode=0755 content=$(execpath :mandoline)"],
     visibility = ["//projects/factory:__subpackages__"],
 )
 

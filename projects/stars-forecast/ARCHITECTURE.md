@@ -22,3 +22,30 @@ flowchart LR
 ## Direction
 
 The site will resolve each generation from the mirrored manifest once the public objects and their cache policies have been verified.
+
+## Camping membership
+
+With `campingMembership.enabled`, the writer classifies each point using
+WGS84 polygons embedded in its image. Snapshots carry `camping_zone` and
+`national_park` as names or null. Disabling the flag omits both on the next
+publication. Previously published immutable snapshots retain their fields.
+A boundary update requires running the producer's `internal/camping/prepare.py`
+and shipping the refreshed image. A failed source download retains the packaged data.
+
+- LLTNP Camping Management Byelaws zones. Data source LLTNPA. Contains OS data © Crown copyright and database right 2014. [Spatial record](https://spatialdata.gov.scot/geonetwork/srv/api/records/8902e7ef-4a95-4ef0-bf2a-dc6870960e15/formatters/xml).
+- Scottish national park boundaries from maps.gov.scot. Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013. [Loch Lomond and The Trossachs](https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip) and [Cairngorms](https://maps.gov.scot/ATOM/shapefiles/SG_CairngormsNationalPark_2010.zip).
+
+Both datasets use the [Open Government Licence v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+## Elapsed forecast archive
+
+Setting `STARS_ARCHIVE_ELAPSED=true` on the refresh enables archiving. The
+default is off. It uses the existing private Garage bucket `stars-state` and
+the refresh writer's read/write access. Each UTF-8 JSON object has the key
+`archive/YYYY-MM-DD/<site-id-base64url>/HHMMSS.json`, with unpadded base64url
+and the valid hour's UTC date and time. The object contains `site_id`,
+`valid_hour`, `cloud_area_fraction` (percent), `sun_elevation_deg`,
+`forecast_fetched_at` (when refresh fetched the forecast), and `archived_at`
+(UTC write time). The serialized refresh writer skips existing objects on
+retry, preserving the first archived forecast for each site and hour.
+Disabling the flag or reverting the writer leaves existing objects in place.

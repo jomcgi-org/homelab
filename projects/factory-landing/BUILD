@@ -50,3 +50,9 @@ apko_image(
     contents = "@factory_landing_lock//:contents",
     tars = [":static_tar"],
 )
+
+# The preflight parser test compares its reader with PyYAML on this file.
+exports_files(
+    ["INVARIANTS.yaml"],
+    visibility = ["//projects/factory/preflight:__pkg__"],
+)

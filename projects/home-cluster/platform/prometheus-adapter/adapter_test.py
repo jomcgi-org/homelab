@@ -75,11 +75,11 @@ def _series(**kw):
     return labels
 
 
-def _expect(series, want):
+def _expect(series, want, pool=POOL):
     """promtool prints the sample it got on a mismatch; assert on exp_samples."""
-    matchers = ",".join(f'{k}="{v}"' for k, v in POOL.items())
+    matchers = ",".join(f'{k}="{v}"' for k, v in pool.items())
     expr = RULE["metricsQuery"].replace("<<.LabelMatchers>>", matchers)
-    exp = [] if want is None else [{"labels": "{" + _series() + "}", "value": want}]
+    exp = [] if want is None else [{"labels": "{" + matchers + "}", "value": want}]
     test = {
         "evaluation_interval": "1m",
         "tests": [
@@ -198,3 +198,30 @@ OTHER = 'factory_worker_pool_demand{pool_namespace="factory-r-homelab-review",po
 )
 def test_query_adds_demand_and_spare_while_the_pool_has_demand(series, want):
     _expect(series, want)
+
+
+def test_two_pools_in_one_namespace_never_count_each_other():
+    # HOME-1388 runs the coder pool under two names in factory-r-homelab while
+    # homelab-codex drains and factory-agents takes new work. Each HPA reads
+    # only its own pool's series.
+    new = {**POOL, "pool": "factory-agents"}
+
+    def pool_series(pool, actors, pending, spare):
+        labels = ",".join(f'{k}="{v}"' for k, v in pool.items())
+        return {
+            f'factory_worker_pool_demand{{{labels},source="actors"}}': actors,
+            f'factory_worker_pool_demand{{{labels},source="pending"}}': pending,
+            f"factory_worker_pool_spare{{{labels}}}": spare,
+        }
+
+    # The old pool is idle beside a busy new pool: it asks for nothing.
+    series = {
+        **pool_series(POOL, "0 0 0", "0 0 0", "2 2 2"),
+        **pool_series(new, "5 5 5", "1 1 1", "2 2 2"),
+    }
+    _expect(series, 0)
+    _expect(series, 8, new)
+    # A round of an old work item wakes only the old pool.
+    series.update(pool_series(POOL, "0 0 0", "1 1 1", "2 2 2"))
+    _expect(series, 3)
+    _expect(series, 8, new)

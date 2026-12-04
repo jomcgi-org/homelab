@@ -30,11 +30,22 @@ boundary: a rule below broken on them is critical.
     only HTTPRoutes from `edge`. The API server checks the token again
     ([Joe's decision](https://github.com/jomcgi-org/homelab/pull/8237#issuecomment-6975000416)).
   - `scotland-connector-public` on the `scotland-connector` route
-    (scotland-mcp.jomcgi.dev), the one public route. It has no sign-in:
+    (scotland-mcp.jomcgi.dev), a public route. It has no sign-in:
     `authorization.defaultAction: Allow` with the hub's two deny rules for
     Cloudflare Worker subrequests. The route keeps the hub's rate limits.
     `chart_posture_test.py` in `projects/scotland-connector/chart` pins both
     ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-259#comment-3908)).
+  - `github-hooks-public` on the `github-hooks` route
+    (github-hooks.jomcgi.dev), the GitHub webhook receiver. It has no
+    sign-in: `authorization.defaultAction: Deny`, the Scotland route's two
+    Worker deny rules, and one allow rule on `clientCIDRs` with GitHub's
+    `hooks` ranges from `https://api.github.com/meta`. The route matches only
+    `POST` on the exact path `/webhooks/github`; its only backend is
+    `factory/factory-github-receiver:8080`, which rejects a delivery without
+    a valid HMAC signature. `test_github_hooks_admit_only_post_from_github_without_sign_in`
+    in `edge_test.py` pins it
+    ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096),
+    Joe's decision 2026-12-03).
 
   In `projects/home-cluster/platform/edge/chart/edge_test.py`,
   `test_only_kagent_forwards_the_access_token` pins the edge chart policies,
@@ -59,10 +70,14 @@ boundary: a rule below broken on them is critical.
   and its `Delete=false` annotation.
 - **OIDC redirect URIs are exact**: no wildcards, and none left on a hostname
   that moved.
-- **Public routes are Joe's decision** (#7923). The only one is the Scotland
-  connector at scotland-mcp.jomcgi.dev, which serves public forecast and
+- **Public routes are Joe's decision** (#7923). There are two. The Scotland
+  connector at scotland-mcp.jomcgi.dev serves public forecast and
   astronomy data from the cluster with no secrets in its responses
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-259#comment-3908)).
+  The GitHub webhook receiver at github-hooks.jomcgi.dev accepts only signed
+  `POST /webhooks/github` from GitHub's hook ranges and returns empty
+  responses ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096),
+  Joe's decision 2026-12-03).
   Any other public route serves only mock or fixture data cached by the CDN,
   with no secrets and no calls into the cluster.
 - **Network policy.** A new workload declares its ingress and egress by peer

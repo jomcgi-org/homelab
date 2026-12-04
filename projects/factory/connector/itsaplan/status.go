@@ -20,6 +20,7 @@ import (
 
 // IssueSummary deliberately cannot hold an issue body or its activity.
 type IssueSummary struct {
+	HandoffID      int64    `json:"handoffId,omitempty"`
 	ChoiceRevision string   `json:"choiceRevision,omitempty"`
 	Choices        []string `json:"choices,omitempty"`
 	ID             int64    `json:"id"`
@@ -43,7 +44,7 @@ var ErrNotMember = errors.New("itsaplan: task owner is not a project member")
 // presenting an incomplete count as all of Joe's tasks.
 // The pinned upstream routes and schemas are linked in factory/ARCHITECTURE.md,
 // "Factory front page". Resolve the member each time instead of pinning a user ID.
-func (c *Client) NeedsYou(ctx context.Context, project, username string) ([]IssueSummary, error) {
+func (c *Client) NeedsYou(ctx, feedCtx context.Context, project, username string) ([]IssueSummary, error) {
 	scaffold, err := c.GetProject(ctx, project)
 	if err != nil {
 		return nil, err
@@ -71,8 +72,17 @@ func (c *Client) NeedsYou(ctx context.Context, project, username string) ([]Issu
 			if detail.AssigneeUserID != userID || detail.DelegateUserID != nil || detail.ArchivedAt != nil || !scaffold.openColumn(detail.ColumnID) || detail.Identifier != issue.Identifier {
 				continue
 			}
+			issue.HandoffID = 0
 			issue.Choices = parseChoices(detail.Description)
 			issue.ChoiceRevision = choiceRevision(issue.Choices)
+			if len(issue.Choices) > 0 && feedCtx.Err() == nil {
+				event, err := c.findFeedItem(feedCtx, issue.ID, "", nil, func(item FeedItem) bool {
+					return item.Kind == "activity" && item.Action == "delegate"
+				})
+				if err == nil && event != nil && previousAgent(scaffold, *event) != "" {
+					issue.HandoffID = event.ID
+				}
+			}
 			out = append(out, issue)
 		}
 	}

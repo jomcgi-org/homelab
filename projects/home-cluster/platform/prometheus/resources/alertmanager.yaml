@@ -1,4 +1,4 @@
-# One Alertmanager for Prometheus's rules (rules.yml). It posts to the
+# One Alertmanager for Prometheus's rules (rules/). It posts to the
 # homelab Discord channel through a webhook and depends on nothing else in
 # the homelab, so an alert still arrives when the hub is down.
 #

@@ -38,7 +38,7 @@ type (
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-func (r relay) graph(ctx context.Context, a alert, end time.Time) ([]byte, error) {
+func (r *relay) graph(ctx context.Context, a alert, end time.Time) ([]byte, error) {
 	start := end.Add(-6 * time.Hour).Unix()
 	q := url.Values{"query": {a.Annotations["graph"]}, "start": {strconv.FormatInt(start, 10)}, "end": {strconv.FormatInt(end.Unix(), 10)}, "step": {strconv.Itoa(queryStepSeconds)}}
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(r.prometheus, "/")+"/api/v1/query_range?"+q.Encode(), nil)

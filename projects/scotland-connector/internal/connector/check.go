@@ -167,7 +167,10 @@ func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim 
 	} else {
 		hits := ds.Named(cp.name)
 		if len(hits) == 0 {
-			r.Error = fmt.Sprintf("No Walkhighlands walk name matches %q. Try fewer words, or use plan to find walks near a point.", cp.item.WalkName)
+			r.Error = fmt.Sprintf("No Walkhighlands walk name matches %q.", cp.item.WalkName)
+			if names := ds.Suggestions(cp.name); len(names) > 0 {
+				r.Error += " Did you mean: " + strings.Join(names, ", ") + "?"
+			}
 			return r
 		}
 		w = hits[0]
@@ -395,7 +398,7 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 		if sky = s.Data.Current(); sky == nil {
 			return nil, ErrUnavailable
 		}
-		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth)
+		sources = append(sources, sourceCERRA, sourceOSM, sourceNaturalEarth, sourceFalchi)
 	}
 	if walk {
 		if wk = s.walks(); wk != nil {
@@ -460,8 +463,8 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 		}
 	}
 	meta := s.meta(sky, wk, now, sources)
-	screen.annotate(&meta)
 	meta.Notes = []string{noteVerdicts}
+	screen.annotate(&meta)
 	if wk != nil {
 		if note := roadworksNote(s.RoadworksData != nil, roads, now); note != "" {
 			meta.Notes = append(meta.Notes, note)

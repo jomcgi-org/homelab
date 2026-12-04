@@ -48,6 +48,7 @@ type GitHub interface {
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
 	EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error)
 	DequeuePullRequest(ctx context.Context, repo, nodeID string) error
+	PullRequestCommits(ctx context.Context, repo string, number int, head string) ([]github.PullRequestCommit, error)
 }
 
 // Check is a check the binding trusts: a check run named Name from the
@@ -86,6 +87,9 @@ type ReviewPolicy struct {
 	// on a critical or high finding closes the PR and starts the work again
 	// in a fresh session. Past the bound, the PR closes and delivery stops.
 	MaxRecuts int
+	// IdleRetry repeats, up to twice per PR head, a round that closed without a
+	// new commit, in a new session and without a round from the budget.
+	IdleRetry bool
 	// DoneColumn names the itsaplan column a merged issue moves to; empty
 	// picks the project's first completed column.
 	DoneColumn string
@@ -1040,7 +1044,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return err
 	}
 	if d.Mergeable == "UNKNOWN" {
-		return nil // GitHub is still computing mergeability; poll again
+		// GitHub is still computing mergeability, and no webhook says when
+		// it ends. Poll again soon, not after the reconcile interval.
+		return e.st.RepollSoon(ctx, pr.ID, e.cfg.Now(), e.cfg.ReviewPoll, githubFactGap)
 	}
 	if err := e.guard(ctx); err != nil {
 		return err
@@ -1086,13 +1092,13 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Mergeable == "CONFLICTING" {
 		// A head already sent back never enters the queue, even with green
 		// checks. An idle rebase need not wait for checks that cannot merge.
-		return e.idleRound(ctx, wi, b, pr, d)
+		return e.idleRound(ctx, wi, b, pr, d, checks)
 	}
 	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
 		if !settled(&b.Review, d.HeadSHA, checks, statuses) {
 			return nil // CI or review is still running on this head
 		}
-		return e.idleRound(ctx, wi, b, pr, d)
+		return e.idleRound(ctx, wi, b, pr, d, checks)
 	}
 	if wait {
 		return nil
@@ -1194,11 +1200,32 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	// Holds apply to the whole head, not just the event that carries one.
 	// Recheck them on every poll, including after an ejection returned the
 	// item to review. Leave events unseen so they can act once the hold clears.
-	if p.held(d.Labels) != "" || reviewerHumanHold(p, d.HeadSHA, checks) {
+	if p.held(d.Labels) != "" {
 		return false, nil
 	}
 	var cands []candidate
-	conflicting := d.Mergeable == "CONFLICTING"
+	if reviewerHumanHold(p, d.HeadSHA, checks) {
+		if d.Mergeable != "CONFLICTING" {
+			return false, nil
+		}
+		recent, err := e.st.RecentRebase(ctx, pr.ID)
+		if err != nil || recent {
+			return false, err
+		}
+		// Review threads wait for the human gate even when a conflict needs a rebase.
+		conflictOnly := *d
+		conflictOnly.Threads = nil
+		d = &conflictOnly
+		cands = append(cands, candidate{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)})
+	} else {
+		cands = reviewCandidates(wi, b, pr, d, checks, statuses)
+	}
+	return e.applyReviewEvents(ctx, wi, b, pr, d, cands)
+}
+
+func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) []candidate {
+	var cands []candidate
+	p := &b.Review
 	activation, activationOK := github.ActivationTrailer(d.HeadMessage)
 	if !activationOK {
 		cands = append(cands, candidate{
@@ -1222,7 +1249,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 		})
 	}
 	// A missing contract spends the review budget even if a rebase is also needed.
-	if conflicting && activationOK {
+	if d.Mergeable == "CONFLICTING" && activationOK {
 		cands = append(cands, candidate{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)})
 	}
 	for _, rv := range d.Reviews {
@@ -1287,6 +1314,11 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 			ciURL:   st.URL,
 		})
 	}
+	return cands
+}
+
+func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, cands []candidate) (bool, error) {
+	p := &b.Review
 	ids := make([]string, 0, len(cands))
 	for _, c := range cands {
 		ids = append(ids, c.ev.NodeID)
@@ -1386,7 +1418,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 			kind, number = "Split", wi.SplitRounds+1
 		}
 		prompt = roundPrompt(p, wi, pr, d, acting, kind, number)
-		if conflicting && !rebase {
+		if d.Mergeable == "CONFLICTING" && !rebase {
 			// A consumed conflict cannot start another rebase, but independent
 			// feedback can still spend a review round on this head. Keep the
 			// conflict in that round's instructions without counting it again.
@@ -1429,12 +1461,12 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 			var err error
 			switch {
 			case rebase:
-				rebaseLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase-limit/%d", wi.ID), 0, "",
+				rebaseLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase-limit/%s", roundCommentScope(wi)), 0, "",
 					commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
 						"%s reached its bound of %d rebase rounds; PR #%d (%s) conflicts with %s and waits for a person.",
 						wi.IssueKey, p.MaxRebaseRounds, pr.Number, pr.URL, b.BaseBranch)})
 			case split:
-				splitLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split-limit/%d", wi.ID), 0, "",
+				splitLimited, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split-limit/%s", roundCommentScope(wi)), 0, "",
 					commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
 						"%s reached its bound of %d split rounds; PR #%d (%s) is over the reviewer's size budget and waits for a person.",
 						wi.IssueKey, p.MaxSplitRounds, pr.Number, pr.URL)})
@@ -1460,6 +1492,11 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	}
 	if rebaseLimited {
 		e.m.RebaseRounds.WithLabelValues("limited").Inc()
+		// A conflicting head with no rebase round left cannot merge: the
+		// alert FactoryMergeQueueNeedsPerson hands it to a person (HOME-1513).
+		e.m.QueueParks.Inc()
+		e.log.WarnContext(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA,
+			"action", "rebase_limit", "needs_person", true)
 	}
 	if splitLimited {
 		e.m.SplitRounds.WithLabelValues("limited").Inc()
@@ -1481,7 +1518,9 @@ func conflictEvent(pr *store.PullRequest, d *github.PullRequestDetail) store.Rev
 
 func conflictFeedback(base string) string {
 	return fmt.Sprintf("The PR conflicts with %s: rebase on origin/%s and resolve the conflicts. ", base, base) +
-		"Then rerun the affected tests and push to the work branch."
+		"Then rerun the affected tests and push the rebased branch with `git push --force-with-lease`. " +
+		"Never merge the old head into the rebased branch: the repository merges by rebase, and a merge " +
+		"commit brings every main commit since the old base into the PR."
 }
 
 func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
@@ -1491,7 +1530,7 @@ func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 	if err != nil {
 		return nil, err
 	}
-	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%d/%d", wi.ID, wi.RebaseRounds+1), round.ID, "",
+	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%s/%d", roundCommentScope(wi), wi.RebaseRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, which conflicts with %s, in %s.",
 			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, roundSession(wi))})
@@ -1505,7 +1544,7 @@ func (e *Engine) startSplitRound(ctx context.Context, tx *sql.Tx, wi *store.Work
 	if err != nil {
 		return nil, err
 	}
-	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split/%d/%d", wi.ID, wi.SplitRounds+1), round.ID, "",
+	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/split/%s/%d", roundCommentScope(wi), wi.SplitRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started split round %d of %d for %s on PR #%d (%s) at %s, which is over the reviewer's size budget, in %s.",
 			wi.SplitRounds+1, b.Review.MaxSplitRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), roundSession(wi))})
@@ -1574,9 +1613,12 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 		return true, e.closeCapped(ctx, wi, b)
 	}
 	why := fmt.Sprintf("used all %d review rounds, and its review still fails on a critical or high finding", p.roundCap(wi))
-	prompt := recutPrompt(wi, b, pr, d, latest, why, "")
+	prompt, err := e.recutPrompt(ctx, wi, b, pr, d, latest, why, "")
+	if err != nil {
+		return false, err
+	}
 	var round *store.Run
-	err := e.st.Tx(ctx, func(tx *sql.Tx) error {
+	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
 			return err
@@ -1598,7 +1640,7 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 // issue brief but none of the earlier turns.
 // why completes "Pull request #N (url) ..."; ci, when set, is the failing
 // CI evidence for the head. A triage re-cut (HOME-566) supplies its own why.
-func recutPrompt(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, review *github.CheckRun, why, ci string) string {
+func (e *Engine) recutPrompt(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, review *github.CheckRun, why, ci string) (string, error) {
 	var s strings.Builder
 	fmt.Fprintf(&s, "Re-cut %d for %s. Pull request #%d (%s) %s, so the factory closes it. Its last head %s stays on %s.\n\n"+
 		"Deliver the issue again as one new change: start from origin/%s, reuse what is correct in the closed PR's "+
@@ -1610,12 +1652,21 @@ func recutPrompt(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *githu
 	if review != nil {
 		fmt.Fprintf(&s, "\n### Feedback on the closed PR\n\nCheck %q concluded %s (%s): %s\n\n%s\n",
 			review.Name, review.Conclusion, review.URL, review.Title, clip(review.Summary, maxCheckFeedback))
+		if review.Status == "completed" && reviewerGoal(&b.Review, *review, wi.IssueKey) {
+			g, err := e.goalReasons(ctx, b, wi, pr, review.HeadSHA)
+			if err != nil {
+				return "", err
+			}
+			if g != nil {
+				s.WriteString(goalReasonsPrompt(g))
+			}
+		}
 	}
 	if ci != "" {
 		s.WriteString("\n### Failing CI on the closed PR\n\n" + ci + "\n")
 	}
 	writeThreads(&s, d.Threads, &b.Review)
-	return s.String()
+	return s.String(), nil
 }
 
 // invariant: HOME-756-3
@@ -1656,6 +1707,14 @@ func (e *Engine) closeCapped(ctx context.Context, wi *store.WorkItem, b *Binding
 	return nil
 }
 
+// roundCommentScope keeps the original outbox keys until a re-cut resets the counters.
+func roundCommentScope(wi *store.WorkItem) string {
+	if wi.Recuts == 0 {
+		return fmt.Sprint(wi.ID)
+	}
+	return fmt.Sprintf("%d/recut/%d", wi.ID, wi.Recuts)
+}
+
 // startReviewRound records the run and its announcement together with the
 // event that prompted it. Callers check the issue and round bound first.
 func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
@@ -1670,26 +1729,34 @@ func (e *Engine) startReviewRound(ctx context.Context, tx *sql.Tx, wi *store.Wor
 			return nil, err
 		}
 	}
-	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round/%d/%d", wi.ID, wi.ReviewRounds+1), round.ID, "",
+	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round/%s/%d", roundCommentScope(wi), wi.ReviewRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"The factory started review round %d of %d for %s on PR #%d (%s) at %s.",
 			wi.ReviewRounds+1, b.Review.roundCap(wi), wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA))})
 	return round, err
 }
 
-// idleRound reports, once per round, a review round that closed with the PR
-// still at the head it was asked to change, once every check on that head has
-// finished and the gate is still closed, or the head still conflicts. The
-// agent pushed nothing and no current event starts another round. Without
-// this the PR waits silently (HOME-15 and HOME-18 on 2026-11-14). Independently
-// new feedback can still act, and a new commit restarts CI and review. The
-// comment posts at most once.
-func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+// idleRound acts on a review round that closed with the PR still at the
+// head it was asked to change, once every check on that head has finished
+// and the gate is still closed, or the head still conflicts. The agent
+// pushed nothing, and no current event starts another round because the
+// round consumed its events. While a retry remains on a head, retryIdleRound
+// repeats the round. Otherwise the PR parks, and a comment reports it once
+// per round; without it the PR waits silently (HOME-15 and HOME-18 on
+// 2026-11-14). Independently new feedback can still act, and a new commit
+// restarts CI and review.
+func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun) error {
 	if wi.State != store.WorkReview {
 		return nil
 	}
 	last, err := e.st.LastRound(ctx, wi.ID)
 	if err != nil || last == nil || last.State != store.RunClosed || last.HeadSHA == "" || last.HeadSHA != d.HeadSHA {
+		return err
+	}
+	if retried, err := e.retryIdleRound(ctx, wi, b, pr, d, checks, last); err != nil || retried {
+		if errors.Is(err, store.ErrNotReview) {
+			return nil // delivery moved on meanwhile
+		}
 		return err
 	}
 	kind, count, bound := "Review", wi.ReviewRounds, b.Review.roundCap(wi)
@@ -1728,6 +1795,13 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		return err
 	}
 	e.m.IdleRounds.Inc()
+	if d.HeadSHA == pr.EjectedHeadSHA || d.Mergeable == "CONFLICTING" {
+		// No later step acts on a removed or conflicting head: the alert
+		// FactoryMergeQueueNeedsPerson hands it to a person (HOME-1513).
+		e.m.QueueParks.Inc()
+		e.log.WarnContext(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA,
+			"action", "parked", "needs_person", true)
+	}
 	switch last.Trigger {
 	case "rebase":
 		e.m.RebaseRounds.WithLabelValues("idle").Inc()
@@ -1737,6 +1811,89 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	e.log.WarnContext(ctx, "revision round ended without a new commit", "work_item", wi.ID, "run", last.RunID,
 		"kind", last.Trigger, "pr", pr.Number, "head", d.HeadSHA)
 	return nil
+}
+
+// invariant: HOME-1524-1
+
+// retryIdleRound starts a bounded retry of an idle round on this PR head. On
+// 2026-12-03 a push guard refused coder pushes for 12 hours, the coders
+// reported success, and 83 PRs parked after one idle round each. The retry
+// repeats the round's prompt in a new session, says that the last round
+// pushed nothing, and asks the coder to confirm its push. It spends no round
+// from the budget. An activation follow-up observes live state and can
+// correctly push nothing, and a held PR waits for a person, so neither
+// retries. A separate outbox key for each retry caps recovery at two per head.
+func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest,
+	d *github.PullRequestDetail, checks []github.CheckRun, last *store.Round,
+) (bool, error) {
+	p := &b.Review
+	if !p.IdleRetry || p.held(d.Labels) != "" || reviewerHumanHold(p, d.HeadSHA, checks) {
+		return false, nil
+	}
+	if followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID); err != nil || followup {
+		return false, err
+	}
+	key := fmt.Sprintf("comment/round-retry/%d/%d/%s", wi.ID, pr.ID, d.HeadSHA)
+	usedFirst, err := e.st.OutboxKeyExists(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if usedFirst {
+		key += "/2"
+		if usedSecond, err := e.st.OutboxKeyExists(ctx, key); err != nil || usedSecond {
+			return false, err
+		}
+	}
+	prev, err := e.st.GetRun(ctx, last.RunID)
+	if err != nil || prev.Prompt == "" {
+		return false, err
+	}
+	reason, err := e.issueStopped(ctx, wi, b)
+	if err != nil {
+		return false, err
+	}
+	if reason != "" {
+		return false, e.stopWork(ctx, wi, reason)
+	}
+	kind := "Review"
+	switch last.Trigger {
+	case "rebase":
+		kind = "Rebase"
+	case "split":
+		kind = "Split"
+	}
+	prefix := idleRetryPrompt(wi, d.HeadSHA)
+	prompt := prefix + strings.TrimPrefix(prev.Prompt, prefix)
+	var round *store.Run
+	err = e.st.Tx(ctx, func(tx *sql.Tx) error {
+		posted, err := e.st.EnqueueOnce(ctx, tx, store.OutboxComment, key, 0, "",
+			commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
+				"%s round for %s pushed no commit: PR #%d (%s) is still at %s. "+
+					"The factory repeats that round in a new kagent session, without a round from the budget, "+
+					"and asks the coder to confirm that its push reached %s.",
+				kind, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), wi.Branch)})
+		if err != nil || !posted {
+			return err
+		}
+		round, err = e.st.StartIdleRetry(ctx, tx, wi, prompt, d.HeadSHA, last.Trigger)
+		return err
+	})
+	if err != nil || round == nil {
+		return false, err
+	}
+	e.m.IdleRetries.Inc()
+	e.log.WarnContext(ctx, "retrying a round that ended without a new commit", "work_item", wi.ID, "run", round.ID,
+		"idle_run", last.RunID, "kind", last.Trigger, "pr", pr.Number, "head", d.HeadSHA)
+	return true, e.stepLocked(ctx, round.ID)
+}
+
+// idleRetryPrompt opens the prompt of a repeated idle round.
+func idleRetryPrompt(wi *store.WorkItem, head string) string {
+	return fmt.Sprintf("Retry: the previous round on %s ended, but %s is still at %s, so no commit from it reached the branch. "+
+		"This is a new session. Do the work below, commit, and push to %s. Then confirm the push: "+
+		"`git ls-remote origin refs/heads/%s` must show your new commit. If the push fails, report the error. "+
+		"Do not report success without a pushed commit.\n\n",
+		wi.IssueKey, wi.Branch, head, wi.Branch, wi.Branch)
 }
 
 // settled reports that every required check and the reviewer check has a
@@ -1779,13 +1936,13 @@ func finished(c Check, head string, checks []github.CheckRun, statuses []github.
 
 func (e *Engine) reviewRoundLimit(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding, pr *store.PullRequest) error {
 	if b.Review.DeferAtReviewCap {
-		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%d", wi.ID), 0, "",
+		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%s", roundCommentScope(wi)), 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 				"%s reached its bound of %d review rounds on PR #%d (%s). The reviewer defers its medium findings "+
 					"to follow-up issues; the PR lands if no critical or high finding remains (HOME-756).",
 				wi.IssueKey, b.Review.MaxReviewRounds, pr.Number, pr.URL)})
 	}
-	return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%d", wi.ID), 0, "",
+	return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/round-limit/%s", roundCommentScope(wi)), 0, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
 			"%s reached its bound of %d review rounds; PR #%d (%s) waits for a person.",
 			wi.IssueKey, b.Review.MaxReviewRounds, pr.Number, pr.URL)})
@@ -1980,7 +2137,8 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	held := b.Review.held(d.Labels) != ""
 	var feedback string
 	var ciFailure bool
-	if !limited && !held {
+	// ciFailure also classifies the removal at the review cap.
+	if !held {
 		var err error
 		feedback, ciFailure, err = e.ejectionFeedback(ctx, b, pr, d)
 		if err != nil {
@@ -2037,17 +2195,53 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	case latest.HeadSHA != pr.EnqueuedHeadSHA:
 		return e.queueHeadChanged(ctx, pr)
 	}
+	held = held || b.Review.held(latest.Labels) != ""
+	// The removal reason decides the response (HOME-1513,
+	// specs/merge_queue/merge_queue.tla).
+	removal, err := e.queueRemoval(ctx, b, pr)
+	if err != nil {
+		return err
+	}
+	class := queueRemovalClass(removal.reason(), ciFailure)
+	requeues, err := e.requeueCount(ctx, pr)
+	if err != nil {
+		return err
+	}
+	if !held && class == removalInfra && requeues < queueRequeueCap {
+		done, err := e.requeueAfterRemoval(ctx, wi, b, pr, latest, removal, requeues)
+		if err != nil || done {
+			return err
+		}
+		// The head is no longer green: the removal bars it, as any other.
+	}
 	// Only the final read confirms the ejection; its root starts here.
 	ctx, _, finish := e.startQueueAction(ctx, wi, pr, latest, "ejection")
 	defer func() { finish(result) }()
-	held = held || b.Review.held(latest.Labels) != ""
+	rebuild := !held && (class == removalConflict || class == removalInvalid)
+	rebaseLeft := wi.RebaseRounds < b.Review.MaxRebaseRounds
+	action := queueActionReviewRound
 	var prompt string
-	if !limited && !held {
+	switch {
+	case held:
+		action = queueActionHeld
+	case rebuild && rebaseLeft:
+		action = queueActionRebaseRound
+		prompt = roundPrompt(&b.Review, wi, pr, latest,
+			[]*candidate{{text: feedback + "\n" + rebuildFeedback(b.BaseBranch, wi.Branch, removal.reason(), pr.EnqueuedHeadSHA) + "\n"}},
+			"Rebase", wi.RebaseRounds+1)
+	case rebuild:
+		action = queueActionCapped
+	case limited:
+		action = queueActionRoundLimit
+	default:
 		if latest.Mergeable == "CONFLICTING" {
 			feedback += "\n" + conflictFeedback(b.BaseBranch) + "\n"
 		}
 		prompt = roundPrompt(&b.Review, wi, pr, latest, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
 	}
+	// An infrastructure removal past the re-queue cap raises the alert too.
+	alert := action == queueActionCapped || action == queueActionRoundLimit ||
+		(!held && class == removalInfra)
 	head := pr.EnqueuedHeadSHA
 	var round *store.Run
 	var moved bool
@@ -2059,6 +2253,14 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		}
 		outcome := "The PR waits for a person."
 		switch {
+		case action == queueActionRebaseRound:
+			if round, err = e.startRebaseRound(ctx, tx, wi, b, pr, latest, prompt); err != nil {
+				return err
+			}
+			outcome = fmt.Sprintf("Rebase round %d of %d will rebuild the PR as one commit on %s in the mapped session.",
+				wi.RebaseRounds+1, b.Review.MaxRebaseRounds, b.BaseBranch)
+		case action == queueActionCapped:
+			outcome = "No rebase rounds remain, so the PR waits for a person."
 		case limited:
 			if err := e.reviewRoundLimit(ctx, tx, wi, b, pr); err != nil {
 				return err
@@ -2083,11 +2285,21 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 				return err
 			}
 		}
+		why := ""
+		if r := removalReasonLabel(removal.reason()); r != "unread" {
+			why = fmt.Sprintf(" (%s)", r)
+		}
+		if requeues > 0 {
+			why += fmt.Sprintf(" after %d re-queues", requeues)
+		}
+		if alert {
+			outcome += " The factory alert FactoryMergeQueueNeedsPerson names this removal."
+		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/ejected/%d/%s", pr.ID, head), 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-				"PR #%d (%s) left the merge queue without merging at %s. "+
+				"PR #%d (%s) left the merge queue without merging at %s%s. "+
 					"The factory does not enqueue that head again. %s",
-				pr.Number, pr.URL, short(head), outcome)})
+				pr.Number, pr.URL, short(head), why, outcome)})
 	})
 	if errors.Is(err, store.ErrNotReview) {
 		return nil
@@ -2097,6 +2309,16 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	}
 	if moved {
 		e.m.MergeQueue.WithLabelValues("ejected").Inc()
+		if alert && action == queueActionReviewRound {
+			action = queueActionCapped // the re-queue cap, then a review round
+		}
+		e.m.QueueRemovals.WithLabelValues(removalReasonLabel(removal.reason()), action).Inc()
+		l := e.log.WarnContext
+		if !alert {
+			l = e.log.InfoContext
+		}
+		l(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", head,
+			"reason", removal.reason(), "class", class, "action", action, "requeues", requeues, "needs_person", alert)
 	}
 	if round == nil {
 		return nil
@@ -2739,6 +2961,9 @@ func publicReason(err error) string {
 // abandonItem gives up on an outbox item after outboxMaxTries. A Done move
 // is reported on its issue.
 func (e *Engine) abandonItem(ctx context.Context, it *store.OutboxItem, err error) error {
+	if it.Kind == store.OutboxSessionMerge {
+		return e.abandonSessionMerge(ctx, it, err)
+	}
 	if it.Kind == store.OutboxActivation {
 		var p activationPayload
 		if json.Unmarshal(it.Payload, &p) == nil {
@@ -2970,11 +3195,15 @@ func saveLesson(ctx context.Context, tx *sql.Tx, workID int64, field answerLesso
 }
 
 func (e *Engine) retainLesson(ctx context.Context, it *store.OutboxItem) error {
+	key := os.Getenv("FACTORY_MEMORY_KEY")
+	if key == "" {
+		return errors.New("memory retain is off: FACTORY_MEMORY_KEY is empty")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, os.Getenv("FACTORY_MEMORY_URL"), bytes.NewReader(it.Payload))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("FACTORY_MEMORY_KEY"))
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	if err := e.st.OutboxSendStarted(ctx, it.ID); err != nil {
 		return err

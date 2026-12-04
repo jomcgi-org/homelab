@@ -40,7 +40,8 @@ function ownsKeys(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
   return Boolean(
     target.closest(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], .site-menu[open]',
+      // A strip of tabs moves between its own tabs with the arrow keys.
+      'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], .site-menu[open], .factory-bar, .work-tools',
     ),
   );
 }

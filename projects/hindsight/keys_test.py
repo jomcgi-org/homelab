@@ -685,3 +685,11 @@ def test_apply_fails_when_the_bank_does_not_take_the_template():
         script.apply(
             FakeHindsight(["homelab"], applied=False), "homelab", template, wait=0
         )
+
+
+def test_fixed_worker_id():
+    deployment = manifest("resources/hindsight.yaml", "Deployment", "hindsight")
+    _, env = container_env(deployment["spec"]["template"]["spec"])
+    assert env.get("HINDSIGHT_API_WORKER_ID") == "hindsight"
+    assert deployment["spec"]["replicas"] == 1
+    assert deployment["spec"]["strategy"]["type"] == "Recreate"

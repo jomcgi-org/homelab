@@ -35,3 +35,51 @@ A single offline replay used all 1,619 positive-duration routes in the hub SQL s
 | Go 1.27 | 0.48 | 41,352 |
 
 These process measurements exclude provider latency, database reads, object storage and cluster scheduling.
+
+## Camping membership
+
+With `campingMembership.enabled`, the writer classifies each point using
+WGS84 polygons embedded in its image. Snapshots carry `camping_zone` and
+`national_park` as names or null. Disabling the flag omits both on the next
+publication. Previously published immutable snapshots retain their fields.
+A boundary update requires running the producer's `internal/camping/prepare.py`
+and shipping the refreshed image. A failed source download retains the packaged data.
+
+- LLTNP Camping Management Byelaws zones. Data source LLTNPA. Contains OS data © Crown copyright and database right 2014. [Spatial record](https://spatialdata.gov.scot/geonetwork/srv/api/records/8902e7ef-4a95-4ef0-bf2a-dc6870960e15/formatters/xml).
+- Scottish national park boundaries from maps.gov.scot. Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013. [Loch Lomond and The Trossachs](https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip) and [Cairngorms](https://maps.gov.scot/ATOM/shapefiles/SG_CairngormsNationalPark_2010.zip).
+
+Both datasets use the [Open Government Licence v3](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+## SEPA river stage
+
+The opt-in `sepa` writer requests the preceding UTC calendar day from
+`https://timeseries.sepa.org.uk/KiWIS/KiWIS` using `getTimeseriesValues`.
+It collects stage in metres at 15-minute intervals with the SEPA quality code.
+
+| River | Station | Station number | SG 15m.Cmd series |
+| --- | --- | --- | --- |
+| Cree | Newton Stewart | 133171 | 54076010 |
+| Tweed | Norham | 9514 | 61557010 |
+
+Contains SEPA data, licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+The default schedule when enabled is 03:17 UTC daily. Each run makes one
+serial request per missing station partition, with one retry on a server
+error without Retry-After (four requests per scheduled run at most).
+To replay one completed UTC day, create a one-off Job from the hikes-sepa
+CronJob template with writer arguments `sepa YYYY-MM-DD`. It takes the same
+writer lock, skips existing partitions and attempts both stations.
+
+Garage must provision the private sepa bucket and its scoped credential, and
+the shared writer lock claim must bind before collection. Under that lock the
+writer skips existing station/day keys and publishes each nonempty partition
+once. Missing readings remain gaps in that immutable snapshot. Disabling the
+job leaves the bucket and its historical Parquet objects in Garage.
+
+## Public transport
+
+The optional `transport.enabled` CronJob reads the current Garage walk
+snapshot and the anonymous [BODS Scotland GTFS timetable](https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/).
+It writes `public-transport.json` in the hikes bucket with credit **BODS Scotland (OGL)**.
+Each walk ID maps to its nearest served bus stop within 1 km. Weekday,
+Saturday and Sunday summaries span the seven service dates beginning on the
+run date, including calendar exceptions. Disabling the job retains its last object.

@@ -1,6 +1,6 @@
 # Rendered by render-upstream.sh from oci://ghcr.io/kagent-dev/substrate/helm/substrate:1.0.1
 # (sha256:336c12f7f265e1b6400529eb1ef69c8d0765872d810f18f97525c66d2ba90f86) templates/ate-api-server.yaml. Do not edit.
-# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate c7f37a99386277790922fed462cc31ccdcdb3519 (fork overlay).
+# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate 8aafbf76824720abb3de915653df15b35ea620ce (fork overlay).
 # The ateapi image is the fork build.
 ---
 apiVersion: policy/v1
@@ -149,19 +149,19 @@ spec:
         - name: AWS_REGION
           value: garage
         - name: AWS_ENDPOINT_URL
-          value: http://garage.garage.svc:3900
+          value: http://garage.garage-snapshots.svc:3900
         - name: AWS_S3_USE_PATH_STYLE
           value: "true"
         - name: AWS_ACCESS_KEY_ID
           valueFrom:
             secretKeyRef:
               key: AWS_ACCESS_KEY_ID
-              name: ate-snapshots-s3
+              name: ate-snapshots-rf1-s3
         - name: AWS_SECRET_ACCESS_KEY
           valueFrom:
             secretKeyRef:
               key: AWS_SECRET_ACCESS_KEY
-              name: ate-snapshots-s3
+              name: ate-snapshots-rf1-s3
         - name: OTEL_TRACES_EXPORTER
           value: none
         - name: OTEL_METRICS_EXPORTER
@@ -181,7 +181,7 @@ spec:
           capabilities:
             add: [NET_BIND_SERVICE]
             drop: [ALL]
-        image: ghcr.io/jomcgi-org/homelab/substrate-fork/ateapi:fork-c7f37a993862@sha256:c8389dcf2f0d5229db59125a9a5a0d26cc284783b9a6dad772901471d8018a5b
+        image: ghcr.io/jomcgi-org/homelab/substrate-fork/ateapi:fork-8aafbf768247@sha256:8bf0dc2f576944ce07e4f7fcb103baeda703ed4764ca5052ff6e1af1a0ee5926
         resources:
           limits:
             cpu: "2"

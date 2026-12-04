@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,9 +35,11 @@ import (
 
 // Itsaplan is the subset of the itsaplan client dispatch uses.
 type Itsaplan interface {
+	IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
+	ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error)
 	StartDeferred(context.Context, int64, itsaplan.DeferredRequest) (*itsaplan.DeferredReceipt, error)
 	Claim(ctx context.Context, agent string) (*itsaplan.Run, error)
 	Heartbeat(ctx context.Context, agent string, runID int64, attempt int) error
@@ -63,6 +66,7 @@ type Itsaplan interface {
 	SearchGateIssues(ctx context.Context, project, marker string) ([]itsaplan.Issue, error)
 	CreateGateIssue(ctx context.Context, project string, body itsaplan.GateIssueWrite) (*itsaplan.Issue, error)
 	UpdateGateIssue(ctx context.Context, id int64, body itsaplan.GateIssueWrite) error
+	GetIssueByNumber(ctx context.Context, project string, number int64) (*itsaplan.Issue, error)
 }
 
 // Tasks is the subset of the kagent A2A client dispatch uses.
@@ -96,8 +100,10 @@ type Agent struct {
 // Binding is a repository binding, the agent keys that may deliver it and
 // its review policy.
 type Binding struct {
-	Arms    []provenance.Arm
-	Runtime *provenance.Runtime
+	ComplexityMap    provenance.ComplexityMap
+	CriteriaHoldFrom time.Time
+	Arms             []provenance.Arm
+	Runtime          *provenance.Runtime
 	store.Binding
 	Agents            []string
 	Review            ReviewPolicy
@@ -106,6 +112,10 @@ type Binding struct {
 
 // Config holds dispatch settings.
 type Config struct {
+	// FixVerdicts records a verdict for each delivery-metrics fix
+	// (HOME-1522). Nil turns the step off.
+	FixVerdicts *FixVerdicts
+
 	// ArtifactTranscripts admits artifact text into journals. Existing
 	// artifact journals always resume, even when admission is off.
 	ArtifactTranscripts bool
@@ -136,8 +146,13 @@ type Config struct {
 	FinalLookups int
 	// CancelInterval spaces CancelTask requests for one task.
 	CancelInterval time.Duration
-	// ReviewPoll spaces polls of one owned PR, 60 s.
+	// ReviewPoll spaces polls of one owned PR, 60 s by default; 10 min in
+	// the homelab deploy, where GitHub webhook facts wake each poll.
 	ReviewPoll time.Duration
+	// GitHubFacts makes owned PRs that GitHub webhook facts name due for
+	// a poll at once (github_facts.go, HOME-1096). ReviewPoll then only
+	// reconciles missed deliveries.
+	GitHubFacts bool
 	// SessionCheck spaces checks of a running turn's session for a crash.
 	SessionCheck time.Duration
 	// Quota reads the broker's quota while a quota failure pauses a grant
@@ -178,6 +193,13 @@ type Config struct {
 	// TriageQueue bounds first admissions to the top ready runs in triage
 	// rank order (triage_queue.go). Zero selects 15; negative turns it off.
 	TriageQueue int
+	// AutoAttest, when set, attests recovery holds whose fencing evidence
+	// is conclusive (auto_attest.go, HOME-1557). Nil leaves every hold to
+	// an operator.
+	AutoAttest *AutoAttest
+	// SessionMerges, when set, closes the issues that merged session PRs
+	// name in a Closes line (session_merge.go, HOME-1572).
+	SessionMerges *SessionMerges
 
 	PlannerSchedules []planner.Schedule
 	// PlannerTracked assigns fingerprints to the HOME issues that cover them.
@@ -205,6 +227,9 @@ type Engine struct {
 	// message each came from. Either nil leaves them pending.
 	JoeSessions JoeWriter
 	JoeMessages JoeMessages
+	// Releases reads the factory's Argo CD Application for fix verdicts
+	// (HOME-1522). Nil leaves fixes waiting for their rollout.
+	Releases ReleaseReader
 
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
@@ -212,17 +237,19 @@ type Engine struct {
 	// to the notify sink and the alert Discord webhook (HOME-386).
 	NotifyTriageDigest func(ctx context.Context, d TriageDigest) error
 	phaseFailures      map[string]time.Time
-	cfg                Config
-	st                 *store.Store
-	its                Itsaplan
-	tasks              Tasks
-	sessions           Sessions
-	gh                 GitHub
-	m                  *metrics.Metrics
-	log                *slog.Logger
-	w                  *store.Writer
-	locks              sync.Map   // run ID -> *sync.Mutex
-	starts             sync.Mutex // serialize slot checks and starts across admission and delivery
+	// archiveReadAt is each binding's last archive read for withheld flags.
+	archiveReadAt map[string]time.Time
+	cfg           Config
+	st            *store.Store
+	its           Itsaplan
+	tasks         Tasks
+	sessions      Sessions
+	gh            GitHub
+	m             *metrics.Metrics
+	log           *slog.Logger
+	w             *store.Writer
+	locks         sync.Map   // run ID -> *sync.Mutex
+	starts        sync.Mutex // serialize slot checks and starts across admission and delivery
 	// checked holds when each running attempt's session was last checked.
 	checked sync.Map // attempt ID -> sessionCheck
 	// workers is the state of the worker wait (workers.go).
@@ -236,6 +263,14 @@ type Engine struct {
 	// each bounded lookup. The heartbeat goroutine and the tick share it.
 	refusalsMu sync.Mutex
 	refusals   map[refusalKey]refusal
+	// attests is the auto-attest schedule of each pending recovery hold.
+	attests attestSchedule
+	// sessionMergeNext is the next session merge scan, zero before the
+	// first; a merged-PR webhook fact sets sessionMergeWake (HOME-1572).
+	sessionMergeNext time.Time
+	sessionMergeWake bool
+	// sessionMergeFails counts failed commit reads per "repo#N".
+	sessionMergeFails map[string]int
 	// swept is when the tick last swept finished sessions.
 	swept time.Time
 	// quotaRead is when the tick last read the broker's quota.
@@ -313,6 +348,9 @@ func New(cfg Config, st *store.Store, its Itsaplan, tasks Tasks, sessions Sessio
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
+	}
+	if os.Getenv("FACTORY_MEMORY_KEY") == "" {
+		log.Info("memory retain is off", "reason", "FACTORY_MEMORY_KEY is empty")
 	}
 	return &Engine{cfg: cfg, st: st, its: its, tasks: tasks, sessions: sessions, gh: gh, m: m, log: log}
 }
@@ -484,14 +522,17 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"runs", e.stepRuns},
 		{"leases", e.checkLeases},
 		{"cancellations", e.stepCancellations},
+		{"github_facts", e.wakeFromGitHubFacts},
 		{"delivery", e.stepDelivery},
 		{"merged_reviews", e.pollMergedReviews},
+		{"session_merges", e.pollSessionMerges},
 		{"manual_goal_feedback", e.stepManualGoalFeedback},
 		{"delivery_reverts", e.checkDeliveryReverts},
 		{"activation recovery", e.st.RecoverActivation},
 		{"human_gates", e.stepHumanGates},
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
+		{"fix_verdicts", e.stepFixVerdicts},
 		{"bosun_requests", e.stepBosunRequests},
 		{"joe_decisions", e.stepJoeDecisions},
 		{"outbox", e.flushOutbox},
@@ -1291,9 +1332,16 @@ func (e *Engine) dispatch(ctx context.Context, r *store.Run) error {
 		// could reactivate a work item stopped while its brief was unavailable.
 		wi, err = e.st.GetWorkItem(ctx, r.WorkItemID)
 	} else {
-		wi, reassigned, err = e.st.ResolveWorkItem(ctx, r.ID, store.NewWorkItem{
-			Binding: b.Binding, FirstArm: provenance.SelectArm(r.IssueKey, b.Arms), IssueID: r.IssueID, IssueKey: r.IssueKey, AgentKey: r.AgentKey,
-		})
+		n := store.NewWorkItem{
+			Binding: b.Binding, FirstArm: provenance.SelectArm(r.IssueKey, b.Arms),
+			IssueID: r.IssueID, IssueKey: r.IssueKey, AgentKey: r.AgentKey,
+		}
+		if b.ComplexityMap.CanRoute(r.IssueKey, b.Arms) {
+			if err := e.rateWorkItem(ctx, r, b, &n); err != nil {
+				return err
+			}
+		}
+		wi, reassigned, err = e.st.ResolveWorkItem(ctx, r.ID, n)
 	}
 	if errors.Is(err, store.ErrAdmissionStopped) {
 		if current, readErr := e.st.GetRun(ctx, r.ID); readErr != nil {
@@ -1781,7 +1829,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 				// A continuation gets one RevertSession and one more
 				// refusal budget before it fails (HOME-141).
 				if a.Reverted || a.Kind != "continuation" || a.ContextID == "" || e.sessions == nil {
-					return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
+					return e.refusedFailure(ctx, r, wi, a)
 				}
 				if sent, err := e.revertRefused(ctx, r, wi, a); err != nil || !sent {
 					return err
@@ -1822,10 +1870,29 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	if err != nil {
 		return err
 	}
-	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, now); err != nil || !issued {
+	// sent_at is the clock just before the commit, not the start of issue:
+	// provenance reads can take minutes. DispatchWindow and the send
+	// deadline both count from it (specs/README.md, T1).
+	// invariant: HOME-1392-1
+	issuedAt := e.cfg.Now()
+	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, issuedAt); err != nil || !issued {
 		return err
 	}
-	task, err := e.tasks.Send(ctx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
+	// A call that stalls after the commit must not reach kagent after the
+	// attempt can close as not_started. The deadline makes such a stall an
+	// ambiguous error, which the read-only reconciliation handles.
+	left := issuedAt.Add(kagent.CoderSendTimeout).Sub(e.cfg.Now())
+	if left <= 0 {
+		e.m.Sends.WithLabelValues(a.Kind, "ambiguous").Inc()
+		e.log.WarnContext(ctx, "send deadline passed before the call; reconciling the original message read-only", "run", r.ID, "message_id", a.MessageID)
+		return nil
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	task, err := e.tasks.Send(sendCtx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
 		MessageID: a.MessageID,
 		ContextID: sendContext,
 		Parts:     []kagent.Part{{Text: text}},
@@ -2400,8 +2467,11 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 	if wi.EngineeringRetries < budget && wi.SessionID == "" {
 		brief = a.Context
 		var err error
-		if !hasIssueBrief(brief, wi.IssueKey) && a.ErrorClass == ClassAbandoned {
-			// An abandoned continuation recorded no brief; its session did.
+		if !hasIssueBrief(brief, wi.IssueKey) && (a.ErrorClass == ClassAbandoned || a.Kind == "continuation") {
+			// A continuation recorded no brief; its session did. A retry
+			// in a fresh session needs it: an abandoned turn's session is
+			// gone, and refusedFailure dropped a session that refused
+			// every send.
 			if brief, err = e.recordedBrief(ctx, wi); err != nil {
 				return err
 			}
@@ -2412,7 +2482,7 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 				return err
 			}
 		}
-		if a.ErrorClass == ClassAbandoned {
+		if a.ErrorClass == ClassAbandoned || a.Kind == "continuation" {
 			brief += replacementNote
 		}
 	}
@@ -2458,6 +2528,34 @@ func (e *Engine) engineeringFailure(ctx context.Context, r *store.Run, wi *store
 	}
 	e.m.Retries.WithLabelValues("sent").Inc()
 	return e.issue(ctx, r, &nextWork, b, next)
+}
+
+// refusedFailure fails an attempt whose session refused every send, also
+// after RevertSession. Such a runtime cannot resume (on 2026-12-04 its
+// snapshot was gone), so a retry in the same session is refused again and
+// keeps the run's slot for another full budget (HOME-1516). The work item
+// drops the session first, so the retry opens a fresh one with the recorded
+// brief, and the finished-session sweep deletes the old session. The drop
+// is idempotent: after a crash between the two steps, the next pass finds
+// no session and only fails the attempt.
+func (e *Engine) refusedFailure(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt) error {
+	if a.ContextID != "" && wi.SessionID == a.ContextID && wi.Epoch == a.WorkItemEpoch {
+		var dropped bool
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			var err error
+			dropped, err = e.st.DropSession(ctx, tx, wi.ID, a.ContextID)
+			return err
+		}); err != nil {
+			return err
+		}
+		wi.SessionID = ""
+		if dropped {
+			e.m.SessionRecoveries.WithLabelValues("replace").Inc()
+			e.log.WarnContext(ctx, "dropped a session that refused every send; the retry opens a fresh one", "run", r.ID,
+				"attempt", a.Seq, "context_id", a.ContextID, "issues", a.Issues)
+		}
+	}
+	return e.engineeringFailure(ctx, r, wi, a, "kagent definitively refused every send")
 }
 
 // stepCancellations drives pending cancellations until kagent reports each
@@ -2877,7 +2975,7 @@ const (
 // outboxMaxTries.
 // invariant: FACT-16
 func (e *Engine) flushOutbox(ctx context.Context) error {
-	items, err := e.st.PendingOutbox(ctx, e.cfg.Now(), outboxBatch)
+	items, err := e.st.PendingOutbox(ctx, e.cfg.Now(), outboxBatch, os.Getenv("FACTORY_MEMORY_KEY") != "")
 	if err != nil {
 		return err
 	}
@@ -3129,6 +3227,8 @@ func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {
 		return e.sendComment(ctx, it, p)
 	case manualGoalOutboxKind:
 		return e.deliverManualGoalFeedback(ctx, it)
+	case store.OutboxSessionMerge:
+		return e.deliverSessionMerge(ctx, it)
 	case store.OutboxResult:
 		var res itsaplan.Result
 		if err := json.Unmarshal(it.Payload, &res); err != nil {

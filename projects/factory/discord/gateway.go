@@ -66,10 +66,12 @@ var freshCodes = map[websocket.StatusCode]bool{4007: true, 4009: true}
 
 // Gateway holds one connection to Discord's gateway and reconnects.
 type Gateway struct {
+	connected atomic.Bool
 	REST      *REST
 	Token     func() (string, error)
 	OnReady   func(User)
 	OnMessage func(Message)
+	Decisions *Decisions
 	// OnReaction gets each MESSAGE_REACTION_ADD (share confirmations); it
 	// must not block.
 	OnReaction func(ReactionAdd)
@@ -102,6 +104,9 @@ func (s *session) reset() {
 	s.id, s.resumeURL = "", ""
 	s.seq.Store(0)
 }
+
+// Connected reports whether Discord has acknowledged the current session.
+func (g *Gateway) Connected() bool { return g.connected.Load() }
 
 // Run connects and reconnects until ctx ends or Discord sends a fatal code.
 func (g *Gateway) Run(ctx context.Context) error {
@@ -160,9 +165,12 @@ func (g *Gateway) connect(ctx context.Context, url string, s *session) error {
 		return err
 	}
 	defer conn.CloseNow()
+	defer g.connected.Store(false)
 	conn.SetReadLimit(maxEventBytes)
 
-	hello, err := read(ctx, conn)
+	helloCtx, cancelHello := context.WithTimeout(ctx, 30*time.Second)
+	hello, err := read(helloCtx, conn)
+	cancelHello()
 	if err != nil {
 		return err
 	}
@@ -279,13 +287,24 @@ func (g *Gateway) dispatch(ctx context.Context, s *session, p payload) {
 			g.Log.WarnContext(ctx, "bad READY", "error", err)
 			return
 		}
+		g.connected.Store(true)
 		s.id, s.resumeURL = r.SessionID, r.ResumeURL
 		g.Log.InfoContext(ctx, "gateway ready", "bot", r.User.ID)
 		if g.OnReady != nil {
 			g.OnReady(r.User)
 		}
 	case "RESUMED":
+		g.connected.Store(true)
 		g.Log.InfoContext(ctx, "gateway resumed")
+	case "INTERACTION_CREATE":
+		var tap interaction
+		if g.Decisions != nil && json.Unmarshal(p.D, &tap) == nil && tap.Type == 3 && strings.HasPrefix(tap.Data.CustomID, "pick:") {
+			go func() {
+				if err := g.Decisions.handle(ctx, tap); err != nil {
+					g.Log.Warn("escalation interaction failed")
+				}
+			}()
+		}
 	case "MESSAGE_CREATE":
 		var m Message
 		if err := json.Unmarshal(p.D, &m); err != nil {

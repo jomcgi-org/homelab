@@ -358,4 +358,6 @@ it("marks small factory samples and shows merge uncertainty", () => {
   expect(screen.getAllByText(/insufficient data/)).toHaveLength(1);
   expect(screen.getByText("9 · insufficient data")).toBeTruthy();
   expect(screen.getAllByText("50.0% (20.0%–80.0%)")).toHaveLength(2);
+  const region = screen.getByRole("region", { name: "Factory outcomes" });
+  expect(region.tabIndex).toBe(0);
 });

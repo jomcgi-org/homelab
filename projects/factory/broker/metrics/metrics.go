@@ -3,6 +3,7 @@
 package metrics
 
 import (
+	"github.com/jomcgi/homelab/projects/factory/broker/toolmetrics"
 	shared "github.com/jomcgi/homelab/projects/shared/go/tokenbroker/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -41,10 +42,13 @@ type Metrics struct {
 	// UsageRefresh counts reads of the Codex usage endpoint by outcome.
 	UsageRefresh    *prometheus.CounterVec
 	TokenAccounting *prometheus.CounterVec
+	// Mandoline counts agents' Mandoline calls (HOME-1461).
+	Mandoline *toolmetrics.Metrics
 }
 
 func New() *Metrics {
 	m := &Metrics{
+		Mandoline: toolmetrics.NewMetrics(),
 		TokenAccounting: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: Prefix + "_codex_token_accounting_total", Help: "Codex token accounting observations by outcome.",
 		}, []string{"outcome"}),
@@ -87,6 +91,7 @@ func New() *Metrics {
 func (m *Metrics) Register(r prometheus.Registerer) {
 	m.Refresh.Register(r)
 	r.MustRegister(m.GrantState, m.GrantExpiry, m.RefreshOutcomes, m.RelayRequests, m.ClaudeRelayRequests, m.ActorRejections, m.GitHubMints, m.UsageRefresh, m.TokenAccounting)
+	m.Mandoline.Register(r)
 }
 
 // SetGrantState marks state as the grant's only current state.

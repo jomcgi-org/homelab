@@ -59,6 +59,12 @@ func (s *warningScreen) annotate(m *Meta) {
 	if s == nil {
 		return
 	}
+	for _, result := range s.cache {
+		if result.covered {
+			m.Notes = append(m.Notes, warnings.CoverageNote)
+			break
+		}
+	}
 	m.Sources = append(m.Sources, sourceWarnings, sourceBoundaryLine)
 	version := "unavailable"
 	if s.snapshot != nil {
@@ -92,6 +98,7 @@ type (
 	warningResult struct {
 		verdict verdict.Verdict
 		why     string
+		covered bool
 	}
 )
 
@@ -102,9 +109,10 @@ func (s *warningScreen) assess(region string, from, until time.Time, v verdict.V
 	key := warningInterval{region, from, until}
 	r, ok := s.cache[key]
 	if !ok {
-		r.verdict, r.why = warnings.Apply(s.snapshot, region, s.now, from, until, verdict.Go, "")
+		r.verdict, r.why, r.covered = warnings.Apply(s.snapshot, region, s.now, from, until, verdict.Go, "")
 		s.cache[key] = r
 	}
+	original := v
 	switch r.verdict {
 	case verdict.No:
 		v = verdict.No
@@ -116,6 +124,9 @@ func (s *warningScreen) assess(region string, from, until time.Time, v verdict.V
 		if v == verdict.Go {
 			v = verdict.Marginal
 		}
+	}
+	if r.covered && r.verdict != verdict.Unknown && original == v {
+		return v, why
 	}
 	return v, why + r.why
 }

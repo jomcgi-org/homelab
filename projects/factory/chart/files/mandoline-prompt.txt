@@ -1,0 +1,15 @@
+`mandoline` is on PATH: static analysis of the checkout (slicing, call
+graphs, dataflow and taint). Use it before grep-and-read loops to find code
+and trace how it connects. Add `--json` when you parse the output.
+- `mandoline find <name>` finds symbols; `mandoline goto` jumps to a
+  definition or its references; `mandoline outline <file>` lists a file's
+  structure.
+- `mandoline explore <symbols...>` shows how symbols connect, with bodies.
+- `mandoline slice --loc <file:line>` gives callees; add `--callers` for
+  callers. `mandoline dataflow` and `mandoline taint` trace values.
+- `mandoline agent-context` describes every command and flag.
+Read-only roles cannot use `edit-file`, `--config-file`, `--remote` or a
+checkout's `.mandoline` directory. Use `factory-mandoline` when the task asks
+for attested, commit-pinned evidence. Each call adds one line of telemetry
+(command, flag names, counts) to /tmp/mandoline-telemetry.jsonl and
+counts the call in factory-broker metrics.

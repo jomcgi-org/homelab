@@ -55,6 +55,64 @@ func SelectArm(key string, arms []Arm) string {
 	panic("unreachable weighted bucket")
 }
 
+type ComplexityRoute struct {
+	Arm     string `yaml:"arm"`
+	Cheaper string `yaml:"cheaper"`
+}
+
+type ComplexityMap struct {
+	Version string            `yaml:"version"`
+	Routes  []ComplexityRoute `yaml:"routes"`
+}
+
+func (m ComplexityMap) Select(key string, arms []Arm, labels []string) (string, int) {
+	fallback := SelectArm(key, arms)
+	rating := 0
+	for _, label := range labels {
+		suffix, ok := strings.CutPrefix(label, "complexity:")
+		if !ok {
+			continue
+		}
+		if rating != 0 || len(suffix) != 1 || suffix[0] < '1' || suffix[0] > '5' {
+			return fallback, 0
+		}
+		rating = int(suffix[0] - '0')
+	}
+	if rating == 0 || m.Version == "" || rating > len(m.Routes) {
+		return fallback, 0
+	}
+	if arm, ok := m.Routes[rating-1].selectArm(key, arms); ok {
+		return arm, rating
+	}
+	return fallback, rating
+}
+
+func (m ComplexityMap) CanRoute(key string, arms []Arm) bool {
+	if m.Version == "" {
+		return false
+	}
+	for _, route := range m.Routes {
+		if _, ok := route.selectArm(key, arms); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (route ComplexityRoute) selectArm(key string, arms []Arm) (string, bool) {
+	chosen := route.Arm
+	hash := sha256.Sum256([]byte(key))
+	if binary.BigEndian.Uint64(hash[:8])%10 == 0 {
+		chosen = route.Cheaper
+	}
+	knownBase, knownChoice := false, false
+	for _, arm := range arms {
+		knownBase = knownBase || arm.Name == route.Arm
+		knownChoice = knownChoice || arm.Name == chosen
+	}
+	return chosen, knownBase && knownChoice
+}
+
 type Record struct {
 	Model           string `json:"model"`
 	ReasoningEffort string `json:"reasoningEffort"`
@@ -94,8 +152,20 @@ func (r Record) Validate() error {
 // containing separators and multiple labels without inventing a classification.
 // Missing label definitions are a failed read, not an unclassified issue.
 func TaskClass(issue *itsaplan.Issue, project *itsaplan.Project) (string, error) {
-	if issue == nil || len(issue.LabelIDs) == 0 {
+	labels, err := LabelNames(issue, project)
+	if err != nil {
+		return "", err
+	}
+	if len(labels) == 0 {
 		return "unclassified", nil
+	}
+	data, _ := json.Marshal(labels)
+	return string(data), nil
+}
+
+func LabelNames(issue *itsaplan.Issue, project *itsaplan.Project) ([]string, error) {
+	if issue == nil || len(issue.LabelIDs) == 0 {
+		return nil, nil
 	}
 	names := map[int64]string{}
 	if project != nil {
@@ -108,7 +178,7 @@ func TaskClass(issue *itsaplan.Issue, project *itsaplan.Project) (string, error)
 	for _, id := range issue.LabelIDs {
 		name := names[id]
 		if name == "" {
-			return "", errors.New("issue label definition unavailable")
+			return nil, errors.New("issue label definition unavailable")
 		}
 		if !seen[id] {
 			labels = append(labels, name)
@@ -116,6 +186,5 @@ func TaskClass(issue *itsaplan.Issue, project *itsaplan.Project) (string, error)
 		}
 	}
 	sort.Strings(labels)
-	data, _ := json.Marshal(labels)
-	return string(data), nil
+	return labels, nil
 }

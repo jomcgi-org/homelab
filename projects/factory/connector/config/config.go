@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"gopkg.in/yaml.v3"
@@ -78,6 +80,85 @@ type File struct {
 	// AlertTickets, when set, files a HOME issue for each alert that keeps
 	// firing (HOME-1171). Absent, the connector reads no alerts.
 	AlertTickets *AlertTickets `yaml:"alertTickets"`
+	// FixVerdicts, when set, records a verdict for each delivery-metrics
+	// fix (HOME-1522). Absent, the connector reads no Argo CD Application.
+	FixVerdicts *FixVerdicts `yaml:"fixVerdicts"`
+	// RecoveryAutoAttest, when set, attests recovery holds whose fencing
+	// evidence is conclusive (HOME-1557). Absent, an operator attests each.
+	RecoveryAutoAttest *RecoveryAutoAttest `yaml:"recoveryAutoAttest"`
+	// SessionMerges, when set, closes the issues that merged session PRs
+	// name in a Closes line (HOME-1572). Absent, a person closes them.
+	SessionMerges *SessionMerges `yaml:"sessionMerges"`
+}
+
+// SessionMerges configures the session merge healer.
+type SessionMerges struct {
+	// Project is the one itsaplan project whose issues the healer closes.
+	Project string `yaml:"project"`
+	// Interval spaces scans; Lookback is the first scan's window; an issue
+	// still open StuckAfter after its scan counts as stuck.
+	Interval   Duration `yaml:"interval"`
+	Lookback   Duration `yaml:"lookback"`
+	StuckAfter Duration `yaml:"stuckAfter"`
+	// SessionUser is the session account's itsaplan username.
+	SessionUser string `yaml:"sessionUser"`
+}
+
+func (s *SessionMerges) validate() error {
+	if !regexp.MustCompile(`^[A-Z][A-Z0-9]*$`).MatchString(s.Project) {
+		return fmt.Errorf("config: sessionMerges.project must be an itsaplan project key")
+	}
+	if s.Interval < Duration(time.Minute) || s.Lookback < Duration(time.Hour) || s.StuckAfter < Duration(10*time.Minute) {
+		return fmt.Errorf("config: sessionMerges needs interval >= 1m, lookback >= 1h and stuckAfter >= 10m")
+	}
+	return nil
+}
+
+// FixVerdicts names the Argo CD Application whose deployments verify a
+// fix's rollout, and the chart that carries the fix.
+type FixVerdicts struct {
+	Chart           string `yaml:"chart"`
+	ArgoNamespace   string `yaml:"argoNamespace"`
+	ArgoApplication string `yaml:"argoApplication"`
+}
+
+var (
+	chartDir = regexp.MustCompile(`^projects/[a-z0-9._/-]+/chart$`)
+	k8sName  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+func (f *FixVerdicts) validate() error {
+	if !chartDir.MatchString(f.Chart) || strings.Contains(f.Chart, "..") {
+		return fmt.Errorf("config: fixVerdicts.chart must be a chart directory such as projects/factory/chart")
+	}
+	if !k8sName.MatchString(f.ArgoNamespace) || !k8sName.MatchString(f.ArgoApplication) {
+		return fmt.Errorf("config: fixVerdicts needs argoNamespace and argoApplication names")
+	}
+	return nil
+}
+
+// RecoveryAutoAttest reads kagent's quiescence claims from Prometheus.
+type RecoveryAutoAttest struct {
+	// PrometheusURL is an in-cluster http://<service>.<namespace>.svc:<port>.
+	PrometheusURL string   `yaml:"prometheusURL"`
+	Tries         int      `yaml:"tries"`
+	Interval      Duration `yaml:"interval"`
+}
+
+func (r *RecoveryAutoAttest) validate() error {
+	if !inClusterHTTP(r.PrometheusURL) {
+		return fmt.Errorf("config: recoveryAutoAttest.prometheusURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
+	}
+	if r.Tries < 1 || r.Tries > 20 || r.Interval < Duration(time.Minute) {
+		return fmt.Errorf("config: recoveryAutoAttest needs tries 1 to 20 and interval >= 1m")
+	}
+	return nil
+}
+
+func inClusterHTTP(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "http" && u.Host != "" && strings.HasSuffix(u.Hostname(), ".svc") &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil
 }
 
 // AlertTickets reads Prometheus's alerts and files issues as the coordinator.
@@ -95,9 +176,7 @@ type AlertTickets struct {
 }
 
 func (a *AlertTickets) validate() error {
-	u, err := url.Parse(a.PrometheusURL)
-	if err != nil || u.Scheme != "http" || u.Host == "" || !strings.HasSuffix(u.Hostname(), ".svc") ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+	if !inClusterHTTP(a.PrometheusURL) {
 		return fmt.Errorf("config: alertTickets.prometheusURL must be a plain in-cluster http://<service>.<namespace>.svc:<port> URL")
 	}
 	if g, err := url.Parse(a.GrafanaURL); a.GrafanaURL != "" && (err != nil || g.Scheme != "https" || g.Host == "") {
@@ -148,9 +227,10 @@ type Intervals struct {
 	ForceDelete   Duration `yaml:"forceDelete"`
 }
 
-// MinDispatchWindow covers the 90 s coder send timeout (kagent.CoderSendTimeout),
-// kagent's two-minute dispatch reservation and 30 s of clock skew.
-const MinDispatchWindow = 240 * time.Second
+// MinDispatchWindow covers the coder send deadline (kagent.CoderSendTimeout
+// after sent_at), kagent's two-minute dispatch reservation and 30 s of clock
+// skew (specs/README.md, assumption T1).
+const MinDispatchWindow = kagent.CoderSendTimeout + 2*time.Minute + 30*time.Second
 
 // Coordinator is the itsaplan agent that reads runs and comments.
 type Coordinator struct {
@@ -177,6 +257,17 @@ type Planner struct {
 	KagentNamespace string   `yaml:"kagentNamespace"`
 	KagentAgent     string   `yaml:"kagentAgent"`
 	RunTimeout      Duration `yaml:"runTimeout"`
+	// Agents names more kagent Agents. A planner schedule selects one with
+	// its `agent` field and otherwise runs on the Agent above. Each lives in
+	// its own namespace too. The itsaplan agent and the one planner slot
+	// stay shared.
+	Agents map[string]PlannerAgent `yaml:"agents"`
+}
+
+// PlannerAgent is one kagent Agent a planner schedule can select.
+type PlannerAgent struct {
+	KagentNamespace string `yaml:"kagentNamespace"`
+	KagentAgent     string `yaml:"kagentAgent"`
 }
 
 // DefaultPlannerRunTimeout bounds one planner session.
@@ -195,6 +286,9 @@ type Binding struct {
 	KagentAgent           string   `yaml:"kagentAgent"`
 	MaxEngineeringRetries *int     `yaml:"maxEngineeringRetries"`
 
+	// A zero cutoff disables the hold. Keep the activation timestamp stable across restarts.
+	CriteriaHoldFrom time.Time `yaml:"criteriaHoldFrom"`
+
 	// Review policy: who and what the connector trusts on the binding's PRs.
 	TrustedReviewers []string `yaml:"trustedReviewers"`
 	RequiredChecks   []Check  `yaml:"requiredChecks"`
@@ -209,15 +303,20 @@ type Binding struct {
 	// MaxRecuts bounds re-cuts of a PR whose review at the cap still has a
 	// critical or high finding (HOME-756, default 2). 0 stops delivery at
 	// the first such review instead.
-	MaxRecuts  *int   `yaml:"maxRecuts"`
+	MaxRecuts *int `yaml:"maxRecuts"`
+	// IdleRetry repeats up to twice, in a new session and without a round from the
+	// budget, a round that closed with the PR still at its head (default
+	// true). false parks the PR after the first idle round.
+	IdleRetry  *bool  `yaml:"idleRetry"`
 	DoneColumn string `yaml:"doneColumn"`
 
 	// HOME routes human-gate issues to joe by default. Other projects opt in;
 	// an explicit empty string disables the integration for a binding.
 	HumanGateAssignee *string `yaml:"humanGateAssignee"`
 
-	Arms    []provenance.Arm    `yaml:"arms"`
-	Runtime *provenance.Runtime `yaml:"runtime"`
+	ComplexityMap provenance.ComplexityMap `yaml:"complexityMap"`
+	Arms          []provenance.Arm         `yaml:"arms"`
+	Runtime       *provenance.Runtime      `yaml:"runtime"`
 }
 
 // BuildBuddy is the CI whose invocation logs revision rounds read.
@@ -389,6 +488,9 @@ func Parse(b []byte) (*File, error) {
 	if f.Intervals.TaskLease == 0 {
 		f.Intervals.TaskLease = Duration(5 * time.Minute)
 	}
+	if f.Intervals.TaskLease < f.Intervals.DispatchWindow {
+		return nil, fmt.Errorf("config: taskLease must be at least dispatchWindow (%s)", time.Duration(f.Intervals.DispatchWindow))
+	}
 	if f.Intervals.ProgressLease == 0 {
 		f.Intervals.ProgressLease = Duration(20 * time.Minute)
 	}
@@ -409,8 +511,23 @@ func Parse(b []byte) (*File, error) {
 			return nil, err
 		}
 	}
+	if f.FixVerdicts != nil {
+		if err := f.FixVerdicts.validate(); err != nil {
+			return nil, err
+		}
+	}
 	if f.AlertTickets != nil {
 		if err := f.AlertTickets.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if f.RecoveryAutoAttest != nil {
+		if err := f.RecoveryAutoAttest.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if f.SessionMerges != nil {
+		if err := f.SessionMerges.validate(); err != nil {
 			return nil, err
 		}
 	}
@@ -443,6 +560,18 @@ func Parse(b []byte) (*File, error) {
 		}
 		if time.Duration(p.RunTimeout) < time.Minute {
 			return nil, fmt.Errorf("config: planner runTimeout must be at least one minute")
+		}
+		for name, a := range p.Agents {
+			if !planner.ValidAgentName(name) || a.KagentNamespace == "" || a.KagentAgent == "" {
+				return nil, fmt.Errorf("config: planner agent %q needs a lower-case name, kagentNamespace and kagentAgent", name)
+			}
+		}
+		// Without the planner block no schedule runs, so its agent is not
+		// checked: the chart renders a schedule with the runtime off.
+		for _, s := range f.PlannerSchedules {
+			if _, ok := p.Agents[s.Agent]; s.Agent != "" && !ok {
+				return nil, fmt.Errorf("config: planner schedule %q names unknown agent %q", s.Name, s.Agent)
+			}
 		}
 	}
 	drain := map[string]bool{}
@@ -508,6 +637,10 @@ func Parse(b []byte) (*File, error) {
 		}
 		if *b.MaxRecuts < 0 {
 			return nil, fmt.Errorf("config: binding %s: maxRecuts must be non-negative", b.Name)
+		}
+		if b.IdleRetry == nil {
+			on := true
+			b.IdleRetry = &on
 		}
 		if b.MaxSplitRounds == nil {
 			one := 1

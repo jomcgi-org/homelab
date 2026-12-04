@@ -55,3 +55,57 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [prometheus-adapter](prometheus-adapter/) | External Metrics API for worker pool autoscaling. See [Worker pool autoscaling](../../factory/ARCHITECTURE.md#worker-pool-autoscaling). |
 | [grafana](grafana/) | Grafana at `factory-grafana.jomcgi.dev`. |
 | [image-audit](image-audit/) | Checks rendered platform workloads for digest-pinned images. |
+
+### Verify restricted Pod Security after reconciliation
+
+After the platform and affected Applications sync the merged revision, run the
+following for each of capacity-forecast, factory-landing, factory-public,
+grimoire, hikes, jomcgi-site-dev, jomcgi-site-prod and stars-forecast. Include
+any additional namespace newly labeled by the merge. Set `ns` to the namespace.
+
+```bash
+kubectl get namespace "$ns" -o json | jq -e '.metadata.labels |
+  .["pod-security.kubernetes.io/enforce"] == "restricted" and
+  .["pod-security.kubernetes.io/enforce-version"] == "latest"'
+date -u +%FT%TZ
+kubectl -n "$ns" get cronjobs -o json | jq -r '.items[] |
+  select(.spec.suspend != true) | [.metadata.name, .metadata.uid, .spec.schedule] | @tsv'
+```
+
+Record the label observation time. List namespaces with an empty CronJob result
+separately. For each active schedule, watch Jobs and Pods before its next tick
+so short-lived Pods are captured.
+
+```bash
+kubectl -n "$ns" get jobs -w -o custom-columns='JOB:.metadata.name,UID:.metadata.uid,OWNER:.metadata.ownerReferences[*].uid,SCHEDULED:.metadata.annotations.batch\.kubernetes\.io/cronjob-scheduled-timestamp'
+# In a second terminal:
+kubectl -n "$ns" get pods -w -o custom-columns='POD:.metadata.name,OWNER:.metadata.ownerReferences[*].uid,PHASE:.status.phase'
+```
+
+Match the next scheduled timestamp after label verification and the CronJob UID
+to the Job, then match that Job UID to a Running or Succeeded Pod. Record the
+namespace, CronJob, Job, Pod and UTC observation time. Keep missing starts
+pending and inspect Job events for admission failures.
+
+### Roll back capacity-forecast namespace labels
+
+Before rollout, save the four current label values (an empty object means all
+four are absent). If the namespace has yet to be created, save `{}` instead.
+
+```bash
+kubectl get namespace capacity-forecast -o json | jq '.metadata.labels // {} |
+  with_entries(select(.key | test("^pod-security\\.kubernetes\\.io/(enforce|enforce-version|warn|audit)$")))' > capacity-forecast-labels.json
+```
+
+After the parent Application syncs the revert, confirm the capacity-forecast
+Application no longer declares `managedNamespaceMetadata`. The namespace
+persists and Argo CD leaves its existing labels in place. Restore the saved
+values, removing any of the four keys absent before rollout.
+
+```bash
+patch=$(jq -ce '{metadata:{labels:({"pod-security.kubernetes.io/enforce":null,
+  "pod-security.kubernetes.io/enforce-version":null,"pod-security.kubernetes.io/warn":null,
+  "pod-security.kubernetes.io/audit":null} + .)}}' capacity-forecast-labels.json) &&
+  kubectl patch namespace capacity-forecast --type=merge -p "$patch"
+kubectl get namespace capacity-forecast --show-labels
+```

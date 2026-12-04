@@ -1,3 +1,5 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Heading } from "@astryxdesign/core/Heading";
 import {
   useCallback,
@@ -14,25 +16,30 @@ import "./hikes.css";
 export const PUBLISHED_PLACEHOLDER =
   "<!--hikes-summary:start--><p>Explore Scottish hill walks by duration, distance, ascent and weather window.</p><!--hikes-summary:end-->";
 
+const importPlanner = () => import("./hikes/planner");
+
 export function HikesPage({
   published = PUBLISHED_PLACEHOLDER,
-}: { published?: string } = {}) {
+  loadPlanner = importPlanner,
+}: { published?: string; loadPlanner?: typeof importPlanner } = {}) {
   const summary = useRef<HTMLDivElement>(null);
   const [Planner, setPlanner] = useState<ComponentType | null>(null);
+  const [publishedOpen, setPublishedOpen] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const explore = useCallback(async () => {
     setLoading(true);
     setError(false);
     try {
-      const module = await import("./hikes/planner");
+      const module = await loadPlanner();
+      setPublishedOpen(false);
       setPlanner(() => module.HikesPlanner);
     } catch {
       setError(true);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadPlanner]);
   // The planner loads on arrival; the published walks show until it does.
   useEffect(() => {
     void explore();
@@ -76,20 +83,25 @@ export function HikesPage({
         {error && (
           <p role="status">
             Couldn’t load the planner. The published walks are below.{" "}
-            <button type="button" onClick={explore} disabled={loading}>
-              Retry planner
-            </button>
+            <Button
+              label="Retry planner"
+              onClick={explore}
+              isDisabled={loading}
+            />
           </p>
         )}
         {Planner && <Planner />}
-        <details open={!Planner}>
-          <summary>Published walks</summary>
+        <Collapsible
+          trigger="Published walks"
+          isOpen={publishedOpen}
+          onOpenChange={setPublishedOpen}
+        >
           <div
             id="hikes-published"
             ref={summary}
             dangerouslySetInnerHTML={{ __html: published }}
           />
-        </details>
+        </Collapsible>
         <p className="hikes-credits">
           Walks: <a href="https://www.walkhighlands.co.uk/">WalkHighlands</a>.
           Map:{" "}

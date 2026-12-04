@@ -163,6 +163,8 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 		earlier := tc.earlier
 		t.Run(earlier+"/"+tc.source, func(t *testing.T) {
 			v := newDeliveryEnv(t)
+			goal := &fakeGoalReasons{issue: "HL-7", reasons: "Explain the retry path."}
+			v.cfg.GoalReasons = goal
 			v.cfg.Bindings[0].Review.MaxRecuts = 2
 			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks,
 				dispatch.Check{Name: "pr-checks", StatusCreator: "buildbuddy"})
@@ -170,6 +172,9 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 			v.e = v.engine("connector-a")
 			v.delivered()
 			head := capRounds(v, 1)
+			if earlier == "clean" {
+				v.gh.check("sha-2", "semgrep-review", 200, "success")
+			}
 			for _, sha := range []string{"sha-1", "sha-2"} {
 				if earlier == "clean" {
 					v.gh.reviewerState(sha, false)
@@ -181,6 +186,9 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 				if _, err := v.st.DB.Exec(`UPDATE work_item SET rebase_rounds=1 WHERE id=101`); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if earlier == "clean" {
+				v.gh.summarize("sha-2", "semgrep-review", "Deferred finding (`HL-7:goal:criterion-2`)")
 			}
 			// The connector records a verdict when it polls a reviewed head.
 			for i, sha := range []string{"sha-1", "sha-2"} {
@@ -217,6 +225,9 @@ func TestTriageRecutOnCIAtCap(t *testing.T) {
 			}
 			sends := v.kg.Sends()
 			last := sends[len(sends)-1].msg
+			if goal.calls() != 1 || goal.asked[0] != "sha-2" || !strings.Contains(last.Parts[0].Text, goal.reasons) {
+				t.Fatalf("prior review feedback missing: heads=%v prompt=%s", goal.asked, last.Parts[0].Text)
+			}
 			if last.ContextID != "" || !strings.Contains(last.Parts[0].Text, "pr-checks still fails on its head") {
 				t.Fatalf("re-cut send = %+v", last)
 			}

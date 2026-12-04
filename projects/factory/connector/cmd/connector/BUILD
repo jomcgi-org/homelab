@@ -3,7 +3,10 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "connector_lib",
     srcs = [
+        "argo_release.go",
         "atedb.go",
+        "auto_attest.go",
+        "heal.go",
         "intsec_audit.go",
         "intsec_triage.go",
         "main.go",
@@ -30,6 +33,7 @@ go_library(
         "//projects/factory/connector/metrics",
         "//projects/factory/connector/migrations",
         "//projects/factory/connector/notify",
+        "//projects/factory/connector/planner",
         "//projects/factory/connector/runbookadmission",
         "//projects/factory/connector/semgreptriage",
         "//projects/factory/connector/status",
@@ -59,7 +63,9 @@ go_test(
     name = "connector_test",
     srcs = [
         "atedb_test.go",
+        "auto_attest_test.go",
         "decision_test.go",
+        "heal_test.go",
         "main_test.go",
         "reaper_health_test.go",
         "recovery_test.go",
@@ -69,6 +75,7 @@ go_test(
     embed = [":connector_lib"],
     env = {"PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)"},
     deps = [
+        "//projects/factory/connector/internal/reaper",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/metrics",
         "//projects/factory/connector/store",
@@ -81,5 +88,6 @@ go_test(
         "@io_k8s_apimachinery//pkg/runtime",
         "@io_k8s_client_go//kubernetes/fake",
         "@io_k8s_client_go//testing",
+        "@org_golang_google_protobuf//encoding/protowire",
     ],
 )

@@ -158,12 +158,36 @@ func TestExhaustedBrokerPreventsSendUntilUsable(t *testing.T) {
 func TestQuotaReadFailureWaitsWithoutSending(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
+	// Removed files exceed the comparison limit while staying within budget.
+	for i := range github.MaxCompareFiles {
+		h.gh.prs[7].Files = append(h.gh.prs[7].Files, github.PullRequestFile{Path: fmt.Sprintf("old/%d.go", i), Status: "removed", Deletions: 10})
+	}
 	q := &fakeQuota{err: errors.New("broker unavailable")}
 	h.cfg.Quota = q
 	e, ctx, _ := h.start()
 	e.Tick(ctx)
 	rec := waitForQuotaCheck(t, h)
+	files := "GET /repos/" + testRepo + "/pulls/7/files"
+	check := fmt.Sprintf("PATCH /repos/%s/check-runs/%d", testRepo, h.gh.check(shaA).ID)
+	reads, writes := h.gh.countCalls(files), h.gh.countCalls(check)
+	compare := "GET /repos/" + testRepo + "/compare/base-1..." + shaA
+	comparisons, pages := h.gh.countCalls(compare), h.gh.graphqlCalls("size_files")
+	if comparisons == 0 || pages != 4 {
+		t.Fatalf("initial sizing used %d comparisons and %d file pages", comparisons, pages)
+	}
+	for range 3 {
+		e.Tick(ctx)
+	}
+	if h.gh.countCalls(compare) != comparisons || h.gh.graphqlCalls("size_files") != pages || h.gh.countCalls(files) != reads || h.gh.countCalls(check) != writes {
+		t.Fatal("unchanged quota wait repeated a file listing or check write")
+	}
+	h.gh.mu.Lock()
+	h.gh.baseHead = "base-2"
+	h.gh.mu.Unlock()
 	e.Tick(ctx)
+	if h.gh.countCalls("GET /repos/"+testRepo+"/compare/base-2..."+shaA) != 1 {
+		t.Fatal("changed base did not trigger a fresh size check")
+	}
 	snapshot := e.QueueSnapshot()
 	if len(snapshot.Waiting) != 0 || len(snapshot.QuotaHeld) != 1 ||
 		snapshot.QuotaHeld[0].Head != shaA || snapshot.QuotaHeld[0].Position != 0 {
@@ -256,11 +280,29 @@ func TestOversizedDiffSplitsWhileQuotaExhausted(t *testing.T) {
 	}
 }
 
+// The live PR files may belong to a transient force-push. The pinned
+// comparison still identifies the oversized revision that the poll saw.
+func TestQuotaSplitUsesPolledRevision(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	h.cfg.Quota = &fakeQuota{reading: github.QuotaReading{Exhausted: true}}
+	h.gh.compares = map[string]map[string]any{
+		"base-1..." + shaA: {"merge_base_commit": map[string]string{"sha": "base-1"}, "files": []github.PullRequestFile{{Path: "large.go", Status: "modified", Additions: 501}}},
+	}
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	eventually(t, "split pinned revision", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Title == "Split this PR"
+	})
+}
+
 func TestQuotaWaitReleasesWorkerWhenDiffUnreadable(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
 	h.cfg.Quota = &fakeQuota{reading: github.QuotaReading{Exhausted: true}}
 	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7/files", 502)
+	h.gh.failWith("GET /repos/"+testRepo+"/compare/base-1..."+shaA, 502)
 	e, ctx, _ := h.start()
 	e.Tick(ctx)
 	rec := waitForQuotaCheck(t, h)
@@ -454,18 +496,14 @@ func TestRestartAfterFailedRevalidationCountsTaskOnce(t *testing.T) {
 	addPR7(h)
 	e, ctx, stop := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	h.gh.mu.Lock()
-	h.gh.failGQL = map[string]bool{"pull_request": true}
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 502)
 	h.k.stamp(task, map[string]any{"inputTokens": float64(5), "outputTokens": float64(1)})
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "failed revalidation", func() bool {
-		return h.gh.graphqlCalls("pull_request") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
+		return h.gh.countCalls("GET /repos/"+testRepo+"/pulls/7") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
 	})
 	stop()
-	h.gh.mu.Lock()
-	h.gh.failGQL = nil
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 0)
 	e, ctx, stop = h.start()
 	e.Tick(ctx)
 	eventually(t, "review passes", func() bool {
@@ -487,17 +525,13 @@ func TestFailedRevalidationKeepsCodeSpanUsage(t *testing.T) {
 	addPR7(h)
 	e, ctx, stop := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	h.gh.mu.Lock()
-	h.gh.failGQL = map[string]bool{"pull_request": true}
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 502)
 	h.k.stamp(task, map[string]any{"inputTokens": float64(5), "outputTokens": float64(1)})
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "failed revalidation", func() bool {
-		return h.gh.graphqlCalls("pull_request") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
+		return h.gh.countCalls("GET /repos/"+testRepo+"/pulls/7") > 0 && testutil.ToFloat64(h.m.InFlight) == 0
 	})
-	h.gh.mu.Lock()
-	h.gh.failGQL = nil
-	h.gh.mu.Unlock()
+	h.gh.failWith("GET /repos/"+testRepo+"/pulls/7", 0)
 	e.Tick(ctx)
 	eventually(t, "review passes", func() bool {
 		return h.gh.check(shaA).Conclusion == ConclusionSuccess

@@ -60,6 +60,10 @@ type GoalReasonsClient struct {
 // maxGoalReasonsBody bounds a reviewer answer.
 const maxGoalReasonsBody = 16 << 10
 
+// goalReplyLate is when a goal reply with no reviewer feedback gets a
+// waiting comment.
+const goalReplyLate = 20 * time.Minute
+
 func (c *GoalReasonsClient) GoalReasons(ctx context.Context, repo string, pr int, head string) (*GoalReasons, error) {
 	q := url.Values{"repository": {repo}, "pullRequest": {strconv.Itoa(pr)}, "head": {head}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(c.BaseURL, "/")+"/v1/goal-reasons?"+q.Encode(), nil)
@@ -214,7 +218,10 @@ func (e *Engine) ticketFeedback(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		return false, false, e.enqueueGoalReasons(ctx, e.st.DB, wi, pr, 0, g)
 	}
-	late = delivered.Valid && !e.cfg.Now().Before(delivered.Time.Add(10*time.Minute))
+	// The reviewer reads goal replies (itsaplan comments, which no GitHub
+	// webhook announces) on its 10 min reconcile, so a reply is late only
+	// after two of them.
+	late = delivered.Valid && !e.cfg.Now().Before(delivered.Time.Add(goalReplyLate))
 	if late {
 		err = e.st.Enqueue(ctx, e.st.DB, store.OutboxComment, "comment/goal-reply-wait/"+strings.TrimPrefix(key, "comment/goal-reply/"), 0, "",
 			commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(

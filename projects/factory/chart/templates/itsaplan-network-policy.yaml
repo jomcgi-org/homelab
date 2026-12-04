@@ -45,6 +45,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-storyboard
+        {{- if .Values.tlaChecks.enabled }}
+        - matchLabels:
+            app.kubernetes.io/name: factory-tla
+        {{- end }}
         {{- if .Values.semgrepSync.enabled }}
         - matchLabels:
             app.kubernetes.io/name: factory-semgrep-sync

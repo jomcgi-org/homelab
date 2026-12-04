@@ -32,6 +32,11 @@ func TestOutlookWithoutSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, source := range env.Meta.Sources {
+		if source.Attribution == "" || source.License == "" {
+			t.Errorf("incomplete credit for %q: attribution=%q license=%q", source.Name, source.Attribution, source.License)
+		}
+	}
 	got := env.Data.(outlookResult)
 	if got.Climatology != "unknown" || got.Weather != "unknown" || len(got.Days) != 7 || len(got.Months) != 0 {
 		t.Fatal(got)

@@ -1,0 +1,15 @@
+groups:
+  - name: reviewer-github
+    rules:
+      - alert: FactoryReviewerGitHubFailing
+        expr: sum by (binding) (increase(factory_reviewer_github_errors_total{call="pull_request_heads"}[15m])) > 30
+        for: 15m
+        keep_firing_for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reviewer for {{ $labels.binding }} repeatedly failed to read pull request heads"
+          action: "Check reviewer logs for RATE_LIMIT and inspect the GitHub App's GraphQL quota."
+          graph: 'sum by (binding) (increase(factory_reviewer_github_errors_total{call="pull_request_heads"}[15m]))'
+          threshold: "30"
+          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/reviewer-github.md"

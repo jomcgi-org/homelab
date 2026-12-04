@@ -22,21 +22,29 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
     assert.ok(!html.includes("<!--ssr-->"));
     window.document.write(html);
     const doc = window.document;
-    assert.equal(doc.querySelector("h1")?.textContent, "Factory story");
-    for (const label of [
-      "Story",
-      "Projects",
-      "Statistics",
-      "Work in progress",
-      "Recently merged",
-    ]) {
-      // The shell names each section and stays quiet while data loads.
-      assert.ok(
-        [...doc.querySelectorAll("main h2")].some(
-          (heading) => heading.textContent === label,
-        ),
-      );
-    }
+    assert.equal(doc.querySelector("h1")?.textContent, "Factory");
+    // The shell says what the factory is and stays quiet while data loads.
+    assert.match(
+      doc.querySelector("main .facts")?.textContent ?? "",
+      /^A software factory: coding agents take each issue/,
+    );
+    // The factory's own bar is in the shell, so its three views are links
+    // before any script runs.
+    assert.deepEqual(
+      [...doc.querySelectorAll("main .factory-bar a")].map((link) => [
+        // An Astryx tab holds its label twice: once shown and once, hidden,
+        // at the bold width, so a selected tab does not shift its neighbours.
+        link.getAttribute("href") &&
+          link.textContent.slice(0, link.textContent.length / 2),
+        link.getAttribute("href"),
+      ]),
+      [
+        ["Overview", "/factory"],
+        ["Work", "/factory/work"],
+        ["Metrics", "/factory/metrics"],
+      ],
+    );
+    assert.equal(doc.querySelectorAll("main .pending div").length, 3);
     assert.ok(
       !doc.querySelector("main")?.textContent.includes("not available"),
     );

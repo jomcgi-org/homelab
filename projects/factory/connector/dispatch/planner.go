@@ -12,6 +12,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 // Consume each final message once in the same transaction as its reservations.
@@ -31,7 +32,16 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	items, _, _ := planner.Parse([]byte(message), namespace)
+	parse := planner.Parse
+	fixes := e.plannerSchedule(schedule).FixVerdicts
+	switch {
+	case e.plannerSchedule(schedule).ReproGate:
+		// A proposal the gate rejects is counted in the run's dropped total.
+		parse = planner.ParseGated
+	case fixes:
+		parse = planner.ParseMetric
+	}
+	items, _, _ := parse([]byte(message), namespace)
 	if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
 		items = nil
 	}
@@ -77,9 +87,19 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
 			return err
 		}
-		items, dropped, parseErr := planner.Parse([]byte(message), namespace)
+		items, dropped, parseErr := parse([]byte(message), namespace)
 		if parseErr != nil {
 			dropped++
+		}
+		admissions := map[string]store.FixAdmission{}
+		if fixes {
+			fps := make([]string, 0, len(items))
+			for _, p := range items {
+				fps = append(fps, p.Fingerprint)
+			}
+			if admissions, err = store.FixAdmissions(ctx, tx, fps); err != nil {
+				return err
+			}
 		}
 		deduplicated := 0
 		for _, p := range items {
@@ -87,6 +107,15 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				deduplicated++
 				continue
 			}
+			// A fingerprint with a pending verdict, or a rejected one with
+			// a cause it already had, is not filed again (HOME-1522).
+			if fixes && !admissions[p.Fingerprint].Admits(p.Cause) {
+				deduplicated++
+				continue
+			}
+			// The verdict picks a fixed title prefix and fixed
+			// instructions; model text sets neither.
+			title, instructions := p.Filing(title, instructions)
 			description, fits := p.Description(instructions)
 			if !fits {
 				dropped++
@@ -99,7 +128,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			if !route.Valid {
 				continue
 			}
-			_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET title=$3,description=$4,priority=$5 WHERE run_id=$1 AND fingerprint=$2`, run, p.Fingerprint, title, description, p.Priority)
+			_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET title=$3,description=$4,priority=$5,verdict=nullif($6,''),metric=nullif($7,''),cause=nullif($8,'') WHERE run_id=$1 AND fingerprint=$2`, run, p.Fingerprint, title, description, p.Priority, p.Verdict, p.Metric, p.Cause)
 			if err != nil {
 				return err
 			}
@@ -169,11 +198,11 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 	if err := e.observePlannerBreakers(ctx); err != nil {
 		return err
 	}
-	var run, fp, route, title, description, priority string
+	var run, fp, route, title, description, priority, metric, cause string
 	var started bool
-	err := e.st.DB.QueryRowContext(ctx, `SELECT run_id,fingerprint,disposition,title,description,priority,create_started
+	err := e.st.DB.QueryRowContext(ctx, `SELECT run_id,fingerprint,disposition,title,description,priority,create_started,coalesce(metric,''),coalesce(cause,'')
  FROM planner_proposal WHERE title IS NOT NULL AND issue_key IS NULL AND closed_at IS NULL AND (NOT filing_stopped OR create_started) AND next_attempt<=now()
- ORDER BY next_attempt,run_id,fingerprint LIMIT 1`).Scan(&run, &fp, &route, &title, &description, &priority, &started)
+ ORDER BY next_attempt,run_id,fingerprint LIMIT 1`).Scan(&run, &fp, &route, &title, &description, &priority, &started, &metric, &cause)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e.finishPlannerRuns(ctx)
 	}
@@ -268,9 +297,33 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 			return err
 		}
 	}
+	// A fix proposal keeps its baseline: the metric over the window before
+	// filing, read with the delivery-metrics code (HOME-1522).
+	var fix *store.FixRecord
+	if metric != "" {
+		now := e.cfg.Now()
+		window := planner.DefaultFixPolicy.Window
+		if e.cfg.FixVerdicts != nil {
+			window = e.cfg.FixVerdicts.Policy.Window
+		}
+		baseline, err := e.st.MeasureFix(ctx, b.ItsaplanProject, metric, now.Add(-window), now)
+		if err != nil {
+			return err
+		}
+		fix = &store.FixRecord{
+			Issue: filed.Identifier, IssueID: filed.ID, Project: b.ItsaplanProject, Fingerprint: fp,
+			Metric: metric, Cause: cause, Baseline: baseline, FiledAt: now,
+		}
+	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET issue_key=$3,issue_id=$4,filing_stopped=false WHERE run_id=$1 AND fingerprint=$2 AND issue_key IS NULL`, run, fp, filed.Identifier, filed.ID)
-		return err
+		res, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET issue_key=$3,issue_id=$4,filing_stopped=false WHERE run_id=$1 AND fingerprint=$2 AND issue_key IS NULL`, run, fp, filed.Identifier, filed.ID)
+		if err != nil || fix == nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return err
+		}
+		return store.RecordFix(ctx, tx, *fix)
 	})
 }
 
@@ -452,10 +505,10 @@ func (e *Engine) syncPlannerOutcomes(ctx context.Context) error {
 		return nil
 	}
 	type filed struct {
-		run, fp, key, route string
-		id                  sql.NullInt64
+		run, fp, key, route, verdict string
+		id                           sql.NullInt64
 	}
-	rows, err := e.st.DB.QueryContext(ctx, `SELECT run_id,fingerprint,issue_key,issue_id,disposition FROM planner_proposal
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT run_id,fingerprint,issue_key,issue_id,disposition,coalesce(verdict,'') FROM planner_proposal
  WHERE issue_key IS NOT NULL AND closed_at IS NULL AND (outcome_checked_at IS NULL OR outcome_checked_at < $1)
  ORDER BY outcome_checked_at NULLS FIRST, run_id, fingerprint LIMIT $2`, e.cfg.Now().Add(-plannerOutcomeEvery), plannerOutcomeBatch)
 	if err != nil {
@@ -464,7 +517,7 @@ func (e *Engine) syncPlannerOutcomes(ctx context.Context) error {
 	var open []filed
 	for rows.Next() {
 		var f filed
-		if err := rows.Scan(&f.run, &f.fp, &f.key, &f.id, &f.route); err != nil {
+		if err := rows.Scan(&f.run, &f.fp, &f.key, &f.id, &f.route, &f.verdict); err != nil {
 			rows.Close()
 			return err
 		}
@@ -515,7 +568,10 @@ func (e *Engine) syncPlannerOutcomes(ctx context.Context) error {
 			}
 		}
 		err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			if outcome == "reproducible" {
+			// Only a confirmed bug, or a schedule without the gate, proves a
+			// run useful. The other verdicts close without clearing the
+			// low-yield score (HOME-1459).
+			if outcome == "reproducible" && planner.VerdictYields(f.verdict) {
 				if _, err := tx.ExecContext(ctx, `SELECT mark_planner_reproducible($1)`, f.key); err != nil {
 					return err
 				}

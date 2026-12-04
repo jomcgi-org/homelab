@@ -51,7 +51,7 @@ Secrets (factory-buckets, factory-db-secrets) create it either way.
 {{- range $file, $_ := $mounts }}
 {{- $_ := set $adapter $file ($.Files.Get (printf "files/itsaplan/%s" $file)) }}
 {{- end }}
-# The v1.10.0 API adapter commits deferred starts and their runs atomically.
+# The v1.13.0 API adapter commits deferred starts and their runs atomically.
 apiVersion: v1
 kind: ConfigMap
 metadata:

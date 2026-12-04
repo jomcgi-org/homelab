@@ -312,6 +312,9 @@ func (s *FileGoalAudit) Prune(now time.Time) error {
 			}
 		}
 	}
+	if err := s.pruneArbiter(now); err != nil {
+		return err
+	}
 	return s.sync()
 }
 

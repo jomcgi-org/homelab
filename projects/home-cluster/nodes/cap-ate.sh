@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Install a fixed-size ext4 filesystem. Keep the original tree visible until
 # the copy has completed, and retain it underneath the mount for recovery.
-# The image is 32 GiB: at 8 GiB, actor snapshots and checkpoints filled it on
-# every node once the larger worker pools ran, and gVisor sandboxes died with
-# "no space left on device" (2026-12-01, HOME-141). A smaller existing image
-# grows online.
+# At 8 GiB, actor snapshots and checkpoints filled the image on every node
+# once the larger worker pools ran, and gVisor sandboxes died with "no space
+# left on device" (2026-12-01, HOME-141). At 32 GiB, snapshots/ (15-23 GiB)
+# and actors/ (3-12 GiB) kept one node at 97-100% for ~12 h, and actor
+# suspends crashed (2026-12-03). The image size is now:
+#   ATE_IMAGE_GIB, when set (a whole number of GiB, for one node), or
+#   25% of the filesystem that holds the image (the root filesystem), at
+#   least 32 GiB and at most 64 GiB.
+# A smaller existing image grows online. A larger existing image keeps its
+# size: the script never shrinks it.
 # The mount uses online discard. Without it, blocks that sandboxes free stay
 # allocated in the image file: on 2026-12-02 each node image held ~30 GiB on
 # disk for ~3 GiB of state, and one node reached 81% used. The weekly fstrim
@@ -13,7 +19,19 @@ set -euo pipefail
 umask 077
 state=/var/lib/ate
 image=/var/lib/factory-ate.ext4
-size=$((32 * 1024 ** 3))
+gib=$((1024 ** 3))
+if [[ -n "${ATE_IMAGE_GIB:-}" ]]; then
+	if [[ ! "$ATE_IMAGE_GIB" =~ ^[1-9][0-9]*$ ]]; then
+		echo "ATE_IMAGE_GIB must be a whole number of GiB" >&2
+		exit 1
+	fi
+	size=$((ATE_IMAGE_GIB * gib))
+else
+	read -r root_total < <(df -B1 --output=size "$(dirname "$image")" | tail -1)
+	size=$((root_total / 4 / gib * gib))
+	((size >= 32 * gib)) || size=$((32 * gib))
+	((size <= 64 * gib)) || size=$((64 * gib))
+fi
 entry="$image $state ext4 loop,discard 0 0"
 # Fail when adding $1 bytes in directory $2 would leave 10% or less of its
 # filesystem free: keep the backing filesystem above kubelet's
@@ -36,7 +54,7 @@ if [[ ! -e "$image" ]]; then
 	trap 'if mountpoint -q "$stage/fs"; then umount "$stage/fs" || exit 1; fi; rm -rf "$stage"' EXIT
 	mkdir "$stage/fs"
 	check_host_free "$size" "$stage"
-	fallocate -l 32G "$stage/image"
+	fallocate -l "$size" "$stage/image"
 	mkfs.ext4 -q -E nodiscard -m 0 "$stage/image"
 	mount -o loop "$stage/image" "$stage/fs"
 	read -r free < <(df -B1 --output=avail "$stage/fs" | tail -1)
@@ -69,11 +87,12 @@ fi
 dev="$(findmnt -no SOURCE --mountpoint "$state")"
 losetup -j "$image" | cut -d: -f1 | grep -Fxq "$dev"
 # Grow a smaller image online: extend the file, make the loop device read
-# the new size, then grow the mounted filesystem.
+# the new size, then grow the mounted filesystem. Keep a larger image as it
+# is: an operator can have grown it past the computed size.
 current="$(stat -c %s "$image")"
 if ((current < size)); then
 	check_host_free "$((size - current))" "$(dirname "$image")"
-	fallocate -l 32G "$image"
+	fallocate -l "$size" "$image"
 	losetup -c "$dev"
 	resize2fs "$dev"
 fi

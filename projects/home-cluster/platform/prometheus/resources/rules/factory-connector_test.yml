@@ -1,0 +1,137 @@
+# promtool unit tests for factory-connector.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - factory-connector.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_itsaplan_unavailable{job="factory-connector",phase="admissions"}'
+        values: "1x10 stale"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactoryItsaplanOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryItsaplanOutage
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              phase: admissions
+            exp_annotations:
+              action: "Inspect connector logs for the affected dispatch phase and check the coordinator key counter."
+              graph: 'max(factory_connector_itsaplan_unavailable{job="factory-connector",phase="admissions"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage"
+              summary: "Factory admissions has been failing on itsaplan for ten minutes"
+      - eval_time: 11m
+        alertname: FactoryItsaplanOutage
+        exp_alerts: []
+
+  # A five-minute failure, such as an itsaplan rollout or one node restart,
+  # sends nothing: the series ends when the phase succeeds again.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_itsaplan_unavailable{job="factory-connector",phase="claims"}'
+        values: "1x5 stale"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FactoryItsaplanOutage
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryItsaplanOutage
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FactoryItsaplanOutage
+        exp_alerts: []
+
+  # The breaker stays open for 25 h, then closes. The alert fires after
+  # 24 h open and ends 15 min after the close.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
+        values: "1x1500 0x30"
+    alert_rule_test:
+      - eval_time: 23h50m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: []
+      - eval_time: 24h10m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: &breaker_daily
+          - exp_labels:
+              schedule: daily
+              severity: warning
+            exp_annotations:
+              summary: "Planner breaker open for daily"
+              action: "Inspect recent planner runs and reset the schedule if appropriate."
+              threshold: "1"
+              graph: 'max(factory_connector_planner_breaker_open{schedule="daily"})'
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
+      - eval_time: 25h10m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: *breaker_daily
+      - eval_time: 25h20m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: []
+
+  # A breaker that closes for 10 min starts its 24 h again.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_planner_breaker_open{job="factory-connector",schedule="daily"}'
+        values: "1x1000 0x9 1x1000"
+    alert_rule_test:
+      - eval_time: 24h10m
+        alertname: FactoryPlannerBreakerOpen
+        exp_alerts: []
+
+  # The scan loop succeeds every minute and never fires. The census loop's
+  # last success stays at 0, so its age passes 900 s after 15 min.
+  - interval: 1m
+    input_series:
+      - series: 'factory_reaper_last_success_timestamp_seconds{job="factory-reaper",loop="scan"}'
+        values: "0+60x30"
+      - series: 'factory_reaper_last_success_timestamp_seconds{job="factory-reaper",loop="census"}'
+        values: "0x30"
+      - series: 'up{job="factory-reaper"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryReaperFailing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryReaperFailing
+        exp_alerts:
+          - exp_labels:
+              loop: census
+              severity: warning
+            exp_annotations:
+              summary: "The worker reaper's census loop has not succeeded for 15 minutes"
+              action: "Read the factory-reaper log for the loop's error and fix it. Until then, check wedged workers by hand (KagentSuspendTimedOut runbook)."
+              threshold: "900"
+              graph: 'time() - max(factory_reaper_last_success_timestamp_seconds{loop="census"})'
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"
+      - eval_time: 16m
+        alertname: FactoryReaperMissing
+        exp_alerts: []
+
+  # No reaper target up fires after 15 min.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-reaper"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryReaperMissing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryReaperMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No worker reaper has reported for 15 minutes"
+              action: "Check the factory-reaper Deployment in namespace factory: pod status, events and log."
+              threshold: "absent"
+              graph: 'max(up{job="factory-reaper"})'
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"

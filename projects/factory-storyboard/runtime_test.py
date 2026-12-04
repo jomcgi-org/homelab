@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import sys
 import types
@@ -60,6 +62,7 @@ class Store:
         monkeypatch.setattr(runtime, "pull_requests", self.pull_requests)
         monkeypatch.setattr(runtime, "reviews", self.reviews)
         monkeypatch.setattr(runtime, "messages_view_ready", lambda cursor: True)
+        monkeypatch.setattr(runtime, "revert_column_ready", lambda cursor: True)
         monkeypatch.setattr(runtime, "reviews_view_ready", lambda cursor: True)
 
     def pull_requests(self, cursor, project, issue_id):
@@ -72,7 +75,7 @@ class Store:
         self.queried.append(("reviews", issue_id))
         return [dict(v) for issue, v in self.verdicts if issue == issue_id]
 
-    def delivery(self, cursor, project, issue_id):
+    def delivery(self, cursor, project, issue_id, revert_ready):
         self.queried.append(("delivery", issue_id))
         return dict(
             issue_key=f"HOME-{issue_id}",
@@ -112,6 +115,56 @@ PROJECT = {
     "labels": LABELS,
     "assignees": [{"userId": "private-user"}],
 }
+
+
+@pytest.mark.parametrize("migrated", [False, True])
+def test_snapshot_reads_installed_delivery_projection(monkeypatch, migrated):
+    monkeypatch.setattr(runtime, "messages_view_ready", lambda cursor: True)
+    monkeypatch.setattr(runtime, "reviews_view_ready", lambda cursor: False)
+    monkeypatch.setattr(runtime, "session_messages", lambda *args: [])
+
+    # Run the publisher SQL against a relation with the installed columns.
+    # SQLite supplies column resolution; adapt the PostgreSQL catalog and
+    # psycopg parameter markers for this in-memory fixture.
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            ATTACH ':memory:' AS public;
+            ATTACH ':memory:' AS pg_catalog;
+            CREATE TABLE public.storyboard_delivery (
+                itsaplan_project, issue_id, issue_key, state, review_rounds,
+                pr_number, merged_at
+            );
+            INSERT INTO public.storyboard_delivery VALUES
+                ('HOME', 4, 'HOME-4', 'done', 0, 10, 'merged');
+            CREATE TABLE pg_catalog.pg_attribute (attrelid, attname, attisdropped);
+        """)
+        if migrated:
+            db.execute("ALTER TABLE public.storyboard_delivery ADD COLUMN reverted_at")
+            db.execute(
+                "INSERT INTO pg_catalog.pg_attribute VALUES (1, 'reverted_at', 0)"
+            )
+        db.create_function("to_regclass", 1, {"public.storyboard_delivery": 1}.get)
+
+        class Cursor(sqlite3.Cursor):
+            def execute(self, sql, params=()):
+                return super().execute(sql.replace("%s", "?"), params)
+
+            def fetchone(self):
+                row = dict(super().fetchone())
+                if "merged_at" in row:
+                    row["merged_at"] = datetime.now(timezone.utc)
+                return row
+
+        docs = runtime.documents(
+            db.cursor(Cursor), "HOME", PROJECT, board((4, 1, [])), no_secrets
+        )
+
+    validate(docs)
+    story, _, issues, _ = docs
+    assert issues["HOME-4"]["state"] == "Shipped"
+    assert story["stats"]["sevenDayMerges"]["value"] == 1
+    assert ("changeFailureRate" in story["stats"]) == migrated
 
 
 def test_private_and_security_issues_never_reach_the_connector(monkeypatch):
@@ -498,3 +551,120 @@ def test_cycle_with_itsaplan_key_reads_the_board(monkeypatch):
     monkeypatch.setattr(runtime, "read_board", read_board)
     with pytest.raises(Read):
         runtime.main()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "{{stat:unknown}}",
+        "See HOME-999",
+        "https://example.com",
+        "<b>Ready</b>",
+        "x" * 401,
+        "Shipped 2 changes",
+        "\ud800",
+    ],
+)
+def test_generated_prose_survives_invalid_update(bad):
+    from io import BytesIO
+    from datetime import timedelta
+
+    class Store:
+        exceptions = types.SimpleNamespace(NoSuchKey=KeyError)
+
+        def __init__(self):
+            self.data = {}
+
+        def get_object(self, Bucket, Key):
+            return {"Body": BytesIO(self.data[Key])}
+
+        def put_object(self, Bucket, Key, Body, **kwargs):
+            self.data[Key] = Body
+
+        def get_paginator(self, name):
+            return types.SimpleNamespace(paginate=lambda **kwargs: [])
+
+    store = Store()
+    state = Store()
+    answer = dict(
+        headline="Shipped {{stat:merged}}",
+        narrative=["Delivery advanced."],
+        chapters={"home": ["Work shipped."]},
+    )
+
+    def cycle(hours, value, response):
+        story = dict(
+            headline="Factory delivery",
+            narrative=[],
+            stats={"merged": {"value": value}} if value is not None else {},
+            goals=[dict(goalId="home", chapter=[])],
+            recentlyShipped=[],
+            workInProgress=[],
+        )
+        goals = {"home": dict(chapter=[])}
+        now = FINISHED + timedelta(hours=hours)
+        runtime.narrative.refresh(
+            store, "bucket", state, "private", now, story, goals, response, secret_scan
+        )
+        runtime.publish(store, "bucket", now, story, goals, {}, {}, scan=secret_scan)
+        assert "narrative-attempt.json" not in store.data
+        assert "narrative-attempt.json" in state.data
+        manifest = json.loads(store.data["manifest.json"])
+        assert manifest["generatedAt"] == now.isoformat(timespec="seconds").replace(
+            "+00:00", "Z"
+        )
+        public = json.loads(store.data[manifest["story"]])
+        assert public["headline"] == answer["headline"]
+        assert public["narrative"] == answer["narrative"]
+        assert (
+            json.loads(store.data[manifest["goals"]["home"]])["chapter"]
+            == public["goals"][0]["chapter"]
+            == answer["chapters"]["home"]
+        )
+
+    cycle(0, 1, lambda facts: answer)
+    cycle(0.5, 2, lambda facts: pytest.fail("called too soon"))
+    cycle(1, 1, lambda facts: pytest.fail("called with unchanged input"))
+    cycle(2, 2, lambda facts: dict(answer, chapters={"home": [bad]}))
+    cycle(3, None, lambda facts: dict(answer, headline="Invalid 3"))
+    cycle(3.5, None, lambda facts: pytest.fail("retried before cooldown"))
+    cycle(4, None, lambda facts: pytest.fail("retried unchanged rejected input"))
+    cycle(5, 3, lambda facts: dict(answer, headline="SECRET"))
+    answer["headline"] = "Delivery resumed"
+    cycle(6, 4, lambda facts: answer)
+    cycle(7, 4, lambda facts: pytest.fail("retried published facts"))
+
+
+@pytest.mark.parametrize("source", ["message", "status", "history", "artifacts"])
+def test_completed_answer_envelope(source, monkeypatch):
+    from io import BytesIO
+
+    message = {
+        "role": "ROLE_AGENT",
+        "parts": [{"text": '{"headline":'}, {"text": '"Ready"}'}],
+    }
+    task = {
+        "status": {"state": "TASK_STATE_COMPLETED"},
+        "artifacts": [{"parts": [{"text": "invalid"}]}],
+    }
+    result = {"task": task}
+    if source == "message":
+        result = {"message": message}
+    elif source == "status":
+        task["status"]["message"] = message
+    elif source == "history":
+        task["history"] = [
+            message,
+            {"role": "ROLE_USER", "parts": [{"text": "invalid"}]},
+        ]
+    else:
+        task["artifacts"] = [message]
+    monkeypatch.setattr(Path, "read_text", lambda self: "fixture")
+    monkeypatch.setattr(
+        runtime.narrative,
+        "urlopen",
+        lambda req, timeout: BytesIO(json.dumps({"result": result}).encode()),
+    )
+    assert runtime.narrative.invoke("https://example.test", {}, "attempt") == {
+        "headline": "Ready"
+    }

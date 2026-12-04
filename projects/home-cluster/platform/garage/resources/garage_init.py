@@ -103,6 +103,10 @@ WEBSITES = {
     # fails on the quota.
     "bosun-libs": (64 * 2**20, 200),
 }
+# Read authorizations from claim ConfigMaps (discover_grants).
+CLAIMS = True
+# Run the expiry sweep after the lifecycle rules (sweep).
+SWEEP = True
 
 
 def k8s(method, path, body=None, metadata_only=False):
@@ -202,6 +206,54 @@ LIFECYCLE = {
     "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),
 }
 LIFECYCLE_KEY = "garage-init-lifecycle"
+
+# The second Garage, in garage-snapshots: one copy of each object, for
+# Substrate's actor snapshots only (garage-snapshots.toml, HOME-136). Its
+# Jobs set GARAGE_PROFILE=snapshots. A lost object costs one session: the
+# connector or the reviewer then opens a new one.
+SNAPSHOT_BINDINGS = ["factory-r-homelab", "factory-r-homelab-review"]
+PROFILES = {
+    "snapshots": {
+        "NAMESPACE": "garage-snapshots",
+        "ADMIN": "http://garage-admin.garage-snapshots.svc:3903",
+        "S3_ENDPOINT": "http://garage.garage-snapshots.svc:3900",
+        # One pod on each agent node (garage-snapshots.yaml replicas). One
+        # copy of each object: no number of nodes holds every object, so a
+        # run with a layout goes on with any one node up, and a node with a
+        # broken database restarts while the other answers.
+        "NODES": 2,
+        "QUORUM": 1,
+        "BUCKETS": ["ate-snapshots"],
+        "GRANTS": [("ate-snapshots", "ate-system", "ate-snapshots-rf1-s3")],
+        "WEBSITES": {},
+        # Coder and reviewer actors only: the snapshots of a factory binding's
+        # actors, <namespace>/atespaces/<namespace>/actors/ under the factory
+        # chart's location. Never the tags/ prefixes or the staged assets.
+        # Garage's daily run at 00:00 UTC expires an object on the second
+        # day after its upload day: 24 to 48 hours after the upload.
+        "LIFECYCLE": {
+            "ate-snapshots": (
+                1,
+                [f"{ns}/atespaces/{ns}/actors/" for ns in SNAPSHOT_BINDINGS],
+            )
+        },
+        # Only the bucket list above authorizes a key: the claim admission
+        # policy protects ConfigMaps in the garage namespace only.
+        "CLAIMS": False,
+        # Snapshot objects are never rewritten, so their upload time is
+        # their age, and the rule alone expires them.
+        "SWEEP": False,
+    },
+}
+
+
+def use_profile(name):
+    """Replace this module's settings with the named profile's."""
+    if name:
+        globals().update(PROFILES[name])
+
+
+use_profile(os.environ.get("GARAGE_PROFILE", ""))
 
 
 def lifecycle_xml(days, prefixes):
@@ -724,7 +776,8 @@ def bootstrap():
             failed.append(f"website {name}")
     grants = [grant if len(grant) == 4 else (*grant, "readwrite") for grant in GRANTS]
     try:
-        grants.extend(discover_grants())
+        if CLAIMS:
+            grants.extend(discover_grants())
     except (Exception, SystemExit) as e:
         print(f"ERROR: claim discovery: {e}")
         failed.append("claim discovery")
@@ -766,7 +819,7 @@ def bootstrap():
     # Sweeps last, within one time budget, so a slow Garage never delays a
     # grant or a key import.
     deadline = time.monotonic() + SWEEP_BUDGET
-    for name in sorted(expiring):
+    for name in sorted(expiring) if SWEEP else []:
         days, prefixes = LIFECYCLE[name]
         try:
             sweep(ids[name], name, days, prefixes, deadline)

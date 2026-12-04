@@ -50,3 +50,39 @@ func TestWarningIntervalsIncludeDSTAndLongWalks(t *testing.T) {
 		t.Fatal("overnight night missed warning")
 	}
 }
+
+func TestActiveWarningReasonAndCoverage(t *testing.T) {
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	for _, severity := range []string{"Yellow", "Amber"} {
+		title := severity + " warning of wind affecting Grampian"
+		item := warnings.Item{Title: title, Description: title + ": Moray valid from 0300 Sun 25 Oct to 0400 Sun 25 Oct", Link: warnings.OfficialURL + "#?date=2026-10-25&id=synthetic"}
+		snap := &warnings.Snapshot{Version: 1, CreatedAt: now}
+		for _, code := range warnings.Regions {
+			region := warnings.Region{Code: code, Complete: true, CheckedAt: now}
+			if code == "gr" {
+				region.Items = []warnings.Item{item}
+			}
+			snap.Regions = append(snap.Regions, region)
+		}
+		screen := &warningScreen{snapshot: snap, now: now}
+		for _, initial := range []verdict.Verdict{verdict.Go, verdict.Marginal, verdict.No} {
+			got, why := screen.assess("gr", now, now.Add(24*time.Hour), initial, "weather")
+			want := verdict.No
+			if severity == "Yellow" && initial != verdict.No {
+				want = verdict.Marginal
+			}
+			reason := "weather"
+			if initial != want {
+				reason += "\n" + item.Title + "\n" + item.Description + "\n" + item.Link
+			}
+			if got != want || why != reason {
+				t.Fatalf("%s on %v: got %v %q", severity, initial, got, why)
+			}
+		}
+		var m Meta
+		screen.annotate(&m)
+		if len(m.Notes) != 1 || m.Notes[0] != warnings.CoverageNote {
+			t.Fatal(severity, m.Notes)
+		}
+	}
+}

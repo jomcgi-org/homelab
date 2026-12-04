@@ -9,7 +9,9 @@
 # on all three nodes.
 
 # Every node is a server: three embedded-etcd members tolerate one node loss.
-# Workloads schedule on servers too; there are no dedicated agents.
+# Workloads schedule on servers too; there are no k3s agents. Factory agent
+# workloads run only on the servers that k3s-agent-pool.yaml labels
+# (README "Agent nodes").
 tls-san:
   - node-1
   - node-2

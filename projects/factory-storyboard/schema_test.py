@@ -169,3 +169,26 @@ def test_rejects_invalid_states_rates_and_turn_numbers():
     assert not validator("session").is_valid(session)
     session["turns"] = [{"withheld": False}]
     assert not validator("session").is_valid(session)
+
+
+def test_story_index_of_issues_is_optional_and_closed():
+    story = read(MANIFEST["story"])
+    assert "issues" not in story
+    entry = {**story["recentlyShipped"][0], "mergedAt": "2030-05-20T12:00:00Z"}
+    assert validator("story").is_valid({**story, "issues": [entry]})
+    assert not validator("story").is_valid(
+        {**story, "issues": [{**entry, "description": "private"}]}
+    )
+    assert not validator("story").is_valid(
+        {**story, "issues": [{**entry, "mergedAt": "yesterday"}]}
+    )
+
+
+def test_story_accepts_delivery_metrics():
+    story = read(MANIFEST["story"])
+    story["stats"].update(
+        sevenDayMerges=dict(label="Merged in seven days", value=2, unit="issues"),
+        changeFailureRate=dict(label="Change failure rate", value=50, unit="%"),
+        restoreHours=dict(label="Time to restore", value=10, unit="hours"),
+    )
+    validator("story").validate(story)

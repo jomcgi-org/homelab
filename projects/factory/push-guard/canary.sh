@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run inside the candidate homelab coder with its deployed Git configuration.
+set -euo pipefail
+
+repo=https://github.com/jomcgi-org/homelab.git
+receiver_origin=${1:?supply the receiver HTTPS origin from the candidate EgressPolicy}
+[[ $receiver_origin =~ ^https://[a-zA-Z0-9.-]+$ && $receiver_origin != https://github.com ]]
+receiver=$receiver_origin/jomcgi-org/homelab.git
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git init -q "$tmp"
+cd "$tmp"
+git remote add origin "$repo"
+[[ $(git remote get-url --push origin) == "$receiver" ]]
+[[ $(git remote get-url origin) == "$repo" ]]
+git fetch -q --depth=1 origin refs/heads/main
+ref=refs/heads/factory/canary-$(cat /proc/sys/kernel/random/uuid)
+tip=$(git -c user.name=canary -c user.email=canary@localhost commit-tree \
+	'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "test(factory): verify guarded push")
+git push --force-with-lease="$ref:" origin "$tip:$ref"
+observed=$(git ls-remote --exit-code --refs origin "$ref")
+[[ $observed == "$tip"$'\t'"$ref" ]]
+git push --force-with-lease="$ref:$tip" origin ":$ref"
+echo "Verified guarded push of $tip to $ref on GitHub"

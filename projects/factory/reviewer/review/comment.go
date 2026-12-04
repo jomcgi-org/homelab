@@ -652,6 +652,11 @@ func (e *Engine) noteHeads(b *Binding, prs []github.PullRequest, complete bool) 
 			}
 		}
 	}
+	for key := range e.historyRetries {
+		if key.binding == b.Name && key.head != e.heads[key.prKey] {
+			delete(e.historyRetries, key)
+		}
+	}
 }
 
 func (e *Engine) listedHead(k prKey) string {
@@ -797,6 +802,8 @@ func (e *Engine) mirror(ctx context.Context, b *Binding, pr github.PullRequest, 
 		}
 		body = clip(body, maxComment-1000) + commentFooter(pr.HeadSHA, e.cfg.CheckName, url)
 	}
+	// Observe only: the arbiter's fixed names, added to the comment alone.
+	body = e.withArbiterBlock(b, pr, body)
 	if cur != nil && cur.Body == body {
 		return true
 	}

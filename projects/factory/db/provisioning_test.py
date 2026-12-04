@@ -102,6 +102,13 @@ LOGINS = [
         "factory-discord",
         "bosun-gloves-reader-db",
     ),
+    # factory_sql for the coder, reviewer and planner agents (HOME-1163).
+    (
+        "factory-db-factory-reader-login",
+        "factory_reader",
+        "factory-discord",
+        "factory-reader-db",
+    ),
     # history_sql (HOME-909): one login per Discord server.
     (
         "factory-db-discord-sql-185442367703220224-login",
@@ -140,6 +147,7 @@ DATABASES = {
     "factory_observe": "factory_connector",
     "bosun_reader": "factory_connector",
     "bosun_gloves_reader": "factory_connector",
+    "factory_reader": "factory_connector",
     "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
@@ -416,7 +424,8 @@ def test_factory_sql_logins_hold_no_role_and_skip_two_databases():
         if "pg_read_all_data" in (role.get("inRoles") or [])
     ]
     hba = cluster["spec"]["postgresql"]["pg_hba"]
-    for login in ("bosun_reader", "bosun_gloves_reader"):
+    # factory_reader (HOME-1163) is the factory agents' login.
+    for login in ("bosun_reader", "bosun_gloves_reader", "factory_reader"):
         role = roles[login]
         assert not role.get("inRoles")
         assert role["inherit"] is False

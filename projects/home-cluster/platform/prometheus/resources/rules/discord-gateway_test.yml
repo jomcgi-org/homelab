@@ -1,0 +1,117 @@
+rule_files:
+  - discord-gateway.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-discord-bridge",instance="bridge"}'
+        values: "1x12"
+      - series: 'factory_discord_gateway_connected{job="factory-discord-bridge",instance="bridge"}'
+        values: "1 0 0 1 0x5 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No successful bridge scrape has reported a connected Bosun gateway for five minutes."
+              action: "Check bridge target health and the bridge logs for gateway reconnect errors."
+              graph: 'max(factory_discord_gateway_connected{job="factory-discord-bridge"} and (up{job="factory-discord-bridge"} == 1)) or vector(0)'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordgatewaydisconnected"
+      - eval_time: 10m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-discord-bridge",instance="bridge"}'
+        values: "1 0x5 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BosunDiscordBridgeMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BosunDiscordBridgeMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No Bosun Discord bridge has scraped successfully for five minutes."
+              action: "Check bridge pod status, events and logs in factory-discord, then inspect Prometheus target discovery."
+              graph: 'max(up{job="factory-discord-bridge"})'
+              threshold: "absent"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordbridgemissing"
+      - eval_time: 7m
+        alertname: BosunDiscordBridgeMissing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-discord-bridge",instance="bridge"}'
+        values: "1 stale _ _ _ _ _ 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BosunDiscordBridgeMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BosunDiscordBridgeMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No Bosun Discord bridge has scraped successfully for five minutes."
+              action: "Check bridge pod status, events and logs in factory-discord, then inspect Prometheus target discovery."
+              graph: 'max(up{job="factory-discord-bridge"})'
+              threshold: "absent"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordbridgemissing"
+      - eval_time: 7m
+        alertname: BosunDiscordBridgeMissing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-discord-bridge",instance="bridge"}'
+        values: "1 0 1 0 1 0 1 0 1"
+      - series: 'factory_discord_gateway_connected{job="factory-discord-bridge",instance="bridge"}'
+        values: "1 stale 0 stale 0 stale 0 stale 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No successful bridge scrape has reported a connected Bosun gateway for five minutes."
+              action: "Check bridge target health and the bridge logs for gateway reconnect errors."
+              graph: 'max(factory_discord_gateway_connected{job="factory-discord-bridge"} and (up{job="factory-discord-bridge"} == 1)) or vector(0)'
+              threshold: "0"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordgatewaydisconnected"
+      - eval_time: 8m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []
+
+  # A bridge from before the gauge was introduced still scrapes successfully.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="factory-discord-bridge",instance="bridge"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BosunDiscordGatewayDisconnected
+        exp_alerts: []

@@ -18,6 +18,7 @@ js_binary(
         "apply.mjs",
         "cache-rules.json",
         "routes.json",
+        "scotland-controls.mjs",
     ],
     entry_point = "main.mjs",
 )
@@ -36,6 +37,7 @@ js_test(
         "cache-rules.json",
         "main.mjs",
         "routes.json",
+        "scotland-controls.mjs",
         "testdata/live-cache-rules-2026-11-17.json",
     ],
     entry_point = "apply.test.mjs",

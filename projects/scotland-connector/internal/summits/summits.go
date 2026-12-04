@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -41,15 +42,27 @@ type Point struct {
 	CloudReference string   `json:"cloud_base_reference"`
 	Hours          []Hour   `json:"hours"`
 }
+
+// Fields names the sampled fields of an Hour.
+var Fields = [4]string{"wind_kmh", "gust_kmh", "cloud_base_m", "freezing_level_m_asl"}
+
+// Omission names a field that the producer left null in every hour of the
+// run, and why.
+type Omission struct {
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
+}
+
 type Snapshot struct {
-	SchemaVersion int       `json:"schema_version"`
-	GeneratedAt   time.Time `json:"generated_at"`
-	RunAt         time.Time `json:"run_at"`
-	Source        string    `json:"source"`
-	LicenseURI    string    `json:"license_uri"`
-	Adaptation    string    `json:"adaptation"`
-	Fixture       bool      `json:"fixture"`
-	Points        []Point   `json:"points"`
+	SchemaVersion int        `json:"schema_version"`
+	GeneratedAt   time.Time  `json:"generated_at"`
+	RunAt         time.Time  `json:"run_at"`
+	Source        string     `json:"source"`
+	LicenseURI    string     `json:"license_uri"`
+	Adaptation    string     `json:"adaptation"`
+	Fixture       bool       `json:"fixture"`
+	Omissions     []Omission `json:"omissions,omitempty"`
+	Points        []Point    `json:"points"`
 }
 
 func number(v float64, lo, hi float64) bool {
@@ -77,6 +90,14 @@ func Parse(body []byte) (*Snapshot, error) {
 	}
 	if d.SchemaVersion != 1 || !utc(d.RunAt, true) || !utc(d.GeneratedAt, false) || d.GeneratedAt.Before(d.RunAt) || d.GeneratedAt.Sub(d.RunAt) > 12*time.Hour || !validSource(d.Source) || d.LicenseURI != License || d.Adaptation != Adaptation || len(d.Points) == 0 || len(d.Points) > 8192 {
 		return nil, fmt.Errorf("summits: invalid header")
+	}
+	if len(d.Omissions) > len(Fields) {
+		return nil, fmt.Errorf("summits: invalid omission")
+	}
+	for _, o := range d.Omissions {
+		if !slices.Contains(Fields[:], o.Field) || o.Reason == "" || len(o.Reason) > 300 {
+			return nil, fmt.Errorf("summits: invalid omission")
+		}
 	}
 	seen := map[string]bool{}
 	perWalk := map[string]int{}
@@ -164,7 +185,7 @@ func (d *Snapshot) Assess(walkID string, lat, lon float64, start, end, now time.
 	if len(out.Points) > 0 {
 		out.Status = "sampled"
 		if !d.Fixture {
-			out.Note = "UKV walk-start model samples only; summit conditions unavailable until DoBIH coverage. No elevation correction."
+			out.Note = "Model samples at the walk start only. No summit forecast."
 		}
 	}
 	return out, strings.Join(hazards, "; ")

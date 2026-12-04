@@ -1,0 +1,28 @@
+rule_files: [reviewer-github.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'factory_reviewer_github_errors_total{binding="sustained",call="pull_request_heads",instance="a"}'
+        values: "0+0x15 2+2x30"
+      - series: 'factory_reviewer_github_errors_total{binding="sustained",call="pull_request_heads",instance="b"}'
+        values: "0+0x15 2+2x30"
+      - series: 'factory_reviewer_github_errors_total{binding="burst",call="pull_request_heads"}'
+        values: "0+0x15 8+8x4 40+0x30"
+    alert_rule_test:
+      - eval_time: 37m
+        alertname: FactoryReviewerGitHubFailing
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: FactoryReviewerGitHubFailing
+        exp_alerts:
+          - exp_labels:
+              binding: sustained
+              severity: warning
+            exp_annotations:
+              summary: "Reviewer for sustained repeatedly failed to read pull request heads"
+              action: "Check reviewer logs for RATE_LIMIT and inspect the GitHub App's GraphQL quota."
+              graph: 'sum by (binding) (increase(factory_reviewer_github_errors_total{call="pull_request_heads"}[15m]))'
+              threshold: "30"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/reviewer-github.md"

@@ -96,6 +96,18 @@ async function fixture(email?: string) {
   };
 }
 
+test("a new issue credits its creator for the original title", async () => {
+  const { id, owner } = await fixture();
+  const [creation] = await db
+    .select()
+    .from(issueActivity)
+    .where(
+      and(eq(issueActivity.issueId, id), eq(issueActivity.action, "created")),
+    );
+  expect(creation.actorUserId).toBe(owner.userId);
+  expect(creation.payload.title).toEqual({ value: "Deferred assessment" });
+});
+
 test("run phase reads exclude stale attempts and require issue access", async () => {
   const { id, coder, coordinator, owner, client, project, send } =
     await fixture();

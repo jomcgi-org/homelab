@@ -88,10 +88,45 @@ type WalkFacts struct {
 	DurationH float64 `json:"duration_h"`
 }
 
+type WinterNote struct {
+	Area string `json:"area"`
+	URL  string `json:"url"`
+}
+
+// Months in the inclusive December–April season.
+const winterMonths = 1<<time.December | 1<<time.January | 1<<time.February | 1<<time.March | 1<<time.April
+
+// Approximate walk-start boxes include a margin for approaches to the hills.
+var winterAreas = [...]struct {
+	name, slug               string
+	south, north, west, east float64
+}{
+	{"Lochaber", "lochaber", 56.73, 56.97, -5.16, -4.65},
+	{"Glencoe", "glencoe", 56.50, 56.73, -5.18, -4.65},
+	{"Creag Meagaidh", "creag-meagaidh", 56.90, 57.07, -4.65, -4.36},
+	{"Northern Cairngorms", "northern-cairngorms", 57.04, 57.22, -3.99, -3.48},
+	{"Southern Cairngorms", "southern-cairngorms", 56.78, 57.04, -3.95, -3.20},
+	{"Torridon", "torridon", 57.48, 57.72, -5.74, -5.23},
+}
+
+func winterNote(day int32, lat, lon float64) *WinterNote {
+	month := time.Unix(int64(day)*86400, 0).UTC().Month()
+	if winterMonths&(1<<month) == 0 {
+		return nil
+	}
+	for _, area := range winterAreas {
+		if lat >= area.south && lat <= area.north && lon >= area.west && lon <= area.east {
+			return &WinterNote{Area: area.name, URL: "https://www.sais.gov.uk/" + area.slug + "/"}
+		}
+	}
+	return nil
+}
+
 // WalkOption is one walk on one day.
 type WalkOption struct {
-	Hills    []walks.HillMatch `json:"hills,omitempty"`
-	RoadNote *roadworks.Note   `json:"road_note,omitempty"`
+	WinterNote *WinterNote       `json:"winter_note,omitempty"`
+	Hills      []walks.HillMatch `json:"hills,omitempty"`
+	RoadNote   *roadworks.Note   `json:"road_note,omitempty"`
 	WalkFacts
 	FromPointKm *float64        `json:"from_point_km,omitempty"`
 	Verdict     verdict.Verdict `json:"verdict"`
@@ -235,6 +270,7 @@ func walkOption(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, ask 
 	a := w.Assess(d, ds.HourlyUntil)
 	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
 	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills}
+	o.WinterNote = winterNote(day, w.Lat, w.Lon)
 	good := 0.0
 	if a.Verdict == verdict.Go || a.Verdict == verdict.Marginal {
 		o.StartFrom, o.StartBy, o.Slot = timep(a.StartFrom), timep(a.StartBy), slotOut(&d, ask.hours)

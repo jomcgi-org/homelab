@@ -124,9 +124,13 @@ flowchart LR
   `INTSEC-REASON` line with the end of the harness's error instead. The
   session's command adds `INTSEC-EXIT` with its exit status. The session
   copies these lines into its final message, and the job rejects a copy
-  that does not match. A rejected run's failure comment quotes the exit
-  status and the last 1,500 bytes of the final message, indented, with
-  control and format characters removed and `@` escaped. The envelope
+  that does not match. The Claude harness sends no final status message,
+  so the job reads the task's last text artifact. A failed run's comment
+  quotes the exit status, the last 1,500 bytes of the final message, the
+  task state and status message, and the last 8 session events (text, tool
+  calls, tool results), each clipped to 300 bytes. All of it is indented,
+  with control and format characters removed, `@` escaped and each line
+  that looks like a credential or an environment value withheld. The envelope
   stays under 20,000 bytes: each free-text field is clipped to 1,200
   characters, and the lowest-severity records are dropped first and
   counted in the run comment.
@@ -145,10 +149,10 @@ flowchart LR
   HOME, and the reviewer and the connector get neither the key nor the
   session.
 
-## Daily triage
+## Triage
 
-The daily triage (HOME-86) judges the open INTSEC issues that the Semgrep
-sync owns. The chart's `intsecTriage` values turn it on
+The triage (HOME-86) runs every 15 minutes, 7 minutes after each Semgrep
+sync run. It judges the open INTSEC issues that the Semgrep sync owns. The chart's `intsecTriage` values turn it on
 (`templates/intsec-triage.yaml`, `connector/intsectriage`). It needs
 `intsecAudit` and `semgrepSync`.
 
@@ -159,6 +163,7 @@ flowchart LR
   cron -->|"homelab-intsec key"| intsec["INTSEC: verdict and run comments,<br/>needs-dismissal label"]
   cron -->|"homelab-intsec-fix key"| home["HOME: fix ticket,<br/>rotation task for Joe"]
   cron -->|"Semgrep key"| semgrep["Semgrep: Ignored"]
+  cron -->|"Dependabot write token"| github["GitHub: alert dismissed"]
 ```
 
 - **Input.** An issue is pending when the sync created it (its creation
@@ -167,6 +172,12 @@ flowchart LR
   session judges at most `maxIssues` issues; the rest wait. An issue
   without a usable verdict gets a fixed rejection comment; after three, the
   job skips it and the run comment counts it for Joe.
+- **Backoff.** A failed session records the pending issue IDs in its run
+  comment. For 24 hours, later runs do not start the model when every
+  pending issue is in that record. A new pending issue starts it at once.
+  A failure before kagent accepts the message has no backoff: the model did
+  not run. While kagent does not accept the message (the session is not yet
+  available), the job sends it again every poll for at most 10 minutes.
 - **Sandbox.** The Agent shares the audit's namespace, model and broker
   entry, with its own WorkerPool and Harness. Its only egress is github.com,
   with no credential. It holds no Semgrep, itsaplan or GitHub key.
@@ -183,21 +194,30 @@ flowchart LR
   finds the HOME issue by that reference and records it.
 - **Secret.** The job files a fixed rotation task in HOME Todo, assigned to
   Joe with no delegate. It names the INTSEC issue only.
-- **False positive.** For SAST and Supply Chain, the job marks the finding
-  Ignored in Semgrep with the reason and note (`connector/semgreptriage`,
-  shared with the reviewer). The finding ID comes from the sync's marker
-  line, never from model text. Semgrep also ignores the same-fingerprint
-  findings on other branches; the verdict comment lists their IDs. The next
-  sync run closes the issue. For
-  Semgrep Secrets and Dependabot, the job adds the `needs-dismissal` label
-  for Joe.
+- **False positive.** For SAST, Supply Chain and Secrets, the job marks the
+  finding Ignored in Semgrep with the reason and note
+  (`connector/semgreptriage`, shared with the reviewer). The finding ID
+  comes from the sync's marker line, never from model text. Semgrep also
+  ignores the same-fingerprint findings on other branches; the verdict
+  comment lists their IDs. The next sync run closes the issue. A Secrets ID
+  that is not a number gets the `needs-dismissal` label for Joe.
+- **Dependabot false positive.** With `intsecTriage.dependabot`, the job
+  dismisses each alert that the sync listed in the finding data
+  (`connector/intsectriage/dependabot.go`). It first reads the alert and
+  checks that it is open and belongs to the finding's advisory. The reason
+  maps to GitHub's `dismissed_reason`: `false_positive` to `inaccurate`,
+  `acceptable_risk` to `tolerable_risk`, `not_used` to `not_used`. The
+  comment is the note, cut to 280 characters. The next sync run closes the
+  issue. Without the flag, the job adds the `needs-dismissal` label for Joe.
 - **Reporting.** Each run with work adds a run comment to the job's parent
   issue in INTSEC. If itsaplan, HOME or Semgrep does not answer, the run
-  writes an `unavailable` comment where it can and fails. It never reports
-  a clean run.
+  writes an `unavailable` comment where it can and fails. It writes the
+  same reason at most once in 24 hours. It never reports a clean run.
 - **Boundary.** `homelab-intsec-fix` has work_items read and create in HOME
   only. `homelab-intsec` keeps INTSEC only. Only the job pod mounts the
-  Semgrep key.
+  Semgrep key and the Dependabot write token
+  (`factory-dependabot-triage-token`, Dependabot alerts write on homelab,
+  minted from the App `factory-dependabot-sync`).
 
 ## Test
 

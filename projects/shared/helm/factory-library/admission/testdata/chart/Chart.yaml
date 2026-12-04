@@ -2,8 +2,8 @@ apiVersion: v2
 name: factory-public
 description: Render-only consumer fixture for factory library admission tests
 type: application
-version: 0.1.0
+version: 0.1.1
 dependencies:
   - name: factory-library
-    version: "0.1.0"
+    version: "0.1.1"
     repository: "file://../../../chart"

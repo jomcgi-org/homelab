@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
@@ -55,7 +57,7 @@ _ENABLE_FILE = Path(tempfile.mkdtemp()) / "enable.yaml"
 _ENABLE_FILE.write_text(yaml.safe_dump(_ENABLE_VALUES))
 
 
-def _helm(chart: Path, args: list[str]) -> str:
+def _helm_args(chart: Path, args: list[str]) -> list[str]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -67,6 +69,11 @@ def _helm(chart: Path, args: list[str]) -> str:
         str(_DEPLOY_VALUES),
         *args,
     ]
+    return argv
+
+
+def _helm(chart: Path, args: list[str]) -> str:
+    argv = _helm_args(chart, args)
     result = subprocess.run(argv, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(result.stderr)
@@ -91,9 +98,21 @@ def _render(
         "intsecAudit.enabled=false",
         "--set",
         "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445).
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
         # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
         "--set",
         "observe.buildbuddy.enabled=false",
+        # The fallback pr-checks trigger's key (HOME-1370); ci_kick_test.py
+        # covers it.
+        "--set",
+        "ciKick.enabled=false",
     ]
     if trial:
         args += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
@@ -102,7 +121,7 @@ def _render(
         args += ["--set", "agents.codex.autoscaling.minReplicas=1"]
     for override in overrides or []:
         args += ["--set", override]
-    return [d for d in yaml.safe_load_all(_helm(_CHART_DIR, args)) if d]
+    return render_chart(_helm_args(_CHART_DIR, args))
 
 
 def _in(
@@ -138,6 +157,14 @@ def _env(docs: list[dict[str, Any]]) -> dict[str, Any]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in c["env"]}
 
 
+def test_memory_token_is_optional() -> None:
+    assert _env(_render())["FACTORY_MEMORY_KEY"]["secretKeyRef"] == {
+        "name": "hindsight-connector",
+        "key": "token",
+        "optional": True,
+    }
+
+
 def test_memory_retain_url_override() -> None:
     endpoint = "http://memory.example.test:8888/ext/connector/retain"
     assert (
@@ -170,14 +197,15 @@ def test_deploy_values_turn_the_connector_on() -> None:
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
-    # pilots Joe approved (#7935, decision 6891325789) and the delivery
-    # metrics agent may delegate a fix.
+    # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
+    # agent and the Fable job (HOME-1442) may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
         "delivery-metrics": "delegate",
+        "fable": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
@@ -337,6 +365,14 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "intsecAudit.enabled=false",
             "--set",
             "intsecTriage.enabled=false",
+            "--set",
+            "fable.enabled=false",
+            # arbiter_test.py renders the deploy values' Arbiter and the
+            # reviewer's arbiter block (HOME-1445).
+            "--set",
+            "arbiter.enabled=false",
+            "--set-json",
+            "reviewer.arbiter={}",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 
@@ -370,7 +406,16 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
         "ate",
         "runbook-api",
     ]
-    assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    assert [e["name"] for e in owner["env"]] == [
+        "RUNBOOK_OWNER",
+        "KAGENT_AUTHORITY",
+        "RUNBOOK_HEAL",
+    ]
+    # Self-healing of wedged sessions is on by default (HOME-1536).
+    assert {e["name"]: e["value"] for e in owner["env"]}["RUNBOOK_HEAL"] == "true"
+    assert owner["ports"] == [
+        {"name": "heal-metrics", "containerPort": 9091, "protocol": "TCP"}
+    ]
     c = _container(docs)
     assert (
         c["image"]
@@ -556,19 +601,23 @@ def test_connector_matches_coder_pool_after_activation(workers: int) -> None:
     )
 
 
-def test_single_arm_release_and_trial_drain() -> None:
+def test_single_arm_release_and_trial_drain(tmp_path: Path) -> None:
     binding = _config(_render())["bindings"][0]
+    assert "complexityMap" not in binding
     assert "arms" not in binding
     assert binding["runtime"]["arm"] == "control"
 
-    docs = _render(
-        [
-            "connector.bindings.homelab.arms[1].weight=0",
-            "connector.bindings.homelab.arms[2].weight=0",
-        ],
-        trial=True,
+    trial = yaml.safe_load((_CHART_DIR / "files/coder-trial-values.yaml").read_text())
+    del trial["connector"]["bindings"]["homelab"]["complexityMap"]
+    rollback = tmp_path / "rollback.yaml"
+    rollback.write_text(yaml.safe_dump(trial))
+    manifest = _helm(
+        _CHART_DIR,
+        ["--values", str(rollback), "--set", "agents.codex.autoscaling.minReplicas=1"],
     )
+    docs = [doc for doc in yaml.safe_load_all(manifest) if doc]
     binding = _config(docs)["bindings"][0]
+    assert "complexityMap" not in binding
     assert [a["name"] for a in binding["arms"] if a["weight"]] == ["control"]
     for arm in binding["arms"][1:]:
         name = f"{binding['kagentAgent']}-{arm['name']}"
@@ -604,6 +653,16 @@ def test_bindings_derive_from_repositories() -> None:
             "baseBranch": "main",
             "kagentNamespace": "factory-r-homelab",
             "kagentAgent": "homelab-codex",
+            "complexityMap": {
+                "version": "v1",
+                "routes": [
+                    {"arm": "sol-high", "cheaper": "sol-medium"},
+                    {"arm": "sol-high", "cheaper": "sol-medium"},
+                    {"arm": "astra-medium", "cheaper": "sol-high"},
+                    {"arm": "astra-high", "cheaper": "astra-medium"},
+                    {"arm": "control", "cheaper": "astra-high"},
+                ],
+            },
             "arms": [
                 {
                     "name": name,
@@ -649,7 +708,7 @@ def test_bindings_derive_from_repositories() -> None:
         "quotaStall": "15m",
         "progressLease": "25m",
         "toolLease": "90m",
-        "reviewPoll": "120s",  # from deploy/values.yaml
+        "reviewPoll": "10m",  # from deploy/values.yaml
         "workerWait": "5m",  # from deploy/values.yaml
         "forceDelete": "3m",  # from deploy/values.yaml
     }
@@ -1063,9 +1122,14 @@ def test_alert_tickets_read_prometheus_with_the_coordinator() -> None:
 
 def test_alert_tickets_off_removes_config_and_egress() -> None:
     docs = _render(
-        ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+        [
+            "connector.alertTickets.enabled=false",
+            "connector.recoveryAutoAttest.enabled=false",
+            "runbookRevert.enabled=false",
+        ]
     )
     assert "alertTickets" not in _config(docs)
+    assert "recoveryAutoAttest" not in _config(docs)
     egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
         "egress"
     ]
@@ -1075,6 +1139,76 @@ def test_alert_tickets_off_removes_config_and_egress() -> None:
 def test_alert_tickets_reject_an_outside_prometheus() -> None:
     with pytest.raises(RuntimeError, match="prometheusURL"):
         _render(["connector.alertTickets.prometheusURL=http://prometheus.example.com"])
+
+
+def test_fix_verdicts_read_one_argo_application() -> None:
+    # HOME-1522: the deploy values turn fix verdicts on. The connector gets
+    # get on the factory's own Application and nothing else in argocd.
+    docs = _render()
+    assert _config(docs)["fixVerdicts"] == {
+        "chart": "projects/factory/chart",
+        "argoNamespace": "argocd",
+        "argoApplication": "software-factory",
+    }
+    role = _in(docs, "Role", "argocd", "factory-connector-fix-verdicts")
+    assert role["rules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["applications"],
+            "resourceNames": ["software-factory"],
+            "verbs": ["get"],
+        }
+    ]
+    binding = _in(docs, "RoleBinding", "argocd", "factory-connector-fix-verdicts")
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "namespace": _NS, "name": "factory-connector"}
+    ]
+    assert binding["roleRef"]["name"] == "factory-connector-fix-verdicts"
+
+
+def test_fix_verdicts_off_renders_nothing() -> None:
+    docs = _render(["connector.fixVerdicts.enabled=false"])
+    assert "fixVerdicts" not in _config(docs)
+    assert not [
+        d for d in docs if d["metadata"]["name"] == "factory-connector-fix-verdicts"
+    ]
+
+
+def test_recovery_auto_attest_reads_claims_from_prometheus() -> None:
+    # HOME-1557: the connector attests conclusive fencing evidence itself.
+    docs = _render(
+        ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+    )
+    assert _config(docs)["recoveryAutoAttest"] == {
+        "prometheusURL": "http://prometheus.prometheus.svc:9090",
+        "tries": 5,
+        "interval": "5m",
+    }
+    egress = _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"][
+        "egress"
+    ]
+    assert {
+        "toEndpoints": _PROMETHEUS,
+        "toPorts": [{"ports": [{"port": "9090", "protocol": "TCP"}]}],
+    } in egress
+    with pytest.raises(RuntimeError, match="prometheusURL"):
+        _render(
+            ["connector.recoveryAutoAttest.prometheusURL=http://prometheus.example.com"]
+        )
+
+
+def test_session_merges_render_and_turn_off() -> None:
+    # HOME-1572: the connector closes the issues of merged session PRs.
+    assert _config(_render([]))["sessionMerges"] == {
+        "project": "HOME",
+        "interval": "10m",
+        "lookback": "72h",
+        "stuckAfter": "2h",
+        "sessionUser": "joesessions",
+    }
+    assert "sessionMerges" not in _config(
+        _render(["connector.sessionMerges.enabled=false"])
+    )
 
 
 def test_buildbuddy_off_renders_nothing() -> None:
@@ -1315,6 +1449,10 @@ def test_runbook_revert_permissions():
             ):
                 # The decision API's TokenReview grant; pinned below.
                 continue
+            if (ref["kind"], ref["name"]) == ("Role", "factory-connector-fix-verdicts"):
+                # get on one Argo CD Application (HOME-1522); pinned in
+                # test_fix_verdicts_read_one_argo_application.
+                continue
             for rule in role["rules"]:
                 assert rule["apiGroups"] == [""]
                 grants.extend(
@@ -1367,3 +1505,33 @@ def test_leaderboard_uses_its_own_credentials_when_enabled():
         "name": "factory-leaderboard-db",
         "key": "DATABASE_URL",
     }
+
+
+def test_runbook_container_resources_and_probes() -> None:
+    docs = [doc for doc in yaml.safe_load_all(_helm(_CHART_DIR, [])) if doc]
+    for namespace, deployment, name in (
+        ("grafana", "runbook-deadline", "webhook"),
+        (_NS, "factory-connector", "runbook-owner"),
+        (_NS, "factory-reviewer-runbook", "runbook-owner"),
+    ):
+        pod = _in(docs, "Deployment", namespace, deployment)["spec"]["template"]["spec"]
+        (container,) = [c for c in pod["containers"] if c["name"] == name]
+        assert container["resources"]["requests"] == {"cpu": "10m", "memory": "32Mi"}
+        assert container["resources"]["limits"]["memory"] == "128Mi"
+        if name == "webhook":
+            for probe in ("readinessProbe", "livenessProbe"):
+                assert container[probe]["tcpSocket"]["port"] == 8443
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_github_state_wakeups(enabled: bool) -> None:
+    # HOME-1096: the connector wakes on GitHub webhook facts only when asked.
+    docs = _render([f"connector.githubStateWakeups={str(enabled).lower()}"])
+    connector = _in(docs, "Deployment", "factory", "factory-connector")
+    (container,) = [
+        c
+        for c in connector["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "connector"
+    ]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert (env.get("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true") == enabled

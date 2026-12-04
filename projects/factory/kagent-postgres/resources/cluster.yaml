@@ -64,9 +64,9 @@ spec:
   resources:
     requests:
       cpu: 50m
-      memory: 640Mi
-    limits:
       memory: 1Gi
+    limits:
+      memory: 2Gi
   # kagent rewrites session_task_event and session_task rows all day: about
   # 16 GB of WAL a day for a 1.8 GB database (2026-11-19). Compressed
   # full-page images and sparser checkpoints cut what reaches Garage. A

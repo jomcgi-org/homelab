@@ -842,3 +842,132 @@ func TestPlannerResultRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestTriageDeliverySnapshot(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.gh = newFakeGitHub()
+	v.cfg.Bindings[0].Review = dispatch.ReviewPolicy{MaxReviewRounds: 2, MaxRebaseRounds: 3, MaxRecuts: 1}
+	v.e = v.engine("delivery-snapshot")
+	v.tick(v.e)
+	// One more capped item than the snapshot limit. The third item has
+	// spent its grant and re-cut, and the fourth PR is held.
+	_, err := v.st.DB.Exec(`WITH work AS (
+ INSERT INTO work_item(binding_name,issue_id,issue_key,branch,agent_key,kagent_namespace,kagent_agent,state,review_rounds,rebase_rounds,granted_rounds,recuts)
+ SELECT 'homelab',i,'HOME-'||i,'factory/HOME-'||i,'coder','factory','coder','review',CASE WHEN i IN (5,22) THEN 0 ELSE 3 END,CASE WHEN i=22 THEN 0 ELSE 3 END,(i=3)::int,(i=3)::int
+ FROM generate_series(1,22) i ORDER BY i RETURNING id,issue_id)
+ INSERT INTO pull_request(work_item_id,number,node_id,head_sha,state,held_since)
+ SELECT id,issue_id,'pr'||issue_id,'head','open',CASE WHEN issue_id=4 THEN now() END FROM work`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.st.DB.Exec(`INSERT INTO run(id,agent_key,issue_key,trigger,prompt,system_prompt,attempt,state,created_at)
+ VALUES (800,'coder','HOME-2','recut','','',1,'closed',$1),
+ (801,'coder','HOME-1','recut','','',1,'closed',$2)`, v.cfg.Now().Add(-6*24*time.Hour), v.cfg.Now().Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.st.DB.Exec(`INSERT INTO run(id,agent_key,work_item_id,issue_id,issue_key,trigger,prompt,system_prompt,attempt,state,origin,round_head_sha,updated_at)
+ SELECT 802,'coder',id,issue_id,issue_key,'review','','',1,'closed','connector','head',$1 FROM work_item WHERE issue_id=22`, v.cfg.Now().Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := v.e.TriageSnapshot(v.ctx, "delivery-eligibility", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct {
+		Delivery []struct {
+			Key string
+			Ops []string
+		}
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Delivery) != 21 {
+		t.Fatalf("delivery rows = %d", len(snapshot.Delivery))
+	}
+	stalled := snapshot.Delivery[20]
+	if stalled.Key != "HOME-22" || strings.Join(stalled.Ops, ",") != "recut" {
+		t.Fatalf("below-cap idle row = %+v, want HOME-22 with recut", stalled)
+	}
+	for i, item := range snapshot.Delivery[:20] {
+		want := "grant_round,recut"
+		switch i + 1 {
+		case 2:
+			want = "grant_round"
+		case 3, 4:
+			want = ""
+		case 5:
+			want = "recut"
+		}
+		if item.Key != fmt.Sprintf("HOME-%d", i+1) || item.Ops == nil || strings.Join(item.Ops, ",") != want {
+			t.Fatalf("delivery row %d = %+v, want ops %q", i, item, want)
+		}
+	}
+}
+
+func TestPlannerResumesUnsentLegacyTriageSnapshot(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"recut"}
+	v.cfg.Bindings[0].Review.MaxReviewRounds = 2
+	v.e = v.engine("resume-legacy")
+	v.tick(v.e)
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, AssigneeUserID: "joe-id"}
+	_, err := v.st.DB.Exec(`INSERT INTO work_item(binding_name,issue_id,issue_key,branch,agent_key,kagent_namespace,kagent_agent,state,review_rounds)
+ VALUES ('homelab',1,'HOME-1','factory/HOME-1','coder','factory','coder','review',2)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.cron(900, planner.RunPromptPrefix+"smoke")
+	run, err := v.its.Claim(v.ctx, "planner")
+	if err != nil || run == nil {
+		t.Fatalf("claim = %v, %v", run, err)
+	}
+	if err := v.e.HandlePlannerClaim(v.ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `{"Delivery":["HOME-1"],"Index":[["HOME-1","low","Todo","","",1,"old"]]}`
+	var id string
+	if err := v.st.DB.QueryRow(`UPDATE planner_run SET triage_snapshot=$1
+ WHERE itsaplan_run_id=900 AND send_started_at IS NULL RETURNING run_id`, legacy).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 1 {
+		t.Fatalf("sends = %d", len(sends))
+	}
+	_, block, ok := strings.Cut(sends[0].msg.Parts[0].Text, planner.EvidenceOpen+"\n> ")
+	sent, _, closed := strings.Cut(block, "\n"+planner.EvidenceClose)
+	if !ok || !closed {
+		t.Fatal("missing triage evidence block")
+	}
+	var stored string
+	if err := v.st.DB.QueryRow(`SELECT triage_snapshot FROM planner_run WHERE run_id=$1`, id).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	for source, raw := range map[string]string{"sent": sent, "stored": stored} {
+		var snapshot struct {
+			FormatVersion int
+			Delivery      []struct {
+				Key string
+				Ops []string
+			}
+			Index [][]json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+			t.Fatalf("%s snapshot: %v", source, err)
+		}
+		if snapshot.FormatVersion != 1 || len(snapshot.Delivery) != 1 || snapshot.Delivery[0].Key != "HOME-1" ||
+			snapshot.Delivery[0].Ops == nil || len(snapshot.Delivery[0].Ops) != 0 {
+			t.Errorf("%s version %d, delivery %+v; want version 1 and HOME-1 with empty ops (no open PR)", source, snapshot.FormatVersion, snapshot.Delivery)
+		}
+		if len(snapshot.Index) != 1 || len(snapshot.Index[0]) != 8 || string(snapshot.Index[0][0]) != `"HOME-1"` || string(snapshot.Index[0][7]) != "true" {
+			t.Errorf("%s index = %s; want human-owned HOME-1", source, snapshot.Index)
+		}
+	}
+}

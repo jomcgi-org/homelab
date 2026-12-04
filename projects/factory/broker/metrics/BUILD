@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/broker/metrics",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/factory/broker/toolmetrics",
         "//projects/shared/go/tokenbroker/metrics",
         "@com_github_prometheus_client_golang//prometheus",
     ],

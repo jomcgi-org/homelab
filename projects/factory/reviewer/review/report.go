@@ -3,6 +3,8 @@
 package review
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -59,6 +61,8 @@ type InvariantScopeAnswer struct {
 // Report is the reviewer agent's findings and optional activation assessment.
 // The service decides the conclusion; any verdict the agent declares is ignored.
 type Report struct {
+	ModelRuns        []modelRun        `json:"model_runs,omitempty"`
+	SimulationHead   string            `json:"simulation_head,omitempty"`
 	SemgrepDecisions []semgrepDecision `json:"-"`
 	acknowledged     map[string]string
 	InvariantScopes  []InvariantScopeAnswer `json:"-"`
@@ -129,6 +133,11 @@ type Finding struct {
 	// the re-report rule, so an unclear answer cannot lower a not_met to a
 	// severity a note can justify.
 	Verdict string `json:"-"`
+	// Advisory marks a criterion finding the service rendered low on a docs,
+	// test or spike head (goalFindings, HOME-1127); the agent cannot set it.
+	// Reported again after it blocked an earlier head, it stays low: the
+	// head's class decides, not the earlier severity.
+	Advisory bool `json:"-"`
 }
 
 // Previous is the agent's account of a previous round's blocking finding.
@@ -633,7 +642,8 @@ const MaxLow = 5
 // justified high or a "decision:" medium without such a comment, a
 // justification without a note) still blocks. A previous
 // finding reported again keeps the higher of its two severities unless it
-// is marked fixed or withdrawn. A previous human-gate finding that is not
+// is marked fixed or withdrawn, or the service renders it as an advisory
+// criterion finding of a docs, test or spike head (HOME-1127). A previous human-gate finding that is not
 // fixed or withdrawn is a human-gate finding of this head too: only a
 // person's approval of this head clears it.
 func Assess(r *Report, prior []Finding) Assessment {
@@ -717,7 +727,7 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 	current := map[string]bool{}
 	low := 0
 	for _, f := range r.Findings {
-		if p, was := priorByID[f.ID]; was && f.Verdict != goalLive && f.Verdict != goalOwned && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
+		if p, was := priorByID[f.ID]; was && f.Verdict != goalLive && f.Verdict != goalOwned && !f.Advisory && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
 			reason[f.ID] = fmt.Sprintf("reported again as %s; it keeps its earlier severity", f.Severity)
 			f.Severity = p.Severity
 		}
@@ -1169,6 +1179,7 @@ var stateRE = regexp.MustCompile(`<!-- factory-review:state v([12]) ([A-Za-z0-9+
 // findings and human gate on the completed check. The next round must
 // account for the findings; only a person clears the human gate.
 type State struct {
+	ModelDigest        string                       `json:"model_digest,omitempty"`
 	Exposures          []Finding                    `json:"exposures,omitempty"` // Accepted under this state's IssueDigest.
 	PendingResolutions map[string]string            `json:"pending_resolutions,omitempty"`
 	OptionalIDs        []string                     `json:"optional_ids,omitempty"`
@@ -1228,6 +1239,9 @@ type State struct {
 	// Trace records the review's root span while its check is in progress.
 	// A worker that reattaches to the check after a restart continues it.
 	Trace *TraceState `json:"trace,omitempty"`
+	// Fidelity is the observe-mode record of weakened TLA+ model checks
+	// (fidelity_observe.go). Nothing reads it to decide a verdict.
+	Fidelity *FidelityObservation `json:"fidelity,omitempty"`
 }
 
 // TraceState is a review root span that a later process can continue.
@@ -1726,6 +1740,11 @@ func encodeState(st State) string {
 		return statePrefix + base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(b.String()))) + stateSuffix
 	}
 	out := enc(st)
+	if len(out) > maxState && st.Fidelity != nil {
+		// The observe-mode record goes first, so it never costs a finding.
+		st.Fidelity = nil
+		out = enc(st)
+	}
 	if len(out) > maxState && len(st.OptionalIDs) > 0 {
 		st.OptionalIDs = nil
 		out = enc(st)
@@ -1811,7 +1830,7 @@ func encodeState(st State) string {
 			gate = &c
 		}
 		checkpoint := State{
-			Incomplete: true, Overflow: true, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
+			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
 			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
@@ -2108,4 +2127,118 @@ func optionalReviewIDs(prior []string, r *Report, a Assessment) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+type modelRun struct {
+	Head, Mode, Config, Input, Status, Trace, Invariant string
+}
+
+var (
+	modelConfig = regexp.MustCompile(`^(work_item_writer|reaper_lease|pool_sweep)(_[a-z0-9_]+)?\.cfg$`)
+	modelTrace  = regexp.MustCompile(`^[a-zA-Z0-9_-]+\.jsonl?$`)
+)
+
+// Each model declares these expected invariants in its specs/BUILD.
+var expectedModelViolation = map[string]string{
+	"reaper_lease_witness.cfg":                     "NoLeaseAfterRelease",
+	"reaper_lease_bug_bare_close.cfg":              "IdleConnHoldsNoLock",
+	"reaper_lease_bug_bare_close_stacked.cfg":      "LockDepthAtMostOne",
+	"reaper_lease_bug_bare_close_unacquirable.cfg": "LeaseAcquirableWhenUnowned",
+	"pool_sweep_witness.cfg":                       "NoOldChildDoomed",
+	"pool_sweep_bug_prune_without_grace.cfg":       "NoLostChild",
+	"pool_sweep_bug_prune_without_grace_swept.cfg": "NoFreshChildDoomed",
+	"pool_sweep_bug_short_grace.cfg":               "NoLostChild",
+	"work_item_writer_bug_close_on_timeout.cfg":    "ClosedMeansStopped",
+	"work_item_writer_bug_expiry_without_scan.cfg": "ClosedMeansStopped",
+	"work_item_writer_bug_no_cancel_fence.cfg":     "OneActiveWriter",
+	"work_item_writer_bug_rerender_retry.cfg":      "RetransmitSameBytes",
+	"work_item_writer_bug_late_send.cfg":           "OneActiveWriter",
+	"work_item_writer_witness.cfg":                 "NoReassignedTurnAfterTakeover",
+}
+
+func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
+	required := map[string]bool{}
+	for _, m := range reviewModels {
+		if !m.touched(files) {
+			continue
+		}
+		cfg := m.name + ".cfg"
+		required["check/"+cfg+"/"] = true
+		required["simulate/"+cfg+"/"] = true
+		for _, f := range files {
+			name, ok := strings.CutPrefix(f.Path, m.dir)
+			if !ok || f.Status == "removed" {
+				continue
+			}
+			if m.config(name) {
+				required["check/"+name+"/"] = true
+			}
+			if modelTrace.MatchString(name) {
+				required["conform/"+cfg+"/"+name] = true
+			}
+		}
+	}
+	var violated bool
+	seen := map[string]bool{}
+	for _, run := range r.ModelRuns {
+		if run.Head != head || !modelConfig.MatchString(run.Config) ||
+			(run.Mode != "check" && run.Mode != "simulate" && run.Mode != "conform") ||
+			(run.Mode == "conform" && !modelTrace.MatchString(run.Input)) || (run.Mode != "conform" && run.Input != "") {
+			return errors.New("invalid or stale model evidence")
+		}
+		key := run.Mode + "/" + run.Config + "/" + run.Input
+		if seen[key] {
+			return errors.New("duplicate model evidence")
+		}
+		seen[key] = true
+		delete(required, key)
+		expected := expectedModelViolation[run.Config]
+		if run.Status == "violation" {
+			trace, err := base64.StdEncoding.DecodeString(run.Trace)
+			if err != nil || len(trace) == 0 || len(trace) > 32768 || !json.Valid(trace) {
+				return errors.New("incomplete model counterexample")
+			}
+			if expected != "" && run.Invariant == expected && run.Mode == "check" {
+				continue
+			}
+			replay := fmt.Sprintf("factory-model %s %s --config %s", head, run.Mode, run.Config)
+			if run.Input != "" {
+				replay += " --trace=" + run.Input
+			}
+			m := modelForConfig(run.Config)
+			path := m.dir + m.name + ".tla"
+			id := path + ":" + run.Mode + "-" + strings.TrimSuffix(run.Config, ".cfg")
+			if run.Input != "" {
+				id += "-" + run.Input
+			}
+			detail := "Replay: " + replay + ". JSON trace (base64): " + run.Trace
+			if len(detail) > maxDetail {
+				var zipped bytes.Buffer
+				writer := gzip.NewWriter(&zipped)
+				_, _ = writer.Write(trace)
+				_ = writer.Close()
+				detail = "Replay: " + replay + ". JSON trace (gzip+base64): " + base64.StdEncoding.EncodeToString(zipped.Bytes())
+				if len(detail) > maxDetail {
+					detail = fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Retrieve model_runs[].trace from the original review task identified in the check footer and base64-decode the matching receipt.", replay, sha256.Sum256(trace))
+				}
+			}
+			r.Findings = append(r.Findings, Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail})
+			violated = true
+		} else if run.Status != "complete" || (expected != "" && run.Mode == "check") {
+			return errors.New("incomplete model run")
+		}
+	}
+	if !violated && (len(required) != 0 || r.SimulationHead != head) {
+		return errors.New("missing completed head-bound model or simulation evidence")
+	}
+	return nil
+}
+
+func modelForConfig(config string) reviewModel {
+	for _, m := range reviewModels {
+		if m.config(config) {
+			return m
+		}
+	}
+	return reviewModel{}
 }

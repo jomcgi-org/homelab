@@ -97,6 +97,7 @@ def test_declared_paths_service_api_and_peers(chart):
     config = values()
     app = config["workloads"]["app"]
     app.update(
+        replicas=2,
         kubernetesApi=True,
         writablePaths=[{"name": "tmp", "mountPath": "/tmp", "sizeLimit": "16Mi"}],
         service={"ports": [{"name": "http", "port": 8080, "targetPort": "http"}]},
@@ -328,6 +329,21 @@ def test_individual_workload_entry_points(chart, kind):
     else:
         if kind == "cronjob":
             spec = spec["jobTemplate"]["spec"]
+        assert spec["activeDeadlineSeconds"] == 3600
+        config["workloads"]["app"]["activeDeadlineSeconds"] = 7200
+        spec = objects(render(chart, config))[f"{key}/app"]["spec"]
+        if kind == "cronjob":
+            spec = spec["jobTemplate"]["spec"]
+        assert spec["activeDeadlineSeconds"] == 7200
+        config["workloads"]["app"]["activeDeadlineSeconds"] = "7200"
+        result = render(chart, config)
+        assert result.returncode != 0
+        assert "activeDeadlineSeconds must be a positive integer" in result.stderr
+        for oversized in (2**63, 10**19):
+            config["workloads"]["app"]["activeDeadlineSeconds"] = oversized
+            result = render(chart, config)
+            assert result.returncode != 0
+            assert "activeDeadlineSeconds must be at most" in result.stderr
         assert spec["backoffLimit"] == 0
         assert spec["template"]["spec"]["restartPolicy"] == "Never"
 
@@ -506,7 +522,7 @@ def test_every_mirror_job_stops_before_the_writer_retention(chart):
         assert job["backoffLimit"] == 1, name
         # The writer rule adds the default 30-second termination grace.
         assert "terminationGracePeriodSeconds" not in job["template"]["spec"], name
-    assert "activeDeadlineSeconds" not in jobs["app"]
+    assert jobs["app"]["activeDeadlineSeconds"] == 3600
 
 
 def test_private_bucket_and_custom_schedule(chart):
@@ -702,9 +718,13 @@ CHECK = b"a listed payload left Garage before the copy"
 class Mirror:
     """One mirror job, its Garage bucket and its R2 prefix, as directories."""
 
-    def __init__(self, chart, tmp_path, name, source, repair_cache_key=None):
+    def __init__(
+        self, chart, tmp_path, name, source, repair_cache_key=None, retain=False
+    ):
         config = bucket_config()
         entry = {"bucket": "hikes", "r2Prefix": "hikes", "manifestName": name}
+        if retain:
+            entry["retainPrevious"] = True
         if repair_cache_key is not None:
             entry["repairCacheKey"] = repair_cache_key
         config["buckets"][0]["public"]["sources"] = [entry]
@@ -1422,3 +1442,22 @@ def test_namespace_policy_override(chart):
     policy["enabled"] = False
     docs = objects(render(chart, config))
     assert {"ResourceQuota/consumer", "LimitRange/consumer"}.isdisjoint(docs)
+
+
+def test_reader_after_source_retention_expires(chart, tmp_path):
+    mirror = Mirror(chart, tmp_path, "latest.json", True, retain=True)
+    ledger = "retention.json"
+    (mirror.bucket / ledger).write_text("{}")
+    first = write_generation(mirror.bucket, 1, mirror.name)
+    assert mirror.run().returncode == 0
+    second = write_generation(mirror.bucket, 2, mirror.name)
+    for key in first:
+        (mirror.bucket / key).unlink()
+        os.utime(mirror.public() / key, (1, 1))
+    assert mirror.run().returncode == 0
+    assert mirror.view() == second
+    assert mirror.stored() == first | second | {mirror.name}
+    for key in first | second:
+        os.utime(mirror.public() / key, (1, 1))
+    assert mirror.run().returncode == 0
+    assert mirror.stored() == second | {mirror.name}

@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "fix_verdict.tla",
+  "anchors": [
+    {
+      "name": "File",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner.go",
+      "symbol": "Engine.preparePlannerResult",
+      "body": "sha256:f035c5eb9a783ac7cfca24835c1811aa48841c3a4711d8bff3ae3442f1f9343f",
+      "callee_slice": "sha256:1acbd3664ad3ad56336eeca2f74c9a6cc47ff48f54918b06fff281bcd76f112b",
+      "callees": {
+        "Engine.plannerCovered": "sha256:00fb300eb88c532794c25185446cba8f2a71c961efded77ac6a65b40e36a773a",
+        "Engine.plannerSchedule": "sha256:2f68a86fc921c948f53efee0d9e3353a961b5afc68b01dfdddcdfe65a1d1dea7",
+        "Engine.scheduleActions": "sha256:f32a3a96e477554614f77b3c78f38fd1a9b48a1f246baac7d87183007b7b44c3",
+        "recordTriageActions": "sha256:39977c36401aacc29e1e61ac7723b4dbbcfe93c1a79c63b7c33ed915c0cb5764",
+        "triageTargets": "sha256:001e7318e5e8a7bdb4c6806fcefce44091bd67fcd4fe3529e6d4dbfe199c14f3"
+      }
+    },
+    {
+      "name": "File",
+      "kind": "action",
+      "file": "projects/factory/connector/store/fix_verdicts.go",
+      "symbol": "FixAdmission.Admits",
+      "body": "sha256:9d3085ffdfc008b4e84a183f7e0c9569664a12db207c51a8fe61aa936db70779",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "File",
+      "kind": "action",
+      "file": "projects/factory/connector/store/fix_verdicts.go",
+      "symbol": "FixAdmissions",
+      "body": "sha256:63f0018e3e915039760f7a8e9d426c192d105f24b7cadf69c9538426b1a1a8d7",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "File",
+      "kind": "action",
+      "file": "projects/factory/connector/store/fix_verdicts.go",
+      "symbol": "RecordFix",
+      "body": "sha256:280fcd9024b8eb10864299335d48d8534633af79b9625b938c70b66513a78e03",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Merge",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.advanceFiledFix",
+      "body": "sha256:b4bc1ce62d135c5496f6a32a45359bf8485496bf9b09a07dff20c4f4afa7a41e",
+      "callee_slice": "sha256:99923b07aeaea182fc1ec3ddada6926740224c5e89f67bf53d8ca33a7e364d6a",
+      "callees": {
+        "Engine.dropFix": "sha256:8ea2e7bea14020c7e38040b6de1cd967717fad72c02baaf60d0c1476c34ce969",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "columnNamed": "sha256:e2c81a8430138d6d70977738a36e6eeeaa07ec4df4f044427d1f482cb7e22680"
+      }
+    },
+    {
+      "name": "Stop",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.advanceFiledFix",
+      "body": "sha256:b4bc1ce62d135c5496f6a32a45359bf8485496bf9b09a07dff20c4f4afa7a41e",
+      "callee_slice": "sha256:99923b07aeaea182fc1ec3ddada6926740224c5e89f67bf53d8ca33a7e364d6a",
+      "callees": {
+        "Engine.dropFix": "sha256:8ea2e7bea14020c7e38040b6de1cd967717fad72c02baaf60d0c1476c34ce969",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "columnNamed": "sha256:e2c81a8430138d6d70977738a36e6eeeaa07ec4df4f044427d1f482cb7e22680"
+      }
+    },
+    {
+      "name": "RevertBeforeRollout",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.verifyFixRollout",
+      "body": "sha256:367961d7ac77d0d8c54eb04644b54610b9244d78e39c111becb1a735f9ceef58",
+      "callee_slice": "sha256:be1502bc3eb5ae200079460d8b91581f792cc52960f3b107647f28f36cd8c488",
+      "callees": {
+        "Engine.dropFix": "sha256:8ea2e7bea14020c7e38040b6de1cd967717fad72c02baaf60d0c1476c34ce969",
+        "firstFixDeployment": "sha256:98dd80534f40fea75a0422a993ffd192bef79eca51e780cb761613921a0df68a"
+      }
+    },
+    {
+      "name": "Verify",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.verifyFixRollout",
+      "body": "sha256:367961d7ac77d0d8c54eb04644b54610b9244d78e39c111becb1a735f9ceef58",
+      "callee_slice": "sha256:be1502bc3eb5ae200079460d8b91581f792cc52960f3b107647f28f36cd8c488",
+      "callees": {
+        "Engine.dropFix": "sha256:8ea2e7bea14020c7e38040b6de1cd967717fad72c02baaf60d0c1476c34ce969",
+        "firstFixDeployment": "sha256:98dd80534f40fea75a0422a993ffd192bef79eca51e780cb761613921a0df68a"
+      }
+    },
+    {
+      "name": "Verify",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "firstFixDeployment",
+      "body": "sha256:98dd80534f40fea75a0422a993ffd192bef79eca51e780cb761613921a0df68a",
+      "callee_slice": "sha256:8cf94c09c35da81eedc0fc350e4a69353d1f10f180906bd7034101200f132b4f",
+      "callees": {
+        "deploymentHolds": "sha256:f592c53ae5eb3e13643dfeb90aeabf272e5714b363296f73ae29bc8573c45312"
+      }
+    },
+    {
+      "name": "Extend",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.decideFix",
+      "body": "sha256:8f02df5e18fd3c008299522dca596c4add70eca28dd47876a6fa8da552c08b97",
+      "callee_slice": "sha256:a85312ed67081e044f9577568f1a8e0284d77878b715552c8b80b01450a925b1",
+      "callees": {
+        "Engine.readFixFacts": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
+        "Engine.writeFixVerdict": "sha256:ac8fbcc85b5050b00576bbe0014d27f5d5e5448ea18de8fbfbe8594ba496df65"
+      }
+    },
+    {
+      "name": "Compute",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.decideFix",
+      "body": "sha256:8f02df5e18fd3c008299522dca596c4add70eca28dd47876a6fa8da552c08b97",
+      "callee_slice": "sha256:a85312ed67081e044f9577568f1a8e0284d77878b715552c8b80b01450a925b1",
+      "callees": {
+        "Engine.readFixFacts": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
+        "Engine.writeFixVerdict": "sha256:ac8fbcc85b5050b00576bbe0014d27f5d5e5448ea18de8fbfbe8594ba496df65"
+      }
+    },
+    {
+      "name": "Compute",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.readFixFacts",
+      "body": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Compute",
+      "kind": "action",
+      "file": "projects/factory/connector/planner/fixverdict.go",
+      "symbol": "ClassifyFix",
+      "body": "sha256:aa52ea2fabd715687129761eaeb592ff5da0b9e4201bd05901deedb43f226b34",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Write",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.writeFixVerdict",
+      "body": "sha256:ac8fbcc85b5050b00576bbe0014d27f5d5e5448ea18de8fbfbe8594ba496df65",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "firstFixDeployment",
+      "body": "sha256:98dd80534f40fea75a0422a993ffd192bef79eca51e780cb761613921a0df68a",
+      "callee_slice": "sha256:8cf94c09c35da81eedc0fc350e4a69353d1f10f180906bd7034101200f132b4f",
+      "callees": {
+        "deploymentHolds": "sha256:f592c53ae5eb3e13643dfeb90aeabf272e5714b363296f73ae29bc8573c45312"
+      }
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "deploymentHolds",
+      "body": "sha256:f592c53ae5eb3e13643dfeb90aeabf272e5714b363296f73ae29bc8573c45312",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A3",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.readFixFacts",
+      "body": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A4",
+      "kind": "assumption",
+      "file": "projects/factory/connector/store/fix_verdicts.go",
+      "symbol": "Store.MeasureFix",
+      "body": "sha256:bf689778b476df45e60a29eb3e52013f60a34ca9563b9d9db727109da5f16a96",
+      "callee_slice": "sha256:61fee1200e9d31741217673e67c59eb8f49d5f1ac10d5bb516ad43ea8c3ed103",
+      "callees": {
+        "FixMetricValue": "sha256:d3a805c21117b09e9dc46a3354fe27808976c32ac005e1ebea78d46632d5213d",
+        "Store.MetricsWindowFor": "sha256:833284ab212aa968a356a9cdc04d0a66136093da8a4f7a9009b55302fc225309"
+      }
+    },
+    {
+      "name": "A5",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/fix_verdicts.go",
+      "symbol": "Engine.stepFixVerdicts",
+      "body": "sha256:df161f2d4919e7bee0565120ff07419262f3a9718df8998ab21225b62c8126f7",
+      "callee_slice": "sha256:775d821f70693cc096af49538d9232b7f2cc7720936ba4053392852e77614b8b",
+      "callees": {
+        "Engine.advanceFiledFix": "sha256:b4bc1ce62d135c5496f6a32a45359bf8485496bf9b09a07dff20c4f4afa7a41e",
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5",
+        "Engine.commentFix": "sha256:927e9eb6edec0c171cc36d44daba29d092ff0063731fcb5adb03db0b44603cd6",
+        "Engine.decideFix": "sha256:8f02df5e18fd3c008299522dca596c4add70eca28dd47876a6fa8da552c08b97",
+        "Engine.fixChecked": "sha256:9c9fb065f101343aa3bc4bbda3b7612f083c6ca0a56eb6a45dcfc85dd2dfbc1b",
+        "Engine.verifyFixRollout": "sha256:367961d7ac77d0d8c54eb04644b54610b9244d78e39c111becb1a735f9ceef58",
+        "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"
+      }
+    }
+  ]
+}

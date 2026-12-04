@@ -122,7 +122,7 @@ already-closed result endpoint cannot accept. For example, a shared run with
 300 tokens and a connector-only revision with 200 produce **500**, not 300
 or 800. Cached input is already part of input and is not added again.
 
-The query targets the [pinned itsaplan v1.10.0 schema](https://github.com/croffasia/itsaplan/blob/6c7c2fe2cb9d810d29c68e054de25876b47434f8/packages/db/src/schema/app.ts).
+The query targets the [pinned itsaplan v1.13.0 schema](https://github.com/croffasia/itsaplan/blob/52f87275434853618e8852085d22461d92c33a83/packages/db/src/schema/app.ts).
 `tests/itsaplan/token-usage.test.ts` runs the command after both databases'
 migrations and sends measured and unmeasured results through the real API.
 A report row is one issue, even if it reached Done more than once. Run the

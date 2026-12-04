@@ -159,7 +159,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (pod) (pod_memory_working_set_bytes{job=\"kubelet-resource\",namespace=\"factory-r-homelab\",pod=~\"homelab-codex-.*\"})",
+          "expr": "max by (pod) (pod_memory_working_set_bytes{job=\"kubelet-resource\",namespace=\"factory-r-homelab\",pod=~\"(homelab-codex|factory-agents)-.*\"})",
           "legendFormat": "{{pod}} observed",
           "range": true
         },

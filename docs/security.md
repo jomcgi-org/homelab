@@ -51,8 +51,10 @@ database role and no backend route.
   fails the posts generator on in-cluster hostnames, private addresses, node
   and brick names, bucket URIs, 1Password references and secret-shaped
   assignments. The PR content scan in `buildbuddy.yaml` reports the same
-  markers. It is a fixed marker list: an identifier matching no marker
-  publishes verbatim. #5275 closed completed for that content gate; this
+  markers. Only the 1Password admission list may add vault item paths
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162)).
+  It is a fixed marker list: an identifier matching no marker publishes
+  verbatim. #5275 closed completed for that content gate; this
   residual limitation has no open tracker.
 
 The hub public tier (`monolith-public`, `public_reader` on `monolith-pg`) is
@@ -97,7 +99,7 @@ a convention this document asks for and nothing enforces.
 | Published doc content | `public_content.py` in the Format stage | live in CI, marker list only |
 | Retired ADR path guard | `bazel/tools/format/doc_links/check_doc_links.py` | live in CI |
 | STPA security rows carry `status` and `issue` | the validator in `docs/agents/stpa.md` BLOCK A | at authoring time |
-| Em-dashes, `docs/plans/` writes | PreToolUse hooks in `.claude/settings.json`, `bazel/tools/hooks/` | Claude-side only; a hand edit or any other agent bypasses them |
+| Em-dashes, writes to the retired plans directory | PreToolUse hooks in `.claude/settings.json`, `bazel/tools/hooks/` | Claude-side only; a hand edit or any other agent bypasses them |
 | Chart `version:` and `targetRevision:` moved on a branch | `bazel/tools/ci/chart_version_guard.py` in PR checks | every author; lowering a pin (the revert lever) is allowed |
 | `kubectl` read-only (Claude may write to the factory home cluster with a `KUBECONFIG=~/.kube/factory.yaml` prefix while it is bootstrapped) | `bazel/tools/hooks/block-kubectl-mutate.sh` for Claude's shell; `source_ratchet.py` for writes committed into scripts | no agent-identity RBAC yet, so another agent's shell is unguarded |
 | Hand-pinned digests on repo-built images, in-cluster URLs in source, sync Session I/O in `async def` | `bazel/tools/ci/source_ratchet.py` in PR checks | new instances only; existing ones grandfathered; `ratchet-allow` opt-outs visible in review |

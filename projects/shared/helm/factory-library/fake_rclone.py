@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import sys
+import time
 
 args = sys.argv[1:]
 state = os.environ["FAKE_STATE"]
@@ -35,12 +36,20 @@ roots = json.loads(os.environ["FAKE_REMOTES"])
 FLAGS = {
     "lsf": {"--exclude": True, "--include": True, "--max-depth": True},
     "cat": {},
+    "touch": {"--no-create": False},
     "lsjson": {"--stat": False, "--metadata": False},
     "copy": {"--exclude": True, "--header-upload": True},
     "copyto": {"--ignore-times": False, "--header-upload": True},
     "delete": {"--include": True, "--files-from-raw": True},
 }
-FLAGS["lsf"].update({"-R": False, "--files-only": False})
+FLAGS["lsf"].update(
+    {
+        "--min-age": True,
+        "--use-server-modtime": False,
+        "-R": False,
+        "--files-only": False,
+    }
+)
 assert command in FLAGS, "unexpected command " + command
 paths, flags = [], {}
 i = 0
@@ -151,9 +160,18 @@ if command == "lsf":
         names = {name for name in names if "/" not in name}
     if flag("--include"):
         names = {name for name in names if matches(name, flag("--include"))}
+    if flag("--min-age"):
+        assert flag("--min-age") == ["25h"] and flag("--use-server-modtime")
+        names = {
+            n
+            for n in names
+            if time.time() - os.stat(os.path.join(root, n)).st_mtime >= 25 * 3600
+        }
     for name in sorted(names):
         if not matches(name, flag("--exclude")):
             print(name)
+elif command == "touch":
+    os.utime(local(paths[0])[1], None)
 elif command == "cat":
     sys.stdout.buffer.write(open(local(paths[0])[1], "rb").read())
 elif command == "lsjson":

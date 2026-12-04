@@ -68,3 +68,60 @@ func TestWeightedAssignment(t *testing.T) {
 		}
 	}
 }
+
+func TestComplexityAssignment(t *testing.T) {
+	routes := []ComplexityRoute{{"sol-high", "sol-medium"}, {"sol-high", "sol-medium"}, {"astra-medium", "sol-high"}, {"astra-high", "astra-medium"}, {"control", "astra-high"}}
+	m := ComplexityMap{"v1", routes}
+	arms := []Arm{{Name: "control", Weight: 2}, {Name: "sol-medium", Weight: 1}, {Name: "sol-high"}, {Name: "astra-medium"}, {Name: "astra-high"}}
+	for i, route := range routes {
+		labels := []string{"complexity:" + strconv.Itoa(i+1)}
+		cheaper := 0
+		for n := 0; n < 1000; n++ {
+			key := "HOME-" + strconv.Itoa(n)
+			arm, rating := m.Select(key, arms, labels)
+			again, _ := m.Select(key, arms, labels)
+			if rating != i+1 || arm != again {
+				t.Fatalf("unstable or wrong rating for %s: %s %d", key, arm, rating)
+			}
+			switch arm {
+			case route.Cheaper:
+				cheaper++
+			case route.Arm:
+			default:
+				t.Fatalf("unexpected arm %s", arm)
+			}
+		}
+		if cheaper < 75 || cheaper > 125 {
+			t.Fatalf("rating %d stepped down %d/1000", i+1, cheaper)
+		}
+	}
+	for n := 0; n < 100; n++ {
+		key := "HOME-" + strconv.Itoa(n)
+		for _, labels := range [][]string{nil, {"complexity:6"}, {"complexity:x"}, {"complexity:1"}} {
+			// Only the two weighted arms exist here. The rating-1 base is absent.
+			got, _ := m.Select(key, arms[:2], labels)
+			if want := SelectArm(key, arms[:2]); got != want {
+				t.Fatalf("%s %v: got %s want %s", key, labels, got, want)
+			}
+		}
+	}
+}
+
+func TestComplexityRollback(t *testing.T) {
+	m := ComplexityMap{"v1", []ComplexityRoute{{"sol-high", "sol-medium"}}}
+	key := "HOME-123"
+	if m.CanRoute(key, nil) {
+		t.Fatal("staged arms should skip label lookup")
+	}
+	arms := []Arm{{Name: "control", Weight: 100}, {Name: "sol-high"}, {Name: "sol-medium"}}
+	if !m.CanRoute(key, arms) {
+		t.Fatal("installed trial arms should enable label lookup")
+	}
+	m = ComplexityMap{}
+	if m.CanRoute(key, arms) {
+		t.Fatal("rollback should skip label lookup")
+	}
+	if arm, rating := m.Select(key, arms, []string{"complexity:1"}); arm != "control" || rating != 0 {
+		t.Fatalf("rollback assigned %s, rating %d", arm, rating)
+	}
+}

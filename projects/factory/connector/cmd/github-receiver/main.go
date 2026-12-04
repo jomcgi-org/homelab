@@ -13,30 +13,42 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
+	"golang.org/x/sync/semaphore"
 )
 
 const limit = 25 << 20
 
+// budget bounds the request bytes one pod holds at once. GitHub sends a
+// burst of check and status events for each CI run and does not retry a
+// failed delivery, so a request waits up to wait for room instead of
+// failing. Most payloads are under 100 KiB, so 64 MiB admits hundreds at
+// once; more load scales the Deployment out.
+const (
+	budget = 64 << 20
+	wait   = 5 * time.Second
+)
+
 var (
 	guid = regexp.MustCompile("^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$")
 	sha  = regexp.MustCompile("^[0-9a-f]{40}$")
+	// GitHub names each merge group's ref after the PR it adds.
+	queueRef = regexp.MustCompile("^refs/heads/gh-readonly-queue/[^ ]+/pr-([1-9][0-9]*)-[0-9a-f]{40}$")
 )
 
 type (
-	app struct {
-		id, installation int64
-		secret           []byte
-	}
 	ref struct{ SHA, Ref string }
 	pr  struct {
 		Number     int64
 		State      string
 		Merged     bool
+		Draft      bool
+		Labels     []struct{ Name string }
 		Head, Base ref
 		Updated    time.Time `json:"updated_at"`
 	}
@@ -50,10 +62,9 @@ type (
 		Started                  time.Time `json:"started_at"`
 	}
 	payload struct {
-		Repository   struct{ ID int64 }
-		Installation struct{ ID int64 }
-		PR           pr `json:"pull_request"`
-		Review       struct {
+		Repository struct{ ID int64 }
+		PR         pr `json:"pull_request"`
+		Review     struct {
 			ID        int64
 			State     string
 			Commit    string    `json:"commit_id"`
@@ -64,11 +75,22 @@ type (
 		Suite               check `json:"check_suite"`
 		ID                  int64
 		SHA, Context, State string
-		Creator             struct{ Login string }
-		Group               struct {
-			Head string `json:"head_sha"`
-			Base string `json:"base_ref"`
+		// A status event has no creator field; its sender is the status creator.
+		Sender struct{ Login string }
+		Group  struct {
+			Head    string `json:"head_sha"`
+			Base    string `json:"base_ref"`
+			HeadRef string `json:"head_ref"`
 		} `json:"merge_group"`
+		Issue struct {
+			Number      int64
+			PullRequest *struct{} `json:"pull_request"`
+		}
+		Comment struct {
+			ID      int64
+			User    struct{ Login string }
+			Updated time.Time `json:"updated_at"`
+		}
 		Action, Ref, Before, After string
 	}
 )
@@ -80,6 +102,9 @@ type fact struct {
 	before  string
 }
 
+// stored lists the event types project keeps.
+var stored = map[string]bool{"pull_request": true, "pull_request_review": true, "check_run": true, "check_suite": true, "status": true, "merge_group": true, "push": true, "issue_comment": true}
+
 func project(kind string, p payload) (fact, bool) {
 	var f fact
 	switch kind {
@@ -88,7 +113,13 @@ func project(kind string, p payload) (fact, bool) {
 		if r.Number <= 0 || !sha.MatchString(r.Head.SHA) || r.Base.Ref == "" || r.Updated.IsZero() || (r.State != "closed" && r.State != "open") {
 			return f, false
 		}
-		f = fact{key: []any{r.Number}, data: map[string]any{"head": r.Head.SHA, "base": r.Base.Ref, "state": r.State, "merged": r.Merged}, version: r.Updated.UnixMicro()}
+		labels := make([]string, 0, len(r.Labels))
+		for _, l := range r.Labels {
+			labels = append(labels, l.Name)
+		}
+		sort.Strings(labels)
+		// Labels and draft state gate reviews, so a change to either wakes consumers.
+		f = fact{key: []any{r.Number}, data: map[string]any{"head": r.Head.SHA, "base": r.Base.Ref, "state": r.State, "merged": r.Merged, "draft": r.Draft, "labels": labels}, version: r.Updated.UnixMicro()}
 	case "pull_request_review":
 		r := p.Review
 		if p.PR.Number <= 0 || r.ID <= 0 || !sha.MatchString(r.Commit) || r.State == "" || r.User.Login == "" || r.Submitted.IsZero() {
@@ -115,18 +146,29 @@ func project(kind string, p payload) (fact, bool) {
 			f.version = t.UnixMicro()
 		}
 	case "status":
-		if !sha.MatchString(p.SHA) || p.Context == "" || p.Creator.Login == "" || p.State == "" || p.ID <= 0 {
+		if !sha.MatchString(p.SHA) || p.Context == "" || p.Sender.Login == "" || p.State == "" || p.ID <= 0 {
 			return f, false
 		}
-		f = fact{key: []any{p.SHA, p.Context, p.Creator.Login}, data: map[string]any{"state": p.State, "id": p.ID}, version: p.ID}
+		f = fact{key: []any{p.SHA, p.Context, p.Sender.Login}, data: map[string]any{"state": p.State, "id": p.ID}, version: p.ID}
 	case "merge_group":
 		if !sha.MatchString(p.Group.Head) || p.Group.Base == "" || (p.Action != "checks_requested" && p.Action != "destroyed") {
 			return f, false
 		}
 		f = fact{key: []any{p.Group.Head}, data: map[string]any{"action": p.Action, "base": p.Group.Base}}
+		if m := queueRef.FindStringSubmatch(p.Group.HeadRef); m != nil {
+			n, _ := strconv.ParseInt(m[1], 10, 64)
+			f.data["pr"] = n
+		}
 		if p.Action == "destroyed" {
 			f.version = 1
 		}
+	case "issue_comment":
+		// Only PR comments: a decision comment can change a review.
+		c := p.Comment
+		if p.Issue.Number <= 0 || c.ID <= 0 || c.User.Login == "" || c.Updated.IsZero() || p.Action == "" {
+			return f, false
+		}
+		f = fact{key: []any{p.Issue.Number, c.ID}, data: map[string]any{"author": c.User.Login, "deleted": p.Action == "deleted"}, version: c.Updated.UnixMicro()}
 	case "push":
 		if p.Ref != "refs/heads/main" || !sha.MatchString(p.After) || !sha.MatchString(p.Before) {
 			return f, false
@@ -138,11 +180,15 @@ func project(kind string, p payload) (fact, bool) {
 	return f, true
 }
 
+// source fills github_receipt.app. One repository webhook signs every
+// delivery, so the delivery GUID alone keys the receipt.
+const source = 0
+
 type saveFunc func(context.Context, int64, string, int64, string, fact) error
 
-func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc {
+func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFunc {
 	// Bound aggregate memory as well as the bytes read from each request.
-	slots := make(chan struct{}, 3)
+	held := semaphore.NewWeighted(budget)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/webhooks/github" || r.Method != "POST" {
 			w.WriteHeader(404)
@@ -152,13 +198,18 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 			w.WriteHeader(413)
 			return
 		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
+		size := r.ContentLength
+		if size <= 0 {
+			size = limit
+		}
+		admit, cancel := context.WithTimeout(r.Context(), wait)
+		err := held.Acquire(admit, size)
+		cancel()
+		if err != nil {
 			w.WriteHeader(503)
 			return
 		}
+		defer held.Release(size)
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
 			var size *http.MaxBytesError
@@ -171,27 +222,21 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 		}
 		sig, prefix := strings.CutPrefix(r.Header.Get("X-Hub-Signature-256"), "sha256=")
 		digest, err := hex.DecodeString(sig)
-		var matched app
-		if prefix && err == nil {
-			for _, a := range apps {
-				mac := hmac.New(sha256.New, a.secret)
-				mac.Write(body)
-				if hmac.Equal(mac.Sum(nil), digest) {
-					matched = a
-				}
-			}
-		}
-		if matched.id == 0 {
+		mac := hmac.New(sha256.New, secret)
+		mac.Write(body)
+		if !prefix || err != nil || !hmac.Equal(mac.Sum(nil), digest) {
 			w.WriteHeader(401)
 			return
 		}
 		kind, id := r.Header.Get("X-GitHub-Event"), r.Header.Get("X-GitHub-Delivery")
 		var p payload
-		if !guid.MatchString(id) || json.Unmarshal(body, &p) != nil || !repos[p.Repository.ID] || p.Installation.ID != matched.installation {
+		if !guid.MatchString(id) || json.Unmarshal(body, &p) != nil || !repos[p.Repository.ID] {
 			w.WriteHeader(400)
 			return
 		}
-		if kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" {
+		// The webhook sends every event type. Accept the ones no consumer reads,
+		// such as ping, without storing them, so GitHub does not mark them failed.
+		if !stored[kind] || kind == "push" && p.Ref != "" && p.Ref != "refs/heads/main" || kind == "issue_comment" && p.Issue.PullRequest == nil {
 			w.WriteHeader(204)
 			return
 		}
@@ -200,9 +245,11 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 			w.WriteHeader(400)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		// A save that GitHub stops waiting for still commits: GitHub does
+		// not retry, and the receipt makes a redelivery a no-op.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		defer cancel()
-		if save(ctx, matched.id, id, p.Repository.ID, kind, f) != nil {
+		if save(ctx, source, id, p.Repository.ID, kind, f) != nil {
 			w.WriteHeader(503)
 			return
 		}
@@ -211,13 +258,13 @@ func receiver(apps []app, repos map[int64]bool, save saveFunc) http.HandlerFunc 
 }
 
 func store(db *sql.DB) saveFunc {
-	return func(ctx context.Context, appID int64, id string, repo int64, kind string, f fact) error {
+	return func(ctx context.Context, src int64, id string, repo int64, kind string, f fact) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		res, err := tx.ExecContext(ctx, "INSERT INTO github_receipt VALUES ($1,$2) ON CONFLICT DO NOTHING", appID, id)
+		res, err := tx.ExecContext(ctx, "INSERT INTO github_receipt VALUES ($1,$2) ON CONFLICT DO NOTHING", src, id)
 		if err != nil {
 			return err
 		}
@@ -253,7 +300,8 @@ func store(db *sql.DB) saveFunc {
                 source_version = greatest(old.source_version, excluded.source_version),
                 refresh = old.refresh OR (excluded.source_version = old.source_version
                               AND ($2 <> 'push' OR old.fact->>'head' <> $6)),
-                change_version = excluded.change_version
+                change_version = excluded.change_version,
+                received_at = now()
             WHERE excluded.source_version > old.source_version OR
                 (excluded.source_version = old.source_version AND excluded.fact <> old.fact AND
                  (NOT old.refresh OR ($2 = 'push' AND old.fact->>'head' = $6)))`,
@@ -291,13 +339,7 @@ func mounted(dir, key string) []byte {
 }
 
 func main() {
-	var apps []app
-	for _, dir := range []string{"/etc/factory-github-app", "/etc/factory-review-github-app"} {
-		apps = append(apps, app{positive(string(mounted(dir, "app-id"))), positive(string(mounted(dir, "installation-id"))), mounted(dir, "webhook-secret")})
-	}
-	if hmac.Equal(apps[0].secret, apps[1].secret) || apps[0].id == apps[1].id {
-		log.Fatal("distinct App credentials required")
-	}
+	secret := mounted("/etc/factory-github-webhook", "webhook-secret")
 	repos := map[int64]bool{}
 	for _, id := range strings.Split(os.Getenv("REPOSITORY_IDS"), ",") {
 		repos[positive(id)] = true
@@ -306,7 +348,9 @@ func main() {
 	if err != nil {
 		log.Fatal("database configuration failed")
 	}
-	db.SetMaxOpenConns(4)
-	server := http.Server{Addr: ":8080", Handler: receiver(apps, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
+	// Saves serialize on one advisory lock, so a few connections serve a
+	// burst. The factory_webhook role allows 18: 3 for each of up to 6 pods.
+	db.SetMaxOpenConns(3)
+	server := http.Server{Addr: ":8080", Handler: receiver(secret, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

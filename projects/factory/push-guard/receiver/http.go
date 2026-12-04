@@ -86,14 +86,19 @@ func (h *receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := context.WithTimeout(r.Context(), 120*time.Second)
 	defer stop()
 	authorization := r.Header.Get("Authorization")
-	if push {
-		fetch := h.gitCommand(ctx, authorization, "--git-dir="+h.repo, "fetch",
-			"--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-fetch-head",
-			"--prune", "--", h.upstream, "+refs/heads/*:"+upstreamRefs+"*")
-		if err := fetch.Run(); err != nil {
-			http.Error(w, "could not refresh public Git refs", http.StatusBadGateway)
-			return
-		}
+	// Refresh before both discovery and push. The hidden upstream refs keep
+	// public objects out of the content scan. The factory work branches are
+	// what receive-pack advertises: a branch that moved on GitHub outside the
+	// receiver must not leave a stale value here, or a clean rebase looks
+	// like it drops the upstream tip and the hook rejects it (HOME-804). The
+	// hook still rejects a push when GitHub moves between discovery and push.
+	fetch := h.gitCommand(ctx, authorization, "--git-dir="+h.repo, "fetch",
+		"--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-fetch-head",
+		"--prune", "--", h.upstream, "+refs/heads/*:"+upstreamRefs+"*",
+		"+refs/heads/factory/*:refs/heads/factory/*")
+	if err := fetch.Run(); err != nil {
+		http.Error(w, "could not refresh public Git refs", http.StatusBadGateway)
+		return
 	}
 
 	args := []string{

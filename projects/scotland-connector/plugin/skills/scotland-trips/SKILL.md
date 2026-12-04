@@ -5,8 +5,9 @@ description: Plan or check walks and stargazing in Scotland with the scotland MC
 
 # Scottish walks and stargazing
 
-The `scotland` MCP server answers with `plan`, `check` and `light`, and
-`aurora` when it is listed. `check` answers each item with a verdict (`go`,
+Tools: `plan`, `check`, `light`, `outlook`, `aurora`.
+
+Use `aurora` only when the server lists it. `check` answers each item with a verdict (`go`,
 `marginal`, `no` or `unknown`) and a one-line `why` in UK local time; `plan`
 lists only `go` and `marginal` options, and a day's `walk_note` or
 `stargazing_note` says why it has none. Report the plan's `data.hourly_until` once.

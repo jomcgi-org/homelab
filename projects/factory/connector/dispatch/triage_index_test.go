@@ -49,7 +49,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	prompt := sends[0].msg.Parts[0].Text
 	// The index lists open issues only, with open blockers, and the title
 	// until a summary exists.
-	if !strings.Contains(prompt, `["HOME-2","medium","Todo","","HOME-1",0,"Second"]`) || strings.Contains(prompt, `["HOME-4"`) {
+	if !strings.Contains(prompt, `["HOME-2","medium","Todo","","HOME-1",0,"Second",false]`) || !strings.Contains(prompt, `0,"Joe's",true]`) || strings.Contains(prompt, `["HOME-4"`) {
 		t.Fatalf("index missing from prompt: %s", prompt)
 	}
 	actions := []string{

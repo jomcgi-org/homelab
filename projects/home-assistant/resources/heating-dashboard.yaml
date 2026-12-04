@@ -151,3 +151,22 @@ views:
         name: Bedroom
       - entity: sensor.0xa4c13816a86fa6ae_battery
         name: Office
+    - type: entity-filter
+      card:
+        type: entities
+        title: Valve faults
+      show_empty: false
+      conditions:
+      - condition: state
+        state_not: ["none", "unknown", "unavailable"]
+      entities:
+      - entity: sensor.0xa4c13805e32c55b5_fault_status
+        name: Living room, sofa
+      - entity: sensor.0xa4c1385383b4192c_fault_status
+        name: Living room, TV
+      - entity: sensor.0xa4c138b14d0c16da_fault_status
+        name: Kitchen
+      - entity: sensor.0xa4c138c9b001bc97_fault_status
+        name: Bedroom
+      - entity: sensor.0xa4c13816a86fa6ae_fault_status
+        name: Office

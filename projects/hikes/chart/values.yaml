@@ -6,6 +6,8 @@ buckets:
   # chart holds no R2 credential.
   - name: hikes
     access: readwrite
+  - name: hikes-state
+    access: readwrite
   # The roadworks job writes latest.json here. The factory-public release
   # mirrors it to R2 factory-public/roadworks/ (HOME-1123).
   - name: roadworks
@@ -14,6 +16,11 @@ buckets:
   # it to R2 factory-public/ukv-summits/ (HOME-1118).
   - name: ukv-summits
     access: readwrite
+  - name: sepa
+    access: readwrite
+sepa:
+  enabled: false
+  schedule: "17 3 * * *"
 # Off since HOME-477. True suspends every CronJob and removes the bootstrap
 # hook.
 suspendWriters: false
@@ -27,6 +34,8 @@ seed:
 # UTC. met.no allows 20 requests/s for each application. Each refresh job
 # starts up to about 15/s, so no two may overlap. See "met.no budget" in
 # docs/static-page-writers.md.
+# Both the monthly scrape and first-install bootstrap run the full catalogue.
+catalogueDeadlineSeconds: 14400
 jobs:
   # Monthly, after the 05:40 refresh. The scrape does not use met.no. If it
   # holds the lock at 07:40, that refresh waits. The next met.no job after
@@ -60,3 +69,10 @@ hills:
   url: https://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip
   sha256: 8d1c5379c080a32a058705f619aeec0b39d3942e352ad321662804aad76f5e58
   version: "18.6"
+
+campingMembership:
+  enabled: false
+
+transport:
+  enabled: false
+  schedule: "15 4 * * *"

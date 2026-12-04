@@ -1,6 +1,6 @@
 # Rendered by render-upstream.sh from oci://ghcr.io/kagent-dev/substrate/helm/substrate-atelet:1.0.1
 # (sha256:233e1ed8f74a202abca851c43adee88849482d8ce37760b8be65f4d96fbc8ca3) templates/atelet.yaml. Do not edit.
-# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate c7f37a99386277790922fed462cc31ccdcdb3519 (fork overlay).
+# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate 8aafbf76824720abb3de915653df15b35ea620ce (fork overlay).
 # The atelet image is the fork build.
 ---
 # Admit critical atelet pods on clusters that restrict system priority classes.
@@ -177,18 +177,18 @@ spec:
         - name: AWS_REGION
           value: "garage"
         - name: AWS_ENDPOINT_URL
-          value: "http://garage.garage.svc:3900"
+          value: "http://garage.garage-snapshots.svc:3900"
         - name: AWS_S3_USE_PATH_STYLE
           value: "true"
         - name: AWS_ACCESS_KEY_ID
           valueFrom:
             secretKeyRef:
-              name: ate-snapshots-s3
+              name: ate-snapshots-rf1-s3
               key: AWS_ACCESS_KEY_ID
         - name: AWS_SECRET_ACCESS_KEY
           valueFrom:
             secretKeyRef:
-              name: ate-snapshots-s3
+              name: ate-snapshots-rf1-s3
               key: AWS_SECRET_ACCESS_KEY
         - name: OTEL_TRACES_EXPORTER
           value: none
@@ -209,7 +209,7 @@ spec:
           readOnly: true
       containers:
       - name: atelet
-        image: ghcr.io/jomcgi-org/homelab/substrate-fork/atelet:fork-c7f37a993862@sha256:da40d52d3d83164d706c9278fb6cda8b9b3ef3bdb652946b3451a0541b39a736
+        image: ghcr.io/jomcgi-org/homelab/substrate-fork/atelet:fork-8aafbf768247@sha256:deb62889b11ae8474a16747b1a397fbb2c07d84a8646f571bdefee4bbd911c0b
         args:
         - "--preview=PerTemplateSnapshotLocation,GoldenEgressPolicy,ForkSeed"
         - --objectstore-plugin-socket=/run/objectstore-plugin/node.sock

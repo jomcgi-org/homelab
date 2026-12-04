@@ -252,6 +252,14 @@ spec:
       {{- if .Values.semgrepSync.enabled }}
       {{- $_ := set $limits "semgrep-sync-limit" "intsec-sync" }}
       {{- end }}
+      {{- /* The INTSEC audit and triage read every INTSEC issue's history in a
+      burst; better-auth's default 100 requests per 1 s gap trips at once. */}}
+      {{- if .Values.intsecAudit.enabled }}
+      {{- $_ := set $limits "intsec-audit-limit" "homelab-intsec" }}
+      {{- end }}
+      {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled }}
+      {{- $_ := set $limits "intsec-fix-limit" "homelab-intsec-fix" }}
+      {{- end }}
       {{- if $limits }}
       initContainers:
       {{- else }}

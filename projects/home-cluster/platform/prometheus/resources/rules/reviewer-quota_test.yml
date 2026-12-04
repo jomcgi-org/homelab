@@ -1,0 +1,28 @@
+# promtool unit tests for reviewer-quota.yml (BUILD: rules_test). One sample a minute.
+rule_files:
+  - reviewer-quota.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'factory_reviewer_github_quota_remaining_ratio{installation="123/org",resource="graphql"}'
+        values: "0.21 0.20"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: ReviewerGitHubQuotaLow
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ReviewerGitHubQuotaLow
+        exp_alerts:
+          - exp_labels:
+              installation: "123/org"
+              resource: graphql
+              severity: warning
+            exp_annotations:
+              action: "Inspect reviewer GitHub request volume for this resource and reduce polling until quota resets."
+              graph: "factory_reviewer_github_quota_remaining_ratio"
+              threshold: "0.20"
+              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#reviewergithubquotalow"
+              summary: "Reviewer installation 123/org has at most 20% of its graphql quota left"

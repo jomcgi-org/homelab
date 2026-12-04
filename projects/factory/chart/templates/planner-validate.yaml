@@ -53,7 +53,16 @@
 {{- if not (regexMatch "^[0-9]+(ns|us|µs|ms|s|m|h)([0-9]+(ns|us|µs|ms|s|m|h))*$" (.Values.planner.runTimeout | toString)) }}
 {{- fail "planner.runTimeout must be a Go duration" }}
 {{- end }}
+{{- $plannerAgents := .Values.connector.plannerAgents | default dict }}
+{{- range $name, $agent := $plannerAgents }}
+{{- if and (eq $agent.kagentNamespace (include "factory.fableNamespace" $)) (not $.Values.fable.enabled) }}
+{{- fail (printf "connector.plannerAgents.%s names namespace factory-fable, which needs fable.enabled: its Agent renders only then" $name) }}
+{{- end }}
+{{- end }}
 {{- range .Values.connector.plannerSchedules | default list }}
+{{- if and .agent (not (hasKey $plannerAgents .agent)) }}
+{{- fail (printf "connector.plannerSchedules %s: agent %s is not in connector.plannerAgents" .name .agent) }}
+{{- end }}
 {{- if or (and .cron (not .prompt)) (and .prompt (not .cron)) }}
 {{- fail (printf "connector.plannerSchedules %s: set both cron and prompt, or neither" .name) }}
 {{- end }}

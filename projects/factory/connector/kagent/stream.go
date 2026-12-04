@@ -111,7 +111,7 @@ func (c *A2A) Subscribe(ctx context.Context, agent AgentRef, taskID string, onEv
 		}
 		return nil, fmt.Errorf("kagent: task stream answered %q", resp.Header.Get("Content-Type"))
 	}
-	task, err := readTaskStream(bufio.NewReader(&idleReader{r: resp.Body, timer: timer, idle: idle}), onEvent)
+	task, err := readTaskStream(&idleReader{r: resp.Body, timer: timer, idle: idle}, onEvent)
 	if err != nil && errors.Is(context.Cause(ctx), ErrStreamIdle) {
 		return nil, ErrStreamIdle
 	}
@@ -135,19 +135,25 @@ func (r *idleReader) Read(p []byte) (int, error) {
 
 // readTaskStream reads JSON-RPC responses from SSE data lines until a
 // settled task arrives.
-func readTaskStream(r *bufio.Reader, onEvent func(StreamEvent)) (*Task, error) {
+func readTaskStream(input io.Reader, onEvent func(StreamEvent)) (*Task, error) {
+	r := bufio.NewReader(io.LimitReader(input, maxResponseBytes+1))
+	var consumed int
 	var data bytes.Buffer
 	dispatch := func() (*Task, error) {
 		defer data.Reset()
 		var resp struct {
-			Result *StreamEvent `json:"result"`
-			Error  *rpcError    `json:"error"`
+			Result *StreamEvent    `json:"result"`
+			Error  json.RawMessage `json:"error"`
 		}
 		if err := json.Unmarshal(data.Bytes(), &resp); err != nil {
 			return nil, fmt.Errorf("kagent: decode task stream event: %w", err)
 		}
 		if resp.Error != nil {
-			return nil, rpcErr(resp.Error)
+			var rpc *rpcError
+			if err := json.Unmarshal(resp.Error, &rpc); err != nil || rpc == nil {
+				return nil, errors.New("kagent: malformed stream error")
+			}
+			return nil, rpcErr(rpc)
 		}
 		if resp.Result == nil {
 			return nil, nil
@@ -162,11 +168,12 @@ func readTaskStream(r *bufio.Reader, onEvent func(StreamEvent)) (*Task, error) {
 	}
 	for {
 		line, err := r.ReadString('\n')
-		if data.Len()+len(line) > maxResponseBytes {
-			return nil, fmt.Errorf("%w: task stream event", ErrResponseTooLarge)
+		consumed += len(line)
+		if consumed > maxResponseBytes {
+			return nil, fmt.Errorf("%w: task stream", ErrResponseTooLarge)
 		}
 		switch line = strings.TrimRight(line, "\r\n"); {
-		case line == "" && data.Len() > 0:
+		case line == "" && err == nil && data.Len() > 0:
 			// A blank line ends the event.
 			if t, derr := dispatch(); t != nil || derr != nil {
 				return t, derr

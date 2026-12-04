@@ -51,6 +51,11 @@ type Tokens interface {
 
 // Client calls the GitHub API.
 type Client struct {
+	// ObserveQuota receives primary quota headers for the installation serving repo.
+	ObserveQuota func(repo, resource string, remaining, limit int)
+	// ObserveRequest, when set, is told about each answered request, so a
+	// caller can count what spends its quota.
+	ObserveRequest func(RequestObservation)
 	// BaseURL is the REST root, https://api.github.com by default. GraphQL is
 	// served at BaseURL + /graphql.
 	BaseURL string
@@ -83,6 +88,8 @@ type PullRequest struct {
 	Labels    []string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// MergeSHA comes from REST reads of a merged PR only.
+	MergeSHA string
 }
 
 // NewPullRequest opens a PR.
@@ -434,7 +441,21 @@ func (c *Client) once(ctx context.Context, repo, method, path string, body, out 
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if c.ObserveQuota != nil {
+		remaining, re := strconv.Atoi(resp.Header.Get("X-RateLimit-Remaining"))
+		limit, le := strconv.Atoi(resp.Header.Get("X-RateLimit-Limit"))
+		resource := resp.Header.Get("X-RateLimit-Resource")
+		if re == nil && le == nil && limit > 0 && remaining >= 0 && resource != "" {
+			c.ObserveQuota(repo, resource, remaining, limit)
+		}
+	}
 	c.RateLimit.observe(req, resp, body, data)
+	if c.ObserveRequest != nil {
+		c.ObserveRequest(RequestObservation{
+			Operation: githubOperation(req.URL.EscapedPath(), body),
+			Kind:      requestKind(method, path, cache, conditional, cached != nil, resp.StatusCode),
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -482,6 +503,7 @@ type restPull struct {
 	Title     string     `json:"title"`
 	Body      *string    `json:"body"`
 	MergedAt  *string    `json:"merged_at"`
+	MergeSHA  *string    `json:"merge_commit_sha"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt *time.Time `json:"updated_at"`
 	Merged    bool       `json:"merged"`
@@ -513,6 +535,9 @@ func (p restPull) pr() *PullRequest {
 	}
 	if p.Head.Repo != nil {
 		pr.HeadRepo = p.Head.Repo.FullName
+	}
+	if p.MergeSHA != nil && pr.Merged {
+		pr.MergeSHA = *p.MergeSHA
 	}
 	if p.UpdatedAt != nil {
 		pr.UpdatedAt = *p.UpdatedAt
@@ -671,11 +696,33 @@ func (c *Client) graphql(ctx context.Context, repo, query string, vars map[strin
 }
 
 func (c *Client) graphqlWithPolicy(ctx context.Context, repo, query string, vars map[string]any, out any, policy sendPolicy) error {
-	var resp struct {
-		Data   json.RawMessage `json:"data"`
-		Errors []gqlError      `json:"errors"`
+	var body json.RawMessage
+	if err := c.send(ctx, repo, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &body, false, policy); err != nil {
+		return err
 	}
-	if err := c.send(ctx, repo, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp, false, policy); err != nil {
+	return decodeGraphQLResponse(body, out)
+}
+
+// Keep the first reported error across repeated errors members.
+type gqlResponseErrors []gqlError
+
+func (errs *gqlResponseErrors) UnmarshalJSON(raw []byte) error {
+	var entries []gqlError
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return err
+	}
+	if len(*errs) == 0 {
+		*errs = entries
+	}
+	return nil
+}
+
+func decodeGraphQLResponse(body []byte, out any) error {
+	var resp struct {
+		Data   json.RawMessage   `json:"data"`
+		Errors gqlResponseErrors `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
 		return err
 	}
 	if len(resp.Errors) > 0 {
@@ -684,6 +731,9 @@ func (c *Client) graphqlWithPolicy(ctx context.Context, repo, query string, vars
 			return fmt.Errorf("%w: %s", ErrNotFound, e.Message)
 		}
 		return fmt.Errorf("github: graphql %s: %s", e.Type, e.Message)
+	}
+	if len(resp.Data) == 0 || bytes.Equal(resp.Data, []byte("null")) {
+		return errors.New("github: graphql response missing data")
 	}
 	return json.Unmarshal(resp.Data, out)
 }
@@ -926,6 +976,55 @@ func (c *Client) DequeuePullRequest(ctx context.Context, repo, nodeID string) er
 	return c.graphql(ctx, repo, dequeueMutation, map[string]any{"id": nodeID}, &out)
 }
 
+// MergeQueueRemoval is a PR's latest RemovedFromMergeQueueEvent. GitHub
+// sets Reason to strings such as failed_checks, merge_conflict,
+// invalid_merge_commit, manual and merged.
+type MergeQueueRemoval struct {
+	Reason string
+	At     time.Time
+}
+
+const removalQuery = `query MergeQueueRemoval($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes { ... on RemovedFromMergeQueueEvent { reason createdAt } }
+      }
+    }
+  }
+}`
+
+// MergeQueueRemoval returns the PR's latest merge queue removal, or nil
+// when the queue never removed it.
+func (c *Client) MergeQueueRemoval(ctx context.Context, repo string, number int) (*MergeQueueRemoval, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	var out struct {
+		Repository struct {
+			PullRequest *struct {
+				TimelineItems struct {
+					Nodes []struct {
+						Reason    string    `json:"reason"`
+						CreatedAt time.Time `json:"createdAt"`
+					} `json:"nodes"`
+				} `json:"timelineItems"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := c.graphql(ctx, repo, removalQuery, map[string]any{"owner": owner, "name": name, "number": number}, &out); err != nil {
+		return nil, err
+	}
+	pr := out.Repository.PullRequest
+	if pr == nil {
+		return nil, fmt.Errorf("%w: pull request %s#%d", ErrNotFound, repo, number)
+	}
+	nodes := pr.TimelineItems.Nodes
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	n := nodes[len(nodes)-1]
+	return &MergeQueueRemoval{Reason: n.Reason, At: n.CreatedAt}, nil
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -974,3 +1073,36 @@ func ActivationTrailer(message string) (string, bool) {
 }
 
 var trailerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*:`)
+
+// RequestObservation is one answered GitHub request. Operation names the
+// endpoint without repository names or IDs; Kind says what it cost.
+type RequestObservation struct {
+	Operation string
+	// Kind is one of: not_modified (a 304, free), changed (a conditional
+	// read with a new body), first_read (a cacheable read with no cached
+	// ETag: after a restart or an eviction), uncached (a read that skips
+	// the cache), write, graphql (the GraphQL budget, including GraphQL
+	// errors in a 200) or error (any other status of 300 or more; a 401
+	// costs no quota).
+	Kind string
+}
+
+func requestKind(method, path string, cache, conditional, cached bool, status int) string {
+	switch {
+	case status == http.StatusNotModified && cached:
+		return "not_modified"
+	case status >= 300:
+		return "error"
+	case path == "/graphql":
+		return "graphql"
+	case method != http.MethodGet:
+		return "write"
+	case !cache:
+		return "uncached"
+	case conditional && cached:
+		return "changed"
+	case conditional:
+		return "first_read"
+	}
+	return "uncached"
+}

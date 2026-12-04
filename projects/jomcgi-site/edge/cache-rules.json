@@ -1,5 +1,6 @@
 {
   "zone": "jomcgi.dev",
+  "scotlandRollbackDigest": null,
   "rules": [
     {
       "description": "Monolith",
@@ -19,6 +20,22 @@
     {
       "description": "Factory data",
       "expression": "(http.host eq \"factory-data.jomcgi.dev\")",
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "cache": true,
+        "edge_ttl": {
+          "mode": "respect_origin"
+        },
+        "browser_ttl": {
+          "mode": "respect_origin"
+        }
+      },
+      "enabled": true
+    },
+    {
+      "description": "Scotland API",
+      "ref": "scotland_api_cache",
+      "expression": "(http.host eq \"scotland-mcp.jomcgi.dev\" and http.request.method eq \"GET\")",
       "action": "set_cache_settings",
       "action_parameters": {
         "cache": true,

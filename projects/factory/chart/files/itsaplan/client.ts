@@ -1,4 +1,4 @@
-// Adapter for croffasia/itsaplan v1.10.0 packages/db/src/client.ts (AGPL-3.0-only).
+// Adapter for croffasia/itsaplan v1.13.0 packages/db/src/client.ts (AGPL-3.0-only).
 // Mounted only in the API; migrations and the worker retain the upstream client.
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";

@@ -13,7 +13,7 @@ platform_transition_filegroup(
 tar(
     name = "engine_gate_tar_amd64",
     srcs = [":engine_gate_amd64_bin"],
-    mtree = ["./usr/local/bin/engine-gate type=file content=$(execpath :engine_gate_amd64_bin) mode=0755 uid=0 gid=0"],
+    mtree = ["./usr/local/bin/engine-gate type=file content=$(execpath :engine_gate_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000"],
 )
 
 apko_image(

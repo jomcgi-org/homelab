@@ -13,7 +13,12 @@ const pages = [
   ["/factory", "1 of 5 issues shipped."],
   ["/factory/goals/reading-list", "Return to the reading list"],
   ["/factory/issues/DEMO-104", "Open a saved reading list"],
-  ["/factory/sessions/demo-build", "Remember the saved reading list"],
+  [
+    "/factory/sessions/demo-build",
+    "Session 1: Remember the saved reading list",
+  ],
+  ["/factory/work", "Work"],
+  ["/factory/metrics", "Metrics"],
 ];
 
 describe.each(["light", "dark"] as const)("%s theme", (mode) => {
@@ -22,7 +27,7 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
     async (path, title) => {
       window.history.replaceState(null, "", path);
       mockFiles();
-      if (path === "/factory") {
+      if (path === "/factory/metrics") {
         await import("../DashboardPlot");
         // Happy DOM has no layout. Supply a width so axe sees the rendered plots.
         vi.stubGlobal(
@@ -55,12 +60,20 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
         </Theme>,
       );
       await screen.findByRole("heading", { level: 1, name: title });
-      if (path === "/factory") {
+      if (path === "/factory/metrics") {
         await waitFor(() =>
           expect(
             container.querySelectorAll(".dashboard-chart-plot svg"),
           ).toHaveLength(4),
         );
+        for (const label of [
+          "Deploy frequency",
+          "Change failure rate",
+          "Time to restore",
+        ]) {
+          expect(screen.getByText(label)).toBeTruthy();
+        }
+        expect(screen.getAllByText("no data")).toHaveLength(3);
         const bar = screen
           .getByRole("img", { name: /^Merged per week\./ })
           .querySelector("svg path[fill]");
@@ -93,12 +106,15 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
       // blocks one in HTML. A component may set custom properties at
       // runtime through the CSS object model, which the CSP allows
       // (HOME-965). Any other declaration is a style written by hand.
-      for (const element of container.querySelectorAll("[style]"))
+      // An Astryx layer, a popover, also places itself at runtime.
+      for (const element of container.querySelectorAll(
+        "[style]:not([popover])",
+      ))
         for (const declaration of (element.getAttribute("style") ?? "")
           .split(";")
           .map((part) => part.trim())
           .filter(Boolean))
-          expect(declaration, element.className).toMatch(/^--/);
+          expect(declaration, element.outerHTML.slice(0, 200)).toMatch(/^--/);
       expect([...document.querySelectorAll("style")]).toEqual(styles);
     },
   );
@@ -151,4 +167,15 @@ it("never interprets tool input, output or diffs as HTML or Markdown", async () 
   expect(
     container.querySelectorAll("script, a[href='https://example.invalid']"),
   ).toHaveLength(0);
+});
+
+it("converts the seven-day merge count to PRs per day", async () => {
+  const snapshot = await fixtureSnapshot();
+  snapshot.story!.stats.sevenDayMerges = {
+    label: "Merged in seven days",
+    value: 14,
+    unit: "issues",
+  };
+  render(<Pages path="/factory/metrics" snapshot={snapshot} />);
+  expect(screen.getByText("2 PRs/day")).toBeTruthy();
 });

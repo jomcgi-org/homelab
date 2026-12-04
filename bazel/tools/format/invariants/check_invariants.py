@@ -178,6 +178,24 @@ def check_markers(documents, base):
         Path(os.fsdecode(old)): Path(os.fsdecode(new))
         for old, new in zip(names[1::3], names[2::3])
     }
+
+    def changed(status):
+        names = subprocess.check_output(
+            [
+                "git",
+                "diff",
+                "--find-renames",
+                "--diff-filter=" + status,
+                "--name-only",
+                "-z",
+                base,
+                "HEAD",
+                "--",
+            ]
+        )
+        return {Path(os.fsdecode(name)) for name in names.split(b"\0") if name}
+
+    added, deleted = changed("A"), changed("D")
     # A retired invariant's markers go with the code it guarded. The row and
     # its ID stay, so the ID is never reused.
     # Only an exact base mechanism entry can release a marker. Narrowing a
@@ -192,8 +210,25 @@ def check_markers(documents, base):
             and not covers(rows[ident]["mechanism"], path)
         ):
             continue
-        if (renames.get(path, path), ident) not in head:
-            raise ValueError(f"{path}: dropped invariant marker {ident}")
+        if (renames.get(path, path), ident) in head:
+            continue
+        # A file split into new files is a deletion and additions: Git finds
+        # no rename. Its marker may move to an added file when the change
+        # also edits the invariant's mechanism, which the human gate reviews.
+        # The marker that a mechanism path must carry does not count.
+        if (
+            path in deleted
+            and ident in rows
+            and before.get(ident) != rows[ident]["mechanism"]
+            and any(
+                marker == ident
+                and new in added
+                and not covers(rows[ident]["mechanism"], new)
+                for new, marker in head
+            )
+        ):
+            continue
+        raise ValueError(f"{path}: dropped invariant marker {ident}")
 
 
 def covers(mechanism, path):

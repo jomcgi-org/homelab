@@ -35,6 +35,16 @@ export function coordinates(lat, lon) {
   );
 }
 
+export const OS_CREDIT =
+  ' Contains OS data © Crown copyright and database right (<a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3.0</a>).';
+
+export function siteName(site) {
+  const position = coordinates(site.lat, site.lon);
+  return site.nearby_place
+    ? `near ${site.nearby_place} (${position})`
+    : site.name || position;
+}
+
 export function makeSummary(snapshot, now = Date.now(), snapshotAsOf = null) {
   const sites = Array.isArray(snapshot.sites) ? snapshot.sites : [];
   const twilight = snapshot.darkness === "twilight";
@@ -49,8 +59,9 @@ export function makeSummary(snapshot, now = Date.now(), snapshotAsOf = null) {
     snapshotAsOf,
     count: snapshot.count ?? sites.length,
     renderedAt: now,
+    showsPlace: sites.slice(0, 6).some((site) => Boolean(site.nearby_place)),
     rows: sites.slice(0, 6).map((site) => ({
-      name: site.name || coordinates(site.lat, site.lon),
+      name: siteName(site),
       hours: Number(
         (twilight ? site.clear_twilight_hours : site.clear_dark_hours) ?? 0,
       ),
@@ -90,5 +101,8 @@ export function stampSummary(html, summary) {
     html.slice(0, start) +
     summaryHtml(summary) +
     html.slice(end + SUMMARY_END.length)
+  ).replace(
+    /(<span id="stars-os-credit">).*?(<\/span>)/s,
+    (_, open, close) => open + (summary.showsPlace ? OS_CREDIT : "") + close,
   );
 }

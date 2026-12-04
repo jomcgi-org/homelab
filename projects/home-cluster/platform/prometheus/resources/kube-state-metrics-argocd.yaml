@@ -1,6 +1,4 @@
-# kube-state-metrics' custom resource config: each Argo CD Application's sync
-# status, health status and last operation phase, for ArgoCDAppStuck
-# (HOME-950). Argo CD's own metrics have no operation phase.
+# Custom resource metrics for CNPG Clusters, Argo CD Applications and k3s etcd snapshots.
 kind: CustomResourceStateMetrics
 spec:
   resources:
@@ -37,3 +35,39 @@ spec:
               labelName: phase
               path: [status, operationState, phase]
               list: [Running, Terminating, Failed, Error, Succeeded]
+    - groupVersionKind:
+        group: postgresql.cnpg.io
+        version: v1
+        kind: Cluster
+      metricNamePrefix: cnpg_cluster
+      labelsFromPath:
+        cluster: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: created_timestamp_seconds
+          help: Creation time of the CNPG Cluster in Unix seconds.
+          each:
+            type: Gauge
+            gauge:
+              path: [metadata, creationTimestamp]
+    - groupVersionKind:
+        group: k3s.cattle.io
+        version: v1
+        kind: ETCDSnapshotFile
+      metricNamePrefix: k3s_etcd_snapshot
+      labelsFromPath:
+        name: [metadata, name]
+        ready: [status, readyToUse]
+      metrics:
+        - name: creation_timestamp_seconds
+          help: Unix timestamp when etcd took the snapshot.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, creationTime]
+        - name: size_bytes
+          help: Size of the etcd snapshot file in bytes.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, size]

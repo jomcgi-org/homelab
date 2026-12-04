@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -63,16 +65,18 @@ func TestParseGoalAcceptsOnlyNumbersAndVerdicts(t *testing.T) {
 // Every public word comes from the issue key, a criterion number or the
 // service's fixed text.
 func TestGoalFindingsUseOnlyKeyNumberAndFixedText(t *testing.T) {
+	const reasonsText = "The goal check's reasons are private, because the issue is: " +
+		"docs/agents/reference.md \"Private goal reasons\" says how to read them."
 	got := goalFindings("HOME-58", &GoalCheck{Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalMet}, {2, goalNotMet}, {3, goalUnclear}, {4, goalLive}}})
 	want := []Finding{
 		{
 			ID: "HOME-58:goal", Severity: SeverityHigh, Verdict: goalNotMet, Title: "HOME-58: stated problem not addressed",
-			Detail: "The goal check found that the PR does not address the stated problem of HOME-58.",
+			Detail: "The goal check found that the PR does not address the stated problem of HOME-58. " + reasonsText,
 		},
 		{
 			ID: "HOME-58:goal:criterion-2", Severity: SeverityMedium, Verdict: goalNotMet, Title: "HOME-58 criterion 2: not met",
 			Detail: "The goal check found that the diff does not meet criterion 2 of HOME-58. Meet it in the diff, or move it to another issue in the issue text or a linked trusted decision. " +
-				"The goal check's reasons are private, because the issue is: the delivery owner reads them in the reviewer's goal audit record for this head.",
+				reasonsText,
 		},
 		{
 			ID: "HOME-58:goal:criterion-3", Severity: SeverityMedium, Verdict: goalUnclear, Kind: KindEvidence, Title: "HOME-58 criterion 3: unverified",
@@ -427,7 +431,9 @@ func TestGoalCheck8260EvidenceOnlyRevision(t *testing.T) {
 				}
 				return state
 			}
-			if g := run(original); g.Goal.Overall != goalNotMet || len(g.Blocking) != 4 {
+			// #8260 changed one *_test.py file: a test head. Its three unmet
+			// criteria advise, and the overall finding blocks (HOME-1127).
+			if g := run(original); g.Goal.Overall != goalNotMet || g.Goal.Class != goalClassTest || len(g.Blocking) != 1 || g.Blocking[0].ID != "HOME-351:goal" {
 				t.Fatalf("initial verdict = %+v", g)
 			}
 			h.gh.push(7, tc.revision)
@@ -924,49 +930,7 @@ func TestGoalBlockersMayClear(t *testing.T) {
 }
 
 func TestIssueCriteriaCount(t *testing.T) {
-	for desc, want := range map[string]int{
-		"**Done when:**\n1. one\n2. two\n   wrapped\n3. three\n\n**Out of scope:** x": 3,
-		"## Done when\n- [ ] a\n- [x] b":                                              2,
-		"Acceptance criteria:\n* a\n* b\n* c":                                         3,
-		"No list here.":                                                               0,
-		"Done when:\n1. a\n3. not the next number":                                    0,
-		"Done when:\n1. a\n2. b\n\nOut of scope:\n- c":                                0,
-		"Done when:\n1. a\n2. b\n\nOut of scope: c":                                   2,
-		"Example:\n```\nDone when:\n1. x\n```\nDone when:\n1. a\n2. b":                0,
-		"Done when:\n1. a\n```\n2. b\n```":                                            0,
-		"Done when:\n```\n1. a\n```":                                                  0,
-		"````\n```\nDone when:\n1. Example\n":                                         0,
-		"<!--\nDone when:\n1. A\n-->\nText.":                                          0,
-		"<!-- note -->\nDone when:\n1. a\n2. b":                                       0,
-		"```mermaid\nflowchart TD\n  A --> B\n```\n\nDone when:\n1. a\n2. b":          0,
-		"~~~\nDone when:\n1. x\n```\n~~~\nDone when:\n1. a":                           0,
-		"Done when:\n1. Show the literal `<!--`\n2. Verify the result":                0,
-		"Done when:\n1. a\n<div>\n2. b\n</div>":                                       0,
-		"Done when:\n1. Use `code` here\n2. b":                                        2,
-		"Text:\n\n    Done when:\n\n1. unrelated\n2. list":                            0,
-		"\tDone when:\n1. a":                                                          0,
-		"Done when:\n* * *":                                                           0,
-		"Done when:\n- a\n- - -":                                                      0,
-		"Title\n===\nDone when:\n1. a":                                                0,
-		"Done when:\n1. 2\n2. b":                                                      2,
-		"Done when:\n1. 值\n2. é":                                                      2,
-		"Done when:\n1. ```go":                                                        0,
-		"Done when:\n1. a <b>\n2. c":                                                  0,
-		"Done when:\n1. Keep p95 latency < 200 ms.\n2. b":                             2,
-		"Title\n=\nDone when:\n1. a":                                                  0,
-		"Done when:\r\n1. a\r\n2.\r\n   b\r\n":                                        0,
-		"Done when:\n1. a\n2.\tb":                                                     2,
-		"Done when:\n1) a\n2) b":                                                      2,
-		"Done when:\n1. a\n2) b":                                                      0,
-		"Done when:\n- a\n  - nested":                                                 0,
-		"Done when:\n- a\n+ b":                                                        0,
-		"Done when:\n1. a\n2.":                                                        0,
-		"Done when:\n1. a\n   more text for a\n2. b":                                  2,
-		"Done when:\n1. a\n- mixed":                                                   0,
-		"Done when:\n1. a\nDone when:\n1. b":                                          0,
-		"Done when:\n   indented first":                                               0,
-		"Done when:\n1. ":                                                             0,
-	} {
+	for desc, want := range criteriatest.Counts {
 		if got := issueCriteria(&IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: desc}}); got != want {
 			t.Errorf("%q: %d criteria, want %d", desc, got, want)
 		}

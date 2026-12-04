@@ -338,19 +338,15 @@
     },
     {
       "description": "Snapshot and guest ABI pins need their documented coordinated migration before updating.",
-      "matchPackageNames": [
-        "firecracker-microvm/firecracker",
-        "kata-containers/kata-containers",
-        "k3s-io/k3s"
-      ],
+      "matchPackageNames": ["kata-containers/kata-containers", "k3s-io/k3s"],
       "dependencyDashboardApproval": true,
       "automerge": false,
       "platformAutomerge": false
     },
     {
-      "description": "Pinned offline schema and Loom fixture revisions require coordinated fixture updates.",
+      "description": "Pinned offline schema revisions require coordinated fixture updates.",
       "matchManagers": ["bazel"],
-      "matchPackageNames": ["weave-hand/loom", "yannh/kubernetes-json-schema"],
+      "matchPackageNames": ["yannh/kubernetes-json-schema"],
       "dependencyDashboardApproval": true,
       "automerge": false,
       "platformAutomerge": false

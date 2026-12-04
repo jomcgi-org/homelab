@@ -8,9 +8,13 @@ import re
 import subprocess
 import tempfile
 
-# Issues with one of these labels never publish. itsaplan label names are
-# compared case-insensitively. security-finding is the GitHub-era name.
-WITHHELD_LABELS = frozenset({"private", "security", "security-finding", "intsec"})
+# The publish rule: the projects that publish, and the labels that withhold
+# an issue (security-finding is the GitHub-era name). The connector reads the
+# same file to record each issue's withheld flag for factory-db row security
+# (HOME-1163), so change the rule only there.
+_RULE = json.loads((Path(__file__).parent / "publishrule" / "rule.json").read_text())
+PUBLIC_PROJECTS = frozenset(_RULE["projects"])
+WITHHELD_LABELS = frozenset(label.casefold() for label in _RULE["withheldLabels"])
 
 
 def encode(value):
@@ -71,7 +75,8 @@ def gitleaks(bodies):
     return flagged
 
 
-def public_issue(issue, projects):
+def public_issue(issue, projects=PUBLIC_PROJECTS):
+    """Itsaplan label names compare case-insensitively."""
     return issue["project"] in projects and all(
         label.casefold() not in WITHHELD_LABELS for label in issue["labels"]
     )

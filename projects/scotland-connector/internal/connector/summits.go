@@ -22,33 +22,37 @@ func ukvSources(items []CheckResultItem) []Source {
 			for _, h := range p.Hours {
 				fields["points[].hours[].valid_at"] = true
 				if h.Wind != nil {
-					fields["wind_kmh"] = true
+					fields["points[].hours[].wind_kmh"] = true
 				}
 				if h.Gust != nil {
-					fields["gust_kmh"] = true
+					fields["points[].hours[].gust_kmh"] = true
 				}
 				if h.Cloud != nil {
-					fields["cloud_base_m"] = true
+					fields["points[].hours[].cloud_base_m"] = true
 				}
 				if h.Freezing != nil {
-					fields["freezing_level_m_asl"] = true
+					fields["points[].hours[].freezing_level_m_asl"] = true
 				}
 			}
 		}
 	}
-	var out []Source
-	for _, field := range []string{"wind_kmh", "gust_kmh", "cloud_base_m", "freezing_level_m_asl"} {
-		if !fields[field] {
-			continue
-		}
-		out = append(out, Source{Name: "Met Office UKV", Attribution: "Contains Met Office data licensed under CC BY-SA 4.0", License: "CC BY-SA 4.0", URL: summits.Source, Use: "UKV-derived field only; metered access does not restrict reuse", Fields: []string{"data.items[].walk.ukv.points[].hours[]." + field}, LicenseURI: summits.License, Adaptation: summits.Adaptation})
-	}
-	// Attribute model metadata without changing the reuse terms of supplied
-	// walk coordinates, point identities or explicit input elevations.
-	for _, field := range []string{"run_at", "points[].sample_lat", "points[].sample_lon", "points[].cloud_base_reference", "points[].orography_m_asl", "points[].hours[].valid_at"} {
+	var paths []string
+	for _, field := range []string{"run_at", "points[].sample_lat", "points[].sample_lon", "points[].cloud_base_reference", "points[].orography_m_asl", "points[].hours[].valid_at", "points[].hours[].wind_kmh", "points[].hours[].gust_kmh", "points[].hours[].cloud_base_m", "points[].hours[].freezing_level_m_asl"} {
 		if fields[field] {
-			out = append(out, Source{Name: "Met Office UKV", Attribution: "Contains Met Office data licensed under CC BY-SA 4.0", License: "CC BY-SA 4.0", URL: summits.Source, Use: "UKV-derived field only; metered access does not restrict reuse", Fields: []string{"data.items[].walk.ukv." + field}, LicenseURI: summits.License, Adaptation: summits.Adaptation})
+			paths = append(paths, "data.items[].walk.ukv."+field)
 		}
 	}
-	return out
+	if len(paths) == 0 {
+		return nil
+	}
+	return []Source{{
+		Name:        "Met Office UKV",
+		Attribution: "Contains Met Office data licensed under CC BY-SA 4.0",
+		License:     "CC BY-SA 4.0",
+		URL:         summits.Source,
+		Use:         "UKV-derived field only; metered access does not restrict reuse",
+		Fields:      paths,
+		LicenseURI:  summits.License,
+		Adaptation:  summits.Adaptation,
+	}}
 }

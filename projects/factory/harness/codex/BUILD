@@ -1,22 +1,78 @@
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@aspect_bazel_lib//lib:tar.bzl", "tar")
+load("@rules_go//go:def.bzl", "go_binary")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The private Codex+mandoline Harness image (HOME-530, HOME-652): the pinned
-# Codex harness plus Semgrep mandoline, shared by the reviewer and coders. Push
+# Codex harness plus Semgrep mandoline, shared by the reviewer and coders.
+# /usr/local/bin/mandoline is the read-write factory wrapper; the reviewer
+# image replaces it with the read-only one. Push
 # it only to a private package. The chart values reviewer.harnessImage and
 # repositories[].harnessImage select it; deploy values leave them empty until
 # the mandoline runner (HOME-529), its turn-on (HOME-531, HOME-653) and the
 # push guard (HOME-651) land.
 # gazelle:ignore
 
+go_binary(
+    name = "relay",
+    srcs = ["relay.go"],
+    pure = "on",
+)
+
+genrule(
+    name = "explorer_layer",
+    srcs = [
+        ":relay",
+        "offload",
+        "pi",
+        "@factory_bwrap//file",
+        "@factory_explorer_busybox//file",
+        "@factory_libcap//file",
+        "@factory_pi//file",
+        "@factory_musl//file",
+        "@python_base_linux_amd64",
+    ],
+    outs = ["explorer.tar"],
+    cmd = "python3 $(location build_layer.py) $@ $(location @factory_pi//file) $(location @python_base_linux_amd64) $(location @factory_bwrap//file) $(location @factory_explorer_busybox//file) $(location @factory_libcap//file) $(location @factory_musl//file) $(location pi) $(location offload) $(location :relay) $(location @factory_patchelf//:bin/patchelf)",
+    tools = [
+        "build_layer.py",
+        "@factory_patchelf//:bin/patchelf",
+    ],
+)
+
+exports_files(
+    [
+        "factory-model",
+        "model-server",
+    ],
+    visibility = ["//projects/factory/reviewer/review:__pkg__"],
+)
+
+tar(
+    name = "model_layer",
+    srcs = [
+        "factory-model",
+        "model-server",
+        "@everystate_linux_amd64//:everystate",
+    ],
+    mtree = [
+        "./usr/local/bin/everystate type=file mode=0755 content=$(execpath @everystate_linux_amd64//:everystate)",
+        "./usr/local/bin/model-server type=file mode=0755 content=$(execpath model-server)",
+        "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model)",
+    ],
+)
+
 oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
     tars = [
-        "//bazel/tools/mandoline:layer",
+        ":model_layer",
+        ":explorer_layer",
+        "//bazel/tools/mandoline:libexec_layer",
         "//projects/factory/mandoline/cmd/factory-mandoline:diff_layer",
+        "//projects/factory/mandoline/wrapper/cmd/mandoline:rw_layer",
     ],
     visibility = ["//projects/factory/reviewer/harness:__pkg__"],
 )

@@ -1,0 +1,63 @@
+groups:
+  - name: factory-health
+    rules:
+      # The public factory health file (projects/factory-public README,
+      # "Factory health"), read at its public URL by health-exporter. The
+      # health CronJob writes it every 2 min; the mirror and a 60 s cache add
+      # up to 2 min. After a failed read the exporter keeps the series of its
+      # last valid read, so a short read gap neither clears nor fires the
+      # rules. Together they replace the hub's Honeycomb trigger on
+      # jomcgi.dev/health (HOME-415).
+      # The condition and the summary read the newest scrape, so the summary
+      # names the down components of the same read. A component that a valid
+      # read removes goes stale at that scrape and leaves the list.
+      # A failed scrape of the exporter (up 0) marks every series stale. While
+      # up is 0, the second branch uses the last healthy flag of the 15 min
+      # before, so a scrape gap neither clears the alert nor restarts its
+      # timer. The summary then says that the component list is unknown: an
+      # old list can name a component that a valid read removed. The next
+      # successful scrape replaces the flag and lists the down components
+      # again. After 15 min without a scrape the alert clears.
+      # FactoryHealthStale fires by 12 min after the last scrape: the newest
+      # generatedAt is then more than 10 min old for 2 min.
+      - alert: FactoryHealthUnhealthy
+        expr: >-
+          max(factory_health_healthy) == 0
+          or (max(last_over_time(factory_health_healthy[15m])) == 0
+          and on() max(up{job="factory-health"}) == 0)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          action: "Check each down component in health.json."
+          graph: "factory_health_component_up"
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy"
+          summary: >-
+            Factory health is unhealthy, {{ if query `max(up{job="factory-health"}) == 0` }}components
+            unknown: the health exporter scrape is failing{{ else }}down: {{ range $i, $c := query
+            `factory_health_component_up == 0` | sortByLabel `component` }}{{ if $i }}, {{ end }}{{
+            $c.Labels.component }}{{ else }}none listed{{ end }}{{ end }} (healthy flag {{ $value }}, minimum 1)
+          description: >-
+            https://factory-data.jomcgi.dev/health.json reports status
+            unhealthy. Runbook: projects/home-cluster/README.md, "Alerts".
+      # No series at all (no valid read since the exporter started, or no
+      # scrape in 15 min) is 0.
+      # Both branches have no labels, so a stale file whose exporter then
+      # stops answering keeps one alert and one timer.
+      - alert: FactoryHealthStale
+        expr: >-
+          (time() - max(max_over_time(factory_health_generated_at_seconds[15m])) > 600)
+          or (absent_over_time(factory_health_generated_at_seconds[15m]) * 0)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          action: "Check the factory-public health and mirror CronJobs."
+          graph: "time() - max(max_over_time(factory_health_generated_at_seconds[15m])) or vector(0)"
+          threshold: "600"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryHealthStale"
+          summary: "{{ if eq $value 0.0 }}Prometheus read no health.json in 15m{{ else }}The newest health.json is {{ $value | humanizeDuration }} old{{ end }} (maximum age 10m)"
+          description: >-
+            Public readers see an old status. Runbook:
+            projects/home-cluster/README.md, "Alerts".

@@ -27,8 +27,9 @@ type DecisionHandler struct {
 
 func (h *DecisionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var pick struct {
-		Key    string
-		Choice int
+		Key       string
+		Choice    int
+		HandoffID *int64
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
@@ -53,7 +54,7 @@ func (h *DecisionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil || number < 1 || pick.Key != project+"-"+strconv.FormatInt(number, 10) {
 			break
 		}
-		err = h.record(ctx, project, number, pick.Choice, revision)
+		err = h.record(ctx, project, number, pick.Choice, revision, pick.HandoffID)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			http.Error(w, "issue unavailable", 404)
@@ -69,7 +70,19 @@ func (h *DecisionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "issue unavailable", 404)
 }
 
-func (h *DecisionHandler) record(ctx context.Context, project string, number int64, choice int, revision string) error {
+func previousAgent(p *Project, item FeedItem) string {
+	var previous string
+	if item.Payload.From != nil && item.Payload.To == nil && json.Unmarshal(item.Payload.From.ID, &previous) == nil {
+		for _, a := range p.Assignees {
+			if a.Kind == "agent" && a.UserID == previous {
+				return previous
+			}
+		}
+	}
+	return ""
+}
+
+func (h *DecisionHandler) record(ctx context.Context, project string, number int64, choice int, revision string, handoff *int64) error {
 	p, err := h.Plan.GetProject(ctx, project)
 	if err != nil {
 		return err
@@ -89,12 +102,6 @@ func (h *DecisionHandler) record(ctx context.Context, project string, number int
 	decision := "Decision: " + choices[choice-1]
 	id := issue.ID
 	user := p.memberID("joesessions")
-	agents := map[string]bool{}
-	for _, a := range p.Assignees {
-		if a.Kind == "agent" {
-			agents[a.UserID] = true
-		}
-	}
 	if user == "" {
 		return ErrConflict
 	}
@@ -111,6 +118,15 @@ func (h *DecisionHandler) record(ctx context.Context, project string, number int
 		}
 		if strconv.Quote(choiceRevision(parseChoices(current.Description))) != revision {
 			return ErrConflict
+		}
+		if handoff != nil {
+			event, err := h.Plan.findFeedItem(ctx, id, "", nil, func(item FeedItem) bool { return item.Kind == "activity" && item.Action == "delegate" })
+			if err != nil {
+				return err
+			}
+			if event == nil || event.ID != *handoff {
+				return ErrConflict
+			}
 		}
 		return nil
 	}
@@ -139,8 +155,8 @@ func (h *DecisionHandler) record(ctx context.Context, project string, number int
 				}
 			}
 			if item.Kind == "activity" && item.Action == "delegate" {
-				var previous string
-				if item.Payload.From == nil || json.Unmarshal(item.Payload.From.ID, &previous) != nil || !agents[previous] || item.Payload.To != nil {
+				previous := previousAgent(p, item)
+				if previous == "" || (handoff != nil && item.ID != *handoff) {
 					return ErrConflict
 				}
 				admitted, err := h.WithFence(ctx, id, func() error { return h.write(ctx, path, decision, previous, user, recorded, verify) })

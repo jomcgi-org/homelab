@@ -1,0 +1,28 @@
+groups:
+  - name: factory-semgrep-sync
+    rules:
+      # The CronJob starts a new Job every 15 min, so the Job name is in the
+      # summary and not a label: a run of failed Jobs is one alert. On
+      # 2026-12-02 two failed Jobs in a row sent two alerts. The alert stays
+      # on for 45 min, so the next Job can run to its 30 min deadline and
+      # fail without ending it.
+      - alert: SemgrepSyncFailed
+        expr: |
+          max by (namespace) (
+            kube_job_failed{job_name=~"factory-semgrep-sync-[0-9]+",condition="true"} == 1
+            and on (namespace, job_name)
+            (kube_job_status_start_time == on (namespace) group_left
+              max by (namespace) (kube_job_status_start_time{job_name=~"factory-semgrep-sync-[0-9]+"}))
+          )
+        keep_firing_for: 45m
+        labels:
+          severity: warning
+        annotations:
+          action: "Inspect the failed sync Job's logs."
+          graph: 'kube_job_failed{namespace={{ printf "%q" $labels.namespace }},job_name=~"factory-semgrep-sync-[0-9]+",condition="true"}'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed"
+          summary: >-
+            Latest Semgrep to INTSEC sync {{ $labels.namespace }}/{{ with printf
+            `topk(1, max by (job_name) (kube_job_status_start_time{namespace=%q,job_name=~"factory-semgrep-sync-[0-9]+"}))` $labels.namespace
+            | query }}{{ (. | first).Labels.job_name }}{{ else }}unknown{{ end }} failed (failure flag {{ $value }}, threshold 1)

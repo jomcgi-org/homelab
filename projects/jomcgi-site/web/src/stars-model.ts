@@ -1,6 +1,6 @@
 // Ported from the hub’s stars/heat.js and urlParams.js. Dates remain UK viewing
 // nights: after-midnight hours belong to the preceding evening.
-import { coordinates } from "../../data/stars-summary.mjs";
+import { coordinates, siteName } from "../../data/stars-summary.mjs";
 export interface Hour {
   time: string;
   dark?: boolean;
@@ -9,6 +9,7 @@ export interface Hour {
 }
 export interface Site {
   id: string | number;
+  nearby_place?: string;
   name?: string;
   lat: number;
   lon: number;
@@ -196,11 +197,7 @@ export function writeStarsParams(params: URLSearchParams, view: View) {
     params.set("night", view.selectedNight);
   return params;
 }
-/** The sites are grid cells without place names, so the position is the name.
- * The static summary uses the same form. */
-export { coordinates };
-export const siteName = (site: Site) =>
-  site.name || coordinates(site.lat, site.lon);
+export { coordinates, siteName };
 export const nightLabel = (night: string) =>
   new Date(`${night}T12:00:00Z`).toLocaleDateString("en-GB", {
     weekday: "short",

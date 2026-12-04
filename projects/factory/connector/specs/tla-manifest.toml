@@ -1,0 +1,262 @@
+# Code that work_item_writer.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md. Where the model
+# step is one statement of a function, the anchor is that function:
+#
+#   Wire          the Tasks.Send call in Engine.issue, and its implementation
+#   CloseAttempt  Engine.abandonTx is the lease abandonment
+#   SendDeadline  the send context deadline in Engine.issue
+#   WindowElapse  the DispatchWindow checks
+#   T1            Parse enforces config.MinDispatchWindow
+#
+# drift.py follows a call into the same package only. A store method that the
+# engine calls (e.st.MarkAccepted) and each constant have their own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "work_item_writer.tla"
+
+[[anchor]]
+name = "Claim"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.HandleClaim"
+
+[[anchor]]
+name = "RecordNext"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.recordNext"
+
+[[anchor]]
+name = "Issue"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.MarkIssued"
+
+[[anchor]]
+name = "Wire"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.issue"
+
+[[anchor]]
+name = "Wire"
+kind = "action"
+file = "projects/factory/connector/kagent/a2a.go"
+symbol = "A2A.Send"
+
+[[anchor]]
+name = "HandleReply"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.attach"
+
+[[anchor]]
+name = "HandleReply"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.MarkNotAccepted"
+
+[[anchor]]
+name = "HandleReply"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.MarkAccepted"
+
+[[anchor]]
+name = "HandleReply"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.SetSession"
+
+[[anchor]]
+name = "Reconcile"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.unresolved"
+
+[[anchor]]
+name = "Reconcile"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.MarkAccepted"
+
+[[anchor]]
+name = "CloseAttempt"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.complete"
+
+[[anchor]]
+name = "CloseAttempt"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.engineeringFailure"
+
+[[anchor]]
+name = "CloseAttempt"
+kind = "action"
+file = "projects/factory/connector/dispatch/liveness.go"
+symbol = "Engine.abandonTx"
+
+[[anchor]]
+name = "ConfirmCancel"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.stepCancellation"
+
+[[anchor]]
+name = "ConfirmCancel"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.confirmCancelTx"
+
+[[anchor]]
+name = "Resume"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.resumeWaiting"
+
+[[anchor]]
+name = "Takeover"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.Acquire"
+
+[[anchor]]
+name = "Takeover"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.Release"
+
+[[anchor]]
+name = "Takeover"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.TryAcquireWriter"
+
+[[anchor]]
+name = "Takeover"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Writer.Release"
+
+[[anchor]]
+name = "Crash"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.Acquire"
+
+[[anchor]]
+name = "Crash"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.Release"
+
+[[anchor]]
+name = "Crash"
+kind = "action"
+file = "projects/factory/connector/store/store.go"
+symbol = "Writer.Release"
+
+[[anchor]]
+name = "SendDeadline"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.issue"
+
+[[anchor]]
+name = "SendDeadline"
+kind = "action"
+file = "projects/factory/connector/kagent/a2a.go"
+symbol = "CoderSendTimeout"
+
+[[anchor]]
+name = "WindowElapse"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.issue"
+
+[[anchor]]
+name = "WindowElapse"
+kind = "action"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.stepCancellation"
+
+[[anchor]]
+name = "WindowElapse"
+kind = "action"
+file = "projects/factory/connector/dispatch/liveness.go"
+symbol = "notStartedWithin"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.issue"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.stepCancellation"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "MinDispatchWindow"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/config/config.go"
+symbol = "Parse"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/config/config.go"
+symbol = "MinDispatchWindow"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/kagent/a2a.go"
+symbol = "CoderSendTimeout"
+
+[[anchor]]
+name = "T1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/liveness.go"
+symbol = "notStartedWithin"
+
+[[anchor]]
+name = "T2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/liveness.go"
+symbol = "Engine.checkLeases"
+
+[[anchor]]
+name = "T2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/engine.go"
+symbol = "Engine.stepCancellation"
+
+[[anchor]]
+name = "T2"
+kind = "assumption"
+file = "projects/factory/connector/config/config.go"
+symbol = "Parse"
+
+[[anchor]]
+name = "T2"
+kind = "assumption"
+file = "projects/factory/connector/store/store.go"
+symbol = "Store.LeaseExpired"
+
+[[anchor]]
+name = "D1"
+kind = "assumption"
+file = "projects/factory/connector/store/store.go"
+symbol = "Writer.Tx"

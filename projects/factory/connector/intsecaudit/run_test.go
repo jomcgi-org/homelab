@@ -82,11 +82,19 @@ func (f *fakeTracker) Comment(_ context.Context, id int64, body string) error {
 }
 
 type fakeKagent struct {
-	answer   string
-	state    string
-	prompt   string
-	sessions []string
-	deleted  []string
+	answer string
+	// artifacts, when set, replace the status message: the shape of a
+	// Claude harness task.
+	artifacts []*kagent.Artifact
+	state     string
+	prompt    string
+	sessions  []string
+	deleted   []string
+	// refuse is how many sends kagent does not accept; -1 is every send.
+	refuse int
+	// sendErr, when set, replaces kagent.ErrPlacementWait for a refusal.
+	sendErr error
+	sends   []kagent.Message
 }
 
 func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id string) (*kagent.Session, error) {
@@ -100,6 +108,16 @@ func (k *fakeKagent) DeleteSession(_ context.Context, id string) (*kagent.Sessio
 }
 
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	k.sends = append(k.sends, msg)
+	if k.refuse != 0 {
+		if k.refuse > 0 {
+			k.refuse--
+		}
+		if k.sendErr != nil {
+			return nil, k.sendErr
+		}
+		return nil, fmt.Errorf("%w: retry after the session becomes available", kagent.ErrPlacementWait)
+	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
 }
@@ -108,6 +126,12 @@ func (k *fakeKagent) GetTask(context.Context, kagent.AgentRef, string) (*kagent.
 	state := k.state
 	if state == "" {
 		state = kagent.StateCompleted
+	}
+	if k.artifacts != nil {
+		return &kagent.Task{
+			ID: "t1", Status: kagent.TaskStatus{State: state}, Artifacts: k.artifacts,
+			History: []*kagent.Message{{Role: "ROLE_USER", Parts: []kagent.Part{{Text: k.prompt}}}},
+		}, nil
 	}
 	return &kagent.Task{ID: "t1", Status: kagent.TaskStatus{State: state, Message: &kagent.Message{
 		Role: "ROLE_AGENT", Parts: []kagent.Part{{Text: k.answer}},
@@ -316,4 +340,162 @@ func (c cancelOnSend) Comment(ctx context.Context, id int64, body string) error 
 		return err
 	}
 	return c.fakeTracker.Comment(ctx, id, body)
+}
+
+// claudeTask is a Claude harness task's artifacts: a text run, the Bash
+// call and its result, then the final text run in two deltas.
+func claudeTask(final, output string) []*kagent.Artifact {
+	call := kagent.Part{
+		Data:     map[string]any{"id": "b1", "name": "Bash", "args": map[string]any{"command": "set -uo pipefail\nbash audit.sh"}},
+		Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
+	}
+	result := kagent.Part{
+		Data:     map[string]any{"id": "b1", "name": "Bash", "response": map[string]any{"result": output}},
+		Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
+	}
+	half := len(final) / 2
+	return []*kagent.Artifact{
+		{ArtifactID: "a1", Parts: []kagent.Part{{Text: "I will run the command."}}},
+		{ArtifactID: "a2", Parts: []kagent.Part{call}},
+		{ArtifactID: "a3", Parts: []kagent.Part{result}},
+		{ArtifactID: "a4", Parts: []kagent.Part{{Text: final[:half]}, {Text: final[half:]}}},
+	}
+}
+
+func TestAClaudeTaskAnswersWithItsLastTextRun(t *testing.T) {
+	tr := &fakeTracker{
+		authors:  map[int64]string{7: me},
+		issues:   []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
+		comments: map[int64][]itsaplan.FeedItem{},
+	}
+	lines := resultLine(t, record("intsec:a.go:authz", "high"))
+	k := &fakeKagent{artifacts: claudeTask(lines, lines)}
+	if err := job(t, tr, k).Run(context.Background()); err != nil {
+		t.Fatalf("run: %v (posted %q)", err, tr.posted)
+	}
+	if len(tr.created) != 1 || len(tr.posted) != 1 || !strings.HasPrefix(tr.posted[0], cursorMarker) {
+		t.Errorf("created %+v, posted %q", tr.created, tr.posted)
+	}
+}
+
+func TestAnswerSkipsToolArtifacts(t *testing.T) {
+	task := &kagent.Task{Artifacts: claudeTask("INTSEC-EXIT 0", "out")}
+	task.Artifacts = append(task.Artifacts, task.Artifacts[1], nil)
+	if got := Answer(task); got != "INTSEC-EXIT 0" {
+		t.Errorf("Answer = %q", got)
+	}
+	if got := Answer(&kagent.Task{}); got != "" {
+		t.Errorf("empty task Answer = %q", got)
+	}
+}
+
+func TestARejectedRunShowsTheSessionsLastEvents(t *testing.T) {
+	tr := &fakeTracker{
+		authors:  map[int64]string{7: me},
+		issues:   []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
+		comments: map[int64][]itsaplan.FeedItem{},
+	}
+	k := &fakeKagent{artifacts: claudeTask("The command timed out.", "Command timed out after 10m 0s")}
+	if err := job(t, tr, k).Run(context.Background()); err == nil {
+		t.Fatal("run succeeded")
+	}
+	if len(tr.posted) != 1 {
+		t.Fatalf("posted %q", tr.posted)
+	}
+	body := tr.posted[0]
+	for _, want := range []string{
+		"\n    The command timed out.\n",
+		"last 4 of 4 events",
+		"    state: completed\n",
+		"    2. tool call Bash: set -uo pipefail | bash audit.sh\n",
+		"    3. tool result Bash: Command timed out after 10m 0s\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("comment lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestAFailedTaskShowsItsStatusMessage(t *testing.T) {
+	tr := &fakeTracker{
+		authors:  map[int64]string{7: me},
+		issues:   []itsaplan.Issue{{ID: 7, Description: ParentDescription()}},
+		comments: map[int64][]itsaplan.FeedItem{},
+	}
+	k := &fakeKagent{state: kagent.StateFailed, answer: "Claude execution failed"}
+	if err := job(t, tr, k).Run(context.Background()); err == nil {
+		t.Fatal("run succeeded")
+	}
+	if len(tr.posted) != 1 || !strings.Contains(tr.posted[0], "    status message: Claude execution failed\n") ||
+		!strings.Contains(tr.posted[0], "    state: failed\n") {
+		t.Errorf("posted %q", tr.posted)
+	}
+}
+
+// stepClock advances one minute on each read.
+func stepClock() func() time.Time {
+	now := time.Date(2026, 12, 3, 22, 5, 0, 0, time.UTC)
+	return func() time.Time {
+		now = now.Add(time.Minute)
+		return now
+	}
+}
+
+func sessionRun(k *fakeKagent, now func() time.Time) SessionRun {
+	return SessionRun{
+		Sessions: k, Tasks: k, Agent: kagent.AgentRef{Namespace: "factory-intsec", Name: "intsec-triage"},
+		Kind: "triage", RunID: "r1", Deadline: now().Add(2 * time.Hour), Poll: time.Millisecond, Now: now,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+}
+
+func TestANotAcceptedSendIsSentAgain(t *testing.T) {
+	k := &fakeKagent{answer: "done", refuse: 3}
+	answer, failure := sessionRun(k, stepClock()).Run(context.Background(), "p")
+	if failure != "" || answer != "done" || len(k.sends) != 4 {
+		t.Fatalf("answer %q failure %q sends %d", answer, failure, len(k.sends))
+	}
+	for _, m := range k.sends[1:] {
+		if m.MessageID != k.sends[0].MessageID || m.ContextID != k.sends[0].ContextID {
+			t.Fatalf("resend changed the message: %+v", m)
+		}
+	}
+}
+
+func TestASendThatIsNeverAcceptedGivesUp(t *testing.T) {
+	k := &fakeKagent{refuse: -1}
+	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "p")
+	if failure != "kagent did not accept the triage message" || !NotAccepted("triage", failure) {
+		t.Fatalf("failure %q", failure)
+	}
+	// One minute per clock read: the retries stop at sendWait.
+	if n := len(k.sends); n < 2 || n > int(sendWait/time.Minute) {
+		t.Fatalf("sends %d", n)
+	}
+	if len(k.deleted) != 1 {
+		t.Fatalf("deleted %v", k.deleted)
+	}
+}
+
+func TestOtherSendErrorsAreNotRetried(t *testing.T) {
+	k := &fakeKagent{refuse: -1, sendErr: kagent.ErrRejected}
+	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "p")
+	if failure != "kagent did not accept the triage message" || len(k.sends) != 1 {
+		t.Fatalf("failure %q sends %d", failure, len(k.sends))
+	}
+}
+
+func TestNotAcceptedNamesOnlyFailuresBeforeTheModelRan(t *testing.T) {
+	for failure, want := range map[string]bool{
+		"kagent did not create the session":               true,
+		"the session does not belong to the triage Agent": true,
+		"kagent did not accept the triage message":        true,
+		"kagent did not accept the audit message":         false,
+		"the run passed its timeout":                      false,
+		"the job stopped before the run ended":            false,
+	} {
+		if NotAccepted("triage", failure) != want {
+			t.Errorf("%q: want %v", failure, want)
+		}
+	}
 }

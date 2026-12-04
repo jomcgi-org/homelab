@@ -55,6 +55,7 @@ Job/batch:
   metadata:
     name: "batch"
   spec:
+    activeDeadlineSeconds: 3600
     backoffLimit: 3
     template:
       metadata:
@@ -108,6 +109,7 @@ CronJob/tick:
     concurrencyPolicy: "Forbid"
     jobTemplate:
       spec:
+        activeDeadlineSeconds: 3600
         backoffLimit: 3
         template:
           metadata:

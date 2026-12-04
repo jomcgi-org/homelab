@@ -28,8 +28,15 @@ const (
 	ukvMaxFile = 16 << 20
 )
 
-// ukvFields maps each snapshot field to the provider file name.
+// ukvFields maps each snapshot field to the provider file name, in the order
+// of summits.Fields.
 var ukvFields = []string{"wind_speed_at_10m", "wind_gust_at_10m", "height_AGL_at_cloud_base_where_cloud_cover_2p5_oktas", "height_AGL_at_freezing_level"}
+
+// Limits of the field check in fault.
+const (
+	ukvMinPairs = 1000 // neighbour pairs on each axis before the step test applies
+	ukvMaxSkew  = 2    // largest ratio of the mean step along one axis to the other
+)
 
 const ukvOrography = "height_of_orography"
 
@@ -149,11 +156,63 @@ func (g *ukvGrid) sameGrid(o *ukvGrid) bool {
 	return len(g.x) == len(o.x) && len(g.y) == len(o.y) && g.x[0] == o.x[0] && g.y[0] == o.y[0] && g.x[1] == o.x[1] && g.y[1] == o.y[1] && g.proj == o.proj
 }
 
+// finite is false for NaN, an infinity and the netCDF default fill (9.97e36).
+func finite(v float32) bool {
+	return math.Abs(float64(v)) <= 1e30
+}
+
+// fault names what makes a decoded field unfit to publish, or "" for a sound
+// field. A decode that loses the chunk layout (HOME-1194) leaves two marks.
+// Chunk padding lands in the grid, so fill values stand where the model has
+// ground. Rows no longer follow each other, so the field changes much more
+// along one axis than along the other. In the run of 2026-12-02 15:00Z the
+// two mean steps of each sound field were within 12% of each other; in the
+// two fields with lost layout they differed by factors of 4.4 and 7.3. ref
+// is the orography; nil checks the orography itself.
+func (g *ukvGrid) fault(ref *ukvGrid) string {
+	var fill, nx, ny int
+	var dx, dy float64
+	for j, row := range g.values {
+		for i, v := range row {
+			if !finite(v) {
+				if !math.IsNaN(float64(v)) && (ref == nil || finite(ref.values[j][i])) {
+					fill++
+				}
+				continue
+			}
+			if i > 0 && finite(row[i-1]) {
+				dx += math.Abs(float64(v) - float64(row[i-1]))
+				nx++
+			}
+			if j > 0 && finite(g.values[j-1][i]) {
+				dy += math.Abs(float64(v) - float64(g.values[j-1][i]))
+				ny++
+			}
+		}
+	}
+	if fill > 0 {
+		return fmt.Sprintf("%d fill cells where the model has ground", fill)
+	}
+	if nx < ukvMinPairs || ny < ukvMinPairs {
+		return ""
+	}
+	dx, dy = dx/float64(nx), dy/float64(ny)
+	if dx > ukvMaxSkew*dy || dy > ukvMaxSkew*dx {
+		return fmt.Sprintf("rows are not smooth: mean step %.3g along x, %.3g along y", dx, dy)
+	}
+	return ""
+}
+
+// field is the place of field k of summits.Fields in one hour.
+func field(h *summits.Hour, k int) **float64 {
+	return [...]**float64{&h.Wind, &h.Gust, &h.Cloud, &h.Freezing}[k]
+}
+
 // value is one finite cell value inside [lo, hi], else nil. The provider
-// marks missing cells with NaN or the netCDF default fill (9.97e36).
+// marks missing cells with NaN.
 func value(v float32, scale, offset, lo, hi float64, digits int) *float64 {
 	f := float64(v)
-	if math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > 1e30 {
+	if !finite(v) {
 		return nil
 	}
 	p := math.Pow(10, float64(digits))
@@ -233,7 +292,8 @@ func (s ukvSource) latestRun(now time.Time) (time.Time, error) {
 }
 
 // buildSummits samples one UKV run at each walk start. Real points are walk
-// starts only; no summit coverage is claimed.
+// starts only; no summit coverage is claimed. A field that fails a check in
+// one hour is null in every hour of the run, and the snapshot records why.
 func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, error) {
 	orography, err := src.fetch(ukvKey(src.base, run, 0, ukvOrography))
 	if err != nil {
@@ -241,6 +301,9 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 	}
 	if orography == nil {
 		return nil, errors.New("UKV orography missing")
+	}
+	if why := orography.fault(nil); why != "" {
+		return nil, fmt.Errorf("UKV orography: %s", why)
 	}
 	var samples []ukvSample
 	for _, w := range walks {
@@ -273,24 +336,58 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 		first = int(elapsed / time.Hour)
 	}
 	fetched := 0
+	// dropped holds, for each field, the first fault found in the run.
+	dropped := make([]string, len(ukvFields))
+	drop := func(k int, valid time.Time, why string) {
+		if dropped[k] == "" {
+			dropped[k] = fmt.Sprintf("%s at %s", why, valid.Format(time.RFC3339))
+			log.Printf("ukv: run %s omits %s: %s", run.Format(time.RFC3339), summits.Fields[k], dropped[k])
+		}
+	}
 	for step := first; step <= ukvHorizon; step++ {
 		valid := run.Add(time.Duration(step) * time.Hour)
 		grids := make([]*ukvGrid, len(ukvFields))
 		present := false
-		for k, field := range ukvFields {
-			if grids[k], err = src.fetch(ukvKey(src.base, run, step, field)); err != nil {
-				return nil, fmt.Errorf("UKV T+%d %s: %w", step, field, err)
+		for k, name := range ukvFields {
+			var g *ukvGrid
+			if g, err = src.fetch(ukvKey(src.base, run, step, name)); err != nil {
+				return nil, fmt.Errorf("UKV T+%d %s: %w", step, name, err)
 			}
-			if grids[k] != nil {
-				if !grids[k].sameGrid(orography) {
-					return nil, fmt.Errorf("UKV T+%d %s: grid differs from orography", step, field)
-				}
-				present = true
-				fetched++
+			if g == nil {
+				continue
 			}
+			if !g.sameGrid(orography) {
+				return nil, fmt.Errorf("UKV T+%d %s: grid differs from orography", step, name)
+			}
+			present = true
+			fetched++
+			if why := g.fault(orography); why != "" {
+				drop(k, valid, why)
+				continue
+			}
+			grids[k] = g
 		}
 		if !present {
 			continue
+		}
+		// Gust is the peak of the hour, so a sound gust is not below the
+		// mean wind. The check cannot tell which of the two is wrong.
+		if grids[0] != nil && grids[1] != nil {
+			pairs, below := 0, 0
+			for _, s := range samples {
+				wind, gust := grids[0].values[s.j][s.i], grids[1].values[s.j][s.i]
+				if finite(wind) && finite(gust) {
+					pairs++
+					if gust < wind {
+						below++
+					}
+				}
+			}
+			if 2*below > pairs {
+				why := fmt.Sprintf("gust below wind at %d of %d sampled points", below, pairs)
+				drop(0, valid, why)
+				drop(1, valid, why)
+			}
 		}
 		for n := range samples {
 			s := &samples[n]
@@ -317,16 +414,29 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 	if fetched == 0 {
 		return nil, errors.New("no UKV hours fetched")
 	}
+	var omissions []summits.Omission
+	for k, why := range dropped {
+		if why != "" {
+			omissions = append(omissions, summits.Omission{Field: summits.Fields[k], Reason: why})
+		}
+	}
 	points := make([]summits.Point, len(samples))
 	for n, s := range samples {
 		points[n] = s.point
 		if points[n].Hours == nil {
 			points[n].Hours = []summits.Hour{}
 		}
+		for h := range points[n].Hours {
+			for k, why := range dropped {
+				if why != "" {
+					*field(&points[n].Hours[h], k) = nil
+				}
+			}
+		}
 	}
 	payload, err := json.Marshal(summits.Snapshot{
 		SchemaVersion: 1, GeneratedAt: now, RunAt: run, Source: summits.Source,
-		LicenseURI: summits.License, Adaptation: summits.Adaptation, Points: points,
+		LicenseURI: summits.License, Adaptation: summits.Adaptation, Omissions: omissions, Points: points,
 	})
 	if err != nil {
 		return nil, err

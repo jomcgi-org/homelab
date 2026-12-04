@@ -1,3 +1,4 @@
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -118,6 +119,11 @@ def assert_inhibitions_and_quota_route(config):
             "equal": ["grant"],
         },
         {
+            "source_matchers": ['alertname="NodeNotReady"'],
+            "target_matchers": ['alertname=~"Node(Memory|PID)Pressure"'],
+            "equal": ["node"],
+        },
+        {
             "source_matchers": ['alertname="NodeDiskPressure"'],
             "target_matchers": ['alertname=~"NodeDisk(Critical|Filling)"'],
             "equal": ["node"],
@@ -126,6 +132,11 @@ def assert_inhibitions_and_quota_route(config):
             "source_matchers": ['alertname="NodeDiskCritical"'],
             "target_matchers": ['alertname="NodeDiskFilling"'],
             "equal": ["node"],
+        },
+        {
+            "source_matchers": ['alertname="AteFilesystemCritical"'],
+            "target_matchers": ['alertname="AteFilesystemFilling"'],
+            "equal": ["node", "mount"],
         },
     ]
     # A grant out of quota sends once per notification log retention, not
@@ -138,22 +149,140 @@ def assert_inhibitions_and_quota_route(config):
     assert quota["repeat_interval"] == "120h"
 
 
+RULES = Path(__file__).absolute().parent.parent / "resources/rules"
+
+
+def test_snapshot_gauges():
+    config = yaml.safe_load(
+        (RULES.parent / "kube-state-metrics-argocd.yaml").read_text()
+    )
+    snapshot = {
+        "apiVersion": "k3s.cattle.io/v1",
+        "kind": "ETCDSnapshotFile",
+        "metadata": {"name": "snapshot-1"},
+        "status": {
+            "creationTime": "2026-01-01T00:00:00Z",
+            "size": "1048576",
+            "readyToUse": True,
+        },
+    }
+    resource = next(
+        resource
+        for resource in config["spec"]["resources"]
+        if resource["groupVersionKind"]
+        == {"group": "k3s.cattle.io", "version": "v1", "kind": snapshot["kind"]}
+    )
+
+    def value_at(path):
+        value = snapshot
+        for key in path:
+            value = value[key]
+        return value
+
+    assert {
+        label: value_at(path) for label, path in resource["labelsFromPath"].items()
+    } == {"name": "snapshot-1", "ready": True}
+    samples = {}
+    for metric in resource["metrics"]:
+        assert metric["each"]["type"] == "Gauge"
+        value = value_at(metric["each"]["gauge"]["path"])
+        samples[f"{resource['metricNamePrefix']}_{metric['name']}"] = (
+            datetime.fromisoformat(value).timestamp()
+            if value.endswith("Z")
+            else float(value)
+        )
+    assert samples == {
+        "k3s_etcd_snapshot_creation_timestamp_seconds": 1767225600,
+        "k3s_etcd_snapshot_size_bytes": 1048576,
+    }
+
+
+def rule_files():
+    # <group>.yml holds the rules; <group>_test.yml holds its promtool tests.
+    files = sorted(
+        file for file in RULES.glob("*.yml") if not file.name.endswith("_test.yml")
+    )
+    assert files, f"{RULES} has no rule files"
+    return files
+
+
+def alert_rules():
+    alerts = [
+        rule
+        for file in rule_files()
+        for group in yaml.safe_load(file.read_text())["groups"]
+        for rule in group["rules"]
+        if "alert" in rule
+    ]
+    assert alerts, f"{RULES} has no alert rules"
+    return alerts
+
+
+def test_prometheus_loads_every_rule_file(tmp_path):
+    # kustomize takes no glob, so resources/kustomization.yaml lists the rule
+    # files. A file that is not in the list would never reach Prometheus.
+    source = Path(__file__).absolute().parent
+    base = shutil.copytree(source.parent / "resources", tmp_path / "resources")
+    listed = next(
+        generator["files"]
+        for generator in yaml.safe_load((base / "kustomization.yaml").read_text())[
+            "configMapGenerator"
+        ]
+        if generator["name"] == "prometheus-rules"
+    )
+    assert listed == [f"rules/{file.name}" for file in rule_files()], (
+        "the prometheus-rules list in resources/kustomization.yaml must name "
+        "every rules/*.yml file once, in name order"
+    )
+    docs = render(os.environ["KUSTOMIZE_BIN"], "build", base)
+    prometheus = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "StatefulSet" and doc["metadata"]["name"] == "prometheus"
+    )
+    pod = prometheus["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+
+    def mounted(path):
+        # The data of the ConfigMap that the container mounts at this path.
+        (mount,) = [m for m in container["volumeMounts"] if m["mountPath"] == path]
+        (volume,) = [v for v in pod["volumes"] if v["name"] == mount["name"]]
+        (config,) = [
+            doc
+            for doc in docs
+            if doc["kind"] == "ConfigMap"
+            and doc["metadata"]["namespace"] == "prometheus"
+            and doc["metadata"]["name"] == volume["configMap"]["name"]
+        ]
+        return config["data"]
+
+    assert "--config.file=/etc/prometheus/prometheus.yml" in container["args"]
+    config = yaml.safe_load(mounted("/etc/prometheus")["prometheus.yml"])
+    (pattern,) = config["rule_files"]
+    directory, _, glob = pattern.rpartition("/")
+    assert glob == "*.yml"
+    assert mounted(directory) == {file.name: file.read_text() for file in rule_files()}
+
+
+def test_one_group_in_each_rule_file():
+    # Two PRs that change different groups then change different files.
+    for file in rule_files():
+        groups = yaml.safe_load(file.read_text())["groups"]
+        assert [group["name"] for group in groups] == [file.stem], (
+            f"{file.name} must hold one group named {file.stem}"
+        )
+
+
 def test_alert_annotations():
-    rules = Path(__file__).absolute().parent.parent / "resources/rules.yml"
-    for group in yaml.safe_load(rules.read_text())["groups"]:
-        for rule in group["rules"]:
-            if "alert" in rule:
-                assert_alert_annotations(rule)
+    for rule in alert_rules():
+        assert_alert_annotations(rule)
 
 
 def test_alert_labels_are_identity():
     # A label whose value changes while the incident lasts (a count, a start
     # time, a Job name) makes each change a new alert and a new message.
-    rules = Path(__file__).absolute().parent.parent / "resources/rules.yml"
-    for group in yaml.safe_load(rules.read_text())["groups"]:
-        for rule in group["rules"]:
-            if "alert" in rule:
-                assert_identity_labels(rule)
+    for rule in alert_rules():
+        assert_identity_labels(rule)
 
 
 def assert_identity_labels(rule):
@@ -194,3 +323,48 @@ def test_alert_without_action_fails():
     }
     with pytest.raises(AssertionError, match="Example needs a non-empty action"):
         assert_alert_annotations(rule)
+
+
+def test_collector_scrape_path():
+    base = Path(__file__).resolve().parent.parent / "resources"
+    jobs = yaml.safe_load((base / "prometheus.yml").read_text())["scrape_configs"]
+    job = next(job for job in jobs if job["job_name"] == "otel-collector")
+    (discovery,) = job["kubernetes_sd_configs"]
+    assert discovery["namespaces"]["names"] == ["otel-collector"]
+    collector = {"app.kubernetes.io/instance": "otel-collector"}
+    assert discovery["selectors"] == [
+        {"role": "pod", "label": "app.kubernetes.io/instance=otel-collector"}
+    ]
+    assert job["relabel_configs"][0] == {
+        "source_labels": [
+            "__meta_kubernetes_pod_container_port_name",
+            "__meta_kubernetes_pod_phase",
+        ],
+        "regex": "telemetry;Running",
+        "action": "keep",
+    }
+    prometheus = {"app.kubernetes.io/name": "prometheus"}
+    namespace_label = "k8s:io.kubernetes.pod.namespace"
+    collectors = {namespace_label: "otel-collector", **collector}
+    port = [{"ports": [{"port": "8888", "protocol": "TCP"}]}]
+
+    def policy(file, name):
+        policies = yaml.safe_load_all((base / file).read_text())
+        return next(p for p in policies if p["metadata"]["name"] == name)
+
+    source = policy("network-policy.yaml", "prometheus")
+    assert source["metadata"]["namespace"] == "prometheus"
+    assert source["spec"]["endpointSelector"] == {"matchLabels": prometheus}
+    assert {"toEndpoints": [{"matchLabels": collectors}], "toPorts": port} in source[
+        "spec"
+    ]["egress"]
+    target = policy("scrape-ingress.yaml", "prometheus-collector-telemetry")
+    assert target["spec"]["endpointSelector"] == {"matchLabels": collectors}
+    assert target["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {"matchLabels": {namespace_label: "prometheus", **prometheus}}
+            ],
+            "toPorts": port,
+        }
+    ]

@@ -48,8 +48,12 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
-def report(path, content):
-    labels = [label for label, pattern in RULES if matches(label, pattern, content)]
+def report(path, content, allowed=frozenset()):
+    labels = [
+        label
+        for label, pattern in RULES
+        if label not in allowed and matches(label, pattern, content)
+    ]
     if labels:
         if any(pattern.search(path) for _, pattern in RULES):
             path = "[redacted path]"
@@ -93,6 +97,16 @@ VENDORED_RENDERS = {
     ),
 }
 
+# The 1Password admission list must name full vault item paths, so its file
+# may add them. Every other rule still applies there, and every other file
+# still fails on them. Joe's decision (HOME-1515):
+# https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162
+ALLOWED_LABELS = {
+    "projects/home-cluster/platform/onepassword/admission.yaml": frozenset(
+        {"1Password vault item path"}
+    ),
+}
+
 GATEWAY_ROUTE_FILES = {
     b"projects/home-cluster/platform/substrate/resources/egress-scan/gateway-policy.yaml",
     b"projects/home-cluster/platform/substrate/resources/egress-scan/gateway-patch.yaml",
@@ -126,12 +140,14 @@ def scan(base, head):
     start = git("merge-base", base, head).decode().strip()
     # Renames compare against the old blob, so a moved file adds only its
     # edits. A layout move otherwise rescans every moved line as new.
+    # A deleted file adds nothing and gives its lines to the removed set: a
+    # file split into new files is a deletion and additions, with no rename.
     changes = git(
         "diff",
         "--raw",
         "--no-abbrev",
         "--find-renames",
-        "--diff-filter=AMTR",
+        "--diff-filter=AMTRD",
         "-z",
         start,
         head,
@@ -183,7 +199,7 @@ def scan(base, head):
         if path in VENDORED_RENDERS:
             continue
         kept = [line for line in additions if line not in moved]
-        found |= report(path, "\n".join(kept))
+        found |= report(path, "\n".join(kept), ALLOWED_LABELS.get(path, frozenset()))
 
     messages = git("log", "-z", "--format=%H%x00%B", f"{start}..{head}", "--")
     records = iter(messages.decode(errors="replace").split("\0")[:-1])

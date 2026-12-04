@@ -3,7 +3,8 @@ kind: Kustomization
 
 # Garage, the factory cluster's S3 object store (projects/home-cluster/
 # README.md, "Object storage"), with the Job that bootstraps it and the
-# namespace's allowlist.
+# namespace's allowlist. garage-snapshots.yaml is the one-copy Garage for
+# Substrate's snapshots, in the garage-snapshots namespace (HOME-136).
 resources:
   - network-policy.yaml
   - claim-admission.yaml
@@ -11,6 +12,8 @@ resources:
   - bootstrap.yaml
   - garage.yaml
   - reference-grant.yaml
+  - garage-snapshots.yaml
+  - garage-snapshots-network-policy.yaml
 
 configMapGenerator:
   - name: garage-config
@@ -19,6 +22,17 @@ configMapGenerator:
       - garage.toml
   - name: garage-init
     namespace: garage
+    files:
+      - garage_init.py
+    options:
+      annotations:
+        argocd.argoproj.io/sync-wave: "-2"
+  - name: garage-config
+    namespace: garage-snapshots
+    files:
+      - garage.toml=garage-snapshots.toml
+  - name: garage-init
+    namespace: garage-snapshots
     files:
       - garage_init.py
     options:

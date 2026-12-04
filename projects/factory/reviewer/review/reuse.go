@@ -110,7 +110,7 @@ func (e *Engine) promptRevision(ctx context.Context, b *Binding, l *slog.Logger)
 // the agent must read one before it clears a finding, REVIEW.md "Clearing a
 // finding without a fix"), a rules change, a new agent prompt or a new
 // reviewer prompt gives the next head a full review.
-func reviewBasis(b *Binding, pr github.PullRequest, comments []github.Comment, rules *Rules, revision string) string {
+func reviewBasis(b *Binding, pr github.PullRequest, comments []github.Comment, rules *Rules, revision string, modelChecks bool) string {
 	digest := rulesDigest(rules)
 	if digest == "" || revision == "" || b.Runtime == nil {
 		return ""
@@ -124,9 +124,11 @@ func reviewBasis(b *Binding, pr github.PullRequest, comments []github.Comment, r
 		Binding, Agent, Title, Body, Rules string
 		Runtime                            any
 		SystemPrompt, Revision, Prompt     string
+		ModelChecks                        bool
 		Comments                           []comment
 	}{
-		Binding: b.Name, Agent: agentName(b.Agent), Title: pr.Title, Body: pr.Body, Rules: digest, Runtime: b.Runtime,
+		ModelChecks: modelChecks,
+		Binding:     b.Name, Agent: agentName(b.Agent), Title: pr.Title, Body: pr.Body, Rules: digest, Runtime: b.Runtime,
 		SystemPrompt: b.Runtime.SystemPrompt, Revision: revision, Prompt: reviewPromptVersion + "/" + promptFingerprint(),
 	}
 	for _, c := range comments {
@@ -171,7 +173,7 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 		e.ghError(ctx, l, b, "comments", err)
 		return notReusedRead
 	}
-	basis := reviewBasis(b, pr, comments, rules, e.promptRevision(ctx, b, l))
+	basis := reviewBasis(b, pr, comments, rules, e.promptRevision(ctx, b, l), e.cfg.ModelChecks)
 	if basis == "" || basis != p.Basis {
 		return notReusedInputs
 	}

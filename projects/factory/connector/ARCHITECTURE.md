@@ -33,7 +33,8 @@ stateDiagram-v2
     Coding --> Review: turn finishes and connector finds or opens PR
     Review --> Coding: revision round
     Review --> Queued: gate opens for current head
-    Queued --> Coding: queue ejection within round limit
+    Queued --> Queued: infrastructure removal, same head, at most 2
+    Queued --> Coding: queue removal within round limit
     Queued --> Merged: merge observed
     Waiting --> Stopped: delivery stopped
     Coding --> Stopped: delivery stopped
@@ -61,8 +62,7 @@ session and PR. Each attempt records its message ID before dispatch.
 project for active issues in Backlog with a `startDate`, no delegate and the
 project label `deferred`. Bootstrap creates that label in every bound
 project. Dates on or before today in UTC qualify, including dates missed
-while the connector was down. The first agent in the binding's `agents`
-list receives the delegation.
+while the connector was down. The binding's first `agents` entry gets it.
 
 ```mermaid
 sequenceDiagram
@@ -96,19 +96,16 @@ the writer fence. A stop that commits first prevents the send (HOME-151).
 
 ## Planner proposals (staged off)
 
-An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md). The runtime is off until the connector config has a `planner` block.
+An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block. The `delivery-metrics` job gets one [verdict per fix](fix-verdicts.md) from its verified rollout (HOME-1522).
 
-**Why.** Joe chose delegated fixes for the three pilots
-([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789),
-HOME-45). A planner can copy an instruction from a CI log or a PR into its
-proposal, so the template on `main` supplies every instruction and the
-connector quotes and sanitizes planner text. The rule is
-[REVIEW.md](../REVIEW.md) "Planner exception".
+**Why.** Joe chose delegated fixes for the three pilots ([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789), HOME-45).
+A planner can copy an instruction from a CI log or a PR into its proposal, so the template on `main` supplies every instruction and the
+connector quotes and sanitizes planner text. The rule is [REVIEW.md](../REVIEW.md) "Planner exception".
 
 ## Dispatch and admission
 
 The connector claims assignment, mention and delegation runs by agent key.
-Blockers and missing briefs hold the run without taking a slot. A free slot
+Blockers and missing briefs hold the run without taking a slot. A run whose issue is in the backlog with no delegate ends (HOME-1557). A free slot
 goes by due date, wait and priority ([admission order](admission-order.md)).
 The heartbeat renews the lease. itsaplan reads live connector phases via `factory-run-phases`.
 A stop counter fences older delegations across restart and reassignment. A new work item gets a weighted coder arm ([trial arms](../run-provenance.md)); the homelab split ships off until HOME-444 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-247#comment-4565)).
@@ -119,7 +116,7 @@ Resends reuse the recorded prompt. [Issue brief decision](https://factory-plan.j
 
 The connector journals each attempt and message ID before sending. Its 90-second deadline covers the router’s 60-second placement wait.
 Only the proposed gateway reason `KAGENT_WORKER_CAPACITY` discounts a refused send. The pinned gateway returns the bounded generic refusal.
-After settlement kagent suspends the actor to a volume snapshot for the next turn. [Session lifecycle](https://github.com/jomcgi-org/kagent/blob/e3d14ee3dd623471c1ea411f5427881fca134b32/go/core/internal/service/session/quiescence.go) A crash during that suspend leaves a READY session that refuses every send. When a continuation uses up its refusal budget, the connector records `RevertSession` on the attempt, sends it once, and resends with `FinalLookups` more sends. A lost session takes the lifecycle hold, and a second exhausted budget fails the attempt (HOME-141).
+After settlement kagent suspends the actor to a volume snapshot for the next turn. [Session lifecycle](https://github.com/jomcgi-org/kagent/blob/e3d14ee3dd623471c1ea411f5427881fca134b32/go/core/internal/service/session/quiescence.go) A crash during that suspend leaves a READY session that refuses every send. When a continuation uses up its refusal budget, the connector records `RevertSession` on the attempt, sends it once, and resends with `FinalLookups` more sends. A lost session takes the lifecycle hold, and a second exhausted budget fails the attempt (HOME-141). The work item then drops that session, so the engineering retry opens a fresh one with the recorded brief, and the finished-session sweep deletes the old one. A crashed session whose resume snapshot is gone refuses every send, also after the revert, so a retry in it only spends another budget (HOME-1516, [model](specs/README.md#session_slotstla)).
 
 ## Task reconciliation
 
@@ -192,6 +189,8 @@ After a turn completes, delivery compares the branch to the base. If it has
 commits, the connector finds or opens one PR and links the issue, session and
 attempt. A turn with no commits reports that on the issue. Done needs the
 observed merge and `Activation: none`, or a done [follow-up](activation.md).
+A merged PR with no work item closes each issue that a `Closes HOME-N` line
+names, by the same rule ([session merges](specs/session_merge/README.md)).
 
 A credential or quota failure pauses work sharing the grant. The connector
 can resume a quota-blocked run after a usable broker reading without spending
@@ -220,8 +219,8 @@ sequenceDiagram
     C->>G: Poll current head for checks and review
 ```
 
-**Review.** Poll each owned PR every `reviewPoll` (120 s in the homelab
-deploy; no public webhook): GraphQL for the PR, reviews and threads, and
+**Review.** Poll each owned PR when a webhook fact names it (at most every
+15 s) and every `reviewPoll` (10 min in homelab) for missed deliveries: GraphQL for the PR, reviews and threads, and
 conditional REST reads (a 304 is free) of the head's check runs and statuses.
 Delivery and status share the installation cooldown, per REST and GraphQL
 limit, and honor `Retry-After`. Each GitHub response is logged with its
@@ -249,9 +248,9 @@ mention-run: itsaplan v1.10.0 starts no run for an agent's comment.
 The round is a connector run (negative id, message IDs
 `factory-review/<n>/<decision>`) that dispatch sends like any other
 continuation in the mapped session, with no lease, transcript or result in
-itsaplan; its record lives in the connector database and on the issue. A
-round holds a slot of its agent key's concurrency and waits for one. A
-failed round returns the work item to review.
+itsaplan; its record lives in the connector database and on the issue. A round
+waits for a slot of its agent key's concurrency. A failed round returns the
+work item to review. An [idle round](idle-rounds.md) repeats up to twice.
 
 ## Conflicts and size limits
 
@@ -345,8 +344,8 @@ When the current PR head passes `pr-checks` and the configured reviewer
 App marks its failed review `human-gate-only`, the connector creates one
 issue titled `Merge #<n> past the human gate`. It is assigned to Joe with
 no delegate, in Todo, so it appears in Needs Joe. Its body links the PR,
-names the head and includes the review's gated files and findings. It also
-names the approval that clears the gate under `REVIEW.md` "Joe decides":
+names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, at most once per PR in 24 hours and within `maxRebaseRounds`. Either hold label blocks every trigger.
+The issue names the approval that clears the gate under `REVIEW.md` "Joe decides":
 
 | PR | Approval |
 | --- | --- |
@@ -410,7 +409,9 @@ concurrency slot remain occupied, including an unsent continuation whose
 previous session is uncertain. The liveness lease settles a held turn by
 deleting its session with force; an operator's attestation outranks it.
 
-Inspect the hold for the caller, target, historical attempts, fingerprint and
+The connector attests a hold itself once kagent reports every session it covers deleted, and asks kagent to delete a lifecycle hold's idle sessions; otherwise `FactoryRecoveryHoldUnattested` pages ([model and rules](specs/README.md#recovery_holdtla), HOME-1557).
+
+To attest by hand, inspect the hold for the caller, target, historical attempts, fingerprint and
 earliest confirmation time. Before confirming, fence every possible copy,
 including executions under historical principals that are no longer visible.
 Quiesce retired and in-flight dispatchers, keep them fenced and wait out the
@@ -448,19 +449,15 @@ names and fixed failure states. Check links are built from the repository and
 numeric check ID; statuses link to the merge-group commit's checks page.
 CI-provided URLs, summaries and descriptions are omitted. If the queue entry
 disappeared before its commit was observed, the prompt says the evidence is
-unavailable. A conflicting ejection round asks the agent to rebase on
-`origin/<base>` and resolve. That review round consumes the head's conflict
-event. At the review cap the next poll handles the conflict against the
-separate rebase cap. HOME-460 traced premature `round_limit` events to
-`ejected` in [dispatch/delivery.go](dispatch/delivery.go). At the review cap
-it recorded `EventRoundLimit` even before GitHub reported a conflict. On the
-next poll, `reviewEvents` skipped the head's event ID at `SeenEvents`, before
-the rebase branch could set `limited` from `RebaseRounds >= MaxRebaseRounds`.
-For a CI infrastructure flake the agent can rebase and push the same change.
-The new head needs the usual checks and independent review.
+unavailable. The connector reads GitHub's removal reason first (HOME-1513,
+[model and table](specs/merge_queue/README.md)): an infrastructure removal
+re-queues the same green head at most twice; `merge_conflict` and
+`invalid_merge_commit` start a rebase round to one commit on the base. Each
+cap, and each idle round on a removed head, raises `FactoryMergeQueueNeedsPerson`.
+HOME-460: at the review cap a conflict is handled against the rebase cap.
 
 The ejection and round start commit together and are announced on the issue.
-An ejected head is never re-enqueued. A new head
+A barred head is never enqueued again. A new head
 returns to ordinary review without spending a round on the previous entry.
 Before starting a revision the connector reads the PR head's reviewer check
 for its human-gate marker, even when the synthetic commit was not observed,
@@ -475,8 +472,7 @@ with a stable message ID, writer epoch and attempt count. Retries share the
 read ID and always fetch fresh state, including after a writer takeover.
 Deployment health is a separate record. After the handover in "Merge
 authority" (#7919) the connector still enqueues the factory's PRs, since it
-sees their stops, and GitHub's required
-`factory review` check gates them.
+sees their stops, and GitHub's required `factory review` check gates them.
 
 ## Liveness lease
 
@@ -576,8 +572,8 @@ for its issue. Before deleting a session its work item still records, the
 connector clears it from the work item, as operator recovery does. A run that
 resumes the work item then opens a new session with the issue brief.
 
-**Why.** Each session keeps a Substrate snapshot (about 340 MB, two
-Garage copies) until it is deleted, and kagent's idle TTL is 7 days. On
+**Why.** Each session keeps a Substrate snapshot (about 340 MB, one
+Garage copy) until it is deleted, and kagent's idle TTL is 7 days. On
 2026-11-16, 26 of 47 sessions were for done, stopped or replaced work
 (HOME-136). On 2026-12-02, sessions of work items waiting in review held
 40 GiB and filled a node to 86%. Joe chose an hour for both cases
@@ -598,3 +594,5 @@ a suspended session holds only disk, and old context is rarely worth more.
 | Decision | Date | Record |
 | --- | --- | --- |
 | Keep stopped sessions for one hour | 2026-11-16 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136#comment-1045) |
+| Record a verdict for each delivery-metrics fix, from the verified rollout | 2026-12-04 | [HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522#comment-22983) |
+| Only a `Closes` line closes an issue on a session merge; `Refs` stays related | 2026-12-04 | [HOME-1572](https://factory-plan.jomcgi.dev/factory/issue/HOME-1572#comment-23938) |

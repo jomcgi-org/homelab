@@ -115,25 +115,49 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 			D  map[string]any `json:"d"`
 		}
 		_ = json.Unmarshal(data, &p)
+		if p.Op == opResume {
+			if p.D["session_id"] != "s1" {
+				t.Errorf("resume session = %v", p.D["session_id"])
+			}
+			send(`{"op":0,"s":5,"t":"RESUMED","d":{}}`)
+			send(`{"op":0,"s":6,"t":"MESSAGE_CREATE","d":{"id":"after-resume"}}`)
+			c.Close(4004, "authentication failed")
+			return
+		}
 		identified <- p.D
 		send(`{"op":0,"s":1,"t":"READY","d":{"session_id":"s1","resume_gateway_url":"ws://` + r.Host + `/ws","user":{"id":"100"}}}`)
 		send(`{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"g1","name":"homelab","description":null,"member_count":3,"channels":[{"id":"c1","name":"general","type":0}],"threads":[]}}`)
 		send(`{"op":0,"s":3,"t":"GUILD_CREATE","d":{"id":"g2","name":"not allowlisted","member_count":9}}`)
 		send(`{"op":0,"s":4,"t":"MESSAGE_CREATE","d":{"id":"m1","channel_id":"c1","guild_id":"g1","content":"<@100> hi","author":{"id":"u1"},"mentions":[{"id":"100"}]}}`)
-		time.Sleep(100 * time.Millisecond)
-		c.Close(4004, "authentication failed")
+		send(`{"op":7}`)
+		_, _, _ = c.Read(ctx)
 	}))
 	defer srv.Close()
 	var ready User
 	var msgs []Message
 	var mu sync.Mutex
-	g := &Gateway{
-		REST:      &REST{Base: srv.URL, Token: func() (string, error) { return "bot-token", nil }},
-		Token:     func() (string, error) { return "bot-token", nil },
-		OnReady:   func(u User) { mu.Lock(); ready = u; mu.Unlock() },
-		OnMessage: func(m Message) { mu.Lock(); msgs = append(msgs, m); mu.Unlock() },
-		Places:    &Places{Keep: func(id string) bool { return id == "g1" }},
-		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	var g Gateway
+	g = Gateway{
+		REST:    &REST{Base: srv.URL, Token: func() (string, error) { return "bot-token", nil }},
+		Token:   func() (string, error) { return "bot-token", nil },
+		OnReady: func(u User) { mu.Lock(); ready = u; mu.Unlock() },
+		OnMessage: func(m Message) {
+			if !g.Connected() {
+				t.Errorf("disconnected while dispatching message %s", m.ID)
+			}
+			mu.Lock()
+			msgs = append(msgs, m)
+			mu.Unlock()
+		},
+		Dial: func(ctx context.Context, url string) (*websocket.Conn, error) {
+			if g.Connected() {
+				t.Error("already connected before handshake")
+			}
+			c, _, err := websocket.Dial(ctx, url, nil)
+			return c, err
+		},
+		Places: &Places{Keep: func(id string) bool { return id == "g1" }},
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -154,7 +178,7 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if ready.ID != "100" || len(msgs) != 1 || !msgs[0].MentionsUser("100") || msgs[0].GuildID != "g1" {
+	if ready.ID != "100" || len(msgs) != 2 || msgs[1].ID != "after-resume" || !msgs[0].MentionsUser("100") || msgs[0].GuildID != "g1" {
 		t.Errorf("ready %+v, messages %+v", ready, msgs)
 	}
 }
@@ -312,5 +336,136 @@ func TestDiscordTurnMetadata(t *testing.T) {
 	delete(fields, "time")
 	if len(fields) != 0 {
 		t.Fatalf("unexpected fields: %v", fields)
+	}
+}
+
+func TestGatewayReconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		code   websocket.StatusCode
+		resume bool
+	}{
+		{"nonfatal", 4000, true},
+		{"invalid sequence", 4007, false},
+		{"expired session", 4009, false},
+		{"invalid session", 0, false},
+		{"missed ACK", 0, true},
+		{"silent hello", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			timeout := 10 * time.Second
+			if tc.name == "silent hello" {
+				timeout = 40 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			type peer struct {
+				conn *websocket.Conn
+				path string
+			}
+			peers := make(chan peer)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/gateway/bot" {
+					_, _ = io.WriteString(w, `{"url":"ws://`+r.Host+`/gateway"}`)
+					return
+				}
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				select {
+				case peers <- peer{conn, r.URL.Path}:
+				case <-ctx.Done():
+					conn.CloseNow()
+				}
+			}))
+			defer srv.Close()
+			g := Gateway{
+				REST: &REST{Base: srv.URL, Token: key}, Token: key, Log: slog.Default(),
+				Dial: func(ctx context.Context, url string) (*websocket.Conn, error) {
+					conn, _, err := websocket.Dial(ctx, url, nil)
+					return conn, err
+				},
+			}
+			done := make(chan error, 1)
+			go func() { done <- g.Run(ctx) }()
+			defer func() { cancel(); <-done }()
+			accept := func(path string) *websocket.Conn {
+				t.Helper()
+				select {
+				case p := <-peers:
+					t.Cleanup(func() { p.conn.CloseNow() })
+					if p.path != path {
+						t.Fatalf("dialed %s, want %s", p.path, path)
+					}
+					return p.conn
+				case <-ctx.Done():
+					t.Fatalf("waiting for %s: %v", path, ctx.Err())
+					return nil
+				}
+			}
+			readOp := func(c *websocket.Conn, op int) json.RawMessage {
+				t.Helper()
+				p, err := read(ctx, c)
+				if err != nil || p.Op != op {
+					t.Fatalf("want opcode %d, got %+v, err %v", op, p, err)
+				}
+				return p.D
+			}
+			hello := func(c *websocket.Conn, interval int) {
+				t.Helper()
+				if err := write(ctx, c, opHello, map[string]int{"heartbeat_interval": interval}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := accept("/gateway")
+			if tc.name == "silent hello" {
+				if _, _, err := first.Read(ctx); err == nil || ctx.Err() != nil {
+					t.Fatalf("waiting for hello timeout: read %v, context %v", err, ctx.Err())
+				}
+			} else {
+				interval := 60000
+				if tc.name == "missed ACK" {
+					interval = 100
+				}
+				hello(first, interval)
+				readOp(first, opIdentify)
+				ready := `{"op":0,"s":42,"t":"READY","d":{"session_id":"saved","resume_gateway_url":"` + strings.Replace(srv.URL, "http", "ws", 1) + `/resume"}}`
+				if err := first.Write(ctx, websocket.MessageText, []byte(ready)); err != nil {
+					t.Fatal(err)
+				}
+				switch tc.name {
+				case "missed ACK":
+					readOp(first, opHeartbeat)
+					if _, _, err := first.Read(ctx); websocket.CloseStatus(err) != 4000 {
+						t.Fatalf("missed ACK close = %v, want 4000", err)
+					}
+				case "invalid session":
+					if err := write(ctx, first, opInvalid, false); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					if err := first.Close(tc.code, "reconnect"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.resume {
+				next := accept("/resume")
+				hello(next, 60000)
+				var d struct {
+					SessionID string `json:"session_id"`
+					Seq       int64  `json:"seq"`
+				}
+				if err := json.Unmarshal(readOp(next, opResume), &d); err != nil || d.SessionID != "saved" || d.Seq != 42 {
+					t.Fatalf("resume = %+v, err %v", d, err)
+				}
+			} else {
+				next := accept("/gateway")
+				hello(next, 60000)
+				readOp(next, opIdentify)
+			}
+		})
 	}
 }

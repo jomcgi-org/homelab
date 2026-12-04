@@ -1,10 +1,15 @@
 """Verify that a configured target receives the right historical signals."""
 
+from contextlib import redirect_stderr
+from http.server import HTTPServer
+from io import StringIO
+from threading import Thread
+from urllib.request import urlopen
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from worker import HORIZONS, STEP, collect_profiles, render_metrics
+from worker import HORIZONS, STEP, MetricsHandler, collect_profiles, render_metrics
 
 END = 604800
 PROFILE = {
@@ -27,7 +32,7 @@ def test_configured_target_joins_pod_and_shared_signals_on_the_time_grid():
     cpu.insert(0, (END - 6 * STEP, "3"))
     cpu.pop(-2)
     inputs = {
-        PROFILE["target"]: {"pod-a": samples(650)},
+        PROFILE["target"]: {"pod-a": samples(650), "short": samples(650)[-1:]},
         "configured_cpu_query": {"pod-a": cpu, "pod-b": samples(99)},
         "configured_queue_query": {"": samples(4)},
     }
@@ -37,8 +42,12 @@ def test_configured_target_joins_pod_and_shared_signals_on_the_time_grid():
     with patch(
         "worker.read_history", side_effect=lambda _, __, query: inputs[query]
     ) as read:
-        points = collect_profiles(model, "http://prometheus", [PROFILE], END)
+        with redirect_stderr(StringIO()) as log:
+            points = collect_profiles(model, "http://prometheus", [PROFILE], END)
 
+    assert log.getvalue().splitlines() == [
+        "Forecast batch profile=trial/example series=2 skipped_too_few_samples=1"
+    ]
     assert [call.args[2] for call in read.call_args_list] == list(inputs)
     (observed,) = model.forecast.call_args.args
     np.testing.assert_array_equal(observed[-6:], [650] * 6)
@@ -68,6 +77,21 @@ def test_unavailable_optional_signal_keeps_memory_forecast():
     assert len(points) == 12
 
 
+def test_metrics_scrape_is_quiet():
+    with HTTPServer(("127.0.0.1", 0), MetricsHandler) as server:
+        thread = Thread(target=server.handle_request)
+        with redirect_stderr(StringIO()) as log:
+            thread.start()
+            with urlopen(
+                f"http://127.0.0.1:{server.server_port}/metrics", timeout=5
+            ) as response:
+                assert response.status == 200
+                assert b"# HELP" in response.read()
+            thread.join()
+        assert log.getvalue() == ""
+
+
 if __name__ == "__main__":
     test_configured_target_joins_pod_and_shared_signals_on_the_time_grid()
     test_unavailable_optional_signal_keeps_memory_forecast()
+    test_metrics_scrape_is_quiet()

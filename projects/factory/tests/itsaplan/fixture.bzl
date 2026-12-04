@@ -55,6 +55,8 @@ itsaplan_fixture = repository_rule(
     attrs = {
         "manifest_patch": attr.label(allow_single_file = True),
         "source": attr.label(mandatory = True, allow_single_file = True),
+        # cp reads the checkout outside Bazel. Include its revision in the repository key.
+        "source_commit": attr.string(mandatory = True),
         "workspace": attr.string(default = "api", values = ["api", "web"]),
     },
 )

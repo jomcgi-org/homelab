@@ -199,3 +199,20 @@ describe("schema boundaries", () => {
     ).toBe(false);
   });
 });
+
+it("accepts a story with or without its index of issues", async () => {
+  const manifest = fixtureManifest();
+  const story = JSON.parse(
+    fixtureFiles().get(`/data/factory/${manifest.story}`)!,
+  ) as Record<string, unknown> & { recentlyShipped: object[] };
+  expect(validate("story", story)).toBe(true);
+  const entry = {
+    ...story.recentlyShipped[0],
+    mergedAt: "2030-05-20T12:00:00Z",
+  };
+  expect(validate("story", { ...story, issues: [entry] })).toBe(true);
+  // An entry holds no field the contract does not name.
+  expect(
+    validate("story", { ...story, issues: [{ ...entry, description: "x" }] }),
+  ).toBe(false);
+});

@@ -348,9 +348,14 @@ func (e *Engine) deliverManualGoalFeedback(ctx context.Context, it *store.Outbox
 	return e.sendComment(ctx, it, commentPayload{IssueID: p.IssueID, Body: p.Body, Once: true})
 }
 
+// manualGoalPollEvery spaces reads of goal feedback requests. Requests are
+// itsaplan comments, which no GitHub webhook fact announces, so this stays
+// at its own pace when ReviewPoll becomes the slow GitHub reconcile.
+const manualGoalPollEvery = 120 * time.Second
+
 func (e *Engine) stepManualGoalFeedback(ctx context.Context) error {
 	h := e.manualGoal
-	if h == nil || e.cfg.Now().Sub(e.manualGoalPoll) < e.cfg.ReviewPoll {
+	if h == nil || e.cfg.Now().Sub(e.manualGoalPoll) < min(e.cfg.ReviewPoll, manualGoalPollEvery) {
 		return nil
 	}
 	e.manualGoalPoll = e.cfg.Now()

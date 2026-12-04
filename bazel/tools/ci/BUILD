@@ -106,6 +106,15 @@ sh_test(
 )
 
 sh_test(
+    name = "registry_login_test",
+    srcs = ["registry_login_test.sh"],
+    data = [
+        "registry-login.sh",
+        "//:buildbuddy.yaml",
+    ],
+)
+
+sh_test(
     name = "local_affected_test_test",
     srcs = ["local_affected_test_test.sh"],
     data = ["local-affected-test.sh"],
@@ -128,6 +137,15 @@ py_test(
     data = [
         "pr_content_scan.py",
         "//projects/jomcgi-site/posts:public_content.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "check_state_machines_test",
+    srcs = [
+        "check_state_machines.py",
+        "check_state_machines_test.py",
     ],
     deps = ["@pip//pytest"],
 )

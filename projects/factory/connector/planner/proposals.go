@@ -20,6 +20,12 @@ type Proposal struct {
 	Fingerprint string
 	Priority    string
 	Fix         string
+	// Verdict and Repro are set only for a schedule with reproGate.
+	Verdict string `json:",omitempty"`
+	Repro   *Repro `json:",omitempty"`
+	// Metric and Cause are set only for a schedule with fixVerdicts.
+	Metric string `json:",omitempty"`
+	Cause  string `json:",omitempty"`
 }
 
 var (
@@ -44,13 +50,39 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 	`index {"summary":"<one line, at most 320 bytes>","size":"S|M|L"}; rank {"order":["HOME-1","HOME-2"]}; every other op {}. ` +
 	`A set_priority against Joe's latest decision adds "overrides":<decision id> and its reason answers his rationale; ` +
 	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
-	`At most 10 set_priority and move actions in total. grant_round and recut target an issue key from Delivery. ` +
+	`At most 10 set_priority and move actions in total. The final boolean in each Index row marks human ownership. Skip human-owned targets for delegate, set_priority, move, cancel and split. For grant_round and recut, target Delivery.key only when its ops array includes the operation. Live checks still apply. ` +
 	`Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
 	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high|urgent","evidence":["https://..."]}. ` +
 	`Keep the whole message under 60 KiB.`
 
 // Parse rejects malformed envelopes and counts invalid individual proposals.
 func Parse(message []byte, namespace string) ([]Proposal, int, error) {
+	return parse(message, namespace, parsePlain)
+}
+
+// ParseGated is Parse for a schedule with reproGate. It also drops a
+// proposal with a missing or unknown verdict, a CONFIRMED_BUG without a
+// valid Bazel test label and 40-hex commit, and another verdict with a
+// repro.
+func ParseGated(message []byte, namespace string) ([]Proposal, int, error) {
+	return parse(message, namespace, parseGated)
+}
+
+// ParseMetric is Parse for a schedule with fixVerdicts. It also drops a
+// proposal with a missing or unknown metric, or an empty or long cause.
+func ParseMetric(message []byte, namespace string) ([]Proposal, int, error) {
+	return parse(message, namespace, parseMetric)
+}
+
+type parseMode int
+
+const (
+	parsePlain parseMode = iota
+	parseGated
+	parseMetric
+)
+
+func parse(message []byte, namespace string, mode parseMode) ([]Proposal, int, error) {
 	var items []json.RawMessage
 	if len(message) > MaxMessageBytes || !utf8.Valid(message) || json.Unmarshal(message, &items) != nil || items == nil {
 		return nil, 0, invalid
@@ -58,7 +90,7 @@ func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 	var accepted []Proposal
 	dropped := 0
 	for _, item := range items {
-		p, ok := parseItem(item, namespace)
+		p, ok := parseProposal(item, namespace, mode)
 		if !ok {
 			dropped++
 			continue
@@ -69,8 +101,20 @@ func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 }
 
 func parseItem(raw []byte, namespace string) (Proposal, bool) {
+	return parseProposal(raw, namespace, parsePlain)
+}
+
+func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool) {
 	var p Proposal
+	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
+	gated := mode == parseGated
+	if gated {
+		fields["verdict"], fields["repro"] = &p.Verdict, &repro
+	}
+	if mode == parseMetric {
+		fields["metric"], fields["cause"] = &p.Metric, &p.Cause
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if t, _ := d.Token(); t != json.Delim('{') {
 		return p, false
@@ -83,6 +127,14 @@ func parseItem(raw []byte, namespace string) (Proposal, bool) {
 			return p, false
 		}
 		delete(fields, k)
+	}
+	// Only repro is optional, and only until the verdict is known.
+	delete(fields, "repro")
+	if gated && !p.gate(repro) {
+		return p, false
+	}
+	if _, known := FixMetrics[p.Metric]; mode == parseMetric && (!known || !validCause(p.Cause)) {
+		return p, false
 	}
 	if len(fields) != 0 || strings.TrimSpace(p.Title) == "" || len(p.Title) > 200 || strings.TrimSpace(p.Body) == "" || len(p.Body) > 2000 || len(p.Fingerprint) > 256 || !fingerprint.MatchString(p.Fingerprint) || strings.Count(namespace, ":") != 1 || !strings.HasPrefix(p.Fingerprint, namespace+":") {
 		return p, false
