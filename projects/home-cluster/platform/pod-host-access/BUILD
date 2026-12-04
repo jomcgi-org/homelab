@@ -16,7 +16,10 @@ py_test(
     name = "admission_validations_test",
     srcs = ["admission_validations_test.py"],
     data = ["resources/policies.yaml"],
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 filegroup(
