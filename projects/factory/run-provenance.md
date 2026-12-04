@@ -160,10 +160,12 @@ arms have weight 0, so all new work goes to control. The complexity router
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-444#comment-11016)). The arms stay
 staged in `chart/files/coder-trial-values.yaml` until HOME-811 ships. The
 Homelab coder pool scales to zero, and the chart refuses that with any
-non-control arm. Then copy the bindings into both Homelab values files. The
+non-control arm. Once the deployment pin supports complexity routing and the coder pool minimum
+is at least one, copy the staged arms and complexity map into both Homelab values files. The
 scoped chart tests render this overlay.
 
-To stop the trial, set every trial weight to zero and retain their definitions
+To stop the trial, remove the binding’s `complexityMap` from both values files,
+set every trial weight to zero, and retain their definitions
 on the arm-capable release. New work goes to control. Assigned work continues
 with its Agent, ModelConfig and broker effort endpoint. Trial resources carry
 ArgoCD prune protection. Keep the compatible connector and broker running
@@ -189,7 +191,7 @@ WHERE a.state IN ('sending', 'ambiguous', 'accepted')
 ```
 
 Keep the zero-weight definitions available for completed items that may reopen.
-For rollback of the activation, the support release with zero trial weights is
+For rollback of the activation, the support release without a complexity map and with zero trial weights is
 the rollback target. A release predating arm support cannot serve the pinned
 effort endpoints of existing sessions. Retain the support release if such
 sessions or resumable trial assignments exist.

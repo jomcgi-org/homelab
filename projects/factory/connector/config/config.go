@@ -233,8 +233,9 @@ type Binding struct {
 	// an explicit empty string disables the integration for a binding.
 	HumanGateAssignee *string `yaml:"humanGateAssignee"`
 
-	Arms    []provenance.Arm    `yaml:"arms"`
-	Runtime *provenance.Runtime `yaml:"runtime"`
+	ComplexityMap provenance.ComplexityMap `yaml:"complexityMap"`
+	Arms          []provenance.Arm         `yaml:"arms"`
+	Runtime       *provenance.Runtime      `yaml:"runtime"`
 }
 
 // BuildBuddy is the CI whose invocation logs revision rounds read.

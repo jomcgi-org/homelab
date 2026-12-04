@@ -572,19 +572,23 @@ def test_connector_matches_coder_pool_after_activation(workers: int) -> None:
     )
 
 
-def test_single_arm_release_and_trial_drain() -> None:
+def test_single_arm_release_and_trial_drain(tmp_path: Path) -> None:
     binding = _config(_render())["bindings"][0]
+    assert "complexityMap" not in binding
     assert "arms" not in binding
     assert binding["runtime"]["arm"] == "control"
 
-    docs = _render(
-        [
-            "connector.bindings.homelab.arms[1].weight=0",
-            "connector.bindings.homelab.arms[2].weight=0",
-        ],
-        trial=True,
+    trial = yaml.safe_load((_CHART_DIR / "files/coder-trial-values.yaml").read_text())
+    del trial["connector"]["bindings"]["homelab"]["complexityMap"]
+    rollback = tmp_path / "rollback.yaml"
+    rollback.write_text(yaml.safe_dump(trial))
+    manifest = _helm(
+        _CHART_DIR,
+        ["--values", str(rollback), "--set", "agents.codex.autoscaling.minReplicas=1"],
     )
+    docs = [doc for doc in yaml.safe_load_all(manifest) if doc]
     binding = _config(docs)["bindings"][0]
+    assert "complexityMap" not in binding
     assert [a["name"] for a in binding["arms"] if a["weight"]] == ["control"]
     for arm in binding["arms"][1:]:
         name = f"{binding['kagentAgent']}-{arm['name']}"
@@ -620,6 +624,16 @@ def test_bindings_derive_from_repositories() -> None:
             "baseBranch": "main",
             "kagentNamespace": "factory-r-homelab",
             "kagentAgent": "homelab-codex",
+            "complexityMap": {
+                "version": "v1",
+                "routes": [
+                    {"arm": "sol-high", "cheaper": "sol-medium"},
+                    {"arm": "sol-high", "cheaper": "sol-medium"},
+                    {"arm": "astra-medium", "cheaper": "sol-high"},
+                    {"arm": "astra-high", "cheaper": "astra-medium"},
+                    {"arm": "control", "cheaper": "astra-high"},
+                ],
+            },
             "arms": [
                 {
                     "name": name,

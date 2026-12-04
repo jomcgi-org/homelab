@@ -644,11 +644,13 @@ func (s *Store) WorkItemByIssue(ctx context.Context, issueID int64) (*WorkItem, 
 
 // NewWorkItem describes the work item a run creates.
 type NewWorkItem struct {
-	FirstArm string
-	Binding  Binding
-	IssueID  int64
-	IssueKey string
-	AgentKey string
+	FirstArm             string
+	ComplexityRating     int
+	ComplexityMapVersion string
+	Binding              Binding
+	IssueID              int64
+	IssueKey             string
+	AgentKey             string
 }
 
 // ResolveWorkItem finds or creates the run's work item and links the run to
@@ -688,10 +690,10 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 				armAgent += "-" + n.FirstArm
 			}
 			w, err = scanWork(tx.QueryRowContext(ctx, `
-				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control')) RETURNING `+workCols,
+				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm, complexity_rating, complexity_source, complexity_map_version)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control'), nullif($9::integer,0), case when $9<>0 then 'label' end, nullif($10,'')) RETURNING `+workCols,
 				n.Binding.Name, n.IssueID, n.IssueKey, n.Binding.BranchPrefix+n.IssueKey, n.AgentKey,
-				n.Binding.KagentNamespace, armAgent, n.FirstArm))
+				n.Binding.KagentNamespace, armAgent, n.FirstArm, n.ComplexityRating, n.ComplexityMapVersion))
 			if err != nil {
 				return err
 			}

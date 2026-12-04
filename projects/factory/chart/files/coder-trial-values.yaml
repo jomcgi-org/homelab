@@ -1,6 +1,14 @@
 connector:
   bindings:
     homelab:
+      complexityMap:
+        version: v1
+        routes:
+          - { arm: sol-high, cheaper: sol-medium }
+          - { arm: sol-high, cheaper: sol-medium }
+          - { arm: astra-medium, cheaper: sol-high }
+          - { arm: astra-high, cheaper: astra-medium }
+          - { arm: control, cheaper: astra-high }
       arms:
         - { name: control, model: gpt-6.2-astra, reasoningEffort: xhigh, weight: 100 }
         - { name: sol-medium, model: gpt-6.2-sol, reasoningEffort: medium, weight: 0 }
