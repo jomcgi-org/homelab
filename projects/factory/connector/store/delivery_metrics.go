@@ -32,6 +32,7 @@ type DeliveryMetrics struct {
 
 // MetricsWindow holds the PRs merged in [From, To).
 type MetricsWindow struct {
+	Sent              *float64           `json:"sent_attempt_slot_hours"`
 	Busy              *float64           `json:"busy_slot_hours"`
 	Held              map[string]float64 `json:"held_slot_hours_by_reason"`
 	Idle              *float64           `json:"idle_slot_hours"`
@@ -142,7 +143,7 @@ var metricsDefinitions = map[string]string{
 	"stopped":              "work items now stopped whose last update is in the window",
 	"coder_tokens":         "sum of non-reviewer run totals per merged item; cached input is part of input",
 	"reviewer_tokens":      "sum of reviewer run totals per merged item",
-	"coder_slots":          "Configured coder pools. Busy counts sent delivery time per run within dispatcher claim-through-release intervals. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
+	"coder_slots":          "Configured coder pools. Busy counts dispatcher occupancy from claim through release. Sent-attempt slot-hours are the portion of busy time covered by at least one sent attempt on the occupying run. Spare slots are attributed proportionally to waiting hold reasons, then idle. Null means unavailable, including windows before capacity and hold history.",
 	"at_cap":               "open items in review at the review-round or rebase-round cap",
 }
 
@@ -544,7 +545,7 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 		if !covered || len(periods) == 0 || !periods[0].from.Equal(w.From) {
 			continue
 		}
-		w.Busy, w.Idle, w.Held = ptr(0), ptr(0), map[string]float64{}
+		w.Sent, w.Busy, w.Idle, w.Held = ptr(0), ptr(0), ptr(0), map[string]float64{}
 		for _, p := range periods {
 			for agent, capacity := range p.pools {
 				if err := s.slotWindow(ctx, agent, capacity, w, p.from, p.to); err != nil {
@@ -559,7 +560,10 @@ func (s *Store) coderSlots(ctx context.Context, q DeliveryMetricsQuery, m *Deliv
 // Sweep half-open occupancy and hold intervals per pool.
 func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *MetricsWindow, from, to time.Time) error {
 	rows, err := s.DB.QueryContext(ctx, `WITH intervals AS (
- SELECT '' AS reason, unnest(range_agg(tstzrange(
+ SELECT 'occupied' AS kind, '' AS reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)') AS span
+ FROM factory_private.coder_slot_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
+ UNION ALL
+ SELECT 'sent','', unnest(range_agg(tstzrange(
    greatest(slot.started_at,a.first_sent_at,$2),
    least(slot.ended_at,a.finished_at,$3),'[)'))) AS span
  FROM factory_private.coder_slot_interval slot
@@ -568,27 +572,28 @@ func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *M
  AND greatest(slot.started_at,a.first_sent_at,$2) < least(slot.ended_at,a.finished_at,$3)
  GROUP BY slot.run_id
  UNION ALL
- SELECT reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)')
+ SELECT 'held',reason,tstzrange(greatest(started_at,$2),least(coalesce(ended_at,$3),$3),'[)')
  FROM factory_private.admission_hold_interval WHERE agent_key=$1 AND started_at<$3 AND coalesce(ended_at,$3)>$2
- ), events AS (SELECT lower(span) AS at,reason,1 AS delta FROM intervals WHERE NOT isempty(span)
- UNION ALL SELECT upper(span),reason,-1 FROM intervals WHERE NOT isempty(span)
- UNION ALL SELECT $3,'',0)
- SELECT at,reason,sum(delta) FROM events GROUP BY at,reason ORDER BY at`, agent, from, to)
+ ), events AS (SELECT lower(span) AS at,kind,reason,1 AS delta FROM intervals WHERE NOT isempty(span)
+ UNION ALL SELECT upper(span),kind,reason,-1 FROM intervals WHERE NOT isempty(span)
+ UNION ALL SELECT $3,'occupied','',0)
+ SELECT at,kind,reason,sum(delta) FROM events GROUP BY at,kind,reason ORDER BY at`, agent, from, to)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	prev := from
-	busy, held := 0, 0
+	busy, sent, held := 0, 0, 0
 	reasons := map[string]int{}
 	for rows.Next() {
 		var at time.Time
-		var reason string
+		var kind, reason string
 		var delta int
-		if err := rows.Scan(&at, &reason, &delta); err != nil {
+		if err := rows.Scan(&at, &kind, &reason, &delta); err != nil {
 			return err
 		}
 		hours := at.Sub(prev).Hours()
+		*w.Sent += hours * float64(sent)
 		*w.Busy += hours * float64(busy)
 		if w.Idle != nil && hours > 0 {
 			spare := max(0, capacity-busy)
@@ -599,9 +604,12 @@ func (s *Store) slotWindow(ctx context.Context, agent string, capacity int, w *M
 				}
 			}
 		}
-		if reason == "" {
+		switch kind {
+		case "occupied":
 			busy += delta
-		} else {
+		case "sent":
+			sent += delta
+		case "held":
 			held += delta
 			reasons[holdCategory(reason)] += delta
 		}

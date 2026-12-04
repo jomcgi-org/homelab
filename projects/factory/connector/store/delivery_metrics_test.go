@@ -217,7 +217,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if _, err := st.DB.ExecContext(ctx, `DELETE FROM run WHERE id=102`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.ExecContext(ctx, `UPDATE factory_private.admission_hold_interval SET started_at=$1, ended_at=$2 WHERE run_id=102 AND ended_at IS NOT NULL`, edge.Add(2*time.Hour), edge.Add(3*time.Hour)); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `UPDATE factory_private.admission_hold_interval SET started_at=$1, ended_at=$2 WHERE run_id=102 AND ended_at IS NOT NULL`, edge, edge.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetAdmissionHold(ctx, st.DB, 100, "Waiting for completed blockers: HOME-3.", now); err != nil {
@@ -234,7 +234,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["completed blockers"] != 1 {
 		t.Fatalf("open = %+v", m.Open.CoderCounts)
 	}
-	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 1.5 || prior.Busy != nil || cur.Held["completed blockers"] != 1 || *cur.Idle != 477.5 || prior.Idle != nil || prior.Held != nil {
+	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 4 || cur.Sent == nil || *cur.Sent != 1.5 || prior.Busy != nil || cur.Held["completed blockers"] != 1 || *cur.Idle != 475 || prior.Idle != nil || prior.Held != nil {
 		t.Fatalf("windows = %+v", m.Windows)
 	}
 	start := edge.Add(-7 * 24 * time.Hour)
@@ -249,7 +249,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	prior = m.Windows[1]
-	if prior.Busy == nil || *prior.Busy != 1 || prior.Idle == nil || *prior.Idle != 335 || prior.Held == nil || len(prior.Held) != 0 {
+	if prior.Busy == nil || *prior.Busy != 4 || prior.Sent == nil || *prior.Sent != 1 || prior.Idle == nil || *prior.Idle != 332 || prior.Held == nil || len(prior.Held) != 0 {
 		t.Fatalf("prior window = %+v", prior)
 	}
 	// A rollback between two declarations invalidates even a partial week.
@@ -260,7 +260,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := m.Windows[0]; w.Busy != nil || w.Idle != nil || w.Held != nil {
+	if w := m.Windows[0]; w.Busy != nil || w.Sent != nil || w.Idle != nil || w.Held != nil {
 		t.Fatalf("uncovered window = %+v", w)
 	}
 }
