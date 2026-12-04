@@ -319,6 +319,7 @@ func TestPlannerReliabilityEvidenceInput(t *testing.T) {
 func TestFableFilesReliabilityEvidence(t *testing.T) {
 	for _, tc := range []struct{ title, prefix, detail string }{
 		{"incident:apps/live/Chart.yaml:pruned", "Test seam:", "chart render test"},
+		{"conform:connector/hold:retry:stop:stop", "Confirmed bug:", "Observed retry, model predicts stop, protocol requires stop."},
 		{"conform:connector/hold:retry:stop:retry", "Model-assumption fix:", "Observed retry, model predicts stop, protocol requires retry."},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
@@ -349,6 +350,9 @@ func TestFableFilesReliabilityEvidence(t *testing.T) {
 			r := reports[0]
 			body := strings.Join([]string{r.Source, r.Scope, r.Observation, r.Reason, r.Proof}, " ")
 			proposal := fableProposal("fixture:signal", fmt.Sprintf(`,"verdict":%q`, r.Verdict))
+			if r.Verdict == "CONFIRMED_BUG" {
+				proposal = fableBug("fixture:signal")
+			}
 			v.endPlannerTask(kagent.StateCompleted, "["+strings.Replace(proposal, `"quoted"`, fmt.Sprintf("%q", body), 1)+"]")
 			v.tick(v.e)
 			for _, is := range v.its.issues {
