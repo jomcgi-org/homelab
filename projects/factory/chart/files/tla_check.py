@@ -1,6 +1,7 @@
 """Run the tagged everystate tests from an anonymous checkout of main."""
 
 import fcntl
+import hashlib
 from itertools import product
 import json
 import os
@@ -16,6 +17,16 @@ from urllib.request import Request, urlopen
 PROJECT = "/projects/HOME"
 REPO = "https://github.com/jomcgi-org/homelab.git"
 BAZEL = ["bazel", "--batch", "--output_user_root=/tmp/bazel"]
+
+
+# The result of a checker that stopped before it ran a target.
+STOPPED = {
+    "commit": None,
+    "failures": [("incomplete:checker", "Checker stopped before it ran a target.")],
+    "states": 0,
+    "peak": 0,
+    "interrupted": True,
+}
 
 
 def command(args, **kwargs):
@@ -82,6 +93,26 @@ def peak_bytes():
 def run(commit, mode, checkpoint, progress=None):
     if mode == "hourly" and checkpoint.exists() and checkpoint.read_text() == commit:
         return None
+    pending = checkpoint.with_suffix(".pending")
+    if mode == "hourly" and pending.exists():
+        previous = json.loads(pending.read_text())
+        if previous["commit"] == commit:
+            return previous
+    if progress:
+        progress(
+            {
+                "commit": commit,
+                "states": 0,
+                "peak": peak_bytes(),
+                "interrupted": True,
+                "failures": [
+                    (
+                        "incomplete:checker",
+                        f"Target discovery interrupted at {commit}. Replay: bazel query {shlex.quote(f'attr(tags, tla-{mode}, //...)')}",
+                    )
+                ],
+            }
+        )
     targets = discover(mode)
     if not targets:
         raise ValueError(f"No tla-{mode} targets")
@@ -132,6 +163,10 @@ def run(commit, mode, checkpoint, progress=None):
                 and result.get("trace")
             ):
                 fingerprint = f"invariant:{spec}:{result['name']}"
+            elif rc and result.get("status") == "ok" and result.get("queue") == 0:
+                # A complete clean check failed its test: a mutant that must
+                # violate an invariant no longer does.
+                fingerprint = f"mutant:{spec}:{files[0].stem}"
             replay = shlex.join(["bazel", *args])
             body = f"Commit {commit}\n\nReplay: git checkout {commit} && {replay}\n\n{json.dumps(result)}"
             failures.append((fingerprint, body))
@@ -144,10 +179,26 @@ def publish(result, mode, checkpoint):
         return 0
     commit = result["commit"]
     failures = result["failures"]
+    pending = checkpoint.with_suffix(".pending")
+    if mode == "hourly" and not result.get("interrupted"):
+        tmp = pending.with_suffix(".tmp")
+        tmp.write_text(json.dumps(result))
+        tmp.replace(pending)
+    receipts = checkpoint.with_suffix(".receipts")
+    delivered = json.loads(receipts.read_text()) if receipts.exists() else {}
+    if not delivered or delivered["commit"] != commit:
+        delivered = {"commit": commit, "keys": []}
     errors = []
     for fingerprint, body in failures:
+        key = hashlib.sha256(json.dumps([fingerprint, body]).encode()).hexdigest()
+        if key in delivered["keys"]:
+            continue
         try:
             report(plan, fingerprint, body)
+            delivered["keys"].append(key)
+            tmp = receipts.with_suffix(".tmp")
+            tmp.write_text(json.dumps(delivered))
+            tmp.replace(receipts)
         except Exception as exc:
             errors.append(f"{fingerprint}: {exc}")
     interrupted = bool(result.get("interrupted"))
@@ -157,7 +208,10 @@ def publish(result, mode, checkpoint):
         f"factory_tla_failures {len(failures)}",
         f"factory_tla_interrupted {int(interrupted)}",
     ]
-    lines.append(f"factory_tla_memory_peak_bytes {result['peak']}")
+    # An interrupted run sampled its peak before the target that stopped it,
+    # so that sample is only a lower bound.
+    peak = "memory_peak_lower_bound_bytes" if interrupted else "memory_peak_bytes"
+    lines.append(f"factory_tla_{peak} {result['peak']}")
     metrics = "\n".join(lines) + "\n"
     url = (
         os.environ["METRICS_URL"].rstrip("/") + "/metrics/job/factory-tla/mode/" + mode
@@ -174,6 +228,8 @@ def publish(result, mode, checkpoint):
     tmp = checkpoint.with_suffix(".tmp")
     tmp.write_text(commit)
     tmp.replace(checkpoint)
+    pending.unlink(missing_ok=True)
+    receipts.unlink(missing_ok=True)
     return int(bool(failures))
 
 
@@ -192,20 +248,7 @@ def main(role, mode):
     if role == "check":
         guard = activity.open("w")
         fcntl.flock(guard, fcntl.LOCK_EX)
-        save(
-            {
-                "commit": None,
-                "failures": [
-                    (
-                        "incomplete:checker",
-                        "Checker stopped before it ran a target.",
-                    )
-                ],
-                "states": 0,
-                "peak": peak_bytes(),
-                "interrupted": True,
-            }
-        )
+        save(dict(STOPPED, peak=peak_bytes()))
         ready.touch()
         peak_path = result_path.with_suffix(".peak")
 
@@ -242,9 +285,11 @@ def main(role, mode):
         fcntl.flock(guard, fcntl.LOCK_SH)
     with Path("/state/lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not result_path.exists():
-            raise RuntimeError("Checker result missing after readiness")
-        with os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+        try:
+            stream = os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW))
+        except FileNotFoundError:
+            return publish(STOPPED, mode, checkpoint)
+        with stream:
             result = json.load(stream)
         if result and result.get("interrupted"):
             try:

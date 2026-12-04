@@ -228,7 +228,7 @@ def test_interrupted_metrics_include_observed_peak(tmp_path, monkeypatch):
         "factory_tla_states 0",
         "factory_tla_failures 1",
         "factory_tla_interrupted 1",
-        "factory_tla_memory_peak_bytes 123",
+        "factory_tla_memory_peak_lower_bound_bytes 123",
     ]
     assert not checkpoint.exists()
 
@@ -256,7 +256,8 @@ def test_interruption_preserves_active_target(tmp_path, monkeypatch):
     checkpoint = tmp_path / "hourly"
     with pytest.raises(InterruptedError):
         run("abc", "hourly", checkpoint, saved.append)
-    [result] = saved
+    discovery, result = saved
+    assert discovery["commit"] == "abc"
     [(key, replay)] = result["failures"]
     assert result["interrupted"] and key == "incomplete:spec/writer.tla"
     assert "git checkout abc && bazel test" in replay
@@ -268,3 +269,68 @@ def test_interruption_preserves_active_target(tmp_path, monkeypatch):
     )
     returned = run("def", "hourly", checkpoint)
     assert returned["failures"][0][0] == key
+
+
+def test_metrics_retry_reuses_hourly_result(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    import pytest
+
+    publish = check["publish"]
+    writes = []
+    monkeypatch.setitem(
+        publish.__globals__, "report", lambda *args: writes.append(args)
+    )
+
+    def unavailable(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setitem(publish.__globals__, "urlopen", unavailable)
+    monkeypatch.setenv("METRICS_URL", "http://metrics")
+    result = dict(
+        commit="abc", failures=[["incomplete:writer", "trace"]], peak=12, states=7
+    )
+    checkpoint = tmp_path / "hourly"
+    with pytest.raises(RuntimeError, match="offline"):
+        publish(result, "hourly", checkpoint)
+    retry = check["run"]("abc", "hourly", checkpoint)
+    assert retry == result
+    monkeypatch.setitem(
+        publish.__globals__, "urlopen", lambda *args, **kwargs: nullcontext()
+    )
+    assert publish(retry, "hourly", checkpoint) == 1
+    assert len(writes) == 1
+    assert check["run"]("abc", "hourly", checkpoint) is None
+
+
+def test_clean_mutant_is_its_own_fingerprint(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    target = "//spec:writer_bug_late_send_everystate"
+    folder = (
+        tmp_path / "bazel-testlogs/spec/writer_bug_late_send_everystate/test.outputs"
+    )
+    folder.mkdir(parents=True)
+    (folder / "writer_bug_late_send.json").write_text(
+        json.dumps({"status": "ok", "queue": 0, "distinct": 9})
+    )
+    (folder / "spec.txt").write_text("spec/writer.tla\n")
+    run = check["run"]
+    monkeypatch.setitem(
+        run.__globals__, "discover", lambda mode: [(target, "spec/writer.tla")]
+    )
+    monkeypatch.setattr(
+        run.__globals__["subprocess"],
+        "run",
+        lambda args, **kwargs: SimpleNamespace(returncode=3),
+    )
+    peak = tmp_path / "peak"
+    peak.write_text("1")
+    monkeypatch.setitem(
+        run.__globals__,
+        "Path",
+        lambda *args: peak if args == ("/sys/fs/cgroup/memory.peak",) else Path(*args),
+    )
+    [(key, _)] = run("abc", "hourly", tmp_path / "checkpoint")["failures"]
+    assert key == "mutant:spec/writer.tla:writer_bug_late_send"
