@@ -424,30 +424,25 @@ def search_public(session: Session, q: str) -> dict[str, Any]:
     ]
 
     chunk_rows = session.exec(
-        select(KnowledgeChunk)
+        select(KnowledgeChunk, Book)
+        .outerjoin(Book, Book.id == KnowledgeChunk.book_id)
         .where(func.lower(KnowledgeChunk.content).contains(needle))
         .order_by(KnowledgeChunk.book_id, KnowledgeChunk.seq)
         .limit(_MAX_HITS)
     ).all()
-    book_ids = {c.book_id for c in chunk_rows}
-    books_by_id = (
-        {b.id: b for b in session.exec(select(Book).where(Book.id.in_(book_ids))).all()}
-        if book_ids
-        else {}
-    )
     lore = [
         {
             "chunk_id": c.id,
             "book_id": c.book_id,
-            "display_name": (
-                books_by_id[c.book_id].display_name
-                if c.book_id in books_by_id
-                else c.book_id
-            ),
+            "display_name": book.display_name if book else c.book_id,
             "section_path": c.section_path,
-            "preview": c.content[:_PREVIEW_LEN],
+            "preview": (
+                c.content[:_PREVIEW_LEN]
+                if book and book.copyrighted_content is False
+                else ""
+            ),
         }
-        for c in chunk_rows
+        for c, book in chunk_rows
     ]
 
     return {"entities": entities, "lore": lore}

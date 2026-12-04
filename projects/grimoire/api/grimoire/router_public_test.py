@@ -131,11 +131,13 @@ def seed_adventures(session):
 
     fistandia = Entity(id="e-fistandia", entity_type="npc", name="Fistandia")
     raven = Entity(id="e-raven", entity_type="npc", name="Book of the Raven")
-    session.add_all([fistandia, raven])
+    private = Entity(id="e-private", entity_type="npc", name="Secret", is_global=False)
+    session.add_all([fistandia, raven, private])
     session.commit()
     session.add_all(
         [
             ChunkEntityMention(chunk_id=chunks[0].id, entity_id="e-fistandia"),
+            ChunkEntityMention(chunk_id=chunks[0].id, entity_id=private.id),
             # Same entity mentioned again in a second chunk of the same
             # adventure: the roster must dedup to one row.
             ChunkEntityMention(chunk_id=chunks[1].id, entity_id="e-fistandia"),
@@ -672,6 +674,19 @@ class TestSearch:
         assert r.status_code == 200
         body = r.json()
         assert {e["name"] for e in body["entities"]} == {"Aboleth"}
+
+    @pytest.mark.parametrize("copyrighted", [True, False])
+    def test_snippets_follow_book_license(self, session, client, copyrighted):
+        seed = seed_corpus(session)
+        book = session.get(Book, "mm")
+        book.copyrighted_content = copyrighted
+        session.commit()
+        lore = client.get("/api/grimoire/search?q=ancient").json()["lore"]
+        mentions = client.get("/api/grimoire/entities/e-aboleth/mentions").json()
+        expected = "" if copyrighted else seed.c0.content
+        assert [row["preview"] for row in lore] == [expected]
+        assert [row["preview"] for row in mentions] == [expected]
+        assert mentions[0]["mention_text"] == (None if copyrighted else "Aboleth")
 
     def test_search_requires_q(self, session, client):
         seed_corpus(session)

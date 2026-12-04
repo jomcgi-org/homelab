@@ -511,7 +511,11 @@ def list_entity_mentions(session: Session, entity_id: str) -> list[dict[str, Any
     order so sources read top-to-bottom within each book.
     """
     rows = session.exec(
-        select(KnowledgeChunk, ChunkEntityMention.mention_text)
+        select(
+            KnowledgeChunk, ChunkEntityMention.mention_text, Book.copyrighted_content
+        )
+        .select_from(KnowledgeChunk)
+        .outerjoin(Book, Book.id == KnowledgeChunk.book_id)
         .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
         .where(ChunkEntityMention.entity_id == entity_id)
         .order_by(KnowledgeChunk.book_id, KnowledgeChunk.seq)
@@ -521,10 +525,10 @@ def list_entity_mentions(session: Session, entity_id: str) -> list[dict[str, Any
             "chunk_id": chunk.id,
             "book_id": chunk.book_id,
             "section_path": chunk.section_path,
-            "mention_text": mention_text,
-            "preview": chunk.content[:_PREVIEW_LEN],
+            "mention_text": mention_text if copyrighted is False else None,
+            "preview": chunk.content[:_PREVIEW_LEN] if copyrighted is False else "",
         }
-        for chunk, mention_text in rows
+        for chunk, mention_text, copyrighted in rows
     ]
 
 
@@ -570,6 +574,8 @@ def list_adventures(session: Session, book_id: str) -> list[dict[str, Any]]:
             ).where(Adventure.book_id == book_id)
         )
         .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+        .join(Entity, Entity.id == ChunkEntityMention.entity_id)
+        .where(Entity.is_global)
         .group_by(Adventure.id)
     ).all()
     entity_counts = dict(count_rows)
@@ -602,6 +608,8 @@ def list_all_adventures(session: Session) -> list[dict[str, Any]]:
             )
         )
         .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+        .join(Entity, Entity.id == ChunkEntityMention.entity_id)
+        .where(Entity.is_global)
         .group_by(Adventure.id)
     ).all()
     entity_counts = dict(count_rows)
@@ -645,7 +653,7 @@ def adventure_entities(session: Session, adventure_id: str) -> dict[str, Any] | 
         _adventure_chunk_join(
             select(Entity.id, Entity.name, Entity.entity_type, Entity.category)
             .select_from(Adventure)
-            .where(Adventure.id == adventure_id)
+            .where(Adventure.id == adventure_id, Entity.is_global)
         )
         .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
         .join(Entity, Entity.id == ChunkEntityMention.entity_id)
