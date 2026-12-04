@@ -233,3 +233,27 @@ test("delegation recognizes split children and ignores raw HTML examples", () =>
   for (const child of splitDescriptions(parent, [[1], [2]]).descriptions)
     assert.equal(hasDoneWhen(child), true);
 });
+
+test("numbered child criteria start at one and follow partition order", () => {
+  for (const marker of [".", ")"]) {
+    const heading = "## Done when";
+    const parent = [
+      heading,
+      "1MARK First",
+      "2MARK Second",
+      "3MARK Third",
+      "   detail",
+    ]
+      .join("\n")
+      .replaceAll("MARK", marker);
+    assert.deepEqual(splitDescriptions(parent, [[3, 1], [2]])?.descriptions, [
+      [
+        heading,
+        "1" + marker + " Third",
+        "   detail",
+        "2" + marker + " First",
+      ].join("\n"),
+      heading + "\n1" + marker + " Second",
+    ]);
+  }
+});

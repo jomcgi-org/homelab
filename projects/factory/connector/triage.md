@@ -193,7 +193,7 @@ then the job files a fix or sends a card.
 **Rollout and audit.** The job started in observe mode: the connector
 records each action it would run as `observed` and runs none. `index` and
 `rank` write only factory-db, at once. When reviewed values enable `set_priority`, the connector
-records it as `pending`, then reads the issue again, checks the table's
+records it as `board_queued`, then reads the issue again, checks the table's
 preconditions and writes the priority. A person's priority edit since the
 snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_round` and `recut` apply in the
 same way: the connector reads the work item, the PR, its head review check
@@ -203,7 +203,7 @@ A board write requires the op in both the schedule's `actions` and `applyActions
 Removing it from either list puts pending actions into receipt-only reconciliation.
 An omitted or empty `applyActions` observes all five board ops. Reviewed values enable
 one op at a time. A `triage_action` row keeps the run, op, target, arguments,
-reason, state before the action and result (`pending`, `done`, `refused`,
+reason, state before the action and result (`pending` for delivery, `board_queued` for board writes, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,
 the connector comments one digest on HOME-386: each change as key, old and
 new priority, and the reasons as one quoted evidence line. It sends the

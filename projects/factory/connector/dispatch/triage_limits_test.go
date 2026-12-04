@@ -66,7 +66,7 @@ func TestConcurrentTriageRunsShareOrderingBudgetWithinEachRun(t *testing.T) {
 	for _, run := range []string{"one", "two"} {
 		for group, limit := range map[string]int{"ordering": 10, "split": 2, "delegate": 4, "cancel": 3} {
 			var pending, limited int
-			err := st.DB.QueryRow(`SELECT count(*) FILTER(WHERE result='pending'),count(*) FILTER(WHERE result='refused' AND failed_check='run_limit')
+			err := st.DB.QueryRow(`SELECT count(*) FILTER(WHERE result='board_queued'),count(*) FILTER(WHERE result='refused' AND failed_check='run_limit')
  FROM triage_action WHERE run_id=$1 AND CASE WHEN op IN ('move','set_priority') THEN 'ordering' ELSE op END=$2`, run, group).Scan(&pending, &limited)
 			if err != nil || pending != limit || limited != 12-limit {
 				t.Errorf("%s/%s: %d pending, %d limited: %v", run, group, pending, limited, err)

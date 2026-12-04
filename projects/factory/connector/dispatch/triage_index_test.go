@@ -245,7 +245,7 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 	// Recreate a lost tracker response: the tracker advanced its revision,
 	// but the connector never committed the result.
 	v.its.issues[1].UpdatedAt = "2026-12-01T12:31:00Z"
-	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='pending', applied_at=NULL,attempts=5 WHERE target='HOME-1'"); err != nil {
+	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='board_queued', applied_at=NULL,attempts=5 WHERE target='HOME-1'"); err != nil {
 		t.Fatal(err)
 	}
 	v.e.Release()
@@ -253,7 +253,7 @@ func TestTriageMoveChecksColumnAndSavesPosition(t *testing.T) {
 	v.e = v.engine("move-disabled")
 	// The second action has no receipt and would now pass its column check.
 	v.its.issues[2].ColumnID = 1
-	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='pending',failed_check=NULL,attempts=5 WHERE target='HOME-2'"); err != nil {
+	if _, err := v.st.DB.Exec("UPDATE triage_action SET result='board_queued',failed_check=NULL,attempts=5 WHERE target='HOME-2'"); err != nil {
 		t.Fatal(err)
 	}
 	v.tick(v.e)
@@ -290,8 +290,35 @@ func TestTriagePriorityObservedWithoutApplyAction(t *testing.T) {
 	}
 }
 
-// TestTriagePriorityRetriesAreBounded leaves a failing priority change
-// pending for a bounded number of attempts, then refuses it.
+func TestRollbackCannotConsumeQueuedPriorityAfterEdit(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].ApplyActions = []string{"set_priority"}
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority"}
+	v.e = v.engine("triage-rollback")
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "First", UpdatedAt: "snapshot", ColumnID: 1, Priority: priority("low")}
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.its.issueErr = errors.New("itsaplan down")
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"r"}],"proposals":[],"cards":[]}`)
+	for range 3 {
+		v.tick(v.e)
+	}
+	v.its.issues[1].Title = "Edited"
+	v.its.issues[1].UpdatedAt = "new revision"
+	var queued, legacy int
+	// The rollback binary selects only pending priority rows.
+	if err := v.st.DB.QueryRow(`SELECT count(*) FILTER (WHERE result='board_queued'), count(*) FILTER (WHERE result='pending') FROM triage_action WHERE op='set_priority'`).Scan(&queued, &legacy); err != nil || queued != 1 || legacy != 0 {
+		t.Fatalf("queued=%d rollback candidates=%d: %v", queued, legacy, err)
+	}
+	v.its.issueErr = nil
+	v.tick(v.e)
+	var result string
+	if err := v.st.DB.QueryRow(`SELECT result FROM triage_action`).Scan(&result); err != nil || result != "stale" || v.its.priorityWrites != 0 {
+		t.Fatalf("resumed after edit: %s, writes %d: %v", result, v.its.priorityWrites, err)
+	}
+}
+
 func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
@@ -308,7 +335,7 @@ func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	}
 	var result string
 	var attempts int
-	if err := v.st.DB.QueryRow(`SELECT result,attempts FROM triage_action`).Scan(&result, &attempts); err != nil || result != "pending" || attempts <= 5 {
+	if err := v.st.DB.QueryRow(`SELECT result,attempts FROM triage_action`).Scan(&result, &attempts); err != nil || result != "board_queued" || attempts <= 5 {
 		t.Fatalf("result %s after %d attempts: %v", result, attempts, err)
 	}
 	v.its.issueErr = nil
@@ -321,7 +348,7 @@ func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	}
 	// Recreate a pre-migration proposal without a snapshot revision.
 	v.its.issues[1].UpdatedAt = "current"
-	if _, err := v.st.DB.Exec(`UPDATE triage_action SET result='pending',failed_check=NULL,attempts=0,state_before='{"priority":"low"}'`); err != nil {
+	if _, err := v.st.DB.Exec(`UPDATE triage_action SET result='board_queued',failed_check=NULL,attempts=0,state_before='{"priority":"low"}'`); err != nil {
 		t.Fatal(err)
 	}
 	v.tick(v.e)

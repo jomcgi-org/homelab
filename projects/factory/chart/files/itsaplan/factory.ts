@@ -568,7 +568,7 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
           )
             return refused("priority_value");
           if ((current.priority ?? "") !== body.beforePriority)
-            return { result: "stale" };
+            return refused("priority_snapshot");
           if (current.priority === body.priority)
             return refused("priority_unchanged");
           await updateIssue(id, { priority: body.priority }, actor);

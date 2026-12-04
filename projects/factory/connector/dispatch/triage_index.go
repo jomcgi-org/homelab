@@ -255,13 +255,13 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 		case (a.Op == "delegate" || a.Op == "cancel" || a.Op == "split") && slices.Contains(apply, a.Op):
 			limit := map[string]int{"delegate": 4, "cancel": 3, "split": 2}[a.Op]
 			delivery[a.Op]++
-			result = "pending"
+			result = "board_queued"
 			if delivery[a.Op] > limit {
 				result, failedCheck = "refused", "run_limit"
 			}
 		case (a.Op == "set_priority" || a.Op == "move") && slices.Contains(apply, a.Op):
 			ordered++
-			result = "pending"
+			result = "board_queued"
 			if a.Op == "set_priority" {
 				var args struct {
 					Priority  *string
@@ -324,7 +324,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 	// read the receipt until the outcome is known.
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		pending = nil
-		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='pending' AND op IN ('set_priority','move','cancel','delegate','split') ORDER BY attempts,id LIMIT $1)
+		rows, err := tx.QueryContext(ctx, `WITH due AS (SELECT id FROM triage_action WHERE result='board_queued' AND op IN ('set_priority','move','cancel','delegate','split') ORDER BY attempts,id LIMIT $1)
  UPDATE triage_action a SET attempts=a.attempts+1 FROM due WHERE a.id=due.id
  RETURNING a.attempts>$2, NOT (a.state_before ? 'updatedAt'), coalesce(a.state_before->>'priority',''),(SELECT schedule FROM planner_run WHERE run_id=a.run_id),a.args,a.id,a.target,a.op,coalesce((a.args->>'position')::double precision,0),coalesce((a.state_before->>'column')::bigint,0),coalesce(a.args->>'priority',''),coalesce(a.state_before->>'updatedAt',''),coalesce((a.state_before->>'id')::bigint,(SELECT issue_id FROM triage_index WHERE issue_key=a.target)),
  coalesce((SELECT j.id IS DISTINCT FROM a.overrides AND j.new_value IS DISTINCT FROM a.args->>'priority' FROM joe_decision j
@@ -370,7 +370,7 @@ func (e *Engine) applyTriage(ctx context.Context) error {
 		result, failedCheck, _ := strings.Cut(outcome, "/")
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE triage_action SET result=$2,failed_check=nullif($4,''),applied_at=CASE WHEN $2='done' THEN $3::timestamptz END
- WHERE id=$1 AND result='pending'`, p.ID, result, e.cfg.Now(), failedCheck)
+ WHERE id=$1 AND result='board_queued'`, p.ID, result, e.cfg.Now(), failedCheck)
 			return err
 		}); err != nil {
 			return err

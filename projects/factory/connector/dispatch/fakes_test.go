@@ -1179,6 +1179,9 @@ func (f *fakeItsaplan) ApplyTriage(_ context.Context, id int64, r itsaplan.Triag
 		if r.Priority != "high" && r.Priority != "medium" && r.Priority != "low" {
 			return "refused/priority_value", nil
 		}
+		if (is.Priority == nil && r.BeforePriority != "") || (is.Priority != nil && *is.Priority != r.BeforePriority) {
+			return "refused/priority_snapshot", nil
+		}
 		if is.Priority != nil && *is.Priority == r.Priority {
 			return "refused/priority_unchanged", nil
 		}

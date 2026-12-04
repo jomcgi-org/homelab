@@ -27,7 +27,7 @@ type TriageArgs struct {
 }
 
 // TriageResults are the action results the audit records.
-var TriageResults = []string{"observed", "pending", "done", "refused", "stale"}
+var TriageResults = []string{"observed", "pending", "board_queued", "done", "refused", "stale"}
 
 // TriageIndexRow is one open HOME issue in rank order. Summary is model
 // text, or the title until a triage run writes one.
@@ -150,7 +150,7 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 		}
 	}
 	if a.Result != "" && !contains(TriageResults, a.Result) {
-		return TriageResult{}, &ParamError{"result", "must be one of observed, pending, done, refused, stale"}
+		return TriageResult{}, &ParamError{"result", "must be one of observed, pending, board_queued, done, refused, stale"}
 	}
 	if len(a.Op) > 64 {
 		return TriageResult{}, &ParamError{"op", "too long"}

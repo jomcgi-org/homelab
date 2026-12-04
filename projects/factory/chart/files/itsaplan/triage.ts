@@ -108,11 +108,18 @@ export function splitDescriptions(description: string, partition: number[][]) {
   for (const group of partition) {
     if (!group.length) return;
     const own: string[] = [];
-    for (const n of group) {
+    for (const [index, n] of group.entries()) {
       if (!Number.isInteger(n) || n < 1 || n > items.length || used.has(n))
         return;
       used.add(n);
-      own.push(...items[n - 1]);
+      const [marker, ...continuation] = items[n - 1];
+      own.push(
+        marker.replace(
+          /^( *)(\d+)(?=[.)] )/,
+          (_, indent) => indent + (index + 1),
+        ),
+        ...continuation,
+      );
     }
     results.push(
       [...lines.slice(0, start), ...own, ...lines.slice(end)].join("\n"),

@@ -945,10 +945,10 @@ test("triage split commits only parent text, its partition, hashes and blocking 
       first ? "Reviewed title (part 1 of 2)" : "Reviewed title (part 2 of 2)",
     );
     expect(detail.description).toContain(
-      first ? "2. Test it." : "1. Build it.",
+      first ? "1. Test it." : "1. Build it.",
     );
     expect(detail.description).not.toContain(
-      first ? "1. Build it." : "2. Test it.",
+      first ? "1. Build it." : "1. Test it.",
     );
     expect(detail.description).toContain("Context from the parent.");
     expect(detail.description).toContain("Keep this.");
@@ -1019,6 +1019,20 @@ test("delegate requires current eligible work, trusted fields, blockers and a fr
   expect((await f.read()).delegateUserId).toBeNull();
 });
 
+test("move checks the current column and restores the original position", async () => {
+  const f = await boardFixture();
+  const before = await f.read();
+  const position = before.position + 10;
+  await f.refused("move", "same_column", { column: f.backlog.id, position });
+  expect((await f.read()).position).toBe(before.position);
+  expect(await f.apply("move", { column: before.columnId, position })).toEqual({
+    result: "done",
+  });
+  expect((await f.read()).position).toBe(position);
+  expect((await f.revert("move", "131")).status).toBe(200);
+  expect((await f.read()).position).toBe(before.position);
+});
+
 test("cancel requires an open issue and a trusted outgoing duplicate", async () => {
   const f = await boardFixture();
   await f.refused("cancel", "trusted_duplicate");
@@ -1051,7 +1065,7 @@ test("board receipt guards revision, disabled retries and conditional restoratio
       priority: "high",
       beforePriority: "medium",
     }),
-  ).toEqual({ result: "stale" });
+  ).toEqual({ result: "refused", check: "priority_snapshot" });
   expect((await f.read()).priority).toBe("low");
   const snapshot = await f.read();
   await f.patch({ priority: "medium" });
