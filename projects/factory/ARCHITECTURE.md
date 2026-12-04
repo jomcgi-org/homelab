@@ -582,6 +582,54 @@ to limit which namespaces each broker can write. [Author broker](chart/templates
 [Broker operations](broker/README.md) covers token rotation, Secret writes
 and the reviewer's broker-held comment credential.
 
+### Claude Code relay
+
+Actors authenticate to the broker with their existing placeholders and actor
+JWTs. The broker checks the JWT and model allowlist in both modes. With the
+relay enabled, OAuth mode reads the mounted token and sends it as a bearer
+credential with the OAuth beta flag. API-key mode reads the mounted key for
+each permitted request, sends it in `x-api-key`, and omits Authorization and
+the OAuth beta flag. Only the broker mounts the upstream credential.
+
+The relay, API-key mode and advance provisioning default to off. The
+software-factory Application in `deploy/application.yaml` currently loads
+only public deployment values. Before provisioning, the delivery owner must
+install the 1Password Operator, confirm the item has a nonempty `api-key`
+field, and deploy a chart and broker image that support API-key mode.
+
+Commit a Helm values file containing `broker.claude.apiKeyItemPath` to a
+private Git repository. Keep the API key itself in 1Password. Give Argo CD
+read access to that repository and allow its URL in the Application's project.
+In `deploy/application.yaml`, add a Git entry to `spec.sources` with the
+private repository's `repoURL`, its reviewed `targetRevision`, and
+`ref: privateValues`. Append `$privateValues/factory/claude.yaml` to the
+chart source's `helm.valueFiles` after the public values file, using the path
+of the committed file relative to the private repository root. Sync with both
+new switches off and verify Argo CD resolves both sources.
+
+With the relay enabled in OAuth mode, set `broker.claude.provisionApiKey=true`
+and sync. This adds the API-key OnePasswordItem alongside the OAuth item.
+Check for a nonempty field without printing its value:
+
+```sh
+kubectl -n factory get secret factory-anthropic-api -o go-template='{{if index .data "api-key"}}ready{{end}}'
+```
+
+After this prints `ready` and the deployed broker supports API-key mode, set
+`broker.claude.apiKeyMode=true` with the relay enabled. The desired manifests switch the broker
+configuration and credential mount and remove the OAuth OnePasswordItem. Verify
+the Application is Synced and Healthy, the broker runs the expected image,
+and an allowlisted actor completes a Claude request. To revert, set API-key mode to false
+with the OAuth item available. This removes the API key mount. Keeping
+`provisionApiKey` enabled retains the API key's OnePasswordItem. Verify an allowlisted request succeeds with OAuth.
+
+To downgrade to a chart that predates API-key support, remove
+`broker.claude.apiKeyItemPath`, `broker.claude.provisionApiKey`, and
+`broker.claude.apiKeyMode` from the effective values in the same GitOps
+change that lowers the chart pin. For a pinned private values source, update
+its revision and the chart pin together in the Application. The older schema
+rejects all three keys, even when both switches are false.
+
 ## Identities
 
 The connector sends fixed-field notifications to the in-cluster Discord bridge. See [activation and caller credentials](deploy/notify.md).

@@ -4603,3 +4603,56 @@ def test_repository_observe_reads(discord_tools: bool) -> None:
     ]
     assert env["REPOSITORY_CI_LOG_ATESPACES"] == "factory-r-homelab"
     assert env["FACTORY_AGENT_ATESPACES"] == "factory-r-homelab-planner"
+
+
+@pytest.mark.parametrize(
+    ("enabled", "provision"),
+    [(False, False), (False, True), (True, False), (True, True)],
+)
+def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
+    docs = _render(
+        [
+            "broker.claude.enabled=true",
+            "broker.claude.apiKeyItemPath=example-item-reference",
+            f"broker.claude.provisionApiKey={str(provision).lower()}",
+            f"broker.claude.apiKeyMode={str(enabled).lower()}",
+        ]
+    )
+    secret = "factory-anthropic-api"
+    broker = _in(docs, "Deployment", "factory", "factory-broker")
+    oauth_items = [
+        doc
+        for doc in docs
+        if doc.get("kind") == "OnePasswordItem"
+        and doc["metadata"]["name"] == "factory-claude-cvp"
+    ]
+    assert len(oauth_items) == (0 if enabled else 1)
+    item = None
+    if enabled or provision:
+        item = _in(docs, "OnePasswordItem", "factory", secret)
+        assert item["spec"]["itemPath"] == "example-item-reference"
+    for doc in docs:
+        if doc == item:
+            continue
+        if secret not in yaml.safe_dump(doc):
+            continue
+        assert enabled
+        assert doc == broker or doc == _in(
+            docs, "ConfigMap", "factory", "factory-broker"
+        )
+    if enabled:
+        pod = broker["spec"]["template"]["spec"]
+        volume = next(
+            v for v in pod["volumes"] if v.get("secret", {}).get("secretName") == secret
+        )
+        assert volume["secret"]["items"] == [{"key": "api-key", "path": "api-key"}]
+        assert {
+            "name": volume["name"],
+            "mountPath": f"/etc/{secret}",
+            "readOnly": True,
+        } in pod["containers"][0]["volumeMounts"]
+        config = yaml.safe_load(
+            _in(docs, "ConfigMap", "factory", "factory-broker")["data"]["config.yaml"]
+        )
+        assert config["claude"]["apiKeyMode"] is True
+        assert config["claude"]["tokenFile"] == f"/etc/{secret}/api-key"
