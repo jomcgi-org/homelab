@@ -116,6 +116,11 @@ def _render(
             "planner.enabled=false",
             "--set",
             "broker.claude.enabled=false",
+            # The deploy values give the coder the Workers AI route
+            # (HOME-1458); these tests start from the chart's default egress.
+            # --set-json, so a test's own override replaces it.
+            "--set-json",
+            'agents.codex.egress=["github-git"]',
         ]
     if trial:
         argv += ["--values", str(_CHART_DIR / "files/coder-trial-values.yaml")]
@@ -4056,6 +4061,41 @@ def _render_deploy(extra: list[str] | None = None) -> list[dict[str, Any]]:
     if result.returncode != 0:
         raise RuntimeError(result.stderr)
     return [d for d in yaml.safe_load_all(result.stdout) if d]
+
+
+def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
+    # HOME-1458: the coder, reviewer, planner, both INTSEC Agents and Fable
+    # have the route. Each of their namespaces holds one item and one policy.
+    docs = _render_deploy()
+    namespaces = [*_FACTORY_AGENTS, "factory-intsec", "factory-fable"]
+    assert sorted(
+        (d["metadata"]["namespace"], d["metadata"]["name"])
+        for d in docs
+        if d["kind"] == "Agent"
+        and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
+    ) == sorted(
+        [*_FACTORY_AGENTS.items()]
+        + [
+            ("factory-intsec", "intsec-audit"),
+            ("factory-intsec", "intsec-triage"),
+            ("factory-fable", "fable"),
+        ]
+    )
+    for kind, name in (
+        ("OnePasswordItem", "factory-workers-ai"),
+        ("EgressPolicy", "workers-ai"),
+    ):
+        assert sorted(
+            d["metadata"]["namespace"]
+            for d in docs
+            if d["kind"] == kind and d["metadata"]["name"] == name
+        ) == sorted(namespaces)
+    # FACT-1: no pod spec names the token's Secret.
+    assert {d["kind"] for d in docs if "factory-workers-ai" in yaml.safe_dump(d)} == {
+        "EgressPolicy",
+        "OnePasswordItem",
+        "Role",
+    }
 
 
 def test_factory_agents_get_only_factory_sql() -> None:

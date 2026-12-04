@@ -116,6 +116,13 @@ def _helm(
         # chart_test.py covers it.
         "--set",
         "githubReceiver.enabled=false",
+        # The deploy values give each agent the Workers AI route (HOME-1458);
+        # these tests start from the chart's default egress. --set-json, so
+        # a test's own override replaces it.
+        "--set-json",
+        'agents.codex.egress=["github-git"]',
+        "--set-json",
+        'agents.reviewer.egress=["github-git"]',
     ]
     if enable:
         args += [

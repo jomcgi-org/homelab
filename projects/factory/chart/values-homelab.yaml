@@ -205,6 +205,11 @@ kagent:
 agents:
   codex:
     model: gpt-6.2-astra
+    # The chart default plus the Workers AI route for Clef and Clairic run
+    # calls (HOME-1458). Joe decided on 2026-12-03 that every factory agent
+    # gets the route, INTSEC included:
+    # https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21864
+    egress: [github-git, workers-ai]
     # Substrate workers (requests 250m CPU, 768Mi), one actor each. Real node
     # CPU use is about 10%, but on 2026-12-01 the pods requested 28.9 of the
     # nodes' 33 cores, so CPU requests bound the pool; memory is plentiful
@@ -255,6 +260,8 @@ agents:
   planner:
     harness: codex
     model: gpt-6.2-astra
+    # As agents.codex.egress.
+    egress: [github-git, workers-ai]
   # The reviewer reads and never edits, so it needs no apply_patch. It runs
   # gpt-6.2-sol (Joe, 2026-11-17:
   # https://github.com/jomcgi-org/homelab/pull/8193#issuecomment-6963828989),
@@ -264,6 +271,8 @@ agents:
   # Reviews use the broker default effort (xhigh).
   reviewer:
     model: gpt-6.2-sol
+    # As agents.codex.egress.
+    egress: [github-git, workers-ai]
     # Two more workers than reviewer.concurrency: goal check sessions and
     # idle review sessions hold workers too. Ten for the 32 coders
     # (2026-12-01).
@@ -976,8 +985,9 @@ edge:
   codexAdminRouteEnabled: true
 
 # The weekly INTSEC audit (HOME-235, chart templates/intsec-audit.yaml):
-# Mondays 04:17 UTC, Mythos through the broker, egress to github.com only,
-# findings to INTSEC as homelab-intsec. The image is the Claude+mandoline
+# Mondays 04:17 UTC, Mythos through the broker, egress to github.com and the
+# Workers AI run paths (workersAI, as agents.codex.egress above), findings
+# to INTSEC as homelab-intsec. The image is the Claude+mandoline
 # harness built at 297369c50 (tag 2026.12.03.21.55.25-297369c50): Mandoline
 # 0.27.1 behind the read-only `mandoline` wrapper, which counts calls in
 # factory-broker metrics (HOME-1460, HOME-1461). It is on the fork
@@ -987,6 +997,7 @@ edge:
 # bump it when go.sum changes: the run comment flags a stale image.
 intsecAudit:
   enabled: true
+  workersAI: true
   harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The INTSEC triage (HOME-86, chart templates/intsec-triage.yaml): every
@@ -1006,10 +1017,11 @@ intsecTriage:
 # starts. It holds no GitHub or itsaplan token and reads the public
 # repository. The image is the INTSEC audit's Claude+mandoline harness: it
 # has Python for the preflight tools and the Claude Code version the kagent
-# controller pins. Workers AI stays off, so the preflight model results read
-# `unavailable` (connector/fable.md, "Preflight").
+# controller pins. workersAI gives the preflight tools their model calls
+# (connector/fable.md, "Preflight"), as agents.codex.egress above.
 fable:
   enabled: true
+  workersAI: true
   harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The scheduled planner (HOME-40): one read-only Agent in

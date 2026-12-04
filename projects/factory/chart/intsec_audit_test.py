@@ -46,6 +46,9 @@ def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
     ]
     # These tests cover the audit alone; intsec_triage_test.py covers the triage.
     args += ["--set", "intsecTriage.enabled=false"]
+    # The deploy values turn the Workers AI route on (HOME-1458); these tests
+    # start from the chart's default. --set-json, so a test's --set replaces it.
+    args += ["--set-json", "intsecAudit.workersAI=false"]
     if not enabled:
         args += ["--set", "intsecAudit.enabled=false"]
     if enabled:
