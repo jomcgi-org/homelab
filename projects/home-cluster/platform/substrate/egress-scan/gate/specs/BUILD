@@ -44,6 +44,7 @@ tla_spec_tests(
         for bug, invariant in [
             ("skip_prune", "SweepCanAdvance"),
             ("skip_list", "SweepCanAdvance"),
+            ("skip_create", "SweepCanAdvance"),
             ("prune_without_grace", "NoLostChild"),
             ("prune_without_grace_swept", "NoFreshChildDoomed"),
             ("short_grace", "NoLostChild"),

@@ -53,7 +53,7 @@ PoolInit ==
 \* Create: the API accepts a child and the controller records it. The
 \* controller counts its local map, not the API, to decide.
 PoolCreate(c) ==
-    /\ Bug # "skip_create"
+    /\ Bug # "skip_create" \/ used = {}
     /\ c \notin used
     /\ Cardinality(tracked) < Size
     /\ exists' = exists \cup {c}

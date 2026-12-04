@@ -102,6 +102,8 @@ NoFreshChildDoomed == doomed \cap fresh = {}
 NoOldChildDoomed == doomed = {}
 
 SweepCanAdvance ==
+    /\ (Cardinality(tracked) < Size /\ Children \ used # {} =>
+            ENABLED (\E c \in Children : Handout(c)))
     /\ (~listed /\ (tracked \ exists # {} \/ exists \ young # {} \/ orphans # {}) => ENABLED List)
     /\ (listed => ENABLED Sweep)
     /\ \A c \in doomed : ENABLED Delete(c)
