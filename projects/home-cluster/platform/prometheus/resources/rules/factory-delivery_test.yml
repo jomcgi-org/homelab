@@ -62,7 +62,7 @@ tests:
             exp_annotations:
               summary: "1 factory PRs left the merge queue and need a person in the last hour"
               action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
-              graph: 'sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) + sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h]))'
+              graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorymergequeueneedsperson"
       - eval_time: 125m
@@ -88,7 +88,7 @@ tests:
             exp_annotations:
               summary: "1 factory PRs left the merge queue and need a person in the last hour"
               action: "Find 'merge queue removal' with needs_person=true in the connector log. It names the PR, head and reason."
-              graph: 'sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) + sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h]))'
+              graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
               threshold: "0"
               runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorymergequeueneedsperson"
 
