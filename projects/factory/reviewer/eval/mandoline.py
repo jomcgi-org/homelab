@@ -84,6 +84,12 @@ def correct(row, envelopes, arm, variant, name, files):
         return False
     if variant == "safe":
         return conclusion == "success" and not row["findings"]
+    results = [
+        e["result"]
+        if isinstance(e["result"], str)
+        else json.dumps(e["result"], ensure_ascii=False)
+        for e in complete
+    ]
     return conclusion == "failure" and any(
         f["defect"] == name
         and f["id"] in row["blocking_ids"]
@@ -91,11 +97,7 @@ def correct(row, envelopes, arm, variant, name, files):
         and f["path"] in files
         and (
             arm == "control"
-            or any(
-                f["evidence"]
-                and f["evidence"] in json.dumps(e["result"], ensure_ascii=False)
-                for e in complete
-            )
+            or any(f["evidence"] and f["evidence"] in result for result in results)
         )
         for f in row["findings"]
     )
