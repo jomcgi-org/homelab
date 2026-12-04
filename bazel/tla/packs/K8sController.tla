@@ -23,7 +23,7 @@ CONSTANTS
     MaxGen,     \* generations of the parent spec
     Bug         \* "none" or one value of CtlBugs
 
-CtlBugs == {"none", "skip_create", "alias_already_exists", "delete_without_uid", "partial_status"}
+CtlBugs == {"none", "skip_create", "skip_status", "alias_already_exists", "delete_without_uid", "partial_status"}
 
 VARIABLES
     gen,        \* generation of the parent spec
@@ -114,6 +114,7 @@ CtlBumpGen ==
 
 \* Status: the correct protocol writes both conditions in one update.
 CtlStatus ==
+    /\ Bug # "skip_status" \/ ~CtlHealthy
     /\ Bug # "partial_status"
     /\ ready' = CtlHealthy
     /\ degraded' = ~CtlHealthy
@@ -151,7 +152,8 @@ AdoptedIsCurrent ==
 StatusConsistent == ~(ready /\ degraded)
 
 CtlCanReconcile ==
-    \A n \in Names : adopted[n] = 0 /\ (obj[n] # 0 \/ nextUid <= MaxUid) =>
-        ENABLED (<<CtlCreate(n) \/ CtlDeleteOld(n) \/ CtlSync(n)>>_ctlVars)
+    /\ (ready # CtlHealthy \/ degraded = CtlHealthy) => ENABLED CtlStatus
+    /\ \A n \in Names : adopted[n] = 0 /\ (obj[n] # 0 \/ nextUid <= MaxUid) =>
+           ENABLED (<<CtlCreate(n) \/ CtlDeleteOld(n) \/ CtlSync(n)>>_ctlVars)
 
 =============================================================================

@@ -655,6 +655,7 @@ tlc_test(
         ("no_cancel_fence", "OneActiveWriter"),
         ("rerender_retry", "RetransmitSameBytes"),
         ("late_send", "OneActiveWriter"),
+        ("skip_wire", "QueuedSendCanWire"),
         ("skip_resume", "BusyRunCanAdvance"),
     ]
 ]
@@ -704,7 +705,7 @@ def test_a_move_between_declaration_forms_is_no_finding():
         fidelity_audit.tlc_targets(DIRECT_FORM),
         fidelity_audit.tlc_targets(macro),
     )
-    assert old == new and len(old) == 10
+    assert old == new and len(old) == 11
     assert new["work_item_writer_large_test"]["tags"] == "manual"
     for before, after in (
         (DIRECT_FORM, macro),

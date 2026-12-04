@@ -24,7 +24,7 @@ CONSTANTS
     NoSession,  \* model value: no session recorded or targeted
     Bug         \* "none" or one deliberately broken protocol (README.md)
 
-Bugs == {"none", "skip_resume", "close_on_timeout", "expiry_without_scan",
+Bugs == {"none", "skip_resume", "skip_wire", "close_on_timeout", "expiry_without_scan",
          "rerender_retry", "no_cancel_fence", "late_send"}
 
 ASSUME Bug \in Bugs
@@ -208,6 +208,7 @@ Issue(e, a) ==
 \* can still be inside this call. It can also stall (GC, a paused pod)
 \* for any time before the request leaves; SendDeadline bounds that.
 Wire(e, a) ==
+    /\ Bug # "skip_wire"
     /\ alive[e]
     /\ a \in sendQ[e]
     /\ LET bytes == IF Bug = "rerender_retry" /\ att[a].refused
@@ -465,6 +466,9 @@ DispatchStep(r) ==
     \/ \E a \in OpenOf(r) :
            Issue(epoch, a) \/ CloseAttempt(epoch, a) \/ Finish(a) \/
            Reconcile(epoch, a) \/ SendDeadline(a) \/ WindowElapse(a)
+
+QueuedSendCanWire ==
+    alive[epoch] => \A a \in sendQ[epoch] : ENABLED Wire(epoch, a)
 
 BusyRunCanAdvance ==
     \A r \in Runs : Busy(r) =>

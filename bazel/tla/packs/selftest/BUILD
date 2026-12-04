@@ -33,6 +33,7 @@ _PACKS = {
         "NoSecondGenerationReady",
         [
             ("skip_create", "CtlCanReconcile"),
+            ("skip_status", "CtlCanReconcile"),
             ("alias_already_exists", "AdoptedIsCurrent"),
             ("delete_without_uid", "AdoptedIsCurrent"),
             ("partial_status", "StatusConsistent"),
