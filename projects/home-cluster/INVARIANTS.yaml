@@ -12,6 +12,9 @@ invariants:
   statement: The API server and kubelet refuse anonymous requests.
   mechanism:
   - projects/home-cluster/nodes/k3s-config.yaml
+  # Neither component argument list requires anonymous-auth=false. The API
+  # server authentication-config configures JWTs but has no anonymous setting.
+  # anonymous_auth_test catches explicit opt-ins and passes on omission.
   state: unproven
 - id: CLUS-3
   statement: Nodes hold no ghcr.io credential and the image mirror does not serve ghcr.io.
