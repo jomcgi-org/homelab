@@ -29,7 +29,7 @@ func TestParseClaims(t *testing.T) {
 			t.Fatalf("accepted %d %s", c.status, c.body)
 		}
 	}
-	if q := claimQuery(); !strings.Contains(q, "timestamp(") || !strings.Contains(q, "< 35") {
+	if q := claimQuery(); !strings.Contains(q, "timestamp(") || !strings.Contains(q, "< 65") {
 		t.Fatalf("query has no freshness bound: %s", q)
 	}
 }

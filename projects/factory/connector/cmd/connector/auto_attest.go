@@ -15,10 +15,12 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 )
 
-// claimFreshness bounds the age of a quiescence claim sample. The exporter
+// claimFreshness bounds the age of a quiescence claim sample: two 30 s
+// scrapes and a margin. kagent also refuses the delete while a claim holds,
+// so the read only saves a refused request. The exporter
 // always writes one series, with an empty session when no claim holds, so
 // an empty answer is a stale or missing exporter, not an absent claim.
-const claimFreshness = 35 * time.Second
+const claimFreshness = 65 * time.Second
 
 func autoAttest(c *config.RecoveryAutoAttest) *dispatch.AutoAttest {
 	if c == nil {

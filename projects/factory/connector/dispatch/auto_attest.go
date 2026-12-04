@@ -14,31 +14,39 @@ import (
 )
 
 // Automatic fencing attestation (HOME-1557). An operator attests a recovery
-// hold with `connector recovery confirm-fenced` after reading the same
-// evidence each time: the kagent session of every uncertain attempt is
-// deleted, or it is idle with only terminal tasks and no quiescence claim.
-// The connector reads that evidence itself and attests `retry` when it is
-// conclusive (specs/recovery_hold.tla):
+// hold with `connector recovery confirm-fenced` after reading the fencing
+// evidence. The connector reads it itself and attests `retry` only when
+// kagent reports every session of the hold deleted (NOT_FOUND or DELETED):
+// kagent refuses even a forced delete while a quiescence claim holds, and
+// Substrate deletes an actor only through its node's atelet. READY with
+// terminal tasks is not proof: a crashed actor that a revert or a synthetic
+// status hides may still run. For a lifecycle hold whose session reads idle
+// (terminal tasks, no fresh claim), the connector asks kagent for a normal
+// delete instead, so the next check can see deletion. The retry opens a
+// fresh session, so the old one has no further use
+// (specs/recovery_hold.tla):
 //
-//	pending hold ─▶ not_before passed? ─▶ every attempt fenced? ─▶ AttestRecovery(retry)
-//	      ▲                                     │ unproven
-//	      └──── next pass after Interval ◀──────┘ up to Tries, then gave_up
+//	pending ─▶ not_before passed ─▶ every session deleted? ─yes─▶ AttestRecovery(retry)
+//	   ▲                                  │ no: idle lifecycle session ─▶ DeleteSession
+//	   └──────── next check after Interval ◀┘ up to Tries, then gave_up and every 6 Intervals
 //
 // A hold it cannot prove stays held. FactoryRecoveryHoldUnattested then
-// pages on the hold's age. The try count lives in memory, like the runbook
-// healer's: a restart gives each hold a new schedule, and the alert still
-// pages on age.
+// pages on the hold's age. The schedule lives in memory, like the runbook
+// healer's: a restart gives each hold a new one, and the alert still pages
+// on age. Deletion after NodeGone cleanup can lack a physical kill
+// acknowledgment; the liveness lease accepts the same gap (HOME-141).
 const (
 	autoAttestBy = "connector:auto-attest"
 
 	attestAttested = "attested"
 	attestUnproven = "unproven"
+	attestDeleting = "delete_requested"
 	attestGaveUp   = "gave_up"
 	attestError    = "error"
 )
 
 // AutoAttest turns on automatic attestation. Claims reads kagent's
-// quiescence claims; nil allows only deleted-session evidence.
+// quiescence claims; nil turns off the delete request for idle sessions.
 type AutoAttest struct {
 	Claims   ClaimReader
 	Tries    int
@@ -55,6 +63,7 @@ type attestState struct {
 	tries  int
 	next   time.Time
 	gaveUp bool
+	seen   time.Time
 }
 
 type attestSchedule struct {
@@ -83,9 +92,9 @@ func (e *Engine) autoAttest(ctx context.Context, hold *store.Recovery) (bool, er
 	if now.Before(hold.NotBefore) {
 		return false, nil
 	}
-	s := e.attests.state(hold.ID)
+	s := e.attests.state(hold.ID, now)
 	e.attests.mu.Lock()
-	skip := s.gaveUp || now.Before(s.next)
+	skip := now.Before(s.next)
 	e.attests.mu.Unlock()
 	if skip {
 		return false, nil
@@ -104,54 +113,73 @@ func (e *Engine) autoAttest(ctx context.Context, hold *store.Recovery) (bool, er
 		hold.State, hold.Action, hold.By, hold.Evidence = "attested", "retry", autoAttestBy, evidence
 		return true, nil
 	}
-	if errors.Is(err, errUnproven) {
-		e.m.AutoAttest.WithLabelValues(attestUnproven).Inc()
-	} else {
-		e.m.AutoAttest.WithLabelValues(attestError).Inc()
+	if !errors.Is(err, errUnproven) {
+		// Leadership loss or cancellation: not a check, so no try.
+		return false, err
+	}
+	s.next = now.Add(cfg.Interval)
+	if errors.Is(err, errDeleteRequested) {
+		e.m.AutoAttest.WithLabelValues(attestDeleting).Inc()
+		e.log.Info("auto-attest requested deletion of an idle held session", "hold", hold.ID, "detail", err)
+		return false, nil
+	}
+	e.m.AutoAttest.WithLabelValues(attestUnproven).Inc()
+	if s.gaveUp {
+		// Keep checking slowly: a later sweep or lease may delete the session.
+		s.next = now.Add(6 * cfg.Interval)
+		return false, nil
 	}
 	s.tries++
-	s.next = now.Add(cfg.Interval)
 	if s.tries >= cfg.Tries {
 		s.gaveUp = true
+		s.next = now.Add(6 * cfg.Interval)
 		e.m.AutoAttest.WithLabelValues(attestGaveUp).Inc()
 		e.log.Warn("auto-attest gave up; the hold needs an operator", "hold", hold.ID, "tries", s.tries, "error", err)
 	}
 	return false, nil
 }
 
-func (a *attestSchedule) state(id int64) *attestState {
+// state returns a hold's schedule and drops schedules not seen for a day:
+// their holds were attested by hand, invalidated or consumed.
+func (a *attestSchedule) state(id int64, now time.Time) *attestState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.holds == nil {
 		a.holds = map[int64]*attestState{}
+	}
+	for other, st := range a.holds {
+		if now.Sub(st.seen) > 24*time.Hour {
+			delete(a.holds, other)
+		}
 	}
 	s := a.holds[id]
 	if s == nil {
 		s = &attestState{}
 		a.holds[id] = s
 	}
+	s.seen = now
 	return s
 }
 
 // errUnproven is evidence that does not prove every execution stopped.
 var errUnproven = errors.New("fencing unproven")
 
+// errDeleteRequested is unproven evidence after the check asked kagent to
+// delete an idle session.
+var errDeleteRequested = fmt.Errorf("%w: deletion requested", errUnproven)
+
 func unproven(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{errUnproven}, args...)...)
 }
 
-// fencingEvidence proves that no attempt in the hold's snapshot can still
-// execute, as the operator's pinned caller, and returns the evidence text.
-//
-//   - deleted: kagent answers NOT_FOUND or DELETED for the session. kagent
-//     refuses even a forced delete while a quiescence claim holds, and
-//     DELETED means Substrate terminated the actor.
-//   - idle (lifecycle holds only): the session is READY or SUSPENDED with no
-//     failure and no lifecycle operation, every attempt on it names a task
-//     that reads terminal, a complete scan of its tasks finds none running,
-//     a fresh claim read shows no quiescence claim, and a second session read
-//     matches the first. A missing or unsent task is never proven this way:
-//     only deletion proves it.
+// fencingEvidence proves, as the hold's pinned caller, that no attempt in
+// the hold's snapshot can still execute, and returns the evidence text. Only
+// deletion proves it. For a lifecycle hold whose session is idle (READY or
+// SUSPENDED with no failure or operation, every attempt task terminal, a
+// complete scan with no running task, no fresh quiescence claim, and an
+// unchanged second read), it requests a normal delete and returns
+// errDeleteRequested. A missing or unsent task is never deleted this way:
+// the liveness lease owns that session.
 func (e *Engine) fencingEvidence(ctx context.Context, hold *store.Recovery) (string, error) {
 	pinned, identity, err := e.cfg.Caller.Pin(ctx)
 	if err != nil || !identity.Valid() {
@@ -196,7 +224,7 @@ func (e *Engine) fencingEvidence(ctx context.Context, hold *store.Recovery) (str
 	}
 	sort.Strings(ids)
 	var claims map[string]bool
-	var parts []string
+	var parts, idle []string
 	for _, id := range ids {
 		t := targets[id]
 		if err := e.guard(ctx); err != nil {
@@ -238,7 +266,22 @@ func (e *Engine) fencingEvidence(ctx context.Context, hold *store.Recovery) (str
 		if err != nil || again == nil || again.State != s.State || again.Operation != s.Operation || again.FailureReason != "" {
 			return "", unproven("session %s changed during the check", id)
 		}
-		parts = append(parts, fmt.Sprintf("session %s idle (state %d), %d attempt task(s) terminal, no quiescence claim", id, s.State, len(t.tasks)))
+		idle = append(idle, id)
+	}
+	if len(idle) > 0 {
+		var errs []error
+		for _, id := range idle {
+			if err := e.guard(ctx); err != nil {
+				return "", err
+			}
+			if _, err := e.sessions.DeleteSession(pinned, id); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+				errs = append(errs, fmt.Errorf("delete %s: %v", id, err))
+			}
+		}
+		if len(errs) > 0 {
+			return "", unproven("%v", errors.Join(errs...))
+		}
+		return "", errDeleteRequested
 	}
 	return fmt.Sprintf("%s at %s: %s", autoAttestBy, e.cfg.Now().UTC().Format(time.RFC3339), strings.Join(parts, "; ")), nil
 }

@@ -150,8 +150,8 @@ tla_spec_tests(
         }
         for bug, invariant in [
             ("no_auto_attest", "FencedResolves"),
-            ("attest_without_claim", "NoUnfencedRelease"),
-            ("attest_missing_task", "NoUnfencedRelease"),
+            ("attest_idle", "NoUnfencedRelease"),
+            ("attest_deleting", "NoUnfencedRelease"),
         ]
     ],
 )
