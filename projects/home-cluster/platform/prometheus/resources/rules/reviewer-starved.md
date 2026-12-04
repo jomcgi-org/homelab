@@ -12,8 +12,8 @@ cannot act.
 The reviewer counts starved heads on its full passes, which run about once
 an hour in webhook mode, and not at startup. Between full passes it only
 drops a head whose review starts or whose PR moves. So after a restart the
-gauges can be absent for up to an hour, and a new starved head can show up
-to an hour late.
+gauges read 0 for up to an hour, and a new starved head can show up to an
+hour late.
 
 1. Read `factory_reviewer_reviews_in_flight` and
    `factory_reviewer_starved_heads`. All slots busy and many starved heads
