@@ -255,6 +255,17 @@ func TestRefreshGeneration(t *testing.T) {
 			t.Fatal("replay rewrote", second)
 		}
 	}
+	// Removing b from the grid leaves its persisted shard without current sites.
+	objects["/state/grid.json"] = []byte(`[{"id":"a","lat":56,"lon":-4}]`)
+	objects[shard] = fixture
+	delete(objects, first)
+	if err := run(ctx, "refresh"); err != nil {
+		t.Fatal(err)
+	}
+	var removed archivedHour
+	if err := json.Unmarshal(objects[first], &removed); err != nil || removed.Site != "b" || !removed.Valid.Equal(elapsed) {
+		t.Fatal("missing elapsed hour from empty shard", removed, err)
+	}
 	failPrefix = ""
 	// A total provider outage must keep the last published generation.
 	allFailed = true

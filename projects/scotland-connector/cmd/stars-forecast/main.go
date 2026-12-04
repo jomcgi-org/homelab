@@ -403,7 +403,7 @@ func run(ctx context.Context, mode string) error {
 	successes := 0
 	archive := os.Getenv("STARS_ARCHIVE_ELAPSED") == "true"
 	for j, group := range groups {
-		if len(group) == 0 {
+		if len(group) == 0 && !archive {
 			continue
 		}
 		key := shardKey(j)
@@ -415,6 +415,9 @@ func run(ctx context.Context, mode string) error {
 			if err := archiveElapsed(ctx, state, cache, cutoff); err != nil {
 				return err
 			}
+		}
+		if len(group) == 0 {
+			continue
 		}
 		for id := range cache {
 			if _, ok := positions[id]; !ok {
