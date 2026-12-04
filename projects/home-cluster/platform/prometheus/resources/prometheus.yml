@@ -61,8 +61,11 @@ scrape_configs:
         target_label: node
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: container_fs_(usage|limit)_bytes|container_network_(receive|transmit)_(bytes|packets_dropped)_total|container_cpu_cfs_(throttled_)?periods_total|container_oom_events_total|machine_(cpu_cores|memory_bytes)
+        regex: container_fs_(usage|limit)_bytes|container_network_(receive|transmit)_(bytes|packets_dropped)_total|container_cpu_cfs_(throttled_)?periods_total|container_oom_events_total|machine_(cpu_cores|memory_bytes)|container_pressure_io_(stalled|waiting)_seconds_total
         action: keep
+      - source_labels: [__name__, id]
+        regex: container_pressure_io_.+;/.+
+        action: drop
       # Filesystem series for the node's root cgroup only, and the root's
       # network series without the per-pod veths (pods report their own).
       - source_labels: [__name__, id]
