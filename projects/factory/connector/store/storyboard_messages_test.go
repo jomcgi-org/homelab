@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
+	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
@@ -156,6 +157,44 @@ func TestStoryboardMessages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Rebuild the old publisher schema with a persisted, unclassified journal.
+	if _, err := st.DB.Exec(`DROP VIEW storyboard_messages, storyboard_prose_messages;
+        DROP TABLE storyboard_transcript_replay;
+        DROP PROCEDURE install_storyboard_secret_filter();
+        UPDATE task_transcript SET state=convert_to(replace(convert_from(state,'UTF8'),',"secretRead":false',''),'UTF8')
+        WHERE task_id='finished'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"20261119215000_storyboard_messages", "20261121125100_storyboard_artifact_prose", "HOME-520_storyboard_secret_reads"} {
+		body, err := migrations.Body(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.DB.Exec(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pending int
+	if err := st.DB.QueryRow(`SELECT count(*) FROM storyboard_transcript_replay`).Scan(&pending); err != nil || pending != 2 {
+		t.Fatalf("upgrade queue = %d, err %v", pending, err)
+	}
+	for _, view := range []string{"storyboard_messages", "storyboard_prose_messages"} {
+		var visible bool
+		if err := reader.QueryRow("SELECT EXISTS(SELECT FROM " + view + " WHERE text='Coded it')").Scan(&visible); err != nil || !visible {
+			t.Fatalf("history during replay through %s = %t (%v)", view, visible, err)
+		}
+	}
+	// Commit a clean replay result and the projection switch together.
+	if _, err := st.DB.Exec(`UPDATE task_transcript SET state=convert_to('{"secretRead":false,' || substr(convert_from(state,'UTF8'),2),'UTF8')
+        WHERE run_id=414 AND task_id='finished' AND attempt=1;
+        DELETE FROM storyboard_transcript_replay;
+        CALL install_storyboard_secret_filter()`); err != nil {
+		t.Fatal(err)
+	}
+	var clean bool
+	if err := reader.QueryRow(`SELECT EXISTS(SELECT FROM storyboard_messages WHERE text='Coded it')`).Scan(&clean); err != nil || !clean {
+		t.Fatalf("rollback history after replay = %t (%v)", clean, err)
+	}
 	const done = "2026-11-02T12:00:00Z"
 	want := []string{
 		storyboardRow("HOME", 213, "old", "stale", "2026-11-02T10:00:00Z", 1, 1, "Old session reply"),
@@ -182,8 +221,10 @@ func TestStoryboardMessages(t *testing.T) {
 	var readable string
 	if err := reader.QueryRow(`SELECT string_agg(c.relname, ',' ORDER BY c.relname)
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f')
-		AND has_any_column_privilege(current_user, c.oid, 'SELECT')`).Scan(&readable); err != nil {
+		WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        AND ((c.relkind = 'S' AND has_sequence_privilege(current_user,c.oid,'SELECT,USAGE,UPDATE'))
+        OR (c.relkind IN ('r','p','v','m','f')
+		AND has_any_column_privilege(current_user, c.oid, 'SELECT')))`).Scan(&readable); err != nil {
 		t.Fatal(err)
 	}
 	const views = "storyboard_delivery,storyboard_messages,storyboard_prose_messages,storyboard_pull_requests,storyboard_reviews"

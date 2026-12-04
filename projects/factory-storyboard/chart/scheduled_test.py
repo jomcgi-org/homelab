@@ -33,6 +33,14 @@ def test_scheduled_writer():
         and d["metadata"].get("namespace") == "factory"
         and d["kind"] in {"ResourceQuota", "LimitRange"}
     ) == ["LimitRange", "ResourceQuota"]
+    (token,) = [
+        d
+        for d in docs
+        if d["kind"] == "OnePasswordItem"
+        and d["metadata"]["name"] == "storyboard-semgrep"
+    ]
+    assert token["metadata"]["namespace"] == "factory"
+    assert token["spec"]["itemPath"] == "vaults/k8s-homelab/items/factory-semgrep"
     jobs = [d for d in docs if d["kind"] == "CronJob"]
     assert len(jobs) == 1
     job = jobs[0]["spec"]
@@ -126,7 +134,9 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "key": "API_TOKEN",
     }
     kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
-    assert not any(kind == "OnePasswordItem" for kind, _ in kinds)
+    assert {name for kind, name in kinds if kind == "OnePasswordItem"} == {
+        "storyboard-semgrep"
+    }
     assert not any(name.startswith("factory-itsaplan") for _, name in kinds)
 
 

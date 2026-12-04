@@ -93,7 +93,7 @@ def documents(
         # Fail closed: before the connector migration applies, publish
         # nothing and keep the last manifest.
         LOG.error(
-            "connector view storyboard_prose_messages is absent: the connector "
+            "connector view storyboard_prose_messages awaits secret-read filtering: the connector "
             "migration has not applied; this cycle published nothing"
         )
         return None

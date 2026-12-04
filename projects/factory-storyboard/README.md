@@ -152,18 +152,22 @@ withholds all misses and retries them on the next cycle. Titles and descriptions
 retain their separate gitleaks check, and gitleaks checks the assembled objects
 and manifest before any public writes.
 
-A local warm snapshot cycle took **7.25 seconds** (median of five sandbox
-runs). The input was 3,000 distinct synthetic turns of 24 repeated sentences,
-grouped into 100 sessions, and 100 issue titles. The timing covers title
-screening, turn processing, object assembly and the final gitleaks scan with
-gitleaks 8.24.3. This baseline predates per-cycle rule refresh. It uses in-memory Garage responses and a populated verdict
-cache. Database and network latency and cold Pro execution require a deployed
-timing.
+A warm snapshot cycle took **3.44 seconds** (median of three local runs,
+3.45, 3.44 and 2.93 seconds). Each run assembled and published 100 issue
+documents and 100 sessions containing 3,000 distinct synthetic turns of 24
+sentences each. The run used gitleaks 8.24.3 for title and final-object
+screening, in-memory source and object stores, a fixed rules response and a
+populated verdict cache. The measurement includes rule hashing and cache
+lookup. Network latency and cold Pro scans require a deployed measurement.
+
+On upgrade the connector replays previously visible tasks from kagent before
+switching both the scheduled and rollback readers in one transaction. Transient
+read failures retry. Missing, oversized or inconsistent tasks stay withheld.
 
 Installation requires the private state bucket claim, the factory namespace's
-GHCR pull secret, Kubernetes image-volume support, and a `storyboard-semgrep`
-Kubernetes Secret provisioned from 1Password outside this chart. The delivery
-owner must sync its `API_TOKEN` field before rollout. Rollback
+GHCR pull secret, Kubernetes image-volume support, and the 1Password operator.
+The chart syncs the factory-semgrep item in the k8s-homelab vault to
+`storyboard-semgrep` in the release namespace. The pod requires its API_TOKEN field. Rollback
 leaves the private verdict object and connector view migration in storage.
 
 The factory chart's itsaplan bootstrap creates the publisher's key. The
@@ -199,7 +203,7 @@ flowchart LR
 ```
 
 1. A new publisher cycle that starts before the migration applies logs
-   `connector view storyboard_prose_messages is absent` and writes nothing. The
+   `connector view storyboard_prose_messages awaits secret-read filtering` and writes nothing. The
    last manifest stays. The next cycle after the migration publishes.
 2. A cycle that starts before the bootstrap writes the key logs
    `itsaplan key not bootstrapped yet; skipping this cycle` and exits 0.

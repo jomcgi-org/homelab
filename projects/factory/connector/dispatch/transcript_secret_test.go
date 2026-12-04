@@ -7,7 +7,7 @@ import (
 )
 
 func TestSecretReadToolDataMarksJournal(t *testing.T) {
-	for _, cmd := range []string{"kubectl get secrets -o yaml", "op item get x", "env", "printenv", "cat .env", "cat /var/run/secrets/token", "ls"} {
+	for _, cmd := range []string{"kubectl get secrets -o yaml", "op read op://vault/item/field", "op item get x", "env", "printenv", "cat .env", "cat /var/run/secrets/token", "ls"} {
 		s := transcriptState{}
 		task := &kagent.Task{Artifacts: []*kagent.Artifact{{Parts: []kagent.Part{{
 			Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},

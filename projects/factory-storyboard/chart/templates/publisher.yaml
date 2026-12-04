@@ -1,3 +1,11 @@
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: storyboard-semgrep
+  namespace: {{ .Release.Namespace }}
+spec:
+  itemPath: vaults/k8s-homelab/items/factory-semgrep
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:

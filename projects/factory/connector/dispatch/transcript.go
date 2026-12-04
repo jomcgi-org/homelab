@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -303,4 +305,69 @@ func clip(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// replayStoryboardTask classifies one previously published journal per tick.
+// Rotate failed reads behind the remaining tasks and leave their prose withheld.
+func (e *Engine) replayStoryboardTask(ctx context.Context) error {
+	var run int64
+	var attempt int
+	var id string
+	var ref kagent.AgentRef
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `UPDATE storyboard_transcript_replay SET tried_at = now()
+ WHERE (run_id, attempt, task_id) = (SELECT run_id, attempt, task_id
+ FROM storyboard_transcript_replay WHERE tried_at < now() - interval '1 minute'
+ ORDER BY tried_at, run_id, attempt, task_id LIMIT 1)
+ RETURNING run_id, attempt, task_id, kagent_namespace, kagent_agent`).Scan(&run, &attempt, &id, &ref.Namespace, &ref.Name)
+	})
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	task, err := e.tasks.GetTask(ctx, ref, id)
+	unavailable := errors.Is(err, kagent.ErrTaskNotFound) || errors.Is(err, kagent.ErrResponseTooLarge)
+	if err != nil && !unavailable {
+		return err
+	}
+	if !unavailable && (task == nil || task.ID != id || task.Status.State != kagent.StateCompleted) {
+		return fmt.Errorf("incomplete storyboard replay task")
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		journal, err := e.st.GetTranscript(ctx, tx, run, attempt, id)
+		if err != nil {
+			return err
+		}
+		if journal != nil {
+			var state transcriptState
+			if err = json.Unmarshal(journal.State, &state); err != nil {
+				return err
+			}
+			// Reconcile against the recorded event and artifact cursors before
+			// accepting a clean result. Keep the original journal and offsets.
+			if unavailable || state.appendTask(task) != nil {
+				state.SecretRead = true
+			}
+			var fields map[string]json.RawMessage
+			if err = json.Unmarshal(journal.State, &fields); err != nil {
+				return err
+			}
+			fields["secretRead"] = json.RawMessage(strconv.FormatBool(state.SecretRead))
+			journal.State, err = json.Marshal(fields)
+			if err != nil {
+				return err
+			}
+			if err = e.st.SaveTranscript(ctx, tx, run, attempt, id, journal); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM storyboard_transcript_replay WHERE run_id=$1 AND attempt=$2 AND task_id=$3`, run, attempt, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `CALL public.install_storyboard_secret_filter()`)
+		return err
+	})
 }
