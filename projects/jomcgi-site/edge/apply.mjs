@@ -72,7 +72,10 @@ export function matches(have, want) {
 /** True when a live rule is the file's rule plus Cloudflare's metadata and defaults. */
 export function sameRule(live, want) {
   const configured = Object.fromEntries(
-    Object.entries(live).filter(([key]) => !METADATA.has(key)),
+    Object.entries(live).filter(
+      ([key]) =>
+        !METADATA.has(key) || (key === "ref" && want.ref !== undefined),
+    ),
   );
   return matches(configured, want);
 }
@@ -80,14 +83,19 @@ export function sameRule(live, want) {
 const ruleKey = (rule) => `${rule.description}\n${rule.expression}`;
 
 /**
- * Live rules not in the file (by description and expression), and whether
+ * Live rules missing from the file (by configured ref, otherwise description and expression), and whether
  * the live list matches the file's list, in order. A setting added in the
  * dashboard to a known rule is a difference, so the PUT overwrites it.
  */
 export function planCacheRules(live, wanted) {
-  const known = new Set(wanted.map(ruleKey));
+  const refs = new Set(
+    wanted.filter((rule) => rule.ref).map((rule) => rule.ref),
+  );
+  const known = new Set(wanted.filter((rule) => !rule.ref).map(ruleKey));
   return {
-    unknown: live.filter((rule) => !known.has(ruleKey(rule))),
+    unknown: live.filter(
+      (rule) => !refs.has(rule.ref) && !known.has(ruleKey(rule)),
+    ),
     same:
       live.length === wanted.length &&
       wanted.every((rule, i) => sameRule(live[i], rule)),
@@ -97,10 +105,11 @@ export function planCacheRules(live, wanted) {
 /** Throws unless a file's rules carry exactly the fields this script writes. */
 export function checkRules(rules) {
   for (const rule of rules) {
-    const keys = Object.keys(rule).sort();
-    if (keys.join() !== [...RULE_KEYS].sort().join()) {
+    const expected = [...RULE_KEYS];
+    if (typeof rule.ref === "string" && rule.ref.length) expected.push("ref");
+    if (Object.keys(rule).sort().join() !== expected.sort().join()) {
       throw new Error(
-        `cache rule "${rule.description}" must have exactly: ${RULE_KEYS.join(", ")}`,
+        `cache rule "${rule.description}" must have exactly: ${expected.join(", ")}`,
       );
     }
   }
@@ -134,9 +143,9 @@ async function ok(call, method, path, body) {
 async function liveRules(call, zone) {
   const path = `/zones/${zone}/rulesets/phases/${PHASE}/entrypoint`;
   const { status, data } = await call("GET", path);
-  if (status === 404) return []; // The zone has no entrypoint yet.
+  if (status === 404) return { rules: [] }; // The zone has no entrypoint yet.
   if (status >= 300) throw new Error(`GET ${path}: ${status}`);
-  return data.result.rules || [];
+  return data.result;
 }
 
 /**
@@ -154,7 +163,7 @@ export async function apply(
   call,
   routesFile,
   rulesFile,
-  { dryRun = false, serveRoutes = true } = {},
+  { dryRun = false, serveRoutes = true, beforeCache, afterCacheRemoval } = {},
 ) {
   if (routesFile.zone !== rulesFile.zone)
     throw new Error("routes and rules name different zones");
@@ -167,6 +176,7 @@ export async function apply(
   );
   if (zones.length !== 1) throw new Error(`zone ${routesFile.zone} not found`);
   const zone = zones[0].id;
+  if (beforeCache) await beforeCache(call, zone, dryRun);
   const { script } = routesFile;
   const patterns = serveRoutes ? routesFile.patterns : [];
 
@@ -175,14 +185,32 @@ export async function apply(
     patterns,
     script,
   );
-  const live = await liveRules(call, zone);
+  const entrypoint = await liveRules(call, zone);
+  const staged = new Set(
+    (rulesFile.stagedRules || []).map((rule) => rule.ref).filter(Boolean),
+  );
+  const live = [];
+  for (const rule of entrypoint.rules || []) {
+    if (!staged.has(rule.ref)) {
+      live.push(rule);
+      continue;
+    }
+    log.push(`delete staged cache rule "${rule.description}"`);
+    if (!dryRun) {
+      await ok(
+        call,
+        "DELETE",
+        `/zones/${zone}/rulesets/${entrypoint.id}/rules/${rule.id}`,
+      );
+    }
+  }
   const rules = planCacheRules(live, rulesFile.rules);
   const routesBlocked = routes.conflicts.map(
     (p) => `route ${p} belongs to another Worker; no route was changed`,
   );
   const rulesBlocked = rules.unknown.map(
     (r) =>
-      `live cache rule "${r.description}" is not in cache-rules.json; no cache rule was changed; import it first`,
+      `live cache rule "${r.description}" is not in cache-rules.json; entrypoint write skipped; import it first`,
   );
 
   if (!routesBlocked.length) {
@@ -236,7 +264,7 @@ export async function apply(
     script,
   );
   const afterRules = planCacheRules(
-    await liveRules(call, zone),
+    (await liveRules(call, zone)).rules || [],
     rulesFile.rules,
   );
   const routesOk =
@@ -251,6 +279,7 @@ export async function apply(
   if (blocked.length) {
     throw new Error(`not fully applied:\n  ${blocked.join("\n  ")}`);
   }
+  if (afterCacheRemoval) await afterCacheRemoval(call, zone);
   log.push("read-back matches the files");
   return log;
 }

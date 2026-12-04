@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import tarfile
 import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import yaml
 
@@ -40,12 +43,12 @@ def _member(layer: tarfile.TarFile, name: str) -> tarfile.TarInfo:
     return next(m for m in layer.getmembers() if m.name.removeprefix("./") == name)
 
 
-def test_image_keeps_the_pinned_harness_and_adds_three_analysis_layers() -> None:
+def test_image_keeps_the_pinned_harness_and_adds_four_analysis_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    # The real binary, factory-mandoline and the wrapper.
-    assert len(image) == len(base) + 3
+    # The explorer, real binary, factory-mandoline and the wrapper.
+    assert len(image) == len(base) + 4
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
@@ -116,3 +119,78 @@ def test_base_digest_matches_the_deployed_codex_harness() -> None:
     image = re.search(r'image = "([^"]+)"', pull.group(1)).group(1)
     digest = re.search(r'digest = "([^"]+)"', pull.group(1)).group(1)
     assert deployed == f"{image}@{digest}"
+
+
+def test_explorer_image_and_offload_sandbox(tmp_path: Path) -> None:
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    with tarfile.open(_blob(layout, _layers(layout)[-4])) as layer:
+        layer.extractall(tmp_path, filter="data")
+    checkout = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", checkout], check=True)
+    # Run the pinned agent against a local streaming endpoint, then probe
+    # the environment and mounts at the same executable boundary.
+    script = """
+set -eu
+mount --make-rprivate /
+mount --bind "$1/opt" /opt
+mount --bind "$1/usr/local/bin" /usr/local/bin
+# Reproduce the masked procfs submount of a nested CI container.
+mount -t tmpfs tmpfs /proc/sys/net
+cd "$1/repo"
+test "$(/usr/local/bin/pi --version)" = 0.62.0
+unset FACTORY_EXPLORER_URL
+status=0
+/usr/local/bin/offload question || status=$?
+test "$status" = 2
+export FACTORY_EXPLORER_URL=http://127.0.0.1:RELAY_PORT/v1
+export CREDENTIAL_CANARY=private
+test "$(/usr/local/bin/offload question)" = relay-ok
+cat > /opt/pi/pi <<'PROBE'
+#!/bin/sh
+set -eu
+env | cut -d= -f1 | sort > /tmp/vars
+# sh can initialize PWD, SHLVL and _ after exec.
+test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|PATH|PWD|SHLVL|_)$' /tmp/vars)"
+test "$FACTORY_EXPLORER_URL" = http://127.0.0.1:RELAY_PORT/v1
+test -z "${LD_LIBRARY_PATH+x}"
+test "$HOME" = /home/pi
+if /bin/bash -c "echo probe >/dev/tcp/127.0.0.1/CODER_PORT"; then exit 1; fi
+if touch /checkout/probe; then exit 1; fi
+touch /work/probe
+echo probe-ok
+PROBE
+test "$(/usr/local/bin/offload question)" = probe-ok
+test ! -e probe
+"""
+
+    class Relay(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path != "/v1/chat/completions" or body["model"] != "explorer":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for delta, finish in [
+                ({"role": "assistant", "content": "relay-ok"}, None),
+                ({}, "stop"),
+            ]:
+                chunk = {
+                    "id": "test",
+                    "model": "explorer",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                }
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    with HTTPServer(("127.0.0.1", 0), Relay) as relay, socket.socket() as listener:
+        Thread(target=relay.serve_forever, daemon=True).start()
+        script = script.replace("RELAY_PORT", str(relay.server_port))
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        script = script.replace("CODER_PORT", str(listener.getsockname()[1]))
+        subprocess.run(
+            ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path)], check=True
+        )
+        relay.shutdown()

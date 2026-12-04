@@ -13,6 +13,8 @@ import {
   sameRule,
 } from "./apply.mjs";
 
+import { scotlandPolicy, phases } from "./scotland-controls.mjs";
+
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const ROUTES = read("./routes.json");
@@ -85,11 +87,18 @@ function fakeZone({
       state.routes = state.routes.filter((route) => route.id !== id);
       return result({});
     }
+    if (
+      method === "DELETE" &&
+      path === "/zones/z1/rulesets/set/rules/scotland"
+    ) {
+      state.rules = state.rules.filter((rule) => rule.id !== "scotland");
+      return result({});
+    }
     if (path.endsWith("/http_request_cache_settings/entrypoint")) {
       if (method === "GET") {
         return state.rules === null
           ? { status: 404, data: { success: false, errors: [{ code: 10003 }] } }
-          : result({ rules: state.rules });
+          : result({ id: "set", rules: state.rules });
       }
       if (method === "PUT") {
         const stored = body.rules.map((rule, i) => ({
@@ -396,7 +405,7 @@ test("an unknown live cache rule blocks only the cache-rules write, then the run
   const zone = fakeZone({ rules: [MONOLITH, DASHBOARD_RULE] });
   await assert.rejects(
     apply(zone.call, ROUTES, RULES),
-    /"made in the dashboard" is not in cache-rules.json; no cache rule was changed/,
+    /"made in the dashboard" is not in cache-rules.json; entrypoint write skipped/,
   );
   assert.ok(!zone.state.writes.some((w) => w.startsWith("PUT")));
   assert.deepEqual(zone.state.rules, [MONOLITH, DASHBOARD_RULE]);
@@ -524,7 +533,7 @@ test("the imported rule with strong ETags is rewritten in place", async () => {
 });
 
 test("writes the rules when the entrypoint does not exist yet", async () => {
-  const zone = fakeZone({ rules: null, extra: { ref: "r" } });
+  const zone = fakeZone({ rules: null });
   await apply(zone.call, ROUTES, RULES);
   assert.ok(
     zone.state.writes.includes(
@@ -581,7 +590,7 @@ test("a dry run that an unknown cache rule would block writes nothing and fails 
 
 test("rejects a rule with fields this script does not write", () => {
   assert.throws(
-    () => checkRules([{ ...RULES.rules[0], ref: "x" }]),
+    () => checkRules([{ ...RULES.rules[0], id: "x" }]),
     /must have exactly/,
   );
   const { enabled, ...missing } = RULES.rules[0];
@@ -654,4 +663,117 @@ test("the factory-data rule caches the bucket's JSON by its own Cache-Control", 
   assert.equal(rule.action_parameters.cache, true);
   assert.equal(rule.action_parameters.edge_ttl.mode, "respect_origin");
   assert.equal(rule.action_parameters.browser_ttl.mode, "respect_origin");
+});
+
+test("Scotland GETs respect the origin's edge and browser cache policy", () => {
+  const rule = RULES.rules.find((r) => r.description === "Scotland API");
+  assert.ok(rule);
+  assert.equal(rule.enabled, true);
+  assert.equal(rule.action, "set_cache_settings");
+  assert.equal(
+    rule.expression,
+    '(http.host eq "scotland-mcp.jomcgi.dev" and http.request.method eq "GET")',
+  );
+  assert.deepEqual(rule.action_parameters, {
+    cache: true,
+    edge_ttl: { mode: "respect_origin" },
+    browser_ttl: { mode: "respect_origin" },
+  });
+});
+
+test("rollback removes the staged Scotland rule even alongside a dashboard rule", async () => {
+  const { rulesFile: rollback, beforeCache } = scotlandPolicy({
+    ...RULES,
+    scotlandRollbackDigest: null,
+  });
+  assert.equal(beforeCache, undefined);
+  const staged = rollback.stagedRules;
+  const other = [...rollback.rules, DASHBOARD_RULE];
+  const zone = fakeZone({
+    rules: [...other, { ...staged[0], id: "scotland" }],
+  });
+  await assert.rejects(
+    apply(zone.call, routesFile([]), rollback, {
+      afterCacheRemoval: () =>
+        assert.fail("unknown cache rule must retain rate limits"),
+    }),
+    /made in the dashboard/,
+  );
+  assert.deepEqual(zone.state.rules, other);
+  assert.deepEqual(zone.state.writes, [
+    "DELETE /zones/z1/rulesets/set/rules/scotland",
+  ]);
+});
+
+test("the Job verifies warm-cache controls before any cache write", async () => {
+  const { rulesFile, beforeCache } = scotlandPolicy({
+    ...RULES,
+    scotlandRollbackDigest: "sha256:" + "a".repeat(64),
+  });
+  const aggregate = phases.http_ratelimit[0];
+  assert.equal(
+    aggregate.expression,
+    '(http.host eq "scotland-mcp.jomcgi.dev")',
+  );
+  assert.deepEqual(aggregate.ratelimit.characteristics, ["cf.colo.id"]);
+  assert.equal(aggregate.ratelimit.period, 60);
+  assert.equal(aggregate.ratelimit.requests_per_period, 120);
+  const zone = fakeZone();
+  const installed = {};
+  const call = async (method, path, body) => {
+    if (method === "POST" && path.endsWith("/rulesets")) {
+      installed[body.phase] = structuredClone(body);
+      if (body.phase === "http_ratelimit")
+        installed[body.phase].rules[0].ratelimit.requests_to_origin = true;
+      return result({});
+    }
+    const phase = path.split("/").at(-2);
+    if (Object.hasOwn(phases, phase))
+      return installed[phase] ? result(installed[phase]) : { status: 404 };
+    return zone.call(method, path, body);
+  };
+  await assert.rejects(
+    apply(call, ROUTES, rulesFile, { beforeCache }),
+    /failed read-back in http_ratelimit/,
+  );
+  assert.deepEqual(zone.state.writes, []);
+  installed.http_ratelimit.rules[0].ratelimit.requests_to_origin = false;
+  await apply(call, ROUTES, rulesFile, { beforeCache });
+  assert.ok(
+    zone.state.rules.some((rule) => rule.description === "Scotland API"),
+  );
+});
+
+test("rollback verifies renamed cache rule removal before deleting only Scotland rate limits", async () => {
+  const { rulesFile, afterCacheRemoval } = scotlandPolicy({
+    ...RULES,
+    scotlandRollbackDigest: null,
+  });
+  const zone = fakeZone({
+    rules: [
+      ...rulesFile.rules,
+      { ...rulesFile.stagedRules[0], description: "renamed", id: "scotland" },
+    ],
+  });
+  const unrelated = { ref: "other", id: "other" };
+  let limits = [
+    ...phases.http_ratelimit.map((rule) => ({ ref: rule.ref, id: rule.ref })),
+    unrelated,
+  ];
+  let reads = 0;
+  const call = async (method, path, body) => {
+    if (path.endsWith("/http_ratelimit/entrypoint")) {
+      assert.deepEqual(zone.state.rules, rulesFile.rules);
+      reads++;
+      return result({ id: "rate", rules: limits });
+    }
+    if (method === "DELETE" && path.includes("/rulesets/rate/rules/")) {
+      limits = limits.filter((rule) => rule.id !== path.split("/").at(-1));
+      return result({});
+    }
+    return zone.call(method, path, body);
+  };
+  await apply(call, routesFile([]), rulesFile, { afterCacheRemoval });
+  assert.deepEqual(limits, [unrelated]);
+  assert.equal(reads, 2);
 });

@@ -6,6 +6,8 @@
 import { readFileSync } from "node:fs";
 import { apply, client } from "./apply.mjs";
 
+import { scotlandPolicy } from "./scotland-controls.mjs";
+
 const read = (name) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -14,10 +16,13 @@ const serve = process.env.EDGE_SERVE_ROUTES;
 if (serve !== "true" && serve !== "false") {
   throw new Error('EDGE_SERVE_ROUTES must be "true" or "false"');
 }
-const log = await apply(
-  client(token),
-  read("./routes.json"),
+const { rulesFile, beforeCache, afterCacheRemoval } = scotlandPolicy(
   read("./cache-rules.json"),
-  { dryRun: process.argv.includes("--dry-run"), serveRoutes: serve === "true" },
 );
+const log = await apply(client(token), read("./routes.json"), rulesFile, {
+  beforeCache,
+  afterCacheRemoval,
+  dryRun: process.argv.includes("--dry-run"),
+  serveRoutes: serve === "true",
+});
 for (const line of log) console.log(line);

@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 _NS = "factory-intsec"
@@ -26,7 +28,7 @@ _SEMGREP_SECRET = "factory-semgrep-sync"
 _JOB = "factory-intsec-triage"
 
 
-def _helm(*sets: str, triage: bool = True, audit: bool = True):
+def _helm_args(*sets: str, triage: bool = True, audit: bool = True) -> list[str]:
     deploy = yaml.safe_load(_DEPLOY.read_text())
     args = [
         os.environ.get("HELM_BIN", "helm"),
@@ -63,13 +65,16 @@ def _helm(*sets: str, triage: bool = True, audit: bool = True):
     args += ["--set", f"intsecTriage.enabled={'true' if triage else 'false'}"]
     for s in sets:
         args += ["--set", s]
+    return args
+
+
+def _helm(*sets: str, triage: bool = True, audit: bool = True):
+    args = _helm_args(*sets, triage=triage, audit=audit)
     return subprocess.run(args, check=False, capture_output=True, text=True)
 
 
 def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    out = _helm(*sets, **kw)
-    assert out.returncode == 0, out.stderr
-    return [d for d in yaml.safe_load_all(out.stdout) if d]
+    return render_chart(_helm_args(*sets, **kw))
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:

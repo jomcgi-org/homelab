@@ -700,8 +700,12 @@ grid before the moon added about 13%), so the full assistant MCP budget across b
 400 requests a second on average, is a fraction of one core; a burst of the
 whole minute's budget queues briefly rather than failing. The ceiling is the shared
 hub (one core node, two Envoy replicas, the tunnel), not this service, and
-cacheable REST answers can be served at the edge; MCP calls are POSTs and always reach the
-origin.
+the [Scotland cache rule](../jomcgi-site/edge/cache-rules.json) makes GETs on
+`scotland-mcp.jomcgi.dev` eligible for caching with the origin's edge and
+browser lifetimes. This covers outlook, the OpenAPI document, the method page
+and errors marked public. With warnings enabled, plan and light return
+`no-store`. Check and aurora also return `no-store`. POSTs, including MCP
+calls, always reach the origin.
 
 **Why.** The pods hold no state and start in seconds, so the cheapest
 protection against a burst is more pods, and the cheapest protection

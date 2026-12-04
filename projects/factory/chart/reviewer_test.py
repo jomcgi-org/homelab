@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 _REVIEW_NS = "factory-r-homelab-review"
@@ -58,12 +60,12 @@ def test_toolchain_grant_stays_with_the_opted_in_coding_binding() -> None:
         assert ("toolchain/bootstrap.sh" in prompt) == enabled
 
 
-def _helm(
+def _helm_args(
     overrides: list[str] | None = None,
     *,
     enable: bool = True,
     chart: Path = _CHART,
-) -> str:
+) -> list[str]:
     args = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -138,6 +140,16 @@ def _helm(
         value = override.split("=", 1)[1]
         json_value = value.startswith("[") or value.startswith('{"')
         args += ["--set-json" if json_value else "--set", override]
+    return args
+
+
+def _helm(
+    overrides: list[str] | None = None,
+    *,
+    enable: bool = True,
+    chart: Path = _CHART,
+) -> str:
+    args = _helm_args(overrides, enable=enable, chart=chart)
     result = subprocess.run(args, capture_output=True, text=True, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
@@ -185,7 +197,7 @@ def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
 
 
 def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
-    return [doc for doc in yaml.safe_load_all(_helm(overrides)) if doc]
+    return render_chart(_helm_args(overrides))
 
 
 def _in(

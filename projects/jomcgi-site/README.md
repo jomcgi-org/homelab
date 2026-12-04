@@ -65,6 +65,19 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   `respect_strong_etags`: Cloudflare does not compress a response whose strong
   ETag it keeps, so every page, script and data file on jomcgi.dev went out
   uncompressed, and the prod site-check failed the JS budget (HOME-437).
+- **Scotland API cache.** The first merged image ships with `scotlandRollbackDigest: null`. Sync its published chart, verify the production Job pulled the image and completed read-back, and retain the chart pin. Record that image’s pullable SHA-256 digest in `edge/cache-rules.json` in a subsequent release to activate caching. Lowering the pin to the retained chart restores the Job that removes the managed rule by ID. The active Job needs zone WAF and rate-limit write access as well as cache-rule write access. The zone must support counting cached requests, including a shared 120-per-minute host counter per Cloudflare location in addition to the selector-specific limits. The Job installs the Scotland Worker denial and rate limits at the start of their respective phases and checks both before publishing cache eligibility. After PostSync succeeds, run these
+  GETs from the same location. The second OpenAPI response should show
+  `cf-cache-status: HIT`. With warnings enabled, the plan response should
+  show `DYNAMIC` or `BYPASS`.
+
+  ```sh
+  base=https://scotland-mcp.jomcgi.dev/v1
+  for path in openapi.json openapi.json 'plan?lat=57.19&lon=-3.83'; do
+    curl -fsS -D - -o /dev/null "$base/$path" | grep -i '^cf-cache-status:'
+  done
+  ```
+
+  To roll back, sync the staged image. Its Job deletes the matching Scotland rule by ID and preserves unrelated rules. After confirming cache removal, the Job deletes the three managed Scotland rate limits by ID and verifies their absence. Rollback needs zone rate-limit read and write access. The Worker denial and Envoy controls remain in force.
 - **Pre-render.** `build.mjs` runs the Vite build, then renders each page
   with React at build time into its HTML entry, in place of `<!--ssr-->`.
   A page reads fully, with its preview tags, before any script runs, and the

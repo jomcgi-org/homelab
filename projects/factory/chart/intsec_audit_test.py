@@ -18,6 +18,8 @@ from typing import Any
 import pytest
 import yaml
 
+from projects.factory.chart.render_helper import render as render_chart
+
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 _NS = "factory-intsec"
@@ -33,7 +35,9 @@ def _watched() -> list[str]:
     return namespaces if _NS in namespaces else namespaces + [_NS]
 
 
-def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
+def _helm_args(
+    *sets: str, enabled: bool = True, allowlist: dict | None = None
+) -> list[str]:
     args = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -69,13 +73,16 @@ def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
         ]
     for s in sets:
         args += ["--set", s]
+    return args
+
+
+def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
+    args = _helm_args(*sets, enabled=enabled, allowlist=allowlist)
     return subprocess.run(args, capture_output=True, text=True)
 
 
 def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    out = _helm(*sets, **kw)
-    assert out.returncode == 0, out.stderr
-    return [d for d in yaml.safe_load_all(out.stdout) if d]
+    return render_chart(_helm_args(*sets, **kw))
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:

@@ -174,6 +174,10 @@ spec:
     image: {{ . | quote }}
   {{- end }}
   env:
+    {{- if and .coder $.Values.coderExplorer.enabled }}
+    - name: FACTORY_EXPLORER_URL
+      value: {{ required "coderExplorer.url is required when enabled" $.Values.coderExplorer.url | quote }}
+    {{- end }}
     {{- if hasKey $r "codexCodeMode" }}
     - name: FACTORY_CODE_MODE
       value: {{ $r.codexCodeMode | quote }}

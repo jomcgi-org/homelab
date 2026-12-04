@@ -1,6 +1,9 @@
 package review
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -111,4 +114,72 @@ func TestOpenPRsListsNewestFirst(t *testing.T) {
 	e, ctx, _ := h.start()
 	got, ok := e.OpenPRs(ctx)
 	failIf(t, !ok || len(got) != 2 || got[0] != 8 || got[1] != 7, "OpenPRs = %v %v, want [8 7] true", got, ok)
+}
+
+// Route requests by binding, including GraphQL requests that share a URL.
+type queueTestTokens struct {
+	reviewerTokens
+	secondRepo string
+}
+
+func (tokens queueTestTokens) Token(ctx context.Context, repo string) (string, error) {
+	if repo == tokens.secondRepo {
+		return "second-reviewer", nil
+	}
+	return tokens.reviewerTokens.Token(ctx, repo)
+}
+
+func TestFocusedHeadUpdateAcrossRepositories(t *testing.T) {
+	h := newPR7Harness(t)
+	h.cfg.Concurrency = 1
+	h.cfg.Timeout = time.Hour
+	second := h.cfg.Bindings[0]
+	second.Name, second.Repo = "other", "other"
+	h.cfg.Bindings = append(h.cfg.Bindings, second)
+	other, _ := newFakeGitHub(t)
+
+	// Each fake serves a single repository at testRepo. Route both API
+	// forms so each binding reads its own PRs and checks.
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer second-reviewer" {
+			r.Header.Set("Authorization", "Bearer ghs_reviewer")
+			r.URL.Path = strings.Replace(r.URL.Path, "/repos/"+second.repo()+"/", "/repos/"+testRepo+"/", 1)
+			other.ServeHTTP(w, r)
+			return
+		}
+		h.gh.ServeHTTP(w, r)
+	}))
+	t.Cleanup(h.srv.Close)
+	e, ctx, _ := h.start()
+	e.gh.(*github.Client).Tokens = queueTestTokens{secondRepo: second.repo()}
+	runReview(t, h, e, ctx, 7, shaA)
+	addPR8(h)
+	otherHead := sha40('c')
+	other.addPR(&fakePR{Number: 8, Head: otherHead})
+
+	check := func(complete bool, firstRepo, firstHead, nextRepo, nextHead string) {
+		t.Helper()
+		q := e.QueueSnapshot()
+		if q.Complete != complete || len(q.Waiting) != 2 {
+			t.Fatalf("snapshot = %+v, want complete=%t and two waiting heads", q, complete)
+		}
+		for i, want := range []QueueEntry{
+			{Repository: firstRepo, Head: firstHead}, {Repository: nextRepo, Head: nextHead},
+		} {
+			got := q.Waiting[i]
+			if got.Repository != want.Repository || got.PullRequest != 8 || got.Head != want.Head || (complete && got.Position != i+1) {
+				t.Fatalf("waiting[%d] = %+v, want %s#8 at %s (complete=%t)", i, got, want.Repository, want.Head, complete)
+			}
+		}
+	}
+	e.Tick(ctx)
+	check(true, testRepo, sha8, second.repo(), otherHead)
+	newHead := sha40('b')
+	h.gh.push(8, newHead)
+	if !e.TickFocus(ctx, Focus{Heads: map[string]bool{newHead: true}}) {
+		t.Fatal("focused head read failed")
+	}
+	check(false, second.repo(), otherHead, testRepo, newHead)
+	e.Tick(ctx)
+	check(true, testRepo, newHead, second.repo(), otherHead)
 }
