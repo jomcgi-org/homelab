@@ -73,7 +73,7 @@ spec:
             - port: "3900"
               protocol: TCP
 ---
-# The API reads the database and grimoire-private (read-only key).
+# The API reads the database and stores image derivatives in grimoire-private.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
