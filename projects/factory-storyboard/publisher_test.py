@@ -221,3 +221,20 @@ def test_shared_task_read_checks_session_and_completion():
     task["contextId"] = "another-session"
     with pytest.raises(ValueError, match="different task or session"):
         read()
+
+
+def test_mention_redaction_preserves_markdown():
+    texts = [
+        "`@reader` replied",
+        "`@scope/core` package",
+        "```text\n@reader\n```",
+        "[@reader](https://example.org)",
+        "`reader@example.org` replied",
+    ]
+    assert public_texts(texts, ["@reader"], lambda _: set()) == [
+        "`[redacted]` replied",
+        "`[redacted]/core` package",
+        "```text\n[redacted]\n```",
+        "[[redacted]](https://example.org)",
+        "`[redacted]` replied",
+    ]
