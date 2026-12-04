@@ -822,8 +822,11 @@ the missing credentials and archives nothing until it restarts, so
 `kagent-pg-wait-for-key` (wave -1) holds the Cluster back until garage-init
 has filled `kagent-pg-s3`, at most one 10-minute run on a fresh install.
 If it gives up after 30 minutes (garage-init failing, say), the sync fails
-and ArgoCD does not retry the same revision; once
-`kubectl -n garage logs job/garage-bootstrap` shows the key, sync again:
+and Argo CD retries with backoff. Once
+`kubectl -n garage logs job/garage-bootstrap` shows the key, check kagent-postgres. If it is Synced and Healthy, skip
+the manual sync. If a new sync is needed, terminate any running operation
+and wait until no operation is active. Recheck the app and run the following
+command only if it still needs a sync:
 
 ```bash
 KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app kagent-postgres --type merge \
@@ -1914,9 +1917,9 @@ reads each Application's sync status, health and operation phase
 (`prometheus/resources/kube-state-metrics-argocd.yaml`). Open
 `https://factory-argocd.jomcgi.dev/applications/argocd/<name>` and read the
 last sync result. Find the failing or Degraded resource and fix its cause.
-Land the fix on main, and the next retry applies it. A fix outside git needs
-Terminate on the running operation, then Sync, because Argo CD refuses a Sync
-while the retries run. OutOfSync after a Succeeded sync is
+Land the fix on main, and the next retry applies it. After a fix outside Git, check whether the app still
+needs a sync. If so, terminate any running operation and wait until no
+operation is active. Sync only if the app still needs it. OutOfSync after a Succeeded sync is
 drift and does not fire the alert; fix the manifest. A one-time Job (a gate
 run) whose result is read from its log carries
 `argocd.argoproj.io/ignore-healthcheck: "true"`, so its failure does not make

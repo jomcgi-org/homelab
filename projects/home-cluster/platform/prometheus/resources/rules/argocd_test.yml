@@ -82,7 +82,7 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync OutOfSync, health Healthy, last operation Running"
-              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
               name: substrate
@@ -92,7 +92,7 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app substrate has been stuck for over 1 h (threshold 1 h): sync Synced, health Degraded, last operation Succeeded"
-              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 99m
         alertname: ArgoCDAppStuck
         exp_alerts:
@@ -105,7 +105,7 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync OutOfSync, health Healthy, last operation Failed"
-              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
               name: substrate
@@ -115,7 +115,7 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app substrate has been stuck for over 1 h (threshold 1 h): sync Synced, health Degraded, last operation Succeeded"
-              description: 'Argo CD stops automated retries after retry.limit and does not sync the same revision again by itself. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 99m
         alertname: ArgoCDAppMetricsMissing
         exp_alerts: []
