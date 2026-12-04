@@ -130,6 +130,16 @@ def test_packaged_render_matches_the_source_with_published_images(
     rendered = _render(archive, values / "values-homelab.yaml", *pinned)
     assert rendered == _render(_CHART, _DEPLOY, *overrides)
     docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
+    (coder,) = [
+        doc
+        for doc in docs
+        if doc["kind"] == "Agent"
+        and doc["metadata"]["namespace"] == "factory-r-homelab"
+        and doc["metadata"]["name"] == "homelab-codex"
+    ]
+    prompt = coder["spec"]["template"]["inline"]["systemPrompt"]
+    activation = (_CHART / "testdata/activation.rendered.txt").read_text().rstrip("\n")
+    assert activation in prompt.split("\n\n")
     for service, name in (
         ("broker", "factory-broker"),
         ("connector", "factory-connector"),
