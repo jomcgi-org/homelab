@@ -6,7 +6,8 @@ invariants:
   statement: Each browser comparison trial starts a fresh session and verifies descendant cleanup before reporting success.
   mechanism:
   - projects/factory/browser-comparison/compare.py
-  state: unproven
+  test: //projects/factory/browser-comparison:trial_test
+  state: live
 - id: FACT-1
   statement: A sandbox holds placeholders, never a provider or GitHub credential.
   mechanism:

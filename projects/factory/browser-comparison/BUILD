@@ -10,3 +10,10 @@ py_test(
     data = ["compare.py"],
     deps = ["@pip//pytest"],
 )
+
+py_test(
+    name = "trial_test",
+    srcs = ["trial_test.py"],
+    data = ["compare.py"],
+    deps = ["@pip//pytest"],
+)
