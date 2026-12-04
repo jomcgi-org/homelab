@@ -4,13 +4,17 @@
 # gazelle:exclude **/*.bzl
 # The shell renderer invokes this source directly with python3.
 # gazelle:exclude render-applications.py
+# CI runs this mirror directly with python3; mirror_chart_test loads it by path.
+# gazelle:exclude mirror-chart.py
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 load(":generation_contract_test.bzl", "helm_admissibility_consumers_test")
 
 exports_files([
     "chart-admissibility-test.sh",
+    "mirror-chart.py",
     "chart-version.sh",
     "check-missed-bump.sh",
     "helm-template-test.sh",
@@ -244,4 +248,11 @@ sh_test(
         "@multitool//tools/kustomize",
         "@multitool//tools/yq",
     ],
+)
+
+py_test(
+    name = "mirror_chart_test",
+    srcs = ["mirror_chart_test.py"],
+    data = ["mirror-chart.py"],
+    deps = ["@pip//pytest"],
 )

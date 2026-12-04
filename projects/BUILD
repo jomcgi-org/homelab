@@ -82,6 +82,11 @@ exports_files(
 )
 
 exports_files(
+    ["home-cluster/bootstrap-gitops.sh"],
+    visibility = ["//projects/home-cluster/platform/cilium:__pkg__"],
+)
+
+exports_files(
     ["home-assistant/application.yaml"],
     visibility = ["//projects/home-assistant/resources:__pkg__"],
 )
