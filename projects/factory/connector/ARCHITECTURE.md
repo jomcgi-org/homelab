@@ -97,14 +97,11 @@ the writer fence. A stop that commits first prevents the send (HOME-151).
 
 ## Planner proposals (staged off)
 
-An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block.
+An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block. The `delivery-metrics` job gets one [verdict per fix](fix-verdicts.md) from its verified rollout (HOME-1522).
 
-**Why.** Joe chose delegated fixes for the three pilots
-([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789),
-HOME-45). A planner can copy an instruction from a CI log or a PR into its
-proposal, so the template on `main` supplies every instruction and the
-connector quotes and sanitizes planner text. The rule is
-[REVIEW.md](../REVIEW.md) "Planner exception".
+**Why.** Joe chose delegated fixes for the three pilots ([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789), HOME-45).
+A planner can copy an instruction from a CI log or a PR into its proposal, so the template on `main` supplies every instruction and the
+connector quotes and sanitizes planner text. The rule is [REVIEW.md](../REVIEW.md) "Planner exception".
 
 ## Dispatch and admission
 
@@ -597,3 +594,4 @@ a suspended session holds only disk, and old context is rarely worth more.
 | Decision | Date | Record |
 | --- | --- | --- |
 | Keep stopped sessions for one hour | 2026-11-16 | [HOME-136](https://factory-plan.jomcgi.dev/factory/issue/HOME-136#comment-1045) |
+| Record a verdict for each delivery-metrics fix, from the verified rollout | 2026-12-04 | [HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522#comment-22983) |

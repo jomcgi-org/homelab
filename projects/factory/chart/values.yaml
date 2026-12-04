@@ -1699,6 +1699,16 @@ connector:
     resolveAfter: 1h
     # Tracker writes per pass. A new issue costs two (create and label).
     maxWrites: 5
+  # A verdict for each delivery-metrics fix (HOME-1522,
+  # connector/fix-verdicts.md). The connector reads this Argo CD
+  # Application's deployments to find the first one that holds a fix, and
+  # the chart's write-back receipts to see which commit built each chart
+  # version. The chart grants get on this one Application only.
+  fixVerdicts:
+    enabled: false
+    argoNamespace: argocd
+    argoApplication: software-factory
+    chart: projects/factory/chart
   # HOME-1557: the connector attests a recovery hold itself once kagent
   # reports every session the hold covers deleted. For a lifecycle hold whose
   # sessions are idle with no quiescence claim (read from Prometheus), it

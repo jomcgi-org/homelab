@@ -55,7 +55,8 @@ it.
 
 A verdict is final once its window ends and its attempts settle: accepted,
 regressed or inconclusive. Record an inconclusive window once; nobody extends
-or restarts it by hand.
+or restarts it by hand. For a `delivery-metrics` fix, the connector records
+the verdict ([fix verdicts](../../projects/factory/connector/fix-verdicts.md)).
 
 Retain improvements supported by evidence. Revert or revise changes that fail
 their condition within existing authority. Repeated failures need a different

@@ -23,6 +23,9 @@ type Proposal struct {
 	// Verdict and Repro are set only for a schedule with reproGate.
 	Verdict string `json:",omitempty"`
 	Repro   *Repro `json:",omitempty"`
+	// Metric and Cause are set only for a schedule with fixVerdicts.
+	Metric string `json:",omitempty"`
+	Cause  string `json:",omitempty"`
 }
 
 var (
@@ -54,7 +57,7 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 
 // Parse rejects malformed envelopes and counts invalid individual proposals.
 func Parse(message []byte, namespace string) ([]Proposal, int, error) {
-	return parse(message, namespace, false)
+	return parse(message, namespace, parsePlain)
 }
 
 // ParseGated is Parse for a schedule with reproGate. It also drops a
@@ -62,10 +65,24 @@ func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 // valid Bazel test label and 40-hex commit, and another verdict with a
 // repro.
 func ParseGated(message []byte, namespace string) ([]Proposal, int, error) {
-	return parse(message, namespace, true)
+	return parse(message, namespace, parseGated)
 }
 
-func parse(message []byte, namespace string, gated bool) ([]Proposal, int, error) {
+// ParseMetric is Parse for a schedule with fixVerdicts. It also drops a
+// proposal with a missing or unknown metric, or an empty or long cause.
+func ParseMetric(message []byte, namespace string) ([]Proposal, int, error) {
+	return parse(message, namespace, parseMetric)
+}
+
+type parseMode int
+
+const (
+	parsePlain parseMode = iota
+	parseGated
+	parseMetric
+)
+
+func parse(message []byte, namespace string, mode parseMode) ([]Proposal, int, error) {
 	var items []json.RawMessage
 	if len(message) > MaxMessageBytes || !utf8.Valid(message) || json.Unmarshal(message, &items) != nil || items == nil {
 		return nil, 0, invalid
@@ -73,7 +90,7 @@ func parse(message []byte, namespace string, gated bool) ([]Proposal, int, error
 	var accepted []Proposal
 	dropped := 0
 	for _, item := range items {
-		p, ok := parseProposal(item, namespace, gated)
+		p, ok := parseProposal(item, namespace, mode)
 		if !ok {
 			dropped++
 			continue
@@ -84,15 +101,19 @@ func parse(message []byte, namespace string, gated bool) ([]Proposal, int, error
 }
 
 func parseItem(raw []byte, namespace string) (Proposal, bool) {
-	return parseProposal(raw, namespace, false)
+	return parseProposal(raw, namespace, parsePlain)
 }
 
-func parseProposal(raw []byte, namespace string, gated bool) (Proposal, bool) {
+func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool) {
 	var p Proposal
 	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
+	gated := mode == parseGated
 	if gated {
 		fields["verdict"], fields["repro"] = &p.Verdict, &repro
+	}
+	if mode == parseMetric {
+		fields["metric"], fields["cause"] = &p.Metric, &p.Cause
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if t, _ := d.Token(); t != json.Delim('{') {
@@ -110,6 +131,9 @@ func parseProposal(raw []byte, namespace string, gated bool) (Proposal, bool) {
 	// Only repro is optional, and only until the verdict is known.
 	delete(fields, "repro")
 	if gated && !p.gate(repro) {
+		return p, false
+	}
+	if _, known := FixMetrics[p.Metric]; mode == parseMetric && (!known || !validCause(p.Cause)) {
 		return p, false
 	}
 	if len(fields) != 0 || strings.TrimSpace(p.Title) == "" || len(p.Title) > 200 || strings.TrimSpace(p.Body) == "" || len(p.Body) > 2000 || len(p.Fingerprint) > 256 || !fingerprint.MatchString(p.Fingerprint) || strings.Count(namespace, ":") != 1 || !strings.HasPrefix(p.Fingerprint, namespace+":") {

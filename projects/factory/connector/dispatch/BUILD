@@ -13,6 +13,7 @@ go_library(
         "deferred.go",
         "delivery.go",
         "engine.go",
+        "fix_verdicts.go",
         "github_facts.go",
         "goal_reasons.go",
         "human_gate.go",
@@ -77,6 +78,7 @@ go_test(
         "export_test.go",
         "fakes_test.go",
         "fault_simulation_test.go",
+        "fix_verdicts_test.go",
         "github_facts_test.go",
         "goal_reasons_test.go",
         "human_gate_commit_test.go",
@@ -155,8 +157,5 @@ filegroup(
         ["*.go"],
         exclude = ["*_test.go"],
     ),
-    visibility = [
-        "//projects/factory/connector/specs:__pkg__",
-        "//projects/factory/connector/specs/merge_queue:__pkg__",
-    ],
+    visibility = ["//projects/factory/connector/specs:__subpackages__"],
 )

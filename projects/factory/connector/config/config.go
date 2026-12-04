@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -79,9 +80,35 @@ type File struct {
 	// AlertTickets, when set, files a HOME issue for each alert that keeps
 	// firing (HOME-1171). Absent, the connector reads no alerts.
 	AlertTickets *AlertTickets `yaml:"alertTickets"`
+	// FixVerdicts, when set, records a verdict for each delivery-metrics
+	// fix (HOME-1522). Absent, the connector reads no Argo CD Application.
+	FixVerdicts *FixVerdicts `yaml:"fixVerdicts"`
 	// RecoveryAutoAttest, when set, attests recovery holds whose fencing
 	// evidence is conclusive (HOME-1557). Absent, an operator attests each.
 	RecoveryAutoAttest *RecoveryAutoAttest `yaml:"recoveryAutoAttest"`
+}
+
+// FixVerdicts names the Argo CD Application whose deployments verify a
+// fix's rollout, and the chart that carries the fix.
+type FixVerdicts struct {
+	Chart           string `yaml:"chart"`
+	ArgoNamespace   string `yaml:"argoNamespace"`
+	ArgoApplication string `yaml:"argoApplication"`
+}
+
+var (
+	chartDir = regexp.MustCompile(`^projects/[a-z0-9._/-]+/chart$`)
+	k8sName  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+func (f *FixVerdicts) validate() error {
+	if !chartDir.MatchString(f.Chart) || strings.Contains(f.Chart, "..") {
+		return fmt.Errorf("config: fixVerdicts.chart must be a chart directory such as projects/factory/chart")
+	}
+	if !k8sName.MatchString(f.ArgoNamespace) || !k8sName.MatchString(f.ArgoApplication) {
+		return fmt.Errorf("config: fixVerdicts needs argoNamespace and argoApplication names")
+	}
+	return nil
 }
 
 // RecoveryAutoAttest reads kagent's quiescence claims from Prometheus.
@@ -455,6 +482,11 @@ func Parse(b []byte) (*File, error) {
 	}
 	if f.BuildBuddy != nil {
 		if err := f.BuildBuddy.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if f.FixVerdicts != nil {
+		if err := f.FixVerdicts.validate(); err != nil {
 			return nil, err
 		}
 	}

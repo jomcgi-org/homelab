@@ -111,6 +111,10 @@ type Binding struct {
 
 // Config holds dispatch settings.
 type Config struct {
+	// FixVerdicts records a verdict for each delivery-metrics fix
+	// (HOME-1522). Nil turns the step off.
+	FixVerdicts *FixVerdicts
+
 	// ArtifactTranscripts admits artifact text into journals. Existing
 	// artifact journals always resume, even when admission is off.
 	ArtifactTranscripts bool
@@ -219,6 +223,9 @@ type Engine struct {
 	// message each came from. Either nil leaves them pending.
 	JoeSessions JoeWriter
 	JoeMessages JoeMessages
+	// Releases reads the factory's Argo CD Application for fix verdicts
+	// (HOME-1522). Nil leaves fixes waiting for their rollout.
+	Releases ReleaseReader
 
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
@@ -514,6 +521,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"human_gates", e.stepHumanGates},
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
+		{"fix_verdicts", e.stepFixVerdicts},
 		{"bosun_requests", e.stepBosunRequests},
 		{"joe_decisions", e.stepJoeDecisions},
 		{"outbox", e.flushOutbox},

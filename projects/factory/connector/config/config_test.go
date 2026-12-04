@@ -314,6 +314,29 @@ func TestParseAlertTickets(t *testing.T) {
 	}
 }
 
+func TestParseFixVerdicts(t *testing.T) {
+	const good = `fixVerdicts:
+  chart: projects/factory/chart
+  argoNamespace: argocd
+  argoApplication: software-factory
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil || f.FixVerdicts == nil || f.FixVerdicts.ArgoApplication != "software-factory" {
+		t.Fatalf("fixVerdicts = %+v, %v", f.FixVerdicts, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "projects/factory/chart", "projects/../chart", 1),
+		strings.Replace(good, "projects/factory/chart", "/etc/chart", 1),
+		strings.Replace(good, "argoNamespace: argocd", "argoNamespace: Argo_CD", 1),
+		strings.Replace(good, "argoApplication: software-factory", "argoApplication: \"\"", 1),
+		good + "  extra: true\n",
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}
+
 func TestParsePlannerSchedules(t *testing.T) {
 	const schedule = `  - name: delivery-health
     namespace: homelab:factory

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "connector_lib",
     srcs = [
+        "argo_release.go",
         "atedb.go",
         "auto_attest.go",
         "heal.go",
@@ -32,6 +33,7 @@ go_library(
         "//projects/factory/connector/metrics",
         "//projects/factory/connector/migrations",
         "//projects/factory/connector/notify",
+        "//projects/factory/connector/planner",
         "//projects/factory/connector/runbookadmission",
         "//projects/factory/connector/semgreptriage",
         "//projects/factory/connector/status",
