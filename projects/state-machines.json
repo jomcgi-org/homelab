@@ -261,9 +261,7 @@
   },
   {
     "name": "Review start order",
-    "owner_paths": [
-      "projects/factory/reviewer/review/engine.go"
-    ],
+    "owner_paths": ["projects/factory/reviewer/review/engine.go"],
     "spec": "projects/factory/reviewer/specs/review_start.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1728"
