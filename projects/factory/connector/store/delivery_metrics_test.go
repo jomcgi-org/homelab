@@ -179,6 +179,13 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
  SELECT id,1,1,1,'first','initial','msg'||id,'ns','coder','completed',1,CASE WHEN id=100 THEN $3::timestamptz ELSE $1::timestamptz END,$2 FROM run WHERE id IN (100,101)`, edge.Add(-time.Hour), edge.Add(time.Hour), edge.Add(30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	// A continuation overlaps the first send on run 101. It uses the same slot.
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO delivery_attempt(run_id,seq,run_attempt,work_item_epoch,decision_id,kind,message_id,
+ kagent_namespace,kagent_agent,state,writer_epoch,first_sent_at,finished_at)
+ SELECT run_id,2,run_attempt,work_item_epoch,'second','continuation','msg-cont',kagent_namespace,kagent_agent,state,writer_epoch,$1,finished_at
+ FROM delivery_attempt WHERE run_id=101 AND seq=1`, edge); err != nil {
+		t.Fatal(err)
+	}
 	// Both claims precede their sends. Finishing retains each slot until release.
 	for _, state := range []string{"finishing", "waiting"} {
 		var occupied int
@@ -195,7 +202,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
  WHERE run_id IN (100,101) AND ended_at IS NOT NULL`, edge.Add(-2*time.Hour), edge.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}'),($2,'{"coder":3}')`, edge, edge.Add(24*time.Hour)); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}',2),($2,'{"coder":3}',3)`, edge, edge.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.ExecContext(ctx, `UPDATE schema_migrations SET applied_at=$1 WHERE version='HOME-1230_admission_history'`, edge); err != nil {
@@ -216,6 +223,9 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if err := st.SetAdmissionHold(ctx, st.DB, 100, "Waiting for completed blockers: HOME-3.", now); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.DB.ExecContext(ctx, `UPDATE run SET state='claimed' WHERE id=101`); err != nil {
+		t.Fatal(err)
+	}
 	m, err := st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, CoderPools: map[string]int{"coder": 3}})
 	if err != nil {
 		t.Fatal(err)
@@ -224,14 +234,14 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if m.Open.Runnable != 1 || m.Open.Running != 0 || m.Open.Held["completed blockers"] != 1 {
 		t.Fatalf("open = %+v", m.Open.CoderCounts)
 	}
-	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 4 || prior.Busy != nil || cur.Held["completed blockers"] != 1 || *cur.Idle != 475 || prior.Idle != nil || prior.Held != nil {
+	if cur.Busy == nil || cur.Idle == nil || *cur.Busy != 1.5 || prior.Busy != nil || cur.Held["completed blockers"] != 1 || *cur.Idle != 477.5 || prior.Idle != nil || prior.Held != nil {
 		t.Fatalf("windows = %+v", m.Windows)
 	}
 	start := edge.Add(-7 * 24 * time.Hour)
 	if _, err := st.DB.ExecContext(ctx, `UPDATE schema_migrations SET applied_at=$1 WHERE version='HOME-1230_admission_history'`, start); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}')`, start); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,'{"coder":2}',1)`, start); err != nil {
 		t.Fatal(err)
 	}
 	m, err = st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, CoderPools: map[string]int{"coder": 3}})
@@ -239,7 +249,18 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	prior = m.Windows[1]
-	if prior.Busy == nil || *prior.Busy != 4 || prior.Idle == nil || *prior.Idle != 332 || prior.Held == nil || len(prior.Held) != 0 {
+	if prior.Busy == nil || *prior.Busy != 1 || prior.Idle == nil || *prior.Idle != 335 || prior.Held == nil || len(prior.Held) != 0 {
 		t.Fatalf("prior window = %+v", prior)
+	}
+	// A rollback between two declarations invalidates even a partial week.
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO factory_private.coder_pool_history VALUES ($1,NULL,4)`, edge.Add(12*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	m, err = st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, CoderPools: map[string]int{"coder": 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := m.Windows[0]; w.Busy != nil || w.Idle != nil || w.Held != nil {
+		t.Fatalf("uncovered window = %+v", w)
 	}
 }
