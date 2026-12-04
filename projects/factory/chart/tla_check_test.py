@@ -193,7 +193,7 @@ def test_interrupted_report_continues(tmp_path, monkeypatch):
     assert not checkpoint.exists()
 
 
-def test_interrupted_metrics_omit_stale_peak(tmp_path, monkeypatch):
+def test_interrupted_peak_is_a_lower_bound(tmp_path, monkeypatch):
     from contextlib import nullcontext
 
     publish = check["publish"]
@@ -206,14 +206,8 @@ def test_interrupted_metrics_omit_stale_peak(tmp_path, monkeypatch):
         lambda req, timeout: nullcontext(metrics.append(req.data.decode())),
     )
     monkeypatch.setenv("METRICS_URL", "http://metrics")
-    # The record the checker saves before it clones or queries.
-    result = dict(
-        commit=None,
-        states=0,
-        peak=0,
-        interrupted=True,
-        failures=[("incomplete:checker", "Checker stopped before it ran a target.")],
-    )
+    # The record the checker saves before it signals readiness.
+    result = check["STOPPED"]
     checkpoint = tmp_path / "hourly"
     assert publish(result, "hourly", checkpoint) == 1
     assert sent == ["incomplete:checker"]
@@ -222,6 +216,7 @@ def test_interrupted_metrics_omit_stale_peak(tmp_path, monkeypatch):
         "factory_tla_states 0",
         "factory_tla_failures 1",
         "factory_tla_interrupted 1",
+        "factory_tla_memory_peak_lower_bound_bytes 0",
     ]
     assert not checkpoint.exists()
 
