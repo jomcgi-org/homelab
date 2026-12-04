@@ -1,0 +1,13 @@
+{
+  "graph": "max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster,value=\"ready\"})",
+  "check": "max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job=\"cnpg\",value=\"ready\",cluster=~@cluster,namespace=~@namespace})",
+  "condition": "le",
+  "limit": 10.0,
+  "steps": "Check the instance archiver logs and verify the Garage credential is present.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md"
+    }
+  ]
+}

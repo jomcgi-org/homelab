@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (exporter) (increase(otelcol_exporter_send_failed_log_records{job=\"otel-collector\",exporter=~@exporter}[5m])) > 0 or sum by (exporter) (increase(otelcol_exporter_send_failed_spans{job=\"otel-collector\",exporter=~@exporter}[5m])) > 0 or sum by (exporter) (increase(otelcol_exporter_send_failed_metric_points{job=\"otel-collector\",exporter=~@exporter}[5m])) > 0",
+  "check": "count((sum by (exporter) (increase(otelcol_exporter_send_failed_log_records{job=\"otel-collector\",exporter=~@exporter}[5m])) > 0) or (sum by (exporter) (increase(otelcol_exporter_send_failed_spans{job=\"otel-collector\",exporter=~@exporter}[5m])) > 0) or (sum by (exporter) (increase(otelcol_exporter_send_failed_metric_points{job=\"otel-collector\",exporter=~@exporter}[5m])) > 0)) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Check the exporter logs for backend errors and rejected batches.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/otel.md"
+    }
+  ]
+}

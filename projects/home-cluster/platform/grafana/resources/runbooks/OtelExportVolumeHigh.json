@@ -1,0 +1,13 @@
+{
+  "graph": "sum(increase(otelcol_exporter_sent_log_records{job=\"otel-collector\"}[24h]))",
+  "check": "sum(increase(otelcol_exporter_sent_log_records{job=\"otel-collector\"}[24h]))",
+  "condition": "le",
+  "limit": 400000.0,
+  "steps": "Compare sent log records by exporter and pod to locate the increase.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/otel.md"
+    }
+  ]
+}

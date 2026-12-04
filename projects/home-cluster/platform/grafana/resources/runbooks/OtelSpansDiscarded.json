@@ -1,0 +1,13 @@
+{
+  "graph": "sum(increase(otelcol_processor_filter_spans_filtered{job=\"otel-collector\",filter=\"filter/allowlist\"}[5m]))",
+  "check": "sum(increase(otelcol_processor_filter_spans_filtered{job=\"otel-collector\",filter=\"filter/allowlist\"}[5m]))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Check which clients are sending spans and compare their service names with the configured allowlist.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/otel.md"
+    }
+  ]
+}

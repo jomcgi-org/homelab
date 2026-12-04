@@ -307,6 +307,26 @@ def test_scrape_alerts():
         assert_identity_labels(rule)
 
 
+def test_alert_runbook_coverage():
+    cluster = RULES.parents[3]
+    books = cluster / "platform/grafana/resources/runbooks"
+    generators = yaml.safe_load((books.parent / "kustomization.yaml").read_text())[
+        "configMapGenerator"
+    ]
+    mounted = next(item["files"] for item in generators if item["name"] == "runbooks")
+    readme = (cluster / "README.md").read_text().split("### Alerts\n", 1)[1]
+    rows = readme.split("#### Alert issues", 1)[0].splitlines()
+    for rule in alert_rules():
+        name = rule["alert"]
+        url = f"https://factory-runbooks.jomcgi.dev/{name}"
+        assert (books / f"{name}.json").is_file(), f"{name} needs a runbook"
+        assert any(row.startswith(f"| [{name}]({url}) |") for row in rows), (
+            f"{name} needs a README row"
+        )
+        assert f"runbooks/{name}.json" in mounted, f"{name} needs to be mounted"
+        assert rule["annotations"]["runbook"] == url
+
+
 def test_alert_annotations():
     for rule in alert_rules():
         assert_alert_annotations(rule)

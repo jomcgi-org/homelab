@@ -1,0 +1,13 @@
+{
+  "graph": "time() - max(k3s_etcd_snapshot_creation_timestamp_seconds{job=\"kube-state-metrics\",ready=\"true\"})",
+  "check": "(time() - max(k3s_etcd_snapshot_creation_timestamp_seconds{job=\"kube-state-metrics\",ready=\"true\"}))",
+  "condition": "le",
+  "limit": 46800.0,
+  "steps": "Check k3s server logs for snapshot failures.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/etcd-snapshots.md"
+    }
+  ]
+}

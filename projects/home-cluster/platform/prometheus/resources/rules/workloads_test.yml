@@ -49,21 +49,21 @@ tests:
               action: 'Describe the controller and its unready pods.'
               graph: 'workload:replicas_missing:count{namespace="demo",workload="deployment/api"}'
               threshold: '0'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/WorkloadUnavailable"
           - exp_labels: {namespace: demo, workload: statefulset/db, severity: warning}
             exp_annotations:
               summary: 'demo/statefulset/db has fewer ready replicas than desired'
               action: 'Describe the controller and its unready pods.'
               graph: 'workload:replicas_missing:count{namespace="demo",workload="statefulset/db"}'
               threshold: '0'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/WorkloadUnavailable"
           - exp_labels: {namespace: demo, workload: daemonset/agent, severity: warning}
             exp_annotations:
               summary: 'demo/daemonset/agent has fewer ready replicas than desired'
               action: 'Describe the controller and its unready pods.'
               graph: 'workload:replicas_missing:count{namespace="demo",workload="daemonset/agent"}'
               threshold: '0'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/WorkloadUnavailable"
       - eval_time: 9m
         alertname: PodCrashLooping
         exp_alerts: []
@@ -76,4 +76,4 @@ tests:
               action: 'Inspect previous container logs and pod events.'
               graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",container="api"}'
               threshold: '1'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"

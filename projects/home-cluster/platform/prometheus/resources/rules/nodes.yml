@@ -16,7 +16,7 @@ groups:
           action: "Inspect ATE disk usage on the affected node."
           graph: 'node:ate_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
           threshold: "0.85"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#atefilesystemfilling-and-atefilesystemcritical"
+          runbook: "https://factory-runbooks.jomcgi.dev/AteFilesystemFilling"
       # On 2026-12-03 one node's /var/lib/ate stayed at 97-100% for ~12 h
       # with only the warning above. Actor suspends crashed and about 120
       # kagent sessions refused every send.
@@ -30,7 +30,7 @@ groups:
           action: "Grow the node's ATE image with cap-ate.sh and check the size of snapshots/."
           graph: 'node:ate_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
           threshold: "0.95"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#atefilesystemfilling-and-atefilesystemcritical"
+          runbook: "https://factory-runbooks.jomcgi.dev/AteFilesystemCritical"
           description: >-
             Actor suspends fail when the image is full, and their sessions
             stay locked. Runbook: projects/home-cluster/README.md, "Alerts".
@@ -47,7 +47,7 @@ groups:
           action: "Read the pod's log for DB errors. If it shows MDB_BAD_DBI, delete the pod so it restarts."
           graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod={{ printf "%q" $labels.pod }}}[5m]))'
           threshold: "0.05"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/garage/resources/garage.yaml"
+          runbook: "https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors"
       # cAdvisor reports each container's writable layer (device overlay_*)
       # with the usage of the filesystem under it: the one that holds
       # containerd's images and layers. k3s keeps containerd, the kubelet
@@ -154,7 +154,7 @@ groups:
           action: "Check node heartbeats and kubelet logs."
           graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\",node={{ printf \"%q\" $labels.node }}})"
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeNotReady"
       - alert: NodeMemoryPressure
         expr: max by (node) (kube_node_status_condition{job="kube-state-metrics",condition="MemoryPressure",status="true"}) == 1
         for: 5m
@@ -165,7 +165,7 @@ groups:
           action: "Inspect available memory and pod working sets."
           graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"MemoryPressure\",status=\"true\",node={{ printf \"%q\" $labels.node }}})"
           threshold: "1"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeMemoryPressure"
       - alert: NodePIDPressure
         expr: max by (node) (kube_node_status_condition{job="kube-state-metrics",condition="PIDPressure",status="true"}) == 1
         for: 5m
@@ -176,7 +176,7 @@ groups:
           action: "Check process counts on the node and its pods."
           graph: "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"PIDPressure\",status=\"true\",node={{ printf \"%q\" $labels.node }}})"
           threshold: "1"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodePIDPressure"
       - alert: NodeMemoryHigh
         expr: max by (node) (node_memory_working_set_bytes{job="kubelet-resource"}) / max by (node) (machine_memory_bytes{job="kubelet-cadvisor"}) > 0.9
         for: 30m
@@ -187,4 +187,4 @@ groups:
           action: "Inspect the largest pod working sets."
           graph: "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node={{ printf \"%q\" $labels.node }}}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node={{ printf \"%q\" $labels.node }}})"
           threshold: "0.9"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeMemoryHigh"

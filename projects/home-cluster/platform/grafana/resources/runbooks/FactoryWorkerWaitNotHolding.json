@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (outcome) (increase(factory_connector_worker_waits_total{job=\"factory-connector\",outcome=~\"timeout|unknown\",outcome=~@outcome}[15m]))",
+  "check": "sum by (outcome) (increase(factory_connector_worker_waits_total{job=\"factory-connector\",outcome=~\"timeout|unknown\",outcome=~@outcome}[15m]))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events).",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+    }
+  ]
+}

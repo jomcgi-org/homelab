@@ -1,0 +1,13 @@
+{
+  "graph": "time() - max by (loop) (factory_reaper_last_success_timestamp_seconds{job=\"factory-reaper\",loop=~@loop})",
+  "check": "time() - max by (loop) (factory_reaper_last_success_timestamp_seconds{job=\"factory-reaper\",loop=~@loop})",
+  "condition": "le",
+  "limit": 900.0,
+  "steps": "Read the factory-reaper log for the loop's error and fix it. Until then, check wedged workers by hand (KagentSuspendTimedOut runbook).",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"
+    }
+  ]
+}

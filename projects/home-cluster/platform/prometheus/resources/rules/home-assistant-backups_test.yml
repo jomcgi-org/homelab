@@ -33,7 +33,7 @@ tests:
               action: "Check the latest backup Job logs and Garage availability."
               graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="backup-home-assistant"}) or max(kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"}))) / 3600'
               threshold: "36"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-assistant/README.md#backup-and-restore"
+              runbook: "https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale"
           - exp_labels:
               namespace: home-assistant
               cronjob: backup-new
@@ -43,4 +43,4 @@ tests:
               action: "Check the latest backup Job logs and Garage availability."
               graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="backup-new"}) or max(kube_cronjob_created{namespace="home-assistant",cronjob="backup-new"}))) / 3600'
               threshold: "36"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-assistant/README.md#backup-and-restore"
+              runbook: "https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale"

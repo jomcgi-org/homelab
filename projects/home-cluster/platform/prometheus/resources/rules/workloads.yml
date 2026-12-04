@@ -19,7 +19,7 @@ groups:
           action: 'Describe the controller and its unready pods.'
           graph: 'workload:replicas_missing:count{namespace="{{ $labels.namespace }}",workload="{{ $labels.workload }}"}'
           threshold: '0'
-          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+          runbook: "https://factory-runbooks.jomcgi.dev/WorkloadUnavailable"
       - alert: PodCrashLooping
         expr: |
           max by (namespace, container) (
@@ -34,4 +34,4 @@ groups:
           action: 'Inspect previous container logs and pod events.'
           graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="{{ $labels.namespace }}",container="{{ $labels.container }}"}'
           threshold: '1'
-          runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md'
+          runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"

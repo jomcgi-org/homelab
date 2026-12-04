@@ -34,8 +34,10 @@ only when it reads a recording rule of that group.
 2. Write `<group>_test.yml` with `rule_files: [<group>.yml]`.
 3. Add `rules/<group>.yml` to the `prometheus-rules` list in
    [`kustomization.yaml`](../kustomization.yaml), in name order. kustomize
-   takes no glob, so this list is the only shared file.
+   takes no glob.
 4. Write `<group>.md` with one table row for each alert.
+5. Add the alert's JSON page to the Grafana runbooks ConfigMap and link its
+   URL from the rule annotation and the [alert table](../../../../README.md#alerts).
 
 The Bazel targets take the new files from a glob.
 `//projects/home-cluster/platform/prometheus/resources:rules_test` runs

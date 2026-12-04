@@ -11,7 +11,7 @@ groups:
           action: "Check the work item logs and search GitHub for open and closed PRs on the branch."
           graph: 'time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job="factory-connector"} > 0)'
           threshold: "900"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate"
       - record: factory_connector:runnable_runs:max
         # An unavailable queue breaks the observed stall window.
         expr: max(factory_connector_runnable_runs{job="factory-connector"}) or vector(0)
@@ -28,7 +28,7 @@ groups:
           action: "Check connector logs for dispatch errors and compare occupied scheduler slots by agent with its concurrency limit."
           graph: 'max(factory_connector_runnable_runs{job="factory-connector"})'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled"
           summary: "Runnable factory runs have waited 30 minutes without a successful send."
 
       # Coders sit idle because nothing is delegated. On 2026-12-04 at 12:32Z,
@@ -48,7 +48,7 @@ groups:
           action: "Check the delegated Todo items, the admission holds and the planner breakers, then delegate ready Backlog items."
           graph: 'sum(max by (agent) (factory_connector_busy_runs{job="factory-connector"}))'
           threshold: "8"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryNoRunnableWork"
           summary: "Factory coders have had no runnable work and fewer than 8 busy runs for 2 hours"
 
       # The send wait (intervals.workerWait) holds a send until its pool has a
@@ -67,7 +67,7 @@ groups:
           action: "Check the capacity row (ready, busy, age) and the reaper, then the HPA of the pool (describe hpa, ScaledToZero, events)."
           graph: 'sum(increase(factory_connector_worker_waits_total{job="factory-connector",outcome={{ printf "%q" $labels.outcome }}}[15m]))'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-pool-autoscaling"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding"
           summary: "The connector's worker wait ended as {{ $labels.outcome }} {{ $value | humanize }} time(s) in the last 15 min"
 
       # A stuck turn keeps its coder slot while kagent refuses the force
@@ -83,7 +83,7 @@ groups:
           action: "Find the run in the connector log line 'kagent refused to delete a stuck turn's session', then read the actor's Substrate state and the ate-api-server DeleteActor error."
           graph: 'sum(increase(factory_connector_stuck_turns_total{job="factory-connector",step="refused"}[30m]))'
           threshold: "3"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused"
           summary: "kagent refused 3 or more force deletes of stuck turns in 30 min; their runs keep coder slots"
       # The finished-session sweep retries refused deletes with backoff. A
       # session refused for over an hour keeps its Substrate actor and
@@ -97,7 +97,7 @@ groups:
           action: "Read the connector's 'sessions' phase errors, then the ate-api-server DeleteActor error for one session."
           graph: 'max(factory_connector_session_deletes_refused{job="factory-connector"})'
           threshold: "0"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused"
           summary: "{{ $value | humanize }} kagent session deletes have been refused for over an hour"
       # The connector attests a recovery hold itself once every session it
       # covers is deleted (HOME-1557): 5 checks, 5 min apart, after the
@@ -112,5 +112,5 @@ groups:
           action: "Run `connector recovery inspect <issue>`, read the connector log lines 'auto-attest gave up' and 'requested deletion', then fence the session and attest by hand."
           graph: 'max(factory_connector_oldest_recovery_hold_seconds{job="factory-connector"})'
           threshold: "3600"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryRecoveryHoldUnattested"
           summary: "A recovery hold has waited {{ $value | humanizeDuration }} for a fencing attestation; auto-attest could not prove it fenced"

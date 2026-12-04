@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (binding) (increase(factory_reviewer_github_errors_total{binding=~@binding,call=\"pull_request_heads\"}[15m]))",
+  "check": "sum by (binding) (increase(factory_reviewer_github_errors_total{binding=~@binding,call=\"pull_request_heads\"}[15m]))",
+  "condition": "le",
+  "limit": 30.0,
+  "steps": "Check reviewer logs for RATE_LIMIT and inspect the GitHub App's GraphQL quota.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/reviewer-github.md"
+    }
+  ]
+}

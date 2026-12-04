@@ -232,7 +232,7 @@ tests:
               action: "Self-healing gave up or is down. Read factory_runbook_heal_total and the runbook owners' logs, then revert each session by hand."
               graph: 'count(max by (session, executor) (cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg"} == 1))'
               threshold: "0"
-              runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+              runbook: "https://factory-runbooks.jomcgi.dev/KagentSessionsWedged"
               summary: "2 kagent sessions have held a quiescence claim for over 50 min, past self-healing (threshold 0)"
               description: 'A wedged session refuses every send. The runbook owners revert a wedged session automatically (HOME-1536); this alert means that failed. RevertSession alone clears a crashed suspend''s claim. A SUSPENDING Actor also needs its worker pod deleted. Runbook: projects/home-cluster/README.md, "KagentSessionsWedged".'
       - eval_time: 70m
@@ -262,7 +262,7 @@ tests:
               action: "Read the ate-api-server log for the failed suspends, then check for wedged sessions."
               graph: 'sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="suspend",error_type!=""}[15m]))'
               threshold: "0"
-              runbook: "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+              runbook: "https://factory-runbooks.jomcgi.dev/AteActorSuspendFailed"
               summary: "3 Actor suspends failed in the last 15 min (threshold 0)"
               description: 'Each failed suspend can leave its session locked. KagentSessionsWedged fires if the claim persists. Runbook: projects/home-cluster/README.md, "KagentSuspendTimedOut".'
       - eval_time: 50m

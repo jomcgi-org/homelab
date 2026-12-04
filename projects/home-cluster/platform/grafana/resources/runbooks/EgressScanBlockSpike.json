@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (route) (increase(factory_egress_scan_detector_findings_total{job=\"egress-scan\",class=\"block\",route=~@route}[5m]))",
+  "check": "sum by (route) (increase(factory_egress_scan_detector_findings_total{job=\"egress-scan\",class=\"block\",route=~@route}[5m]))",
+  "condition": "lt",
+  "limit": 5.0,
+  "steps": "Open the dashboard panels Block findings by route and Block findings by source. Do not read request content from the logs: it is not logged",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
+    }
+  ]
+}

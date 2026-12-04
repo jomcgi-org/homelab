@@ -1,0 +1,13 @@
+{
+  "graph": "max by (namespace, pod, container) (container_memory_working_set_bytes{namespace=~@namespace,pod=~@pod,container=~@container,job=\"kubelet-resource\",container!=\"\"}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace=~@namespace,pod=~@pod,container=~@container,job=\"kube-state-metrics\",resource=\"memory\",unit=\"byte\"}) > 0)",
+  "check": "max by (namespace, pod, container) (container_memory_working_set_bytes{job=\"kubelet-resource\",container!=\"\",container=~@container,namespace=~@namespace,pod=~@pod}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job=\"kube-state-metrics\",resource=\"memory\",unit=\"byte\",container=~@container,namespace=~@namespace,pod=~@pod}) > 0)",
+  "condition": "le",
+  "limit": 0.9,
+  "steps": "Inspect pod memory usage and limits in the affected namespace.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md"
+    }
+  ]
+}

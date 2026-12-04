@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (pod, node) (rate(api_s3_error_counter{job=\"garage\", status_code=~\"5..\", pod=~@pod, node=~@node}[5m]))",
+  "check": "sum by (pod, node) (rate(api_s3_error_counter{job=\"garage\", status_code=~\"5..\", pod=~@pod, node=~@node}[5m]))",
+  "condition": "le",
+  "limit": 0.05,
+  "steps": "Read the pod's log for DB errors. If it shows MDB_BAD_DBI, delete the pod so it restarts. Watch the replacement pod become ready and recheck its S3 error rate.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/garage/resources/garage.yaml"
+    }
+  ]
+}

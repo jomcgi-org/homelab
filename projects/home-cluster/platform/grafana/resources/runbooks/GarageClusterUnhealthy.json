@@ -1,0 +1,13 @@
+{
+  "graph": "min(cluster_healthy{job=\"garage\"})",
+  "check": "min(cluster_healthy{job=\"garage\"})",
+  "condition": "gt",
+  "limit": 0.0,
+  "steps": "Check node membership and roles with garage status.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"
+    }
+  ]
+}

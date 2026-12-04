@@ -68,7 +68,7 @@ tests:
               action: "Inspect recent planner runs and reset the schedule if appropriate."
               threshold: "1"
               graph: 'max(factory_connector_planner_breaker_open{schedule="daily"})'
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/connector/planner.md"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen"
       - eval_time: 25h10m
         alertname: FactoryPlannerBreakerOpen
         exp_alerts: *breaker_daily
@@ -122,7 +122,7 @@ tests:
               action: "Read the factory-reaper log for the loop's error and fix it. Until then, check wedged workers by hand (KagentSuspendTimedOut runbook)."
               threshold: "900"
               graph: 'time() - max(factory_reaper_last_success_timestamp_seconds{loop="census"})'
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryReaperFailing"
       - eval_time: 16m
         alertname: FactoryReaperMissing
         exp_alerts: []
@@ -146,4 +146,4 @@ tests:
               action: "Check the factory-reaper Deployment in namespace factory: pod status, events and log."
               threshold: "absent"
               graph: 'max(up{job="factory-reaper"})'
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryReaperMissing"

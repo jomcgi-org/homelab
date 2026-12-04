@@ -1,0 +1,13 @@
+{
+  "graph": "max by (pod) (block_resync_errored_blocks{job=\"garage\",pod=~@pod})",
+  "check": "max by (pod) (block_resync_errored_blocks{job=\"garage\",pod=~@pod})",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Check the reporting pod logs for block or I/O errors.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage.md"
+    }
+  ]
+}

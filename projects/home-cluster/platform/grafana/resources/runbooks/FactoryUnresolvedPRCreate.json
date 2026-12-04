@@ -1,0 +1,13 @@
+{
+  "graph": "time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job=\"factory-connector\"} > 0)",
+  "check": "time() - min(factory_connector_oldest_pr_create_timestamp_seconds{job=\"factory-connector\"} > 0) or vector(0)",
+  "condition": "le",
+  "limit": 900.0,
+  "steps": "Find the work item ID in connector logs around the timestamp reported by\n`factory_connector_oldest_pr_create_timestamp_seconds`. Look for \"opening the PR failed\"\nand check GitHub for open and closed PRs on the item's branch. Check the connector's\nGitHub access if lookups are failing. Once the connector discovers and records the\nPR, its mark clears. If the branch still has no PR, escalate the work item and\nbranch to the delivery owner before attempting another create.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryunresolvedprcreate"
+    }
+  ]
+}

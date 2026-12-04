@@ -1,0 +1,13 @@
+{
+  "graph": "max(factory_connector_session_merges_unclosed{job=\"factory-connector\"})",
+  "check": "max(factory_connector_session_merges_unclosed{job=\"factory-connector\"})",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Read the connector log lines 'a merged Closes line left its issue open' and 'session merge healer gave up'. Close each issue, or move it if it must stay open; the next scan clears the gauge.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-session-merge.md"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "graph": "workload:replicas_missing:count{namespace=~@namespace,workload=~@workload}",
+  "check": "workload:replicas_missing:count{namespace=~@namespace,workload=~@workload}",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Describe the controller and its unready pods.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md"
+    }
+  ]
+}

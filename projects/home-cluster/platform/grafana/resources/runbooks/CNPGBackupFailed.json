@@ -1,0 +1,13 @@
+{
+  "graph": "max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster})",
+  "check": "max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job=\"cnpg\",cluster=~@cluster,namespace=~@namespace}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job=\"cnpg\",cluster=~@cluster,namespace=~@namespace})",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Inspect the failed Backup and its object store upload logs.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md"
+    }
+  ]
+}

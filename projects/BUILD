@@ -3,6 +3,11 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
+    ["home-cluster/README.md"],
+    visibility = ["//projects/home-cluster/platform/prometheus/stack:__pkg__"],
+)
+
+exports_files(
     ["home-cluster/platform/kube-access/check-session-access.sh"],
     visibility = ["//projects/home-cluster/platform/kube-access/resources:__pkg__"],
 )

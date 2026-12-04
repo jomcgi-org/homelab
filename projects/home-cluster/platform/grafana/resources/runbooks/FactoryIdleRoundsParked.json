@@ -1,0 +1,13 @@
+{
+  "graph": "sum(increase(factory_connector_idle_review_rounds_total{job=\"factory-connector\"}[1h]))",
+  "check": "sum(increase(factory_connector_idle_review_rounds_total{job=\"factory-connector\"}[1h]))",
+  "condition": "le",
+  "limit": 3.0,
+  "steps": "Find \"revision round ended without a new commit\" in the connector log. It\nnames the work item, run, PR and head. Many parked PRs at the same time\npoint to a shared cause: coder pushes fail, but the coders report success.\nPush from a coder session to a scratch branch, then read the remote ref with\n`git ls-remote`. Check the push guard, branch protection and the coder's\nGitHub credential. After you repair the cause, each parked PR still waits\nfor a new commit or for feedback from a new source. Feedback from the same\nsource on the same head does not act again.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryidleroundsparked"
+    }
+  ]
+}

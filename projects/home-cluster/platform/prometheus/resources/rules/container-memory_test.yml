@@ -31,7 +31,7 @@ tests:
               action: 'Inspect pod memory usage and limits in the affected namespace.'
               graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{namespace="app",pod="steady",container="db",job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace="app",pod="steady",container="db",job="kube-state-metrics",resource="memory",unit="byte"}) > 0)'
               threshold: '0.9'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/ContainerMemoryNearLimit"
       - eval_time: 1m
         alertname: ContainerOOMKilled
         exp_alerts: []
@@ -44,7 +44,7 @@ tests:
               action: 'Inspect pod termination status, events and previous container logs.'
               graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace="app",container="db",job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
               threshold: '0'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
       - eval_time: 60m
         alertname: ContainerOOMKilled
         exp_alerts:
@@ -54,7 +54,7 @@ tests:
               action: 'Inspect pod termination status, events and previous container logs.'
               graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace="app",container="db",job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
               threshold: '0'
-              runbook: 'https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/container-memory.md'
+              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
       - eval_time: 68m
         alertname: ContainerOOMKilled
         exp_alerts: []
