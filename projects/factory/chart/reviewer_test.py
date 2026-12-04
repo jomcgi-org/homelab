@@ -1961,7 +1961,7 @@ def test_model_checks_require_opt_in() -> None:
     # Explicit requests; a memory limit and no CPU limit (CPU requests policy).
     assert verifier["resources"] == {
         "requests": {"cpu": "100m", "memory": "256Mi"},
-        "limits": {"memory": "3Gi"},
+        "limits": {"memory": "3584Mi"},
     }
     # Landlock confines the checker; it needs no_new_privs and no capabilities.
     assert verifier["securityContext"]["allowPrivilegeEscalation"] is False

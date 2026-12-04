@@ -146,3 +146,17 @@ func TestModelVerifierQueuesConcurrentReviews(t *testing.T) {
 		t.Fatal("a review that never reached the checker verified its runs")
 	}
 }
+
+func TestValidModelRunRejectsInputOutsideConform(t *testing.T) {
+	for _, run := range []modelRun{
+		{Head: shaA, Mode: "check", Config: "work_item_writer.cfg", Input: "x/../../y"},
+		{Head: shaA, Mode: "simulate", Config: "work_item_writer.cfg", Input: "a b"},
+	} {
+		if validModelRun(shaA, run) {
+			t.Errorf("%s run with input %q is valid", run.Mode, run.Input)
+		}
+	}
+	if !validModelRun(shaA, modelRun{Head: shaA, Mode: "check", Config: "work_item_writer.cfg"}) {
+		t.Error("check run without input is invalid")
+	}
+}

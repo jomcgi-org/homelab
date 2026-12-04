@@ -2246,7 +2246,8 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 func validModelRun(head string, run modelRun) bool {
 	return run.Head == head && modelConfig.MatchString(run.Config) &&
 		(run.Mode == "check" || run.Mode == "simulate" || run.Mode == "conform") &&
-		(run.Mode == "conform") == modelTrace.MatchString(run.Input)
+		(run.Mode == "conform") == modelTrace.MatchString(run.Input) &&
+		(run.Mode == "conform" || run.Input == "")
 }
 
 func modelForConfig(config string) reviewModel {

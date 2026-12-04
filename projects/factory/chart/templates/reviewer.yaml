@@ -262,11 +262,12 @@ spec:
             capabilities:
               drop: [ALL]
           # Idle between checks; a typical check holds about 150 MiB. The
-          # memory limit stays above the checker's 3 GiB address-space cap.
-          # The checker runs 4 workers, so it needs no CPU limit.
+          # memory limit leaves 512 MiB above the checker's 3 GiB
+          # address-space cap for the two Python processes. The checker
+          # runs 4 workers, so it needs no CPU limit.
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 3Gi}
+            limits: {memory: 3584Mi}
           volumeMounts:
             - {name: model-work, mountPath: /tmp}
         {{- end }}
