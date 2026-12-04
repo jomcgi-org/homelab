@@ -125,6 +125,8 @@ def list_books(session: Session) -> list[dict[str, Any]]:
             func.count(func.distinct(ChunkEntityMention.entity_id)).label("n"),
         )
         .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+        .join(Entity, Entity.id == ChunkEntityMention.entity_id)
+        .where(Entity.is_global)
         .group_by(KnowledgeChunk.book_id)
     ).all()
     entity_by_book = {r.book_id: r.n for r in entity_rows}

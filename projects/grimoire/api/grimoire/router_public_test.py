@@ -248,6 +248,13 @@ def test_list_all_adventures_across_books(client, session):
 
 
 class TestAdventures:
+    def test_book_entity_count_excludes_private_mentions(self, session, client):
+        seed_adventures(session)
+        books = client.get("/api/grimoire/books").json()
+        assert (
+            next(book for book in books if book["book_id"] == "cm")["entity_count"] == 2
+        )
+
     def test_list_ordered_with_entity_counts(self, session, client):
         seed_adventures(session)
         body = client.get("/api/grimoire/books/cm/adventures").json()
