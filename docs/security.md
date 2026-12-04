@@ -51,8 +51,10 @@ database role and no backend route.
   fails the posts generator on in-cluster hostnames, private addresses, node
   and brick names, bucket URIs, 1Password references and secret-shaped
   assignments. The PR content scan in `buildbuddy.yaml` reports the same
-  markers. It is a fixed marker list: an identifier matching no marker
-  publishes verbatim. #5275 closed completed for that content gate; this
+  markers. Only the 1Password admission list may add vault item paths
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162)).
+  It is a fixed marker list: an identifier matching no marker publishes
+  verbatim. #5275 closed completed for that content gate; this
   residual limitation has no open tracker.
 
 The hub public tier (`monolith-public`, `public_reader` on `monolith-pg`) is
