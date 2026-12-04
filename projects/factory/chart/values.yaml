@@ -2114,8 +2114,10 @@ arbiter:
 # get and list allowlisted kinds in `namespaces` and nodes, never Secrets or
 # ConfigMaps. Enabled, it is bound to every routed server agent (and the
 # gloves-off agent with toolsFrom) as MCP server `observe`, with `tools` and
-# `prompt`. Traces wait for a Honeycomb read key (HOME-469).
+# `prompt`. Enable traces after the Honeycomb query key is available.
 observe:
+  traces:
+    enabled: false
   enabled: false
   # Prometheus' namespace, for the URL (http://prometheus.<namespace>.svc.
   # <clusterDomain>:9090) and the egress policy.

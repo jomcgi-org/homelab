@@ -89,6 +89,17 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- end }}
 {{- end }}
 {{- if or $atespaces $factoryAgents }}
+{{- $traces := $o.traces.enabled }}
+{{- if $traces }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $name }}-honeycomb
+  namespace: {{ $ns }}
+spec:
+  itemPath: {{ printf "%s/factory-honeycomb-mcp" (dir .Values.imagePullSecret.itemPath) | quote }}
+{{- end }}
 {{- if $bb }}
 ---
 # BuildBuddy's API key for ci_log; the same item the connector mounts.
@@ -290,6 +301,10 @@ spec:
             - name: BUILDBUDDY_API_KEY_FILE
               value: /var/run/secrets/factory-buildbuddy/api-key
             {{- end }}
+            {{- if $traces }}
+            - name: HONEYCOMB_TOKEN_FILE
+              value: /var/run/secrets/honeycomb/token
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -306,6 +321,11 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            {{- if $traces }}
+            - name: honeycomb
+              mountPath: /var/run/secrets/honeycomb
+              readOnly: true
+            {{- end }}
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
@@ -324,6 +344,14 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if $traces }}
+        - name: honeycomb
+          secret:
+            secretName: {{ $name }}-honeycomb
+            items:
+              - key: token
+                path: token
+        {{- end }}
         # Optional, and not subPath mounts, so the pod starts before
         # factory-db-setup fills them and later sees their contents.
         - name: factory-sql-normal
@@ -426,6 +454,14 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    {{- if $traces }}
+    - toFQDNs:
+        - matchName: api.honeycomb.io
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
     {{- if $bb }}
     # BuildBuddy's GetLog API, for ci_log.
     - toFQDNs:
