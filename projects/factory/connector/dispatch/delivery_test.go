@@ -64,6 +64,7 @@ type fakeGitHub struct {
 	delayedComment   string
 	stopCommentCount int
 	failClose        bool
+	cancelClose      context.CancelFunc
 	rejectClose      error
 	onClose          func() error
 	loseCreate       bool
@@ -112,16 +113,17 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
-	pr        github.PullRequest
-	body      string
-	reviews   []github.Review
-	threads   []github.ReviewThread
-	queue     string
-	groupSHA  string
-	mergeable string
-	mergeSHA  string
-	mergedAt  time.Time
-	lagSHA    string // merged on the read after next
+	reopenCount int
+	pr          github.PullRequest
+	body        string
+	reviews     []github.Review
+	threads     []github.ReviewThread
+	queue       string
+	groupSHA    string
+	mergeable   string
+	mergeSHA    string
+	mergedAt    time.Time
+	lagSHA      string // merged on the read after next
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -414,6 +416,9 @@ func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, 
 		p.body = *u.Body
 	}
 	if u.State != nil && !p.pr.Merged {
+		if g.cancelClose != nil {
+			g.cancelClose()
+		}
 		if g.rejectClose != nil {
 			return nil, g.rejectClose
 		}
@@ -486,7 +491,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 	}
 	return &github.PullRequestDetail{
 		HeadMessage: g.branches[p.pr.HeadRef].message,
-		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
+		ReopenCount: &p.reopenCount, PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
 	}, nil
@@ -758,6 +763,8 @@ func TestStrandedReviewWithoutPRStops(t *testing.T) {
 
 func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
 	for name, rejection := range map[string]error{
+		"unknown":   context.DeadlineExceeded,
+		"pending":   context.DeadlineExceeded,
 		"remote":    &github.HTTPError{Status: 429},
 		"preflight": &github.RequestNotSentError{Cause: errors.New("installation rate limited")},
 	} {
@@ -775,7 +782,16 @@ func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
 			}
 			v.clk.Advance(72 * time.Hour)
 			v.gh.rejectClose = rejection
-			v.poll()
+			if name == "preflight" {
+				ctx, cancel := context.WithCancel(v.ctx)
+				v.gh.cancelClose = cancel
+				v.clk.Advance(61 * time.Second)
+				_ = v.e.Tick(ctx)
+				cancel()
+				v.gh.cancelClose = nil
+			} else {
+				v.poll()
+			}
 			check := func(wantAttempts int, wantOutcome, wantState string) {
 				t.Helper()
 				var attempts int
@@ -787,7 +803,19 @@ func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
 					t.Fatalf("attempts %d, outcome %q, state %q, comments %d", attempts, outcome, v.gh.byNumber(1).pr.State, v.gh.stopCommentCount)
 				}
 			}
-			check(1, "rejected", "open")
+			if name == "unknown" || name == "pending" {
+				check(1, "unknown", "open")
+				if name == "pending" {
+					// Restore the durable state left by a writer exiting before PATCH.
+					if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE stopped_pr_attempt SET close_outcome = 'pending' WHERE close_outcome = 'unknown'`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				v.e.Release()
+				v.e = v.engine("connector-b")
+			} else {
+				check(1, "rejected", "open")
+			}
 			v.gh.rejectClose = nil
 			v.poll()
 			check(2, "closed", "closed")
@@ -833,6 +861,7 @@ func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
 	v.poll()
 	// An operator reopens the PR before the replacement writer observes it.
 	v.gh.byNumber(1).pr.State = "open"
+	v.gh.byNumber(1).reopenCount++
 	v.e.Release()
 	v.e = v.engine("connector-b")
 	v.poll()

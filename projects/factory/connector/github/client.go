@@ -143,6 +143,7 @@ type ReviewComment struct {
 
 // PullRequestDetail is a PR's state, reviews and threads.
 type PullRequestDetail struct {
+	ReopenCount *int
 	PullRequest
 	// HeadMessage is the full message of headRefOid, including git trailers.
 	HeadMessage    string
@@ -742,6 +743,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
       author { __typename login }
       mergeCommit { oid }
       commits(last: 1) { nodes { commit { oid message } } }
+      reopens: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { totalCount }
       mergeQueueEntry { state headCommit { oid } }
       labels(first: 100) { nodes { name } }
       reviews(last: 100) {
@@ -793,6 +795,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		Limited    []reviewNode
 		Repository struct {
 			PullRequest *struct {
+				Reopens        struct{ TotalCount *int }
 				ID             string     `json:"id"`
 				Number         int        `json:"number"`
 				URL            string     `json:"url"`
@@ -864,6 +867,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		Number: p.Number, NodeID: p.ID, URL: p.URL, State: strings.ToLower(p.State), Merged: p.Merged,
 		HeadRepo: p.HeadRepository.NameWithOwner, Draft: p.IsDraft, Title: p.Title, Body: p.Body, HeadSHA: p.HeadRefOid, HeadRef: p.HeadRefName, BaseRef: p.BaseRefName, BaseSHA: p.BaseRefOid,
 	}}
+	d.ReopenCount = p.Reopens.TotalCount
 	d.Mergeable = p.Mergeable
 	if p.Author != nil {
 		d.Author = p.Author.Login

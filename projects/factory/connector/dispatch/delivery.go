@@ -435,11 +435,15 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		// Commit the reservation independently: GitHub may close the PR even
 		// when the response is lost and the surrounding transaction rolls back.
+		if fresh.ReopenCount == nil {
+			return errors.New("missing PR reopen count")
+		}
 		var claimed int
-		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome)
-			VALUES ($1, 'pending') ON CONFLICT (message_id) DO UPDATE
-			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending'
-			WHERE stopped_pr_attempt.close_outcome = 'rejected' RETURNING attempts`, id+"/close").Scan(&claimed)
+		err = e.st.DB.QueryRowContext(ctx, `INSERT INTO stopped_pr_attempt (message_id, close_outcome, reopen_count)
+			VALUES ($1, 'pending', $2) ON CONFLICT (message_id) DO UPDATE
+			SET attempts = stopped_pr_attempt.attempts + 1, close_outcome = 'pending', reopen_count = EXCLUDED.reopen_count
+			WHERE stopped_pr_attempt.close_outcome = 'rejected' OR (stopped_pr_attempt.close_outcome IN ('pending', 'unknown')
+ AND stopped_pr_attempt.reopen_count = EXCLUDED.reopen_count) RETURNING attempts`, id+"/close", *fresh.ReopenCount).Scan(&claimed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -454,7 +458,9 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		} else if err != nil {
 			outcome = "unknown"
 		}
-		_, recordErr := e.st.DB.ExecContext(ctx, `UPDATE stopped_pr_attempt SET close_outcome = $2
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, recordErr := e.st.DB.ExecContext(recordCtx, `UPDATE stopped_pr_attempt SET close_outcome = $2
 			WHERE message_id = $1 AND attempts = $3`, id+"/close", outcome, claimed)
 		return errors.Join(err, recordErr)
 	})
