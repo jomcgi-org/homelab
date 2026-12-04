@@ -673,3 +673,91 @@ func TestAnOlderNotAcceptedCommentWithIssuesDoesNotBlock(t *testing.T) {
 		t.Fatalf("sessions %d", w.k.sessions)
 	}
 }
+
+type dismissal struct {
+	number       int64
+	ghsa, reason string
+	comment      string
+}
+
+type fakeDependabot struct {
+	dismissed []dismissal
+	fail      bool
+}
+
+func (d *fakeDependabot) Dismiss(_ context.Context, number int64, ghsa, reason, comment string) error {
+	if d.fail {
+		return errors.New("GitHub PATCH returned 403")
+	}
+	d.dismissed = append(d.dismissed, dismissal{number, ghsa, reason, comment})
+	return nil
+}
+
+const dependabotData = `[{"alert": 3, "ecosystem": "npm", "package": "left-pad", "manifest": "a/package.json", "severity": "high"}, {"alert": 7, "ecosystem": "npm", "package": "left-pad", "manifest": "b/package.json", "severity": "high"}]`
+
+func TestFalsePositivesCloseInSemgrepSecretsAndDependabot(t *testing.T) {
+	w := newWorld()
+	w.tr.issues[2].Description = syncDescription("secrets/691234", sastData)
+	w.tr.issues[3].Description = syncDescription("dependabot/GHSA-2345-6789-cfgh", dependabotData)
+	dep := &fakeDependabot{}
+	j := w.job()
+	j.Dependabot = dep
+	long := strings.Repeat("x", 600)
+	w.k.answer = line(
+		`{"issue":3,"verdict":"false_positive","title":"","reason":"false_positive","note":"a test fixture"}`,
+		// The model names another alert in its text; the job uses the sync's data.
+		`{"issue":4,"verdict":"false_positive","title":"","reason":"not_used","note":"alert 99 `+long+`"}`,
+	)
+	if err := j.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.sg.ignored) != 1 || w.sg.ignored[0].kind != "secrets" || w.sg.ignored[0].id != 691234 {
+		t.Fatalf("ignored %+v", w.sg.ignored)
+	}
+	if len(dep.dismissed) != 2 || dep.dismissed[0].number != 3 || dep.dismissed[1].number != 7 {
+		t.Fatalf("dismissed %+v", dep.dismissed)
+	}
+	for _, d := range dep.dismissed {
+		if d.ghsa != "GHSA-2345-6789-cfgh" || d.reason != "not_used" || len([]rune(d.comment)) > 280 || !strings.HasPrefix(d.comment, "INTSEC triage (HOME-86): alert 99") {
+			t.Fatalf("dismissal %+v", d)
+		}
+	}
+	if len(w.tr.labelled) != 0 {
+		t.Fatalf("labelled %v", w.tr.labelled)
+	}
+	if r := w.tr.comments[3][0].Body; !strings.Contains(r, "outcome=ignored") {
+		t.Fatalf("issue 3 record %q", r)
+	}
+	if r := w.tr.comments[4][0].Body; !strings.Contains(r, "outcome=dismissed") || !strings.Contains(r, "as not_used: 3, 7.") {
+		t.Fatalf("issue 4 record %q", r)
+	}
+	if runs := parentComments(w); len(runs) != 1 || !strings.Contains(runs[0], "1 Ignored in Semgrep, 1 dismissed in Dependabot, 0 for Joe") {
+		t.Fatalf("runs %q", runs)
+	}
+}
+
+func TestAFailedDismissalKeepsTheDependabotIssuePending(t *testing.T) {
+	w := newWorld()
+	w.tr.issues[3].Description = syncDescription("dependabot/GHSA-2345-6789-cfgh", dependabotData)
+	j := w.job()
+	j.Dependabot = &fakeDependabot{fail: true}
+	w.k.answer = line(`{"issue":4,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`)
+	if err := j.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "1 writes failed") {
+		t.Fatalf("err %v", err)
+	}
+	if len(w.tr.comments[4]) != 0 || len(w.tr.labelled) != 0 {
+		t.Fatalf("comments %+v labelled %v", w.tr.comments[4], w.tr.labelled)
+	}
+}
+
+func TestWithoutTheTokenDependabotFalsePositivesGetTheLabel(t *testing.T) {
+	w := newWorld()
+	w.tr.issues[3].Description = syncDescription("dependabot/GHSA-2345-6789-cfgh", dependabotData)
+	w.k.answer = line(`{"issue":4,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.tr.labelled) != 1 || w.tr.labelled[0] != 4 || !strings.Contains(w.tr.comments[4][0].Body, "outcome=needs-dismissal") {
+		t.Fatalf("labelled %v", w.tr.labelled)
+	}
+}

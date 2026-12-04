@@ -47,14 +47,26 @@ type Semgrep interface {
 	Ignore(ctx context.Context, org, issueType string, id int64, reason, note string) ([]int64, bool)
 }
 
+// Dependabot dismisses Dependabot alerts with the job's own GitHub token
+// (vulnerability_alerts write, homelab only).
+type Dependabot interface {
+	// Dismiss dismisses one alert of the advisory ghsa. It returns nil when
+	// the alert is already not open, and an error when the alert belongs to
+	// another advisory.
+	Dismiss(ctx context.Context, number int64, ghsa, reason, comment string) error
+}
+
 // Job is one run.
 type Job struct {
-	Config   Config
-	Tracker  Tracker
-	Fixes    Fixes
-	Semgrep  Semgrep
-	Sessions intsecaudit.Sessions
-	Tasks    intsecaudit.Tasks
+	Config  Config
+	Tracker Tracker
+	Fixes   Fixes
+	Semgrep Semgrep
+	// Dependabot is nil while the chart's intsecTriage.dependabot flag is
+	// off: Dependabot false positives then get the label for Joe.
+	Dependabot Dependabot
+	Sessions   intsecaudit.Sessions
+	Tasks      intsecaudit.Tasks
 	// RunID names this run (the Kubernetes Job's name).
 	RunID string
 	Poll  time.Duration
@@ -227,6 +239,8 @@ func (j *Job) Run(ctx context.Context) error {
 			counts.Rotate++
 		case OutcomeIgnored:
 			counts.Ignored++
+		case OutcomeDismissed:
+			counts.Dismissed++
 		case OutcomeDismissal:
 			counts.Dismissal++
 		}
@@ -508,7 +522,7 @@ func (j *Job) apply(ctx context.Context, t targets, org string, f Finding, v Ver
 			return "", fmt.Errorf("file the %s issue: %w", outcome, err)
 		}
 		ticket = created.Identifier
-	case v.Verdict == FalsePositive && (f.Product == "sast" || f.Product == "sca"):
+	case v.Verdict == FalsePositive && f.SemgrepID > 0:
 		ids, ok := j.Semgrep.Ignore(ctx, org, f.Product, f.SemgrepID, v.Reason, "INTSEC triage (HOME-86): "+v.Note)
 		if !ok {
 			return "", errors.New("Semgrep did not confirm the ignore of this finding")
@@ -519,6 +533,18 @@ func (j *Job) apply(ctx context.Context, t targets, org string, f Finding, v Ver
 			}
 		}
 		outcome = OutcomeIgnored
+	case v.Verdict == FalsePositive && f.Product == "dependabot" && j.Dependabot != nil && len(f.Alerts) > 0:
+		// The alert numbers come from the sync's finding data, never from
+		// v. A partial failure leaves the issue pending; the next run skips
+		// the alerts that are no longer open.
+		comment := intsecaudit.Plain("INTSEC triage (HOME-86): "+v.Note, maxDismissChars)
+		for _, n := range f.Alerts {
+			if err := j.Dependabot.Dismiss(ctx, n, f.GHSA, dependabotReasons[v.Reason], comment); err != nil {
+				return "", fmt.Errorf("dismiss Dependabot alert %d: %w", n, err)
+			}
+		}
+		also = f.Alerts
+		outcome = OutcomeDismissed
 	case v.Verdict == FalsePositive:
 		if err := j.Tracker.AddIssueLabels(ctx, j.Config.Project, f.IssueID, t.dismissLabel); err != nil {
 			return "", fmt.Errorf("label the issue: %w", err)

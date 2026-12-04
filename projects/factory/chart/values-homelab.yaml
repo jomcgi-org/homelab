@@ -992,9 +992,14 @@ intsecAudit:
 # The INTSEC triage (HOME-86, chart templates/intsec-triage.yaml): every
 # 15 minutes, Mythos on the audit's image and namespace. Real findings become
 # neutral HOME tickets as homelab-intsec-fix; Semgrep false positives are set
-# Ignored by the job with the sync's key, which never enters the sandbox.
+# Ignored by the job with the sync's key, which never enters the sandbox, and
+# Dependabot false positives are dismissed with the job's own token.
 intsecTriage:
   enabled: true
+  # Dismiss Dependabot false positives on GitHub. Joe granted the App
+  # factory-dependabot-sync Dependabot alerts write on 2026-12-04.
+  dependabot:
+    enabled: true
 
 # The Fable reliability agent (HOME-1442, chart templates/fable.yaml): a
 # Claude Code Agent in factory-fable that the weekly fable planner schedule

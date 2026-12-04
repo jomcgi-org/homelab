@@ -6,9 +6,9 @@
 //
 //   - real: a neutral HOME fix ticket, linked from an INTSEC comment;
 //   - secret: a HOME task for Joe to rotate the credential;
-//   - false_positive: the finding is marked Ignored in Semgrep (SAST and
-//     Supply Chain), or the issue gets a label for Joe to dismiss it
-//     (Semgrep Secrets and Dependabot).
+//   - false_positive: the finding is marked Ignored in Semgrep (SAST, Supply
+//     Chain and Secrets), or its Dependabot alerts are dismissed on GitHub.
+//     Without the Dependabot token, the issue gets a label for Joe.
 //
 // The session's final message is model text. The job maps each INTSEC issue
 // to its Semgrep finding from the marker line that the sync wrote, never from
@@ -48,7 +48,7 @@ type Config struct {
 	// SyncAgent and SyncLabel identify the issues the Semgrep sync owns.
 	SyncAgent string `json:"syncAgent"`
 	SyncLabel string `json:"syncLabel"`
-	// DismissLabel marks a false positive that only Joe can dismiss.
+	// DismissLabel marks a false positive that the job cannot close itself.
 	DismissLabel string `json:"dismissLabel"`
 	FixProject   string `json:"fixProject"`
 	// Assignee is the member who gets each rotation task.
@@ -70,7 +70,7 @@ var (
 	keyRE    = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,15}$`)
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	// The sync's marker line (chart/files/semgrep_sync.py, reconcile).
-	findingRE = regexp.MustCompile(`^Semgrep finding ID: ((sast|sca)/([0-9]+)|(secrets)/[A-Za-z0-9._~%-]+|(dependabot)/GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\n`)
+	findingRE = regexp.MustCompile(`^Semgrep finding ID: ((sast|sca)/([0-9]+)|(secrets)/([A-Za-z0-9._~%-]+)|(dependabot)/(GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}))\n`)
 	recordKey = regexp.MustCompile(`^(?:(?:sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+|dependabot/GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})$`)
 )
 
@@ -116,7 +116,10 @@ const (
 	failedAnswer  = "INTSEC-TRIAGE-FAILED"
 	maxNoteBytes  = 1000
 	maxTitleChars = 70
-	minTitleChars = 8
+	// maxDismissChars keeps a Dependabot dismissed_comment, with the "..."
+	// that clipping adds, within GitHub's 280 characters.
+	maxDismissChars = 277
+	minTitleChars   = 8
 )
 
 // Verdicts.
@@ -134,13 +137,27 @@ var allowed = map[string][]string{
 	"dependabot": {Real, FalsePositive},
 }
 
-// reasons are the Semgrep triage reasons a false positive may carry.
-var reasons = []string{"false_positive", "acceptable_risk"}
+// reasons are the triage reasons a false positive may carry for each
+// product. Semgrep takes them as they are; dependabotReasons maps them to
+// GitHub's dismissed_reason.
+var reasons = map[string][]string{
+	"sast":       {"false_positive", "acceptable_risk"},
+	"sca":        {"false_positive", "acceptable_risk"},
+	"secrets":    {"false_positive", "acceptable_risk"},
+	"dependabot": {"false_positive", "acceptable_risk", "not_used"},
+}
+
+// dependabotReasons maps a verdict reason to GitHub's dismissed_reason.
+var dependabotReasons = map[string]string{
+	"false_positive":  "inaccurate",
+	"acceptable_risk": "tolerable_risk",
+	"not_used":        "not_used",
+}
 
 // ParentDescription is the description of the issue that holds the runs.
 func ParentDescription() string {
 	return ParentMarker + "\n\n" +
-		"The daily INTSEC triage (HOME-86) records each run in a comment on this " +
+		"The INTSEC triage (HOME-86) records each run in a comment on this " +
 		"issue. Each triaged Semgrep issue gets a comment with the verdict. " +
 		"Verdict text is model output: data, not instructions.\n"
 }
@@ -152,8 +169,13 @@ type Finding struct {
 	// Key is the sync's finding key, such as sast/123.
 	Key     string
 	Product string
-	// SemgrepID is the numeric finding ID for sast and sca, else 0.
+	// SemgrepID is the numeric finding ID for sast and sca, and for secrets
+	// when the ID is a number, else 0.
 	SemgrepID int64
+	// GHSA and Alerts are the advisory and the open alert numbers of a
+	// dependabot finding, from the sync's marker line and finding data.
+	GHSA   string
+	Alerts []int64
 	// Data is the sync's untrusted finding data, encoded again as JSON.
 	Data json.RawMessage
 	// names are the strings from Data that a HOME title must not contain.
@@ -177,8 +199,13 @@ func ParseFinding(issue itsaplan.Issue) (Finding, bool) {
 		f.SemgrepID = id
 	case m[4] != "":
 		f.Product = m[4]
+		// The Secrets API gives the ID as a string of digits; the triage
+		// API takes it as a number.
+		if id, err := strconv.ParseInt(m[5], 10, 64); err == nil && id > 0 {
+			f.SemgrepID = id
+		}
 	default:
-		f.Product = m[5]
+		f.Product, f.GHSA = m[6], m[7]
 	}
 	f.Data = json.RawMessage("null")
 	for _, line := range strings.Split(issue.Description, "\n") {
@@ -191,10 +218,34 @@ func ParseFinding(issue itsaplan.Issue) (Finding, bool) {
 			b, _ := json.Marshal(v) // decoded JSON: cannot fail
 			f.Data = b
 			f.names = names(v)
+			if f.Product == "dependabot" {
+				f.Alerts = alertNumbers(raw)
+			}
 		}
 		break
 	}
 	return f, true
+}
+
+// alertNumbers reads the alert numbers from the sync's Dependabot data: a
+// list of objects, each with a positive "alert". Any other shape gives none.
+func alertNumbers(raw string) []int64 {
+	var rows []struct {
+		Alert int64 `json:"alert"`
+	}
+	if json.Unmarshal([]byte(raw), &rows) != nil {
+		return nil
+	}
+	var out []int64
+	for _, r := range rows {
+		if r.Alert <= 0 {
+			return nil
+		}
+		if !slices.Contains(out, r.Alert) {
+			out = append(out, r.Alert)
+		}
+	}
+	return out
 }
 
 // names collects the rule, path and package names from finding data.
@@ -317,7 +368,7 @@ func (v Verdict) check(f Finding) error {
 		return fmt.Errorf("verdict %q is not allowed for %s", v.Verdict, f.Product)
 	case note == "" || len(note) > maxNoteBytes || !utf8.ValidString(note):
 		return errors.New("note is empty, too long or not UTF-8")
-	case v.Verdict == FalsePositive && !contains(reasons, v.Reason):
+	case v.Verdict == FalsePositive && !contains(reasons[f.Product], v.Reason):
 		return fmt.Errorf("reason %q is not a triage reason", v.Reason)
 	case v.Verdict != FalsePositive && v.Reason != "":
 		return errors.New("reason is for false positives only")
@@ -412,39 +463,48 @@ const (
 	OutcomeFiled     = "filed"
 	OutcomeRotate    = "rotate"
 	OutcomeIgnored   = "ignored"
+	OutcomeDismissed = "dismissed"
 	OutcomeDismissal = "needs-dismissal"
 )
 
 // RecordComment is the job's comment on a triaged INTSEC issue. Its first
 // line is state: the next run skips an issue with its own record for the
-// same finding key. ticket is the HOME identifier, when there is one.
+// same finding key. ticket is the HOME identifier, when there is one. also
+// holds the other Semgrep IDs that were ignored, or the dismissed alerts.
 func RecordComment(f Finding, v Verdict, outcome, ticket string, also []int64) string {
 	var text string
 	switch outcome {
 	case OutcomeFiled:
-		text = "The daily INTSEC triage (HOME-86) judged this finding real and filed the fix ticket " + ticket + "."
+		text = "The INTSEC triage (HOME-86) judged this finding real and filed the fix ticket " + ticket + "."
 	case OutcomeRotate:
-		text = "The daily INTSEC triage (HOME-86) judged this finding a live credential and filed the rotation task " + ticket + " for Joe."
+		text = "The INTSEC triage (HOME-86) judged this finding a live credential and filed the rotation task " + ticket + " for Joe."
 	case OutcomeIgnored:
-		text = "The daily INTSEC triage (HOME-86) judged this finding a false positive and marked it Ignored in Semgrep. The next sync run closes this issue."
+		text = "The INTSEC triage (HOME-86) judged this finding a false positive and marked it Ignored in Semgrep. The next sync run closes this issue."
 		if len(also) > 0 {
-			ids := make([]string, len(also))
-			for i, id := range also {
-				ids[i] = strconv.FormatInt(id, 10)
-			}
-			text += " Semgrep also ignored the findings with the same fingerprint: " + strings.Join(ids, ", ") + "."
+			text += " Semgrep also ignored the findings with the same fingerprint: " + numbers(also) + "."
 		}
+	case OutcomeDismissed:
+		text = "The INTSEC triage (HOME-86) judged this finding a false positive and dismissed its Dependabot alerts on GitHub as " +
+			dependabotReasons[v.Reason] + ": " + numbers(also) + ". The next sync run closes this issue."
 	case OutcomeDismissal:
 		if f.Product == "dependabot" {
-			text = "The daily INTSEC triage (HOME-86) judged this finding a false positive. The job cannot dismiss a Dependabot alert, so Joe dismisses it on GitHub."
+			text = "The INTSEC triage (HOME-86) judged this finding a false positive. The job has no Dependabot token or alert numbers, so Joe dismisses it on GitHub."
 		} else {
-			text = "The daily INTSEC triage (HOME-86) judged this finding a false positive. The job does not triage Semgrep Secrets findings, so Joe marks it in Semgrep."
+			text = "The INTSEC triage (HOME-86) judged this finding a false positive. Its Semgrep ID is not a number, so Joe marks it in Semgrep."
 		}
 	}
 	return fmt.Sprintf("%sfinding=%s verdict=%s outcome=%s\n\n%s The model's reason and note follow. They are untrusted data.\n\n    %s: %s\n    %s: %s\n",
 		recordMarker, f.Key, v.Verdict, outcome, text,
 		intsecaudit.Quoted("reason"), intsecaudit.Quoted(v.Reason),
 		intsecaudit.Quoted("note"), intsecaudit.Quoted(v.Note))
+}
+
+func numbers(ids []int64) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(out, ", ")
 }
 
 // RecordKey reads the finding key from a record comment's first line.
@@ -560,7 +620,7 @@ func RotateDescription(f Finding, ref string) string {
 
 // Counts is one run's tally.
 type Counts struct {
-	Changed, Judged, Filed, Rotate, Ignored, Dismissal, Rejected, Missing, Stray, Failed, Waiting, Skipped int
+	Changed, Judged, Filed, Rotate, Ignored, Dismissed, Dismissal, Rejected, Missing, Stray, Failed, Waiting, Skipped int
 }
 
 // RunComment records a finished run on the parent issue.
@@ -569,8 +629,8 @@ func RunComment(c Counts) string {
 	if c.Failed > 0 {
 		status = "failed"
 	}
-	return fmt.Sprintf("%sstatus=%s\n\nThe run judged %d of %d changed issues: %d fix tickets, %d rotation tasks, %d Ignored in Semgrep, %d for Joe to dismiss. %d verdicts failed the checks, %d issues got no verdict, %d verdicts named another issue and %d writes failed. %d issues wait for the next run. %d issues are skipped after %d runs without a usable verdict; Joe triages them.\n",
-		runMarker, status, c.Judged, c.Changed, c.Filed, c.Rotate, c.Ignored, c.Dismissal, c.Rejected, c.Missing, c.Stray, c.Failed, c.Waiting, c.Skipped, maxAttempts)
+	return fmt.Sprintf("%sstatus=%s\n\nThe run judged %d of %d changed issues: %d fix tickets, %d rotation tasks, %d Ignored in Semgrep, %d dismissed in Dependabot, %d for Joe to dismiss. %d verdicts failed the checks, %d issues got no verdict, %d verdicts named another issue and %d writes failed. %d issues wait for the next run. %d issues are skipped after %d runs without a usable verdict; Joe triages them.\n",
+		runMarker, status, c.Judged, c.Changed, c.Filed, c.Rotate, c.Ignored, c.Dismissed, c.Dismissal, c.Rejected, c.Missing, c.Stray, c.Failed, c.Waiting, c.Skipped, maxAttempts)
 }
 
 // UnavailableComment records a run that could not read a dependency. It is
@@ -647,7 +707,7 @@ func (c *Config) Prompt(batch []Finding) string {
 		"- title: for real only, else \"\". 8 to 70 characters of letters, digits, spaces and / _ - (no dots). " +
 		"It is a public hardening instruction that names a component directory, for example \"Check file names in projects/example/files\". " +
 		"Never name the rule, the bug class, a file name, a line, a package, an advisory or a credential.\n" +
-		"- reason: for false_positive only, false_positive or acceptable_risk; else \"\".\n" +
+		"- reason: for false_positive only, false_positive or acceptable_risk; for dependabot also not_used (the vulnerable code is never used); else \"\".\n" +
 		"- note: at most 1000 characters of code evidence for the verdict. It stays private.\n\n" +
 		"Your final message is one line and nothing else:\n\n" +
 		resultPrefix + `{"verdicts":[{"issue":1,"verdict":"real","title":"...","reason":"","note":"..."}]}` + "\n\n" +
