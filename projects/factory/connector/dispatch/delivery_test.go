@@ -72,6 +72,8 @@ type fakeGitHub struct {
 	baseReads        []string
 	baseErr          error
 	branchErr        map[string]error
+	// removals are the latest merge queue removal of each PR (HOME-1513).
+	removals map[int]*github.MergeQueueRemoval
 	// onEnqueue runs as an enqueue is accepted.
 	onEnqueue func()
 	onChecks  func()

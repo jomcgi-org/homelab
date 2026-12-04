@@ -1,0 +1,200 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "merge_queue.tla",
+  "anchors": [
+    {
+      "name": "Enqueue",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "gateOpen",
+      "body": "sha256:e18398f0e34370ee08b61abf7986fe738ce462dda83f21afe281e93e9ec4b4e9",
+      "callee_slice": "sha256:b84f338f971489db52b59b754230744fcab1279a7d76808aeaed65135d7faab2",
+      "callees": {
+        "reviewedActivation": "sha256:758d9128e7acae7b48d5c4f1e8a986874a373eef7fc0d111308d68f853ae16ef",
+        "succeeded": "sha256:6cf02055e157d86d748dae25fa8553533384781ad3f405b66254db0a10d47b8e"
+      }
+    },
+    {
+      "name": "Enqueue",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery.go",
+      "symbol": "Store.MarkEnqueued",
+      "body": "sha256:766b08129839f13f364871cf30afee3835efc9ff044a30f6853e47812eb1711a",
+      "callee_slice": "sha256:6a155ceae546e4a70a9d52ad08dea306120a95dc217405941e861ee159c897dd",
+      "callees": {
+        "Store.moveLive": "sha256:f13af14624569ad8ed22d4a523643c9126072802467c5b82e6656fa5a47f5113"
+      }
+    },
+    {
+      "name": "Dequeue",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.stoppedPR",
+      "body": "sha256:4dfa765dabc673a4c8d123fc1298801056caf77f5ff729be273759a99a4e2d61",
+      "callee_slice": "sha256:299f5c0aa2f2875c53ac1c596145c512052355cfb111bce69686d342415324da",
+      "callees": {
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.merged": "sha256:1f1bd2f9cdb029585060bcc05f059f3209d68d891a6c4999f2d34fa8de5e4615",
+        "Engine.startQueueAction": "sha256:80da41f068279975f4433cd00293f6df5d78f9697e9af6f30104bfa5363a8f39"
+      }
+    },
+    {
+      "name": "Requeue",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/queue_removal.go",
+      "symbol": "Engine.requeueAfterRemoval",
+      "body": "sha256:2d0d98c57304222e02c84800ab568c1672421264a8924cb78a02e23bc1fa6491",
+      "callee_slice": "sha256:9ed9e9e876b03a4442e32891c63bbc717292f6647d4195a26e8c816abd2ffa63",
+      "callees": {
+        "Engine.beginEjectionRead": "sha256:684ae2ffe1b55e3cc711208d8176aacf687f72a708a39ae6e50f7343900dbae4",
+        "Engine.enqueued": "sha256:5fcc537f17f25e9706b046feda285cc557bc4902a34c7234278c5ff6db337272",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.startQueueAction": "sha256:80da41f068279975f4433cd00293f6df5d78f9697e9af6f30104bfa5363a8f39",
+        "gateOpen": "sha256:e18398f0e34370ee08b61abf7986fe738ce462dda83f21afe281e93e9ec4b4e9",
+        "removalReasonLabel": "sha256:6ecb22e040643565fdced20c24ac74ea0fe3781fe7cac807d2745fd02696f02e",
+        "requeueKey": "sha256:36ebd94c5517b1f4cd7187b5e27ec6ed607619398cd748675618bbc9fd307003",
+        "short": "sha256:43bdddee73e3e4235667ff1c6ef82e40e38ec461c884f32f47273c06db91b413"
+      }
+    },
+    {
+      "name": "Requeue",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/queue_removal.go",
+      "symbol": "Engine.requeueCount",
+      "body": "sha256:1b0a2e8fcd9efd613fe166b1965f56a1a3fbf1eeca2d366695401890dde8e140",
+      "callee_slice": "sha256:e4ec6c348ec052804b49f247dcabc55d3885ad494a0ddc62fa3b37a5f03e2ea4",
+      "callees": {
+        "requeueKey": "sha256:36ebd94c5517b1f4cd7187b5e27ec6ed607619398cd748675618bbc9fd307003"
+      }
+    },
+    {
+      "name": "Eject",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.ejected",
+      "body": "sha256:b307e2958c04921495b4f4c8c0df61884488ac85de8edcdc31cecd8f444cc848",
+      "callee_slice": "sha256:a92d009e1989f4e1a22f68a81cf4e7dcad0e0d341dab2dad4f22d6390b9a7dd8",
+      "callees": {
+        "Engine.beginEjectionRead": "sha256:684ae2ffe1b55e3cc711208d8176aacf687f72a708a39ae6e50f7343900dbae4",
+        "Engine.deliveryDetail": "sha256:0cfecd7380ab54bf278e172c418d60f85cc1e5333b288698518949166b279629",
+        "Engine.dispatchReviewRound": "sha256:c906ce508be959f10c95b4ed27f47edace785efbe26568e865931824d412b328",
+        "Engine.ejectionFeedback": "sha256:7ba14bf08923625995c62f3ec57eb114686f6618489c4285415a00a4b9856906",
+        "Engine.merged": "sha256:1f1bd2f9cdb029585060bcc05f059f3209d68d891a6c4999f2d34fa8de5e4615",
+        "Engine.queueHeadChanged": "sha256:4c15b4545a8f9dc8650f73f82e78287f438f127498536a0785a65cfaf2edc645",
+        "Engine.queueRemoval": "sha256:8ccf15d32f428a1e84cd8003ad417c296eba689991528c386e7bc898f2b87253",
+        "Engine.readIssueStopped": "sha256:b877cdfeebb4ddae687772031af3c233dc003f200b642d60040a6c4f9c1b94d3",
+        "Engine.requeueAfterRemoval": "sha256:2d0d98c57304222e02c84800ab568c1672421264a8924cb78a02e23bc1fa6491",
+        "Engine.requeueCount": "sha256:1b0a2e8fcd9efd613fe166b1965f56a1a3fbf1eeca2d366695401890dde8e140",
+        "Engine.reviewRoundLimit": "sha256:fb3faa18a7931a0624a3eafe1bc1ae5a385d658cbfb7fe2513b235b54d3dfa46",
+        "Engine.startQueueAction": "sha256:80da41f068279975f4433cd00293f6df5d78f9697e9af6f30104bfa5363a8f39",
+        "Engine.startRebaseRound": "sha256:7ff2df0399600556ca800fe971cdee9faac64f15caf7692991b9c372fdb8868e",
+        "Engine.startReviewRound": "sha256:bb7293c2af3b8021fc947604f9465c4aa5436219b017e2797f8ed40d0635dbcd",
+        "Engine.stopWork": "sha256:b35cc0648f006778fdf1693392a819ad58ff329a0b309f6067acb3d7805cb50c",
+        "Engine.stoppedPR": "sha256:4dfa765dabc673a4c8d123fc1298801056caf77f5ff729be273759a99a4e2d61",
+        "conflictEvent": "sha256:db95e4e08365221fe58c293755aa7562997610683d7cc4f8aec8230984cc188c",
+        "conflictFeedback": "sha256:159d56aa1019ce99d3ff38d69db7c26b2419df0e12e1ffb8e41499b0eb0ed1eb",
+        "hasHumanLabel": "sha256:00b0ecf941f10dbc0a258ca7e645e2fde9483d633a6fe641b9aa87b2ff52bf5f",
+        "queueRemovalClass": "sha256:742ba1534db750c7c429c5cb67ff2ee79b806067dbc94416a75c7742da067999",
+        "rebuildFeedback": "sha256:b43dcbc81dbfd12b5757aa9220319a2721e8eb93023990c7c9d49ac131d72964",
+        "removalReasonLabel": "sha256:6ecb22e040643565fdced20c24ac74ea0fe3781fe7cac807d2745fd02696f02e",
+        "reviewerHumanHold": "sha256:21ea66b3019a912e2d5e07c2ef9cfb0e97d8ae295ada7e3586aa6b3833e9e5a3",
+        "roundPrompt": "sha256:fcc73f5af546c00e8d571537efcc0546a14185636ccc1faab242655653493b07",
+        "short": "sha256:43bdddee73e3e4235667ff1c6ef82e40e38ec461c884f32f47273c06db91b413"
+      }
+    },
+    {
+      "name": "Eject",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/queue_removal.go",
+      "symbol": "queueRemovalClass",
+      "body": "sha256:742ba1534db750c7c429c5cb67ff2ee79b806067dbc94416a75c7742da067999",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Eject",
+      "kind": "action",
+      "file": "projects/factory/connector/store/delivery.go",
+      "symbol": "Store.MarkEjected",
+      "body": "sha256:02b9cbf5ce538920d100d2f9eb65765679d31d42bc9eb605f1e7c073f5d58490",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "CoderIdle",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.idleRound",
+      "body": "sha256:384b8ffde11c8974543fbbbd9065f23dc42754a97faa1dab891a79fcc95fa304",
+      "callee_slice": "sha256:045e8b7602834749e4a61e1645d7ff8e528ca90f65b353600cc871d1b11350ed",
+      "callees": {
+        "Engine.retryIdleRound": "sha256:cae9c4d86c89fd46bc0016e555242a6f11d2acff044bddb430593e0d6ad18a2e",
+        "short": "sha256:43bdddee73e3e4235667ff1c6ef82e40e38ec461c884f32f47273c06db91b413"
+      }
+    },
+    {
+      "name": "HeadEvent",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.reviewEvents",
+      "body": "sha256:04926f8a660db263d3cbccf645a3ccd53ff3cf525803606f3bbf150087492d03",
+      "callee_slice": "sha256:5ce0383ee53aca15ddf11e68acdde5f00922d23c4456527af106f0ff184d098c",
+      "callees": {
+        "Engine.ciFailures": "sha256:8cc7d0b4c9996707fcc829459ca35918955e207b8826a9fd824456c06dc02d94",
+        "Engine.dispatchReviewRound": "sha256:c906ce508be959f10c95b4ed27f47edace785efbe26568e865931824d412b328",
+        "Engine.enqueueGoalReasons": "sha256:c708286f2c3428facaee94cae6418cae85c9b547684189399e056246d88b780f",
+        "Engine.goalReasons": "sha256:071ed6aa32d7cce6f15907a922324594f7ec517f8b6ca0931f0020492a51f943",
+        "Engine.issueStopped": "sha256:ba5fd8ec6cc80591b249ecf9f49e5bbdf5a06d8d31e16f0397de3ba6f40f368d",
+        "Engine.reviewRoundLimit": "sha256:fb3faa18a7931a0624a3eafe1bc1ae5a385d658cbfb7fe2513b235b54d3dfa46",
+        "Engine.startRebaseRound": "sha256:7ff2df0399600556ca800fe971cdee9faac64f15caf7692991b9c372fdb8868e",
+        "Engine.startReviewRound": "sha256:bb7293c2af3b8021fc947604f9465c4aa5436219b017e2797f8ed40d0635dbcd",
+        "Engine.startSplitRound": "sha256:ab369a4ffee9b84a24dce22da7c0d1fcc3fdd0aad853843391f4ac5b57adf9a3",
+        "Engine.stopWork": "sha256:b35cc0648f006778fdf1693392a819ad58ff329a0b309f6067acb3d7805cb50c",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "conflictEvent": "sha256:db95e4e08365221fe58c293755aa7562997610683d7cc4f8aec8230984cc188c",
+        "conflictFeedback": "sha256:159d56aa1019ce99d3ff38d69db7c26b2419df0e12e1ffb8e41499b0eb0ed1eb",
+        "failedConclusion": "sha256:b0f354a69b039432f4bea4be6c8bc6d03bc44ad42c086377e80c7a54780f3cc7",
+        "goalReasonsPrompt": "sha256:a60b63b3345e2a4d61a4bb88e865adcb458e64413ab7dea58457c7a1fbaf9838",
+        "reviewedActivation": "sha256:758d9128e7acae7b48d5c4f1e8a986874a373eef7fc0d111308d68f853ae16ef",
+        "reviewerGoal": "sha256:ca385cc478d3c159e0b111d60a684fb2a7b39dd5f5cb752a289b99d95efd2805",
+        "reviewerHumanHold": "sha256:21ea66b3019a912e2d5e07c2ef9cfb0e97d8ae295ada7e3586aa6b3833e9e5a3",
+        "reviewerSplit": "sha256:122e56c1306986d5d0872d7f5331e4b6950c294eb83279929a80f8cda9740577",
+        "roundCommentScope": "sha256:ca65f2987faaf8cfdcbb8c4c7bd8fb5dad7ebbf3bb4653cad6fa0798e309e03a",
+        "roundPrompt": "sha256:fcc73f5af546c00e8d571537efcc0546a14185636ccc1faab242655653493b07",
+        "succeeded": "sha256:6cf02055e157d86d748dae25fa8553533384781ad3f405b66254db0a10d47b8e"
+      }
+    },
+    {
+      "name": "HumanPush",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/delivery.go",
+      "symbol": "Engine.queueHeadChanged",
+      "body": "sha256:4c15b4545a8f9dc8650f73f82e78287f438f127498536a0785a65cfaf2edc645",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "R1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/queue_removal.go",
+      "symbol": "Engine.queueRemoval",
+      "body": "sha256:8ccf15d32f428a1e84cd8003ad417c296eba689991528c386e7bc898f2b87253",
+      "callee_slice": "sha256:c581ce7a2c789aeb66ca3948cc26692562a1fc295725b6ad264f15015738371f",
+      "callees": {
+        "Engine.beginEjectionRead": "sha256:684ae2ffe1b55e3cc711208d8176aacf687f72a708a39ae6e50f7343900dbae4"
+      }
+    },
+    {
+      "name": "R2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/queue_removal.go",
+      "symbol": "Engine.requeueCount",
+      "body": "sha256:1b0a2e8fcd9efd613fe166b1965f56a1a3fbf1eeca2d366695401890dde8e140",
+      "callee_slice": "sha256:e4ec6c348ec052804b49f247dcabc55d3885ad494a0ddc62fa3b37a5f03e2ea4",
+      "callees": {
+        "requeueKey": "sha256:36ebd94c5517b1f4cd7187b5e27ec6ed607619398cd748675618bbc9fd307003"
+      }
+    }
+  ]
+}

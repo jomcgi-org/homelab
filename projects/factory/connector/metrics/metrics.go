@@ -30,6 +30,8 @@ type Metrics struct {
 	IdleRounds            prometheus.Counter
 	IdleRetries           prometheus.Counter
 	MergeQueue            *prometheus.CounterVec // outcome
+	QueueRemovals         *prometheus.CounterVec // reason, action
+	QueueParks            prometheus.Counter
 	CILogReads            *prometheus.CounterVec // outcome
 	GoalReasonReads       *prometheus.CounterVec // outcome
 	SessionRecoveries     *prometheus.CounterVec // kind
@@ -179,6 +181,14 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_merge_queue_total",
 			Help: "Merge queue outcomes (enqueued, enqueue_error, ejected, merged).",
 		}, []string{"outcome"}),
+		QueueRemovals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_merge_queue_removals_total",
+			Help: "Merge queue removals by GitHub reason and the connector's action (requeued, rebase_round, review_round, capped, round_limit, held). capped and round_limit need a person.",
+		}, []string{"reason", "action"}),
+		QueueParks: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "factory_connector_merge_queue_parks_total",
+			Help: "Rounds that ended without a new commit on a head the merge queue removed, or that conflicts, so the PR needs a person.",
+		}),
 		SessionRecoveries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "factory_connector_session_recoveries_total",
 			Help: "kagent session recoveries by kind (revert, replace).",
@@ -251,7 +261,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
-			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
+			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag)
 	}
 	return m
