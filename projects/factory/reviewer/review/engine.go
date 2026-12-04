@@ -2956,6 +2956,7 @@ func mergeInheritedState(merged *State, st State) {
 	merged.Incomplete = merged.Incomplete || st.Incomplete
 	merged.Overflow = merged.Overflow || st.Overflow
 	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
+	merged.DeferredMedium = mergeFindings(merged.DeferredMedium, st.DeferredMedium)
 	merged.Capped = mergeFindings(merged.Capped, st.Capped)
 	// A blocker on any shared head needs accounting at its highest severity.
 	merged.Capped = slices.DeleteFunc(merged.Capped, func(f Finding) bool {
