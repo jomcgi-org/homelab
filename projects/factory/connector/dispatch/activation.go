@@ -14,6 +14,7 @@ import (
 )
 
 const activationFeedback = "End the head commit with exactly one Activation trailer. Use Activation: none if nothing remains to make the issue's goal live. " +
+	"Merge, CI publish, chart write-back and Argo CD sync are automatic. Use Activation: none when only these steps remain. " +
 	"Use a pending Activation: step only when the diff implements the criterion behind a switch it ships off by default, such as a disabled flag or suspended schedule. " +
 	"Name the switch, who or what turns it on, and the check to run afterward. Record the enabling precondition even when documented elsewhere. " +
 	"Unfinished implementation is never an activation step. Report each unmet \"Done when\" line in the final message. Add the trailer and push a new head."

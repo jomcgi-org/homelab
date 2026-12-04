@@ -1233,6 +1233,11 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
         (_CHART_DIR / "testdata/activation.rendered.txt").read_text().rstrip("\n")
     )
     expected_guidance = " ".join(activation.split())
+    assert (
+        "Merge, CI publish, chart write-back and Argo CD sync are automatic."
+        in expected_guidance
+    )
+    assert "Use Activation: none when only these steps remain." in expected_guidance
     assert "a switch it ships off by default" in expected_guidance
     assert (
         "Name the switch, who or what turns it on, and the check to run afterward"
