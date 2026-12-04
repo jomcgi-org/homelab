@@ -744,36 +744,45 @@ test("the Job verifies warm-cache controls before any cache write", async () => 
   );
 });
 
-test("rollback verifies renamed cache rule removal before deleting only Scotland rate limits", async () => {
-  const { rulesFile, afterCacheRemoval } = scotlandPolicy({
-    ...RULES,
-    scotlandRollbackDigest: null,
+for (const conflict of [false, true]) {
+  test(`rollback removes only Scotland rate limits (route conflict: ${conflict})`, async () => {
+    const { rulesFile, afterCacheRemoval } = scotlandPolicy({
+      ...RULES,
+      scotlandRollbackDigest: null,
+    });
+    const zone = fakeZone({
+      routes: conflict
+        ? [{ pattern: "jomcgi.dev/cv", script: "other-worker" }]
+        : [],
+      rules: [
+        ...rulesFile.rules,
+        { ...rulesFile.stagedRules[0], description: "renamed", id: "scotland" },
+      ],
+    });
+    const unrelated = { ref: "other", id: "other" };
+    let limits = [
+      ...phases.http_ratelimit.map((rule) => ({ ref: rule.ref, id: rule.ref })),
+      unrelated,
+    ];
+    let reads = 0;
+    const call = async (method, path, body) => {
+      if (path.endsWith("/http_ratelimit/entrypoint")) {
+        assert.deepEqual(zone.state.rules, rulesFile.rules);
+        reads++;
+        return result({ id: "rate", rules: limits });
+      }
+      if (method === "DELETE" && path.includes("/rulesets/rate/rules/")) {
+        limits = limits.filter((rule) => rule.id !== path.split("/").at(-1));
+        return result({});
+      }
+      return zone.call(method, path, body);
+    };
+    const rollback = apply(call, routesFile(["jomcgi.dev/cv"]), rulesFile, {
+      afterCacheRemoval,
+    });
+    if (conflict) await assert.rejects(rollback, /belongs to another Worker/);
+    else await rollback;
+    assert.deepEqual(limits, [unrelated]);
+    assert.equal(reads, 2);
   });
-  const zone = fakeZone({
-    rules: [
-      ...rulesFile.rules,
-      { ...rulesFile.stagedRules[0], description: "renamed", id: "scotland" },
-    ],
-  });
-  const unrelated = { ref: "other", id: "other" };
-  let limits = [
-    ...phases.http_ratelimit.map((rule) => ({ ref: rule.ref, id: rule.ref })),
-    unrelated,
-  ];
-  let reads = 0;
-  const call = async (method, path, body) => {
-    if (path.endsWith("/http_ratelimit/entrypoint")) {
-      assert.deepEqual(zone.state.rules, rulesFile.rules);
-      reads++;
-      return result({ id: "rate", rules: limits });
-    }
-    if (method === "DELETE" && path.includes("/rulesets/rate/rules/")) {
-      limits = limits.filter((rule) => rule.id !== path.split("/").at(-1));
-      return result({});
-    }
-    return zone.call(method, path, body);
-  };
-  await apply(call, routesFile([]), rulesFile, { afterCacheRemoval });
-  assert.deepEqual(limits, [unrelated]);
-  assert.equal(reads, 2);
-});
+}
