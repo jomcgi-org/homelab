@@ -98,6 +98,14 @@ tla_spec_tests(
             "invariant": "NoFreshSession",
             "witness": True,
         },
+        # Non-vacuity: the healer must revert a wedged session (HOME-1536).
+        {
+            "name": "session_slots_heal_witness_test",
+            "cfg": "session_slots_heal_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoHealedSession",
+            "witness": True,
+        },
     ] + [
         {
             "name": "session_slots_bug_%s_test" % bug,
@@ -109,6 +117,7 @@ tla_spec_tests(
             ("same_session_retry", "SlotProgresses"),
             ("pool_only_atelet", "SlotProgresses"),
             ("send_after_fence", "NoSendToFenced"),
+            ("no_healer", "WedgeResolves"),
         ]
     ],
 )

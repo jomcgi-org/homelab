@@ -445,6 +445,9 @@ func runRevert(log *slog.Logger) error {
 		defer sessions.Close()
 		backend := revertBackend{actors: db, pods: pods, sessions: sessions}
 		backend.discover = backend.targets
+		if os.Getenv("RUNBOOK_HEAL") == "true" {
+			startHealer(owner, db, sessions, source, log)
+		}
 		backend.poll(owner, source, nil, log)
 		return nil
 	}

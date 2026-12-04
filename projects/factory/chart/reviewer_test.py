@@ -383,7 +383,16 @@ def test_one_kept_identity_and_private_image() -> None:
         "kagent-token",
         "runbook-api",
     ]
-    assert [e["name"] for e in owner["env"]] == ["RUNBOOK_OWNER", "KAGENT_AUTHORITY"]
+    assert [e["name"] for e in owner["env"]] == [
+        "RUNBOOK_OWNER",
+        "KAGENT_AUTHORITY",
+        "RUNBOOK_HEAL",
+    ]
+    # Self-healing of wedged sessions is on by default (HOME-1536).
+    assert {e["name"]: e["value"] for e in owner["env"]}["RUNBOOK_HEAL"] == "true"
+    assert owner["ports"] == [
+        {"name": "heal-metrics", "containerPort": 9091, "protocol": "TCP"}
+    ]
     assert owner["env"][0]["value"] == "factory-reviewer"
     container = _reviewer(docs)
     assert (

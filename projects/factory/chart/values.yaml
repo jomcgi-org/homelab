@@ -2257,6 +2257,10 @@ semgrepSync:
 
 runbookRevert:
   enabled: false
+  # Each creator's runbook owner also reverts sessions wedged by a crashed
+  # suspend: after 10 min, at most 3 tries with backoff, never a delete
+  # (HOME-1536). Metrics on port 9091 (scrape job factory-runbook-heal).
+  heal: true
 
 githubReceiver:
   enabled: false

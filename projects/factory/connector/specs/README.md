@@ -161,6 +161,7 @@ A model of coder slots and the kagent session lifecycle (HOME-1516). On
 | `SlotsWithinCap` | The busy-slot count never exceeds `Cap`. |
 | `NoSendToFenced` | A session that an operator attested fenced never receives a send. |
 | `SlotProgresses` | A busy run spends at most `StallBound` connector steps without progress: an accepted send, a fresh session or a closed run. |
+| `WedgeResolves` | A wedged session (a crashed suspend's quiescence claim) is reverted, or surfaced to a person, within `HealTries` passes of the runbook owner's healer (HOME-1536). Each pass is one healer step, which runs every minute, so the bound is a bound on time under weak fairness. |
 
 `SlotProgresses` is bounded liveness. A slot held forever by a run whose
 session refuses all sends or cannot be deleted needs an unbounded stall, so
@@ -175,10 +176,23 @@ needs `StallBound = 2 * Budget + 1`: TLC finds a violation at 2.
 | `session_slots_bug_same_session_retry.cfg` | The retry after a refused budget goes to the same session, as before HOME-1516. | `SlotProgresses` |
 | `session_slots_bug_pool_only_atelet.cfg` | A node leaves the agent pool and keeps no atelet, as after #9375. The force delete of a stuck turn there never finishes. | `SlotProgresses` |
 | `session_slots_bug_send_after_fence.cfg` | After an attested hold, the retry goes to the fenced session. | `NoSendToFenced` |
+| `session_slots_bug_no_healer.cfg` | No healer: a scale-down during a suspend (`ScaleDownMidSuspend`, 2026-12-04 07:40Z) or another crashed suspend wedges a session that nobody reverts or pages, as before HOME-1536. | `WedgeResolves` |
 
 ### Not modelled
 
 - Durations. One connector tick is one step, and kagent answers at once.
+- Unbounded crashes. `MaxWedges` bounds crashed suspends per behaviour: 2 in
+  CI (207,536 distinct states, 6 s), 3 checked by hand on 2026-12-04
+  (4,110,000 states, 45 s on four workers, no error). Each broken trace
+  needs at most two.
+- What `WedgeResolves` leaves out. In the fixed protocol it holds largely by
+  construction: `HealPass` stops at `HealTries` and surfaces the session.
+  The `healed` witness shows that reverts happen. The model does not cover
+  an Actor that stays SUSPENDING (the healer skips it, the reaper and the
+  alert cover it) or a crash and heal that repeat on one session beyond
+  `MaxWedges`.
+- The healer's in-memory try count. A restart of the runbook owner restarts
+  the schedule; `KagentSessionsWedged` still pages on the claim's age.
 - The attempt guard (`Store.attemptTx`). It refuses other writes for a run
   whose cancellation is pending, so on 2026-12-04 run -11908 also logged
   "attempt or work generation changed". The model lets only the

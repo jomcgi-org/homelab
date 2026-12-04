@@ -16,6 +16,7 @@ go_library(
     srcs = [
         "capacity.go",
         "census.go",
+        "crashed.go",
         "lease.go",
         "protect.go",
         "reaper.go",
@@ -38,6 +39,7 @@ go_test(
     srcs = [
         "capacity_test.go",
         "census_test.go",
+        "crashed_test.go",
         "lease_test.go",
         "protect_test.go",
         "reaper_test.go",

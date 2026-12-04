@@ -82,6 +82,29 @@ spec:
         - ports:
             - port: "9090"
               protocol: TCP
+            # The runbook owner's heal metrics (HOME-1536).
+            - port: "9091"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: prometheus-scrape-factory-reviewer-runbook
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: factory
+      app.kubernetes.io/name: factory-reviewer-runbook
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            # The runbook owner's heal metrics (HOME-1536).
+            - port: "9091"
+              protocol: TCP
 
 ---
 apiVersion: cilium.io/v2
