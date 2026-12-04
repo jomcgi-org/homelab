@@ -224,6 +224,7 @@ actions:
             bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
               --test_arg='-test.run=^(TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
               --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
+              --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test/test[.]log$' \
               --test_timeout=5100 --flaky_test_attempts=1 --test_output=errors
             dispatch_log=bazel-testlogs/projects/factory/connector/dispatch/dispatch_test/test.log
             for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do

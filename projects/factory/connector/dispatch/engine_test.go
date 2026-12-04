@@ -1136,6 +1136,8 @@ func TestLegacyPlaceholderWaitsForIssueBeforeRetry(t *testing.T) {
 		for _, status := range []int{401, 403, 404, 422, 503} {
 			t.Run(fmt.Sprintf("sends=%d/status=%d", sendsBeforeUpgrade, status), func(t *testing.T) {
 				v := newEnv(t)
+				// Reconciliation advances the fixture clock. Record the refusal first
+				// so the next retry is due at the expected time.
 				v.finishAdmission = true
 				// Exercise a tick that yields before the initial send is recorded.
 				v.cfg.AdmissionBudget = time.Nanosecond
