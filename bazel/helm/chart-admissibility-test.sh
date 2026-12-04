@@ -39,6 +39,7 @@ fi
 # rendered charts are extracted and validated by the same mechanism.
 REQUIRED_CRD_SCHEMAS=(
 	"argoproj.io/application_v1alpha1.json"
+	"db.atlasgo.io/atlasmigration_v1alpha1.json"
 	"gateway.envoyproxy.io/backendtrafficpolicy_v1alpha1.json"
 	"gateway.networking.k8s.io/httproute_v1.json"
 	"kargo.akuity.io/project_v1alpha1.json"
@@ -69,25 +70,6 @@ KUBECONFORM_ARGS=(
 	# above to validate every custom resource they define.
 	-skip "apiextensions.k8s.io/v1/CustomResourceDefinition"
 )
-
-# The retired operator has no pinned schema. If a chart starts rendering its
-# resources again, validation must surface the missing schema.
-if atlas_output=$(
-	"$KUBECONFORM" "${KUBECONFORM_ARGS[@]}" - 2>&1 <<'YAML'
-apiVersion: db.atlasgo.io/v1alpha1
-kind: AtlasMigration
-metadata:
-  name: missing-schema-control
-YAML
-); then
-	echo "negative control accepted AtlasMigration without a schema"
-	exit 1
-fi
-if ! grep -Fiq 'could not find schema for AtlasMigration' <<<"$atlas_output"; then
-	echo "missing-schema control failed for an unexpected reason"
-	echo "$atlas_output"
-	exit 1
-fi
 
 failures=0
 for manifest in "${MANIFESTS[@]}"; do
