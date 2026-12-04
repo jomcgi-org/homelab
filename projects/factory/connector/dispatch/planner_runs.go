@@ -878,9 +878,24 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 		if raw, err = json.Marshal(data); err != nil {
 			return "", err
 		}
+		// The snapshot's to_judge rows start their judgment window in the
+		// same transaction (HOME-1520), so a candidate lapses only after the
+		// planner was shown it.
+		var shown []string
+		if enc, ok := data[planner.InputDeliveryMetrics]; ok {
+			if shown, err = store.EscapeKeysToJudge(enc); err != nil {
+				return "", err
+			}
+		}
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, "UPDATE planner_run SET input_snapshot=$2 WHERE run_id=$1 AND input_snapshot IS NULL", r.ID, string(raw))
-			return err
+			res, err := tx.ExecContext(ctx, "UPDATE planner_run SET input_snapshot=$2 WHERE run_id=$1 AND input_snapshot IS NULL", r.ID, string(raw))
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return err
+			}
+			return store.MarkEscapesShown(ctx, tx, shown, e.cfg.Now())
 		}); err != nil {
 			return "", err
 		}

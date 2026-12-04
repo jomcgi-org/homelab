@@ -280,6 +280,10 @@ type Engine struct {
 	manualGoal       *ManualGoalFeedback
 	manualGoalPoll   time.Time
 	manualGoalCursor map[string]int
+	// escapeHour and escapeReads are the escaped-defect loop's read budget:
+	// the reads since escapeHour began (escapes.go). Only that loop uses them.
+	escapeHour  time.Time
+	escapeReads int
 }
 
 // New builds an engine. A nil gh leaves delivery (PRs, review and merge) off.

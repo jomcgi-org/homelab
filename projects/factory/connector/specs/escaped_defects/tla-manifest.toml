@@ -1,0 +1,103 @@
+spec = "escaped_defects.tla"
+
+[[anchor]]
+name = "Begin"
+kind = "action"
+file = "projects/factory/connector/dispatch/escapes.go"
+symbol = "Engine.checkEscapedDefects"
+
+[[anchor]]
+name = "Record"
+kind = "action"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "RecordEscapes"
+
+[[anchor]]
+name = "Record"
+kind = "action"
+file = "projects/factory/connector/dispatch/escapes.go"
+symbol = "classifyEscape"
+
+[[anchor]]
+name = "Advance"
+kind = "action"
+file = "projects/factory/connector/dispatch/escapes.go"
+symbol = "Engine.checkEscapedDefects"
+
+[[anchor]]
+name = "Report"
+kind = "action"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "Store.escapeMetrics"
+
+[[anchor]]
+name = "Report"
+kind = "action"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "escapeWeekComplete"
+
+[[anchor]]
+name = "Report"
+kind = "action"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "MarkEscapesShown"
+
+[[anchor]]
+name = "Report"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner_runs.go"
+symbol = "Engine.plannerInputs"
+
+[[anchor]]
+name = "Propose"
+kind = "action"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "EscapeState"
+
+[[anchor]]
+name = "Lapse"
+kind = "action"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "EscapeJudgeWindow"
+
+[[anchor]]
+name = "AddCase"
+kind = "action"
+file = "projects/factory/reviewer/eval/score.py"
+symbol = "check_cases"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/escapes.go"
+symbol = "escapeLag"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/escapes.go"
+symbol = "Engine.findEscapes"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/escapes.go"
+symbol = "blamedTo"
+
+[[anchor]]
+name = "A4"
+kind = "assumption"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "EscapeFingerprint"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/factory/connector/store/escapes.go"
+symbol = "EscapeFingerprint"
+
+[[anchor]]
+name = "A6"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/planner_runs.go"
+symbol = "Engine.plannerInputs"

@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "escaped_defects.tla",
+  "anchors": [
+    {
+      "name": "Begin",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/escapes.go",
+      "symbol": "Engine.checkEscapedDefects",
+      "body": "sha256:c1b147a25d5c68d97734f2b50f29b22b368e74fa77c7b8f196f65e5ea38aad20",
+      "callee_slice": "sha256:884eadc221f18fe67bb87fc69666b4c22c565d24cbf8381b3816ae8ead108038",
+      "callees": {
+        "Engine.findEscapes": "sha256:10e4e2cfce3b0a98663b2427301e64b15d1d72c391c49d3122e164bba312d8d8",
+        "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1",
+        "interval": "sha256:93782093f3b4b66adfdb0e9fa459fc0e6859eda9df6ed89fc28ab34af5b7d608"
+      }
+    },
+    {
+      "name": "Record",
+      "kind": "action",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "RecordEscapes",
+      "body": "sha256:92de7a29cc8fc25d7ac62c7b024d898ca13b065b83f2265baf4f3ce5d6ea767f",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Record",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/escapes.go",
+      "symbol": "classifyEscape",
+      "body": "sha256:f97ec05a994a3966cc5951c28729fb088a7e6be1465a72bfac50caca68faf4d5",
+      "callee_slice": "sha256:61075e6247806701202e2f7eeb5c962be6a3b12de5f101ed70debbdfcd038586",
+      "callees": {
+        "containsKey": "sha256:90235bc4312d52ff36918bf07d8e9898f525f02b7c37b3bb77e7e25b7e1231f5",
+        "namesAny": "sha256:d7683a1908927e0fc82f834d8ad9b6f6b6352af1bbf5ec0113e7e602e8cdc299",
+        "short": "sha256:43bdddee73e3e4235667ff1c6ef82e40e38ec461c884f32f47273c06db91b413"
+      }
+    },
+    {
+      "name": "Advance",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/escapes.go",
+      "symbol": "Engine.checkEscapedDefects",
+      "body": "sha256:c1b147a25d5c68d97734f2b50f29b22b368e74fa77c7b8f196f65e5ea38aad20",
+      "callee_slice": "sha256:884eadc221f18fe67bb87fc69666b4c22c565d24cbf8381b3816ae8ead108038",
+      "callees": {
+        "Engine.findEscapes": "sha256:10e4e2cfce3b0a98663b2427301e64b15d1d72c391c49d3122e164bba312d8d8",
+        "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1",
+        "interval": "sha256:93782093f3b4b66adfdb0e9fa459fc0e6859eda9df6ed89fc28ab34af5b7d608"
+      }
+    },
+    {
+      "name": "Report",
+      "kind": "action",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "Store.escapeMetrics",
+      "body": "sha256:3a1ae8ed8b91569946335f1c512605fe27ae1acb8f4ae07b06cf288c8edcf507",
+      "callee_slice": "sha256:350dabf348791ce9e475e9f396e26a451b4da02625fd26e767e4501f66e5faec",
+      "callees": {
+        "EscapeKey": "sha256:fd0597489f5aa67e5d49e69b5b4a247bb94e48b8e7abdb6154f67ff348c8ba49",
+        "EscapeState": "sha256:c255e2f4b6e20b43671e844e9ef52ce5268b5dec4db85a7146e8f7d9f9cdf057",
+        "escapeWeekComplete": "sha256:c5f454d62b3e9f14810894cb8ee1d056f86706c95428c469111ca975395dad61",
+        "pgInterval": "sha256:b73b51d02678c3ce6abac8a78b53f8fe343b3018b9887105ee511b21d1466630",
+        "ptr": "sha256:f57468a04bf2905c5d654b328d3c3fc8e33f7df9dd6ecfdedaa5075e19d58578",
+        "round": "sha256:18c5143490ab426378154bd313cc41b469f7aa3374b39aeefba5b97e2eec28ba"
+      }
+    },
+    {
+      "name": "Report",
+      "kind": "action",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "escapeWeekComplete",
+      "body": "sha256:c5f454d62b3e9f14810894cb8ee1d056f86706c95428c469111ca975395dad61",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Report",
+      "kind": "action",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "MarkEscapesShown",
+      "body": "sha256:1c2810422761c579ef2d80d900e13330bf5ed04975f5ebb99833efb89f70b401",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Report",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner_runs.go",
+      "symbol": "Engine.plannerInputs",
+      "body": "sha256:6a64d2838fde311187ea7aed83f294ec52470f1545789f0bcea2532491458e7b",
+      "callee_slice": "sha256:3f21c1c990e2c2a28489f6ac26a3889d4d6adb59d1116ebb95e735b6856a908c",
+      "callees": {
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5"
+      }
+    },
+    {
+      "name": "Propose",
+      "kind": "action",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "EscapeState",
+      "body": "sha256:c255e2f4b6e20b43671e844e9ef52ce5268b5dec4db85a7146e8f7d9f9cdf057",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Lapse",
+      "kind": "action",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "EscapeJudgeWindow",
+      "body": "sha256:18ddfd344fe6d99ba44344d7cc0ca6bd0da05bbd3a449c8cd0f99a336211d7af",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "AddCase",
+      "kind": "action",
+      "file": "projects/factory/reviewer/eval/score.py",
+      "symbol": "check_cases",
+      "body": "sha256:2056e5d048bc56fbf6187894d262a3208d0800807ab684b8e71c5604b32b609d",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/escapes.go",
+      "symbol": "escapeLag",
+      "body": "sha256:39b2dc7accc03590346e211b67905116163db2bcfea40f6660bfff9097164ac8",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/escapes.go",
+      "symbol": "Engine.findEscapes",
+      "body": "sha256:10e4e2cfce3b0a98663b2427301e64b15d1d72c391c49d3122e164bba312d8d8",
+      "callee_slice": "sha256:61beb904b299a938ebb2833cad412c5cab0da4f209ed2bb10f21ba0b95ca86c9",
+      "callees": {
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "afterCursor": "sha256:788373c1eb0f6ad9663365e63ec88deb0cbcd4071302a2e999cd6e48094d993e",
+        "blamedTo": "sha256:5b4f471859cbd7eec5371f4bf7358aabb41dcda4642bfa53162bb7eab79bd634",
+        "classifyEscape": "sha256:f97ec05a994a3966cc5951c28729fb088a7e6be1465a72bfac50caca68faf4d5",
+        "deletedLines": "sha256:b90890a8c1ebbf6f851151eaa93f7adcde81e87c98bee04d46e0232df97cb3ee",
+        "generatedFile": "sha256:45990d67fee3d6f31608c69a1f5d075e5befe73c83164639dcdeed740ef966b6",
+        "short": "sha256:43bdddee73e3e4235667ff1c6ef82e40e38ec461c884f32f47273c06db91b413"
+      }
+    },
+    {
+      "name": "A3",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/escapes.go",
+      "symbol": "blamedTo",
+      "body": "sha256:5b4f471859cbd7eec5371f4bf7358aabb41dcda4642bfa53162bb7eab79bd634",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A4",
+      "kind": "assumption",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "EscapeFingerprint",
+      "body": "sha256:e3e6c00c2eef83f12a4703a83d85348b773f3dfbe0bc83d3a469c1ce4b091332",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A5",
+      "kind": "assumption",
+      "file": "projects/factory/connector/store/escapes.go",
+      "symbol": "EscapeFingerprint",
+      "body": "sha256:e3e6c00c2eef83f12a4703a83d85348b773f3dfbe0bc83d3a469c1ce4b091332",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A6",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/planner_runs.go",
+      "symbol": "Engine.plannerInputs",
+      "body": "sha256:6a64d2838fde311187ea7aed83f294ec52470f1545789f0bcea2532491458e7b",
+      "callee_slice": "sha256:3f21c1c990e2c2a28489f6ac26a3889d4d6adb59d1116ebb95e735b6856a908c",
+      "callees": {
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5"
+      }
+    }
+  ]
+}

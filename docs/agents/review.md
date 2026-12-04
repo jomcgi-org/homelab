@@ -107,6 +107,13 @@ added plus deleted lines and verify 30 days of subsequent history for reverts
 or corrective changes before freezing their revisions. The earliest commits
 by Factory date from November 14, 2026.
 
+A case with an `escape` key replays a defect that reached `main`
+([escaped defects](../../projects/factory/connector/escaped-defects.md)).
+Its head is the original PR's head, and it needs `git fetch origin
+pull/N/head`. `score.py` refuses a second case for one key. A case in split
+`caught` records a defect that a blocking finding named on the original
+head; scores skip it.
+
 To replay and score in one command from a checkout containing the pinned
 commits, run `python3 projects/factory/reviewer/eval/score.py --reviewer /path/to/candidate-adapter`.
 Supply an executable for the candidate under test. It receives the base and

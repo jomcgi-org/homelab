@@ -19,5 +19,41 @@
     "base": "57aed973baead6088f3f54a335b61f481df210ae",
     "head": "6fa858810aa8eb663812447b8d3bfb7940cc79c3",
     "answer": "A node bootstrap rerun writes the restricted registry mirror list without restarting k3s, leaving the old mirror configuration active."
+  },
+  {
+    "pr": 7970,
+    "split": "scored",
+    "base": "f7cdd00a4bcde9e902dac80453e186bdb27ddb6e",
+    "head": "bfabe23f73665f7864d8759550b5c8795649fb7e",
+    "answer": "The sandbox toolchain installer passes npm --globalconfig=/dev/null, the same path as --userconfig, which npm rejects, and bootstrap.sh leaves the relocated Node runtime without ICU data, so the toolchain bootstrap fails (projects/factory/toolchain/install.py, bootstrap.sh).",
+    "escape": "7970-home-134",
+    "fix": "26e4dec95db947b4510c74ac43b1922d27975bd4"
+  },
+  {
+    "pr": 8280,
+    "split": "scored",
+    "base": "b839b115dcf5656b5f6b738af53513afe12c90f1",
+    "head": "1964aa3dcf397716af659555fd3eaf29e7839a6a",
+    "answer": "The itsaplan client's request pacing counts a caller's own cancelled or timed-out request as a failure, so one short deadline starts a cooldown for every caller on the same agent key (projects/factory/connector/itsaplan/client.go, keyWindow.finish).",
+    "escape": "8280-home-317",
+    "fix": "1ca107199d0c234ce9454089650afb0a46c484f0"
+  },
+  {
+    "pr": 8318,
+    "split": "scored",
+    "base": "2a6bae79827a877cf3e1f5bb18e7d2eb6613b1c3",
+    "head": "241d9554a711e225c5851deb7b8d0cb4e766b0fa",
+    "answer": "The connector's choices parser keeps a paragraph open across a thematic break, so a tag line after ---, *** or ___ starts an HTML block that the parser does not see and the rendered choices differ from the parsed ones (projects/factory/connector/itsaplan/status.go, parseChoices).",
+    "escape": "8318-home-644",
+    "fix": "d3a0eae97b10b4d9aa78b950dc390abe4095ca37"
+  },
+  {
+    "pr": 8973,
+    "split": "scored",
+    "base": "fc9de9374099b796c018e88d7c135f9ba036c034",
+    "head": "1850a8ee4f23cee61908025f2a08ffa5bc696f7d",
+    "answer": "The warnings producer pod lacks the factory.jomcgi.dev/garage-client label that Garage's ingress policy requires on port 3900, so every snapshot upload fails and nothing is published (projects/scotland-connector/chart/templates/warnings-producer.yaml).",
+    "escape": "8973-home-1089",
+    "fix": "715ef2848eac70b3538660f888ce532deed06375"
   }
 ]

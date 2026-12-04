@@ -246,6 +246,9 @@ CREATE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, r
         -- data with no issue filter.
         ('github_fact', 'withheld'), ('github_receipt', 'withheld'), ('renovate_attempt', 'withheld'),
         ('github_consumer_checkpoint', 'withheld'),
+        -- Escaped-defect scans (HOME-1520): commit subjects of main with no
+        -- issue filter.
+        ('escape_scan', 'withheld'), ('escaped_defect', 'withheld'),
         -- A grant block's scope names an agent namespace, and its reason
         -- is error text.
         ('grant_block', 'withheld'),

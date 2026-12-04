@@ -51,7 +51,9 @@ flowchart TD
   issue creation time is in itsaplan, so the window starts at the first coder
   claim. Review counts match the public storyboard. It also lists
   `fix_verdicts`: the fixes that the job filed and their verdicts
-  ([fix verdicts](fix-verdicts.md)).
+  ([fix verdicts](fix-verdicts.md)). Its `escapes` block holds escaped
+  defects and the escape rate by merge week, and the candidates for the
+  planner to judge ([escaped defects](escaped-defects.md)).
   `reliability-evidence` (`store/reliability_evidence.go`) holds the last 7
   days for the [Fable job](fable.md): alert names with a ticket, stopped work
   items and failed attempts, open work older than 24 hours, work items

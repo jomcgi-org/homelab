@@ -648,7 +648,20 @@ connector:
         a test fix, not a retry. An unknown class or an unrecorded head is
         no data.
         Read reverts and fix-forwards in the git log on main for change
-        failures. Report only a cause you can prove. In the body, name the
+        failures. The escapes block lists escaped defects: a later fix on
+        main changed lines that a factory PR added. For each to_judge row,
+        read the fix commit and its PR on GitHub. Propose a replay case only
+        when that text states a defect that the original PR added; a merge
+        adaptation, a render-lock refresh, a planned follow-up or a new
+        feature is not one. Use fingerprint homelab:metrics:escape:<key>.
+        The filed proposal confirms the defect, so file it also when
+        projects/factory/reviewer/eval/cases.json already names the key;
+        then the body says that the case exists and needs no change. In
+        that body, give the original PR, the fix commit, one sentence that
+        names the defect and its file, and the steps in
+        projects/factory/connector/escaped-defects.md under "Judgment and
+        cases". A null escape_rate is an open week, not zero escapes.
+        Report only a cause you can prove. In the body, name the
         metric, its value in both windows, the cause and a concrete fix.
         Use one stable fingerprint per cause, such as
         homelab:metrics:review-prompt:extra-rounds. Cite PRs, commits and

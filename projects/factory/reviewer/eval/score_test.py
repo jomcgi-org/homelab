@@ -1,3 +1,4 @@
+# gazelle:ignore score,score.check_cases
 import json
 import shutil
 import subprocess
@@ -46,3 +47,43 @@ def test_existing_evidence_stops_before_replay(tmp_path):
     assert result.returncode == 2
     assert "evidence destination already exists" in result.stderr
     assert output.read_text() == "prior evidence"
+
+
+def test_escape_cases_need_an_answer_and_one_case_each(tmp_path):
+    sys.path.insert(0, str(Path(__file__).parent))
+    from score import check_cases
+
+    case = {"head": "h", "base": "b", "split": "scored", "answer": "defect"}
+    assert check_cases([dict(case, escape="1-home-2")]) is None
+    assert "second case" in check_cases(
+        [dict(case, escape="1-home-2"), dict(case, head="h2", escape="1-home-2")]
+    )
+    assert "no answer" in check_cases([dict(case, escape="1-home-2", answer=None)])
+    assert "blocking finding" in check_cases(
+        [dict(case, escape="1-home-2", split="caught")]
+    )
+    assert (
+        check_cases([dict(case, escape="1-home-2", split="caught", caught_by="x")])
+        is None
+    )
+    # A duplicate escape stops score.py before any replay.
+    shutil.copy(Path(__file__).parent / "score.py", tmp_path)
+    (tmp_path / "cases.json").write_text(
+        json.dumps([dict(case, escape="1-home-2"), dict(case, escape="1-home-2")])
+    )
+    result = subprocess.run(
+        [sys.executable, tmp_path / "score.py", "--reviewer", "absent"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "second case for escape 1-home-2" in result.stderr
+
+
+def test_committed_cases_pass_the_check():
+    sys.path.insert(0, str(Path(__file__).parent))
+    from score import check_cases
+
+    cases = json.loads((Path(__file__).parent / "cases.json").read_text())
+    assert check_cases(cases) is None

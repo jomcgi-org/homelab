@@ -516,3 +516,34 @@ invariants:
   - projects/factory/reviewer/specs
   test: //projects/factory/reviewer/specs:review_rounds_test
   state: live
+# HOME-1520: escaped defects (projects/factory/connector/escaped-defects.md).
+# Each TLA+ invariant has a broken config that must fail it, in
+# //projects/factory/connector/specs/escaped_defects. dispatch_test holds the
+# Go scan test (TestEscapedDefectScan); store_test holds the snapshot tests.
+- id: HOME-1520-1
+  statement: A rescan of an escape window after a restart keeps one row per original PR and fixed behaviour, and a complete scan holds every fix on main in the 14-day window.
+  mechanism:
+  - projects/factory/connector/dispatch/escapes.go
+  - projects/factory/connector/store/escapes.go
+  - projects/factory/connector/specs/escaped_defects
+  test: //projects/factory/connector/specs/escaped_defects:escaped_defects_test
+  state: live
+- id: HOME-1520-2
+  statement: A revert, a fix of the original's own issue or a planned follow-up never counts as an escaped defect, and a candidate counts only after a replay-case proposal is filed for it.
+  mechanism:
+  - projects/factory/connector/dispatch/escapes.go
+  - projects/factory/connector/store/escapes.go
+  test: //projects/factory/connector/store:store_test
+  state: live
+- id: HOME-1520-3
+  statement: The delivery-metrics snapshot reports no escape counts or rate for a merge week until its 14-day windows are fully scanned and no candidate waits for judgment.
+  mechanism:
+  - projects/factory/connector/store/escapes.go
+  test: //projects/factory/connector/store:store_test
+  state: live
+- id: HOME-1520-4
+  statement: The reviewer eval refuses a second case for one escaped defect and an escape case without an answer.
+  mechanism:
+  - projects/factory/reviewer/eval/score.py
+  test: //projects/factory/reviewer/eval:score_test
+  state: live

@@ -55,6 +55,9 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         -- A grant block's scope names an agent namespace, and its reason
         -- is error text.
         ('grant_block', 'withheld'),
+        -- Escaped-defect scan (HOME-1520): commit SHAs, PR numbers and
+        -- fix text with no issue filter.
+        ('escape_scan', 'withheld'), ('escaped_defect', 'withheld'),
         -- Free planner text and errors.
         ('planner_run', 'withheld'), ('planner_tracker_attempt', 'withheld'), ('triage_run', 'withheld'),
         -- Send ledgers and writer leases.
