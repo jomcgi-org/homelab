@@ -533,7 +533,7 @@ test("the imported rule with strong ETags is rewritten in place", async () => {
 });
 
 test("writes the rules when the entrypoint does not exist yet", async () => {
-  const zone = fakeZone({ rules: null, extra: { ref: "r" } });
+  const zone = fakeZone({ rules: null });
   await apply(zone.call, ROUTES, RULES);
   assert.ok(
     zone.state.writes.includes(
@@ -590,7 +590,7 @@ test("a dry run that an unknown cache rule would block writes nothing and fails 
 
 test("rejects a rule with fields this script does not write", () => {
   assert.throws(
-    () => checkRules([{ ...RULES.rules[0], ref: "x" }]),
+    () => checkRules([{ ...RULES.rules[0], id: "x" }]),
     /must have exactly/,
   );
   const { enabled, ...missing } = RULES.rules[0];
@@ -693,7 +693,10 @@ test("rollback removes the staged Scotland rule even alongside a dashboard rule"
     rules: [...other, { ...staged[0], id: "scotland" }],
   });
   await assert.rejects(
-    apply(zone.call, routesFile([]), rollback),
+    apply(zone.call, routesFile([]), rollback, {
+      afterCacheRemoval: () =>
+        assert.fail("unknown cache rule must retain rate limits"),
+    }),
     /made in the dashboard/,
   );
   assert.deepEqual(zone.state.rules, other);
@@ -741,7 +744,7 @@ test("the Job verifies warm-cache controls before any cache write", async () => 
   );
 });
 
-test("rollback verifies cache removal before deleting only Scotland rate limits", async () => {
+test("rollback verifies renamed cache rule removal before deleting only Scotland rate limits", async () => {
   const { rulesFile, afterCacheRemoval } = scotlandPolicy({
     ...RULES,
     scotlandRollbackDigest: null,
@@ -749,7 +752,7 @@ test("rollback verifies cache removal before deleting only Scotland rate limits"
   const zone = fakeZone({
     rules: [
       ...rulesFile.rules,
-      { ...rulesFile.stagedRules[0], id: "scotland" },
+      { ...rulesFile.stagedRules[0], description: "renamed", id: "scotland" },
     ],
   });
   const unrelated = { ref: "other", id: "other" };
