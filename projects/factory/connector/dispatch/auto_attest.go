@@ -185,8 +185,10 @@ func unproven(format string, args ...any) error {
 // SUSPENDED with no failure or operation, every attempt task terminal, a
 // complete scan with no running task, no fresh quiescence claim, and an
 // unchanged second read), it requests a normal delete and returns
-// errDeleteRequested. A missing or unsent task is never deleted this way:
-// the liveness lease owns that session.
+// errDeleteRequested. A missing task, or a send whose outcome is unknown, is
+// never deleted this way: the liveness lease owns that session. A send kagent
+// refused (attempt state sending) is no execution, so a continuation held
+// before or after a refused send can be fenced like any idle session.
 func (e *Engine) fencingEvidence(ctx context.Context, hold *store.Recovery) (string, error) {
 	pinned, identity, err := e.cfg.Caller.Pin(ctx)
 	if err != nil || !identity.Valid() {
@@ -217,7 +219,13 @@ func (e *Engine) fencingEvidence(ctx context.Context, hold *store.Recovery) (str
 			return "", unproven("session %s has two agents", a.ContextID)
 		}
 		if a.TaskID == "" {
-			t.unsent = true
+			// A send attempt in state sending never reached a task: every
+			// call kagent answered was a definitive refusal. Only an attempt
+			// whose send may still be accepted (ambiguous) is a possible
+			// hidden execution that the liveness lease owns.
+			if a.State != store.AttemptSending {
+				t.unsent = true
+			}
 		} else {
 			t.tasks = append(t.tasks, a.TaskID)
 		}

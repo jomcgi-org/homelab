@@ -236,7 +236,10 @@ actor that a revert or a synthetic status hides may still run (`ghost`).
 For a lifecycle hold whose sessions look idle with no fresh claim, the
 connector asks kagent for a normal delete. A missing task can run unseen
 (`hidden`), so the connector never deletes a missing-task hold's session;
-the liveness lease owns it. A caller-ownership hold always needs a person,
+the liveness lease owns it. A continuation that kagent refused or never
+received (attempt state `sending`) is no execution, so its idle session is
+deleted like any other; a send whose outcome is unknown (`ambiguous`) keeps
+the hold. A caller-ownership hold always needs a person,
 because its attestation also adopts the caller identity. Each hold gets
 `recoveryAutoAttest.tries` checks, `interval` apart, after its dispatch
 window, then a check every 6 intervals. The attestation records
