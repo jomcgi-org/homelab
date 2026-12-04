@@ -25,8 +25,5 @@ py_test(
         "chart-mirror.json",
         "//projects:home-cluster/bootstrap-gitops.sh",
     ],
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pyyaml"],
 )
