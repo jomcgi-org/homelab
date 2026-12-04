@@ -38,8 +38,8 @@ groups:
             health {{ with printf `argocd_application_health_status{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.status }}{{ else }}unknown{{ end }},
             last operation {{ with printf `argocd_application_operation_phase{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.phase }}{{ else }}unknown{{ end }}
           description: >-
-            Argo CD stops automated retries after retry.limit and does not
-            sync the same revision again by itself. Runbook:
+            Argo CD retries failed automated syncs indefinitely against the latest revision.
+            Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook:
             projects/home-cluster/README.md, "Alerts".
       # Without these series, ArgoCDAppStuck matches nothing and stays silent.
       - alert: ArgoCDAppMetricsMissing
