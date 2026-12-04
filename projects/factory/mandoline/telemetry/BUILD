@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/mandoline/telemetry",
     visibility = [
         "//projects/factory/broker:__subpackages__",
+        "//projects/factory/lessons:__pkg__",
         "//projects/factory/mandoline:__subpackages__",
     ],
 )

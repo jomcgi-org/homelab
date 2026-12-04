@@ -1057,3 +1057,27 @@ func TestPlannerRejectsUnusableOpening(t *testing.T) {
 		})
 	}
 }
+
+// A planner may end its answer with a lessons line: its tool lessons are
+// queued for Hindsight, and the proposals before it still parse.
+func TestPlannerToolLessonsAreQueuedAndProposalsStillParse(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_REPO", "jomcgi-org/homelab")
+	v := plannerRuntimeEnv(t)
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.endPlannerTask(kagent.StateCompleted, "["+plannerProposal(plannerNS+":file:missing", "agent")+"]\n"+
+		`{"lessons":[{"kind":"tool-usage","tool":"mandoline","subcommand":"outline","text":"outline returns nothing for BUILD files."}]}`)
+	v.tick(v.e)
+	if v.its.activationCreates != 1 {
+		t.Fatalf("issues = %d, want the proposal before the lessons line", v.its.activationCreates)
+	}
+	var payload string
+	if err := v.st.DB.QueryRow(`SELECT payload::text FROM outbox WHERE kind='retain'`).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"kind:tool-usage", "role:planner", "schedule:smoke", "subcommand:outline", "tool-usage/planner/smoke/"} {
+		if !strings.Contains(payload, want) {
+			t.Errorf("missing %q in %s", want, payload)
+		}
+	}
+}

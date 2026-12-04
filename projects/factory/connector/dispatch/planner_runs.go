@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
+	"github.com/jomcgi/homelab/projects/factory/lessons"
 	"github.com/lib/pq"
 )
 
@@ -565,7 +567,20 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 	case state == kagent.StateCompleted || state == kagent.StateInputRequired:
 		// Not Output: its 10,000-byte clip cut a valid triage answer of
 		// 10,128 bytes on 2026-12-01, so the whole run was dropped.
-		out := strings.TrimSpace(clip(itsaplanText(taskAnswer(t)), planner.MaxMessageBytes))
+		answer, lesson := splitLesson(taskAnswer(t))
+		if len(lesson.Of(lessons.ToolUsage)) > 0 {
+			role := "planner"
+			if r.Schedule == "fable" {
+				role = "fable"
+			}
+			doc := "tool-usage/" + role + "/" + r.Schedule + "/" + r.ID
+			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+				return e.queueToolLessons(ctx, tx, os.Getenv("FACTORY_MEMORY_REPO"), doc, role, lesson, "schedule:"+r.Schedule)
+			}); err != nil {
+				return err
+			}
+		}
+		out := strings.TrimSpace(clip(itsaplanText(answer), planner.MaxMessageBytes))
 		if out == "" {
 			return e.failPlannerRun(ctx, r, "planner returned no final message")
 		}

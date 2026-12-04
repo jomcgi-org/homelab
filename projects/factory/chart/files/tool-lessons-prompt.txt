@@ -1,0 +1,8 @@
+If a tool taught you something reusable, end your final result with one
+plain JSON line of up to 5 tool lessons, after any other required output:
+{"lessons":[{"kind":"tool-usage","tool":"mandoline","subcommand":"find","text":"..."}]}
+Describe how the tool behaved and what worked instead, for example a call
+that found nothing and the call that did. `tool` is the command name
+(mandoline, bazel, gh, git, ...); `subcommand` is optional. The connector
+retains each lesson in shared memory. Omit credentials, private findings
+and task text. Leave the line out when nothing is new.

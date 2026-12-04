@@ -19,15 +19,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/buildbuddy"
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
+	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
+	"github.com/jomcgi/homelab/projects/factory/lessons"
 	"github.com/lib/pq"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-
-	"github.com/jomcgi/homelab/projects/factory/connector/buildbuddy"
-	"github.com/jomcgi/homelab/projects/factory/connector/github"
-	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
-	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 // GitHub is the subset of the GitHub client delivery uses.
@@ -3455,31 +3455,34 @@ func (e *Engine) startQueueAction(ctx context.Context, wi *store.WorkItem, pr *s
 	return actionCtx, span, finish
 }
 
-var lessonHead = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
-type answerLesson struct {
-	Head   string
-	Lesson string
+// splitLesson removes the optional final lesson line before any display
+// clipping (projects/factory/lessons).
+func splitLesson(answer string) (string, lessons.Field) {
+	return lessons.Split(answer)
 }
 
-// splitLesson removes the optional final lesson field before any display clipping.
-func splitLesson(answer string) (string, answerLesson) {
-	trimmed := strings.TrimSpace(answer)
-	start := strings.LastIndexByte(trimmed, '\n') + 1
-	var field answerLesson
-	if json.Unmarshal([]byte(trimmed[start:]), &field) != nil || field.Lesson == "" {
-		return answer, answerLesson{}
-	}
-	return strings.TrimSpace(trimmed[:start]), field
-}
-
-func saveLesson(ctx context.Context, tx *sql.Tx, workID int64, field answerLesson) error {
-	field.Lesson = strings.TrimSpace(field.Lesson)
-	if !lessonHead.MatchString(field.Head) || field.Lesson == "" || len(field.Lesson) > 4096 || strings.ContainsRune(field.Lesson, 0) {
+// saveLesson holds a result's code lessons until their head merges.
+func saveLesson(ctx context.Context, tx *sql.Tx, workID int64, field lessons.Field) error {
+	text := field.CodeText()
+	if text == "" {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO merge_lesson(work_item_id,head_sha,lesson) VALUES($1,$2,$3) ON CONFLICT(work_item_id,head_sha) DO UPDATE SET lesson=excluded.lesson`, workID, field.Head, field.Lesson)
+	_, err := tx.ExecContext(ctx, `INSERT INTO merge_lesson(work_item_id,head_sha,lesson) VALUES($1,$2,$3) ON CONFLICT(work_item_id,head_sha) DO UPDATE SET lesson=excluded.lesson`, workID, field.Head, text)
 	return err
+}
+
+// queueToolLessons queues a result's tool-usage lessons for Hindsight when
+// memory is on for repo. They describe how a tool behaves, not the change,
+// so they do not wait for a merge.
+func (e *Engine) queueToolLessons(ctx context.Context, tx *sql.Tx, repo, docPrefix, role string, field lessons.Field, extra ...string) error {
+	if repo == "" || repo != os.Getenv("FACTORY_MEMORY_REPO") {
+		return nil
+	}
+	body := field.ToolRetain(docPrefix, role, extra...)
+	if body == nil {
+		return nil
+	}
+	return e.st.Enqueue(ctx, tx, "retain", "retain/"+docPrefix, 0, "", body)
 }
 
 func (e *Engine) retainLesson(ctx context.Context, it *store.OutboxItem) error {
