@@ -471,7 +471,8 @@ func (e *Engine) stoppedPR(ctx context.Context, wi *store.WorkItem, b *Binding, 
 }
 
 func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
-	return e.st.Tx(ctx, func(tx *sql.Tx) error {
+	var observedMerge *github.PullRequestDetail
+	err := e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var stops int
 		err := tx.QueryRowContext(ctx, `SELECT w.stops FROM work_item w JOIN pull_request p ON p.work_item_id = w.id
 		WHERE w.id = $1 AND w.state = 'stopped' AND p.number = $2 AND p.head_sha = $3
@@ -493,12 +494,8 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			}
 			state := fresh.State
 			if fresh.Merged {
-				at := fresh.MergedAt
-				if at.IsZero() {
-					at = e.cfg.Now()
-				}
-				_, err := e.st.MarkMerged(ctx, tx, pr, fresh.MergeCommitSHA, at)
-				return false, err
+				observedMerge = fresh
+				return false, nil
 			}
 			held := b.Review.held(fresh.Labels) != ""
 			if fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
@@ -555,6 +552,10 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			WHERE message_id = $1 AND attempts = $3`, id+"/close", outcome, claimed)
 		return errors.Join(err, recordErr)
 	})
+	if err == nil && observedMerge != nil {
+		return e.merged(ctx, wi, b, pr, observedMerge)
+	}
+	return err
 }
 
 // issueStopped reports why the work item's issue no longer wants delivery:
