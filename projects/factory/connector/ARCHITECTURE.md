@@ -191,11 +191,7 @@ attempt. A turn with no commits reports that on the issue. Done needs the
 observed merge and `Activation: none`, or a done [follow-up](activation.md).
 A merged PR with no work item closes each issue that a `Closes HOME-N` line
 names, by the same rule ([session merges](specs/session_merge/README.md)).
-It never closes a person's issue: one with a `human` or `needs-human` label,
-or one assigned with no delegate to a person other than `joesessions`. An
-issue assigned to Joe is the exception when Joe's GitHub account wrote the
-PR, because his `Closes` line is his own instruction (HOME-1706). A skip
-that leaves the issue open fires `FactorySessionMergeUnclosed`.
+It skips a person's issue, except Joe's issue on Joe's own PR (HOME-1706).
 
 A credential or quota failure pauses work sharing the grant. The connector
 can resume a quota-blocked run after a usable broker reading without spending
