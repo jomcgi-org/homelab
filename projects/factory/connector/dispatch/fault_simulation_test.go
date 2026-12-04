@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,7 +150,7 @@ func ownedHold(v *env) bool {
 // Each seed starts at admission. A model report and the checkpoint recovered
 // from the previous check feed the same assessment used by the reviewer.
 func TestSeededReviewDelivery(t *testing.T) {
-	for seed, fault := range []string{"round_cap", "stale_approval", "failed_batch", "stop_queued"} {
+	for seed, fault := range []string{"round_cap", "stale_approval", "failed_batch", "stop_queued", "owned_hold"} {
 		t.Run(fmt.Sprintf("seed_%d_%s", seed, fault), func(t *testing.T) {
 			if err := simulateReview(t, seed, fault, false); err != nil {
 				t.Fatal(err)
@@ -253,7 +254,7 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := reviewsim.Poll{Head: head, Body: v.gh.PRs()[0].body, Reply: reply, Gated: fault == "stale_approval", RetainBlocker: mutant}
+		request := reviewsim.Poll{Head: head, Body: v.gh.PRs()[0].body, Reply: reply, Gated: fault == "stale_approval" || fault == "owned_hold", RetainBlocker: mutant}
 		if request.Gated && step == 0 {
 			request.Approval = head
 		}
@@ -264,7 +265,7 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 		}
 		v.gh.check(head, "test", 100, "success")
 		publish()
-		if request.Gated && step == 1 {
+		if fault == "stale_approval" && step == 1 {
 			v.poll()
 			if check.Conclusion != "failure" || v.gh.queued(1) || len(v.rounds()) != 1 {
 				t.Fatal("stale approval escaped the human hold")
@@ -275,6 +276,18 @@ func simulateReview(t *testing.T, seed int, fault string, mutant bool) error {
 		capObserved = capObserved || check.Capped
 		v.poll()
 		trace = append(trace, fmt.Sprintf("%s/%s/%s", head, check.Conclusion, v.work(101).State))
+		// A human-only check identifies who can clear the hold. The item
+		// waits for that approval in review, outside an active revision run.
+		humanHeld := v.work(101).State == store.WorkReview && check.Conclusion == "failure" &&
+			strings.Contains(check.Summary, humanHold) && strings.Contains(check.Summary, "jomcgi")
+		if fault == "owned_hold" && step == 1 {
+			if !humanHeld || v.gh.queued(1) || len(v.rounds()) != 1 {
+				t.Fatalf("expected the revised head to wait for its human approver: %v", trace)
+			}
+		}
+		if !v.gh.queued(1) && (humanHeld || ownedHold(v)) {
+			return nil
+		}
 		if v.gh.queued(1) {
 			group := "batch-" + head
 			var batch []int
