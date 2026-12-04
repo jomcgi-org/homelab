@@ -335,6 +335,17 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             s for s in summaries if s["state"] not in ("Stopped", "Shipped")
         ],
     )
+    if os.environ.get("PUBLISH_ISSUE_INDEX") == "true":
+        entries = []
+        for issue in issues.values():
+            entry = {k: issue[k] for k in ("goalId", "title", "state")}
+            entry["issueKey"] = issue["key"]
+            for event in issue["timeline"]:
+                if event["kind"] in ("opened", "merged"):
+                    entry[event["kind"] + "At"] = event["at"]
+                entry["updatedAt"] = event["at"]
+            entries.append(entry)
+        story["issues"] = entries
     return story, goals, issues, sessions
 
 

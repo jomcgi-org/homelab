@@ -668,3 +668,34 @@ def test_completed_answer_envelope(source, monkeypatch):
     assert runtime.narrative.invoke("https://example.test", {}, "attempt") == {
         "headline": "Ready"
     }
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("merged_at", [FINISHED, None])
+def test_issue_index(monkeypatch, enabled, merged_at):
+    monkeypatch.setenv("PUBLISH_ISSUE_INDEX", str(enabled).lower())
+    Store(monkeypatch, [], merged_at=merged_at)
+    docs = runtime.documents(
+        None, "HOME", PROJECT, board((3, 1, [7]), (4, 1, []), (5, 1, [])), no_secrets
+    )
+    validate(docs)
+    story, _, issues, _ = docs
+    assert set(issues) == {"HOME-4", "HOME-5"}
+    if enabled:
+        expected = []
+        for issue in issues.values():
+            events = {e["kind"]: e["at"] for e in issue["timeline"]}
+            entry = dict(
+                issueKey=issue["key"],
+                goalId=issue["goalId"],
+                title=issue["title"],
+                state=issue["state"],
+                openedAt=events["opened"],
+                updatedAt=issue["timeline"][-1]["at"],
+            )
+            if merged_at:
+                entry["mergedAt"] = events["merged"]
+            expected.append(entry)
+        assert story["issues"] == expected
+    else:
+        assert "issues" not in story
