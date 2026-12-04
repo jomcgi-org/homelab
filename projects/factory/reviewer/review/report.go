@@ -142,7 +142,6 @@ type Finding struct {
 
 // Previous is the agent's account of a previous round's blocking finding.
 type Previous struct {
-	Defer  bool   `json:"defer,omitempty"`
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Note   string `json:"note"`
@@ -199,7 +198,7 @@ func ruleName(seg string) string {
 	return seg
 }
 
-// protectedMedium identifies medium findings that must keep blocking even at the round cap.
+// protectedMedium identifies medium findings that must keep blocking before the round cap.
 func protectedMedium(f Finding) bool {
 	return f.Verdict == goalNotMet || strings.Contains(f.ID, ":goal:criterion-") || exposureFinding(f) || slices.Contains(ruleSegments(f.ID), "silent-failure")
 }
@@ -461,9 +460,10 @@ func withdrawn(note string) bool {
 // decides"). Only they can justify a high finding, or a medium one whose
 // note starts "decision:" (REVIEW.md "Clearing a finding without a fix").
 type Decisions struct {
-	Repo     string
-	Number   int
-	Comments []github.Comment
+	deferOrdinaryMedium bool
+	Repo                string
+	Number              int
+	Comments            []github.Comment
 	// Carried are the decisions the previous head's pass relied on
 	// (State.Decisions). Each stays while its comment is unchanged; a
 	// changed one restores its finding (AssessDecided).
@@ -750,7 +750,7 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 		switch {
 		case exposureFinding(f) && r.acknowledged[f.ID] == f.Title && f.Title != "":
 			a.Accepted = append(a.Accepted, Blocked{Finding: f, Repeated: priorByID[f.ID].ID != "", Note: "Trusted issue evidence acknowledges this exposure."})
-		case f.Severity == SeverityMedium && f.Defer && !protectedMedium(f) && reason[f.ID] == "" && reauthorizeAfter[f.ID] == 0:
+		case f.Severity == SeverityMedium && (priorByID[f.ID].Defer || (d.deferOrdinaryMedium && priorByID[f.ID].ID == "" && f.Defer)) && !protectedMedium(f) && reason[f.ID] == "" && reauthorizeAfter[f.ID] == 0:
 			a.Deferred = append(a.Deferred, f)
 		case f.Severity == SeverityLow && (f.Lowered != "" || f.Verdict == goalOwned):
 			a.Deferred = append(a.Deferred, f)
@@ -822,8 +822,7 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 		default:
 			b.Reason = "still open"
 		}
-		if p.Severity == SeverityMedium && (p.Defer || (s.Status == StatusOpen && s.Defer)) && !protectedMedium(p) && reauthorizeAfter[p.ID] == 0 && revoked[p.ID] == "" {
-			p.Defer = true
+		if p.Severity == SeverityMedium && p.Defer && !protectedMedium(p) && reauthorizeAfter[p.ID] == 0 && revoked[p.ID] == "" {
 			a.Deferred = append(a.Deferred, p)
 			continue
 		}
@@ -890,7 +889,7 @@ const (
 func (a *Assessment) AtCap() {
 	var keep []Blocked
 	for _, b := range a.Blocking {
-		if protectedMedium(b.Finding) || isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
+		if isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
 			keep = append(keep, b)
 			continue
 		}
@@ -1192,19 +1191,20 @@ var stateRE = regexp.MustCompile(`<!-- factory-review:state v([12]) ([A-Za-z0-9+
 // findings and human gate on the completed check. The next round must
 // account for the findings; only a person clears the human gate.
 type State struct {
-	ModelDigest        string                       `json:"model_digest,omitempty"`
-	Exposures          []Finding                    `json:"exposures,omitempty"` // Accepted under this state's IssueDigest.
-	PendingResolutions map[string]string            `json:"pending_resolutions,omitempty"`
-	OptionalIDs        []string                     `json:"optional_ids,omitempty"`
-	Round              int                          `json:"round,omitempty"`
-	PromptVersions     []DecisionStamp              `json:"prompt_versions,omitempty"`
-	DeferredMedium     []Finding                    `json:"deferred_medium,omitempty"`
-	Deferred           []github.DeferredFinding     `json:"deferred,omitempty"`
-	DecisionComment    int64                        `json:"decision_comment,omitempty"` // Highest approver comment ID handled on this head.
-	InvariantBase      string                       `json:"invariant_base,omitempty"`
-	Semgrep            *SemgrepStamp                `json:"semgrep,omitempty"`
-	Activation         *github.ActivationAssessment `json:"activation,omitempty"`
-	Blocking           []Finding                    `json:"blocking"`
+	DeferOrdinaryMedium bool                         `json:"defer_ordinary_medium,omitempty"`
+	ModelDigest         string                       `json:"model_digest,omitempty"`
+	Exposures           []Finding                    `json:"exposures,omitempty"` // Accepted under this state's IssueDigest.
+	PendingResolutions  map[string]string            `json:"pending_resolutions,omitempty"`
+	OptionalIDs         []string                     `json:"optional_ids,omitempty"`
+	Round               int                          `json:"round,omitempty"`
+	PromptVersions      []DecisionStamp              `json:"prompt_versions,omitempty"`
+	DeferredMedium      []Finding                    `json:"deferred_medium,omitempty"`
+	Deferred            []github.DeferredFinding     `json:"deferred,omitempty"`
+	DecisionComment     int64                        `json:"decision_comment,omitempty"` // Highest approver comment ID handled on this head.
+	InvariantBase       string                       `json:"invariant_base,omitempty"`
+	Semgrep             *SemgrepStamp                `json:"semgrep,omitempty"`
+	Activation          *github.ActivationAssessment `json:"activation,omitempty"`
+	Blocking            []Finding                    `json:"blocking"`
 	// Capped are the medium findings AtCap deferred on this head. They stay
 	// unresolved: the next head accounts for them as for Blocking.
 	Capped []Finding `json:"capped,omitempty"`

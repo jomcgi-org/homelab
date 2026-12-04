@@ -558,7 +558,7 @@ func Prompt(in PromptInput) string {
 	b.WriteString("- id: `<path>:<rule>` as the rules define it, the same on every head. Reuse a previous id only for the same failure.\n")
 	b.WriteString("- path and line: repository-relative, a line in the head commit. Omit both for a finding about no single place.\n")
 	b.WriteString("- title: the failure in one line. detail: the input or state, what happens, why it matters and what resolves it.\n")
-	b.WriteString("- defer: true for every medium except an unmet goal criterion without an owner, a Facts outside the repository exposure, or a failure that passes silently or loses data. Use the silent-failure rule ID segment for that last kind. Apply the same defer classification to an open medium in previous. Also true for a low finding worth a follow-up issue.\n")
+	b.WriteString("- defer: true for every medium except an unmet goal criterion without an owner, a Facts outside the repository exposure, or a failure that passes silently or loses data. Use the silent-failure rule ID segment for that last kind. Also true for a low finding worth a follow-up issue.\n")
 	if in.PreviousHead != "" {
 		b.WriteString("- cause: for each finding that is new on this head or that an earlier review cleared, what changed since " +
 			in.PreviousHead + " and how that change introduced or exposed the failure, naming the changed file. Leave it empty " +
