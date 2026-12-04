@@ -559,3 +559,13 @@ invariants:
   - projects/factory/chart/templates/tracker-reader.yaml
   test: //projects/factory/chart:itsaplan_test
   state: live
+# HOME-1728-1: the TLA+ proof is //projects/factory/reviewer/specs:review_start_test;
+# :review_start_bug_no_aging_test is its negative control. The Go tests are
+# the TestStarved* cases in review_test.
+- id: HOME-1728-1
+  statement: A head that has waited StarveAfter for a review starts before every fresher head, oldest wait first, whatever their issue priorities, so no priority holds a head back for ever.
+  mechanism:
+  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/review:review_test
+  state: live
