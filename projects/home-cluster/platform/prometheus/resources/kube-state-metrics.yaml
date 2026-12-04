@@ -1,6 +1,6 @@
 # kube-state-metrics: object state (node conditions, pod phases, restarts,
 # rollouts, PVCs) for Prometheus. It lists only the kinds named in
-# --resources, and CNPG Clusters and Argo CD Applications (kube-state-metrics-argocd.yaml);
+# --resources, plus CNPG Clusters, Argo CD Applications and k3s etcd snapshots.
 # Secrets and ConfigMaps are not among them.
 apiVersion: v1
 kind: ServiceAccount
@@ -37,6 +37,9 @@ rules:
     verbs: [list, watch]
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]
+    verbs: [list, watch]
+  - apiGroups: [k3s.cattle.io]
+    resources: [etcdsnapshotfiles]
     verbs: [list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

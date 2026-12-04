@@ -1,3 +1,4 @@
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -149,6 +150,51 @@ def assert_inhibitions_and_quota_route(config):
 
 
 RULES = Path(__file__).absolute().parent.parent / "resources/rules"
+
+
+def test_snapshot_gauges():
+    config = yaml.safe_load(
+        (RULES.parent / "kube-state-metrics-argocd.yaml").read_text()
+    )
+    snapshot = {
+        "apiVersion": "k3s.cattle.io/v1",
+        "kind": "ETCDSnapshotFile",
+        "metadata": {"name": "snapshot-1"},
+        "status": {
+            "creationTime": "2026-01-01T00:00:00Z",
+            "size": "1048576",
+            "readyToUse": True,
+        },
+    }
+    resource = next(
+        resource
+        for resource in config["spec"]["resources"]
+        if resource["groupVersionKind"]
+        == {"group": "k3s.cattle.io", "version": "v1", "kind": snapshot["kind"]}
+    )
+
+    def value_at(path):
+        value = snapshot
+        for key in path:
+            value = value[key]
+        return value
+
+    assert {
+        label: value_at(path) for label, path in resource["labelsFromPath"].items()
+    } == {"name": "snapshot-1", "ready": True}
+    samples = {}
+    for metric in resource["metrics"]:
+        assert metric["each"]["type"] == "Gauge"
+        value = value_at(metric["each"]["gauge"]["path"])
+        samples[f"{resource['metricNamePrefix']}_{metric['name']}"] = (
+            datetime.fromisoformat(value).timestamp()
+            if value.endswith("Z")
+            else float(value)
+        )
+    assert samples == {
+        "k3s_etcd_snapshot_creation_timestamp_seconds": 1767225600,
+        "k3s_etcd_snapshot_size_bytes": 1048576,
+    }
 
 
 def rule_files():
