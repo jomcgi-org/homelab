@@ -214,14 +214,6 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: mandoline
-      toPorts:
-        - ports:
-            - port: "9101"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: hindsight
             app.kubernetes.io/name: hindsight
         - matchLabels:

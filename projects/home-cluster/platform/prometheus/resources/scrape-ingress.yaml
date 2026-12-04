@@ -208,25 +208,6 @@ spec:
             - port: "9090"
               protocol: TCP
 ---
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
-  name: prometheus-scrape-mandoline
-spec:
-  endpointSelector:
-    matchLabels:
-      k8s:io.kubernetes.pod.namespace: factory
-      app.kubernetes.io/name: mandoline
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports:
-            - port: "9101"
-              protocol: TCP
----
 # Hindsight's HTTP port, for /metrics. The same port carries the REST API,
 # which takes only the tenant key, and MCP, which takes the agents' token.
 apiVersion: cilium.io/v2
