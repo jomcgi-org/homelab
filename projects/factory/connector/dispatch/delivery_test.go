@@ -2858,6 +2858,26 @@ func TestReviewRoundModelReplay(t *testing.T) {
 	if w := v.work(101); w.ReviewRounds != 1 || w.State != store.WorkReview {
 		t.Fatalf("work item = %+v, want it parked in review", w)
 	}
+	v.gh.label(1, "recover-sha-0")
+	v.poll()
+	v.gh.label(1, "recover-sha-1", dispatch.DefaultHoldLabels[0])
+	v.poll()
+	if n := len(v.rounds()); n != 3 {
+		t.Fatalf("stale recovery or held head started another round: %d", n)
+	}
+	v.gh.label(1, "recover-sha-1")
+	v.poll()
+	if n := len(v.rounds()); n != 4 {
+		t.Fatalf("rounds after confirmed recovery = %d, want 4", n)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No new commit.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	v.poll()
+	if n := len(v.rounds()); n != 4 {
+		t.Fatalf("recovery replayed: %d rounds", n)
+	}
 }
 
 // Replay the witness Round, NoEffect, Retry, NoEffect, Retry, Push against the same fixtures.

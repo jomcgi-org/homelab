@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1901,8 +1902,17 @@ func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Bind
 	}
 	if usedFirst {
 		key += "/2"
-		if usedSecond, err := e.st.OutboxKeyExists(ctx, key); err != nil || usedSecond {
+		if usedSecond, err := e.st.OutboxKeyExists(ctx, key); err != nil {
 			return false, err
+		} else if usedSecond {
+			if !slices.Contains(d.Labels, "recover-"+d.HeadSHA) {
+				return false, nil
+			}
+			parked, err := e.st.OutboxKeyExists(ctx, fmt.Sprintf("comment/round-idle/%d", last.RunID))
+			if err != nil || !parked {
+				return false, err
+			}
+			key += "/recovered"
 		}
 	}
 	prev, err := e.st.GetRun(ctx, last.RunID)

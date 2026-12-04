@@ -26,6 +26,12 @@ counts it. `factory_connector_idle_round_retries_total` counts retries.
 `FactoryIdleRoundsParked` fires at more than 3 parked rounds in 1 h
 ([runbook](../deploy/notify.md#factoryidleroundsparked)).
 
+After confirming a refused push for the parked head and verifying the guard
+accepts pushes again, the delivery owner can create and apply the GitHub PR
+label `recover-<full head SHA>`. The next eligible poll starts one more
+round on that head. Holds still apply. Removing and reapplying the label
+spends no additional retry. The owner can delete the label after use.
+
 **Why.** On 2026-12-03 a push guard refused coder pushes for 12 h. The
 coders reported success, and 83 PRs parked after one idle round each with
 no alert.
