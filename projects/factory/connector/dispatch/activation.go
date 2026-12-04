@@ -731,3 +731,29 @@ func (e *Engine) deliverReviewFollowup(ctx context.Context, it *store.OutboxItem
 	}
 	return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
 }
+
+func (e *Engine) handOffActivation(ctx context.Context, wi *store.WorkItem, b *Binding, project *itsaplan.Project, issue *itsaplan.Issue, delegate string) (string, error) {
+	var need string
+	err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(o.payload->>'reviewedStep','') FROM activation_followup f
+                        LEFT JOIN outbox o ON o.dedupe_key = 'activation/' || f.work_item_id::text WHERE f.issue_id=$1`, wi.IssueID).Scan(&need)
+	if err != nil {
+		return "", err
+	}
+	if need == "" {
+		need = activationPending
+	}
+	state := issueState(issue, project.Columns)
+	if inProject(issue, b.ItsaplanProject) && issue.ArchivedAt == nil && state != "completed" && state != "canceled" && delegate != "" && activationDelegateID(issue) == delegate {
+		owner, err := humanGateOwner(project, b)
+		if err != nil {
+			return "", err
+		}
+		if err := e.guard(ctx); err != nil {
+			return "", err
+		}
+		if err := e.its.UpdateIssue(ctx, wi.IssueID, itsaplan.IssueUpdate{AssigneeUserID: &owner, ClearDelegate: true}); err != nil {
+			return "", err
+		}
+	}
+	return need, nil
+}

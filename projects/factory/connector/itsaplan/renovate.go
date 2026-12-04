@@ -45,6 +45,7 @@ func (c *Client) CreateAssessment(ctx context.Context, parent, work int64) (*Iss
 }
 
 type IssueUpdate struct {
+	ClearDelegate  bool    `json:"-"`
 	StartDate      *string `json:"startDate,omitempty"`
 	LabelIDs       []int64 `json:"labelIds,omitempty"`
 	Description    *string `json:"description,omitempty"`
@@ -56,7 +57,14 @@ type IssueUpdate struct {
 }
 
 func (c *Client) UpdateIssue(ctx context.Context, id int64, in IssueUpdate) error {
-	return c.do(ctx, c.Coordinator, http.MethodPatch, "/issues/"+strconv.FormatInt(id, 10), in, nil)
+	var body any = in
+	if in.ClearDelegate {
+		body = struct {
+			IssueUpdate
+			Delegate *string `json:"delegateUserId"`
+		}{IssueUpdate: in}
+	}
+	return c.do(ctx, c.Coordinator, http.MethodPatch, "/issues/"+strconv.FormatInt(id, 10), body, nil)
 }
 
 // SearchIssues searches descriptions too, including archived issues. Hits

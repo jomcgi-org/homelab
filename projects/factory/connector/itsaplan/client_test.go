@@ -42,6 +42,18 @@ func TestMajorIssueWritesUseCoordinatorAndRealDelegateUserID(t *testing.T) {
 	}
 }
 
+func TestActivationHandoffPatch(t *testing.T) {
+	var got seen
+	c := server(t, 200, `{}`, &got)
+	owner := "joe-id"
+	if err := c.UpdateIssue(context.Background(), 62, IssueUpdate{AssigneeUserID: &owner, ClearDelegate: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.body, map[string]any{"assigneeUserId": owner, "delegateUserId": nil}) {
+		t.Fatalf("handoff patch = %+v", got.body)
+	}
+}
+
 func TestMajorIssueSearchAndIncompleteCreation(t *testing.T) {
 	var got seen
 	c := server(t, 200, `[{"id":62,"identifier":"HOME-62","archived":true}]`, &got)
