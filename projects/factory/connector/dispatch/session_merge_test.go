@@ -139,9 +139,9 @@ func sessionCount(v *env, outcome, reason string) float64 {
 
 func TestClosingKeysReadOnlyCloseLines(t *testing.T) {
 	body := "## Why\nFixes the alert. Closes HOME-9 in prose is not a line.\n\nCloses HOME-1, HOME-2.\nRefs HOME-3. Parent HOME-4.\n" +
-		"```text\nCloses HOME-5\n```\nCloses INTSEC-7\nCloses HOME-10. Refs HOME-11, HOME-1.\nCloses HOME-12. See HOME-13.\n"
+		"```text\nCloses HOME-5\n```\nCloses INTSEC-7\nCloses HOME-10. Refs HOME-11, HOME-1.\nCloses HOME-12. See HOME-13.\nCloses HOME-14. Refs\n"
 	closes, related := dispatch.ClosingKeys(body, "feat: x\n\nRefs HOME-1\nCloses: HOME-6")
-	if want := []string{"HOME-1", "HOME-2", "INTSEC-7", "HOME-10", "HOME-6"}; !slices.Equal(closes, want) {
+	if want := []string{"HOME-1", "HOME-2", "INTSEC-7", "HOME-10", "HOME-14", "HOME-6"}; !slices.Equal(closes, want) {
 		t.Fatalf("closes = %v, want %v", closes, want)
 	}
 	if want := []string{"HOME-3", "HOME-4", "HOME-11"}; !slices.Equal(related, want) {
