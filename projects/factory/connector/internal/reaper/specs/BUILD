@@ -64,13 +64,15 @@ tla_drift_test(
 
 filegroup(
     name = "model_inputs",
-    srcs = glob(
+    srcs = glob([
+        "*.cfg",
+        "*.tla",
+    ]) + glob(
         [
-            "*.cfg",
-            "*.tla",
             "*.json",
             "*.jsonl",
         ],
+        allow_empty = True,
         exclude = ["tla-manifest.lock.json"],
     ) + ["//bazel/tla/packs:GoSqlAdvisoryLock.tla"],
     visibility = ["//projects/factory/connector/internal/reaper:__pkg__"],
