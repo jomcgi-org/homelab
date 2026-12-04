@@ -301,6 +301,7 @@ func run(log *slog.Logger) error {
 				KagentAgent: b.KagentAgent, BranchPrefix: b.BranchPrefix,
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
+			ComplexityMap:     b.ComplexityMap,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,
 			Agents:            b.Agents,

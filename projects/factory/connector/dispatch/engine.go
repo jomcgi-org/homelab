@@ -98,8 +98,9 @@ type Agent struct {
 // Binding is a repository binding, the agent keys that may deliver it and
 // its review policy.
 type Binding struct {
-	Arms    []provenance.Arm
-	Runtime *provenance.Runtime
+	ComplexityMap provenance.ComplexityMap
+	Arms          []provenance.Arm
+	Runtime       *provenance.Runtime
 	store.Binding
 	Agents            []string
 	Review            ReviewPolicy
@@ -1304,9 +1305,16 @@ func (e *Engine) dispatch(ctx context.Context, r *store.Run) error {
 		// could reactivate a work item stopped while its brief was unavailable.
 		wi, err = e.st.GetWorkItem(ctx, r.WorkItemID)
 	} else {
-		wi, reassigned, err = e.st.ResolveWorkItem(ctx, r.ID, store.NewWorkItem{
-			Binding: b.Binding, FirstArm: provenance.SelectArm(r.IssueKey, b.Arms), IssueID: r.IssueID, IssueKey: r.IssueKey, AgentKey: r.AgentKey,
-		})
+		n := store.NewWorkItem{
+			Binding: b.Binding, FirstArm: provenance.SelectArm(r.IssueKey, b.Arms),
+			IssueID: r.IssueID, IssueKey: r.IssueKey, AgentKey: r.AgentKey,
+		}
+		if b.ComplexityMap.CanRoute(r.IssueKey, b.Arms) {
+			if err := e.rateWorkItem(ctx, r, b, &n); err != nil {
+				return err
+			}
+		}
+		wi, reassigned, err = e.st.ResolveWorkItem(ctx, r.ID, n)
 	}
 	if errors.Is(err, store.ErrAdmissionStopped) {
 		if current, readErr := e.st.GetRun(ctx, r.ID); readErr != nil {
