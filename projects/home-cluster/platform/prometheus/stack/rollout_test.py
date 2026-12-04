@@ -223,7 +223,7 @@ def test_snapshot_gauges():
 def rule_files():
     # <group>.yml holds the rules; <group>_test.yml holds its promtool tests.
     files = sorted(
-        file for file in RULES.glob("*.yml") if not file.name.endswith("_test.yml")
+        file for file in RULES.rglob("*.yml") if not file.name.endswith("_test.yml")
     )
     assert files, f"{RULES} has no rule files"
     return files
@@ -242,21 +242,14 @@ def alert_rules():
 
 
 def test_prometheus_loads_every_rule_file(tmp_path):
-    # kustomize takes no glob, so resources/kustomization.yaml lists the rule
-    # files. A file that is not in the list would never reach Prometheus.
     source = Path(__file__).absolute().parent
     base = shutil.copytree(source.parent / "resources", tmp_path / "resources")
-    listed = next(
-        generator["files"]
-        for generator in yaml.safe_load((base / "kustomization.yaml").read_text())[
-            "configMapGenerator"
+    for directory in {file.parent for file in rule_files()}:
+        component = yaml.safe_load((directory / "kustomization.yaml").read_text())
+        (generator,) = component["configMapGenerator"]
+        assert generator["files"] == [
+            file.name for file in rule_files() if file.parent == directory
         ]
-        if generator["name"] == "prometheus-rules"
-    )
-    assert listed == [f"rules/{file.name}" for file in rule_files()], (
-        "the prometheus-rules list in resources/kustomization.yaml must name "
-        "every rules/*.yml file once, in name order"
-    )
     docs = render(os.environ["KUSTOMIZE_BIN"], "build", base)
     prometheus = next(
         doc
@@ -298,7 +291,7 @@ def test_one_group_in_each_rule_file():
 
 def test_scrape_alerts():
     # Exercise the rollout contract before and after the group is activated.
-    (file,) = RULES.parent.glob("*rules/scrape.yml")
+    (file,) = RULES.parent.glob("*rules/**/scrape.yml")
     (group,) = yaml.safe_load(file.read_text())["groups"]
     assert group["name"] == "scrape"
     alerts = [rule for rule in group["rules"] if "alert" in rule]

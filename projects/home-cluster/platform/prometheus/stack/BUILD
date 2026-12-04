@@ -6,7 +6,7 @@ py_test(
     data = [
         "alertmanager.yml",
         "kustomization.yaml",
-        "//projects:home-cluster/README.md",
+        "//projects/home-cluster:README.md",
         "//projects/home-cluster/platform/grafana/resources:kustomization.yaml",
         "//projects/home-cluster/platform/grafana/resources:runbook_pages",
         "//projects/home-cluster/platform/prometheus/resources:kustomize_base",

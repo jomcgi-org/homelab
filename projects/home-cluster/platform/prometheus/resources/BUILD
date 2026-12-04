@@ -22,7 +22,7 @@ sh_test(
         "$(rootpath @promtool_3_15_1_linux_amd64//:binary)",
         package_name() + "/rules",
     ],
-    data = glob(["rules/*.yml"]) + [
+    data = glob(["rules/**/*.yml"]) + [
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
 )
@@ -101,11 +101,12 @@ filegroup(
         [
             "*.yaml",
             "*.yml",
-            "rules/*.yml",
+            "rules/**/*.yml",
+            "rules/*/kustomization.yaml",
             "staged-rules/*.yml",
         ],
         exclude = [
-            "rules/*_test.yml",
+            "rules/**/*_test.yml",
             "staged-rules/*_test.yml",
         ],
     ) + [

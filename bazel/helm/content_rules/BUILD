@@ -75,7 +75,7 @@ py_test(
 py_test(
     name = "apps_scope_test",
     srcs = ["apps_scope_test.py"],
-    data = ["//projects:home-cluster/platform/apps-project.yaml"],
+    data = ["//projects/home-cluster/platform:apps-project.yaml"],
     deps = [
         ":content_rules_lib",
         "@pip//pytest",
