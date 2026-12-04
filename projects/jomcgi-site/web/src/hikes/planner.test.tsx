@@ -139,6 +139,10 @@ it("writes every limit verbatim on change and removes cleared limits", async () 
     fireEvent.change(input(label), { target: { value: "-1" } });
     fireEvent.blur(input(label));
     expect(new URLSearchParams(window.location.search).get(key)).toBe("-1");
+    fireEvent.keyDown(input(label), { key: "ArrowDown" });
+    expect(new URLSearchParams(window.location.search).get(key)).toBe("-1");
+    fireEvent.keyDown(input(label), { key: "ArrowUp" });
+    expect(new URLSearchParams(window.location.search).get(key)).toBe("0");
     fireEvent.change(input(label), { target: { value: "" } });
     expect(window.location.search).toBe("?keep=yes");
   }
