@@ -23,6 +23,8 @@ func TestEscalationDelivery(t *testing.T) {
 	handoff := int64(1)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/decide", "/interactions/1/test/callback":
+			w.WriteHeader(http.StatusNoContent)
 		case "/status":
 			json.NewEncoder(w).Encode(map[string]any{"needsYou": []escalation{{Key: "HOME-1", HandoffID: handoff, ChoiceRevision: rev, Choices: []string{"Recommended plan", strings.Repeat("😀", 5000)}}, {Key: "HOME-2", Choices: []string{"Manual"}}}})
 		case "/users/@me/channels":
@@ -41,7 +43,15 @@ func TestEscalationDelivery(t *testing.T) {
 			}
 
 			var reply Reply
-			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil || len(reply.Components) != 4 {
+			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
+				t.Error(err)
+				return
+			}
+			if r.Method == "PATCH" && len(reply.Components) == 5 {
+				history[0]["components"] = reply.Components
+				return
+			}
+			if len(reply.Components) != 4 {
 				t.Error("missing choice row")
 				return
 			}
@@ -88,6 +98,24 @@ func TestEscalationDelivery(t *testing.T) {
 	history[0]["components"].([]ReplyComponent)[2].Components[1].Disabled = true
 	if err := d.poll(t.Context(), map[string]string{}); err != nil {
 		t.Fatal(err)
+	}
+	// Accept a decision, then poll the same snapshot with the delivery cache cleared.
+	tap := interaction{ID: "1", Token: "test", Channel: "999", User: User{ID: "123"}}
+	tap.Message.ID = "777"
+	tap.Message.Components = history[0]["components"].([]ReplyComponent)
+	tap.Data.CustomID = tap.Message.Components[2].Components[0].CustomID
+	d.Token = d.REST.Token
+	if err := d.handle(t.Context(), tap); err != nil {
+		t.Fatal(err)
+	}
+	clear(seen)
+	if err := d.poll(t.Context(), seen); err != nil {
+		t.Fatal(err)
+	}
+	components := history[0]["components"].([]ReplyComponent)
+	if len(components) != 5 || components[4].Content != "Recorded choice 1." ||
+		!components[2].Components[0].Disabled || !components[2].Components[1].Disabled {
+		t.Fatal("stale status replaced the recorded decision")
 	}
 	handoff++
 	if err := d.poll(t.Context(), seen); err != nil {
