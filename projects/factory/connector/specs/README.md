@@ -233,7 +233,10 @@ connector now reads that evidence itself
 An execution is proven when its session is deleted, or, for a lifecycle
 hold only, when it is idle and a fresh claim read shows no claim. A missing
 task can run unseen (`hidden`), so for a missing-task hold an idle-looking
-session proves nothing.
+session proves nothing. A caller-ownership hold always needs a person, because its
+attestation also adopts the caller identity. Each hold gets
+`recoveryAutoAttest.tries` checks, `interval` apart, after its dispatch
+window. The attestation records `connector:auto-attest` and the evidence.
 
 ### Properties
 
