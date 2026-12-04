@@ -94,15 +94,17 @@ _AGENT_NODES = {
 }
 
 
-def test_atelet_and_every_worker_pool_run_only_on_agent_nodes() -> None:
+def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     docs = _docs()
-    assert _atelet(docs)["affinity"] == {"nodeAffinity": _AGENT_NODES}
     pools = [d for d in docs if d["kind"] == "WorkerPool"]
     assert {p["metadata"]["name"] for p in pools} >= {"microvm-spike", "gvisor-fork"}
     for pool in pools:
         assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
-    # The control plane of Substrate stays on any node.
+    # The control plane of Substrate stays on any node. So does the atelet:
+    # Substrate terminates an actor through the atelet on the node that last
+    # hosted it, even after that node left the pool (HOME-1516).
     for kind, name in [
+        ("DaemonSet", "atelet"),
         ("Deployment", "ate-api-server"),
         ("Deployment", "ate-controller"),
         ("StatefulSet", "postgres"),

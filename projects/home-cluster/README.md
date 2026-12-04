@@ -175,12 +175,12 @@ flowchart LR
     ws1[k3s server + etcd]
     ws2[Garage two-copy replica, Postgres replicas]
     ws3[T3 relay, operator sessions]
-    ws4[DaemonSets: Cilium, collector, ate-exporter]
+    ws4[DaemonSets: Cilium, collector, ate-exporter, atelet]
   end
   subgraph AG["agent nodes: factory.jomcgi.dev/agents=true"]
     ag1[k3s server + etcd]
     ag2[WorkerPool workers: coder, reviewer, planner, Bosun, Discord, INTSEC, Fable, Arbiter, spikes]
-    ag3[atelet DaemonSet, Bosun browser]
+    ag3[Bosun browser]
     ag4[snapshot Garage, one pod per node]
     ag5[Garage two-copy replicas, Postgres replicas, DaemonSets]
   end
@@ -192,7 +192,7 @@ flowchart LR
 | --- | --- | --- |
 | Factory WorkerPools and the Bosun browser | required label | `workers.agentNodeLabel` in the [factory chart](../factory/chart/values.yaml) |
 | Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
-| atelet DaemonSet | required label | [substrate kustomization](platform/substrate/resources/kustomization.yaml) |
+| atelet DaemonSet | every node | Substrate terminates an actor through the atelet on the node it last ran on. Without one there, `DeleteActor` fails with `no atelet pod found on node` and the session stays DELETING (HOME-1516). With no worker on the node, the atelet starts no actor |
 | Snapshot Garage (`garage-snapshots`) | required label, one pod per agent node | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
 | ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
 | ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
@@ -1086,7 +1086,7 @@ flowchart LR
    | --- | --- | --- | --- |
    | limits | 2 CPU, 1280Mi | 9 CPU, 2Gi | seed (1000m, 512 MiB cap) and 8 children (1000m, 144 MiB booked each) |
    | requests | 100m, 256Mi | 4 CPU, 1Gi (memory resized 2026-11-24 to 640Mi) | a scheduling reservation. 4 CPU matches the in-flight cap of 4: a 500m request would give four scans half a core's shares under contention. 640Mi covers the measured peak of 592 MiB |
-   | `nodeAffinity` | none | require `factory.jomcgi.dev/agents=true` | Since 2026-12-03 ([Agent nodes](#agent-nodes)). Before, a soft preference put the pool on the operator workstation node, which had the most request room. The atelet no longer runs there |
+   | `nodeAffinity` | none | require `factory.jomcgi.dev/agents=true` | Since 2026-12-03 ([Agent nodes](#agent-nodes)). Before, a soft preference put the pool on the operator workstation node, which had the most request room |
 
    Request room on 2026-11-23, after the re-pin (allocatable minus requests,
    from `kubectl describe nodes`):
