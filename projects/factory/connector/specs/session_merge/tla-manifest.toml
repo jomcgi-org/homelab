@@ -1,0 +1,57 @@
+# Code that session_merge.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. A store method that
+# the engine calls has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "session_merge.tla"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/dispatch/session_merge.go"
+symbol = "Engine.pollSessionMerges"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/dispatch/session_merge.go"
+symbol = "Engine.deliverSessionMerge"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/dispatch/github_facts.go"
+symbol = "Engine.wakeFromGitHubFacts"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/store/session_merge.go"
+symbol = "Store.RecordSessionMerge"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/store/session_merge.go"
+symbol = "Store.SettleSessionMerge"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/store/session_merge.go"
+symbol = "Store.SessionMoveStarted"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/session_merge.go"
+symbol = "Engine.closeSessionIssue"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/session_merge.go"
+symbol = "sessionMergeOverlap"

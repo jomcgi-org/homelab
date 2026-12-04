@@ -83,6 +83,8 @@ type fakeGitHub struct {
 	files     map[int][]github.PullRequestFile
 	filesErr  error
 	fileReads int
+	// commits are each PR's commits, oldest first (session merges).
+	commits map[int][]github.PullRequestCommit
 }
 
 // close closes a PR, as a person does.

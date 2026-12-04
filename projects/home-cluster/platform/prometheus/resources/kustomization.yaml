@@ -42,6 +42,7 @@ configMapGenerator:
       - rules/factory-dispatch.yml
       - rules/factory-health.yml
       - rules/factory-semgrep-sync.yml
+      - rules/factory-session-merge.yml
       - rules/garage.yml
       - rules/home-assistant-backups.yml
       - rules/kagent.yml

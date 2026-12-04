@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "session_merge.tla",
+  "anchors": [
+    {
+      "name": "Pass",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/session_merge.go",
+      "symbol": "Engine.pollSessionMerges",
+      "body": "sha256:fe560f63c16d4e6f3aa4646dcf728b4ff43d552340aaef15397b62428ac7683c",
+      "callee_slice": "sha256:59e2e18d55bed99513a304f0cf2495ed58c7b805574361022733a03f2106f633",
+      "callees": {
+        "Engine.revisitStuckSessionMerges": "sha256:daf3f0479d21c31018af73356f0da29a8c03f8c224caec4c2fabeed0cd7e2bb3",
+        "Engine.scanSessionMerges": "sha256:7561624d6d4badc61181c9cc5dcf6525cb5fdcea602b9684994ae6e9a410cc03",
+        "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"
+      }
+    },
+    {
+      "name": "Pass",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/session_merge.go",
+      "symbol": "Engine.deliverSessionMerge",
+      "body": "sha256:323b12f77dfe66a22017983b949a41dfcb7f13e1eb4695e242527c4946152e3a",
+      "callee_slice": "sha256:77a8d27ded34af47cdd220f861a0ee3fc0f25aea0134715a84512d2131547127",
+      "callees": {
+        "Engine.activateSessionIssue": "sha256:acc8e9fcac9b59ff7dcda64006a928ecb8c1f0b8f65fe3468e1cad54948ef969",
+        "Engine.closeSessionIssue": "sha256:efd00d54ea686004b8c2fbdc2e4c322d04f7b44193e1d8baf585d04a64ecc534",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.sessionSkip": "sha256:732b60c3aa6458d1ccf9392a88549e02be2ba522ae0c07358a747939121a32aa",
+        "Engine.settleSession": "sha256:17fa3cbc69ddd0179e957ba43b0a46f9ffcac5e286901c9d9869c0a591ec95f2",
+        "keyNumber": "sha256:3dc7a3d6ad46ea94ad59d958a147c769f1b0dfcc8c24e9b41890d3b7d8cbcd78"
+      }
+    },
+    {
+      "name": "Pass",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/github_facts.go",
+      "symbol": "Engine.wakeFromGitHubFacts",
+      "body": "sha256:0b707e9dda0d46681b774b3c7468b0579935849be9546231388ca08ade4fba1f",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Pass",
+      "kind": "action",
+      "file": "projects/factory/connector/store/session_merge.go",
+      "symbol": "Store.RecordSessionMerge",
+      "body": "sha256:2ce06a451e734615d5051c360359c646603bff446fc289b53d32aa141168d492",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Pass",
+      "kind": "action",
+      "file": "projects/factory/connector/store/session_merge.go",
+      "symbol": "Store.SettleSessionMerge",
+      "body": "sha256:c7e1eb34104a2e6ace56e4f80546ef91aadb5eb2edcf7f89916ac3924f6c105d",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Pass",
+      "kind": "action",
+      "file": "projects/factory/connector/store/session_merge.go",
+      "symbol": "Store.SessionMoveStarted",
+      "body": "sha256:735d5bff007193bb28d690e7f3a214e5b85be8a4c080bb7df69d538d657b921a",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/session_merge.go",
+      "symbol": "Engine.closeSessionIssue",
+      "body": "sha256:efd00d54ea686004b8c2fbdc2e4c322d04f7b44193e1d8baf585d04a64ecc534",
+      "callee_slice": "sha256:68676281fb2aec99fcb5514912bb317546e367809137b95a9fdbc408d925d546",
+      "callees": {
+        "Engine.settleSession": "sha256:17fa3cbc69ddd0179e957ba43b0a46f9ffcac5e286901c9d9869c0a591ec95f2"
+      }
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/session_merge.go",
+      "symbol": "sessionMergeOverlap",
+      "body": "sha256:8239180cd7b2927d7e3537665d83e1a7b168d8e09733b642d5db47cc808e9893",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    }
+  ]
+}

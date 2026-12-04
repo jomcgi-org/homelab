@@ -406,6 +406,7 @@ func run(log *slog.Logger) error {
 		Planner:               plannerRuntime(cfg.File.Planner),
 		FixVerdicts:           fixVerdicts(cfg.File.FixVerdicts),
 		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
+		SessionMerges:         sessionMerges(cfg.File.SessionMerges),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,
@@ -882,4 +883,14 @@ func applyMigrations(ctx context.Context, log *slog.Logger, db *sql.DB) error {
 		wait = min(2*wait, 60*time.Second)
 	}
 	return err
+}
+
+func sessionMerges(c *config.SessionMerges) *dispatch.SessionMerges {
+	if c == nil {
+		return nil
+	}
+	return &dispatch.SessionMerges{
+		Project: c.Project, Interval: time.Duration(c.Interval), Lookback: time.Duration(c.Lookback),
+		StuckAfter: time.Duration(c.StuckAfter), SessionUser: c.SessionUser,
+	}
 }

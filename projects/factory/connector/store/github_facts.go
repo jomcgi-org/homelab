@@ -20,6 +20,7 @@ func (s *Store) RepollSoon(ctx context.Context, prID int64, now time.Time, revie
 type GitHubFactsWoken struct {
 	Facts    int         // facts read above the checkpoint
 	PRs      int         // owned PRs made due
+	Merged   int         // facts of merged PRs, owned or not
 	Received []time.Time // when the receiver committed each fact
 	Last     int64       // the saved checkpoint
 	more     bool
@@ -81,6 +82,9 @@ func (s *Store) WakeFromGitHubFacts(ctx context.Context, now time.Time, reviewPo
 		case "pull_request", "pull_request_review", "issue_comment":
 			if n, ok := k[0].(float64); ok && n > 0 {
 				numbers = append(numbers, int64(n))
+			}
+			if kind == "pull_request" && d["merged"] == true {
+				w.Merged++
 			}
 		case "check_run", "check_suite", "status":
 			if sha, ok := k[0].(string); ok {

@@ -1720,6 +1720,20 @@ connector:
     prometheusURL: http://prometheus.prometheus.svc:9090
     tries: 5
     interval: 5m
+  # HOME-1572: the connector closes each `project` issue that a merged PR,
+  # with no connector work item, names in a `Closes KEY` line: Done, or an
+  # "Activate KEY" follow-up when an `Activation:` line names a step. It
+  # scans at start, every `interval` and after a merged-PR webhook fact;
+  # `lookback` is the first scan's window. An issue still open `stuckAfter`
+  # after its scan counts as stuck (FactorySessionMergeStuck). An issue
+  # assigned to `sessionUser` is session work; other people's are skipped.
+  sessionMerges:
+    enabled: true
+    project: HOME
+    interval: 10m
+    lookback: 72h
+    stuckAfter: 2h
+    sessionUser: joesessions
   # PostgreSQL, provided outside the chart: a Secret in the broker's namespace
   # whose key DATABASE_URL owns the connector's database (it migrates it at
   # startup). `endpoints` are Cilium selectors for the connector's egress.

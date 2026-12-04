@@ -48,6 +48,7 @@ type GitHub interface {
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
 	EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error)
 	DequeuePullRequest(ctx context.Context, repo, nodeID string) error
+	PullRequestCommits(ctx context.Context, repo string, number int, head string) ([]github.PullRequestCommit, error)
 }
 
 // Check is a check the binding trusts: a check run named Name from the
@@ -2960,6 +2961,9 @@ func publicReason(err error) string {
 // abandonItem gives up on an outbox item after outboxMaxTries. A Done move
 // is reported on its issue.
 func (e *Engine) abandonItem(ctx context.Context, it *store.OutboxItem, err error) error {
+	if it.Kind == store.OutboxSessionMerge {
+		return e.abandonSessionMerge(ctx, it, err)
+	}
 	if it.Kind == store.OutboxActivation {
 		var p activationPayload
 		if json.Unmarshal(it.Payload, &p) == nil {

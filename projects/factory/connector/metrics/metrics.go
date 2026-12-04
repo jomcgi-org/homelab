@@ -54,9 +54,13 @@ type Metrics struct {
 	PlannerSessionError *prometheus.CounterVec // step
 
 	// GitHub webhook facts (HOME-1096).
-	GitHubFacts    prometheus.Counter
-	GitHubWoken    prometheus.Counter
-	GitHubEventLag prometheus.Histogram
+	GitHubFacts prometheus.Counter
+	// SessionMerges counts the session merge healer's outcomes (HOME-1572).
+	SessionMerges      *prometheus.CounterVec // outcome, reason
+	SessionMergeScans  *prometheus.CounterVec // via
+	SessionMergesStuck prometheus.Gauge
+	GitHubWoken        prometheus.Counter
+	GitHubEventLag     prometheus.Histogram
 }
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
@@ -254,6 +258,18 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_github_facts_total",
 			Help: "GitHub webhook facts the connector read above its checkpoint.",
 		}),
+		SessionMerges: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_session_merges_total",
+			Help: "Issues that merged session PRs close, by outcome (done, followup, skipped, error) and, for skipped, reason (HOME-1572).",
+		}, []string{"outcome", "reason"}),
+		SessionMergeScans: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_session_merge_scans_total",
+			Help: "Session merge scans by trigger: start, periodic or webhook (HOME-1572).",
+		}, []string{"via"}),
+		SessionMergesStuck: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "factory_connector_session_merges_stuck",
+			Help: "Issues that a merged session PR closes and that the healer has not closed or skipped past its stuck threshold (HOME-1572).",
+		}),
 		GitHubWoken: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_connector_github_prs_woken_total",
 			Help: "Owned PRs that GitHub webhook facts made due for a poll.",
@@ -266,6 +282,12 @@ func New(reg prometheus.Registerer) *Metrics {
 	}
 	for _, o := range []string{"attested", "delete_requested", "unproven", "error", "gave_up"} {
 		m.AutoAttest.WithLabelValues(o)
+	}
+	for _, o := range []string{"done", "followup", "error"} {
+		m.SessionMerges.WithLabelValues(o, "")
+	}
+	for _, v := range []string{"start", "periodic", "webhook"} {
+		m.SessionMergeScans.WithLabelValues(v)
 	}
 	// Establish the counter baseline before the first successful dispatch.
 	m.Sends.WithLabelValues("initial", "accepted")
@@ -281,7 +303,8 @@ func New(reg prometheus.Registerer) *Metrics {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
 			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
-			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag)
+			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
+			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck)
 	}
 	return m
 }

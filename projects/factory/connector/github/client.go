@@ -88,6 +88,8 @@ type PullRequest struct {
 	Labels    []string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// MergeSHA comes from REST reads of a merged PR only.
+	MergeSHA string
 }
 
 // NewPullRequest opens a PR.
@@ -501,6 +503,7 @@ type restPull struct {
 	Title     string     `json:"title"`
 	Body      *string    `json:"body"`
 	MergedAt  *string    `json:"merged_at"`
+	MergeSHA  *string    `json:"merge_commit_sha"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt *time.Time `json:"updated_at"`
 	Merged    bool       `json:"merged"`
@@ -532,6 +535,9 @@ func (p restPull) pr() *PullRequest {
 	}
 	if p.Head.Repo != nil {
 		pr.HeadRepo = p.Head.Repo.FullName
+	}
+	if p.MergeSHA != nil && pr.Merged {
+		pr.MergeSHA = *p.MergeSHA
 	}
 	if p.UpdatedAt != nil {
 		pr.UpdatedAt = *p.UpdatedAt
