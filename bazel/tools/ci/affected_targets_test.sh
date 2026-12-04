@@ -57,6 +57,12 @@ for arg in "$@"; do
 		labels="${arg#set(}"
 		labels="${labels%)}"
 		labels="${labels//\"/}"
+		if [[ "$arg" == *'"//p:notes.md"'* ]]; then
+			echo "${PROBE_TIMESTAMP:-}ERROR: Skipping '//p:notes.md': no such target '//p:notes.md': target 'notes.md' not declared in package 'p'; however, a source file of this name exists." >&2
+			echo "${PROBE_TIMESTAMP:-}WARNING: --keep_going specified, ignoring errors. Results may be inaccurate" >&2
+			[[ -z "${BROKEN_PACKAGE:-}" ]] || echo "${PROBE_TIMESTAMP:-}ERROR: error loading package 'p'" >&2
+			exit 3
+		fi
 		[[ -n "$labels" ]] && printf '%s\n' $labels
 		exit "${BAZEL_SET_EXIT:-0}"
 	elif [[ "$arg" == *"rdeps("* ]]; then
@@ -95,10 +101,12 @@ run_test() {
 
 	local out="$TMP/$name.out" err="$TMP/$name.err" log="$TMP/$name.log"
 	rm -f "$log"
-	if BAZEL="$FAKE_BAZEL" BAZEL_LOG_FILE="$log" "$SCRIPT" "origin/main" "HEAD" >"$out" 2>"$err"; then
-		check_$name "$out" "$err" "$log"
+	local rc=0
+	BAZEL="$FAKE_BAZEL" BAZEL_LOG_FILE="$log" "$SCRIPT" "origin/main" "HEAD" >"$out" 2>"$err" || rc=$?
+	if [[ "$name" != broken_probe && $rc -ne 0 ]]; then
+		fail "$name" "unexpected exit $rc"
 	else
-		check_$name "$out" "$err" "$log"
+		check_$name "$out" "$err" "$log" "$rc"
 	fi
 }
 
@@ -439,7 +447,32 @@ check_no_change() {
 	[[ -z "$(cat "$1")" ]] && pass "no_changes" || fail "no_changes" "expected empty"
 }
 
+setup_unowned() {
+	setup_no_change
+	touch p/notes.md
+}
+
+check_unowned() {
+	if [[ ! -s "$1" ]] && ! grep -Eq 'ERROR:|--keep_going specified' "$2" && grep -q '1 files not referenced' "$2"; then
+		pass unowned
+	else
+		fail unowned "$(cat "$2")"
+	fi
+}
+
+check_broken_probe() {
+	if [[ $4 -eq 3 ]] && grep -q "ERROR: error loading package" "$2"; then
+		pass broken_probe
+	else
+		fail broken_probe "exit $4: $(cat "$2")"
+	fi
+}
+
 echo "--- Running affected-targets.sh tests ---"
+run_test unowned setup_unowned
+PROBE_TIMESTAMP='(12:34:56) ' run_test unowned setup_unowned
+BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
+PROBE_TIMESTAMP='(12:34:56) ' BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
 run_test "build_chg" "setup_build_chg"
 run_test "new_shell_script" "setup_new_shell_script"
 run_test "root_label" "setup_root_label"
