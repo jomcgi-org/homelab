@@ -8,6 +8,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import time
 from urllib.request import Request, urlopen
 
 PROJECT = "/projects/HOME"
@@ -56,7 +57,7 @@ def report(plan, fingerprint, body):
     )
 
 
-def run(commit, mode, checkpoint):
+def run(commit, mode, checkpoint, progress=None):
     if mode == "hourly" and checkpoint.exists() and checkpoint.read_text() == commit:
         return None
     targets = output(*BAZEL, "query", f'attr(tags, "tla-{mode}", //...)').splitlines()
@@ -72,6 +73,22 @@ def run(commit, mode, checkpoint):
         if bound is not None:
             args.append("--test_env=TLA_SIMULATE_SEEDS=" + bound)
         args.append(target)
+        if progress:
+            replay = shlex.join(["bazel", *args])
+            interrupted = {
+                "commit": commit,
+                "failures": [
+                    *failures,
+                    (
+                        f"incomplete:{target}",
+                        f"Checker interrupted. Replay: git checkout {commit} && {replay}",
+                    ),
+                ],
+                "states": states,
+                "peak": int(Path("/sys/fs/cgroup/memory.peak").read_text()),
+                "interrupted": True,
+            }
+            progress(interrupted)
         rc = command(BAZEL + args).returncode
         if rc not in (0, 3):
             raise RuntimeError(f"Bazel exited {rc} running {target}")
@@ -107,16 +124,27 @@ def publish(result, mode, checkpoint):
         return 0
     commit = result["commit"]
     failures = result["failures"]
+    errors = []
     for fingerprint, body in failures:
-        report(plan, fingerprint, body)
+        try:
+            report(plan, fingerprint, body)
+        except Exception as exc:
+            errors.append(f"{fingerprint}: {exc}")
     states = result["states"]
     peak = result["peak"]
     metrics = f'factory_tla_commit_info{{commit="{commit}"}} 1\nfactory_tla_states {states}\nfactory_tla_failures {len(failures)}\nfactory_tla_memory_peak_bytes {peak}\n'
     url = (
         os.environ["METRICS_URL"].rstrip("/") + "/metrics/job/factory-tla/mode/" + mode
     )
-    with urlopen(Request(url, method="PUT", data=metrics.encode()), timeout=30):
-        pass
+    try:
+        with urlopen(Request(url, method="PUT", data=metrics.encode()), timeout=30):
+            pass
+    except Exception as exc:
+        errors.append(f"metrics: {exc}")
+    if errors:
+        raise RuntimeError("\n".join(errors))
+    if result.get("interrupted"):
+        return 1
     tmp = checkpoint.with_suffix(".tmp")
     tmp.write_text(commit)
     tmp.replace(checkpoint)
@@ -126,7 +154,19 @@ def publish(result, mode, checkpoint):
 def main(role, mode):
     result_path = Path("/results/check.json")
     checkpoint = Path("/state", mode)
+
+    def save(result):
+        tmp = result_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(result))
+        tmp.replace(result_path)
+
+    # The checker holds this lock until exit, including SIGKILL or OOM.
+    activity = result_path.with_suffix(".lock")
+    ready = result_path.with_suffix(".ready")
     if role == "check":
+        guard = activity.open("w")
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        ready.touch()
         lock = os.open("/state", os.O_RDONLY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -134,13 +174,22 @@ def main(role, mode):
                 ["git", "clone", "--depth=1", "--branch=main", REPO, "repo"], check=True
             )
             os.chdir("repo")
-            result = run(output("git", "rev-parse", "HEAD"), mode, checkpoint)
-            result_path.write_text(json.dumps(result))
+            result = run(output("git", "rev-parse", "HEAD"), mode, checkpoint, save)
+            save(result)
         finally:
             os.close(lock)
+            guard.close()
         return 0
     if role != "report":
         raise ValueError(role)
+    for _ in range(300):
+        if ready.exists():
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("Checker did not start")
+    with os.fdopen(os.open(activity, os.O_RDONLY | os.O_NOFOLLOW)) as guard:
+        fcntl.flock(guard, fcntl.LOCK_SH)
     with Path("/state/lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
