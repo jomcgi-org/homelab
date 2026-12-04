@@ -42,6 +42,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "homelab-intsec-fix" -}}
 {{- fail "homelab-intsec-fix is reserved for the daily INTSEC triage" -}}
 {{- end -}}
+{{- if eq (lower .username) "factory-tla" -}}
+{{- fail "factory-tla is reserved for the scheduled TLA+ check" -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -69,6 +72,10 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.intsecTriageFixAgentKey" .) "name" "Daily INTSEC triage") -}}
 {{- end -}}
+{{- /* HOME read, create and comment, for TLA+ check tickets (bootstrap.py, TLA_AGENT). */ -}}
+{{- if .Values.tlaChecks.enabled -}}
+{{- $agents = append $agents (dict "username" (include "factory.tlaAgentKey" .) "name" "Scheduled TLA+ check") -}}
+{{- end -}}
 {{- toJson $agents -}}
 {{- end -}}
 
@@ -77,6 +84,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 
 {{/* The HOME itsaplan agent of the INTSEC triage (HOME-86). */}}
 {{- define "factory.intsecTriageFixAgentKey" -}}homelab-intsec-fix{{- end }}
+
+{{/* The HOME itsaplan agent of the scheduled TLA+ check (HOME-1382). */}}
+{{- define "factory.tlaAgentKey" -}}factory-tla{{- end }}
 
 {{/* Keep annotations for state that must outlive the Application. */}}
 {{- define "factory.itsaplanKeep" -}}

@@ -706,6 +706,15 @@ INTSEC_AGENTS = {
 FIX_AGENT = "homelab-intsec-fix"
 FIX_ROLE = ("INTSEC fix tickets", ("read", "create"))
 
+# The scheduled TLA+ check's identity (HOME-1382): it reads the HOME board,
+# creates a ticket for a failed model and comments on that ticket on later
+# failures. itsaplan checks work_items edit for a comment, so it needs edit.
+TLA_AGENT = "factory-tla"
+TLA_ROLE = ("TLA check tickets", ("read", "create", "edit"))
+
+# Agents with one scoped grant in the bootstrap project, and their roles.
+HOME_SCOPED = {FIX_AGENT: FIX_ROLE, TLA_AGENT: TLA_ROLE}
+
 
 def ensure_agents(session, team_id, project_id):
     """Create or repair every configured agent; return them by username."""
@@ -727,17 +736,19 @@ def ensure_agents(session, team_id, project_id):
         ensure_scoped_role(
             session, team_id, INTSEC_AGENTS["homelab-intsec"][0], ("read",)
         )
-    # A disabled triage job keeps its agent, so drop its role to read.
-    if FIX_AGENT in existing and not any(
-        a["username"] == FIX_AGENT for a in CONFIG["agents"]
-    ):
-        ensure_scoped_role(session, team_id, FIX_ROLE[0], ("read",))
+    # A disabled triage or TLA job keeps its agent, so drop its role to read.
+    for scoped, (role_name, _) in HOME_SCOPED.items():
+        if scoped in existing and not any(
+            a["username"] == scoped for a in CONFIG["agents"]
+        ):
+            ensure_scoped_role(session, team_id, role_name, ("read",))
     for want in CONFIG["agents"]:
         username = want["username"]
         read_only = want.get("readOnly") is True
         intsec = INTSEC_AGENTS.get(username)
         sync = intsec is not None
-        fix = username == FIX_AGENT
+        home_role = HOME_SCOPED.get(username)
+        fix = home_role is not None
         if read_only and (sync or fix or username == coordinator):
             raise SystemExit(f"{username} cannot be a readOnly agent")
         if fix and username == coordinator:
@@ -760,7 +771,7 @@ def ensure_agents(session, team_id, project_id):
                     session.call("POST", "/projects/INTSEC/labels", {"name": label})
             role_id = ensure_scoped_role(session, team_id, role_name, actions)
         elif fix:
-            role_id = ensure_scoped_role(session, team_id, *FIX_ROLE)
+            role_id = ensure_scoped_role(session, team_id, *home_role)
         elif read_only:
             role_id = ensure_scoped_role(session, team_id, READ_ONLY_ROLE, ("read",))
         name = os.environ["AGENT_SECRET_PREFIX"] + username

@@ -2279,7 +2279,10 @@ tlaChecks:
   memory: 4Gi
   dailySeeds: 10000
   image: gcr.io/bazel-public/bazel:9.1.0
-  trackerSecret: factory-tla-tracker
+  # The Secret (key apiKey) with the report's itsaplan key. Empty uses the
+  # factory-tla agent's Secret, which the itsaplan bootstrap writes when
+  # this is enabled (HOME read, create and comment only).
+  trackerSecret: ""
   # Prometheus Pushgateway base URL.
   metricsURL: http://prometheus-pushgateway.prometheus.svc:9091
   fetchHosts:

@@ -76,7 +76,7 @@ spec:
                 - {name: PLAN_URL, value: {{ include "factory.itsaplanInternalURL" $ | quote }}}
                 - name: PLAN_KEY
                   valueFrom:
-                    secretKeyRef: {name: {{ $cfg.trackerSecret }}, key: apiKey}
+                    secretKeyRef: {name: {{ $cfg.trackerSecret | default (include "factory.itsaplanAgentSecret" (include "factory.tlaAgentKey" $)) }}, key: apiKey}
               volumeMounts:
                 - {name: state, mountPath: /state}
                 - {name: scripts, mountPath: /scripts, readOnly: true}
