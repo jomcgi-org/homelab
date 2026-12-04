@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 const (
@@ -315,18 +317,46 @@ func TestPlannerReliabilityEvidenceInput(t *testing.T) {
 }
 
 func TestFableFilesReliabilityEvidence(t *testing.T) {
-	for _, fixture := range []struct{ fingerprint, verdict, title, body string }{
-		{"prune:live", "MODEL_ONLY", "Test seam:", "Incident prune-17 removed a live app. Scope: live app manifests. Proof: chart render test."},
-		{"hold:retry", "FALSE_POSITIVE_OR_INTENT", "Model-assumption fix:", "Conform trace 8 observed a retry in Hold. The protocol permits retries but the model assumes Hold is terminal."},
+	for _, tc := range []struct{ title, prefix, detail string }{
+		{"incident:apps/live/Chart.yaml:pruned", "Test seam:", "chart render test"},
+		{"conform:connector/hold:retry:stop:retry", "Model-assumption fix:", "Observed retry, model predicts stop, protocol requires retry."},
 	} {
-		t.Run(fixture.fingerprint, func(t *testing.T) {
-			v := fableEnv(t, nil)
-			response := fableProposal(fixture.fingerprint, fmt.Sprintf(`,"verdict":%q`, fixture.verdict))
-			response = strings.Replace(response, `"quoted"`, fmt.Sprintf("%q", fixture.body), 1)
-			issue := fableFiled(v, 900, fixture.fingerprint, response)
-			if v.its.activationCreates != 1 || !strings.HasPrefix(issue.Title, fixture.title) || !strings.Contains(issue.Description, fixture.body) {
-				t.Fatalf("created %d issues, filed %+v", v.its.activationCreates, issue)
+		t.Run(tc.title, func(t *testing.T) {
+			v := fableEnv(t, func(s *planner.Schedule) { s.Inputs = []string{planner.InputReliabilityEvidence} })
+			if _, err := v.st.DB.Exec(`INSERT INTO triage_index(issue_key,issue_id,title,status,description_sha256) VALUES ('HOME-20',20,$1,'Backlog','x')`, tc.title); err != nil {
+				t.Fatal(err)
 			}
+			v.cron(900, planner.RunPromptPrefix+"fable")
+			v.tick(v.e)
+			sends := v.kg.Sends()
+			if len(sends) != 1 {
+				t.Fatalf("planner sends = %d", len(sends))
+			}
+			msg := sends[0].msg.Parts[0].Text
+			_, block, ok := strings.Cut(msg, planner.EvidenceOpen+"\n> ")
+			if !ok {
+				t.Fatal("missing evidence")
+			}
+			raw, _, _ := strings.Cut(block, "\n"+planner.EvidenceClose)
+			var snapshot map[string]store.ReliabilityEvidence
+			if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			reports := snapshot[planner.InputReliabilityEvidence].Reports
+			if len(reports) != 1 {
+				t.Fatalf("reports: %+v", reports)
+			}
+			r := reports[0]
+			body := strings.Join([]string{r.Source, r.Scope, r.Observation, r.Reason, r.Proof}, " ")
+			proposal := fableProposal("fixture:signal", fmt.Sprintf(`,"verdict":%q`, r.Verdict))
+			v.endPlannerTask(kagent.StateCompleted, "["+strings.Replace(proposal, `"quoted"`, fmt.Sprintf("%q", body), 1)+"]")
+			v.tick(v.e)
+			for _, is := range v.its.issues {
+				if strings.HasPrefix(is.Title, tc.prefix) && strings.Contains(is.Description, "HOME-20 "+strings.Split(tc.title, ":")[1]) && strings.Contains(is.Description, tc.detail) && v.its.activationCreates == 1 {
+					return
+				}
+			}
+			t.Fatal("expected one classified proposal with source, scope and evidence")
 		})
 	}
 }
