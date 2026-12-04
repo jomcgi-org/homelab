@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
+import pytest
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -622,11 +623,18 @@ def test_pin_rollback_suspends_legacy_source_mirrors(tmp_path):
         assert "retention.json" in pod["containers"][0]["command"][-1]
 
 
-def test_retained_source_rejects_short_cache_ledger(tmp_path):
+@pytest.mark.parametrize(
+    ("key", "error"),
+    [
+        ("retention.json", "retained sources cannot publish retention.json"),
+        ("walks-" + "a" * 64 + ".json", "undeclared standalone mutable key"),
+    ],
+)
+def test_source_rejects_reserved_short_cache_keys(tmp_path, key, error):
     values = yaml.safe_load((HERE / "values.yaml").read_text())
     sources = values["buckets"][0]["public"]["sources"]
     hikes = next(source for source in sources if source["bucket"] == "hikes")
-    hikes["shortCacheKey"] = "retention.json"
+    hikes["shortCacheKey"] = key
     overrides = tmp_path / "values.yaml"
     overrides.write_text(yaml.safe_dump(values))
     result = subprocess.run(
@@ -642,4 +650,4 @@ def test_retained_source_rejects_short_cache_ledger(tmp_path):
         text=True,
     )
     assert result.returncode != 0
-    assert "retained sources cannot publish retention.json" in result.stderr
+    assert error in result.stderr
