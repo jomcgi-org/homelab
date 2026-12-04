@@ -1,10 +1,9 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
-import { Field } from "@astryxdesign/core/Field";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -65,7 +64,6 @@ const places = [
 ];
 
 export function HikesPlanner() {
-  const plannerId = useId();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -301,16 +299,32 @@ export function HikesPlanner() {
         <Collapsible defaultIsOpen={false} trigger="Limits">
           <div className="hikes-limits">
             {LIMITS.map(([key, label, step]) => (
-              <Field key={key} label={label} inputID={`${plannerId}-${key}`}>
-                <input
-                  id={`${plannerId}-${key}`}
-                  type="number"
+              <div
+                key={key}
+                onChange={(event) => {
+                  // The URL records the edit before NumberInput commits on blur.
+                  const target = event.target;
+                  if (target instanceof HTMLInputElement) {
+                    const raw = target.value;
+                    const numeric = /^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(
+                      raw,
+                    );
+                    set(
+                      key,
+                      numeric && Number.isFinite(Number(raw)) ? raw : "",
+                    );
+                  }
+                }}
+              >
+                <NumberInput
+                  label={label}
                   min={0}
-                  step={step}
-                  value={filters[key]}
-                  onChange={(event) => set(key, event.currentTarget.value)}
+                  step={Number(step)}
+                  hasNumberSteppers
+                  value={filters[key] === "" ? null : Number(filters[key])}
+                  onChange={(value) => set(key, String(value))}
                 />
-              </Field>
+              </div>
             ))}
           </div>
         </Collapsible>
