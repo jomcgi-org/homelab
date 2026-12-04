@@ -87,3 +87,8 @@ bzl_library(
     srcs = ["consumer_dns_inputs.bzl"],
     visibility = ["//visibility:public"],
 )
+
+exports_files(
+    ["resources/baseline.yaml"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+)

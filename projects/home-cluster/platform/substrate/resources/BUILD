@@ -82,3 +82,15 @@ filegroup(
     ),
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
+
+py_test(
+    name = "worker_egress_test",
+    srcs = ["worker_egress_test.py"],
+    data = [
+        "microvm-spike.yaml",
+        "network-policy.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/baseline.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:kustomize_inputs",
+    ],
+    deps = ["@pip//pyyaml"],
+)
