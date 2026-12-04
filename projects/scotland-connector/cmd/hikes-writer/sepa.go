@@ -140,7 +140,25 @@ func archiveLevels(store levelStore, bucket string, client *http.Client, endpoin
 	return store.PutParquet(ctx, bucket, key, buf.Bytes())
 }
 
-func sepa() error {
+func sepaDay(args []string, now time.Time) (time.Time, error) {
+	today := now.UTC().Truncate(24 * time.Hour)
+	switch len(args) {
+	case 0:
+		return today.AddDate(0, 0, -1), nil
+	case 1:
+		day, err := time.Parse(time.DateOnly, args[0])
+		if err == nil && day.Before(today) {
+			return day, nil
+		}
+	}
+	return time.Time{}, errors.New("usage: sepa [YYYY-MM-DD] (one completed UTC day)")
+}
+
+func sepa(args []string) error {
+	day, err := sepaDay(args, time.Now())
+	if err != nil {
+		return err
+	}
 	store, err := r2.New(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), r2.Credentials{AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY")}, nil)
 	if err != nil {
 		return err
@@ -153,12 +171,16 @@ func sepa() error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return archiveDay(store, os.Getenv("BUCKET"), client, sepaEndpoint, day)
+}
+
+func archiveDay(store levelStore, bucket string, client *http.Client, endpoint string, day time.Time) error {
+	var failures []error
 	for _, station := range gauges {
-		if err := archiveLevels(store, os.Getenv("BUCKET"), client, sepaEndpoint, station, day); err != nil {
-			return err
+		if err := archiveLevels(store, bucket, client, endpoint, station, day); err != nil {
+			failures = append(failures, fmt.Errorf("%s station %s: %w", day.Format(time.DateOnly), station.number, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }

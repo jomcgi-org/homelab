@@ -65,6 +65,9 @@ Contains SEPA data, licensed under the [Open Government Licence v3.0](https://ww
 The default schedule when enabled is 03:17 UTC daily. Each run makes one
 serial request per missing station partition, with one retry on a server
 error without Retry-After (four requests per scheduled run at most).
+To replay one completed UTC day, create a one-off Job from the hikes-sepa
+CronJob template with writer arguments `sepa YYYY-MM-DD`. It takes the same
+writer lock, skips existing partitions and attempts both stations.
 
 Garage must provision the private sepa bucket and its scoped credential, and
 the shared writer lock claim must bind before collection. Under that lock the
