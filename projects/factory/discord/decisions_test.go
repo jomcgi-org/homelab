@@ -48,6 +48,7 @@ func TestEscalationDelivery(t *testing.T) {
 				return
 			}
 			if r.Method == "PATCH" && len(reply.Components) == 5 {
+				edits++
 				history[0]["components"] = reply.Components
 				return
 			}
@@ -108,9 +109,13 @@ func TestEscalationDelivery(t *testing.T) {
 	if err := d.handle(t.Context(), tap); err != nil {
 		t.Fatal(err)
 	}
+	editsAfterDecision := edits
 	clear(seen)
 	if err := d.poll(t.Context(), seen); err != nil {
 		t.Fatal(err)
+	}
+	if edits != editsAfterDecision {
+		t.Fatal("stale poll edited the recorded message")
 	}
 	components := history[0]["components"].([]ReplyComponent)
 	if len(components) != 5 || components[4].Content != "Recorded choice 1." ||
@@ -121,7 +126,7 @@ func TestEscalationDelivery(t *testing.T) {
 	if err := d.poll(t.Context(), seen); err != nil {
 		t.Fatal(err)
 	}
-	if edits != 3 {
+	if edits != 4 {
 		t.Fatalf("got %d edits", edits)
 	}
 	if posts != 2 {
