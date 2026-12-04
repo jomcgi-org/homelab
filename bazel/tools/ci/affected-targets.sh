@@ -296,7 +296,9 @@ fi
 # Query within the dependency closure of all tests instead of using //... as the
 # rdeps universe. This avoids loading packages and targets that cannot affect a
 # test.
-test_query="let all_tests = tests(//...) in tests(rdeps(deps(\$all_tests), set($(printf '"%s" ' "${valid_labels[@]}"))))"
+# Bazel renders tags as a bracketed, comma-separated list. Match a whole tag.
+manual_tag='(\[|, )manual(, |\])'
+test_query="let all_tests = tests(//...) in let affected = tests(rdeps(deps(\$all_tests), set($(printf '"%s" ' "${valid_labels[@]}")))) in \$affected except attr(tags, \"$manual_tag\", \$affected)"
 echo "affected-targets: test-universe query over ${#valid_labels[@]} label(s) (timeout ${QUERY_TIMEOUT}s)" >&2
 query_output=$(timeout "$QUERY_TIMEOUT" "${BAZEL:-bazel}" query "$test_query" --keep_going --output=label "${bazel_args[@]}") || query_rc=$?
 query_rc=${query_rc:-0}
