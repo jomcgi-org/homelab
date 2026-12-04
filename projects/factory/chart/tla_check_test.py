@@ -243,3 +243,48 @@ def test_interruption_preserves_active_target(tmp_path, monkeypatch):
     assert result["interrupted"] and key == "incomplete://spec:active"
     assert "git checkout abc && bazel test" in replay
     assert not checkpoint.exists()
+
+
+def test_interrupted_fingerprint_uses_the_spec_path(monkeypatch):
+    run = check["run"]
+    rule = """sh_test(
+  name = "writer_everystate",
+  args = ["$(rootpath @everystate_linux_amd64//:everystate)", "$(rootpath //projects/factory/connector/specs:work_item_writer.tla)", "$(rootpath //projects/factory/connector/specs:work_item_writer.cfg)"],
+)"""
+    monkeypatch.setitem(run.__globals__, "output", lambda *args: rule)
+    target = "//projects/factory/connector/specs:writer_everystate"
+    path = "projects/factory/connector/specs/work_item_writer.tla"
+    assert check["spec_of"](target) == path
+    # BUILD files usually name the spec relative to the package.
+    rule = rule.replace("//projects/factory/connector/specs:work_item_writer", "work_item_writer")
+    assert check["spec_of"](target) == path
+
+
+def test_clean_mutant_is_its_own_fingerprint(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    target = "//spec:writer_bug_late_send_everystate"
+    folder = tmp_path / "bazel-testlogs/spec/writer_bug_late_send_everystate/test.outputs"
+    folder.mkdir(parents=True)
+    (folder / "writer_bug_late_send.json").write_text(
+        json.dumps({"status": "ok", "queue": 0, "distinct": 9})
+    )
+    (folder / "spec.txt").write_text("spec/writer.tla\n")
+    run = check["run"]
+    monkeypatch.setitem(run.__globals__, "output", lambda *args: target)
+    monkeypatch.setattr(
+        run.__globals__["subprocess"],
+        "run",
+        lambda args, **kwargs: SimpleNamespace(returncode=3),
+    )
+    peak = tmp_path / "peak"
+    peak.write_text("1")
+    monkeypatch.setitem(
+        run.__globals__,
+        "Path",
+        lambda *args: peak if args == ("/sys/fs/cgroup/memory.peak",) else Path(*args),
+    )
+    [(key, _)] = run("abc", "hourly", tmp_path / "checkpoint")["failures"]
+    assert key == "mutant:spec/writer.tla:writer_bug_late_send"

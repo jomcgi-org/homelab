@@ -5,6 +5,7 @@ from itertools import product
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -67,6 +68,19 @@ def report(plan, fingerprint, body):
     )
 
 
+def spec_of(target):
+    """Return the spec path that everystate.sh writes to spec.txt."""
+    rule = output(*BAZEL, "query", "--output=build", target)
+    found = re.search(r'args = \[\s*"[^"]*",\s*"\$\(rootpath ([^)]+)\)"', rule)
+    if not found or not target.startswith("//"):
+        return target
+    label = found.group(1)
+    if label.startswith("//"):
+        return label[2:].replace(":", "/")
+    package = target[2:].split(":")[0]
+    return f"{package}/{label.lstrip(':')}"
+
+
 def run(commit, mode, checkpoint, progress=None):
     if mode == "hourly" and checkpoint.exists() and checkpoint.read_text() == commit:
         return None
@@ -90,7 +104,7 @@ def run(commit, mode, checkpoint, progress=None):
                 "failures": [
                     *failures,
                     (
-                        f"incomplete:{target}",
+                        f"incomplete:{spec_of(target)}",
                         f"Checker interrupted. Replay: git checkout {commit} && {replay}",
                     ),
                 ],
@@ -122,6 +136,10 @@ def run(commit, mode, checkpoint, progress=None):
                 and result.get("trace")
             ):
                 fingerprint = f"invariant:{spec}:{result['name']}"
+            elif rc and result.get("status") == "ok" and result.get("queue") == 0:
+                # A complete clean check failed its test: a mutant that must
+                # violate an invariant no longer does.
+                fingerprint = f"mutant:{spec}:{files[0].stem}"
             replay = shlex.join(["bazel", *args])
             body = f"Commit {commit}\n\nReplay: git checkout {commit} && {replay}\n\n{json.dumps(result)}"
             failures.append((fingerprint, body))
