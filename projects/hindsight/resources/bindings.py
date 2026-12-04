@@ -126,6 +126,11 @@ def prepare_retain(arguments, binding):
     tags = arguments.get("tags")
     if tags is None:
         tags = []
+    elif isinstance(tags, str):
+        try:
+            tags = json.loads(tags)
+        except json.JSONDecodeError as exc:
+            raise ToolError("Expected a list of tags") from exc
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         raise ToolError("Expected a list of tags")
     tags = [
