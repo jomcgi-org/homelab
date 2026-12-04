@@ -43,6 +43,7 @@ configMapGenerator:
       - rules/factory-health.yml
       - rules/factory-semgrep-sync.yml
       - rules/garage.yml
+      - rules/home-assistant-backups.yml
       - rules/kagent.yml
       - rules/nodes.yml
       - rules/otel.yml
