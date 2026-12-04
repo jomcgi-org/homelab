@@ -3101,6 +3101,23 @@ func machineComment(body string) bool {
 	return false
 }
 
+const mediumPolicyDecision = "I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab."
+
+func (e *Engine) mediumPolicyAuthorized(ctx context.Context, b *Binding) bool {
+	const repo = "jomcgi-org/homelab"
+	if !strings.EqualFold(b.repo(), repo) {
+		return false
+	}
+	comments, err := e.gh.PullRequestComments(ctx, repo, 9243)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(comments, func(c github.Comment) bool {
+		return strings.EqualFold(c.Author, "jomcgi") && c.CreatedAt != "" && c.CreatedAt == c.UpdatedAt &&
+			strings.TrimSpace(c.Body) == mediumPolicyDecision
+	})
+}
+
 // joeDecisions are the trusted comments by a human approver: Joe's, not
 // those of every login whose comments reach the prompt.
 func joeDecisions(b *Binding, pr github.PullRequest, comments []github.Comment) Decisions {
@@ -3418,7 +3435,7 @@ heads:
 				report.Previous[i].Status = StatusOpen
 			}
 		}
-		decisions.deferOrdinaryMedium = r.stored.DeferOrdinaryMedium
+		decisions.deferOrdinaryMedium = r.stored.DeferOrdinaryMedium && b.DeferOrdinaryMedium && e.mediumPolicyAuthorized(ctx, b)
 		a := AssessDecided(report, prior.Previous(), decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(prior.Cleared), true // Recovery cannot certify the complete cleared record.
 		optionalIDs := optionalReviewIDs(prior.OptionalIDs, report, a)
@@ -3844,7 +3861,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		decisions.Carried = in.prior.Decisions
 		recordFindings(trace.SpanFromContext(ctx), r.Findings)
-		decisions.deferOrdinaryMedium = b.DeferOrdinaryMedium
+		decisions.deferOrdinaryMedium = b.DeferOrdinaryMedium && e.mediumPolicyAuthorized(ctx, b)
 		a := AssessDecided(r, prior, decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(in.prior.Cleared), !in.prior.ClearedComplete()
 		a.Later = in.priorHead != "" && in.priorHead != pr.HeadSHA
@@ -3893,7 +3910,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		st := stateOf(a, r, gate)
-		st.DeferOrdinaryMedium = b.DeferOrdinaryMedium
+		st.DeferOrdinaryMedium = decisions.deferOrdinaryMedium
 		if e.cfg.ModelChecks && modelPaths(in.files) {
 			st.ModelDigest = modelDigest(r.ModelRuns)
 		}

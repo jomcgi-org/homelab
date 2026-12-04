@@ -210,8 +210,9 @@ page checks, and none of them was a defect in the site
 
 The medium policy above takes effect for bindings with `deferOrdinaryMedium` enabled.
 The default binding keeps medium findings blocking before the cap. Enabling
-the setting requires a reviewable policy decision from Joe and a deployed
-connector that files deferred findings from the trusted merged-head check.
+the setting also requires an unedited comment from `jomcgi` on homelab PR
+#9243 with this exact text: “I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab.”
+The reviewer reads that comment from GitHub before applying the policy.
 
 At the review-round cap of a factory PR, the service defers eligible open medium
 findings to follow-up issues; critical and high findings still block

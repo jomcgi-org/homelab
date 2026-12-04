@@ -5785,3 +5785,33 @@ func TestRecoveryRestoresVerifiedModelBlocker(t *testing.T) {
 		t.Fatal(second.Summary)
 	}
 }
+
+type policyComments struct {
+	GitHub
+	comment github.Comment
+}
+
+func (p policyComments) PullRequestComments(_ context.Context, repo string, number int) ([]github.Comment, error) {
+	if repo != "jomcgi-org/homelab" || number != 9243 {
+		return nil, errors.New("wrong decision source")
+	}
+	return []github.Comment{p.comment}, nil
+}
+
+func TestMediumPolicyAuthorization(t *testing.T) {
+	b := &Binding{Owner: "jomcgi-org", Repo: "homelab", DeferOrdinaryMedium: true}
+	for _, tc := range []struct {
+		author, body, updated string
+		want                  bool
+	}{
+		{"jomcgi", mediumPolicyDecision, "created", true},
+		{"other", mediumPolicyDecision, "created", false},
+		{"jomcgi", "Approved", "created", false},
+		{"jomcgi", mediumPolicyDecision, "edited", false},
+	} {
+		e := Engine{gh: policyComments{comment: github.Comment{Author: tc.author, Body: tc.body, CreatedAt: "created", UpdatedAt: tc.updated}}}
+		if got := e.mediumPolicyAuthorized(context.Background(), b); got != tc.want {
+			t.Fatalf("decision %+v: authorized = %v", tc, got)
+		}
+	}
+}
