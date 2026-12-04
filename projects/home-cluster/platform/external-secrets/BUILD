@@ -1,7 +1,6 @@
 exports_files(
     [
         "application.yaml",
-        "checks/allowed.yaml",
         "checks/denied.yaml",
         "resources/kustomization.yaml",
         "resources/upstream/crds.yaml",
@@ -18,4 +17,12 @@ filegroup(
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+exports_files(
+    ["checks/allowed.yaml"],
+    visibility = [
+        "//projects/factory/chart:__pkg__",
+        "//projects/home-cluster/platform/external-secrets:__subpackages__",
+    ],
 )

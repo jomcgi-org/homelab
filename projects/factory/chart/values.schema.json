@@ -67,6 +67,14 @@
         "url": { "type": "string" }
       }
     },
+    "homelabGitToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "injectable": { "type": "boolean" }
+      }
+    },
     "pushGuard": {
       "type": "object",
       "additionalProperties": false,

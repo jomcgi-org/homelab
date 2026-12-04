@@ -175,7 +175,9 @@ spec:
         key: {{ $token }}
         property: token
 {{- end }}
-{{- if .Values.networkPolicy.cilium }}
+{{- end }}
+{{- if and .Values.networkPolicy.cilium (or (include "factory.dependabotToken" .) .Values.homelabGitToken.enabled) }}
+# Shared by both GitHub token generators.
 ---
 # Only the ESO controller calls GitHub, to mint the token.
 apiVersion: cilium.io/v2
@@ -193,5 +195,4 @@ spec:
         - matchName: api.github.com
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
-{{- end }}
 {{- end }}

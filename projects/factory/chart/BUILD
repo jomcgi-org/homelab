@@ -118,6 +118,7 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/external-secrets:checks/allowed.yaml",
         "//projects/home-cluster/platform/substrate/resources:atenet-egress-config.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
