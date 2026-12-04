@@ -351,3 +351,21 @@ def test_seed_failure(tmp_path, monkeypatch):
     assert failures[-1] == ("seed:live-test", "Commit def\n\nSeeded failure.")
     monkeypatch.setenv("SEED_FAILURE", "x\n@factory-reviewer")
     assert run("def", "hourly", checkpoint)["failures"][-1][0] == "seed:unprintable"
+
+
+def test_query_scope_is_the_tla_packages(tmp_path, monkeypatch):
+    calls = []
+
+    def output(*args):
+        calls.append(args)
+        if args[0] == "git":
+            return "projects/b/BUILD\nprojects/a/BUILD.bazel"
+        return ""
+
+    run = check["run"]
+    monkeypatch.setitem(run.__globals__, "output", output)
+    try:
+        run("abc", "hourly", tmp_path / "hourly")
+    except ValueError:
+        pass  # No targets in this fake.
+    assert calls[1][-1] == 'attr(tags, "tla-hourly", //projects/a:all + //projects/b:all)'
