@@ -95,6 +95,12 @@ file = "projects/factory/reviewer/review/rounds.go"
 symbol = "anchorTouched"
 
 [[anchor]]
+name = "R1"
+kind = "assumption"
+file = "projects/factory/reviewer/review/report.go"
+symbol = "Scope.explains"
+
+[[anchor]]
 name = "R2"
 kind = "assumption"
 file = "projects/factory/reviewer/review/rounds.go"

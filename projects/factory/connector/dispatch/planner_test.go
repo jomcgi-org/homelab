@@ -31,6 +31,21 @@ func plannerFixture(t *testing.T) *env {
 	return v
 }
 
+func TestPlannerClosesSeededReplayProposal(t *testing.T) {
+	v := plannerFixture(t)
+	if _, err := v.st.DB.Exec(`UPDATE planner_schedule SET namespace='homelab:metrics' WHERE name='smoke'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'homelab:docs:file:missing','homelab:metrics:escape:8318-home-644') WHERE run_id='r'`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var confirmed bool
+	if err := v.st.DB.QueryRow(`SELECT replay_present AND closed_at IS NOT NULL AND issue_key IS NULL FROM planner_proposal WHERE run_id='r'`).Scan(&confirmed); err != nil || !confirmed || v.its.activationCreates != 0 {
+		t.Fatalf("seeded replay confirmed=%v creates=%d err=%v", confirmed, v.its.activationCreates, err)
+	}
+}
+
 func TestPlannerReconcilesLostBacklogCreate(t *testing.T) {
 	v := plannerFixture(t)
 	v.its.activationCreateErr = &itsaplan.HTTPError{Status: 403}

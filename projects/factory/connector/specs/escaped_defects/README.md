@@ -91,7 +91,7 @@ code symbol.
 | A3 | A blame at the fix's parent gives a squash-merged line to the merge commit. | `blamedTo` |
 | A4 | The connector files at most one open proposal for each fingerprint. | `EscapeFingerprint` |
 | A5 | A coder adds a case only for a filed `homelab:metrics:escape:<key>` proposal. The delivery-metrics planner prompt and the contract's "Judgment and cases" give this rule; no code checks it. | `EscapeFingerprint` |
-| A6 | A planner run sends the snapshot it stores. The run marks the snapshot's `to_judge` rows shown in the transaction that stores it. A run that stops before its send starts a window that the planner did not see. | `Engine.plannerInputs` |
+| A6 | The planner task received the stored snapshot. Attaching the accepted task marks its `to_judge` rows shown in the same transaction. | `Engine.attachPlanner` |
 
 ## Code anchors
 

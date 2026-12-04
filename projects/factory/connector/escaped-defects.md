@@ -89,12 +89,12 @@ its PR on GitHub, and proposes a replay case only when that text states a
 defect that the original PR added. A filed proposal with fingerprint
 `homelab:metrics:escape:<key>` confirms the defect. The key is
 `<original PR>-<behaviour>`, as in `8318-home-644`. The planner files the
-proposal also when `cases.json` already names the key. Then the coder
-changes nothing, because `check_cases` refuses a second case for one key.
+proposal also when `cases.json` already names the key. For the four seeded cases the connector records the judgment and closes
+the proposal before creating a coder issue.
 
-The 24-hour judgment window starts when a planner run's snapshot first
-lists the candidate in `to_judge`. The run stores the snapshot and
-`escaped_defect.shown_at` in one transaction. A candidate that waits
+The 24-hour judgment window starts when the connector attaches the planner task that
+received the snapshot listing the candidate in `to_judge`. The attachment
+and `escaped_defect.shown_at` commit together. A candidate that waits
 behind the list's bound stays a candidate, so its week stays open.
 
 The coder of that proposal reads the `factory review` check run on the
