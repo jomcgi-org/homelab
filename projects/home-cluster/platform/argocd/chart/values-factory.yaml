@@ -83,6 +83,7 @@ argo-cd:
       # in --core mode, with the cluster kubeconfig
       # (projects/home-cluster/README.md).
       admin.enabled: "false"
+      accounts.sync-healer: apiKey
       timeout.reconciliation: "180s"
       # Job health, as ArgoCD's built-in check (Failed is Degraded, Complete
       # is Healthy, Suspended is Suspended, else Progressing), with one
@@ -152,6 +153,9 @@ argo-cd:
       # (projects/home-cluster/platform/authentik/chart/factory-blueprints/).
       scopes: "[groups]"
       policy.default: ""
+      policy.healer.csv: |
+        p, sync-healer, applications, get, */*, allow
+        p, sync-healer, applications, sync, */*, allow
       policy.csv: |
         g, authentik Admins, role:admin
         g, factory-operators, role:admin

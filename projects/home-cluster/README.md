@@ -2031,6 +2031,8 @@ in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
+The healer acts first when ArgoCDAppStuck fires after one hour. It hard-refreshes the app, then terminates any wedged operation and requests a sync without pruning. It reserves at most three attempts per revision. When ArgoCDHealFailed fires, check the healer's availability and read the last sync result before intervening.
+
 Every Application retries a failed automated sync without limit
 (`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry
 read the latest revision, so a fix on main ends the loop. The alert fires

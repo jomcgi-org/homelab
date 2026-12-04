@@ -1,0 +1,263 @@
+// The single writer reserves attempts on its volume before sending an API request.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	stateFile = "/state/budgets.json"
+	api       = "http://argocd-server/api/v1/applications/"
+)
+
+var (
+	client  = http.Client{Timeout: 45 * time.Second}
+	metrics atomic.Value
+)
+
+type (
+	budget struct {
+		Tries int
+		Next  time.Time
+	}
+	history struct {
+		Budgets                     map[string]budget
+		Accepted, Failed, Recovered int
+		Pending                     bool
+		GaveUp                      bool
+	}
+	database    map[string]*history
+	application struct {
+		Spec struct {
+			SyncPolicy struct{ SyncOptions []string }
+		}
+		Operation *json.RawMessage
+		Status    struct {
+			Sync struct {
+				Revision  string
+				Revisions []string
+				Status    string
+			}
+			Health         struct{ Status string }
+			OperationState struct{ Phase string }
+		}
+	}
+)
+
+func request(method, address, body string, dest any) error {
+	req, err := http.NewRequest(method, address, bytes.NewBufferString(body))
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(address, api) {
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("ARGO_TOKEN"))
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		return fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	if dest != nil {
+		return json.NewDecoder(res.Body).Decode(dest)
+	}
+	return nil
+}
+
+func (d database) save() {
+	b, err := json.Marshal(d)
+	if err == nil {
+		err = os.WriteFile(stateFile+".tmp", b, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(stateFile+".tmp", stateFile)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func (a application) revision() string {
+	if len(a.Status.Sync.Revisions) > 0 {
+		return strings.Join(a.Status.Sync.Revisions, ",")
+	}
+	return a.Status.Sync.Revision
+}
+
+func (a application) stuck() bool {
+	p := a.Status.OperationState.Phase
+	h := a.Status.Health.Status
+	return p == "Running" || p == "Terminating" || ((p == "Failed" || p == "Error") && a.Status.Sync.Status != "Synced") || h == "Missing" || h == "Degraded"
+}
+
+func reserve(b budget, now time.Time) (budget, bool) {
+	if b.Tries >= 3 || now.Before(b.Next) {
+		return b, false
+	}
+	b.Next = now.Add((5 * time.Minute) << b.Tries)
+	b.Tries++
+	return b, true
+}
+
+func heal(path, rev string, a application, attempt int) error {
+	if attempt == 1 {
+		return request("GET", path+"?refresh=hard", "", nil)
+	}
+	for _, option := range a.Spec.SyncPolicy.SyncOptions {
+		if option == "Force=true" || option == "Replace=true" {
+			return fmt.Errorf("destructive sync option configured")
+		}
+	}
+	if a.Operation != nil {
+		if a.Status.OperationState.Phase != "Terminating" {
+			if err := request("DELETE", path+"/operation", "", nil); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < 12; i++ {
+			time.Sleep(5 * time.Second)
+			a = application{}
+			if err := request("GET", path, "", &a); err != nil {
+				return err
+			}
+			if a.Operation == nil {
+				break
+			}
+		}
+		if a.Operation != nil || a.revision() != rev {
+			return fmt.Errorf("operation or revision changed")
+		}
+	}
+	return request("POST", path+"/sync", `{"prune":false,"retryStrategy":{"limit":0},"strategy":{"apply":{"force":false}}}`, nil)
+}
+
+func cycle(d database) error {
+	var response struct {
+		Status string
+		Data   struct {
+			Result []struct{ Metric struct{ Name string } }
+		}
+	}
+	query := url.QueryEscape(`ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}`)
+	if err := request("GET", "http://prometheus.prometheus:9090/api/v1/query?query="+query, "", &response); err != nil {
+		return err
+	}
+	if response.Status != "success" {
+		return fmt.Errorf("alert query failed")
+	}
+	active := map[string]bool{}
+	for _, row := range response.Data.Result {
+		active[row.Metric.Name] = true
+	}
+	names := make([]string, 0, len(active))
+	for name := range active {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		path := api + url.PathEscape(name)
+		var a application
+		if err := request("GET", path, "", &a); err != nil {
+			if d[name] == nil {
+				d[name] = &history{Budgets: map[string]budget{}}
+			}
+			d[name].GaveUp = true
+			log.Printf("%s: %v", name, err)
+			continue
+		}
+		rev := a.revision()
+		if !a.stuck() {
+			continue
+		}
+		if d[name] == nil {
+			d[name] = &history{Budgets: map[string]budget{}}
+		}
+		h := d[name]
+		if rev == "" {
+			h.GaveUp = true
+			continue
+		}
+		old := h.Budgets[rev]
+		h.GaveUp = old.Tries == 3 && !time.Now().Before(old.Next)
+		b, ok := reserve(old, time.Now())
+		if !ok {
+			continue
+		}
+		h.Budgets[rev] = b
+		h.Pending = true
+		d.save()
+		if err := heal(path, rev, a, b.Tries); err != nil {
+			log.Printf("%s attempt %d: %v", name, b.Tries, err)
+			h.Failed++
+		} else {
+			h.Accepted++
+		}
+		d.save()
+	}
+	var out strings.Builder
+	for name, h := range d {
+		if !active[name] {
+			h.GaveUp = false
+			if h.Pending {
+				var a application
+				if request("GET", api+url.PathEscape(name), "", &a) == nil && !a.stuck() {
+					h.Pending = false
+					h.Recovered++
+				}
+			}
+		}
+		tries := 0
+		for _, b := range h.Budgets {
+			tries += b.Tries
+		}
+		gaveUp := 0
+		if h.GaveUp {
+			gaveUp = 1
+		}
+		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\n", name, tries, name, gaveUp)
+		for label, count := range map[string]int{"accepted": h.Accepted, "failed": h.Failed, "recovered": h.Recovered} {
+			fmt.Fprintf(&out, "argocd_healer_outcomes_total{name=%q,outcome=%q} %d\n", name, label, count)
+		}
+	}
+	d.save()
+	fmt.Fprintf(&out, "argocd_healer_last_poll_seconds %d\n", time.Now().Unix())
+	metrics.Store(out.String())
+	return nil
+}
+
+func main() {
+	d := database{}
+	b, err := os.ReadFile(stateFile)
+	if err == nil {
+		if err = json.Unmarshal(b, &d); err != nil {
+			log.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
+		log.Fatal(err)
+	}
+	metrics.Store("")
+	http.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprint(w, metrics.Load())
+	})
+	go func() { log.Fatal(http.ListenAndServe(":9091", nil)) }()
+	for {
+		if err := cycle(d); err != nil {
+			log.Print(err)
+		}
+		time.Sleep(time.Minute)
+	}
+}
