@@ -1983,6 +1983,39 @@ func TestMergedReviewHistoryPages(t *testing.T) {
 	}
 }
 
+func TestRequiredCheckFailureOnSecondPage(t *testing.T) {
+	for _, sha := range []string{"unqueued-head", "queued-head", "merge-group"} {
+		t.Run(sha, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if !strings.HasSuffix(r.URL.Path, "/"+sha+"/check-runs") || q.Get("filter") != "all" || q.Get("check_name") != "test" || q.Get("app_id") != "100" {
+					http.NotFound(w, r)
+					return
+				}
+				first, last, result := 1, 100, "success"
+				if q.Get("page") == "2" {
+					first, last, result = 101, 101, "failure"
+				}
+				var rows []map[string]any
+				for id := first; id <= last; id++ {
+					rows = append(rows, map[string]any{"id": id, "head_sha": sha, "name": "test", "app": map[string]int{"id": 100}, "status": "completed", "conclusion": result})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 101, "check_runs": rows})
+			}))
+			defer server.Close()
+			client := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
+			var pages []int
+			runs, err := client.ListCheckRunsWithJournal(context.Background(), "example/repo", sha, CheckRunFilter{Name: "test", AppID: 100, All: true}, func(page int) error {
+				pages = append(pages, page)
+				return nil
+			})
+			if err != nil || len(runs) != 101 || runs[100].Conclusion != "failure" || runs[100].HeadSHA != sha || !slices.Equal(pages, []int{1, 2}) {
+				t.Fatalf("runs=%d pages=%v err=%v", len(runs), pages, err)
+			}
+		})
+	}
+}
+
 func TestCommitTreeAndMergeBaseReadTheNamedCommits(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2021,13 +2054,13 @@ func TestCommitTreeAndMergeBaseReadTheNamedCommits(t *testing.T) {
 
 func TestStatusFromSkipsNewerForeignCreator(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`[{"context":"pr-checks","state":"failure","creator":{"login":"foreign"}},{"context":"pr-checks","state":"success","creator":{"login":"trusted"}},{"context":"pr-checks","state":"failure","creator":{"login":"trusted"}}]`))
+		_, _ = w.Write([]byte(`[{"context":"pr-checks","state":"success","creator":{"login":"foreign"}},{"context":"pr-checks","state":"failure","creator":{"login":"trusted"}},{"context":"pr-checks","state":"success","creator":{"login":"trusted"}}]`))
 	}))
 	defer gh.Close()
 	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
 	calls := 0
 	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", func(page int) error { calls++; return nil })
-	if err != nil || got != "success" || calls != 1 {
+	if err != nil || got != "failure" || calls != 1 {
 		t.Fatalf("state %s calls %d err %v", got, calls, err)
 	}
 }
