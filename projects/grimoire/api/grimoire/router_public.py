@@ -130,7 +130,11 @@ def list_entities(
 def get_entity(
     entity_id: str, session: Session = Depends(get_session)
 ) -> dict[str, Any]:
-    """Full spine + typed detail for one entity, no grants."""
+    """Full spine + typed detail for one entity, no grants.
+
+    The prose fields (description, creature actions and traits) are null with
+    ``text_withheld`` true unless every source book of the entity is open;
+    see public.get_entity_public."""
     entity = public.get_entity_public(session, entity_id)
     if entity is None:
         raise HTTPException(status_code=404, detail="entity not found")
