@@ -2,6 +2,8 @@ package dispatch_test
 
 import (
 	"database/sql"
+	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,21 +18,47 @@ import (
 
 var arbiterAgent = kagent.AgentRef{Namespace: "factory-arbiter", Name: "arbiter"}
 
-// openCriterion is the reviewer's finding line for criterion 2 of HL-7.
-const openCriterion = "- **medium** HL-7 criterion 2: not met (`HL-7:goal:criterion-2`)"
+// openCriterion is the reviewer's persisted state with criterion 2 of HL-7
+// blocking.
+const openCriterion = `{"blocking":[{"id":"HL-7:goal:criterion-2","severity":"medium"}]}`
+
+// proseSummary names criteria 2 and 3 in prose. Criterion 3 is met: only
+// the persisted state says what blocks.
+const proseSummary = "- **medium** HL-7 criterion 2: not met (`HL-7:goal:criterion-2`)\n\n### Fixed since\n\n" +
+	"- HL-7 criterion 3 (`HL-7:goal:criterion-3`): met. Also `a.go:security` was fixed."
+
+// reviewText is a reviewer check's text that carries state.
+func reviewText(state string) string {
+	if state == "" {
+		return "no state"
+	}
+	return "review\n" + github.ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(state)) + github.ReviewStateSuffix
+}
 
 // heldForArbiter delivers HL-7 with the Arbiter on, fails its review with
-// summary, and holds its work item with class. The held round pushed
-// nothing: the PR head is the round's start head.
-func heldForArbiter(t *testing.T, class, summary string) (*env, int64) {
+// the persisted state, and holds its work item with class. The held round
+// pushed nothing: the PR head is the round's start head.
+func heldForArbiter(t *testing.T, class, state string) (*env, int64) {
+	t.Helper()
+	return heldForArbiterWith(t, class, state, 0)
+}
+
+func heldForArbiterWith(t *testing.T, class, state string, inFlight int) (*env, int64) {
 	t.Helper()
 	v := newDeliveryEnv(t)
 	v.e.Release()
-	v.cfg.HoldArbiter = &dispatch.HoldArbiter{Agent: arbiterAgent, Timeout: 15 * time.Minute}
+	v.cfg.HoldArbiter = &dispatch.HoldArbiter{Agent: arbiterAgent, Timeout: 15 * time.Minute, MaxInFlight: inFlight}
 	v.e = v.engine("connector-a")
 	v.delivered()
 	v.gh.check("sha-1", "semgrep-review", 200, "failure")
-	v.gh.summarize("sha-1", "semgrep-review", summary)
+	v.gh.summarize("sha-1", "semgrep-review", proseSummary)
+	v.gh.mu.Lock()
+	for i := range v.gh.checks["sha-1"] {
+		if v.gh.checks["sha-1"][i].Name == "semgrep-review" {
+			v.gh.checks["sha-1"][i].Text = reviewText(state)
+		}
+	}
+	v.gh.mu.Unlock()
 	wid := v.work(101).ID
 	if _, err := v.st.DB.Exec(`UPDATE run SET round_head_sha='sha-1' WHERE work_item_id=$1`, wid); err != nil {
 		t.Fatal(err)
@@ -165,20 +193,24 @@ func TestArbiterRelaxReleasesTheHoldWithATrustedComment(t *testing.T) {
 // and the hold stays for Joe.
 func TestArbiterHardLimitsEscalateWithoutASession(t *testing.T) {
 	for _, tc := range []struct {
-		name, class, summary, limit string
-		files                       []github.PullRequestFile
-		label                       bool
+		name, class, state, limit string
+		files                     []github.PullRequestFile
+		label                     bool
 	}{
 		{"ci-unreadable", "ci-unreadable", openCriterion, holdruling.LimitCIUnreadable, nil, false},
-		{"human gate", "decision", openCriterion + "\n- **high** gated (`human-gate`)", holdruling.LimitHumanGate, nil, false},
-		{"security finding", "decision", openCriterion + "\n- **high** leak (`a.go:security`)", holdruling.LimitSecurity, nil, false},
+		{"human gate record", "decision", `{"blocking":[],"gate":{"paths":["REVIEW.md"]}}`, holdruling.LimitHumanGate, nil, false},
+		{"human gate finding", "decision", `{"blocking":[{"id":"human-gate","severity":"high"}]}`, holdruling.LimitHumanGate, nil, false},
+		{"security finding", "decision", `{"blocking":[{"id":"HL-7:goal:criterion-2","severity":"medium"},{"id":"a.go:security","severity":"high"}]}`, holdruling.LimitSecurity, nil, false},
+		{"boundary finding", "decision", `{"blocking":[{"id":"chart/x.yaml:boundary","severity":"high"}]}`, holdruling.LimitSecurity, nil, false},
+		{"no review state", "decision", "", holdruling.LimitReview, nil, false},
+		{"incomplete review", "decision", `{"blocking":[],"incomplete":true}`, holdruling.LimitReview, nil, false},
 		{"invariants", "criteria", openCriterion, holdruling.LimitInvariants, []github.PullRequestFile{{Path: "projects/factory/INVARIANTS.yaml"}}, false},
 		{"review gate file", "criteria", openCriterion, holdruling.LimitHumanGate, []github.PullRequestFile{{Path: "projects/factory/REVIEW.md"}}, false},
 		{"hold label", "decision", openCriterion, holdruling.LimitHoldLabel, nil, true},
 		{"own ruling", "outside-state", openCriterion, holdruling.LimitOwnRuling, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v, wid := heldForArbiter(t, tc.class, tc.summary)
+			v, wid := heldForArbiter(t, tc.class, tc.state)
 			if tc.files != nil {
 				number := v.gh.PRs()[0].pr.Number
 				v.gh.mu.Lock()
@@ -224,7 +256,7 @@ func TestArbiterFailuresEscalate(t *testing.T) {
 		act         func(v *env)
 	}{
 		{"invalid criterion", "invalid:" + holdruling.BadCriterion, func(v *env) {
-			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, relaxAnswer("5"), nil)
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, relaxAnswer("3"), nil)
 		}},
 		{"no json", "invalid:" + holdruling.BadShape, func(v *env) {
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Relax criterion 2.", nil)
@@ -321,5 +353,88 @@ func TestOtherCommentsCannotCarryTheRulingMarker(t *testing.T) {
 		if _, ok := holdruling.ParseMarker(c.body); ok {
 			t.Fatalf("forged marker posted: %q", c.body)
 		}
+	}
+}
+
+// The criterion numbers refer to the text the Arbiter read. An edit of the
+// description by anyone but Joe between the ask and the answer escalates,
+// and the marker never binds the new text to the old numbers.
+func TestArbiterEscalatesWhenTheIssueTextChanges(t *testing.T) {
+	v, wid := heldForArbiter(t, "outside-state", openCriterion)
+	v.poll()
+	v.its.mu.Lock()
+	v.its.issues[101].Description = "Done when\n1. Something else.\n2. Another thing."
+	v.its.mu.Unlock()
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, relaxAnswer("2"), nil)
+	v.poll()
+	if r := v.ruling(wid); r.decision != holdruling.Escalate || r.cause != holdruling.LimitIssueChanged {
+		t.Fatalf("ruling = %+v, want escalate %s", r, holdruling.LimitIssueChanged)
+	}
+	if w := v.work(101); w.State != store.WorkBlocked {
+		t.Fatalf("work = %+v, want held", w)
+	}
+	for _, c := range v.rulingComments(wid) {
+		if strings.HasPrefix(c, holdruling.MarkerPrefix) {
+			t.Fatalf("a marker was posted for changed text: %q", c)
+		}
+	}
+}
+
+// At most MaxInFlight rulings run at once. A hold over the bound makes no
+// row and sends nothing, so it keeps its one ruling for a later poll.
+func TestArbiterRulingsWaitForAFreeSlot(t *testing.T) {
+	v, wid := heldForArbiterWith(t, "criteria", openCriterion, 1)
+	// Another held item whose ruling is in flight.
+	other := wid + 1000
+	for _, q := range []string{
+		fmt.Sprintf(`CREATE TEMP TABLE wi_copy AS SELECT * FROM work_item WHERE id=%d`, wid),
+		fmt.Sprintf(`UPDATE wi_copy SET id=%d, issue_id=999, issue_key='HL-999', branch='factory/HL-999', session_id=''`, other),
+		`INSERT INTO work_item SELECT * FROM wi_copy`,
+		fmt.Sprintf(`INSERT INTO hold_ruling (work_item_id, hold_at, blocked_class, message_id, started_at, sends)
+ SELECT id, coder_hold_at, 'criteria', 'hold-ruling/other', now(), 1 FROM work_item WHERE id=%d`, other),
+	} {
+		if _, err := v.st.DB.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	v.poll()
+	if n := len(v.arbiterSends()); n != 0 {
+		t.Fatalf("arbiter sends over the bound = %d", n)
+	}
+	var rows int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM hold_ruling WHERE work_item_id=$1`, wid).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows for the waiting hold = %d, %v", rows, err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE hold_ruling SET decided_at=now(), decision='escalate', cause='arbiter', moves='[]' WHERE work_item_id=$1`, other); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	if n := len(v.arbiterSends()); n != 1 {
+		t.Fatalf("arbiter sends after a slot freed = %d, want 1", n)
+	}
+}
+
+// Joe's release while a ruling is pending stops the ruling: the row records
+// it as abandoned and the Arbiter's task is cancelled.
+func TestJoesReleaseAbandonsAPendingRuling(t *testing.T) {
+	v, wid := heldForArbiter(t, "decision", openCriterion)
+	v.poll()
+	task := v.kg.lastTask()
+	v.its.historyEdit = itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
+	v.poll()
+	if r := v.ruling(wid); r.decision != "abandoned" || !r.decided {
+		t.Fatalf("ruling = %+v, want abandoned", r)
+	}
+	v.kg.mu.Lock()
+	cancelled := v.kg.tasks[task].cancelRequested
+	v.kg.mu.Unlock()
+	if !cancelled {
+		t.Fatal("the arbiter task was not cancelled")
+	}
+	if w := v.work(101); w.State == store.WorkBlocked {
+		t.Fatalf("work = %+v, want released", w)
+	}
+	if n := len(v.rulingComments(wid)); n != 0 {
+		t.Fatalf("ruling comments = %d, want none", n)
 	}
 }

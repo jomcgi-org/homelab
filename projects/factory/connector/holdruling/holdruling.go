@@ -75,6 +75,14 @@ const (
 	// The Arbiter never rules on its own outcome, so a criterion it moved
 	// cannot move again without Joe.
 	LimitOwnRuling = "own_ruling"
+	// LimitReview is a held head with no completed reviewer check, a check
+	// whose persisted state cannot be read, or an incomplete review: the
+	// connector cannot see which findings block.
+	LimitReview = "review_state"
+	// LimitIssueChanged is an issue description that changed after the
+	// connector built the Arbiter's prompt: the ruling's criterion numbers
+	// may no longer match the text.
+	LimitIssueChanged = "issue_changed"
 )
 
 // FollowUpMark starts the reviewer's detail for a criterion that a ruling
@@ -163,47 +171,49 @@ func (r Ruling) check(relaxable []int) string {
 	return ""
 }
 
-// Relaxable lists the goal criteria of issue key that a reviewer check
-// summary reports open: each `KEY:goal:criterion-N` finding ID. Only the
-// reviewer App writes the summary.
-func Relaxable(summary, key string) []int {
+// Relaxable lists the goal criteria of issue key that block the held head:
+// each blocking finding ID that is exactly `KEY:goal:criterion-N`. blocking
+// comes from the reviewer's persisted state, which holds no met, fixed,
+// advisory, optional or deferred finding, and no model prose.
+func Relaxable(blocking []string, key string) []int {
 	if key == "" {
 		return nil
 	}
-	re := regexp.MustCompile("`" + regexp.QuoteMeta(key) + `:goal:criterion-([1-9][0-9]{0,2})` + "`")
+	re := regexp.MustCompile(`^` + regexp.QuoteMeta(key) + `:goal:criterion-([1-9][0-9]{0,2})$`)
 	var out []int
-	for _, m := range re.FindAllStringSubmatch(summary, -1) {
-		n, _ := strconv.Atoi(m[1])
-		if !slices.Contains(out, n) {
-			out = append(out, n)
+	for _, id := range blocking {
+		if m := re.FindStringSubmatch(id); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
 		}
 	}
 	slices.Sort(out)
 	return out
 }
 
-// findingID is a finding ID in a reviewer check summary: the code span in
-// parentheses at the end of a finding line.
-var findingID = regexp.MustCompile("\\(`([^`\n]{1,200})`\\)")
+// securitySegments are the rule segments that make a finding Joe's.
+var securitySegments = []string{"security", "exposure", "boundary", "invariant", "invariants"}
 
-// SummaryLimit reports a hard limit in a reviewer check summary: a human
-// gate finding, or a security or exposure finding. It returns "" when none
+// ReviewLimit reports a hard limit in the reviewer's persisted state of the
+// held head: the human gate, an incomplete review, or a blocking security,
+// exposure, boundary, invariant or Semgrep finding. It returns "" when none
 // applies.
-func SummaryLimit(summary, humanGateMarker string) string {
-	if humanGateMarker != "" && strings.Contains(summary, humanGateMarker) {
+func ReviewLimit(blocking []string, gated, incomplete bool) string {
+	if gated {
 		return LimitHumanGate
 	}
-	for _, m := range findingID.FindAllStringSubmatch(summary, -1) {
-		id := strings.ToLower(m[1])
-		if id == "human-gate" || strings.HasPrefix(id, "human-gate:") {
-			return LimitHumanGate
-		}
-		parts := strings.Split(id, ":")
+	if incomplete {
+		return LimitReview
+	}
+	for _, id := range blocking {
+		parts := strings.Split(strings.ToLower(id), ":")
 		if parts[0] == "semgrep" {
 			return LimitSecurity
 		}
 		for _, p := range parts[1:] {
-			if p == "security" || p == "exposure" || p == "invariant" || p == "invariants" {
+			if slices.Contains(securitySegments, strings.TrimSpace(p)) {
 				return LimitSecurity
 			}
 		}

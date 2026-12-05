@@ -125,6 +125,7 @@ fixVerdicts:
 holdArbiter:
   kagentAgent: arbiter
   kagentNamespace: factory-arbiter
+  maxInFlight: 2
   timeout: 15m
 intervals:
   forceDelete: 3m

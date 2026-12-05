@@ -1193,17 +1193,29 @@ flowchart TD
 - **Hard limits, in code.** These escalate with no session: a
   `ci-unreadable` hold, a hold with no PR head, a `human` or `needs-human`
   issue label, a changed `REVIEW.md`, `.github/CODEOWNERS`, `AGENTS.md`,
-  `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a reviewer human-gate or
-  security, exposure or invariant finding, and a follow-up that an earlier
-  ruling filed. A PR hold label already stops the hold poll. The connector
-  checks the limits again before it records a relax or narrow.
-- **Scope of a relax.** It may name only the `KEY:goal:criterion-N` findings
-  that the reviewer check of the held head reports open. It never moves the
-  stated problem, a code finding or a security finding.
+  `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a human gate, a blocking
+  security, exposure, boundary, invariant or Semgrep finding, a held head
+  with no completed, readable and complete review, and a follow-up that an
+  earlier ruling filed. A PR hold label already stops the hold poll. The
+  connector checks the limits again before it records a relax or narrow.
+- **Scope of a relax.** The connector reads the open set from the
+  reviewer's persisted state of the held head (`factory-review:state`), never
+  from the summary's prose: only blocking findings whose ID is exactly
+  `KEY:goal:criterion-N`. A relax may name only those. It never moves the
+  stated problem, a code finding or a security finding, and the contract
+  forbids moving a criterion that restates the stated problem.
+- **Issue text.** The row keeps the digest of the issue description read
+  before the first send. The relax marker carries that digest. A changed
+  description before the send or before the ruling escalates
+  (`issue_changed`).
 - **Once per hold.** One `hold_ruling` row per work item and hold time is
-  the audit record: class, head, open criteria, task, sends, decision,
-  cause, moves and reason. Each ruling posts one issue comment.
+  the audit record: class, head, open criteria, issue digest, task, sends,
+  decision, cause, moves and reason. Each ruling posts one issue comment.
   `factory_connector_hold_rulings_total{decision, cause}` counts them.
+- **A few at a time.** At most `maxInFlight` (2) rulings run at once. A
+  hold over the bound makes no row, so it keeps its one ruling for a later
+  poll. When Joe releases a hold while its ruling runs, the row records
+  `abandoned` and the connector cancels the task.
 - **Fail closed.** An answer in another shape, a refused send, 3 ambiguous
   sends, a task that ends without an answer and no answer within
   `timeout` (15 min) each escalate.

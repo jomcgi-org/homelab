@@ -61,34 +61,40 @@ func TestParseReadsTheLastBlock(t *testing.T) {
 	}
 }
 
-func TestRelaxableReadsOnlyTheIssuesCriterionFindings(t *testing.T) {
-	summary := "- **medium** HOME-7 criterion 3: not met (`HOME-7:goal:criterion-3`)\n" +
-		"- **medium** HOME-7 criterion 4: unverified (`HOME-7:goal:criterion-4`)\n" +
-		"- **high** HOME-7: stated problem not addressed (`HOME-7:goal`)\n" +
-		"- **medium** HOME-70 criterion 1: not met (`HOME-70:goal:criterion-1`)\n" +
-		"- **medium** a.go: race (`a.go:correctness`)\n" +
-		"repeat (`HOME-7:goal:criterion-3`)"
-	if got := Relaxable(summary, "HOME-7"); !slices.Equal(got, []int{3, 4}) {
+// Only exact blocking criterion IDs of the issue are relaxable. The list
+// comes from the reviewer's persisted state, so met, fixed or advisory
+// criteria named in prose never appear in it.
+func TestRelaxableReadsOnlyTheIssuesBlockingCriteria(t *testing.T) {
+	blocking := []string{
+		"HOME-7:goal:criterion-3", "HOME-7:goal:criterion-4", "HOME-7:goal",
+		"HOME-70:goal:criterion-1", "a.go:correctness", "HOME-7:goal:criterion-3",
+		"x HOME-7:goal:criterion-5", "HOME-7:goal:criterion-6 (fixed)", "HOME-7:goal:criterion-07",
+	}
+	if got := Relaxable(blocking, "HOME-7"); !slices.Equal(got, []int{3, 4}) {
 		t.Fatalf("Relaxable = %v", got)
 	}
-	if got := Relaxable(summary, ""); got != nil {
+	if got := Relaxable(blocking, ""); got != nil {
 		t.Fatalf("Relaxable with no key = %v", got)
 	}
 }
 
 func TestLimitsSendGateSecurityAndInvariantsToJoe(t *testing.T) {
-	const marker = "<!-- factory-review:human-gate-only -->"
-	for summary, want := range map[string]string{
-		marker:                            LimitHumanGate,
-		"- **high** gated (`human-gate`)": LimitHumanGate,
-		"- **high** token leak (`a.go:security`)":                     LimitSecurity,
-		"- **medium** public (`unverified:exposure:route`)":           LimitSecurity,
-		"- **high** scan (`semgrep:rule-1`)":                          LimitSecurity,
-		"- **medium** race (`a.go:correctness`)":                      "",
-		"- **medium** HOME-7 criterion 3 (`HOME-7:goal:criterion-3`)": "",
+	for _, tc := range []struct {
+		ids               []string
+		gated, incomplete bool
+		want              string
+	}{
+		{nil, true, false, LimitHumanGate},
+		{nil, false, true, LimitReview},
+		{[]string{"a.go:security"}, false, false, LimitSecurity},
+		{[]string{"unverified:exposure:route"}, false, false, LimitSecurity},
+		{[]string{"chart/x.yaml:boundary"}, false, false, LimitSecurity},
+		{[]string{"fidelity:invariant:removed"}, false, false, LimitSecurity},
+		{[]string{"semgrep:rule-1"}, false, false, LimitSecurity},
+		{[]string{"a.go:correctness", "HOME-7:goal:criterion-3"}, false, false, ""},
 	} {
-		if got := SummaryLimit(summary, marker); got != want {
-			t.Errorf("SummaryLimit(%q) = %q, want %q", summary, got, want)
+		if got := ReviewLimit(tc.ids, tc.gated, tc.incomplete); got != tc.want {
+			t.Errorf("ReviewLimit(%v, %v, %v) = %q, want %q", tc.ids, tc.gated, tc.incomplete, got, tc.want)
 		}
 	}
 	for path, want := range map[string]string{

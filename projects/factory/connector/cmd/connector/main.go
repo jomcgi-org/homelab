@@ -952,8 +952,9 @@ func holdArbiter(c *config.HoldArbiter) *dispatch.HoldArbiter {
 		return nil
 	}
 	return &dispatch.HoldArbiter{
-		Agent:   kagent.AgentRef{Namespace: c.KagentNamespace, Name: c.KagentAgent},
-		Timeout: time.Duration(c.Timeout),
+		Agent:       kagent.AgentRef{Namespace: c.KagentNamespace, Name: c.KagentAgent},
+		Timeout:     time.Duration(c.Timeout),
+		MaxInFlight: c.MaxInFlight,
 	}
 }
 

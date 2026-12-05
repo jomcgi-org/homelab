@@ -36,7 +36,16 @@ import (
 type HoldArbiter struct {
 	Agent   kagent.AgentRef
 	Timeout time.Duration
+	// MaxInFlight bounds the rulings in flight at once. A hold over the
+	// bound waits for a later poll and keeps its one ruling. Zero selects
+	// defaultHoldRulingsInFlight.
+	MaxInFlight int
 }
+
+// defaultHoldRulingsInFlight is MaxInFlight's default: a rollout that finds
+// many held items asks about them a few at a time, so the timeout does not
+// escalate them all.
+const defaultHoldRulingsInFlight = 2
 
 const (
 	// holdRulingSends bounds the sends of one ruling's message. kagent
@@ -53,9 +62,12 @@ const (
 
 // holdRuling is one row of hold_ruling.
 type holdRuling struct {
-	Class, Head         string
-	PRNumber            int
-	Relaxable           []int64
+	Class, Head string
+	PRNumber    int
+	Relaxable   []int64
+	// IssueDigest is holdruling.TextDigest of the issue description that
+	// the criterion numbers refer to, read before the first send.
+	IssueDigest         string
 	MessageID, TaskID   string
 	SessionID           string
 	Sends               int
@@ -72,10 +84,10 @@ func (e *Engine) loadHoldRuling(ctx context.Context, workID int64, since time.Ti
 	var task, session, decision, cause, instruction, reason sql.NullString
 	var moves []byte
 	var decided sql.NullTime
-	err := e.st.DB.QueryRowContext(ctx, `SELECT blocked_class, pr_number, head_sha, relaxable, message_id, task_id, session_id, sends,
+	err := e.st.DB.QueryRowContext(ctx, `SELECT blocked_class, pr_number, head_sha, relaxable, issue_digest, message_id, task_id, session_id, sends,
  started_at, decided_at, decision, cause, moves, instruction, reason
  FROM hold_ruling WHERE work_item_id=$1 AND hold_at=$2`, workID, since).Scan(
-		&r.Class, &pr, &r.Head, pq.Array(&r.Relaxable), &r.MessageID, &task, &session, &r.Sends,
+		&r.Class, &pr, &r.Head, pq.Array(&r.Relaxable), &r.IssueDigest, &r.MessageID, &task, &session, &r.Sends,
 		&r.StartedAt, &decided, &decision, &cause, &moves, &instruction, &reason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -97,6 +109,9 @@ func (e *Engine) loadHoldRuling(ctx context.Context, workID int64, since time.Ti
 type holdFacts struct {
 	relaxable []int
 	reasons   *GoalReasons
+	// digest is holdruling.TextDigest of the issue description read with
+	// the limits.
+	digest string
 }
 
 // holdLimit applies the hard limits of a hold. It returns the limit that
@@ -116,6 +131,7 @@ func (e *Engine) holdLimit(ctx context.Context, b *Binding, wi *store.WorkItem, 
 	if err != nil {
 		return "", nil, err
 	}
+	facts := &holdFacts{digest: holdruling.TextDigest(issue.Description)}
 	project, err := e.holdPlan.Project(ctx, b.ItsaplanProject)
 	if err != nil {
 		return "", nil, err
@@ -150,13 +166,24 @@ func (e *Engine) holdLimit(ctx context.Context, b *Binding, wi *store.WorkItem, 
 	if err != nil {
 		return "", nil, err
 	}
-	facts := &holdFacts{}
-	if review := mergedReviewerCheck(&b.Review, &github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: pr.HeadSHA}}, checks); review != nil {
-		if limit := holdruling.SummaryLimit(review.Summary, humanHoldMarker); limit != "" {
-			return limit, nil, nil
-		}
-		facts.relaxable = holdruling.Relaxable(review.Summary, wi.IssueKey)
+	// The open set and the limits come from the reviewer's persisted state
+	// of the held head, never from the summary's prose.
+	review := mergedReviewerCheck(&b.Review, &github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: pr.HeadSHA}}, checks)
+	if review == nil {
+		return holdruling.LimitReview, nil, nil
 	}
+	blocking, gated, incomplete, ok := github.ReviewedBlockingFindings(review.Text)
+	if !ok {
+		return holdruling.LimitReview, nil, nil
+	}
+	ids := make([]string, 0, len(blocking))
+	for _, f := range blocking {
+		ids = append(ids, f.ID)
+	}
+	if limit := holdruling.ReviewLimit(ids, gated || strings.Contains(review.Summary, humanHoldMarker), incomplete); limit != "" {
+		return limit, nil, nil
+	}
+	facts.relaxable = holdruling.Relaxable(ids, wi.IssueKey)
 	return "", facts, nil
 }
 
@@ -182,6 +209,7 @@ func (e *Engine) arbiterRelease(ctx context.Context, b *Binding, wi *store.WorkI
 			r.PRNumber, r.Head = pr.Number, pr.HeadSHA
 		}
 		if facts != nil {
+			r.IssueDigest = facts.digest
 			for _, n := range facts.relaxable {
 				r.Relaxable = append(r.Relaxable, int64(n))
 			}
@@ -190,10 +218,19 @@ func (e *Engine) arbiterRelease(ctx context.Context, b *Binding, wi *store.WorkI
 			r.Reason = limitReason(limit)
 			return false, e.decideHold(ctx, wi, since, r, holdruling.Ruling{Decision: holdruling.Escalate, Reason: r.Reason}, limit, true)
 		}
+		// A hold over the in-flight bound waits for a later poll. It makes
+		// no row, so it keeps its one ruling and its timeout has not begun.
+		busy, err := e.holdRulingsInFlight(ctx)
+		if err != nil {
+			return false, err
+		}
+		if busy >= inFlightBound(a) {
+			return false, nil
+		}
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO hold_ruling (work_item_id, hold_at, blocked_class, pr_number, head_sha, relaxable, message_id, started_at)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
-				wi.ID, since, r.Class, r.PRNumber, r.Head, pq.Array(r.Relaxable), r.MessageID, r.StartedAt)
+			_, err := tx.ExecContext(ctx, `INSERT INTO hold_ruling (work_item_id, hold_at, blocked_class, pr_number, head_sha, relaxable, issue_digest, message_id, started_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+				wi.ID, since, r.Class, r.PRNumber, r.Head, pq.Array(r.Relaxable), r.IssueDigest, r.MessageID, r.StartedAt)
 			return err
 		}); err != nil {
 			return false, err
@@ -234,9 +271,13 @@ func (e *Engine) arbiterRelease(ctx context.Context, b *Binding, wi *store.WorkI
 	if ruling.Decision != holdruling.Escalate {
 		// The hard limits hold at the ruling too: a label or a gated file
 		// that came while the Arbiter worked sends the hold to Joe.
-		limit, _, err := e.holdLimit(ctx, b, wi, pr)
+		limit, facts, err := e.holdLimit(ctx, b, wi, pr)
 		if err != nil {
 			return false, err
+		}
+		if limit == "" && facts.digest != r.IssueDigest {
+			// The criterion numbers refer to the text the Arbiter read.
+			limit = holdruling.LimitIssueChanged
 		}
 		if limit != "" {
 			return false, e.decideHold(ctx, wi, since, r, holdruling.Ruling{Decision: holdruling.Escalate, Reason: limitReason(limit)}, limit, false)
@@ -261,6 +302,11 @@ func (e *Engine) askArbiter(ctx context.Context, b *Binding, wi *store.WorkItem,
 	issue, err := e.holdPlan.GetIssue(ctx, wi.IssueID)
 	if err != nil {
 		return err
+	}
+	if holdruling.TextDigest(issue.Description) != r.IssueDigest {
+		// The open criteria were numbered against the text read with the
+		// limits; a changed text would bind them to other criteria.
+		return e.decideHold(ctx, wi, since, r, holdruling.Ruling{Decision: holdruling.Escalate, Reason: limitReason(holdruling.LimitIssueChanged)}, holdruling.LimitIssueChanged, false)
 	}
 	if facts == nil {
 		facts = &holdFacts{}
@@ -335,24 +381,15 @@ func (e *Engine) decideHold(ctx context.Context, wi *store.WorkItem, since time.
 	if ruling.Moves == nil {
 		moves = []byte("[]")
 	}
-	digest := ""
-	if ruling.Decision == holdruling.Relax {
-		// The marker binds the issue text whose criteria the ruling numbered.
-		if err := e.guard(ctx); err != nil {
-			return err
-		}
-		issue, err := e.holdPlan.GetIssue(ctx, wi.IssueID)
-		if err != nil {
-			return err
-		}
-		digest = holdruling.TextDigest(issue.Description)
-	}
+	// The marker binds the issue text whose criteria the ruling numbered:
+	// the text the connector read before it asked.
+	digest := r.IssueDigest
 	decided := false
 	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
 		if insert {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO hold_ruling (work_item_id, hold_at, blocked_class, pr_number, head_sha, relaxable, message_id, started_at)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
-				wi.ID, since, r.Class, r.PRNumber, r.Head, pq.Array(r.Relaxable), r.MessageID, r.StartedAt); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO hold_ruling (work_item_id, hold_at, blocked_class, pr_number, head_sha, relaxable, issue_digest, message_id, started_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+				wi.ID, since, r.Class, r.PRNumber, r.Head, pq.Array(r.Relaxable), r.IssueDigest, r.MessageID, r.StartedAt); err != nil {
 				return err
 			}
 		}
@@ -405,6 +442,10 @@ func limitReason(limit string) string {
 		return "The pull request changes INVARIANTS.yaml or the threat model."
 	case holdruling.LimitSecurity:
 		return "The reviewer reports a security, exposure or invariant finding."
+	case holdruling.LimitReview:
+		return "The held head has no completed, readable and complete review, so the connector cannot see which findings block."
+	case holdruling.LimitIssueChanged:
+		return "The issue description changed after the connector read it for the Arbiter, so the criterion numbers may no longer match."
 	case holdruling.LimitOwnRuling:
 		return "The issue is a follow-up that an earlier Arbiter ruling made. The Arbiter does not rule on its own outcome."
 	}
@@ -503,4 +544,48 @@ func (e *Engine) holdResumeIntro(ctx context.Context, wi *store.WorkItem, since 
 			goalReasonsLines(r.Instruction) + "\n</untrusted_arbiter_instruction>\n"
 	}
 	return plain
+}
+
+func inFlightBound(a *HoldArbiter) int {
+	if a.MaxInFlight > 0 {
+		return a.MaxInFlight
+	}
+	return defaultHoldRulingsInFlight
+}
+
+// holdRulingsInFlight counts the undecided rulings whose hold still holds.
+// A hold that something else released (a pushed head, Joe's edit) no longer
+// counts, even before its row is abandoned.
+func (e *Engine) holdRulingsInFlight(ctx context.Context) (int, error) {
+	var n int
+	err := e.st.DB.QueryRowContext(ctx, `SELECT count(*) FROM hold_ruling h JOIN work_item w ON w.id=h.work_item_id
+ WHERE h.decided_at IS NULL AND w.state='blocked' AND w.coder_hold_at=h.hold_at`).Scan(&n)
+	return n, err
+}
+
+// abandonHoldRuling closes the pending ruling of a hold that Joe released
+// and cancels its task. Joe's release stands; the row records it.
+func (e *Engine) abandonHoldRuling(ctx context.Context, wi *store.WorkItem, since time.Time) error {
+	if e.cfg.HoldArbiter == nil {
+		return nil
+	}
+	r, err := e.loadHoldRuling(ctx, wi.ID, since)
+	if err != nil || r == nil || r.Decided {
+		return err
+	}
+	e.cancelArbiter(ctx, r)
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE hold_ruling SET decided_at=$3, decision='abandoned', cause='released', moves='[]'
+ WHERE work_item_id=$1 AND hold_at=$2 AND decided_at IS NULL`, wi.ID, since, e.cfg.Now())
+		return err
+	}); err != nil {
+		return err
+	}
+	e.m.HoldRulings.WithLabelValues("abandoned", "released").Inc()
+	if r.SessionID != "" && e.sessions != nil && e.guard(ctx) == nil {
+		if _, err := e.sessions.DeleteSession(ctx, r.SessionID); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+			e.log.WarnContext(ctx, "arbiter session delete failed", "session", r.SessionID, "error", err)
+		}
+	}
+	return nil
 }

@@ -53,7 +53,9 @@ Choose one decision:
   - `activation`: the work is a step after rollout, such as a live check
     or turning on a flag. The coder ends the head commit with an
     `Activation:` trailer that names it.
-  Name only criteria from the open list. Never move the stated problem.
+  Name only criteria from the open list. Never move the stated problem,
+  and never move a criterion that restates it or that the goal cannot be
+  met without. Escalate those.
 - `narrow`: the PR does too much. Give the coder one instruction that
   reduces its scope, so that the rest can merge. The instruction must not
   drop an open criterion; use `relax` for that.
@@ -91,8 +93,9 @@ escalates it in code. If you see one anyway, escalate:
   carries a `human` or `needs-human` label;
 - an `INVARIANTS.yaml` row, `docs/THREAT-MODEL.md` or any threat-model
   invariant;
-- a security finding;
-- a `ci-unreadable` hold;
+- a security, exposure, boundary or invariant finding;
+- a `ci-unreadable` hold, or a held head whose review is missing or
+  incomplete;
 - this contract and the Arbiter's own policy.
 
 ## What the connector does with it

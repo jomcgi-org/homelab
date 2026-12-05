@@ -11,13 +11,17 @@ CREATE TABLE hold_ruling (
     -- The goal criteria the reviewer reported open at head_sha: the only
     -- criteria a relax may move.
     relaxable integer[] NOT NULL DEFAULT '{}',
+    -- sha256 of the issue description those criteria are numbered in. A
+    -- relax marker carries it; a changed description escalates.
+    issue_digest text NOT NULL DEFAULT '',
     message_id text NOT NULL,
     task_id text,
     session_id text,
     sends integer NOT NULL DEFAULT 0,
     started_at timestamptz NOT NULL,
     decided_at timestamptz,
-    decision text CHECK (decision IN ('relax', 'narrow', 'escalate')),
+    -- abandoned: Joe released the hold while the ruling was pending.
+    decision text CHECK (decision IN ('relax', 'narrow', 'escalate', 'abandoned')),
     -- arbiter, a hard limit, unavailable:<why> or invalid:<why>.
     cause text,
     moves jsonb,

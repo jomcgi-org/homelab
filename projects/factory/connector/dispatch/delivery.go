@@ -429,7 +429,8 @@ func (e *Engine) coderReleaseSignal(ctx context.Context, b *Binding, wi *store.W
 		// (hold_arbiter.go). Only relax and narrow release it.
 		return e.arbiterRelease(ctx, b, wi, pr, since)
 	}
-	return release, nil
+	// Joe's release stands: a pending ruling stops.
+	return release, e.abandonHoldRuling(ctx, wi, since)
 }
 
 // syncPR opens or updates the work item's one PR for its latest finished

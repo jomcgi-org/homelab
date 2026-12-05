@@ -140,7 +140,9 @@ func rulingFinding(key string, n int, to string) Finding {
 		Detail: holdruling.FollowUpMark + key + " moves criterion " + strconv.Itoa(n) + " out of this PR to a follow-up issue. The connector files it after the merge.",
 	}
 	if to == holdruling.ToActivation {
-		f.Verdict = goalLive
+		// The verdict stays goalOwned for both moves: Assess always defers
+		// an owned low finding, so a moved criterion never falls into the
+		// optional overflow, which files no follow-up.
 		f.Title = key + " criterion " + strconv.Itoa(n) + ": moved to a step after rollout by an Arbiter ruling"
 		f.Detail = holdruling.FollowUpMark + key + " moves criterion " + strconv.Itoa(n) +
 			" to a step after rollout. The head commit's Activation step names it, and the connector files a follow-up after the merge."
@@ -156,7 +158,8 @@ func rulingPrompt(in *IssueContext) string {
 	}
 	var b strings.Builder
 	b.WriteString("## Arbiter rulings\n\nThe service verified an Arbiter ruling on this issue: a trusted decision that moves these criteria out of this PR. " +
-		"The service applies it itself. Judge each criterion as usual, and do not count a moved criterion against the stated problem.\n\n")
+		"The service applies it itself. Judge each criterion as usual. A moved criterion is not evidence either way about the stated problem: " +
+		"judge the stated problem only on what the reviewed tree does, and a moved criterion never makes it addressed.\n\n")
 	for _, n := range slices.Sorted(maps.Keys(moves)) {
 		to := "a follow-up issue"
 		if moves[n] == holdruling.ToActivation {

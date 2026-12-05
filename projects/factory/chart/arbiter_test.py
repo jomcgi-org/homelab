@@ -553,13 +553,18 @@ def _connector_config(docs) -> dict:
 def test_hold_arbiter_is_off_in_the_chart_and_on_in_the_deploy_values():
     # Arbiter first on coder holds (Joe, 2026-12-05): enforce, not observe.
     chart = yaml.safe_load((_CHART / "values.yaml").read_text())
-    assert chart["connector"]["holdArbiter"] == {"enabled": False, "timeout": "15m"}
+    assert chart["connector"]["holdArbiter"] == {
+        "enabled": False,
+        "timeout": "15m",
+        "maxInFlight": 2,
+    }
     assert _deploy()["connector"]["holdArbiter"] == {"enabled": True}
     docs = _deploy_docs()
     assert _connector_config(docs)["holdArbiter"] == {
         "kagentNamespace": _NS,
         "kagentAgent": "arbiter",
         "timeout": "15m",
+        "maxInFlight": 2,
     }
     # The goal check trusts relax rulings only while the connector asks.
     assert _reviewer_config(docs)["holdRulings"] is True

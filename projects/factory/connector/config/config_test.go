@@ -540,6 +540,8 @@ holdArbiter:
 		strings.Replace(good, "  kagentAgent: arbiter\n", "", 1),
 		strings.Replace(good, "timeout: 15m", "timeout: 10s", 1),
 		strings.Replace(good, "timeout: 15m", "timeout: 3h", 1),
+		good + "  maxInFlight: 11\n",
+		good + "  maxInFlight: -1\n",
 	} {
 		if _, err := Parse([]byte(sample + bad)); err == nil {
 			t.Errorf("accepted:\n%s", bad)
