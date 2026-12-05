@@ -1320,7 +1320,27 @@ func TestRolePolicyDigest(t *testing.T) {
 		seen[digest] = true
 	}
 	_, digest := acceptance.LoadWithDigest(files, "missing", slog.Default())
-	if digest != "" {
-		t.Fatal("read failure returned a policy digest")
+	if digest != acceptance.MissingPolicy {
+		t.Fatal("missing policy was not identified")
+	}
+}
+
+func TestMissingPolicyWithdrawsOnlyRoleFailure(t *testing.T) {
+	_, digest := acceptance.LoadWithDigest(fstest.MapFS{}, "coder", slog.Default())
+	r := &Report{}
+	prior := []Finding{{ID: "HOME-58:goal:role-CODER-1", Severity: SeverityMedium}}
+	for _, reconcile := range []func(*Report, []Finding, string, string, *GoalCheck){applyGoal, replayGoal} {
+		reconcile(r, prior, "HOME", "HOME-58", &GoalCheck{RolePolicyDigest: digest, Overall: goalMet})
+		if len(r.Previous) != 1 || r.Previous[0].Status != StatusJustified || Assess(r, prior).Conclusion != ConclusionSuccess {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestEarlierReasonsAfterRoleChange(t *testing.T) {
+	prev := &GoalCheck{RolePolicyDigest: "old", RoleVerdicts: map[string]string{"CODER-1": goalNotMet}}
+	reply := "Overall: issue explanation\nCODER-1 not_met obsolete\nCriterion 1: evidence"
+	if got := earlierReasons(reply, prev, "new"); got != "Overall: issue explanation\nCriterion 1: evidence" {
+		t.Fatal(got)
 	}
 }

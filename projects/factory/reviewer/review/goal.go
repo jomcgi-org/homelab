@@ -469,9 +469,8 @@ func applyGoal(r *Report, prior []Finding, project, key string, g *GoalCheck) {
 	applyGoalWith(r, prior, project, key, g, true)
 }
 
-// replayGoal is applyGoal for history replay: it withdraws nothing, so a
-// replayed record that predates Joe's rule, or that overflowed its saved
-// findings, never drops a blocker. The next live review applies the rule.
+// replayGoal applies the recorded role policy state. Only live reviews
+// withdraw issue findings under the current issue scope.
 func replayGoal(r *Report, prior []Finding, project, key string, g *GoalCheck) {
 	applyGoalWith(r, prior, project, key, g, false)
 }
@@ -495,6 +494,8 @@ func applyGoalWith(r *Report, prior []Finding, project, key string, g *GoalCheck
 		account := Previous{ID: p.ID, Status: StatusOpen, Note: "No valid goal check answer resolves it."}
 		if note := goalResolved(p.ID, key, g); note != "" {
 			account.Status, account.Note = StatusFixed, note
+		} else if key != "" && g != nil && g.RolePolicyDigest == acceptance.MissingPolicy && strings.Contains(p.ID, ":goal:role-") {
+			account.Status, account.Note = StatusJustified, "Withdrawn: the optional role acceptance file is absent."
 		} else if note := goalWithdrawn(p.ID, key, g); withdraw && note != "" {
 			account.Status, account.Note = StatusJustified, note
 		}
@@ -510,7 +511,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 	}
 	issue, rest, _ := strings.Cut(id, ":goal")
 	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
-		if _, configured := g.RoleVerdicts[roleID]; !configured && g.RolePolicyDigest != "" && g.RolePolicyDigest != unavailableRolePolicy {
+		if _, configured := g.RoleVerdicts[roleID]; !configured && g.RolePolicyDigest != "" && g.RolePolicyDigest != unavailableRolePolicy && g.RolePolicyDigest != acceptance.MissingPolicy {
 			return "The current role checks do not include " + roleID + "."
 		}
 		if g.RoleVerdicts[roleID] == goalMet {
@@ -549,6 +550,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 // service's.
 func goalWithdrawn(id, key string, g *GoalCheck) string {
 	issue, rest, _ := strings.Cut(id, ":goal")
+
 	if key == "" || strings.HasPrefix(rest, ":role-") {
 		return ""
 	}
@@ -655,11 +657,11 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 	}
 	prev := earlierGoal(in.prior.Goal, pr.HeadSHA, digest, activation)
 	history := GoalContext{Exposures: candidates}
-	if prev != nil && prev.RolePolicyDigest == policyDigest {
+	if prev != nil {
 		history.Previous = prev
 		if h, ok := e.cfg.GoalAudit.(GoalHistory); ok {
 			if reply, ok := h.Reply(b.repo(), pr.Number, prev.Head, goalKey(in.issues), digest); ok {
-				history.Reasons = reply
+				history.Reasons = earlierReasons(reply, prev, policyDigest)
 			}
 		}
 		if scope, err := e.laterScope(ctx, b, pr, in, l); err == nil && scope != nil {
@@ -710,6 +712,19 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		g.Activation = activationDigest(activation)
 	}
 	return g
+}
+
+// earlierReasons keeps issue evidence when the configured role checks change.
+func earlierReasons(reply string, previous *GoalCheck, policyDigest string) string {
+	if previous.RolePolicyDigest == policyDigest {
+		return reply
+	}
+	lines := strings.Split(reply, "\n")
+	lines = slices.DeleteFunc(lines, func(line string) bool {
+		fields := strings.Fields(line)
+		return len(fields) > 0 && previous.RoleVerdicts[fields[0]] != ""
+	})
+	return strings.Join(lines, "\n")
 }
 
 // earlierGoal is the previous head's goal check when it judged the same

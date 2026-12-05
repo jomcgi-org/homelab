@@ -1608,6 +1608,8 @@ The three `chart/<role>.acceptance.txt` files sit beside the prompts in
 line, separated by a space, with at most ten lines per role. Edit these files
 through the usual chart review. The service reads the mounted ConfigMap on
 each new check. A missing file produces a warning and the run continues.
+The reviewer withdraws prior role findings when the file is absent. Other
+read errors keep those findings open. Policy changes preserve issue history.
 
 The PR goal reviewer checks coder criteria alongside the numbered issue list.
 Each failed role check has its own finding and private reason. The issue keeps its own overall verdict. Scheduled planner

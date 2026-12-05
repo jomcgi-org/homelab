@@ -4,6 +4,7 @@ package acceptance
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"strings"
@@ -20,12 +21,18 @@ func Load(config fs.FS, role string, log *slog.Logger) []Criterion {
 	return checks
 }
 
+// MissingPolicy identifies an absent optional policy file.
+const MissingPolicy = "missing"
+
 // LoadWithDigest identifies the policy bytes used to evaluate a run.
-// A readable empty policy has a digest. A read failure has none.
+// An absent file returns MissingPolicy. Other read failures return an empty digest.
 func LoadWithDigest(config fs.FS, role string, log *slog.Logger) ([]Criterion, string) {
 	data, err := fs.ReadFile(config, role+".acceptance.txt")
 	if err != nil {
 		log.Warn("role acceptance file unavailable", "role", role, "error", err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, MissingPolicy
+		}
 		return nil, ""
 	}
 	var checks []Criterion
