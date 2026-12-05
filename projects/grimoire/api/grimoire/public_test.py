@@ -382,8 +382,46 @@ class TestSearchPublic:
         assert len(body["lore"]) == 1
         assert body["lore"][0]["display_name"] == "Monster Manual"
         assert body["lore"][0]["book_id"] == "mm"
+        # seed_corpus leaves the book at the copyrighted default: no text.
+        assert body["lore"][0]["preview"] is None
+
+    def test_lore_preview_only_for_open_book(self, session):
+        session.add(
+            Book(id="srd", display_name="Open Rules", copyrighted_content=False)
+        )
+        chunk = _chunk(
+            session, book_id="srd", chunk_ref="r0", content="Open rules text.", seq=0
+        )
+        body = public.search_public(session, "rules text")
+        assert body["lore"] == [
+            {
+                "chunk_id": chunk.id,
+                "book_id": "srd",
+                "display_name": "Open Rules",
+                "section_path": None,
+                "preview": "Open rules text.",
+            }
+        ]
 
     def test_no_hits_returns_empty_lists(self, session):
         seed_corpus(session)
         body = public.search_public(session, "xyzzy-no-match")
         assert body == {"entities": [], "lore": []}
+
+
+class TestListEntityMentionsPublic:
+    def test_copyrighted_book_has_no_preview(self, session):
+        seed = seed_corpus(session)
+        rows = public.list_entity_mentions_public(session, "e-aboleth")
+        assert [m["chunk_id"] for m in rows] == [seed.c0.id, seed.c1.id]
+        assert [m["mention_text"] for m in rows] == ["Aboleth", "aboleth"]
+        assert [m["preview"] for m in rows] == [None, None]
+
+    def test_open_book_keeps_preview(self, session):
+        seed = seed_corpus(session)
+        book = session.get(Book, "mm")
+        book.copyrighted_content = False
+        session.add(book)
+        session.commit()
+        rows = public.list_entity_mentions_public(session, "e-fireball")
+        assert [m["preview"] for m in rows] == [seed.c2.content]

@@ -79,9 +79,9 @@ def list_adventures(
 def get_adventure(
     adventure_id: str, session: Session = Depends(get_session)
 ) -> dict[str, Any]:
-    """One adventure with its full entity roster, no grants. See
-    library.adventure_entities."""
-    adventure = library.adventure_entities(session, adventure_id)
+    """One adventure with its is_global entity roster, no grants. See
+    public.adventure_entities_public."""
+    adventure = public.adventure_entities_public(session, adventure_id)
     if adventure is None:
         raise HTTPException(status_code=404, detail="adventure not found")
     return adventure
@@ -144,12 +144,12 @@ def list_entity_mentions(
     """Chunks that mention this entity (the "Sources" list on entity detail).
 
     404s if the entity itself does not exist, matching get_entity's
-    not-found semantics; chunks are corpus-global so no further filtering
-    applies once the entity is confirmed to exist.
+    not-found semantics. The preview is null for a chunk of a copyrighted
+    book; see public.list_entity_mentions_public.
     """
     if public.get_entity_public(session, entity_id) is None:
         raise HTTPException(status_code=404, detail="entity not found")
-    return library.list_entity_mentions(session, entity_id)
+    return public.list_entity_mentions_public(session, entity_id)
 
 
 @router.get("/entities/{entity_id}/relationships")
