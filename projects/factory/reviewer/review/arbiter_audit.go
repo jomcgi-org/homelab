@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -179,4 +180,26 @@ func (m *MirrorGoalAudit) SaveArbiter(r ArbiterAuditRecord) error {
 
 func (m *MirrorGoalAudit) Arbiter(repo string, pr int, head string) (ArbiterAuditRecord, bool, error) {
 	return m.Local.Arbiter(repo, pr, head)
+}
+
+func (s *BucketGoalAudit) arbiterSuspended(ctx context.Context) (bool, error) {
+	body, err := s.store.Get(ctx, "state/arbiter-suspended")
+	if errors.Is(err, errObjectNotFound) {
+		return false, nil // The notice worker has not been activated.
+	}
+	if err != nil {
+		return true, err
+	}
+	switch string(body) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return true, errors.New("invalid arbiter authority record")
+	}
+}
+
+func (m *MirrorGoalAudit) arbiterSuspended(ctx context.Context) (bool, error) {
+	return m.Bucket.arbiterSuspended(ctx)
 }
