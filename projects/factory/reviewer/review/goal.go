@@ -63,7 +63,7 @@ type goalAnswer struct {
 }
 
 // Bump when a verdict policy change requires a fresh goal assessment.
-const goalPolicy = "prose-overall-v7"
+const goalPolicy = "prose-overall-v8"
 
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
@@ -569,19 +569,28 @@ func trustedWithoutCriteria(in *IssueContext) bool {
 // evidence of plain prose before retiring a historical criterion.
 var (
 	proseLine    = regexp.MustCompile(`^(?:#{1,6} +)?[\p{L}\p{N}][\p{L}\p{N}_ ,.!?;:'"()/–—-]*$`)
-	inlineCode   = regexp.MustCompile("`[^`]+?`")
+	inlineCode   = regexp.MustCompile("`([^`]+)`")
+	inlineLink   = regexp.MustCompile(`\[([^\[\]]+)\]\([^()[:space:]]+\)`)
 	numberedItem = regexp.MustCompile(`^[0-9]+[.)]`)
 )
 
 func checklistAbsent(description string) bool {
 	for _, raw := range strings.FieldsFunc(description, func(r rune) bool { return r == '\r' || r == '\n' }) {
 		line := strings.TrimSpace(raw)
-		heading := strings.ToLower(strings.Trim(line, "#* :"))
-		if heading == "done when" || heading == "acceptance criteria" || strings.Contains(line, "``") {
+		if strings.Contains(line, "``") {
 			return false
 		}
-		line = inlineCode.ReplaceAllString(line, "code")
-		if line != "" && (!proseLine.MatchString(line) || numberedItem.MatchString(line)) {
+		// Classify visible text so formatting cannot conceal a heading or marker.
+		line = inlineLink.ReplaceAllString(line, "$1")
+		visible := strings.TrimSpace(inlineCode.ReplaceAllString(line, "$1"))
+		heading := strings.ToLower(strings.Trim(visible, "#* :"))
+		if heading == "done when" || heading == "acceptance criteria" {
+			return false
+		}
+		if numberedItem.MatchString(visible) || strings.HasPrefix(visible, ">") || criteria.StartsItem(visible) || strings.HasPrefix(visible, "[") {
+			return false
+		}
+		if line != "" && !proseLine.MatchString(inlineCode.ReplaceAllString(line, "code")) {
 			return false
 		}
 	}

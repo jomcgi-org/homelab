@@ -1271,6 +1271,11 @@ func TestZeroCountUsesOverallVerdict(t *testing.T) {
 		{"> Requirements\n> - Verify retries", false},
 		{"Requirements\n1. Verify retries", false},
 		{"Done when\n1.Verify retries", false},
+		{"## `Done when`\n`1.` Verify retries", false},
+		{"## `Done when`\nVerify retries", false},
+		{"Requirements\n`1.` Verify retries", false},
+		{"Verify retries in [the guide](https://example.com/retries).", true},
+		{"[Done when](https://example.com)\nVerify retries", false},
 	} {
 		description := tc.description
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
