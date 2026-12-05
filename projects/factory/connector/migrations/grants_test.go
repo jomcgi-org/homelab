@@ -163,7 +163,7 @@ func TestMigrationsSkipARelationAnotherRoleOwns(t *testing.T) {
 
 // Production recorded HOME-1684 with the body that grants on every relation,
 // so the fix ships as a later version. Simulate that state: old body in
-// place, HOME-1684b not yet applied, then an operator's table appears.
+// place, HOME-1750 not yet applied, then an operator's table appears.
 func TestSkipUnownedReachesADatabaseThatAppliedHOME1684(t *testing.T) {
 	ctx := context.Background()
 	dsn := strings.Replace(pgtest.NewDB(t), "user=factory_connector", "user=test", 1)
@@ -189,7 +189,7 @@ func TestSkipUnownedReachesADatabaseThatAppliedHOME1684(t *testing.T) {
 	if err := migrations.Apply(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	// Roll back to production's state: the unfiltered body, 1684b unrecorded.
+	// Roll back to production's state: the unfiltered body, HOME-1750 unrecorded.
 	old, err := migrations.Body("HOME-1684_planner_reader_columns")
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestSkipUnownedReachesADatabaseThatAppliedHOME1684(t *testing.T) {
 	if _, err := owner.Exec(old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.Exec(`DELETE FROM schema_migrations WHERE version = 'HOME-1684b_reader_grants_skip_unowned'`); err != nil {
+	if _, err := owner.Exec(`DELETE FROM schema_migrations WHERE version = 'HOME-1750_reader_grants_skip_unowned'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := op.Exec(`CREATE TABLE public.ops_copy (id int)`); err != nil {
@@ -211,9 +211,9 @@ func TestSkipUnownedReachesADatabaseThatAppliedHOME1684(t *testing.T) {
 		t.Fatalf("production body beside another role's table = %v, want permission denied", err)
 	}
 	if err := migrations.Apply(ctx, owner); err != nil {
-		t.Fatalf("HOME-1684b on a database that applied HOME-1684: %v", err)
+		t.Fatalf("HOME-1750 on a database that applied HOME-1684: %v", err)
 	}
 	if _, err := migrations.GrantReaders(ctx, owner); err != nil {
-		t.Fatalf("grants after HOME-1684b: %v", err)
+		t.Fatalf("grants after HOME-1750: %v", err)
 	}
 }
