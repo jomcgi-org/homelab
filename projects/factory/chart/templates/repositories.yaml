@@ -15,5 +15,56 @@ gateway replaces from the broker-minted Secret github-git.
 {{- /* The shared Codex+mandoline image (HOME-652). */}}
 {{- $_ := set $binding "workloadImage" . }}
 {{- end }}
-{{- include "factory.bindingResources" (dict "root" $ "binding" $binding "coder" true "description" "Delivers changes to") }}
+{{- $resources := include "factory.bindingResources" (dict "root" $ "binding" $binding "coder" true "description" "Delivers changes to") }}
+{{ $resources }}
+{{- if $r.guardedPush }}
+{{- $cfg := $.Values.pushGuard }}
+{{- $image := printf "%s@%s" $cfg.image.repository $cfg.image.digest }}
+{{- $inputs := list $image $cfg.indexSHA256 }}
+{{- range splitList "\n---\n" $resources }}
+{{- $doc := fromYaml . }}
+{{- if eq ($doc.kind | default "") "Harness" }}
+{{- $inputs = append $inputs $doc.spec }}
+{{- else if and (eq ($doc.kind | default "") "EgressPolicy") (eq $doc.metadata.name "github-git") }}
+{{- $inputs = append $inputs $doc.spec }}
+{{- end }}
+{{- end }}
+{{- $gate := printf "push-discovery-%s" ($inputs | toJson | sha256sum | trunc 32) }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $gate }}
+  namespace: {{ $r.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    factory.jomcgi.dev/receiver-image: {{ $image | quote }}
+    factory.jomcgi.dev/index: {{ $cfg.indexSHA256 | quote }}
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      {{- include "factory.imagePullSecrets" $ | nindent 6 }}
+      containers:
+        - name: await-canary
+          image: {{ $image | quote }}
+          command: [/bin/sh, -ec]
+          args:
+            - 'test -n "$JOB_UID" && until [ "$(cat /receipt/job-uid 2>/dev/null)" = "$JOB_UID" ]; do sleep 5; done'
+          env:
+            - name: JOB_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+          volumeMounts:
+            - name: receipt
+              mountPath: /receipt
+              readOnly: true
+      volumes:
+        - name: receipt
+          configMap:
+            name: {{ $gate }}
+            optional: true
+{{- end }}
 {{- end }}

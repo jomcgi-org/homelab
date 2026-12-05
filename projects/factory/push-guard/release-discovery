@@ -72,6 +72,7 @@ def main():
         "receiver_url",
     ):
         parser.add_argument(name)
+    parser.add_argument("gate", help="wave-5 Job name from the candidate render")
     parser.add_argument("canary_exec", nargs="+")
     args = parser.parse_args()
     receiver = urlsplit(args.receiver_url)
@@ -82,6 +83,18 @@ def main():
         or receiver.fragment
     ):
         parser.error("expected the candidate homelab HTTPS repository URL")
+    namespace = ["kubectl", "-n", "factory-r-homelab"]
+    job = json.loads(
+        subprocess.check_output([*namespace, "get", "job", args.gate, "-o", "json"])
+    )
+    meta = job["metadata"]
+    if (
+        not args.gate.startswith("push-discovery-")
+        or meta["annotations"]["factory.jomcgi.dev/receiver-image"]
+        != args.receiver_image
+        or meta["annotations"]["factory.jomcgi.dev/index"] != args.index
+    ):
+        raise SystemExit("Promotion Job differs from candidate")
     before = snapshot(args)
     subprocess.run(
         [
@@ -103,6 +116,18 @@ def main():
     )
     if before != snapshot(args):
         raise SystemExit("Deployment changed during canary checks")
+    receipt = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": args.gate},
+        "data": {"job-uid": meta["uid"], "revisions": json.dumps(before)},
+    }
+    subprocess.run(
+        [*namespace, "apply", "-f", "-"],
+        input=json.dumps(receipt),
+        text=True,
+        check=True,
+    )
     print(json.dumps(before))
 
 

@@ -185,7 +185,7 @@ metadata:
   labels:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: {{ ternary "6" "2" (not (empty $guard)) | quote }}
 spec:
   {{ $a.harness }}: {}
   {{- if hasKey $r "codexCodeMode" }}
@@ -247,7 +247,7 @@ metadata:
   labels:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: {{ ternary "6" "2" (not (empty $guard)) | quote }}
 spec:
   destinations:
     - origin: https://github.com
@@ -397,7 +397,7 @@ metadata:
     {{- include "factory.labels" $ | nindent 4 }}
     factory.jomcgi.dev/repository: {{ $r.name }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: {{ ternary "6" "2" (not (empty $guard)) | quote }}
     {{- if and $suffix (ne $r.agent "reviewer") }}
     {{- include "factory.keep" $ | nindent 4 }}
     {{- end }}

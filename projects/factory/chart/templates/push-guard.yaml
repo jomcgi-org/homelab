@@ -41,10 +41,10 @@ metadata:
   namespace: {{ $namespace }}
   annotations:
     {{- include "factory.keep" . | nindent 4 }}
-    # With the Deployment, after every other wave: local-path binds the
+    # With the Deployment, before the canary gate: local-path binds the
     # claim only when the pod schedules, and the seed waits for the
     # operator's index, so an earlier wave would hold the chart's later
-    # waves until the index is on the volume.
+    # unrelated resources until the index is on the volume.
     argocd.argoproj.io/sync-wave: "4"
 spec:
   accessModes: [ReadWriteOnce]

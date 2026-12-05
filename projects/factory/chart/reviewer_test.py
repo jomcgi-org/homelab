@@ -1153,23 +1153,29 @@ def test_a_mandoline_coding_binding_requires_guarded_push() -> None:
         and item["metadata"]["name"] == "factory-push-guard"
     )
     assert deployment["spec"]["strategy"] == {"type": "Recreate"}
-    # The receiver and its claim sync last, so a missing index holds no
-    # other wave.
     claim = _in(
         docs, "PersistentVolumeClaim", "factory-r-homelab", "factory-push-guard"
     )
-    waves = [
-        int(
-            (item["metadata"].get("annotations") or {}).get(
-                "argocd.argoproj.io/sync-wave", 0
-            )
-        )
+    (gate,) = [
+        item
         for item in docs
+        if item["kind"] == "Job"
+        and item["metadata"]["name"].startswith("push-discovery-")
     ]
+    harness = _in(docs, "Harness", "factory-r-homelab", "codex")
+    wave = "argocd.argoproj.io/sync-wave"
     for item in (deployment, claim):
-        assert item["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == str(
-            max(waves)
+        assert int(item["metadata"]["annotations"][wave]) < int(
+            gate["metadata"]["annotations"][wave]
         )
+    for item in (harness, policy):
+        assert int(item["metadata"]["annotations"][wave]) > int(
+            gate["metadata"]["annotations"][wave]
+        )
+    assert (
+        gate["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"]
+        == gate["metadata"]["name"]
+    )
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]

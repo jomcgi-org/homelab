@@ -104,7 +104,7 @@ def test_release_requires_both_candidate_revisions(
             snapshot(args)
 
 
-@pytest.mark.parametrize("failed", ["discovery", "write", None])
+@pytest.mark.parametrize("failed", ["discovery", "write", "rollout", None])
 def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, failed):
     import runpy
     import sys
@@ -114,9 +114,28 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, failed):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["release", "1", "2", "config", "image", "index", receiver, "--", "coder"],
+        [
+            "release",
+            "1",
+            "2",
+            "config",
+            "image",
+            "index",
+            receiver,
+            "push-discovery-test",
+            "--",
+            "coder",
+        ],
     )
-    monkeypatch.setitem(main.__globals__, "snapshot", lambda args: {"gateway": "1"})
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda cmd: (
+            '{"metadata":{"uid":"uid","annotations":{"factory.jomcgi.dev/receiver-image":"image","factory.jomcgi.dev/index":"index"}}}'
+        ),
+    )
+    states = iter([{"gateway": "1"}, {"gateway": "2" if failed == "rollout" else "1"}])
+    monkeypatch.setitem(main.__globals__, "snapshot", lambda args: next(states))
     commands = []
 
     def run(command, *, check, **kwargs):
@@ -127,7 +146,9 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, failed):
 
     monkeypatch.setattr(subprocess, "run", run)
     if failed:
-        with pytest.raises(subprocess.CalledProcessError):
+        with pytest.raises(
+            SystemExit if failed == "rollout" else subprocess.CalledProcessError
+        ):
             main()
         assert capsys.readouterr().out == ""
     else:
@@ -143,4 +164,48 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, failed):
                 "https://receiver.example",
             ]
         )
+    if not failed:
+        expected.append(["kubectl", "-n", "factory-r-homelab", "apply", "-f", "-"])
     assert commands == expected
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "replicas",
+        "updatedReplicas",
+        "availableReplicas",
+        "readyReplicas",
+        "observedGeneration",
+    ],
+)
+def test_incomplete_rollout(monkeypatch, field):
+    import json
+    import runpy
+
+    check = runpy.run_path(str(Path(__file__).with_name("release-discovery")))[
+        "ready_deployment"
+    ]
+    status = dict.fromkeys(
+        [
+            "replicas",
+            "updatedReplicas",
+            "availableReplicas",
+            "readyReplicas",
+            "observedGeneration",
+        ],
+        2,
+    )
+    status[field] = 1
+    doc = {
+        "spec": {"replicas": 2, "template": {"spec": {}}},
+        "status": status,
+        "metadata": {
+            "generation": 2,
+            "uid": "uid",
+            "annotations": {"deployment.kubernetes.io/revision": "2"},
+        },
+    }
+    monkeypatch.setattr(subprocess, "check_output", lambda cmd: json.dumps(doc))
+    with pytest.raises(SystemExit, match="rollout is incomplete"):
+        check("ns", "candidate")

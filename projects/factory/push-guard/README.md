@@ -38,12 +38,11 @@ before it listens.
 
 Keep the shared homelab binding on its working revision. Stage the candidate
 Git configuration and receiver-scoped egress credential policy for an isolated
-guarded canary coder. Let the gateway and receiver deployments finish syncing before opening the
-separate shared-binding promotion. On fresh installs provision the receiver's
+guarded canary coder. Wait for the gateway and receiver deployments and the wave-5 Job. On fresh installs provision the receiver's
 image pull secret and pinned index first. From the operator session run:
 
 ```sh
-projects/factory/push-guard/release-discovery "$gateway_revision" "$receiver_revision" "$gateway_config" "$receiver_image" "$index_sha256" "$receiver_url" -- "${canary_exec[@]}"
+projects/factory/push-guard/release-discovery "$gateway_revision" "$receiver_revision" "$gateway_config" "$receiver_image" "$index_sha256" "$receiver_url" "$gate_job" -- "${canary_exec[@]}"
 ```
 
 Supply the two expected Kubernetes Deployment rollout revision numbers recorded
@@ -57,8 +56,8 @@ are updated, available and Ready with the expected settings before and after bot
 `canary.sh` in the same coder. The write canary creates a temporary branch,
 verifies its tip on GitHub and deletes it through the receiver. The wrapper
 emits the revision JSON only after both commands succeed on stable revisions.
-Attach that JSON and successful exit to the rollout review before promoting
-the candidate Git rewrite and egress policy to shared coders.
+Record that JSON and successful exit in the rollout review. Argo CD then
+syncs the shared Git rewrite and egress policy after the Job completes.
 
 On failure, hold promotion and inspect the gateway and receiver logs. If a
 canary branch remains, verify its tip before deleting it.
@@ -67,3 +66,12 @@ Use a synthetic index and harmless fixtures to verify normal pushes and
 rejections from the active coder binding. Switch the index pin to the
 production index and verify the new receiver is Ready before selecting the
 private coder image.
+
+For a guarded shared binding, Argo CD waits at wave 5 after the receiver
+rollout. Set `gate_job` to the Job name in the candidate render. Its name
+covers the coder Harness, Git policy and receiver pins. The operator needs
+read access to that Job and ConfigMap write access in factory-r-homelab.
+After the probes the wrapper publishes the revision snapshot and Job UID
+in the Job's same-named ConfigMap. Its completion releases wave 6.
+Reverting leaves the operator-created receipt behind. A recreated Job has
+a fresh UID and requires another probe. Remove obsolete receipts on cleanup.
