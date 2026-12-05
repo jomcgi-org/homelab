@@ -16,3 +16,10 @@ For example, read repository metadata with
 The host process checks each request, returns 403 for refused routes and logs
 refusals without request bodies. The checkout is read-only at /checkout.
 Changes under /work go into a temporary overlay discarded when Pi exits.
+
+On Substrate, the relay runs inside the actor. Its outbound connections use
+the actor's atunnel path to the egress gateway. Each upstream origin needs a
+grant on that path. The factory binding's `github-git` policy covers
+`github.com`. The binding lacks grants for `api.github.com` and
+`raw.githubusercontent.com`. Those two routes require a separately scoped
+egress grant before enabling the explorer.
