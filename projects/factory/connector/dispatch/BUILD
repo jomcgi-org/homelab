@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "activation.go",
         "admission.go",
+        "admission_activation.go",
         "admission_order.go",
         "assessment.go",
         "auto_attest.go",
@@ -69,7 +70,9 @@ go_test(
     timeout = "long",
     srcs = [
         "activation_test.go",
+        "admission_activation_test.go",
         "admission_order_test.go",
+        "admission_replay_test.go",
         "admission_test.go",
         "artifact_transcript_test.go",
         "auto_attest_test.go",
