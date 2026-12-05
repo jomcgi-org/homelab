@@ -1690,6 +1690,59 @@ class FeedbackVote(SQLModel, table=True):
     )
 
 
+class FactExtractionJob(SQLModel, table=True):
+    """One queued fact extraction for one viewer of one ended session.
+
+    The Grimoire-owned replacement for the hub's shared routine-jobs table.
+    A row holds identities only, never campaign text. No hub migration made
+    this table: ``grimoire-create-fact-queue`` creates it from this model.
+    """
+
+    __tablename__ = "fact_extraction_job"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'done', 'failed')",
+            name="fact_extraction_job_status_chk",
+        ),
+        Index("fact_extraction_job_status_idx", "status", "created_at"),
+        {"schema": "grimoire", "extend_existing": True},
+    )
+
+    name: str = Field(sa_column=Column(String, primary_key=True))
+    campaign_id: str = Field(
+        sa_column=_uuid_column(
+            nullable=False, fk="grimoire.campaign.id", ondelete="CASCADE"
+        )
+    )
+    session_id: str = Field(
+        sa_column=_uuid_column(
+            nullable=False, fk="grimoire.game_session.id", ondelete="CASCADE"
+        )
+    )
+    viewer_key: str = Field(sa_column=Column(String, nullable=False))
+    status: Literal["queued", "done", "failed"] = Field(
+        default="queued",
+        sa_column=Column(String, nullable=False, server_default=text("'queued'")),
+    )
+    attempts: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default=text("0"))
+    )
+    claimed_by: str | None = Field(default=None, sa_column=Column(String))
+    claimed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    finished_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    summary: str | None = Field(default=None, sa_column=Column(String))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(
+            DateTime(timezone=True), nullable=False, server_default=func.now()
+        ),
+    )
+
+
 # Entity types with no row here (faction, deity, item) are spine-only per
 # ADR 011: extraction can emit them but no typed detail table exists yet.
 ENTITY_DETAIL_MODELS: dict[str, type[SQLModel]] = {
