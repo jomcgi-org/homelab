@@ -56,7 +56,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/escapes.go",
       "symbol": "Store.escapeMetrics",
-      "body": "sha256:f4255f738471c538095b030c7d2313928c0e014fd09cccb26ed73649759dd26e",
+      "body": "sha256:3a1ae8ed8b91569946335f1c512605fe27ae1acb8f4ae07b06cf288c8edcf507",
       "callee_slice": "sha256:350dabf348791ce9e475e9f396e26a451b4da02625fd26e767e4501f66e5faec",
       "callees": {
         "EscapeKey": "sha256:fd0597489f5aa67e5d49e69b5b4a247bb94e48b8e7abdb6154f67ff348c8ba49",

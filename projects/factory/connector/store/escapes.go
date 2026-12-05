@@ -125,7 +125,7 @@ type escapeJudge struct {
 
 var escapeDefinitions = map[string]string{
 	"escaped_defect": "a later fix or revert on main whose deleted or changed lines blame to a factory PR's merge commit within 14 days of the merge",
-	"confirmed":      "a candidate with a delivery-metrics proposal filed or matched to a seeded replay case, with fingerprint " + EscapeFingerprint + "<key>",
+	"confirmed":      "a candidate with a filed delivery-metrics proposal whose fingerprint is " + EscapeFingerprint + "<key>",
 	"unconfirmed":    "a candidate with no filed proposal 24 h after a planner snapshot first listed it in to_judge; out of the rate",
 	"rejected":       "a revert (change_failure counts it), a fix with the original's issue key, or a fix the original's commit message names as a follow-up; out of the rate",
 	"escape_rate":    "confirmed defects per merged factory PR, by the UTC Monday week of the original merge; null until every merge of the week has a complete 14-day scan and no candidate waits for judgment",
@@ -248,7 +248,7 @@ func (s *Store) escapeMetrics(ctx context.Context, project string, now time.Time
 	// The defects and their judgments.
 	rows, err = s.DB.QueryContext(ctx, `SELECT o.merged_at, coalesce(o.number, 0), w.issue_key, d.behaviour, d.fix_sha,
  d.subject, d.paths, d.rule, d.shown_at,
- EXISTS (SELECT 1 FROM planner_proposal pp WHERE (pp.issue_key IS NOT NULL OR pp.replay_present)
+ EXISTS (SELECT 1 FROM planner_proposal pp WHERE pp.issue_key IS NOT NULL
    AND pp.fingerprint = $3 || coalesce(o.number, 0) || '-' || d.behaviour)
  FROM escaped_defect d JOIN delivery_outcome o ON o.node_id = d.node_id
  JOIN work_item w ON w.id = o.work_item_id
