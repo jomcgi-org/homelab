@@ -7,14 +7,13 @@ py_test(
     srcs = ["gate_config_test.py"],
     data = [
         "gate_config.json",
-        "//projects/factory/chart",
-        "//projects/factory/chart:Chart.yaml",
+        "//projects/factory/chart:gate_test_chart",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ],
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "FACTORY_CHART": "$(rootpath //projects/factory/chart:Chart.yaml)",
+        "FACTORY_CHART": "$(rootpath //projects/factory/chart:gate_test_chart)",
         "GATE_CONFIG": "$(rootpath gate_config.json)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
