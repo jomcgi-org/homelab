@@ -260,10 +260,15 @@ without waiting for checks to finish. `UNKNOWN` waits for the next poll.
 The prompt asks the agent to rebase on the binding's `origin/<base>`, resolve
 the conflicts, rerun affected tests and push. If checks or reviews also ask
 for changes on that poll, their feedback goes into that same round. A
-synthetic conflict event records the head once, atomically with the round
-and its issue announcement; repeated polls and connector restarts cannot
-start another rebase on that head. Holds and stopped work items block it
-like any other revision trigger.
+synthetic conflict event records the head and base commit pair once,
+atomically with the round and its issue announcement; repeated polls and
+connector restarts cannot start another rebase for that pair. When main
+moves and the head still conflicts, the new pair starts one more rebase
+round, also after an idle rebase round parked the PR
+([HOME-1817](https://factory-plan.jomcgi.dev/factory/issue/HOME-1817)).
+`maxRebaseRounds` bounds all pairs, so a conflict that the agent cannot
+solve stops at the bound. Holds and stopped work items block it like any
+other revision trigger.
 Once that conflict event is consumed, independently new check failures or
 trusted review feedback can still start a review round within `maxReviewRounds`.
 Its prompt includes the remaining conflict, but the rebase count does not
@@ -344,7 +349,7 @@ When the current PR head passes `pr-checks` and the configured reviewer
 App marks its failed review `human-gate-only`, the connector creates one
 issue titled `Merge #<n> past the human gate`. It is assigned to Joe with
 no delegate, in Todo, so it appears in Needs Joe. Its body links the PR,
-names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, at most once per PR in 24 hours and within `maxRebaseRounds`. Either hold label blocks every trigger. A `review-retry` check (the reviewer reviews the same head again, HOME-1793) also starts no round, but it is not a human gate: it opens no issue, and the wait shows as `awaiting_review`.
+names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, once per head and base pair and within `maxRebaseRounds` (HOME-1817). Either hold label blocks every trigger. A `review-retry` check (the reviewer reviews the same head again, HOME-1793) also starts no round, but it is not a human gate: it opens no issue, and the wait shows as `awaiting_review`.
 The issue names the approval that clears the gate under `REVIEW.md` "Joe decides":
 
 | PR | Approval |

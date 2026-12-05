@@ -1485,7 +1485,9 @@ type candidate struct {
 // its author is trusted, and once per head, kind and source; acting events
 // start one round in the work item's session, within the binding's bound.
 // A new conflict joins that feedback and uses the separate rebase bound, once
-// per head. Later independent events can still spend review rounds on that
+// per head and base: when the base moves and the head still conflicts, a new
+// rebase round can start, also on a head that waits only for the human gate
+// (HOME-1817). Later independent events can still spend review rounds on that
 // head. A reviewer split request acting alone uses the split bound. started
 // reports a new round.
 func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest,
@@ -1502,10 +1504,6 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	if reviewerHold(p, d.HeadSHA, checks) {
 		if d.Mergeable != "CONFLICTING" {
 			return false, nil
-		}
-		recent, err := e.st.RecentRebase(ctx, pr.ID)
-		if err != nil || recent {
-			return false, err
 		}
 		// Review threads wait for the human gate even when a conflict needs a rebase.
 		conflictOnly := *d
@@ -1641,9 +1639,14 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 		case !c.trusted:
 			c.ev.Disposition = store.EventUntrusted
 		default:
-			done, err := e.st.ActedOn(ctx, pr.ID, c.ev.CommitSHA, c.ev.Kind, c.ev.Source)
-			if err != nil {
-				return false, err
+			// A conflict's node ID names its head and base, so the node ID
+			// alone deduplicates it: a base move on the same head acts again.
+			var done bool
+			if c.ev.Kind != store.EventConflicting {
+				done, err = e.st.ActedOn(ctx, pr.ID, c.ev.CommitSHA, c.ev.Kind, c.ev.Source)
+				if err != nil {
+					return false, err
+				}
 			}
 			if !c.ci {
 				c.ev.FailureKey = ""
@@ -1851,11 +1854,14 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	return true, e.dispatchReviewRound(ctx, wi, round)
 }
 
-// conflictEvent gives mergeability a durable identity per PR head. An ejection
-// that includes the conflict consumes the same event without a second round.
+// conflictEvent gives mergeability a durable identity per PR head and base
+// commit. Each pair starts at most one rebase round, and maxRebaseRounds
+// bounds all pairs, so a conflict the coder cannot solve stops at the bound
+// (HOME-1817). An ejection that includes the conflict consumes the same event
+// without a second round.
 func conflictEvent(pr *store.PullRequest, d *github.PullRequestDetail) store.ReviewEvent {
 	return store.ReviewEvent{
-		PullRequestID: pr.ID, NodeID: fmt.Sprintf("factory-rebase/%d/%s", pr.ID, d.HeadSHA),
+		PullRequestID: pr.ID, NodeID: fmt.Sprintf("factory-rebase/%d/%s/%s", pr.ID, d.HeadSHA, d.BaseSHA),
 		CommitSHA: d.HeadSHA, Author: "connector", Kind: store.EventConflicting, Source: "mergeability",
 	}
 }
@@ -2188,7 +2194,7 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	if count < bound {
 		switch last.Trigger {
 		case "rebase":
-			next = fmt.Sprintf("if that head conflicts, rebase round %d of %d starts.", count+1, bound)
+			next = fmt.Sprintf("if that head conflicts, or %s moves and the PR still conflicts, rebase round %d of %d starts.", b.BaseBranch, count+1, bound)
 		case "split":
 			next = fmt.Sprintf("if that head is still over the size budget, split round %d of %d starts.", count+1, bound)
 		default:

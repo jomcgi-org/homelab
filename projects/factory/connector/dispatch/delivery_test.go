@@ -2139,7 +2139,28 @@ func TestUnknownMergeabilityWaits(t *testing.T) {
 	}
 }
 
-func TestHumanGateConflictCooldown(t *testing.T) {
+// mainMoves sets the PR's base commit, as GitHub does when main moves.
+func (g *fakeGitHub) mainMoves(pr int, sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.byNumber(pr).pr.BaseSHA = sha
+}
+
+// rebaseRounds counts the connector's rebase rounds.
+func (v *env) rebaseRounds() int {
+	v.t.Helper()
+	n := 0
+	for _, r := range v.rounds() {
+		if r.Trigger == "rebase" {
+			n++
+		}
+	}
+	return n
+}
+
+// A conflict on a head that waits only for the human gate starts a rebase
+// round each time main moves, with no fixed cooldown (HOME-1817).
+func TestHumanGateConflictRebasesWhenMainMoves(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
 	mark := func(head string) {
@@ -2151,6 +2172,7 @@ func TestHumanGateConflictCooldown(t *testing.T) {
 	const thread = "Rename the helper before merging."
 	v.gh.thread(1, "helper.go", 12, "reviewer", thread)
 	mark("sha-1")
+	v.gh.mainMoves(1, "main-1")
 	v.poll()
 	if len(v.events()) != 0 || len(v.rounds()) != 0 {
 		t.Fatal("marked head acted before conflict")
@@ -2165,14 +2187,115 @@ func TestHumanGateConflictCooldown(t *testing.T) {
 	if !strings.Contains(prompt, "rebase on origin/main") || strings.Contains(prompt, thread) || strings.Contains(prompt, "Unresolved review threads") {
 		t.Fatalf("expected only conflict feedback in dispatched prompt: %s", prompt)
 	}
+	// The rebased head conflicts again because main moved meanwhile.
 	v.gh.push("factory/HL-7", "sha-2", "fix: rebase")
 	mark("sha-2")
+	v.gh.mainMoves(1, "main-2")
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rebased.", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
 	v.poll()
-	if len(v.events()) != 1 || len(v.rounds()) != 1 {
-		t.Fatal("second conflicting head acted during cooldown")
+	if n := v.rebaseRounds(); n != 2 || v.work(101).RebaseRounds != 2 {
+		t.Fatalf("rebase rounds = %d, want a second round within the hour", n)
+	}
+	// The coder cannot rebase: the PR parks, and the same pair does not act again.
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No change.", nil)
+	v.poll()
+	v.poll()
+	if n := v.rebaseRounds(); n != 2 || len(v.idleComments()) != 1 {
+		t.Fatalf("rebase rounds = %d, idle comments = %v; want a park", n, v.idleComments())
+	}
+	// main moves past the parked head: a new pair starts a new round.
+	v.gh.mainMoves(1, "main-3")
+	v.poll()
+	if n := v.rebaseRounds(); n != 3 || v.work(101).RebaseRounds != 3 {
+		t.Fatalf("rebase rounds = %d, want a round after main moved", n)
+	}
+	if len(v.gh.Enqueues()) != 0 {
+		t.Fatalf("held head enqueued: %v", v.gh.Enqueues())
+	}
+}
+
+// A conflicting PR that parked after an idle rebase round gets a new rebase
+// round when main moves, and one round per (head, base) pair (HOME-1817).
+func TestMainMovingPastParkedConflictStartsRebase(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.mainMoves(1, "main-1")
+	v.gh.conflict(1)
+	v.gh.check("sha-1", "test", 100, "success")
+	v.poll()
+	if n := v.rebaseRounds(); n != 1 {
+		t.Fatalf("rebase rounds = %d, want 1", n)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No change.", nil)
+	v.poll()
+	v.poll()
+	idle := v.idleComments()
+	if len(idle) != 1 || !strings.Contains(idle[0], "or main moves and the PR still conflicts, rebase round 2 of 3 starts") ||
+		testutil.ToFloat64(v.m.QueueParks) != 1 {
+		t.Fatalf("idle comments = %q, parks = %v", idle, testutil.ToFloat64(v.m.QueueParks))
+	}
+	// The same pair stays parked across a takeover.
+	v.e.Release()
+	v.e = v.engine("connector-b")
+	v.poll()
+	v.poll()
+	if n := v.rebaseRounds(); n != 1 {
+		t.Fatalf("same head and base started %d rebase rounds", n)
+	}
+	v.gh.mainMoves(1, "main-2")
+	v.poll()
+	rounds := v.rounds()
+	if n := v.rebaseRounds(); n != 2 || v.work(101).RebaseRounds != 2 || v.work(101).ReviewRounds != 0 {
+		t.Fatalf("rebase rounds = %d, work item = %+v", n, v.work(101))
+	}
+	if last := rounds[len(rounds)-1]; !strings.Contains(last.Prompt, "Rebase round 2") || !strings.Contains(last.Prompt, "rebase on origin/main") {
+		t.Fatalf("prompt = %s", last.Prompt)
+	}
+	var conflicts []string
+	for _, ev := range v.events() {
+		if ev.Kind == store.EventConflicting {
+			conflicts = append(conflicts, ev.NodeID)
+		}
+	}
+	if len(conflicts) != 2 || !strings.HasSuffix(conflicts[0], "/sha-1/main-1") || !strings.HasSuffix(conflicts[1], "/sha-1/main-2") {
+		t.Fatalf("conflict events = %v, want one per head and base", conflicts)
+	}
+}
+
+// Rebase rounds for one unsolvable conflict stop at maxRebaseRounds even
+// while main keeps moving (HOME-1817).
+func TestConflictRetriesStopAtRebaseBound(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.MaxRebaseRounds = 2
+	v.delivered()
+	v.gh.conflict(1)
+	for i := 1; i <= 4; i++ {
+		v.gh.mainMoves(1, fmt.Sprintf("main-%d", i))
+		before := v.rebaseRounds()
+		v.poll()
+		if v.rebaseRounds() > before {
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No change.", nil)
+		}
+		v.poll()
+		v.poll()
+	}
+	if n, w := v.rebaseRounds(), v.work(101); n != 2 || w.RebaseRounds != 2 || w.ReviewRounds != 0 || w.State != store.WorkReview {
+		t.Fatalf("rebase rounds = %d, work item = %+v", n, w)
+	}
+	notices := 0
+	for _, c := range v.its.Comments() {
+		if strings.Contains(c.body, "reached its bound of 2 rebase rounds") {
+			notices++
+		}
+	}
+	if notices != 1 || testutil.ToFloat64(v.m.RebaseRounds.WithLabelValues("limited")) != 1 || len(v.gh.Enqueues()) != 0 {
+		t.Fatalf("limit notices = %d, enqueues = %v", notices, v.gh.Enqueues())
+	}
+	evs := v.events()
+	if last := evs[len(evs)-1]; last.Kind != store.EventConflicting || last.Disposition != store.EventRoundLimit {
+		t.Fatalf("last event = %+v, want a conflict at the bound", last)
 	}
 }
 
