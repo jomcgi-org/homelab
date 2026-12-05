@@ -65,23 +65,11 @@ func (e *Engine) ResolveAnalysisMain(ctx context.Context, namespace, session str
 }
 
 func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt, sendContext *string) (string, error) {
-	text := e.taskText(r, wi, b, a)
 	followup, lookupErr := e.st.IsActivationFollowup(ctx, wi.IssueID)
 	if lookupErr != nil {
 		return "", lookupErr
 	}
-	if followup {
-		brief := b.activationInstructions()
-		// A retry can reuse context recorded before the tool grant changed.
-		if brief != activationBrief {
-			text = strings.ReplaceAll(text, activationBrief, brief)
-		} else {
-			text = strings.ReplaceAll(text, activationHandoffBrief, brief)
-		}
-		if !strings.Contains(text, brief) {
-			text += "\n\n" + brief
-		}
-	}
+	text := e.taskText(r, wi, b, a.Context, followup)
 	// Runtime is mandatory in production. The store checks run eligibility
 	// separately when it records the attempt.
 	if b.Runtime == nil {

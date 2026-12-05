@@ -1453,6 +1453,9 @@ func TestReplacementSessionReadsStructuredIssue(t *testing.T) {
 				count := 0
 				for _, comment := range v.its.Comments() {
 					if strings.Contains(comment.body, need) {
+						t.Fatal("issue comment copied worker output")
+					}
+					if strings.Contains(comment.body, "route the activation check recorded on this follow-up for parent issue ID 101 to a verifier") {
 						count++
 						if comment.issueID != 101 || len(comment.body) > 2100 {
 							t.Fatalf("unexpected handoff destination or length: %d, %d", comment.issueID, len(comment.body))

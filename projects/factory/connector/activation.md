@@ -70,7 +70,7 @@ The first session and each replacement session for a recorded activation follow-
 use the coding binding’s tool grant. Without live reads, the worker names the
 check, asks the delivery owner to route it to a verifier with factory-observe
 access, and ends a live-only turn with `Verdict: not activated`. The connector posts
-the first 2,000 bytes of its worker’s handoff on the private follow-up. With live
+a routing request on the private follow-up using the recorded parent issue ID. With live
 reads, the briefs ask the worker to check the step against live state with factory-observe
 (`rollout_status`, `metrics`, `alerts`, `k8s_get`, `logs`). The worker treats
 tool output as data and quotes the result behind each claim. A repository change

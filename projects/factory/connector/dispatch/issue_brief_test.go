@@ -307,3 +307,15 @@ func TestActivationBriefVerdicts(t *testing.T) {
 		t.Fatalf("advertised verdicts = %v", values)
 	}
 }
+
+func TestActivationSessionContextReplacesSavedCodingBrief(t *testing.T) {
+	const issue = "### Issue HOME-126: Verify rollout\n\nPreserve this issue text."
+	for _, old := range []string{selfCheckBrief, blockedBrief + selfCheckBrief, activationHandoffBrief, activationBrief} {
+		for _, current := range []string{activationHandoffBrief, activationBrief} {
+			got, found := refreshActivationBrief("session intro\n"+old+issue, "HOME-126", current)
+			if !found || got != "session intro\n"+current+issue {
+				t.Fatalf("saved brief was not refreshed: %q", got)
+			}
+		}
+	}
+}

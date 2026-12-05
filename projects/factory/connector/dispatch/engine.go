@@ -1761,21 +1761,34 @@ func agentRef(wi *store.WorkItem) kagent.AgentRef {
 // binding, never from the prompt. It is deterministic, so a resend of the
 // same message carries the same input: a replacement's context is recorded
 // with its attempt.
-func (e *Engine) taskText(r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt) string {
+func (e *Engine) taskText(r *store.Run, wi *store.WorkItem, b *Binding, background string, followup bool) string {
+	prompt := r.Prompt
+	if followup {
+		instructions := b.activationInstructions()
+		var inPrompt, inContext bool
+		if r.Connector() {
+			// A held turn can store the rendered issue in the round prompt.
+			prompt, inPrompt = refreshActivationBrief(prompt, wi.IssueKey, instructions)
+		}
+		background, inContext = refreshActivationBrief(background, wi.IssueKey, instructions)
+		if !inPrompt && !inContext {
+			background += "\n\n" + instructions
+		}
+	}
 	var s strings.Builder
 	if r.SystemPrompt != "" {
 		s.WriteString(r.SystemPrompt)
 		s.WriteString("\n\n")
 	}
-	s.WriteString(r.Prompt)
-	if e.gh != nil && a.Context == "" {
+	s.WriteString(prompt)
+	if !followup && e.gh != nil && background == "" {
 		s.WriteString("\n" + blockedBrief)
 	}
 	fmt.Fprintf(&s, "\n\n## Factory delivery\nRepository: %s/%s\nBase branch: %s\nWork branch: %s\n",
 		b.Owner, b.Repo, b.BaseBranch, wi.Branch)
-	if a.Context != "" {
+	if background != "" {
 		s.WriteString("\n")
-		s.WriteString(a.Context)
+		s.WriteString(background)
 	}
 	return s.String()
 }
@@ -2573,12 +2586,12 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				if verdict := activationOutcome(answer); verdict != "" {
 					b := e.binding(wi.BindingName)
 					if r.Connector() && verdict == "not activated" && b != nil && !b.LiveObserveReads {
-						followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID)
+						parentID, _, err := e.st.ActivationParent(ctx, tx, wi.IssueID)
 						if err != nil {
 							return err
 						}
-						if followup {
-							body := "Activation verifier handoff from the worker:\n\n" + clip(res.Output, 2000)
+						if parentID != 0 {
+							body := fmt.Sprintf("Delivery owner: route the activation check recorded on this follow-up for parent issue ID %d to a verifier with factory-observe access.", parentID)
 							key := fmt.Sprintf("comment/activation-handoff/%d", a.ID)
 							if err := e.st.Enqueue(ctx, tx, store.OutboxComment, key, r.ID, "", commentPayload{IssueID: wi.IssueID, Body: body, Once: true}); err != nil {
 								return err
