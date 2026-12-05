@@ -50,7 +50,7 @@ def py3_image(name, binary, main = None, root = "/", layer_groups = {}, env = {}
         # Skip for bases where /bin -> /usr/bin (the layer would shadow the symlink).
         tar(
             name = name + "_bash_symlink",
-            mtree = ["./bin/bash type=link link=/usr/bin/bash"],
+            mtree = ["./bin/bash type=link link=/usr/bin/bash mode=0777 uid=0 gid=0 time=1672560000"],
         )
         extra_tars.append(name + "_bash_symlink")
     if main == None and binary.package == native.package_name():
@@ -62,7 +62,7 @@ def py3_image(name, binary, main = None, root = "/", layer_groups = {}, env = {}
             name = name + "_srcs",
             srcs = [main_label],
             mtree = [
-                "{} type=file content=$(execpath {})".format(source_dest, main_label),
+                "{} type=file content=$(execpath {}) mode=0644 uid=0 gid=0 time=1672560000".format(source_dest, main_label),
             ],
         )
         extra_tars.append(name + "_srcs")

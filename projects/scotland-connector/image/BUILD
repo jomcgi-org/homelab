@@ -12,7 +12,7 @@ platform_transition_filegroup(
 tar(
     name = "connector_tar_amd64",
     srcs = [":connector_amd64_bin"],
-    mtree = ["./usr/local/bin/connector type=file content=$(execpath :connector_amd64_bin) mode=0755 uid=0 gid=0"],
+    mtree = ["./usr/local/bin/connector type=file content=$(execpath :connector_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000"],
 )
 
 # Same package set as the tokenbroker image (CA bundle for R2's TLS, busybox
@@ -40,5 +40,5 @@ platform_transition_filegroup(
 tar(
     name = "warnings_tar_amd64",
     srcs = [":warnings_amd64_bin"],
-    mtree = ["./usr/local/bin/warnings-producer type=file content=$(execpath :warnings_amd64_bin) mode=0755 uid=0 gid=0"],
+    mtree = ["./usr/local/bin/warnings-producer type=file content=$(execpath :warnings_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000"],
 )
