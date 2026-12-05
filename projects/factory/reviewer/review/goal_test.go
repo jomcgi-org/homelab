@@ -109,8 +109,8 @@ func TestGoalFindingsUseOnlyKeyNumberAndFixedText(t *testing.T) {
 		t.Errorf("met = %+v", f)
 	}
 	if u := goalFindings("HOME-58", nil); len(u) != 1 || u[0] != (Finding{
-		ID: "HOME-58:goal:unavailable", Severity: SeverityMedium, Kind: KindHold, Title: "HOME-58: goal check unavailable",
-		Detail: "The goal check gave no valid answer, so this head is not checked against HOME-58. A new head or an issue change runs it again.",
+		ID: "HOME-58:goal:unavailable", Severity: SeverityLow, Kind: KindHold, Advisory: true, Title: "HOME-58: goal check unavailable (advisory)",
+		Detail: "The goal check gave no valid answer, so this head is not checked against HOME-58. It does not block. A new head or an issue change runs it again.",
 	}) {
 		t.Fatalf("unavailable = %+v", u)
 	}
@@ -171,7 +171,9 @@ func TestApplyGoalKeepsEarlierBlockersUntilResolved(t *testing.T) {
 		g               *GoalCheck
 		blocking, fixed string
 	}{
-		"unavailable": {"HOME-58", nil, all, ""},
+		// An unavailable check is low on every head, even after an older
+		// reviewer blocked on it (HOME-1793).
+		"unavailable": {"HOME-58", nil, "HOME-58:goal=high HOME-58:goal:criterion-2=medium", ""},
 		"unclear": {
 			"HOME-58", &GoalCheck{Overall: goalUnclear, Criteria: []GoalVerdict{{1, goalMet}, {2, goalUnclear}}},
 			"HOME-58:goal=high HOME-58:goal:criterion-2=medium", "HOME-58:goal:unavailable",
@@ -574,7 +576,7 @@ func TestGoalCheckConfirmsEachNegativeAndFailsClosed(t *testing.T) {
 			if len(goalTexts(h)) != 2 || c.Conclusion != ConclusionFailure || (st.Goal != nil) != valid {
 				t.Fatal("negative needs one confirmation; failed confirmation cannot pass")
 			}
-			if !valid && (len(st.Blocking) != 1 || st.Blocking[0].Severity != SeverityMedium || st.Blocking[0].ID != "HOME-58:goal:unavailable") {
+			if !valid && (!st.IssuesPending || len(st.Blocking) != 0 || !slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable")) {
 				t.Fatal("failed confirmation must not publish the first answer's high")
 			}
 		}
@@ -622,8 +624,8 @@ func TestGoalConfirmationMustCoverInitialCriteria(t *testing.T) {
 			e.Wait()
 			c := h.gh.check(shaA)
 			st, _ := LoadState(c.Text)
-			if len(goalTexts(h)) != 2 || c.Conclusion != ConclusionFailure || st.Goal != nil ||
-				len(st.Blocking) != 1 || st.Blocking[0].ID != "HOME-58:goal:unavailable" || st.Blocking[0].Severity != SeverityMedium {
+			if len(goalTexts(h)) != 2 || c.Conclusion != ConclusionFailure || st.Goal != nil || !st.IssuesPending ||
+				len(st.Blocking) != 0 || !slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable") {
 				t.Fatal("a confirmation that omits a criterion must fail closed")
 			}
 			if len(auditRecords(t, h.cfg.GoalAudit.(*FileGoalAudit))) != 2 {
@@ -720,7 +722,7 @@ func TestInvalidGoalAnswerPublishesOnlyTheFixedMessage(t *testing.T) {
 			e.Wait()
 			out := published(t, h)
 			st, _ := LoadState(h.gh.check(shaA).Text)
-			if strings.Contains(out, "PRIVATE") || !strings.Contains(out, "HOME-58: goal check unavailable") || st.Goal != nil ||
+			if strings.Contains(out, "PRIVATE") || !strings.Contains(out, "The goal check gave no valid answer.") || st.Goal != nil ||
 				h.gh.check(shaA).Conclusion != ConclusionFailure {
 				t.Fatalf("published = %q", out)
 			}
@@ -1166,7 +1168,7 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 
 // HOME-1793: a goal check that gives no answer holds the head and reviews it
 // again, with no revision round, up to maxGoalRetries times. Then the head
-// fails closed with goal:unavailable as before.
+// gets a low, optional goal:unavailable finding that does not block.
 func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 	held := func(t *testing.T, h *harness) {
 		t.Helper()
@@ -1203,9 +1205,13 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 		e.Wait()
 		c := h.gh.check(shaA)
 		st, _ := LoadState(c.Text)
-		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, reviewRetryMarker) ||
-			!slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:unavailable" }) {
+		// The finding is optional: it shows on the check but does not fail it.
+		if c.Conclusion != ConclusionSuccess || st.IssuesPending || strings.Contains(c.Summary, reviewRetryMarker) || len(st.Blocking) != 0 ||
+			!slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable") || !strings.Contains(c.Summary, "HOME-58: goal check unavailable (advisory)") {
 			t.Fatalf("after %d retries: %s pending=%v %q", maxGoalRetries, c.Conclusion, st.IssuesPending, c.Summary)
+		}
+		if n := len(goalTexts(h)); n != maxGoalRetries+1 {
+			t.Fatalf("goal checks = %d, want %d", n, maxGoalRetries+1)
 		}
 	})
 	t.Run("code findings go to the author", func(t *testing.T) {

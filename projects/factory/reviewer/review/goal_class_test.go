@@ -122,8 +122,8 @@ func TestGoalFindingsAdviseOnDocsTestAndSpikeHeads(t *testing.T) {
 			}
 		}
 	}
-	// An unavailable goal check holds every head.
-	if u := goalFindings("HOME-58", nil); len(u) != 1 || u[0].Severity != SeverityMedium {
+	// An unavailable goal check is low on every head (HOME-1793).
+	if u := goalFindings("HOME-58", nil); len(u) != 1 || u[0].Severity != SeverityLow {
 		t.Fatalf("unavailable = %+v", u)
 	}
 	// The State keeps the class, so a replay renders the same findings.

@@ -339,12 +339,15 @@ const goalReasonsPrivate = "The goal check's reasons are private, because the is
 // key, a criterion number, the head's goal class and fixed text. A nil check
 // is unavailable. On a docs, test or spike head (GoalCheck.Class), a not_met
 // or unclear criterion is low and its title ends "(advisory)". The overall
-// finding keeps its severity on every head.
+// finding keeps its severity on every head. An unavailable check is low and
+// does not block: no code change clears it, so it only shows that the goal
+// was not checked. The engine retries it first (maxGoalRetries).
 func goalFindings(key string, g *GoalCheck) []Finding {
 	if g == nil {
 		return []Finding{{
-			ID: key + ":goal:unavailable", Severity: SeverityMedium, Kind: KindHold, Title: key + ": goal check unavailable",
-			Detail: "The goal check gave no valid answer, so this head is not checked against " + key + ". A new head or an issue change runs it again.",
+			ID: key + ":goal:unavailable", Severity: SeverityLow, Kind: KindHold, Advisory: true, Title: key + ": goal check unavailable (advisory)",
+			Detail: "The goal check gave no valid answer, so this head is not checked against " + key +
+				". It does not block. A new head or an issue change runs it again.",
 		}}
 	}
 	var out []Finding
@@ -1210,18 +1213,22 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 }
 
 // maxGoalRetries bounds the holds one head gets for a goal check that gave
-// no answer. After them the head publishes goal:unavailable as before, so a
-// goal check that never answers cannot hold a PR or spend reviews forever.
+// no answer. After them the head publishes the low goal:unavailable finding,
+// which does not block, so a goal check that never answers cannot hold a PR
+// or spend reviews forever.
 const maxGoalRetries = 3
 
-// onlyGoalUnavailable reports an assessment whose blocking findings are the
-// goal check's unavailable hold and human gates, which no revision round can
-// fix. Any other blocker goes to the author as before.
+// onlyGoalUnavailable reports an assessment with the goal check's unavailable
+// finding whose blocking findings, if any, are human gates, which no revision
+// round can fix. Any other blocker goes to the author as before. A finding
+// from an older reviewer can still block; it counts too.
 func onlyGoalUnavailable(a *Assessment, key string) bool {
-	found := false
+	id := key + ":goal:unavailable"
+	is := func(f Finding) bool { return f.ID == id }
+	found := slices.ContainsFunc(a.Optional, is) || slices.ContainsFunc(a.ExtraLow, is)
 	for _, b := range a.Blocking {
 		switch {
-		case b.ID == key+":goal:unavailable":
+		case is(b.Finding):
 			found = true
 		case isGate(b.Finding):
 		default:
