@@ -1265,8 +1265,12 @@ func TestZeroCountUsesOverallVerdict(t *testing.T) {
 			t.Errorf("lost overall verdict for %q: %+v, %v", description, a, err)
 		}
 		g := &GoalCheck{Overall: goalMet, NoCountableList: trustedWithoutCriteria(in)}
-		if got := goalWithdrawn("HOME-1:goal:criterion-1", "HOME-1", g); got != "Withdrawn: the trusted issue has no countable criteria list." {
-			t.Errorf("withdrawal for %q: %q", description, got)
+		prior := Finding{ID: "HOME-1:goal:criterion-1", Severity: SeverityMedium}
+		var report Report
+		applyGoal(&report, []Finding{prior}, "HOME", "HOME-1", g)
+		if len(report.Previous) != 1 || report.Previous[0].ID != prior.ID ||
+			report.Previous[0].Status != StatusJustified || report.Previous[0].Note != "Withdrawn: the trusted issue has no countable criteria list." {
+			t.Errorf("prior criterion for %q: %+v", description, report.Previous)
 		}
 		if _, err := parseIssueGoal(goalReply(`{"criteria":[],"overall":"met"}`), in); err != nil {
 			t.Errorf("rejected overall verdict for %q: %v", description, err)
