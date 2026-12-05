@@ -363,13 +363,20 @@ func TestApprovalStepInRate(t *testing.T) {
 	st := open(t)
 	now := time.Now().UTC()
 	seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: "done", age: 48 * time.Hour, merged: time.Hour}})
+	var pr store.PullRequest
+	if err := st.DB.QueryRow("SELECT id,number FROM pull_request").Scan(&pr.ID, &pr.Number); err != nil {
+		t.Fatal(err)
+	}
+	for _, observation := range []struct{ head, state string }{{"abc", "Todo"}, {"ungated", "Backlog"}, {"ungated", "Done"}} {
+		if _, err := st.ObserveHumanGate(context.Background(), "jomcgi-org/homelab", &pr, observation.head, observation.state, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, err := st.DB.Exec(`UPDATE repo_binding SET owner='jomcgi-org',repo='homelab' WHERE name='home';
- INSERT INTO human_gate_issue(repository,number,pull_request_id,head_sha,state,description)
- SELECT 'jomcgi-org/homelab',number,id,'abc','Done','' FROM pull_request;
  INSERT INTO github_fact(repository,kind,object_key,source_version,fact,refresh,change_version)
  SELECT 847803371,'pull_request_review',jsonb_build_array(100,head,n),floor(extract(epoch from now()-interval '1 day')*1000000)::bigint,
  jsonb_build_object('state','APPROVED','reviewer',actor),false,n
- FROM (VALUES (1,'abc','jomcgi'),(2,'old','jomcgi'),(3,'abc','bot')) v(n,head,actor)`)
+ FROM (VALUES (1,'abc','jomcgi'),(2,'ungated','jomcgi'),(4,'ungated','jomcgi'),(3,'abc','bot')) v(n,head,actor)`)
 	if err != nil {
 		t.Fatal(err)
 	}

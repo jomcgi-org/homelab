@@ -82,10 +82,13 @@ func (s *Store) HumanGateFor(ctx context.Context, repo string, number int) (*Hum
 // The repository/PR key also deduplicates adoption by another work item.
 func (s *Store) ObserveHumanGate(ctx context.Context, repo string, pr *PullRequest, head, state, description string) (*HumanGateIssue, error) {
 	return scanHumanGate(s.DB.QueryRowContext(ctx, `INSERT INTO human_gate_issue
-		(repository, number, pull_request_id, head_sha, state, description) VALUES ($1, $2, $3, $4, $5, $6)
+		(repository, number, pull_request_id, head_sha, state, description, held_heads) VALUES ($1, $2, $3, $4, $5, $6,
+            CASE WHEN $5 = 'Todo' THEN ARRAY[$4::text] ELSE ARRAY[]::text[] END)
 		ON CONFLICT (repository, number) DO UPDATE SET
 			pull_request_id = EXCLUDED.pull_request_id, head_sha = EXCLUDED.head_sha,
 			state = EXCLUDED.state, description = EXCLUDED.description,
+            held_heads = CASE WHEN EXCLUDED.state = 'Todo' AND NOT (EXCLUDED.head_sha = ANY(human_gate_issue.held_heads))
+                THEN array_append(human_gate_issue.held_heads, EXCLUDED.head_sha) ELSE human_gate_issue.held_heads END,
 			revision = human_gate_issue.revision + CASE WHEN
 				(human_gate_issue.head_sha, human_gate_issue.state, human_gate_issue.description)
 				IS DISTINCT FROM (EXCLUDED.head_sha, EXCLUDED.state, EXCLUDED.description) THEN 1 ELSE 0 END
