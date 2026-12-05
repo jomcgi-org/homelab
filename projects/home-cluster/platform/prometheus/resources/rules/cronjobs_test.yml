@@ -294,17 +294,13 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts:
-          - exp_labels:
-              namespace: apps
-              cronjob: sparse
-              severity: warning
-            exp_annotations:
-              summary: "CronJob apps/sparse has had a scheduled run outstanding for 2h"
-              action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
-              threshold: "7200"
-              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
+        exp_alerts: []
+    promql_expr_test:
+      - expr: cronjob:latest_run_outcome_unknown
+        eval_time: 125m
+        exp_samples:
+          - labels: 'cronjob:latest_run_outcome_unknown{namespace="apps",cronjob="sparse"}'
+            value: 1
 
   # Rule starts after the Job and event expired, before the next Allow run.
   - interval: 1m
@@ -338,17 +334,13 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts:
-          - exp_labels:
-              namespace: apps
-              cronjob: sparse
-              severity: warning
-            exp_annotations:
-              summary: "CronJob apps/sparse has had a scheduled run outstanding for 2h"
-              action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
-              threshold: "7200"
-              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
+        exp_alerts: []
+    promql_expr_test:
+      - expr: cronjob:latest_run_outcome_unknown
+        eval_time: 125m
+        exp_samples:
+          - labels: 'cronjob:latest_run_outcome_unknown{namespace="apps",cronjob="sparse"}'
+            value: 1
 
   # A new Job every five minutes, with each predecessor completing at age seven.
   - interval: 1m

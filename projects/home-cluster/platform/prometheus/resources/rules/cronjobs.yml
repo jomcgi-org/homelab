@@ -54,11 +54,44 @@ groups:
             and on (namespace, cronjob, job_name)
             label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
           )
+      # Attribute a status update to an observed predecessor so its completion
+      # cannot clear an outstanding schedule. Retain the timestamp across cleanup.
+      - record: cronjob:predecessor_success_time
+        expr: |
+          max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+          and on (namespace, cronjob) (
+            (
+              ((cronjob_completed_job unless cronjob_completed_job offset 30s) unless on (namespace, cronjob, job_name) cronjob:latest_scheduled_job)
+              and on (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m]) > 0)
+            )
+            or (
+              max by (namespace, cronjob) (
+                kube_job_status_completion_time * on (namespace, job_name) group_left(cronjob)
+                (
+                  label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
+                  unless on (namespace, cronjob, job_name) cronjob:latest_scheduled_job
+                )
+              ) == max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+            )
+          )
+      - record: cronjob:latest_run_outcome_unknown
+        expr: |
+          max by (namespace, cronjob) (cronjob:latest_scheduled_job)
+          and (
+            max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+              >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+          )
+          unless max by (namespace, cronjob) (cronjob:scheduled_job_unfinished)
+          unless (
+            max_over_time(cronjob:predecessor_success_time[7d])
+              == max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+          )
       - alert: CronJobLatestRunUnsuccessful
         expr: |
           (
             (
               max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
+              unless cronjob:latest_run_outcome_unknown
               unless
               max by (namespace, cronjob) (cronjob:scheduled_job_unfinished == 0)
             )
