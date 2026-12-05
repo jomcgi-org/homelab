@@ -136,20 +136,25 @@ def enqueue_session_facts(session: Session, campaign_id: str, session_id: str) -
         .order_by(CampaignMember.player_character_id)
     ).all()
     insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
-    statement = insert(FactExtractionJob).values(
-        [
-            {
-                "name": f"{JOB_KIND}:{session_id}:{viewer}",
-                "campaign_id": campaign_id,
-                "session_id": session_id,
-                "viewer_key": viewer,
-            }
-            for viewer in [*viewers, "party"]
-        ]
+    table = FactExtractionJob.__table__
+    statement = (
+        insert(table)
+        .values(
+            [
+                {
+                    "name": f"{JOB_KIND}:{session_id}:{viewer}",
+                    "campaign_id": campaign_id,
+                    "session_id": session_id,
+                    "viewer_key": viewer,
+                }
+                for viewer in [*viewers, "party"]
+            ]
+        )
+        .on_conflict_do_nothing(index_elements=["name"])
+        .returning(table.c.name)
     )
-    return session.execute(
-        statement.on_conflict_do_nothing(index_elements=["name"])
-    ).rowcount
+    # Count the returned rows: psycopg reports no rowcount for this insert.
+    return len(session.execute(statement).all())
 
 
 def create_queue_table(session: Session) -> None:
