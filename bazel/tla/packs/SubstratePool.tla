@@ -22,7 +22,7 @@ CONSTANTS
     Size,       \* children the pool wants
     Bug         \* "none" or one value of PoolBugs
 
-PoolBugs == {"none", "prune_without_grace", "short_grace"}
+PoolBugs == {"none", "skip_prune", "skip_list", "skip_create", "prune_without_grace", "short_grace"}
 
 VARIABLES
     exists,     \* children the API holds
@@ -53,6 +53,7 @@ PoolInit ==
 \* Create: the API accepts a child and the controller records it. The
 \* controller counts its local map, not the API, to decide.
 PoolCreate(c) ==
+    /\ Bug # "skip_create" \/ used = {}
     /\ c \notin used
     /\ Cardinality(tracked) < Size
     /\ exists' = exists \cup {c}
@@ -70,6 +71,7 @@ PoolChildGone(c) ==
 \* List: the API answers with the children it holds now. The controller
 \* uses the response later.
 PoolList ==
+    /\ Bug # "skip_list"
     /\ ~listed
     /\ listed' = TRUE
     /\ snapshot' = exists
@@ -79,6 +81,7 @@ PoolList ==
 \* not name. The correct protocol keeps a child inside its grace window.
 \* Bug prune_without_grace drops it.
 PoolPrune ==
+    /\ Bug # "skip_prune"
     /\ listed
     /\ tracked' = {c \in tracked :
                      \/ c \in snapshot
@@ -110,4 +113,11 @@ NoLostChild == exists \subseteq tracked
 
 \* The pool never runs more children than its size.
 CapacityRespected == Cardinality(exists) <= Size
+
+PoolCanPrune ==
+    /\ (listed => ENABLED PoolPrune)
+    /\ (~listed /\ tracked \ exists # {} => ENABLED PoolList)
+    /\ (Cardinality(tracked) < Size /\ Children \ used # {} =>
+            ENABLED (\E c \in Children : PoolCreate(c)))
+
 =============================================================================
