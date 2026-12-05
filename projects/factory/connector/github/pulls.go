@@ -872,7 +872,7 @@ func (c *Client) PullRequestReviewsBeforeSend(ctx context.Context, repo string, 
 		}
 		q := url.Values{"per_page": {strconv.Itoa(MaxListed)}, "page": {strconv.Itoa(page)}}
 		path := repoPath(repo) + "/pulls/" + strconv.Itoa(number) + "/reviews?" + q.Encode()
-		if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: before}); err != nil {
+		if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: before, retryForbidden: before != nil}); err != nil {
 			return nil, err
 		}
 		if out == nil {

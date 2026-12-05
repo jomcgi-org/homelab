@@ -548,6 +548,13 @@ func TestOrdinaryPollReturnsForbiddenAfterOneSend(t *testing.T) {
 	}
 }
 
+func TestStopReviewListingCredentialRetry(t *testing.T) {
+	checkCredentialRetry(t, func(c *Client, before func() error) error {
+		_, err := c.PullRequestReviewsBeforeSend(context.Background(), "org/repo", 1, before)
+		return err
+	})
+}
+
 func TestGraceDetailCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
 		_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, nil, true, before)

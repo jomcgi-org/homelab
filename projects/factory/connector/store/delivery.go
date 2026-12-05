@@ -234,13 +234,18 @@ func (s *Store) MarkEjected(ctx context.Context, q Querier, p *PullRequest) (mov
 // MarkMerged records the observed merge. done is false for a stopped work
 // item, which keeps its state: its issue is not moved to Done.
 func (s *Store) MarkMerged(ctx context.Context, q Querier, p *PullRequest, mergeSHA string, at time.Time) (done bool, err error) {
-	if _, err := q.ExecContext(ctx, `
-		UPDATE pull_request SET state = 'merged', merge_commit_sha = nullif($2, ''), merged_at = $3,
-			merge_queue_state = 'merged', updated_at = now()
-		WHERE id = $1`, p.ID, mergeSHA, at); err != nil {
+	if err := RecordObservedMerge(ctx, q, p.ID, mergeSHA, at); err != nil {
 		return false, err
 	}
 	return s.moveLive(ctx, q, p.WorkItemID, WorkDone)
+}
+
+func RecordObservedMerge(ctx context.Context, q Querier, id int64, mergeSHA string, at time.Time) error {
+	_, err := q.ExecContext(ctx, `
+		UPDATE pull_request SET state = 'merged', merge_commit_sha = nullif($2, ''), merged_at = $3,
+			merge_queue_state = 'merged', updated_at = now()
+		WHERE id = $1`, id, mergeSHA, at)
+	return err
 }
 
 // Review event dispositions.
