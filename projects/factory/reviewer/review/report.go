@@ -1249,7 +1249,8 @@ type State struct {
 	// Goal caches the goal check for this head and IssueDigest's evidence.
 	Goal *GoalCheck `json:"goal,omitempty"`
 	// GoalKey lets recovery account for goal findings without private text.
-	GoalKey string `json:"goalKey,omitempty"`
+	GoalKey  string `json:"goalKey,omitempty"`
+	GoalMode string `json:"goalMode,omitempty"`
 
 	// Incomplete survives later heads and restarts. Neither a new report nor
 	// human-gate reconciliation can establish that missing findings cleared.
@@ -1865,7 +1866,7 @@ func encodeState(st State) string {
 		}
 		checkpoint := State{
 			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, ModelFindings: st.ModelFindings, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, InterdiffTask: st.InterdiffTask, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
-			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
+			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, GoalMode: st.GoalMode, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
 		out = enc(checkpoint)
