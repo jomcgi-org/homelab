@@ -160,7 +160,9 @@ HumanPush ==
     /\ \E d \in {"none", "mergecommit"} : NewHead(d)
     /\ UNCHANGED <<round, reviewRounds, rebaseRounds, surfaced, stopped, merged, enqStopped>>
 
-\* An issue stop, a human label or a closed PR. A stop cancels the round.
+\* Stop includes a sustained authorization refusal while enqueue or requeue
+\* is held (rv = "held"). The refusal timer expires outside this model.
+\* An issue stop, a human label or a closed PR also cancels the round.
 Stop ==
     /\ Live
     /\ stopped' = TRUE

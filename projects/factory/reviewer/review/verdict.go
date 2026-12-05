@@ -736,13 +736,8 @@ func (e *Engine) gateCheck(ctx context.Context, b *Binding, pr github.PullReques
 			summary += "\n\n" + f.Title + ". " + f.Detail
 		}
 	}
-	// Recovery can restore deferred findings after the poll checked its snapshot.
-	if conclusion == ConclusionSuccess && len(st.DeferredMedium) > 0 {
-		if authorized, err := e.mediumPolicyAuthorized(ctx, b); err != nil || !authorized {
-			conclusion, title = ConclusionFailure, "Medium deferral authorization unavailable"
-			summary = "This head needs a fresh review because the reviewer could not confirm authorization for its deferred findings."
-			u = &CommentUpdate{Verdict: VerdictHold, Headline: title, Note: summary, Gate: st.Gate}
-		}
+	if hold := e.mediumPublicationHold(ctx, b, conclusion, st); hold != nil {
+		conclusion, title, summary, u = ConclusionFailure, hold.Headline, hold.Note, hold
 	}
 	summary += fmt.Sprintf("\n\nThe review's findings are on the earlier `%s` check run", e.cfg.CheckName)
 	if prev.URL != "" {
@@ -772,6 +767,19 @@ func (e *Engine) gateCheck(ctx context.Context, b *Binding, pr github.PullReques
 	l.InfoContext(ctx, "human gate check posted", "conclusion", conclusion, "approver", approver)
 	e.queueCompletedComment(ctx, b, pr, run, run.Text, u)
 	return run
+}
+
+func (e *Engine) mediumPublicationHold(ctx context.Context, b *Binding, conclusion string, st State) *CommentUpdate {
+	if conclusion != ConclusionSuccess || len(st.DeferredMedium) == 0 {
+		return nil
+	}
+	if authorized, err := e.mediumPolicyAuthorized(ctx, b); err == nil && authorized {
+		return nil
+	}
+	return &CommentUpdate{
+		Verdict: VerdictHold, Headline: "Medium deferral authorization unavailable",
+		Note: "This head needs a fresh review because the reviewer could not confirm authorization for its deferred findings.", Gate: st.Gate,
+	}
 }
 
 // complete finishes the check run. GitHub refusing the annotations (an

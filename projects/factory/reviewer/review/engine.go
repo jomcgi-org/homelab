@@ -3815,6 +3815,13 @@ func gatePathsDigest(paths []string) string {
 
 // finish completes the check run, then shows the outcome in the PR comment.
 func (e *Engine) finish(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, o Outcome, l *slog.Logger) bool {
+	if o.Conclusion == ConclusionSuccess {
+		st, _ := LoadState(o.Output.Text)
+		if hold := e.mediumPublicationHold(ctx, b, o.Conclusion, st); hold != nil {
+			o.Conclusion, o.Output.Title, o.Comment = ConclusionFailure, hold.Headline, hold
+			o.Output.Summary = hold.Note + "\n\n" + o.Output.Summary
+		}
+	}
 	o.Output.Text = recordComment(o.Output.Text, run.Text, pr.HeadSHA, o.Comment)
 	if !e.complete(ctx, b, run, o, l) {
 		return false

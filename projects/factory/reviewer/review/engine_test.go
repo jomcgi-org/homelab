@@ -6085,3 +6085,27 @@ func TestHumanApprovalCannotRestoreRevokedMediumDeferral(t *testing.T) {
 	}
 	eventually(t, "fresh review after revocation", func() bool { return len(h.k.sent()) > 0 })
 }
+
+func TestFreshMediumDeferralRequiresPublicationAuthorization(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	b := &h.cfg.Bindings[0]
+	b.Owner, b.DeferOrdinaryMedium = "jomcgi-org", true
+	h.gh.repo = b.repo()
+	h.gh.addPR(&fakePR{Number: 9243, Base: "other", Head: shaB})
+	check := seedCheck(h, shaA, ConclusionFailure, "")
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+	run := &github.CheckRun{ID: check.ID, HeadSHA: shaA, ExternalID: MessageID(b.repo(), 7, shaA)}
+	f := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true}
+	st := State{Blocking: []Finding{}, DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}}
+	outcome := Outcome{Conclusion: ConclusionSuccess, Output: github.CheckRunOutput{Text: encodeState(st)}}
+	e, ctx, _ := h.start()
+	if !e.finish(ctx, b, pr, run, outcome, e.prLog(b, pr)) {
+		t.Fatal("could not publish the review")
+	}
+	h.gh.withLock(func() {
+		if check.Conclusion != ConclusionFailure || check.Title != "Medium deferral authorization unavailable" {
+			t.Errorf("published %s: %s", check.Conclusion, check.Title)
+		}
+	})
+}
