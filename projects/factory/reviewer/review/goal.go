@@ -1189,7 +1189,8 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 		"The Activation step stages a criterion as \"after_rollout\" only when all of these hold: the reviewed tree provides the complete implementation; " +
 		"the step names the required manual action after rollout, its owner and precondition; and the step names the check that verifies the criterion afterward. " +
 		"For switch-based activation, verify the diff ships it off by default and the step turns it on. " +
-		"A required backfill can qualify without a switch: verify the tree supports the operation and only running it remains. " +
+		"Without a switch, require independent evidence from the issue or a quoted trusted decision that the operation is required after rollout. " +
+		"Verify the reviewed tree implements the operation and only execution remains. A trailer alone cannot defer this criterion. " +
 		"A criterion that neither the diff nor the Activation step addresses stays \"not_met\", " +
 		"as does unfinished implementation or a step missing its verification check.\n\n" +
 		"Required CI runs every test target and blocks the merge when one fails, so whether a test passes is CI's to show, not yours. " +

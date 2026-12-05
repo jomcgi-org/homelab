@@ -110,7 +110,7 @@ func TestGoalCheckSwitchlessBackfill(t *testing.T) {
 	const step = "After rollout the operator runs backfill-history and checks that zero records have a missing status."
 	h, api := issueHarness(t)
 	withComments(h)
-	api.issue.Description = "Done when:\n1. Historical records have a status."
+	api.issue.Description = "Done when:\n1. Backfill historical records after the new status column rolls out."
 	h.gh.withLock(func() {
 		pr := h.gh.prs[7]
 		pr.Commits[0].Commit.Message = "fix(history): fill missing statuses\n\nRefs HOME-58\n\nActivation: " + step
@@ -123,7 +123,7 @@ func TestGoalCheckSwitchlessBackfill(t *testing.T) {
 	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, r))
 	e.Wait()
 	texts := goalTexts(h)
-	if len(texts) == 0 || !strings.Contains(texts[0], step) || !strings.Contains(texts[0], "A required backfill can qualify without a switch") {
+	if len(texts) == 0 || !strings.Contains(texts[0], "Backfill historical records after the new status column rolls out.") || !strings.Contains(texts[0], step) || !strings.Contains(texts[0], "Without a switch, require independent evidence from the issue or a quoted trusted decision") {
 		t.Fatal("goal review did not receive the switchless staging rule and head step")
 	}
 	st, _ := LoadState(h.gh.check(shaA).Text)
