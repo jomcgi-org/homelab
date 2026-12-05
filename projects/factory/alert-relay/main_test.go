@@ -270,6 +270,10 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 		if req.URL.Path != "/api/v1/alerts" {
 			t.Errorf("unexpected query %s", req.URL.Path)
 		}
+		if state.Load() == "unavailable" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		fmt.Fprintf(w, `{"status":"success","data":{"alerts":[{"labels":{"alertname":"AlertmanagerScrapeDown"},"state":%q,"activeAt":%q}]}}`, state.Load(), activeAt.Load())
 	}))
 	defer prom.Close()
@@ -287,6 +291,14 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := relay{client: prom.Client(), prometheus: prom.URL, webhookFile: file}
+	now := time.Date(2026, 1, 1, 0, 5, 30, 0, time.UTC)
+	r.clock = func() time.Time {
+		// The first Discord response arrives a minute after the poll.
+		if posts.Load() > 0 {
+			return now.Add(time.Minute)
+		}
+		return now
+	}
 	for i, next := range []string{"pending", "firing", "firing"} {
 		state.Store(next)
 		if err := r.pollScrapeDown(context.Background()); err != nil {
@@ -297,12 +309,14 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 		}
 	}
 	body := `{"version":"4","alerts":[{"fingerprint":"acbd1234","status":"firing","startsAt":"2026-01-01T00:05:00Z","labels":{"alertname":"AlertmanagerScrapeDown"}}]}`
+	state.Store("inactive")
 	resp := httptest.NewRecorder()
 	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
 	if resp.Code != http.StatusNoContent || posts.Load() != 1 {
 		t.Fatalf("webhook after poll: status %d, Discord posts %d", resp.Code, posts.Load())
 	}
 	// The second pending interval began before the first Discord post completed.
+	now = now.Add(6 * time.Minute)
 	activeAt.Store("2026-01-01T00:06:00Z")
 	for _, next := range []string{"pending", "firing", "firing"} {
 		state.Store(next)
@@ -315,6 +329,7 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 	}
 	// A third outage cleared before its webhook arrived or any poll saw it.
 	state.Store("inactive")
+	now = now.Add(20 * time.Minute)
 	late := strings.Replace(body, "00:05:00", "00:30:00", 1)
 	for range 2 {
 		resp := httptest.NewRecorder()
@@ -322,5 +337,24 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 		if resp.Code != http.StatusNoContent || posts.Load() != 3 {
 			t.Fatalf("delayed webhook: status %d, Discord posts %d", resp.Code, posts.Load())
 		}
+	}
+	// A fourth outage reaches the webhook while Prometheus is unavailable.
+	fourth := strings.Replace(body, "00:05:00", "00:40:00", 1)
+	now = now.Add(10 * time.Minute)
+	state.Store("unavailable")
+	resp = httptest.NewRecorder()
+	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(fourth)))
+	if resp.Code != http.StatusNoContent || posts.Load() != 4 {
+		t.Fatalf("webhook during lookup failure: status %d, posts %d", resp.Code, posts.Load())
+	}
+	activeAt.Store("2026-01-01T00:35:00Z")
+	state.Store("firing")
+	now = now.Add(time.Hour)
+	if err := r.pollScrapeDown(context.Background()); err != nil || posts.Load() != 4 {
+		t.Fatalf("poll after webhook: err %v, posts %d", err, posts.Load())
+	}
+	now = now.Add(11 * time.Hour)
+	if err := r.pollScrapeDown(context.Background()); err != nil || posts.Load() != 5 {
+		t.Fatalf("12h reminder: err %v, posts %d", err, posts.Load())
 	}
 }
