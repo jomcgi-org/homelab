@@ -416,8 +416,9 @@ class TestListEntityMentionsPublic:
         seed = seed_corpus(session)
         rows = public.list_entity_mentions_public(session, "e-aboleth")
         assert [m["chunk_id"] for m in rows] == [seed.c0.id, seed.c1.id]
-        assert [m["mention_text"] for m in rows] == ["Aboleth", "aboleth"]
+        assert [m["mention_text"] for m in rows] == [None, None]
         assert [m["preview"] for m in rows] == [None, None]
+        assert [m["text_withheld"] for m in rows] == [True, True]
 
     def test_open_book_keeps_preview(self, session):
         seed = seed_corpus(session)
@@ -427,11 +428,15 @@ class TestListEntityMentionsPublic:
         session.commit()
         rows = public.list_entity_mentions_public(session, "e-fireball")
         assert [m["preview"] for m in rows] == [seed.c2.content]
+        assert [m["mention_text"] for m in rows] == ["Fireball"]
+        assert [m["text_withheld"] for m in rows] == [False]
 
 
 # Synthetic stand-ins for extracted prose. No book text.
 _PROSE = "Synthetic prose that stands in for extracted book text."
 _BLOCKS = {"Synthetic Strike": "Synthetic block text for one action."}
+_COMPONENTS = "V, S, M (a synthetic pinch of invented dust)"
+_DISPOSITION = "Synthetic free text about how this person treats strangers."
 
 
 def _add_null_flag_book(session, book_id):
@@ -470,7 +475,11 @@ def _text_entity(session, entity_id, entity_type, *, books=(), source_book=None)
     if entity_type == "spell":
         session.add(
             EntitySpell(
-                entity_id=entity_id, level=3, school="evocation", description=_PROSE
+                entity_id=entity_id,
+                level=3,
+                school="evocation",
+                components=_COMPONENTS,
+                description=_PROSE,
             )
         )
     elif entity_type == "location":
@@ -479,7 +488,12 @@ def _text_entity(session, entity_id, entity_type, *, books=(), source_book=None)
         )
     elif entity_type == "npc":
         session.add(
-            EntityNpc(entity_id=entity_id, occupation="smith", description=_PROSE)
+            EntityNpc(
+                entity_id=entity_id,
+                occupation="smith",
+                disposition=_DISPOSITION,
+                description=_PROSE,
+            )
         )
     elif entity_type == "creature":
         session.add(
@@ -527,9 +541,9 @@ class TestEntityTextGate:
     @pytest.mark.parametrize(
         ("entity_type", "fields"),
         [
-            ("spell", ("description",)),
+            ("spell", ("description", "components")),
             ("location", ("description",)),
-            ("npc", ("description",)),
+            ("npc", ("description", "disposition")),
             ("creature", ("actions", "traits")),
         ],
     )
@@ -561,9 +575,15 @@ class TestEntityTextGate:
         _seed_licence_books(session)
         _text_entity(session, "e-spell", "spell", books=["open-a", "open-b"])
         _text_entity(session, "e-creature", "creature", books=["open-a"])
+        _text_entity(session, "e-npc", "npc", books=["open-b"])
         spell = public.get_entity_public(session, "e-spell")
         assert spell["description"] == _PROSE
+        assert spell["components"] == _COMPONENTS
         assert spell["text_withheld"] is False
+        npc = public.get_entity_public(session, "e-npc")
+        assert npc["description"] == _PROSE
+        assert npc["disposition"] == _DISPOSITION
+        assert npc["text_withheld"] is False
         creature = public.get_entity_public(session, "e-creature")
         assert creature["actions"] == _BLOCKS
         assert creature["traits"] == _BLOCKS
