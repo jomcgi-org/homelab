@@ -288,7 +288,7 @@ def test_the_migration_check_reads_r2_and_nothing_else(rendered):
     )
 
 
-COPY_SECRET = "grimoire-object-copy-s3"
+COPY_KEY_NAME = "grimoire-object-copy-s3"
 
 
 def test_the_object_copy_reads_r2_and_writes_the_private_bucket(rendered):
@@ -309,11 +309,11 @@ def test_the_object_copy_reads_r2_and_writes_the_private_bucket(rendered):
         ("RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"),
     ):
         assert env[name]["valueFrom"]["secretKeyRef"] == {
-            "name": COPY_SECRET,
+            "name": COPY_KEY_NAME,
             "key": key,
         }
     # Its own Garage key and the read-only R2 key: no worker key, no database.
-    assert secrets_of(copy) == {R2_SECRET, COPY_SECRET}
+    assert secrets_of(copy) == {R2_SECRET, COPY_KEY_NAME}
     assert not any(name.startswith("PG") for name in env)
     assert copy["securityContext"] == {
         "allowPrivilegeEscalation": False,
@@ -330,7 +330,7 @@ def test_the_object_copy_reads_r2_and_writes_the_private_bucket(rendered):
         doc["metadata"]["name"]
         for doc in rendered
         if doc["kind"] in {"CronJob", "Job", "Deployment", "StatefulSet", "Cluster"}
-        and COPY_SECRET in yaml.safe_dump(doc)
+        and COPY_KEY_NAME in yaml.safe_dump(doc)
     }
     assert holders == {"grimoire-object-copy"}
 
