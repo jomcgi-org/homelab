@@ -36,3 +36,17 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "connect_ingress_test",
+    srcs = ["connect_ingress_test.py"],
+    data = [
+        "//projects/home-cluster/platform:INVARIANTS.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/argocd.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/onepassword.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
