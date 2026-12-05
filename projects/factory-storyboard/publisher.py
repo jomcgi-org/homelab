@@ -87,18 +87,28 @@ def redact(text, user_ids):
     # runs bound a span; an unmatched backtick can belong to an address.
     local = r"[\w.!#$%&'*+/=?^_`{|}~-]"
     email = rf"{local}+@[\w.-]+"
-    # A run inside the next address cannot close a span.
-    span = rf"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)*?)(?<!`)\1(?!`|{local}*@)"
+    # When prose touches an opening run, an address can straddle it.
+    # Accept that split only for a complete address wrapped in matching ticks
+    # or an @mention starting immediately after the delimiter.
+    span = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)*?)(?<!`)\1(?!`)", re.DOTALL)
+    address = re.compile(email)
     parts = []
-    end = 0
-    for match in re.finditer(span, text, re.DOTALL):
+    end = cursor = 0
+    while match := span.search(text, cursor):
         ticks, content = match.groups()
-        parts.append(re.sub(email, "[redacted]", text[end : match.start()]))
-        content = re.sub(email, "[redacted]", content)
+        start = match.start()
+        if start and re.fullmatch(local, text[start - 1]):
+            suffix = address.match(text, match.end(1))
+            if suffix and suffix.end() != match.end(2):
+                cursor = match.end(1)
+                continue
+        cursor = match.end()
+        parts.append(address.sub("[redacted]", text[end : match.start()]))
+        content = address.sub("[redacted]", content)
         content = re.sub(r"^@[\w.-]+", "[redacted]", content)
         parts.extend((ticks, content, ticks))
         end = match.end()
-    parts.append(re.sub(email, "[redacted]", text[end:]))
+    parts.append(address.sub("[redacted]", text[end:]))
     text = "".join(parts)
     for identifier in sorted(set(user_ids), key=len, reverse=True):
         if identifier:

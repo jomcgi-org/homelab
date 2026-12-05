@@ -242,6 +242,9 @@ def test_mention_redaction_preserves_markdown():
 
 def test_backtick_in_email_local_part():
     for source, expected in [
+        ("See `reader@example.org`@.", "See `[redacted]`@."),
+        ("See `@scope/core`@.", "See `[redacted]/core`@."),
+        ("alice`ops@example.org (see `code`)", "[redacted] (see `code`)"),
         ("alice`ops@example.org", "[redacted]"),
         ("alice`ops@example.org and bob`ops@example.org", "[redacted] and [redacted]"),
         ("see``alice`ops@example.org``", "see``[redacted]``"),
