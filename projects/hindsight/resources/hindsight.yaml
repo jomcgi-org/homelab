@@ -114,7 +114,36 @@ spec:
               value: bindings:MemoryTools
             # invariant: FACT-21
             - name: MCP_BINDINGS
-              value: '{"AUDITOR_TOKEN":{"bank":"homelab","role":"auditor","retainPerHour":0,"tools":["list_memories","invalidate_memory"]},"HOMELAB_MCP_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":10,"tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":0,"tools":["recall"]}}'
+              value: >-
+                {
+                  "AUDITOR_TOKEN": {"bank": "homelab", "role": "auditor", "retainPerHour": 0, "tools": ["list_memories", "invalidate_memory"]},
+                  "HOMELAB_MCP_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 10, "tools": ["recall", "retain"]},
+                  "HOMELAB_RECALL_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 0, "tools": ["recall"]},
+                  "CODER_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 0, "tools": ["recall"]},
+                  "REVIEWER_TOKEN": {"bank": "homelab", "role": "reviewer", "retainPerHour": 0, "tools": ["recall"]},
+                  "PLANNER_TOKEN": {"bank": "homelab", "role": "planner", "retainPerHour": 10, "tools": ["recall", "retain"]},
+                  "FABLE_TOKEN": {"bank": "homelab", "role": "fable", "retainPerHour": 10, "tools": ["recall", "retain"]}
+                }
+            - name: CODER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hindsight-keys
+                  key: coder-token
+            - name: REVIEWER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hindsight-keys
+                  key: reviewer-token
+            - name: PLANNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hindsight-keys
+                  key: planner-token
+            - name: FABLE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hindsight-keys
+                  key: fable-token
             - name: AUDITOR_TOKEN
               valueFrom:
                 secretKeyRef:

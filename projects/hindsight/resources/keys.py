@@ -38,14 +38,12 @@ CONSUMERS = {
     "recall-token": ("factory-r-homelab", "hindsight-recall"),
     "retain-token": ("factory", "hindsight-connector"),
     "auditor-token": ("factory-memory-audit", "hindsight-auditor"),
+    "coder-token": ("factory-r-homelab", "hindsight-coder"),
+    "reviewer-token": ("factory-r-homelab-review", "hindsight-reviewer"),
+    "planner-token": ("factory-r-homelab-planner", "hindsight-planner"),
+    "fable-token": ("factory-fable", "hindsight-fable"),
 }
-FIELDS = (
-    "tenant-api-key",
-    "mcp-token",
-    "retain-token",
-    "recall-token",
-    "auditor-token",
-)
+FIELDS = ("tenant-api-key", *CONSUMERS)
 
 
 def call(method, path, body=None):

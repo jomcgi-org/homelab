@@ -1,3 +1,25 @@
+{{- define "factory.reviewAgentBinding" -}}
+{{- $ := .root }}
+{{- $r := .repository }}
+{{- $binding := deepCopy $r }}
+{{- $_ := unset $binding "toolchain" }}
+{{- $_ := unset $binding "codexCodeMode" }}
+{{- $_ := unset $binding "harnessImage" }}
+{{- /* Replace the coding credential with the review namespace credential below. */}}
+{{- $_ := unset $binding "memory" }}
+{{- $_ := unset $binding "mcpServers" }}
+{{- $_ := unset $binding "pool" }}
+{{- $_ := set $binding "namespace" (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) }}
+{{- $_ := set $binding "agent" "reviewer" }}
+{{- /* invariant: FACT-13 */}}
+{{- /* Only the review Harness takes a workload image (HOME-530). */}}
+{{- $_ := set $binding "workloadImage" $.Values.reviewer.harnessImage }}
+{{- if and $r.memory (eq $r.namespace "factory-r-homelab") (eq $binding.namespace "factory-r-homelab-review") (has "retain" $r.memory.tools) }}
+{{- $_ := set $binding "memory" (dict "url" $r.memory.url "secret" "hindsight-reviewer" "tools" (list "recall")) }}
+{{- end }}
+{{- toJson $binding }}
+{{- end }}
+
 {{/* Reviewer identities and endpoints are derived from the same values everywhere. */}}
 {{- define "factory.reviewerName" -}}factory-reviewer{{- end }}
 
@@ -69,8 +91,7 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- range $k, $v := omit $b "namespace" }}
 {{- $_ := set $binding $k $v }}
 {{- end }}
-{{- /* The review Agent's prompt depends on its image (the Mandoline section), so provenance renders with it too. */}}
-{{- $agentBinding := dict "agent" "reviewer" "name" $r.name "workloadImage" ($.Values.reviewer.harnessImage | default "") }}
+{{- $agentBinding := include "factory.reviewAgentBinding" (dict "root" $ "repository" $r) | fromJson }}
 {{- $_ := set $binding "runtime" (include "factory.runRuntime" (dict "root" $ "binding" $agentBinding) | fromJson) }}
 {{- $bindings = append $bindings $binding }}
 {{- end }}
