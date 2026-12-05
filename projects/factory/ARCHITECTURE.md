@@ -892,9 +892,9 @@ to that head. The exporters batch spans outside check and delivery processing.
   the prior review of this tree must explicitly classify it under REVIEW.md,
   “Clearing a finding without a fix”. For such a finding,
   a configured human approver can post the following single-line decision,
-  substituting the exact finding ID, accepted evidence and follow-up check.
+  using the exact run and result and the follow-up check specified by the prior review. Supply the RFC3339 time of the run. Other rollout evidence requires a full review.
 
-      Decision: `ID` depends only on live rollout state. I accept EVIDENCE. After rollout, check CHECK.
+      Decision: `ID` depends only on live rollout state. I accept RUN_AND_RESULT at TIMESTAMP. After rollout, check CHECK.
 
   For a medium finding about a behaviour choice, the reviewer can instead
   record the implemented option. An approver selects that exact option with

@@ -125,6 +125,9 @@ type Finding struct {
 	Kind string `json:"kind,omitempty"`
 	// LiveOnly records the current review's independent outside-state classification.
 	LiveOnly bool `json:"live_only,omitempty"`
+	// RolloutEvidence and RolloutCheck pin what the prior review judged sufficient.
+	RolloutEvidence string `json:"rollout_evidence,omitempty"`
+	RolloutCheck    string `json:"rollout_check,omitempty"`
 	// DecisionOption is a reviewed behaviour choice that resolves a medium finding.
 	DecisionOption string `json:"decision_option,omitempty"`
 	// Lowered is the severity the agent gave a finding Scope lowered; the
@@ -806,6 +809,8 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 		}
 		// An omitted finding has no current assessment of its outside-state basis.
 		p.LiveOnly = false
+		p.RolloutEvidence = ""
+		p.RolloutCheck = ""
 		p.DecisionOption = ""
 		b := Blocked{Finding: p, Carried: true, Note: note}
 		switch {
