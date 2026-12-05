@@ -115,17 +115,18 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
-	tree      string
-	pr        github.PullRequest
-	body      string
-	reviews   []github.Review
-	threads   []github.ReviewThread
-	queue     string
-	groupSHA  string
-	mergeable string
-	mergeSHA  string
-	mergedAt  time.Time
-	lagSHA    string // merged on the read after next
+	tree       string
+	pr         github.PullRequest
+	body       string
+	reviews    []github.Review
+	threads    []github.ReviewThread
+	queue      string
+	previewSHA string
+	groupSHA   string
+	mergeable  string
+	mergeSHA   string
+	mergedAt   time.Time
+	lagSHA     string // merged on the read after next
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -508,7 +509,7 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 	return &github.PullRequestDetail{
 		HeadTree: tree, HeadMessage: g.branches[p.pr.HeadRef].message,
 		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
-		MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
+		PreviewSHA: p.previewSHA, MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
 	}, nil
 }
@@ -5547,14 +5548,14 @@ func (g *fakeGitHub) MergedSince(_ context.Context, _, _ string, since time.Time
 	return g.mergedListing, nil
 }
 
-func (g *fakeGitHub) ListCheckRunsWithJournal(ctx context.Context, repo, sha string, _ github.CheckRunFilter, before func(int) error) ([]github.CheckRun, error) {
+func (g *fakeGitHub) ListCheckRunsWithJournal(ctx context.Context, repo, sha string, _ github.CheckRunFilter, _ bool, before func(int) error) ([]github.CheckRun, error) {
 	if err := before(1); err != nil {
 		return nil, err
 	}
 	return g.CheckRuns(ctx, repo, sha)
 }
 
-func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator string, before func(int) error) (string, error) {
+func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator string, _ bool, before func(int) error) (string, error) {
 	if err := before(1); err != nil {
 		return "", err
 	}
@@ -5720,6 +5721,8 @@ func TestStaleBaseCheckFailure(t *testing.T) {
 				v.cfg.Bindings[0].Review.MaxReviewRounds = 0
 			}
 			v.gh.branches["factory/HL-7"].behind = tc.behind
+			v.gh.byNumber(1).previewSHA = "preview"
+			v.gh.status("preview", "pr-checks", "ci-bot", "success")
 			if tc.name == "missing trailer" {
 				v.gh.branches["factory/HL-7"].message = "missing trailer"
 			}
@@ -5782,6 +5785,8 @@ func TestParkedRebaseResumesAfterConfirmedPushRecovery(t *testing.T) {
 	v.cfg.Bindings[0].Review.IdleRetry = true
 	v.delivered()
 	v.gh.branches["factory/HL-7"].behind = 1
+	v.gh.byNumber(1).previewSHA = "preview"
+	v.gh.status("preview", "pr-checks", "ci-bot", "success")
 	v.gh.check("sha-1", "test", 100, "success")
 	v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
 	v.poll()
@@ -5824,6 +5829,8 @@ func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
 			v.cfg.Bindings[0].Review.IdleRetry = retries > 0
 			v.delivered()
 			v.gh.branches["factory/HL-7"].behind = 1
+			v.gh.byNumber(1).previewSHA = "preview"
+			v.gh.status("preview", "pr-checks", "ci-bot", "success")
 			v.gh.check("sha-1", "test", 100, "success")
 			v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
 			v.poll()
@@ -6105,5 +6112,29 @@ func TestOutboxFlushAttemptsSecondPage(t *testing.T) {
 	var attempted int
 	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key LIKE 'page/%' AND abandoned_at IS NOT NULL`).Scan(&attempted); err != nil || attempted != dueItems {
 		t.Fatalf("abandoned %d rows, err %v", attempted, err)
+	}
+}
+
+func TestStaleBasePROnlyFailureUsesReview(t *testing.T) {
+	for _, budget := range []int{1, 0} {
+		t.Run(fmt.Sprint(budget), func(t *testing.T) {
+			ci := &fakeCILogs{failures: &buildbuddy.Failures{Targets: []string{"//new:pr_test"}}}
+			v := ciEnv(t, ci)
+			v.gh.files = map[int][]github.PullRequestFile{1: {{Path: "new/BUILD"}, {Path: "new/pr_test.go"}}}
+			v.cfg.Bindings[0].Review.MaxRebaseRounds = budget
+			v.gh.branches["factory/HL-7"].behind = 1
+			v.gh.byNumber(1).previewSHA = "preview"
+			v.gh.status("preview", "pr-checks", "buildbuddy-io[bot]", "failure")
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			var attempts int
+			if err := v.st.DB.QueryRow("SELECT coalesce(sum(attempts),0) FROM delivery_read WHERE operation = 'merge-preview'").Scan(&attempts); err != nil || attempts != 1 {
+				t.Fatalf("preview attempts = %d, want 1 (err %v)", attempts, err)
+			}
+			w := v.work(101)
+			if w.ReviewRounds != 1 || w.RebaseRounds != 0 || testutil.ToFloat64(v.m.QueueParks) != 0 {
+				t.Fatalf("unexpected routing: %+v", w)
+			}
+		})
 	}
 }
