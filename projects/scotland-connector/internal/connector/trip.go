@@ -415,8 +415,9 @@ func siteNight(ds *stars.Dataset, site *stars.Site, lat, lon float64, night int3
 }
 
 var (
-	sourceCampingZones = Source{Name: "LLTNP camping management zones", Attribution: "Data source LLTNPA. Contains OS data © Crown copyright and database right 2014.", License: "Open Government Licence v3.0", URL: "https://spatialdata.gov.scot/geonetwork/srv/api/records/8902e7ef-4a95-4ef0-bf2a-dc6870960e15/formatters/xml", Use: "camping management zone membership"}
-	sourceParks        = Source{Name: "Scottish national parks", Attribution: "Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013.", License: "Open Government Licence v3.0", URL: "https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip", Use: "national park membership"}
+	sourceCampingZones   = Source{Name: "LLTNP camping management zones", Attribution: "Data source LLTNPA. Contains OS data © Crown copyright and database right 2014.", License: "Open Government Licence v3.0", URL: "https://spatialdata.gov.scot/geonetwork/srv/api/records/8902e7ef-4a95-4ef0-bf2a-dc6870960e15/formatters/xml", Use: "camping management zone membership"}
+	sourceLochLomondPark = Source{Name: "Loch Lomond and The Trossachs National Park", Attribution: "Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013.", License: "Open Government Licence v3.0", URL: "https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip", Use: "national park membership"}
+	sourceCairngormsPark = Source{Name: "Cairngorms National Park", Attribution: "Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013.", License: "Open Government Licence v3.0", URL: "https://maps.gov.scot/ATOM/shapefiles/SG_CairngormsNationalPark_2010.zip", Use: "national park membership"}
 )
 
 func hasCamping(walks []WalkOption, nights []NightOption) bool {

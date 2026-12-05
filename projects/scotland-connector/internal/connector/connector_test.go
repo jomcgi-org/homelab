@@ -1138,6 +1138,18 @@ func TestCampingOnPlannedAndCheckedWalks(t *testing.T) {
 				t.Fatal(e)
 			}
 
+			for _, env := range []*connector.Envelope{p, c} {
+				credits := map[string]bool{}
+				for _, src := range env.Meta.Sources {
+					credits[src.URL] = true
+				}
+				for _, archive := range []string{"SG_LochLomondTrossachsNationalPark_2002.zip", "SG_CairngormsNationalPark_2010.zip"} {
+					if credits["https://maps.gov.scot/ATOM/shapefiles/"+archive] != (tc.url != "") {
+						t.Fatalf("unexpected park credits for %s: %+v", archive, env.Meta.Sources)
+					}
+				}
+			}
+
 			for _, note := range []*connector.CampingNote{options[0].Camping, c.Data.(connector.CheckResult).Items[0].Walk.Camping} {
 				if tc.url == "" {
 					if note != nil {

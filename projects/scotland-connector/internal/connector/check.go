@@ -464,7 +464,7 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 	}
 	for _, item := range res.Items {
 		if (item.Walk != nil && item.Walk.Camping != nil) || (item.Night != nil && item.Night.Camping != nil) || hasCamping(item.NearbyWalks, item.NearbyNights) {
-			sources = append(sources, sourceCampingZones, sourceParks)
+			sources = append(sources, sourceCampingZones, sourceLochLomondPark, sourceCairngormsPark)
 			break
 		}
 	}
