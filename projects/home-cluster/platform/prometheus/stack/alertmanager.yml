@@ -52,6 +52,9 @@ inhibit_rules:
   - source_matchers: ['alertname="AteFilesystemCritical"']
     target_matchers: ['alertname="AteFilesystemFilling"']
     equal: [node, mount]
+  # With no writer at all, the hourly availability alert repeats the news.
+  - source_matchers: ['alertname="FactoryConnectorNoWriter"']
+    target_matchers: ['alertname="FactoryConnectorWriterFlapping"']
 
 receivers:
   - name: discord
