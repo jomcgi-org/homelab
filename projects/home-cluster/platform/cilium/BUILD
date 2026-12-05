@@ -1,3 +1,4 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The Cilium values, read by substrate/resources/resources_test.py: the egress
@@ -29,4 +30,21 @@ py_test(
         "//projects/home-cluster:bootstrap-gitops.sh",
     ],
     deps = ["@pip//pyyaml"],
+)
+
+sh_test(
+    name = "chart_upgrade_test",
+    srcs = ["chart_upgrade_test.sh"],
+    args = [
+        "$(rootpath @multitool//tools/helm)",
+        "$(rootpath @multitool//tools/yq)",
+    ],
+    data = [
+        "check-images.sh",
+        "images-ghcr.yaml",
+        "//bazel/helm:mirror-chart.py",
+        "//bazel/helm:mirror-cilium-images.sh",
+        "@multitool//tools/helm",
+        "@multitool//tools/yq",
+    ],
 )
