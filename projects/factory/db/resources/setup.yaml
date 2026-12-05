@@ -343,6 +343,13 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 rules:
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [create]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    resourceNames: [factory-db-backups]
+    verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]
     resourceNames:

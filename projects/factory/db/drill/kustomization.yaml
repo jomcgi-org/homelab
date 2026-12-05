@@ -2,11 +2,13 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: factory-db-drill
 resources:
+  - plugin-access.yaml
   - access.yaml
   - cronjob.yaml
   - network-policy.yaml
 configMapGenerator:
   - name: restore
     files:
+      - store.yaml
       - recovery.yaml
       - drill.sh

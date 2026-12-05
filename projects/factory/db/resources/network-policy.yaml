@@ -128,7 +128,7 @@ spec:
             - port: "3900"
               protocol: TCP
 ---
-# The setup Jobs read and write Secrets and nothing else.
+# The setup Jobs contact the API for Secrets and the backup ObjectStore.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

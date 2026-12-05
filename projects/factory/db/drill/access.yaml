@@ -40,6 +40,10 @@ kind: Role
 metadata:
   name: restore
 rules:
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    resourceNames: [factory-db-backups]
+    verbs: [patch]
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]
     verbs: [create]
