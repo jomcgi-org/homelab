@@ -21,6 +21,7 @@ const ownApp = 77
 
 type memStore struct {
 	replies map[int]int64
+	reads   int
 	mu      sync.Mutex
 	rows    []fact
 	saved   int64
@@ -29,7 +30,20 @@ type memStore struct {
 func (s *memStore) pendingReplies(context.Context) (map[int]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reads++
 	return maps.Clone(s.replies), nil
+}
+
+func (s *memStore) replyReads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
+}
+
+func (s *memStore) setReply(pr int, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.replies[pr] = id
 }
 
 func (s *memStore) add(kind string, key []any, data map[string]any) {
@@ -494,8 +508,86 @@ func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
 		rows, _ := st.pendingReplies(context.Background())
 		return rows[7] == 42 && len(passes) == 1 && passes[0].PRs[7]
 	})
+	// The row stays until the check names the reply's revision. The same
+	// delivery does not wake again; a new one does.
+	reads := st.replyReads()
 	r.replyPoll <- time.Now()
-	waitFor(t, "retry while the check has no matching assessment", func() bool { _, passes, _ := eng.state(); return len(passes) == 2 && passes[1].PRs[7] })
+	waitFor(t, "second poll", func() bool { return st.replyReads() > reads })
+	st.setReply(7, 43)
+	r.replyPoll <- time.Now()
+	waitFor(t, "wake for the new delivery", func() bool { _, passes, _ := eng.state(); return len(passes) == 2 && passes[1].PRs[7] })
+}
+
+// stuckReconcile blocks every full pass until it is cancelled or released,
+// and counts the cancelled ones.
+type stuckReconcile struct {
+	*fakeEngine
+	started   chan struct{}
+	release   chan struct{}
+	cancelled int
+}
+
+func (e *stuckReconcile) OpenPRs(context.Context) ([]int, bool) { return nil, false }
+
+func (e *stuckReconcile) Reconcile(ctx context.Context) bool {
+	select {
+	case e.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		e.mu.Lock()
+		e.cancelled++
+		e.mu.Unlock()
+		return false
+	case <-e.release:
+		return true
+	}
+}
+
+func (e *stuckReconcile) cancels() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cancelled
+}
+
+// A reply row that never clears (say, an overdue late reply) wakes its PR
+// once. Later polls must not cancel the full reconcile again.
+func TestStuckReplyRowDoesNotRepeatTheWake(t *testing.T) {
+	eng := &stuckReconcile{fakeEngine: newFakeEngine(), started: make(chan struct{}, 4), release: make(chan struct{})}
+	st := &memStore{replies: map[int]int64{7: 42}}
+	r := start(t, eng, st)
+	waitStart := func(what string) {
+		t.Helper()
+		select {
+		case <-eng.started:
+		case <-time.After(5 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	waitStart("full reconcile did not start")
+	r.replyPoll <- time.Now()
+	waitStart("full reconcile did not resume after the reply pass")
+	if n := eng.cancels(); n != 1 {
+		t.Fatalf("reconcile cancelled %d times by the first wake, want 1", n)
+	}
+	// The row stays. Each poll after the reply pass reads it again.
+	for range 5 {
+		reads := st.replyReads()
+		r.replyPoll <- time.Now()
+		waitFor(t, "poll", func() bool { return st.replyReads() > reads })
+	}
+	// The loop reads the next poll only after it handled the previous one.
+	reads := st.replyReads()
+	r.replyPoll <- time.Now()
+	waitFor(t, "last poll", func() bool { return st.replyReads() > reads })
+	if n := eng.cancels(); n != 1 {
+		t.Fatalf("stuck reply row cancelled the reconcile %d times, want 1", n)
+	}
+	if _, passes, _ := eng.state(); len(passes) != 1 || !passes[0].PRs[7] {
+		t.Fatalf("focused passes: %v, want one pass for PR 7", passes)
+	}
+	close(eng.release)
 }
 
 // The dispatch test starts this peer after the ticket accepts the reply.

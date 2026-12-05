@@ -221,8 +221,11 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		}
 		return pr
 	}
-	// Each row survives a missed notification or process restart. Keep its
-	// delivery ID until the corresponding focused read has completed.
+	// Each row survives a missed notification or process restart. versions
+	// keeps the delivery ID of each row this process has woken for, so a row
+	// that stays (an overdue late reply, or one whose check does not yet name
+	// its revision) wakes once, not on every poll. A new delivery ID wakes
+	// again; a failed pass retries through unread and the reconcile.
 	pollReplies := func() []int {
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
@@ -230,6 +233,11 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		if err != nil {
 			log.Warn("cannot read pending goal replies", "error", err)
 			return nil
+		}
+		for pr := range versions {
+			if _, ok := rows[pr]; !ok {
+				delete(versions, pr)
+			}
 		}
 		var changed []int
 		for pr, id := range rows {
@@ -271,10 +279,9 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 					if !ok {
 						keepUnread(focus)
 					}
-					pr := pending[len(pending)-1]
-					// The connector clears the row on exact revision evidence.
-					// Retry on the next poll while that evidence is missing.
-					delete(versions, pr)
+					// Keep the row's delivery ID in versions: the connector clears
+					// the row only on exact revision evidence, and a repeat wake
+					// would cancel every running scan on each poll.
 					pending = pending[:len(pending)-1]
 					break wait
 				case <-replyPoll:
