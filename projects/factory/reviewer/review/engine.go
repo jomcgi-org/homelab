@@ -581,8 +581,9 @@ func (e *Engine) Wait() {
 
 // Focus names the PRs that a wakeup re-examines: PR numbers and head SHAs.
 type Focus struct {
-	PRs   map[int]bool
-	Heads map[string]bool
+	ByRepository map[string]map[int]bool
+	PRs          map[int]bool
+	Heads        map[string]bool
 }
 
 func (f *Focus) covers(pr github.PullRequest) bool {
@@ -590,7 +591,7 @@ func (f *Focus) covers(pr github.PullRequest) bool {
 }
 
 // Empty reports a Focus that names nothing.
-func (f Focus) Empty() bool { return len(f.PRs) == 0 && len(f.Heads) == 0 }
+func (f Focus) Empty() bool { return len(f.PRs) == 0 && len(f.Heads) == 0 && len(f.ByRepository) == 0 }
 
 // Tick polls every binding once. Reviews it starts run in the background
 // under ctx.
@@ -634,8 +635,23 @@ func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
 	return e.tick(ctx, &f)
 }
 
+type scanLifetimeKey struct{}
+
+// ScanContext allows the wake loop to interrupt discovery while reviews
+// launched by that scan continue under the service lifetime.
+func ScanContext(service context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithValue(service, scanLifetimeKey{}, service))
+}
+
+func workerContext(ctx context.Context) context.Context {
+	if service, ok := ctx.Value(scanLifetimeKey{}).(context.Context); ok {
+		return context.WithValue(trace.ContextWithSpan(service, trace.SpanFromContext(ctx)), reviewUsageKey{}, ctx.Value(reviewUsageKey{}))
+	}
+	return ctx
+}
+
 func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
-	e.keepRoot(ctx)
+	e.keepRoot(workerContext(ctx))
 	e.pruneArbiter()
 	e.sweepArbiter(ctx)
 	now := e.cfg.Now()
@@ -649,7 +665,18 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
+		bindingFocus := focus
+		if focus != nil && focus.ByRepository != nil {
+			prs := focus.ByRepository[e.cfg.Bindings[i].repo()]
+			if len(prs) == 0 {
+				continue
+			}
+			bindingFocus = &Focus{PRs: prs}
+		}
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, bindingFocus, observed, unreadQueue)
+	}
+	if ctx.Err() != nil {
+		return false
 	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
@@ -725,7 +752,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		b.closedScanDone = e.endClosedReviews(ctx, b)
 	}
 	e.noteHeads(b, prs, complete)
-	e.sweepSessions(ctx, b, prs, complete, bl)
+	e.sweepSessions(workerContext(ctx), b, prs, complete, bl)
 	e.noteWaiting(b, prs, complete)
 	counts, labels := readyHeads(b, prs)
 	scan := e.recoveryScan(b, prs)
@@ -748,6 +775,10 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
+		if ctx.Err() != nil {
+			snapshot.Complete = false
+			return
+		}
 		if focus != nil && focus.Heads[pr.HeadSHA] {
 			observed[queuePR{repo, pr.Number}] = true
 		}
@@ -952,6 +983,10 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		}
 	}
 	for i, c := range waiting {
+		if ctx.Err() != nil {
+			snapshot.Complete = false
+			return
+		}
 		full, quotaHeld, incomplete := e.begin(ctx, b, c.pr, c.run)
 		if incomplete {
 			unreadPRs[c.pr.Number] = true
@@ -1675,7 +1710,7 @@ func (e *Engine) startCleanupProbes(ctx context.Context) {
 }
 
 func (e *Engine) startCleanupProbe(ctx context.Context, id int64, req cleanupRequest) {
-	probeCtx, cancel := context.WithCancel(ctx)
+	probeCtx, cancel := context.WithCancel(workerContext(ctx))
 	result := make(chan bool, 1)
 	e.cleanupChecks[id] = cleanupCheck{binding: req.b.Name, cancel: cancel, result: result}
 	e.wg.Add(1)
@@ -1771,7 +1806,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		ctx = withUsage(ctx, root)
 	}
 	usage, _ := ctx.Value(reviewUsageKey{}).(*spanUsage)
-	rctx, cancel := context.WithCancelCause(ctx)
+	rctx, cancel := context.WithCancelCause(workerContext(ctx))
 	r := &running{number: pr.Number, cancel: cancel, done: make(chan struct{})}
 	e.inflight[key] = r
 	e.m.InFlight.Set(float64(len(e.inflight)))
@@ -1802,7 +1837,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		if usage != nil {
 			st.Trace = newTraceState(root, pr.Number)
 		}
-		created, err := e.gh.CreateCheckRun(ctx, b.repo(), github.CheckRunWrite{
+		created, err := e.createPRCheck(ctx, b, pr, github.CheckRunWrite{
 			Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
 			Status: "in_progress", StartedAt: &now,
 			Output: &github.CheckRunOutput{

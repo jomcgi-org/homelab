@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
+	"maps"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -17,9 +20,30 @@ import (
 const ownApp = 77
 
 type memStore struct {
-	mu    sync.Mutex
-	rows  []fact
-	saved int64
+	replies map[replyTarget]int64
+	reads   int
+	mu      sync.Mutex
+	rows    []fact
+	saved   int64
+}
+
+func (s *memStore) pendingReplies(context.Context) (map[replyTarget]int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	return maps.Clone(s.replies), nil
+}
+
+func (s *memStore) replyReads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
+}
+
+func (s *memStore) setReply(pr int, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.replies[replyTarget{"org/repo", pr}] = id
 }
 
 func (s *memStore) add(kind string, key []any, data map[string]any) {
@@ -128,18 +152,19 @@ func (e *fakeEngine) state() (reconciles int, focused []review.Focus, seen map[i
 }
 
 type wakeRun struct {
+	replyPoll chan time.Time
 	wake      chan *pq.Notification
 	reconcile chan time.Time
 	stop      func()
 }
 
-func start(t *testing.T, eng *fakeEngine, st *memStore) wakeRun {
+func start(t *testing.T, eng waker, st *memStore) wakeRun {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	r := wakeRun{wake: make(chan *pq.Notification, 8), reconcile: make(chan time.Time, 1)}
+	r := wakeRun{replyPoll: make(chan time.Time, 1), wake: make(chan *pq.Notification, 8), reconcile: make(chan time.Time, 1)}
 	done := make(chan error, 1)
 	go func() {
-		done <- consume(ctx, eng, st, r.wake, r.reconcile, ownApp, "review-bot[bot]", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
+		done <- consume(ctx, eng, st, r.wake, r.reconcile, r.replyPoll, ownApp, "review-bot[bot]", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
 	}()
 	var once sync.Once
 	r.stop = func() {
@@ -382,4 +407,266 @@ func TestFactsAreHandledBetweenReconcileChunks(t *testing.T) {
 		t.Fatalf("passes %v, want chunk 1, the new fact alone, then chunk 2", focused)
 	}
 	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+}
+
+func TestGoalReplyWakesOnlyItsPR(t *testing.T) {
+	eng := newFakeEngine()
+	r := start(t, eng, &memStore{})
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
+	waitFor(t, "goal reply focused pass", func() bool {
+		_, f, _ := eng.state()
+		return len(f) == 1 && len(f[0].ByRepository) == 1 && len(f[0].ByRepository["org/repo"]) == 1 && f[0].ByRepository["org/repo"][7]
+	})
+}
+
+type blockedReconcile struct {
+	*fakeEngine
+	started chan struct{}
+	resumed chan struct{}
+}
+
+func (e *blockedReconcile) OpenPRs(context.Context) ([]int, bool) { return nil, false }
+
+func (e *blockedReconcile) Reconcile(ctx context.Context) bool {
+	select {
+	case <-e.started:
+		close(e.resumed)
+		return true
+	default:
+		close(e.started)
+		<-ctx.Done()
+		return false
+	}
+}
+
+func TestGoalReplyInterruptsFullReconcile(t *testing.T) {
+	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
+	r := start(t, eng, &memStore{})
+	select {
+	case <-eng.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("full reconcile did not start")
+	}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
+	select {
+	case <-eng.resumed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reply did not interrupt and resume the full reconcile")
+	}
+	_, f, _ := eng.state()
+	if len(f) != 1 || len(f[0].ByRepository["org/repo"]) != 1 || !f[0].ByRepository["org/repo"][7] {
+		t.Fatalf("focused passes: %v", f)
+	}
+}
+
+type blockedGoalReply struct {
+	*fakeEngine
+	started chan struct{}
+}
+
+func (e *blockedGoalReply) TickFocus(ctx context.Context, f review.Focus) bool {
+	if f.ByRepository["org/repo"][7] {
+		select {
+		case <-e.started:
+		default:
+			close(e.started)
+			<-ctx.Done()
+			return false
+		}
+	}
+	return e.fakeEngine.TickFocus(ctx, f)
+}
+
+func TestSecondGoalReplyInterruptsFirst(t *testing.T) {
+	e := &blockedGoalReply{newFakeEngine(), make(chan struct{})}
+	r := start(t, e, &memStore{})
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
+	select {
+	case <-e.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first goal reply did not start")
+	}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#8"}
+	waitFor(t, "second reply and resumed first reply", func() bool {
+		_, passes, _ := e.state()
+		return len(passes) == 2 && passes[0].ByRepository["org/repo"][8] && passes[1].ByRepository["org/repo"][7]
+	})
+}
+
+func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
+	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
+	st := &memStore{replies: map[replyTarget]int64{{"org/repo", 7}: 42}}
+	r := start(t, eng, st)
+	select {
+	case <-eng.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("full reconcile did not start")
+	}
+	r.replyPoll <- time.Now()
+	waitFor(t, "focused replay without notification", func() bool {
+		_, passes, _ := eng.state()
+		rows, _ := st.pendingReplies(context.Background())
+		return rows[replyTarget{"org/repo", 7}] == 42 && len(passes) == 1 && passes[0].ByRepository["org/repo"][7]
+	})
+	// The row stays until the check names the reply's revision. The same
+	// delivery does not wake again; a new one does.
+	reads := st.replyReads()
+	r.replyPoll <- time.Now()
+	waitFor(t, "second poll", func() bool { return st.replyReads() > reads })
+	st.setReply(7, 43)
+	r.replyPoll <- time.Now()
+	waitFor(t, "wake for the new delivery", func() bool {
+		_, passes, _ := eng.state()
+		return len(passes) == 2 && passes[1].ByRepository["org/repo"][7]
+	})
+}
+
+// stuckReconcile blocks every full pass until it is cancelled or released,
+// and counts the cancelled ones.
+type stuckReconcile struct {
+	*fakeEngine
+	started   chan struct{}
+	release   chan struct{}
+	cancelled int
+}
+
+func (e *stuckReconcile) OpenPRs(context.Context) ([]int, bool) { return nil, false }
+
+func (e *stuckReconcile) Reconcile(ctx context.Context) bool {
+	select {
+	case e.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		e.mu.Lock()
+		e.cancelled++
+		e.mu.Unlock()
+		return false
+	case <-e.release:
+		return true
+	}
+}
+
+func (e *stuckReconcile) cancels() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cancelled
+}
+
+// A reply row that never clears (say, an overdue late reply) wakes its PR
+// once. Later polls must not cancel the full reconcile again.
+func TestStuckReplyRowDoesNotRepeatTheWake(t *testing.T) {
+	eng := &stuckReconcile{fakeEngine: newFakeEngine(), started: make(chan struct{}, 4), release: make(chan struct{})}
+	// An abandoned ambiguous send remains eligible for one last attempt.
+	eng.incomplete = true
+	st := &memStore{replies: map[replyTarget]int64{{"org/repo", 7}: -42}}
+	r := start(t, eng, st)
+	waitStart := func(what string) {
+		t.Helper()
+		select {
+		case <-eng.started:
+		case <-time.After(5 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	waitStart("full reconcile did not start")
+	r.replyPoll <- time.Now()
+	waitStart("full reconcile did not resume after the reply pass")
+	if n := eng.cancels(); n != 1 {
+		t.Fatalf("reconcile cancelled %d times by the first wake, want 1", n)
+	}
+	// The row stays. Each poll after the reply pass reads it again.
+	for range 5 {
+		reads := st.replyReads()
+		r.replyPoll <- time.Now()
+		waitFor(t, "poll", func() bool { return st.replyReads() > reads })
+	}
+	// The loop reads the next poll only after it handled the previous one.
+	reads := st.replyReads()
+	r.replyPoll <- time.Now()
+	waitFor(t, "last poll", func() bool { return st.replyReads() > reads })
+	if n := eng.cancels(); n != 1 {
+		t.Fatalf("stuck reply row cancelled the reconcile %d times, want 1", n)
+	}
+	if _, passes, _ := eng.state(); len(passes) != 1 || !passes[0].ByRepository["org/repo"][7] {
+		t.Fatalf("focused passes: %v, want one pass for PR 7", passes)
+	}
+	close(eng.release)
+}
+
+// The peer polls during the POST. Another repository's reply scan remains
+// blocked until the target delivery becomes discoverable and interrupts it.
+type busyReplyPeer struct {
+	*blockedReconcile
+	t *testing.T
+}
+
+func (e *busyReplyPeer) TickFocus(ctx context.Context, f review.Focus) bool {
+	if f.ByRepository["other/repo"][1] {
+		if err := os.WriteFile(os.Getenv("GOAL_REPLY_TEST_POLLED"), nil, 0o600); err != nil {
+			e.t.Error(err)
+		}
+		<-ctx.Done()
+		return false
+	}
+	return e.fakeEngine.TickFocus(ctx, f)
+}
+
+func TestPostedReplyWakePeer(t *testing.T) {
+	dsn := os.Getenv("GOAL_REPLY_TEST_DSN")
+	if dsn == "" {
+		t.Skip("started by the dispatch replay test")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng := &busyReplyPeer{&blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}, t}
+	seen := false
+	eng.onTick = func(f review.Focus) {
+		if f.ByRepository["jomcgi-org/homelab"][1] {
+			if _, err := os.Stat(os.Getenv("GOAL_REPLY_TEST_POLLED")); err != nil {
+				t.Error("target focused before competing discovery")
+			}
+			seen = true
+			cancel()
+		}
+	}
+	poll := time.NewTicker(goalReplyPollInterval)
+	defer poll.Stop()
+	consume(ctx, eng, pgFacts{db}, nil, nil, poll.C, ownApp, "review-bot", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
+	if !seen {
+		t.Fatal("focused pass missed posted reply")
+	}
+}
+
+func TestOnePollStartsFocusForAllReadyReplies(t *testing.T) {
+	eng := newFakeEngine()
+	started := make(chan review.Focus, 1)
+	release := make(chan struct{})
+	var first sync.Once
+	eng.onTick = func(f review.Focus) {
+		first.Do(func() {
+			started <- f
+			<-release
+		})
+	}
+	st := &memStore{replies: map[replyTarget]int64{
+		{"org/one", 7}: 41, {"org/one", 8}: 42, {"org/two", 7}: -43,
+	}}
+	r := start(t, eng, st)
+	defer close(release)
+	r.replyPoll <- time.Now()
+	select {
+	case f := <-started:
+		if !f.ByRepository["org/one"][7] || !f.ByRepository["org/one"][8] || !f.ByRepository["org/two"][7] || f.ByRepository["org/two"][8] {
+			t.Fatalf("first pass targets %v", f.ByRepository)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll did not start a focused pass")
+	}
 }

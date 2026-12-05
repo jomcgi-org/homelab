@@ -667,3 +667,23 @@ func TestAdmissionDeadlineAfterServerAcceptsRequest(t *testing.T) {
 		t.Fatalf("deadline lost outage classification: %v", err)
 	}
 }
+
+func TestCommentAdmissionDeadlineIsBeforeSend(t *testing.T) {
+	var got seen
+	c := server(t, 200, "{}", &got)
+	c.Limits = &RequestLimits{}
+	window, err := c.Limits.enter(context.Background(), c.Coordinator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	err = c.Comment(ctx, 1, "reply")
+	<-window.turn
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrBeforeSend) || got.path != "" {
+		t.Fatalf("admission error %v, request path %q", err, got.path)
+	}
+	if err := c.Comment(context.Background(), 1, "reply"); err != nil || got.path != "/issues/1/comments" {
+		t.Fatalf("retry error %v, request path %q", err, got.path)
+	}
+}

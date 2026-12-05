@@ -166,7 +166,12 @@ func (c *stoppedCommentLookup) IssueComments(ctx context.Context, _ string, _ in
 // shutdown test. No HTTP server or real clock participates in that test.
 type commentCheckStore struct {
 	GitHub
+	pr  github.PullRequest
 	run github.CheckRun
+}
+
+func (s *commentCheckStore) GetPullRequest(context.Context, string, int) (*github.PullRequest, error) {
+	return &s.pr, nil
 }
 
 func (s *commentCheckStore) UpdateCheckRun(_ context.Context, _ string, id int64, w github.CheckRunWrite) (*github.CheckRun, error) {
@@ -192,11 +197,11 @@ func TestCommentSurvivesShutdownDuringLongLookup(t *testing.T) {
 						comments.comment = &github.Comment{ID: 9, Author: botLogin, Body: commentMarker + "\nStale verdict"}
 					}
 					transport := &stoppedCommentLookup{Comments: comments, killed: make(chan struct{})}
-					store := &commentCheckStore{}
+					pr := github.PullRequest{Number: 7, HeadSHA: shaA, State: "open"}
+					store := &commentCheckStore{pr: pr}
 					cfg := Config{Comments: transport, CommentAuthor: botLogin}
 					e := New(cfg, store, nil, nil, nil)
 					b := &Binding{Name: "homelab", Owner: "example-org", Repo: "homelab"}
-					pr := github.PullRequest{Number: 7, HeadSHA: shaA}
 					run := &github.CheckRun{ID: 1, URL: "https://example.test/check"}
 					ctx, shutdown := context.WithCancel(context.Background())
 					e.queueMirror(ctx, b, pr, run, &CommentUpdate{Verdict: VerdictReviewing})
