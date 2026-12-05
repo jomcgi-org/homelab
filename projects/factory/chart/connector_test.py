@@ -203,6 +203,7 @@ def test_deploy_values_turn_the_connector_on() -> None:
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "delegate",
         "memory-audit": "backlog",
+        "delivery-retrospective": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",

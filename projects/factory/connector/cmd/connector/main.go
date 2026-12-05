@@ -498,27 +498,21 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		}
 		eng.Releases = releases
 	}
-	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
 	if cfg.NotifyURL != "" {
 		eng.NotifyTriageRun = func(ctx context.Context, d dispatch.TriageRunDigest) error {
 			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Unresolved: d.Unresolved, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
 		}
 	}
-	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-		// The notify sink goes first and deduplicates per day, so a webhook
-		// failure retries only the webhook on the next poll.
-		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
-		if d.IssueID > 0 {
-			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
+	if cfg.TriageDigestWebhookFile != "" {
+		webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+		eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+			return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
 		}
-		if err := notifier.Notify(ctx, "info", text); err != nil {
-			return err
+	}
+	if cfg.NotifyURL != "" {
+		eng.NotifyDelivery = func(ctx context.Context, day string, report notify.Delivery) error {
+			return notifier.Notify(ctx, "info", notify.Text{Key: "delivery/" + day, Title: "Daily delivery", Delivery: &report})
 		}
-		if webhook.File == "" {
-			return nil
-		}
-		// A retry skips the messages this process already posted for the day.
-		return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
 	}
 
 	// A clean contention result lets the rollout retire the old writer.

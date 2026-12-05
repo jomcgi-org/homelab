@@ -68,14 +68,15 @@ type Client struct {
 
 // PullRequest is the part of a PR the factory reads.
 type PullRequest struct {
-	Number  int
-	NodeID  string
-	URL     string
-	State   string // open | closed
-	Merged  bool
-	Draft   bool
-	HeadSHA string
-	HeadRef string
+	Number   int
+	NodeID   string
+	URL      string
+	State    string    // open | closed
+	MergedAt time.Time // Set by MergedSince for windowed reports.
+	Merged   bool
+	Draft    bool
+	HeadSHA  string
+	HeadRef  string
 	// HeadRepo is the REST head repository's full name; empty is unknown.
 	HeadRepo string
 	BaseRef  string

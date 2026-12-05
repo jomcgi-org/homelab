@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -59,7 +60,12 @@ func NotificationHandler(channels map[string]string, credential func() (string, 
 		nonce := hex.EncodeToString(hash[:12])
 		ref := "-# ref " + nonce
 		reply := NewReply(n.Level+": "+text, "")
-		reply.Components = append(reply.Components, ReplyComponent{Type: componentText, Content: ref})
+		if n.Text.Delivery != nil && n.Text.Delivery.Merges == 0 {
+			// Keep the history marker on the same line as a quiet day.
+			reply = NewReply(text+" · "+ref, "")
+		} else {
+			reply.Components = append(reply.Components, ReplyComponent{Type: componentText, Content: ref})
+		}
 		reply.Nonce = nonce
 		reply.EnforceNonce = true
 
@@ -88,7 +94,21 @@ func NotificationHandler(channels map[string]string, credential func() (string, 
 			}
 			dayStart = runDay
 		}
-		posted, err := postedToday(r.Context(), rest, channel, bot, ref, dayStart)
+		var posted bool
+		if d := n.Text.Delivery; d != nil {
+			// Render validated Day. The key survives midnight and the bridge
+			// can restart between the original send and its acknowledgement.
+			start, parseErr := time.Parse(time.DateOnly, d.Day)
+			if parseErr != nil || start.After(time.Now()) {
+				w.WriteHeader(400)
+				return
+			}
+			scan, cancel := context.WithTimeout(r.Context(), notify.Timeout)
+			defer cancel()
+			posted, err = postedSince(scan, rest, channel, bot, ref, start, 0)
+		} else {
+			posted, err = postedToday(r.Context(), rest, channel, bot, ref, dayStart)
+		}
 		if err != nil {
 			w.WriteHeader(502)
 			return
@@ -107,8 +127,13 @@ func NotificationHandler(channels map[string]string, credential func() (string, 
 
 // postedToday reports whether the bot posted ref in channel since dayStart.
 func postedToday(ctx context.Context, rest *REST, channel, bot, ref string, dayStart time.Time) (bool, error) {
+	return postedSince(ctx, rest, channel, bot, ref, dayStart, maxDedupePages)
+}
+
+// A zero page limit searches to the date boundary under the caller deadline.
+func postedSince(ctx context.Context, rest *REST, channel, bot, ref string, dayStart time.Time, pageLimit int) (bool, error) {
 	before := ""
-	for page := 0; page < maxDedupePages; page++ {
+	for page := 0; pageLimit == 0 || page < pageLimit; page++ {
 		msgs, err := rest.MessagesBefore(ctx, channel, before)
 		if err != nil {
 			return false, err
@@ -121,7 +146,7 @@ func postedToday(ctx context.Context, rest *REST, channel, bot, ref string, dayS
 				continue
 			}
 			for _, c := range m.Components {
-				if c.Type == componentText && c.Content == ref {
+				if c.Type == componentText && (c.Content == ref || ((strings.HasPrefix(c.Content, "No PRs merged on ") || strings.HasPrefix(c.Content, "No PRs merged in the last 24 hours. ")) && strings.HasSuffix(c.Content, " · "+ref))) {
 					return true, nil
 				}
 			}
@@ -129,7 +154,11 @@ func postedToday(ctx context.Context, rest *REST, channel, bot, ref string, dayS
 		if len(msgs) < 100 {
 			return false, nil
 		}
-		before = msgs[len(msgs)-1].ID
+		next := msgs[len(msgs)-1].ID
+		if next == "" || next == before {
+			return false, errors.New("Discord history cursor did not advance")
+		}
+		before = next
 	}
 	return false, nil
 }

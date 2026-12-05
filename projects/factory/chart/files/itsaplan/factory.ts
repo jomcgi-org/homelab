@@ -286,6 +286,26 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
     },
   )
   .get(
+    "/projects/:projectKey/factory-completed",
+    async ({ project, query, set }) => {
+      set.headers["cache-control"] = "no-store";
+      return db.execute(sql`select distinct i.id,i.title from issue i
+        join issue_activity a on a.issue_id=i.id
+        where i.project_id=${project.id} and a.kind='activity' and a.action='status'
+        and a.payload #>> '{to,stateType}'='completed'
+        and a.created_at >= (${query.end}::timestamptz - interval '24 hours')
+        and a.created_at < ${query.end}::timestamptz
+        order by i.id`);
+    },
+    {
+      permission: ["work_items", "read"],
+      params: t.Object({ projectKey: t.String({ minLength: 1 }) }),
+      query: t.Object({
+        end: t.String({ format: "date-time" }),
+      }),
+    },
+  )
+  .get(
     "/projects/:projectKey/factory-review-queue",
     async ({ project, user, set }) => {
       await assertPermission(project.id, user, "ai_agents", "read");

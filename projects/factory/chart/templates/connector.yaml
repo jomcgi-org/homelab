@@ -138,7 +138,7 @@ GitHub tokens the broker mints for that ServiceAccount.
 }}
 {{- /* cron and prompt belong to the planner runtime (planner.enabled); without it the config carries only the filing keys. */}}
 {{- $plannerSchedules := list }}
-{{- range include "factory.plannerSchedules" . | fromJsonArray }}
+{{- range include "factory.effectivePlannerSchedules" . | fromJsonArray }}
 {{- $schedule := deepCopy . }}
 {{- if not $.Values.planner.enabled }}
 {{- $_ := unset $schedule "cron" }}

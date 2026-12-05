@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
+	"github.com/jomcgi/homelab/projects/factory/connector/notify"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -40,6 +41,7 @@ type Itsaplan interface {
 	HistorySince(context.Context, int64, int64, func(itsaplan.FeedItem) bool) (int64, bool, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
+	CompletedBefore(context.Context, time.Time) ([]itsaplan.Issue, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
 	ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error)
 	StartDeferred(context.Context, int64, itsaplan.DeferredRequest) (*itsaplan.DeferredReceipt, error)
@@ -241,6 +243,7 @@ type Engine struct {
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
 	NotifyTriageRun          func(context.Context, TriageRunDigest) error
+	NotifyDelivery           func(context.Context, string, notify.Delivery) error
 
 	// NotifyTriageDigest sends the day's applied triage priority changes
 	// to the notify sink and the alert Discord webhook (HOME-386).
@@ -583,6 +586,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"human_gates", e.stepHumanGates},
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
+		{"delivery_notifications", e.sendPendingDelivery},
 		{"fix_verdicts", e.stepFixVerdicts},
 		{"triage_report", e.reportTriage},
 		{"bosun_requests", e.stepBosunRequests},
