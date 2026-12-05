@@ -24,7 +24,7 @@ CONSTANTS
     NoSession,  \* model value: no session recorded or targeted
     Bug         \* "none" or one deliberately broken protocol (README.md)
 
-Bugs == {"none", "skip_scan", "skip_resume", "skip_wire", "fence_wire", "close_on_timeout", "expiry_without_scan",
+Bugs == {"none", "poll_only", "skip_scan", "skip_resume", "skip_wire", "fence_wire", "close_on_timeout", "expiry_without_scan",
          "rerender_retry", "no_cancel_fence", "late_send"}
 
 ASSUME Bug \in Bugs
@@ -404,10 +404,11 @@ EditIssue ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
                    net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
-\* While kagent is working, or an ambiguous send is inside its dispatch
-\* window, the connector can query task status. Separate starting the read
-\* from consuming an unchanged observation. Once definitive evidence is
-\* available the invariant requires the writer to act on it.
+\* A bounded model abstracts the quiet lease and dispatch deadline durations.
+\* After an inconclusive read, the writer can keep polling or run recovery.
+\* Accepted tasks require confirmed cancellation (dispatch/liveness_test.go).
+\* An ambiguous send requires the full dispatch window before an empty scan
+\* can exclude an outstanding delivery. Neither timeout alone closes a run.
 AwaitingEvidence(a) ==
     \/ att[a].state = "accepted" /\ task[a] = "working"
     \/ att[a].state = "ambiguous" /\ task[a] = "none" /\ ~windowOver[a] /\ ~Queued(a)
@@ -429,6 +430,22 @@ ReadScan(a) ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text,
                    net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
+RecoverAttempt(a) ==
+    /\ (Bug # "poll_only" \/ att[a].state # "accepted")
+    /\ Fenced(epoch)
+    /\ a \in scans
+    /\ AwaitingEvidence(a)
+    /\ att' = [att EXCEPT ![a].state = "closed"]
+    /\ wiSession' = SessionAfterClose(a)
+    /\ IF att[a].state = "accepted"
+       THEN /\ task' = [task EXCEPT ![a] = "done"]  \* confirmed CancelTask
+            /\ UNCHANGED <<net, windowOver>>
+       ELSE /\ windowOver' = [windowOver EXCEPT ![a] = TRUE]
+            /\ net' = {m \in net : m.id # a}  \* window drained, scan found no task
+            /\ UNCHANGED task
+    /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, runState, text, replies,
+                   taskSess, sentLog, turnLog>>
+
 ScanTask(a) == StartScan(a) \/ ReadScan(a)
 
 ProtocolNext ==
@@ -443,6 +460,7 @@ ProtocolNext ==
     \/ Takeover
     \/ RestartFinalWriter
     \/ EditIssue
+    \/ \E a \in Attempts : RecoverAttempt(a)
 
 Next ==
     \/ ProtocolNext /\ scans' = {a \in scans : att'[a] = att[a] /\ epoch' = epoch /\ alive'[epoch]}
@@ -491,7 +509,9 @@ NoReassignedTurnAfterTakeover ==
     ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
 
 ObserveAttempt(a) ==
-    \/ ScanTask(a)
+    \/ AwaitingEvidence(a) /\ IF a \in scans
+                               THEN RecoverAttempt(a)
+                               ELSE StartScan(a)
     \/ Reconcile(epoch, a)
     \/ \E e \in Epochs : Wire(e, a)
 

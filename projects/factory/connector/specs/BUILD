@@ -72,6 +72,7 @@ tla_spec_tests(
         }
         for bug, invariant in [
             ("skip_resume", "BusyRunCanAdvance"),
+            ("poll_only", "BusyRunCanAdvance"),
             ("skip_scan", "BusyRunCanAdvance"),
             ("skip_wire", "QueuedSendCanWire"),
             ("fence_wire", "QueuedSendCanWire"),

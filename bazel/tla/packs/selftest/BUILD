@@ -11,6 +11,7 @@ _PACKS = {
         "NoMergeAfterPush",
         [
             ("clear_all_passes", "FailedRunCanReport"),
+            ("optional_eviction", "QueuedHeadHasPass"),
             ("keep_failed_queue", "FailedRunCanReport"),
             ("skip_failure", "FailedRunCanReport"),
             ("skip_removal", "QueuedHeadCanBeRemoved"),

@@ -21,7 +21,7 @@ CONSTANTS
     Bug         \* "none" or one value of PrBugs
 
 PrBugs == {"none", "skip_auto_approval", "skip_failure", "keep_failed_queue", "skip_removal", "skip_enqueue", "check_binds_latest", "approval_binds_latest",
-           "stale_queue_entry", "skip_stale_removal", "push_clears_hold", "clear_all_passes"}
+           "stale_queue_entry", "skip_stale_removal", "push_clears_hold", "clear_all_passes", "optional_eviction"}
 
 Heads == 1 .. MaxHead
 
@@ -178,7 +178,9 @@ PrCheckFail(s) ==
     /\ s \in running
     /\ running' = running \ {s}
     /\ passRec' = IF Bug = "clear_all_passes" THEN {} ELSE passRec \ {s}
-    /\ queued' = IF queued = s /\ Bug # "keep_failed_queue" THEN 0 ELSE queued
+    /\ IF queued = s /\ Bug = "optional_eviction"
+       THEN queued' \in {0, queued}
+       ELSE queued' = IF queued = s /\ Bug # "keep_failed_queue" THEN 0 ELSE queued
     /\ UNCHANGED <<reviewGate, head, reviewing, reviewed, checked, approveRec,
                    holdWanted, holdSeen, merged>>
 
@@ -228,6 +230,8 @@ PrCanAdvance ==
 
 QueuedHeadCanBeRemoved ==
     PrOpen /\ queued # 0 => ENABLED (PrQueueRemoval /\ head' = head /\ queued' = 0)
+
+QueuedHeadHasPass == queued # 0 => queued \in passRec
 
 FailedRunCanReport ==
     \A s \in running : PrOpen =>
