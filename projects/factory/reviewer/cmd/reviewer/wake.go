@@ -255,14 +255,31 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 	// Run one engine pass at a time. A new reply takes priority over
 	// interrupted replies, which resume before ordinary discovery.
 	factWake := make(chan struct{}, 1)
-	run := func(pass func(context.Context) bool, pending []replyTarget) bool {
+	run := func(pass func(context.Context) bool, initial []replyTarget) bool {
+		var pending [][]replyTarget
+		enqueue := func(targets []replyTarget) {
+			// Resume interrupted batches after the newly discovered targets.
+			// A newer wake for a target supersedes its interrupted attempt.
+			for i, batch := range pending {
+				pending[i] = slices.DeleteFunc(batch, func(t replyTarget) bool { return slices.Contains(targets, t) })
+			}
+			pending = slices.DeleteFunc(pending, func(batch []replyTarget) bool { return len(batch) == 0 })
+			if len(targets) > 0 {
+				pending = append(pending, targets)
+			}
+		}
+		enqueue(initial)
 		for ctx.Err() == nil {
 			work := pass
 			reply := len(pending) > 0
-			var focus review.Focus
 			if reply {
-				target := pending[len(pending)-1]
-				focus = review.Focus{Repository: target.repo, PRs: map[int]bool{target.pr: true}}
+				focus := review.Focus{ByRepository: map[string]map[int]bool{}}
+				for _, target := range pending[len(pending)-1] {
+					if focus.ByRepository[target.repo] == nil {
+						focus.ByRepository[target.repo] = map[int]bool{}
+					}
+					focus.ByRepository[target.repo][target.pr] = true
+				}
 				m.ticks.WithLabelValues("goal_reply").Inc()
 				work = func(ctx context.Context) bool {
 					return timed("focused", func() bool { return eng.TickFocus(ctx, focus) })
@@ -292,21 +309,13 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 					}
 					cancel()
 					<-done
-					for _, pr := range next {
-						if i := slices.Index(pending, pr); i >= 0 {
-							pending = slices.Delete(pending, i, i+1)
-						}
-						pending = append(pending, pr)
-					}
+					enqueue(next)
 					break wait
 				case n := <-wake:
 					if next := goalPR(n); next.pr > 0 {
 						cancel()
 						<-done
-						if idx := slices.Index(pending, next); idx >= 0 {
-							pending = slices.Delete(pending, idx, idx+1)
-						}
-						pending = append(pending, next)
+						enqueue([]replyTarget{next})
 						break wait
 					}
 					select {

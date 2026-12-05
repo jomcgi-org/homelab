@@ -246,7 +246,7 @@ func (c *Client) do(ctx context.Context, agent, method, path string, body, out a
 	if c.Limits != nil {
 		window, err := c.Limits.enter(ctx, agent)
 		if err != nil {
-			return err
+			return errors.Join(ErrBeforeSend, err)
 		}
 		defer func() {
 			if !sent {
@@ -257,7 +257,7 @@ func (c *Client) do(ctx context.Context, agent, method, path string, body, out a
 		}()
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return errors.Join(ErrBeforeSend, err)
 	}
 	// Session merges and comment reconciliation read remote state before they
 	// can write. Only an admitted write starts the delivery latency sample.
@@ -266,6 +266,9 @@ func (c *Client) do(ctx context.Context, agent, method, path string, body, out a
 		if err := BeforeSend(ctx); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(ErrBeforeSend, err)
 	}
 	sent = true
 	resp, err := hc.Do(req)
