@@ -29,6 +29,7 @@ py_test(
         "canary.sh",
         "check-discovery",
         "release-discovery",
+        "stage-discovery",
         "//projects/factory/chart:files/discovery_candidate.py",
     ],
     # release-discovery imports yaml when runpy loads it from data.
