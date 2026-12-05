@@ -110,8 +110,28 @@ class Sandboxes:
 SANDBOXES = Sandboxes(CGROUP)
 
 
+def scratch_metrics(directory="/cleanup"):
+    if os.path.lexists(os.path.join(directory, "service-failed")):
+        return "claude_scratch_cleanup_failed 1\n"
+    try:
+        fd = os.open(
+            os.path.join(directory, "cleanup.prom"),
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+        )
+        with os.fdopen(fd, "rb") as stream:
+            data = stream.read(256)
+    except OSError:
+        return ""
+    if re.fullmatch(
+        rb"claude_scratch_removed_sessions [0-9]+\nclaude_scratch_freed_bytes [0-9]+\nclaude_scratch_cleanup_failed [01]\n",
+        data,
+    ):
+        return data.decode("ascii")
+    return ""
+
+
 def metrics():
-    return (filesystem() + SANDBOXES.collect()).encode()
+    return (filesystem() + SANDBOXES.collect() + scratch_metrics()).encode()
 
 
 class Handler(BaseHTTPRequestHandler):

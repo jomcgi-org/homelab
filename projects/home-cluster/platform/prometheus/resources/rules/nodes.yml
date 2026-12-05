@@ -188,3 +188,13 @@ groups:
           graph: "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node={{ printf \"%q\" $labels.node }}}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node={{ printf \"%q\" $labels.node }}})"
           threshold: "0.9"
           runbook: "https://factory-runbooks.jomcgi.dev/NodeMemoryHigh"
+      - alert: ClaudeScratchCleanupFailed
+        expr: claude_scratch_cleanup_failed == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "Claude scratch cleanup failed on {{ $labels.node }}"
+          action: "Inspect journalctl -u claude-scratch-gc.service for the failed removal."
+          graph: "claude_scratch_cleanup_failed"
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed"

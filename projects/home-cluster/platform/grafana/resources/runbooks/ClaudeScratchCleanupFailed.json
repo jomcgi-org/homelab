@@ -1,0 +1,13 @@
+{
+  "graph": "claude_scratch_cleanup_failed{node=~@node}",
+  "check": "claude_scratch_cleanup_failed{node=~@node}",
+  "condition": "le",
+  "limit": 0,
+  "steps": "Inspect journalctl -u claude-scratch-gc.service on the affected host. Correct the reported error and check that the next timer run succeeds and the failure gauge returns to zero.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+    }
+  ]
+}

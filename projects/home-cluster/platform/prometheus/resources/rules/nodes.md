@@ -11,4 +11,5 @@
 | `NodeNotReady` | A node is not Ready for 5 min (critical). Check node heartbeats and kubelet logs. |
 | `NodeMemoryPressure` | A node reports MemoryPressure for 5 min (warning). Inspect available memory and pod working sets. |
 | `NodePIDPressure` | A node reports PIDPressure for 5 min (warning). Check process counts on the node and its pods. |
+| `ClaudeScratchCleanupFailed` | Inspect the failed run with `journalctl -u claude-scratch-gc.service`. Correct the reported error and verify that the failure gauge returns to zero after the next run. |
 | `NodeMemoryHigh` | A node has a working set above 90% of machine memory for 30 min (warning). Inspect the largest pod working sets. |

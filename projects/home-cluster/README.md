@@ -1907,6 +1907,7 @@ emptyDir: a restart forgets them.
 | [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageResyncErrors](https://factory-runbooks.jomcgi.dev/GarageResyncErrors) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [HomeAssistantBackupStale](https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale) | [home-assistant-backups](platform/prometheus/resources/rules/home-assistant-backups.md) |
+| [ClaudeScratchCleanupFailed](https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeMemoryHigh](https://factory-runbooks.jomcgi.dev/NodeMemoryHigh) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeMemoryPressure](https://factory-runbooks.jomcgi.dev/NodeMemoryPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeNotReady](https://factory-runbooks.jomcgi.dev/NodeNotReady) | [nodes](platform/prometheus/resources/rules/nodes.md) |
@@ -2325,6 +2326,39 @@ for dir in /tmp/claude-1000/*/*/; do
 done
 rm -rf --one-file-system /tmp/claude-1000/<project>/<session>
 ```
+
+For the one-time cutover on the scratch host, the delivery owner performs these steps.
+
+1. Hold Claude launches and resumes and verify all UID 1000 sessions have ended.
+   Hold manual general sweeps as well. If the UID 1000 user's
+   `node-disk-gc@<user>.timer` is installed, record its state and stop it.
+   Wait for its service and any manual general sweep to finish. A sweep
+   already inside a session directory can continue deleting after cutover.
+2. Confirm UID 1000 exists and run the merged `nodes/bootstrap-nodes.sh`.
+   It restarts the k3s servers sequentially and stages the hourly timer and
+   managed hooks on the scratch host. With other launches still held, exit
+   a controlled test session and verify its UUID marker appears under
+   `/var/lib/claude-scratch-gc/completed`. Resume it and verify the
+   completion marker is replaced by the active marker. End the test session
+   and verify all UID 1000 sessions have ended again.
+3. Run `sudo -u '#1000' /usr/bin/python3 -I /usr/local/libexec/scratch-lifecycle.py --cutover`
+   once and verify `/var/lib/claude-scratch-gc/legacy-cutoff` exists. Its
+   timestamp admits older directories and transfers scratch cleanup to the
+   hourly service.
+4. Run `sudo systemctl enable --now claude-scratch-gc.timer`, restore the
+   general timer to its previous state, and release the holds. Check
+   `systemctl list-timers claude-scratch-gc.timer`, then check
+   `journalctl -u claude-scratch-gc.service` and the removed-session,
+   freed-byte and failure metrics after a run.
+
+For rollback run `sudo systemctl disable --now claude-scratch-gc.timer`
+and `sudo systemctl stop claude-scratch-gc.service`. Stop the general sweep
+timer and wait for its service to finish. From a trusted pre-cutover checkout,
+run `sudo install -m755 projects/home-cluster/nodes/node-disk-gc.sh /usr/local/libexec/node-disk-gc.sh`.
+Remove `/var/lib/claude-scratch-gc/legacy-cutoff` and the installed
+`/etc/claude-code/managed-settings.d/claude-scratch-gc.json`, then restart
+the general sweep timer and verify its next run in the journal. Reverting Git
+alone leaves installed files on the host. Deleted scratch stays deleted.
 
 Then check `df -h /`. The taint clears a few minutes after usage falls below
 the kubelet threshold. Pruning unused images on a node
