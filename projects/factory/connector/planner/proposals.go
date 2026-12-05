@@ -411,10 +411,11 @@ type Card struct {
 }
 
 type TriageResult struct {
-	Actions   []Action
-	Proposals []Proposal
-	Cards     []Card
-	Dropped   int
+	Actions        []Action
+	Proposals      []Proposal
+	Cards          []Card
+	Dropped        int
+	DroppedActions int
 }
 
 func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, int) {
@@ -425,13 +426,14 @@ func Observe(raw []byte, namespace string, allowed []string, targets map[string]
 func ParseTriage(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) TriageResult {
 	var actions, proposals, cards []json.RawMessage
 	if len(raw) > MaxMessageBytes || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
-		return TriageResult{Dropped: 1}
+		return TriageResult{Dropped: 1, DroppedActions: 1}
 	}
 	var result TriageResult
 	dropped := 0
 	for _, item := range actions {
 		var a Action
 		if !exactObject(item, map[string]any{"op": &a.Op, "target": &a.Target, "reason": &a.Reason, "args": &a.Args}) || !slices.Contains(allowed, a.Op) || targets[a.Target] == nil || !validArgs(a) || strings.TrimSpace(a.Reason) == "" || strings.ContainsRune(a.Reason, 0) {
+			result.DroppedActions++
 			dropped++
 			continue
 		}

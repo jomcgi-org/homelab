@@ -47,6 +47,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//projects/factory-storyboard/publishrule",
+        "//projects/factory/acceptance",
         "//projects/factory/connector/buildbuddy",
         "//projects/factory/connector/github",
         "//projects/factory/connector/holdruling",
@@ -101,6 +102,7 @@ go_test(
         "liveness_test.go",
         "manual_goal_feedback_test.go",
         "planner_fable_test.go",
+        "planner_goal_test.go",
         "planner_runs_test.go",
         "planner_test.go",
         "provenance_test.go",
@@ -132,6 +134,7 @@ go_test(
     env = {"REVIEW_PEER": "$(rootpath //projects/factory/reviewer/review:review_test)"},
     shard_count = 6,  # keep
     deps = [
+        "//projects/factory/acceptance",
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/grant",
         "//projects/factory/broker/metrics",

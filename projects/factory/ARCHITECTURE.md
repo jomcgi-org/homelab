@@ -41,6 +41,7 @@ flowchart LR
 | Codex CLI | Edits and checks the bound repository | `deploy/values.yaml`, `toolchain/` | 0.169.1 | Task and checkout | Gateway placeholders |
 | codex-code-mode | Runs the Codex tool-mode trial | `codex-code-mode/` | Built from this repo | Task and checkout | Gateway placeholders |
 | Claude Code | Claude harness supported by the staged relay | Upstream kagent harness | 2.1.285 | Session messages | Gateway placeholder |
+| acceptance | Reads the role criteria mounted with factory service configuration | `acceptance/` | Built from this repo | Reviewed role file | None |
 | broker | Relays model calls and mints repository credentials | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, author App private key and optional Claude OAuth token |
 | reviewer | Publishes the independent required check | `reviewer/` | Built from this repo | PR content and review replies | Projected ServiceAccount token and scoped reviewer installation token |
 | GitHub | Owns PRs, checks and the merge queue | External service | Hosted | Branches and PRs | GitHub App installations |
@@ -1620,3 +1621,18 @@ printing its contents. Start a fresh coder dispatch and verify prompt validation
 passes. From that dispatch, list tools on the tracker server and confirm the
 list contains exactly `get_issue` and `list_issue_activity`. Call each with a
 HOME issue and verify both replies contain quoted data in the untrusted block.
+
+### Role acceptance criteria
+
+The three `chart/<role>.acceptance.txt` files sit beside the prompts in
+`chart/values.yaml`. Keep one stable ID and one verifiable check on each
+line, separated by a space, with at most ten lines per role. Edit these files
+through the usual chart review. The service reads the mounted ConfigMap on
+each new check. A missing file produces a warning and the run continues.
+
+The PR goal reviewer checks coder criteria alongside the numbered issue list.
+Each failed role check has its own finding and private reason. The issue keeps its own overall verdict. Scheduled planner
+and triage runs receive their criteria before returning results. The connector
+checks proposal format and triage actions as it processes those results and
+records the failed ID in the run and reports its reason to the tracker. Add a matching result check
+in `connector/dispatch/planner.go` when adding a scheduled-role criterion.

@@ -286,3 +286,13 @@ func TestAuditIssueIncludesLongIDList(t *testing.T) {
 		}
 	}
 }
+
+func TestNonActionDropsDoNotFailTriageActions(t *testing.T) {
+	raw := []byte(`{"actions":[{"op":"delegate","args":{},"target":"HOME-1","reason":"ready"}],"proposals":[{}],"cards":[{"pr":7,"findings":["x"],"recommendation":"review"}]}`)
+	for _, allowed := range [][]string{nil, {"delegate"}} {
+		result := ParseTriage(raw, "homelab:factory", allowed, map[string]json.RawMessage{"HOME-1": []byte("{}")}, nil)
+		if result.DroppedActions != 1-len(allowed) || result.Dropped != result.DroppedActions+2 {
+			t.Fatal(result)
+		}
+	}
+}

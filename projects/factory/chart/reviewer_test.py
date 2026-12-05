@@ -2018,3 +2018,25 @@ def test_model_checks_require_opt_in() -> None:
     # Landlock confines the checker; it needs no_new_privs and no capabilities.
     assert verifier["securityContext"]["allowPrivilegeEscalation"] is False
     assert verifier["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+
+
+def test_role_criteria_ship_with_the_consuming_service() -> None:
+    docs = _render()
+    for service, roles in (
+        ("factory-reviewer", ["coder"]),
+        ("factory-connector", ["planner", "triage"]),
+    ):
+        config = next(
+            d["data"]
+            for d in docs
+            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == service
+        )
+        for role in roles:
+            key = f"{role}.acceptance.txt"
+            lines = config[key].strip().splitlines()
+            assert 1 <= len(lines) <= 10
+            ids = [line.split()[0] for line in lines]
+            assert len(set(ids)) == len(ids)
+            assert all(
+                re.fullmatch(rf"{role.upper()}-[0-9]+ .+", line) for line in lines
+            )

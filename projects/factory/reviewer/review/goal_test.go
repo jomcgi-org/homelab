@@ -2,14 +2,19 @@
 package review
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
 
@@ -1228,4 +1233,73 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 			t.Fatalf("a code finding was held: pending=%v %q", st.IssuesPending, c.Summary)
 		}
 	})
+}
+
+func TestRoleAcceptance(t *testing.T) {
+	files := fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+	checks := acceptance.Load(files, "coder", slog.Default())
+	for _, verdict := range []string{"met", "not_met missing regression test"} {
+		roles, ok := roleVerdicts(checks, "CODER-1 "+verdict)
+		if !ok || len(roles) != 1 {
+			t.Fatal(roles)
+		}
+		got := goalFindings("HOME-1", &GoalCheck{Overall: goalMet, RoleVerdicts: roles})
+		if verdict == "met" && len(got) != 0 || verdict != "met" && (len(got) != 1 || got[0].ID != "HOME-1:goal:role-CODER-1") {
+			t.Fatal(got)
+		}
+	}
+	if _, ok := roleVerdicts(checks, ""); ok {
+		t.Fatal("accepted missing verdict")
+	}
+	if _, ok := roleVerdicts(acceptance.Load(files, "planner", slog.Default()), ""); !ok {
+		t.Fatal("missing file blocked check")
+	}
+}
+
+func TestReconcilePriorRoleFailure(t *testing.T) {
+	prior := []Finding{{ID: "HOME-58:goal:role-CODER-1", Severity: SeverityMedium}}
+	for _, key := range []string{"HOME-58", "HOME-59"} {
+		for _, roles := range []map[string]string{nil, {"CODER-2": goalMet}, {"CODER-1": goalMet}} {
+			r := &Report{}
+			applyGoal(r, prior, "HOME", key, &GoalCheck{Counted: 1, Criteria: []GoalVerdict{{1, goalMet}}, Overall: goalMet, RoleVerdicts: roles})
+			want := StatusOpen
+			if verdict, configured := roles["CODER-1"]; !configured || verdict == goalMet {
+				want = StatusFixed
+			}
+			if len(r.Previous) != 1 || r.Previous[0].Status != want {
+				t.Fatalf("%s roles %v: %+v", key, roles, r.Previous)
+			}
+		}
+	}
+}
+
+func TestIncompleteRoleAnswerPreservesIssueBlocker(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MACSecret = func() (string, error) { return strings.Repeat("k", 32), nil }
+	e := h.engine()
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+	in := &inputs{issues: &IssueContext{digest: strings.Repeat("a", 64), Issue: &IssueEvidence{Key: "HOME-58"}}, roleChecks: []acceptance.Criterion{{ID: "CODER-1"}, {ID: "CODER-2"}, {ID: "CODER-3"}}}
+	h.k.goal = "CODER-3 not_met Missing regression coverage.\nCODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
+	var initial *GoalCheck
+	for _, phase := range []string{"initial", "confirmation"} {
+		g := e.goalCall(context.Background(), &e.cfg.Bindings[0], pr, in, "goal text", initial, e.log)
+		if g == nil || g.RoleVerdicts["CODER-1"] != goalUnclear || g.RoleVerdicts["CODER-2"] != goalMet {
+			t.Fatalf("%s: %+v", phase, g)
+		}
+		findings := goalFindings("HOME-58", g)
+		if len(findings) != 3 || findings[0].ID != "HOME-58:goal" || findings[0].Severity != SeverityHigh || findings[1].ID != "HOME-58:goal:role-CODER-1" {
+			t.Fatal(findings)
+		}
+		reasons, ok, err := selectedReasons(h.cfg.GoalTasks.(*FileGoalAudit), e.cfg.Bindings[0].repo(), 7, shaA, "HOME-58", g)
+		if !slices.Contains(reasons.Findings, "Overall: I read the issue.") {
+			t.Fatalf("wrong overall fallback: %v", reasons.Findings)
+		}
+		for _, want := range []string{"CODER-1 unclear: The goal reply omitted a valid, unique verdict for this role criterion.", "CODER-3 not_met Missing regression coverage."} {
+			if err != nil || !ok || !slices.Contains(reasons.Findings, want) || strings.Count(reasons.Reasons, want) != 1 {
+				t.Fatalf("%s missing %q: %+v, %v", phase, want, reasons, err)
+			}
+		}
+		h.k.goal = "CODER-1 invalid\nCODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
+		initial = g
+	}
 }
