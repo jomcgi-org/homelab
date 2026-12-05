@@ -15,7 +15,11 @@ BEGIN
         SELECT string_agg(format('public.%I', c.relname), ', ') INTO relations
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-          AND c.relname <> 'planner_run' AND NOT has_table_privilege(reader, c.oid, 'SELECT');
+          AND c.relname <> 'planner_run' AND NOT has_table_privilege(reader, c.oid, 'SELECT')
+          -- Skip a relation another role owns, such as an operator's ops_*
+          -- copy: the grant would fail and stop the migration. Unowned()
+          -- warns about these.
+          AND has_table_privilege(current_user, c.oid, 'SELECT WITH GRANT OPTION');
         IF relations IS NOT NULL THEN
             EXECUTE format('GRANT SELECT ON %s TO %I', relations, reader);
             made := made + 1;
