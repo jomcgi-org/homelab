@@ -18,7 +18,7 @@ except ModuleNotFoundError as error:
         and "--records-only" in sys.argv[1:]
     ):
         print(
-            "ci lint: invariant validation deferred to required CI. "
+            "ci: invariant validation deferred to required CI. "
             "Run ./bootstrap.sh to install PyYAML for local checks.",
             file=sys.stderr,
         )
