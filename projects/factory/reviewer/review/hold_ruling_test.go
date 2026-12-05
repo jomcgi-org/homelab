@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -116,9 +117,19 @@ func TestApplyRulingsMovesOnlyNamedOpenCriteria(t *testing.T) {
 	if f := findings["HOME-58:goal"]; f.Severity != SeverityHigh {
 		t.Errorf("stated problem = %+v, want high", f)
 	}
-	// A deferred ruling finding blocks nothing and goes to the follow-up list.
-	r := &Report{Findings: goalFindings("HOME-58", g)}
+	// A deferred ruling finding blocks nothing and goes to the follow-up
+	// list, even past MaxLow other low findings: the overflow files nothing.
+	r := &Report{}
+	for i := range MaxLow + 3 {
+		r.Findings = append(r.Findings, Finding{ID: "f" + strconv.Itoa(i) + ".go:style", Severity: SeverityLow, Title: "nit"})
+	}
+	r.Findings = append(r.Findings, goalFindings("HOME-58", g)...)
 	a := Assess(r, nil)
+	for _, f := range a.ExtraLow {
+		if strings.Contains(f.Title, "Arbiter ruling") {
+			t.Fatalf("a ruled criterion fell into the low overflow: %+v", f)
+		}
+	}
 	deferred := 0
 	for _, f := range a.Deferred {
 		if strings.Contains(f.Title, "Arbiter ruling") {
@@ -128,7 +139,8 @@ func TestApplyRulingsMovesOnlyNamedOpenCriteria(t *testing.T) {
 	if deferred != 2 {
 		t.Fatalf("deferred ruling findings = %d, want 2: %+v", deferred, a.Deferred)
 	}
-	if p := rulingPrompt(in); !strings.Contains(p, "- criterion 2: moved to a follow-up issue") || !strings.Contains(p, "- criterion 3: moved to a step after rollout") {
+	if p := rulingPrompt(in); !strings.Contains(p, "- criterion 2: moved to a follow-up issue") || !strings.Contains(p, "- criterion 3: moved to a step after rollout") ||
+		!strings.Contains(p, "a moved criterion never makes it addressed") || strings.Contains(p, "do not count") {
 		t.Fatalf("prompt = %q", p)
 	}
 }

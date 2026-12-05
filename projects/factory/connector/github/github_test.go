@@ -2078,6 +2078,30 @@ func TestReviewedBlocking(t *testing.T) {
 	}
 }
 
+func TestReviewedBlockingFindings(t *testing.T) {
+	encode := func(state string) string {
+		return "summary\n" + ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(state)) + ReviewStateSuffix
+	}
+	blocking, gated, incomplete, ok := ReviewedBlockingFindings(encode(`{"blocking":[{"id":"HOME-7:goal:criterion-2","severity":"medium","title":"x"}]}`))
+	if !ok || gated || incomplete || len(blocking) != 1 || blocking[0] != (ReviewedFinding{"HOME-7:goal:criterion-2", "medium"}) {
+		t.Fatalf("plain state = %+v gated=%v incomplete=%v ok=%v", blocking, gated, incomplete, ok)
+	}
+	if _, gated, _, ok := ReviewedBlockingFindings(encode(`{"blocking":[],"gate":{"paths":["REVIEW.md"]}}`)); !ok || !gated {
+		t.Fatal("a gate record did not read as gated")
+	}
+	if _, gated, _, ok := ReviewedBlockingFindings(encode(`{"blocking":[{"id":"human-gate","severity":"high"}]}`)); !ok || !gated {
+		t.Fatal("a human-gate finding did not read as gated")
+	}
+	if _, _, incomplete, _ := ReviewedBlockingFindings(encode(`{"blocking":[],"incomplete":true}`)); !incomplete {
+		t.Fatal("incomplete flag lost")
+	}
+	for _, bad := range []string{"no state", encode(`{"deferred":[]}`), encode(`not json`)} {
+		if _, _, _, ok := ReviewedBlockingFindings(bad); ok {
+			t.Fatalf("read a state from %q", bad)
+		}
+	}
+}
+
 func TestConditionalPRStateAndQuota(t *testing.T) {
 	const repo = "example-org/homelab"
 	srv := &conditionalServer{}

@@ -103,6 +103,8 @@ type HoldArbiter struct {
 	KagentNamespace string   `yaml:"kagentNamespace"`
 	KagentAgent     string   `yaml:"kagentAgent"`
 	Timeout         Duration `yaml:"timeout"`
+	// MaxInFlight bounds the rulings in flight at once; 0 selects 2.
+	MaxInFlight int `yaml:"maxInFlight"`
 }
 
 func (h *HoldArbiter) validate() error {
@@ -111,6 +113,9 @@ func (h *HoldArbiter) validate() error {
 	}
 	if h.Timeout < Duration(time.Minute) || h.Timeout > Duration(2*time.Hour) {
 		return fmt.Errorf("config: holdArbiter.timeout must be 1m to 2h")
+	}
+	if h.MaxInFlight < 0 || h.MaxInFlight > 10 {
+		return fmt.Errorf("config: holdArbiter.maxInFlight must be 0 (the default, 2) to 10")
 	}
 	return nil
 }

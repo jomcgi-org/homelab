@@ -1764,9 +1764,12 @@ connector:
   # reviewer's holdRulings, so the goal check trusts a relax ruling's issue
   # comment for the criteria it names. It stays off while arbiter.enabled
   # is off.
+  # At most `maxInFlight` rulings run at once; other holds wait their turn
+  # and keep their one ruling.
   holdArbiter:
     enabled: false
     timeout: 15m
+    maxInFlight: 2
   # PostgreSQL, provided outside the chart: a Secret in the broker's namespace
   # whose key DATABASE_URL owns the connector's database (it migrates it at
   # startup). `endpoints` are Cilium selectors for the connector's egress.

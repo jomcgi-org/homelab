@@ -215,6 +215,7 @@ GitHub tokens the broker mints for that ServiceAccount.
   "kagentNamespace" (include "factory.arbiterNamespace" .)
   "kagentAgent" "arbiter"
   "timeout" ($ha.timeout | default "15m")
+  "maxInFlight" (int ($ha.maxInFlight | default 2))
 ) }}
 {{- end }}
 {{- $configYAML := toYaml $config }}
