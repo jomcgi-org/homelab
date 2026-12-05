@@ -76,15 +76,13 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 	if status != "Canceled" && status != "Backlog" {
 		return rejection{}, nil
 	}
-	// Backlog alone does not establish a deferral. Without a transition
-	// date, earlier decisions and comments stay in tracker history only.
-	if status == "Backlog" && i.StatusSince.IsZero() {
-		return rejection{}, nil
-	}
 	var reason string
 	err := e.st.DB.QueryRowContext(ctx, `SELECT joe_words FROM joe_decision WHERE issue_key=$1 AND state='done' AND joe_words<>'' AND
  ((field='cancel' AND $2='Canceled' AND field_written_at >= $4) OR (field='defer' AND $2='Backlog' AND new_value=$3 AND field_written_at >= $4)) ORDER BY id DESC LIMIT 1`, i.Identifier, status, i.StartDate, i.StatusSince).Scan(&reason)
 	if err == nil {
+		if status == "Backlog" && i.StatusSince.IsZero() {
+			return rejection{summary: "Deferral (current transition date unavailable): " + reason}, nil
+		}
 		if status == "Canceled" && i.StatusSince.IsZero() {
 			return rejection{summary: "Last applied cancellation decision (current transition date unavailable): " + reason}, nil
 		}
@@ -141,6 +139,9 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 					fence = line[:len(line)-len(strings.TrimLeft(line, line[:1]))]
 					continue
 				}
+				for _, lead := range []string{"let's ", "we should ", "i want to ", "i'm ", "please "} {
+					line = strings.TrimPrefix(line, lead)
+				}
 				for _, prefix := range prefixes {
 					if strings.HasPrefix(line, prefix) {
 						return true
@@ -154,6 +155,9 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 			return rejection{}, err
 		}
 		if c != nil {
+			if status == "Backlog" && i.StatusSince.IsZero() {
+				return rejection{summary: "Deferral comment (current transition date unavailable): " + c.Body}, nil
+			}
 			if status == "Canceled" && i.StatusSince.IsZero() {
 				return rejection{summary: "Historical cancellation comment (current transition date unavailable): " + c.Body}, nil
 			}
@@ -702,7 +706,7 @@ type TriageRanked struct {
 
 // triageRanked reads the first limit ranked index rows.
 func triageRanked(ctx context.Context, q queryer, limit int) ([]TriageRanked, error) {
-	rows, err := q.QueryContext(ctx, `SELECT rank,issue_key,coalesce(priority,''),coalesce(size,''),coalesce(summary,title)
+	rows, err := q.QueryContext(ctx, `SELECT rank,issue_key,coalesce(priority,''),coalesce(size,''),CASE WHEN rejected THEN title ELSE coalesce(summary,title) END
  FROM triage_index WHERE rank IS NOT NULL ORDER BY rank,issue_id LIMIT $1`, limit)
 	if err != nil {
 		return nil, err

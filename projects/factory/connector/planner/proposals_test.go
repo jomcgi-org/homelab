@@ -297,12 +297,16 @@ func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
 		Issue     string
 		Rationale string
 		Reason    string
-	}{"HOME-12", "Wait until documentation ships.", "Documentation now covers this API in [the reference](" + source + ")."}
+	}{"HOME-12", "Wait until documentation ships.", "Documentation is now published at " + source}
 	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
 		t.Fatal("lost balanced parentheses")
 	}
 	if p.AnswersRejection("HOME-12", p.Override.Rationale, "See [original]("+source+").") {
 		t.Fatal("old source accepted")
+	}
+	p.Override.Reason = "The documentation is still unpublished at " + source
+	if p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("unmet shipping condition accepted")
 	}
 	p.Override.Rationale = "Cancel until upstream ships."
 	p.Override.Reason = "Version 4 is now generally available at " + source

@@ -47,7 +47,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Unix(1, 0)}
 	v.its.extraAssignees = append(v.its.extraAssignees, itsaplan.Assignee{Kind: "member", Username: "joesessions", UserID: "sessions-id"})
-	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nWait until the upstream release."}}
+	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nLet's wait until the upstream release."}}
 	// The feed is newest first. Both accounts represent the same maintainer.
 	currentComments := append([]itsaplan.FeedItem(nil), v.its.decisionComments...)
 	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})
@@ -181,6 +181,9 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 
 	// A day without changes still sends the ranking, with no comment.
 	comments := len(v.its.Comments())
+	if _, err := v.st.DB.Exec(`UPDATE triage_index SET status='Backlog',rejected=true,summary='Private deferral rationale' WHERE issue_key='HOME-2'`); err != nil {
+		t.Fatal(err)
+	}
 	v.clk.Advance(24 * time.Hour)
 	for range 3 {
 		v.tick(v.e)
@@ -336,7 +339,8 @@ func TestHistoricalBacklogDeferral(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rejected bool
-		if err := v.st.DB.QueryRow("SELECT rejected FROM triage_index WHERE issue_key='HOME-19'").Scan(&rejected); err != nil || rejected {
+		var reason string
+		if err := v.st.DB.QueryRow("SELECT rejected, coalesce(summary,'') FROM triage_index WHERE issue_key='HOME-19'").Scan(&rejected, &reason); err != nil || rejected != since.IsZero() || (rejected && !strings.Contains(reason, "Wait until upstream ships.")) {
 			t.Fatalf("since %v rejected %v: %v", since, rejected, err)
 		}
 	}

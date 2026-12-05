@@ -254,6 +254,7 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		accepted                             bool
 	}{
 		{"no override", "", "", "", false},
+		{"condition still unmet", "Cancel until documentation ships.", "The documentation is still unpublished at https://example.org/doc", "", false},
 		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
 		{"unrelated cited change", "Cancel until documentation ships.", "The network now supports routing at https://example.org/routing", "", false},
 		{"different decision", "A different decision", "Documentation is published at https://example.org/doc", "", false},

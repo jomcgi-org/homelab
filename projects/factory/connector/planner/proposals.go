@@ -34,7 +34,14 @@ type Proposal struct {
 	Cause  string `json:",omitempty"`
 }
 
-var releaseAnnouncement = regexp.MustCompile(`(?i)\b(is (now )?generally available|has (now )?shipped|has been released|was released)\b`)
+// Automatic overrides recognize complete affirmative statements. Other
+// conditions stay held until the maintainer changes the tracker decision.
+var (
+	docShipping            = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until (?:the )?(?:documentation|docs|manual) ships[.!]?$`)
+	upstreamShipping       = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until upstream ships[.!]?$`)
+	documentationPublished = regexp.MustCompile(`(?i)^(?:the )?(?:upstream )?(?:documentation|docs|manual) (?:is |are |has been |have been )(?:now )?published(?: at)?$`)
+	upstreamReleased       = regexp.MustCompile(`(?i)^(?:version [0-9]+(?:\.[0-9]+)*|upstream) (?:is (?:now )?generally available|has (?:now )?shipped|has been released|was released)(?: at)?$`)
+)
 
 var sourceURL = regexp.MustCompile(`(?i)https://[^[:space:]<>"'\[\]\\]+`)
 
@@ -133,20 +140,16 @@ func (p Proposal) AnswersRejection(key, rationale, description string) bool {
 	if o == nil || o.Issue != key || o.Rationale != rationale {
 		return false
 	}
-	// Bind the explanation to the selected decision by its exact rationale.
-	// Allow it to describe the changed condition in the planner's own words.
-	explanation := strings.TrimSpace(strings.ReplaceAll(sourceURL.ReplaceAllString(o.Reason, ""), rationale, ""))
-	// Ground the change in the disputed subject. Citation text and an echoed
-	// rationale cannot contribute terms to this comparison.
-	grounds := subjectWords(sourceURL.ReplaceAllString(rationale, ""))
-	answered := grounds["upstream"] && grounds["ship"] && len(grounds) == 2 && releaseAnnouncement.MatchString(explanation)
-	for word := range subjectWords(explanation) {
-		if grounds[word] {
-			answered = true
-			break
-		}
+	// The citation must follow the claim. Keeping the full statement in
+	// the match prevents a hypothetical or negated change from passing.
+	claim, citation, found := strings.Cut(strings.TrimSpace(o.Reason), "https://")
+	if !found || !slices.Contains(p.Evidence, "https://"+citation) {
+		return false
 	}
-	if !answered || len(strings.Fields(explanation)) < 4 {
+	claim = strings.TrimSpace(claim)
+	condition := strings.TrimSpace(rationale)
+	if !(docShipping.MatchString(condition) && documentationPublished.MatchString(claim) ||
+		upstreamShipping.MatchString(condition) && upstreamReleased.MatchString(claim)) {
 		return false
 	}
 	previous := citedSources(description + " " + rationale)
