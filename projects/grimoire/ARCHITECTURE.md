@@ -48,6 +48,8 @@ Each block lists routes relative to its prefix. Identical paths on different ups
 
 The FastAPI package at `projects/grimoire/api/grimoire` serves the following reads. Image streaming is planned separately.
 
+The same app serves the corpus views: the client-side Svelte bundle at `projects/grimoire/web/corpus`, with the paths of "Page ownership" at the root of the corpus host ([README](web/corpus/README.md)). Its fallback returns the bundle's shell for a view path and never answers under `/api`.
+
 ```text
 GET /adventures
 GET /adventures/{adventure_id}

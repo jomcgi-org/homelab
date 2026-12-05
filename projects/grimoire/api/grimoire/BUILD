@@ -67,6 +67,19 @@ py_test(
     ],
 )
 
+# The corpus views: the fallback with an invented bundle, then the real Vite
+# build of //projects/grimoire/web/corpus.
+py_test(
+    name = "corpus_web_test",
+    srcs = ["corpus_web_test.py"],
+    data = ["//projects/grimoire/web/corpus:build"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
 py_test(
     name = "dice_test",
     srcs = ["dice_test.py"],
