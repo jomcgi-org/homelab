@@ -68,7 +68,7 @@ issue key in `issue`, the full current rejection reason in `rationale`, and the 
 and new evidence URL in `reason`. A candidate override can describe an explicit documentation publication or upstream release that answers the corresponding shipping condition. For a decision comment, copy the full comment into `rationale`. Admission compares the affirmative statement to the disposition line within that comment. Put the affirmative statement first and its HTTPS citation last. After checking the evidence, Joe confirms it in a later, unedited comment on the rejected issue using `Confirm override <fingerprint>: <exact reason including URL>`. Admission holds the proposal until it finds that confirmation. Other conditions stay held for a maintainer to update the tracker. The URL must also occur in the proposal evidence
 and be absent from the earlier description and rejection reason. The connector compares the
 live issue title, shared subject terms corroborated by evidence sources, configured fingerprint mapping and planner marker before
-reserving a proposal. Semantic comparisons also require planner judgment.
+reserving a proposal and again before claiming its create attempt. The latest qualifying decision or original maintainer directive supplies the reason for both checks. Semantic comparisons also require planner judgment.
 
 **Queue.** In one admission pass, at most `triageQueue` (default 15)
 indexed runs pass, taken in rank order, pins included. The queue is the

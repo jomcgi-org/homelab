@@ -191,6 +191,14 @@ func DispositionLines(body, status string) []string {
 					continue
 				}
 			}
+			if status != "Canceled" {
+				for _, subject := range []string{"this can ", "it can ", "this issue can "} {
+					if strings.HasPrefix(line, subject+"wait until ") || strings.HasPrefix(line, subject+"wait for ") {
+						line = strings.TrimPrefix(line, subject)
+						break
+					}
+				}
+			}
 			for _, prefix := range prefixes {
 				if strings.HasPrefix(line, prefix) {
 					lines = append(lines, line)

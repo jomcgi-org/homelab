@@ -80,17 +80,9 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 	var reason string
 	var written time.Time
 	err := e.st.DB.QueryRowContext(ctx, `SELECT joe_words,field_written_at FROM joe_decision WHERE issue_key=$1 AND state='done' AND joe_words<>'' AND
- ((field='cancel' AND $2='Canceled' AND field_written_at >= $4) OR (field='defer' AND $2='Backlog' AND new_value=$3 AND field_written_at >= $4)) ORDER BY id DESC LIMIT 1`, i.Identifier, status, i.StartDate, i.StatusSince).Scan(&reason, &written)
-	if err == nil {
-		if status == "Backlog" && i.StatusSince.IsZero() {
-			return rejection{summary: "Deferral (current transition date unavailable): " + reason}, nil
-		}
-		if status == "Canceled" && i.StatusSince.IsZero() {
-			return rejection{summary: "Last applied cancellation decision (current transition date unavailable): " + reason}, nil
-		}
-		return rejection{summary: reason, current: true, decidedAt: written}, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+ ((field='cancel' AND $2='Canceled' AND field_written_at >= $4) OR (field='defer' AND $2='Backlog' AND new_value=$3 AND field_written_at >= $4)) ORDER BY field_written_at DESC,id DESC LIMIT 1`, i.Identifier, status, i.StartDate, i.StatusSince).Scan(&reason, &written)
+	hasApplied := err == nil
+	if !hasApplied && !errors.Is(err, sql.ErrNoRows) {
 		return rejection{}, err
 	}
 	maintainers := maintainerIDs(project)
@@ -133,15 +125,26 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 			return rejection{}, err
 		}
 		if c != nil && decision {
-			if status == "Backlog" && i.StatusSince.IsZero() {
-				return rejection{summary: "Deferral comment (current transition date unavailable): " + c.Body}, nil
-			}
-			if status == "Canceled" && i.StatusSince.IsZero() {
-				return rejection{summary: "Historical cancellation comment (current transition date unavailable): " + c.Body}, nil
-			}
 			at, _ := time.Parse(time.RFC3339Nano, c.CreatedAt)
-			return rejection{summary: c.Body, current: true, decidedAt: at}, nil
+			if !hasApplied || at.After(written) {
+				if status == "Backlog" && i.StatusSince.IsZero() {
+					return rejection{summary: "Deferral comment (current transition date unavailable): " + c.Body}, nil
+				}
+				if status == "Canceled" && i.StatusSince.IsZero() {
+					return rejection{summary: "Historical cancellation comment (current transition date unavailable): " + c.Body}, nil
+				}
+				return rejection{summary: c.Body, current: true, decidedAt: at}, nil
+			}
 		}
+	}
+	if hasApplied {
+		if status == "Backlog" && i.StatusSince.IsZero() {
+			return rejection{summary: "Deferral (current transition date unavailable): " + reason}, nil
+		}
+		if status == "Canceled" && i.StatusSince.IsZero() {
+			return rejection{summary: "Last applied cancellation decision (current transition date unavailable): " + reason}, nil
+		}
+		return rejection{summary: reason, current: true, decidedAt: written}, nil
 	}
 	if status == "Canceled" {
 		return rejection{summary: "Canceled in tracker; rationale unavailable."}, nil

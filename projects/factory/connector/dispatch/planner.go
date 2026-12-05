@@ -377,6 +377,25 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 		if req.ColumnID <= 0 {
 			return errors.New("planner disposition has no column")
 		}
+		// Reservations can outlive the decision used at admission.
+		proposal := planner.Proposal{Title: title, Body: description, Fingerprint: fp}
+		if _, rest, ok := strings.Cut(description, "\n\n"+planner.EvidenceOpen+"\n> "); ok {
+			raw, _, _ := strings.Cut(rest, "\n"+planner.EvidenceClose)
+			var original planner.Proposal
+			if json.Unmarshal([]byte(raw), &original) == nil && original.Fingerprint == fp {
+				proposal = original
+			}
+		}
+		covered, err := e.plannerCovered(ctx, "filing/"+run+"/"+fp, []planner.Proposal{proposal})
+		if err != nil && !errors.Is(err, errTriageRefusal) {
+			return err
+		}
+		if covered[fp] || errors.Is(err, errTriageRefusal) {
+			return e.w.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET closed_at=now(),filing_stopped=true WHERE run_id=$1 AND fingerprint=$2 AND NOT create_started AND issue_key IS NULL AND closed_at IS NULL`, run, fp)
+				return err
+			})
+		}
 		if err := call.begin(ctx, "CreateIssue", b.ItsaplanProject); err != nil {
 			return err
 		}

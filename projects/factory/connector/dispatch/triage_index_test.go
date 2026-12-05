@@ -348,4 +348,14 @@ func TestHistoricalBacklogDeferral(t *testing.T) {
 			t.Fatalf("since %v rejected %v: %v", since, rejected, err)
 		}
 	}
+	issue.StatusSince = time.Unix(1, 0)
+	const latest = "This can wait until the next release."
+	v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-04-01T00:00:00Z", Body: latest}}, v.its.decisionComments...)
+	if _, err := v.e.TriageSnapshot(v.ctx, "latest-disposition", 25); err != nil {
+		t.Fatal(err)
+	}
+	var reason string
+	if err := v.st.DB.QueryRow("SELECT rejection_reason FROM triage_index WHERE issue_key='HOME-19' AND rejected").Scan(&reason); err != nil || reason != latest {
+		t.Fatalf("latest reason %q: %v", reason, err)
+	}
 }

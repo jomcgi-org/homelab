@@ -307,7 +307,7 @@ func (s *Store) ReliabilityEvidence(ctx context.Context, q ReliabilityEvidenceQu
 		return nil, fmt.Errorf("reliability evidence: model checks: %w", err)
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT issue_key, title FROM triage_index
- WHERE starts_with(issue_key, $1) AND (starts_with(title, 'incident:') OR starts_with(title, 'conform:'))
+ WHERE status <> 'Canceled' AND starts_with(issue_key, $1) AND (starts_with(title, 'incident:') OR starts_with(title, 'conform:'))
  ORDER BY issue_id DESC LIMIT $2`, q.Project+"-", evidenceRows)
 	if err != nil {
 		return nil, err

@@ -128,10 +128,10 @@ func TestReliabilityEvidenceEmptyAndBounded(t *testing.T) {
 		t.Fatalf("empty snapshot = %s", raw)
 	}
 	// An index with open issues and no check failure says so.
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO triage_index(issue_key, issue_id, title, status, description_sha256) VALUES ('HOME-9', 9, 'Fix a thing', 'Todo', 'x')`); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO triage_index(issue_key, issue_id, title, status, description_sha256) VALUES ('HOME-9', 9, 'Fix a thing', 'Todo', 'x'), ('HOME-10', 10, 'conform: canceled report', 'Canceled', 'x')`); err != nil {
 		t.Fatal(err)
 	}
-	if e, err = st.ReliabilityEvidence(ctx, q); err != nil || e.ModelChecks.Status != "none" || e.ModelChecks.Count != 0 {
+	if e, err = st.ReliabilityEvidence(ctx, q); err != nil || e.ModelChecks.Status != "none" || e.ModelChecks.Count != 0 || len(e.Reports) != 0 {
 		t.Fatalf("model check failures = %+v: %v", e.ModelChecks, err)
 	}
 	// Full lists of the longest rows shrink until the snapshot fits.

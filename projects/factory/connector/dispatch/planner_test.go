@@ -324,13 +324,8 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 			if (v.its.activationCreates == 1) != tc.accepted {
 				t.Fatalf("creates %d", v.its.activationCreates)
 			}
-			wantPages := 1
-			if tc.name == "historical decision" {
-				wantPages = 0
-			}
-
 			var n int
-			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND operation='decision_comments' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND operation='decision_comments' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != 1 {
 				t.Fatalf("journal count %d: %v", n, err)
 			}
 		})
@@ -389,5 +384,22 @@ func TestShelvedIssueRefusesExactTitle(t *testing.T) {
 				t.Fatalf("deduplicated=%d reserved=%d created=%d: %v", deduplicated, reservations, v.its.activationCreates, err)
 			}
 		})
+	}
+}
+
+func TestFilingChecksDecisionAfterReservation(t *testing.T) {
+	v := plannerFixture(t)
+	v.its.activationCreateErr = &itsaplan.HTTPError{Status: 403}
+	v.tick(v.e)
+	v.its.activationCreateErr = nil
+	if _, err := v.st.DB.Exec("UPDATE planner_proposal SET next_attempt=now()"); err != nil {
+		t.Fatal(err)
+	}
+	v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "This can wait until the release."}}
+	v.tick(v.e)
+	var stopped bool
+	if err := v.st.DB.QueryRow("SELECT filing_stopped AND NOT create_started FROM planner_proposal WHERE run_id='r'").Scan(&stopped); err != nil || !stopped || v.its.activationCreates != 0 {
+		t.Fatalf("stopped=%v creates=%d err=%v", stopped, v.its.activationCreates, err)
 	}
 }
