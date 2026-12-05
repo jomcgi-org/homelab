@@ -243,3 +243,11 @@ func TestMixedFocusedQueueReads(t *testing.T) {
 		}
 	}
 }
+
+func TestClosedAfterListingGetsNoNewCheck(t *testing.T) {
+	h := newPR7Harness(t)
+	h.gh.closeAfterPage = [2]int{1, 7}
+	e, ctx, _ := h.start()
+	e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true}})
+	failIf(t, h.gh.check(shaA) != nil, "created a check after closure")
+}

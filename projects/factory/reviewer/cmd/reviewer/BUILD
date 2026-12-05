@@ -38,6 +38,7 @@ go_test(
     name = "reviewer_test",
     srcs = ["wake_test.go"],
     embed = [":reviewer_lib"],
+    visibility = ["//projects/factory/connector/dispatch:__pkg__"],
     deps = [
         "//projects/factory/reviewer/review",
         "@com_github_lib_pq//:pq",

@@ -61,7 +61,7 @@ func (e *Engine) authorApproved(ctx context.Context, b *Binding, pr github.PullR
 	text := encodeState(st)
 	u := &CommentUpdate{Verdict: VerdictApproved, Headline: authorApprovedTitle, Note: who, Gate: gate}
 	started := now.UTC()
-	created, err := e.createReviewVerdict(ctx, b, github.CheckRunWrite{
+	created, err := e.createReviewVerdict(ctx, b, pr, github.CheckRunWrite{
 		Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
 		Status: "completed", Conclusion: ConclusionSuccess, StartedAt: &started, CompletedAt: &started,
 		Output: &github.CheckRunOutput{
