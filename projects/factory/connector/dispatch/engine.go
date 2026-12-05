@@ -102,6 +102,7 @@ type Agent struct {
 // Binding is a repository binding, the agent keys that may deliver it and
 // its review policy.
 type Binding struct {
+	LiveObserveReads bool
 	ComplexityMap    provenance.ComplexityMap
 	CriteriaHoldFrom time.Time
 	Arms             []provenance.Arm
@@ -1834,7 +1835,7 @@ func (e *Engine) issueBrief(ctx context.Context, r *store.Run, wi *store.WorkIte
 		})
 		return "", errors.Join(fmt.Errorf("issue brief required before opening a session: %w", err), noticeErr)
 	}
-	return renderIssueBrief(e.gh != nil, issueBriefIntro, wi.IssueKey, issue, attachments), nil
+	return e.sessionBrief(ctx, e.binding(wi.BindingName), issueBriefIntro, wi.IssueKey, issue, attachments)
 }
 
 // hasIssueBrief distinguishes recorded issue text from legacy unavailable
@@ -2570,6 +2571,20 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				}
 				// Capture the complete answer before the tracker output limit can hide a second verdict.
 				if verdict := activationOutcome(answer); verdict != "" {
+					b := e.binding(wi.BindingName)
+					if r.Connector() && verdict == "not activated" && b != nil && !b.LiveObserveReads {
+						followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID)
+						if err != nil {
+							return err
+						}
+						if followup {
+							body := "Activation verifier handoff from the worker:\n\n" + clip(res.Output, 2000)
+							key := fmt.Sprintf("comment/activation-handoff/%d", a.ID)
+							if err := e.st.Enqueue(ctx, tx, store.OutboxComment, key, r.ID, "", commentPayload{IssueID: wi.IssueID, Body: body, Once: true}); err != nil {
+								return err
+							}
+						}
+					}
 					if _, err := tx.ExecContext(ctx, "UPDATE delivery_attempt SET activation_verdict=$1 WHERE id=$2", verdict, a.ID); err != nil {
 						return err
 					}

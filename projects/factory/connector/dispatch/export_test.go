@@ -55,7 +55,7 @@ func (e *Engine) ConsumePlannerResultOffline(ctx context.Context) error {
 const OutboxMaxTries = outboxMaxTries
 
 // ActivationVerdictBrief is the verdict contract sent to activation workers.
-const ActivationVerdictBrief = activationVerdictBrief
+const ActivationVerdictBrief = activationBrief
 
 // ApplyTriageDelivery runs pending grant_round and recut actions (HOME-566).
 func (e *Engine) ApplyTriageDelivery(ctx context.Context) error { return e.applyTriageDelivery(ctx) }

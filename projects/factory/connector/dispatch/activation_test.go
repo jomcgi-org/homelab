@@ -1534,6 +1534,7 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 	} {
 		t.Run(tc.answer, func(t *testing.T) {
 			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].LiveObserveReads = true
 			v.pendingActivation()
 			v.poll()
 			v.its.moveTo(1001, 2, "")
@@ -1541,7 +1542,8 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 			v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
 			v.tick(v.e)
 			sends := v.kg.Sends()
-			if !strings.Contains(sends[len(sends)-1].msg.Parts[0].Text, dispatch.ActivationVerdictBrief) {
+			text := sends[len(sends)-1].msg.Parts[0].Text
+			if !strings.Contains(text, dispatch.ActivationVerdictBrief) || strings.Contains(text, "## Before your final message") {
 				t.Fatal("activation worker missing verdict instructions")
 			}
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, tc.answer, nil)

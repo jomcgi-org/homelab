@@ -1,5 +1,8 @@
 {{- /* invariant: FACT-1 */ -}}
 {{- /* invariant: FACT-2 */ -}}
+{{- define "factory.liveObserveReads" -}}
+{{- if and .root.Values.observe.enabled .root.Values.discord.bridge.enabled (ne .binding.agent "planner") (index (.root.Values.observe.repositoryReads | default dict) (.binding.name | default "")) (or .coder (eq .binding.agent "reviewer")) -}}true{{- end -}}
+{{- end -}}
 {{/* Shared coding and review binding resources. Keep the caller's source file stable. */}}
 {{- define "factory.bindingResources" -}}
 {{- $r := .binding }}
@@ -44,7 +47,7 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled }}
 {{- $repoReads := and (ne $r.agent "planner") (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
 {{- $reads := list }}
-{{- if and $observed $repoReads (or .coder (eq $r.agent "reviewer")) }}
+{{- if include "factory.liveObserveReads" . }}
 {{- $reads = list "metrics" "alerts" "rollout_status" "k8s_get" "logs" }}
 {{- end }}
 {{- if and $observed .coder $r.ciLog ($.Values.observe.buildbuddy | default dict).enabled (or $repoReads (include "factory.discordToolAtespaces" $ | fromJsonArray)) }}

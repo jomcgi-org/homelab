@@ -357,6 +357,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
 			ComplexityMap:     b.ComplexityMap,
+			LiveObserveReads:  b.LiveObserveReads,
 			CriteriaHoldFrom:  b.CriteriaHoldFrom,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,

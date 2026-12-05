@@ -302,7 +302,10 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 	if err != nil {
 		return err
 	}
-	prompt := renderIssueBrief(e.gh != nil, e.holdResumeIntro(ctx, wi, since), wi.IssueKey, issue, nil)
+	prompt, err := e.sessionBrief(ctx, b, e.holdResumeIntro(ctx, wi, since), wi.IssueKey, issue, nil)
+	if err != nil {
+		return err
+	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var queued []int64
 		var hasQueued bool
@@ -3782,7 +3785,10 @@ func (e *Engine) replacementContext(ctx context.Context, wi *store.WorkItem, b *
 	if err != nil {
 		return "", err
 	}
-	brief := renderIssueBrief(e.gh != nil, s.String(), wi.IssueKey, issue, attachments)
+	brief, err := e.sessionBrief(ctx, b, s.String(), wi.IssueKey, issue, attachments)
+	if err != nil {
+		return "", err
+	}
 	s.Reset()
 	s.WriteString(brief)
 	if e.gh == nil {

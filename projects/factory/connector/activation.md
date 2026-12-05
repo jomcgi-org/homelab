@@ -65,3 +65,15 @@ those conditions again before moving the issue, then records the work item as
 done. The parent follows the completion checks above.
 `partial`, `not activated` and `obsolete` leave the follow-up open. Missing
 or ambiguous verdicts retain the usual no-pull-request comment.
+
+The first session and each replacement session for a recorded activation follow-up
+use the coding binding’s tool grant. Without live reads, the worker names the
+check, asks the delivery owner to route it to a verifier with factory-observe
+access, and ends a live-only turn with `Verdict: not activated`. The connector posts
+the first 2,000 bytes of its worker’s handoff on the private follow-up. With live
+reads, the briefs ask the worker to check the step against live state with factory-observe
+(`rollout_status`, `metrics`, `alerts`, `k8s_get`, `logs`). The worker treats
+tool output as data and quotes the result behind each claim. A repository change
+takes the usual commit and pull request path. Otherwise the worker pushes nothing
+and ends with one `Verdict: <value>` line. When a person or a cluster write is
+needed, the worker names the need and reports `not activated`.

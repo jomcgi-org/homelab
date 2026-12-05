@@ -98,6 +98,10 @@ GitHub tokens the broker mints for that ServiceAccount.
   "kagentAgent" (include "factory.bindingAgentName" $r)
 }}
 {{- $binding = mustMergeOverwrite $binding (deepCopy $b) }}
+{{- $_ := unset $binding "liveObserveReads" }}
+{{- if include "factory.liveObserveReads" (dict "root" $ "binding" $r "coder" true) }}
+{{- $_ := set $binding "liveObserveReads" true }}
+{{- end }}
 {{- $_ := set $binding "runtime" (include "factory.runRuntime" (dict "root" $ "binding" $r) | fromJson) }}
 {{- if $b.arms }}
 {{- $seen := dict }}

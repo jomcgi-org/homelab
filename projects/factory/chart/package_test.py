@@ -116,11 +116,11 @@ def test_packaged_render_matches_the_source_with_published_images(
 ) -> None:
     archive, values = package
     published = yaml.safe_load((values / "values.yaml").read_text())
-    # Exercise the values as shipped and the staged repository-read activation.
+    # Exercise the values as shipped and the repository-read rollback.
     settings = (
-        ["--set", "observe.repositoryReads.homelab=true"]
+        []
         if enable_repository_reads
-        else []
+        else ["--set", "observe.repositoryReads.homelab=false"]
     )
     overrides = settings.copy()
     pinned = settings.copy()
