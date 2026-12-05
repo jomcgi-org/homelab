@@ -552,9 +552,25 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
 			gated: "policy/INVARIANTS.yaml",
 		},
-		"unproven test changed": {
+		"unproven test changed without a move to live": {
 			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "//a:a_test", "//a:other_test", 1)},
 			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"unproven test dropped without a move to live": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"unproven to retired with a new test": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(baseInvariants, "unproven", "retired", 1), "//a:a_test", "//a:other_test", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"move to live with a new test and statement": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(strings.Replace(baseInvariants, "unproven", "live", 1), "//a:a_test", "//a:proof_test", 1), "one repository", "any repository", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
 		},
 		"new invariant file": {
 			head:  map[string]string{"new/INVARIANTS.yaml": baseInvariants},
