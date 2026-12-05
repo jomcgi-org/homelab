@@ -972,3 +972,11 @@ approach routes around Lochaber, Glencoe, Creag Meagaidh, the Northern
 and Southern Cairngorms, and Torridon. The note gives the area name and
 a link to its SAIS avalanche forecast. The connector makes no avalanche
 assessment, and the link has no effect on the walk verdict.
+
+### Why camping advice uses snapshot membership
+
+The writers classify walk starts and dark-sky sites once per snapshot. Using
+that classification with the requested day keeps plan and check consistent
+across the LLTNP season boundary. An explicit null zone means the point was
+checked and falls outside the zones. Older snapshots omit the fields, so the
+connector omits the note when the location has not been classified.
