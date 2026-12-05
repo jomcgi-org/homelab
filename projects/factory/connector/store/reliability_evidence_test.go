@@ -185,3 +185,23 @@ func TestModelCheckTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestEncodeTrimsOnlyConformReport(t *testing.T) {
+	e := store.ReliabilityEvidence{Conform: "reported", Unavailable: map[string]string{}, Reports: []store.ReliabilityReport{
+		{Kind: "incident"}, {Kind: "conform", Reason: strings.Repeat("x", store.MaxReliabilityEvidenceBytes)},
+	}}
+	raw, err := e.Encode(store.MaxReliabilityEvidenceBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got store.ReliabilityEvidence
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Reports) != 1 || got.Reports[0].Kind != "incident" || got.Conform != store.ValueUnavailable || !strings.Contains(got.Unavailable["conform"], "size limit") {
+		t.Fatalf("trimmed evidence: %+v", got)
+	}
+	if e.Conform != "reported" || len(e.Reports) != 2 || len(e.Unavailable) != 0 {
+		t.Fatal("Encode mutated original evidence")
+	}
+}
