@@ -492,6 +492,7 @@ connector:
       perRun: 1
       cron: "0 * * * *"
       actions: [delegate, set_priority, move, cancel, split, grant_round, recut, index, rank]
+      applyActions: [set_priority]
       prompt: >-
         Triage the HOME board. The connector appends the exact output format.
         Return an object with actions, proposals and cards arrays. Index lists every

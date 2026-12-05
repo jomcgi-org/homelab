@@ -911,6 +911,14 @@ test("restore an audited legacy priority only while its change is current", asyn
   expect((await f.read()).priority).toBe("high");
 });
 
+test("triage split refuses an open issue in progress", async () => {
+  const f = await boardFixture();
+  const started = f.project.columns.find((c) => c.name === "In Progress")!;
+  await f.patch({ columnId: started.id });
+  await f.refused("split", "column");
+  expect((await f.read()).subtasks).toHaveLength(0);
+});
+
 test("triage split commits only parent text, its partition, hashes and blocking links once", async () => {
   const f = await boardFixture();
   await f.refused("split", "partition", { partition: [[1], [1]] });

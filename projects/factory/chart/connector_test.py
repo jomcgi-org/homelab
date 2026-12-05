@@ -195,10 +195,9 @@ def test_deploy_values_turn_the_connector_on() -> None:
         {k: v for k, v in job.items() if k not in ("cron", "prompt")}
         for job in deploy_values["connector"]["plannerSchedules"]
     ]
-    # The smoke job (HOME-40) files to Backlog and delegates nothing. The
-    # triage job (HOME-564) only records the actions it would take. The three
-    # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
-    # agent and the Fable job (HOME-1442) may delegate a fix.
+    triage = next(job for job in schedules if job["name"] == "triage")
+    assert "set_priority" in triage["actions"]
+    assert triage["applyActions"] == ["set_priority"]
     assert {job["name"]: job["ceiling"] for job in schedules} == {
         "triage": "backlog",
         "delivery-health": "delegate",
