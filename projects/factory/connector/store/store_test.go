@@ -794,7 +794,12 @@ INSERT INTO session_merge (binding_name, number, issue_key, pr_url, seen_at)
 INSERT INTO session_merge (binding_name, number, issue_key, pr_url, seen_at)
  VALUES ('home', 11, '', 'https://example.org/pull/11', now());
 INSERT INTO factory_private.session_merge_links (binding_name, number, linked_issue_keys)
- VALUES ('home', 10, ARRAY['HOME-2','OTHER-3']), ('home', 11, ARRAY['HOME-2']);
+ VALUES ('home', 10, ARRAY['HOME-2']), ('home', 11, ARRAY['HOME-2']);
+UPDATE factory_private.session_merge_links SET linked_issue_ids = ARRAY['3'] WHERE number = 10;
+INSERT INTO session_merge (binding_name, number, issue_key, pr_url, seen_at)
+ VALUES ('home',22,'','owned',now());
+INSERT INTO factory_private.session_merge_links (binding_name,number,linked_issue_keys)
+ VALUES ('home',22,'{}');
 INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
  VALUES ('HOME-1', 1, true), ('HOME-2', 2, false), ('OTHER-3', 3, true);
 INSERT INTO run (id, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt, attempt, state)
@@ -808,7 +813,7 @@ INSERT INTO session_merge (binding_name, number, issue_key, followup_key, follow
 INSERT INTO factory_private.session_merge_links (binding_name,number,linked_issue_keys)
  VALUES ('home',12,'{}'), ('home',13,'{}');
 INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state)
- VALUES (1,21,'n1','h1','open'), (2,22,'n2','h2','open')`); err != nil {
+ VALUES (1,21,'n1','h1','open'), (2,22,'n2','h2','merged'), (4,10,'n4','h4','merged')`); err != nil {
 		t.Fatal(err)
 	}
 	kinds := []string{
@@ -935,6 +940,16 @@ INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state)
  count(*) FILTER (WHERE dedupe_key LIKE 'fixture/2/%' OR dedupe_key LIKE 'comment/%/home/11/HOME-2') FROM outbox`).Scan(&hidden, &visible)
 		if err != nil || hidden != 0 || visible != 4*len(kinds)+7 {
 			t.Errorf("%s reads %d withheld and %d visible rows, err = %v", login, hidden, visible, err)
+		}
+		// The stored PR title can change after its merge scan.
+		if _, err := st.DB.Exec("UPDATE pull_request SET title='HOME-1' WHERE number=22"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow("SELECT EXISTS (SELECT FROM outbox WHERE dedupe_key='fixture/2/owned-pr')").Scan(&exposed); err != nil || exposed {
+			t.Fatalf("%s reads feedback for a withheld PR title: exposed=%t, err=%v", login, exposed, err)
+		}
+		if _, err := st.DB.Exec("UPDATE pull_request SET title='visible' WHERE number=22"); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

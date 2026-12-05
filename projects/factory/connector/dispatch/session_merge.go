@@ -311,6 +311,8 @@ func (e *Engine) scanSessionMerges(ctx context.Context, b *Binding, now time.Tim
 	return errors.Join(errs...)
 }
 
+var numericIssuePath = regexp.MustCompile(`(?i)/issues?/([0-9]+)`)
+
 // scanSessionPR records one merged PR once and returns the "repo#N/KEY"
 // pairs it queued.
 func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRequest, now time.Time, via string, bodyOnly bool) ([]string, error) {
@@ -325,13 +327,6 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 	owned, err := e.st.FactoryOwnsPR(ctx, b.Name, pr.Number)
 	if err != nil {
 		return nil, err
-	}
-	if owned {
-		scanned.Reason = "factory work item"
-		return nil, e.w.Tx(ctx, func(tx *sql.Tx) error {
-			_, err := e.st.RecordSessionMerge(ctx, tx, scanned)
-			return err
-		})
 	}
 	texts := []string{pr.Title, pr.Body}
 	if !bodyOnly {
@@ -353,9 +348,21 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 	closes, related := ClosingKeys(texts...)
 	if !bodyOnly {
 		// PR links expose the title, body and commits, including prose and code blocks.
-		keys := closingKey.FindAllString(strings.ToUpper(strings.Join(texts, "\n")), -1)
+		text := strings.Join(texts, "\n")
+		keys := closingKey.FindAllString(strings.ToUpper(text), -1)
+		scanned.LinkedIssueIDs = []string{}
+		for _, match := range numericIssuePath.FindAllStringSubmatch(text, -1) {
+			scanned.LinkedIssueIDs = append(scanned.LinkedIssueIDs, match[1])
+		}
 		slices.Sort(keys)
 		scanned.LinkedIssueKeys = append([]string{}, slices.Compact(keys)...)
+	}
+	if owned {
+		scanned.Reason = "factory work item"
+		return nil, e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := e.st.RecordSessionMerge(ctx, tx, scanned)
+			return err
+		})
 	}
 	// Every text that can close an issue can also name its step.
 	pending := SessionActivation(texts...)

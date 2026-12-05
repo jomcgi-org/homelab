@@ -60,6 +60,7 @@ func (s *Store) FactoryOwnsPR(ctx context.Context, binding string, number int) (
 
 // SessionMerge is one (PR, issue) row.
 type SessionMerge struct {
+	LinkedIssueIDs  []string
 	LinkedIssueKeys []string // All projects, recorded on the scan marker.
 	Binding         string
 	Number          int
@@ -92,8 +93,8 @@ func (s *Store) RecordSessionMerge(ctx context.Context, tx *sql.Tx, m SessionMer
 	}
 	if m.LinkedIssueKeys != nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO factory_private.session_merge_links
-			(binding_name, number, linked_issue_keys) VALUES ($1, $2, $3)`,
-			m.Binding, m.Number, pq.Array(m.LinkedIssueKeys))
+			(binding_name, number, linked_issue_keys, linked_issue_ids) VALUES ($1, $2, $3, $4)`,
+			m.Binding, m.Number, pq.Array(m.LinkedIssueKeys), pq.Array(m.LinkedIssueIDs))
 	}
 	return err == nil, err
 }
