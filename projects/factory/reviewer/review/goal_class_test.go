@@ -271,7 +271,7 @@ func TestGoalClassDecidesTheCheckAndItsWording(t *testing.T) {
 // the head holds only docs, and blocks again when a later head adds code.
 func TestGoalClassFollowsEachHead(t *testing.T) {
 	h, api := issueHarness(t)
-	api.issue.Description = "1. PRIVATE-ONE\n2. PRIVATE-TWO\n3. PRIVATE-THREE"
+	api.issue.Description = "Done when\n1. PRIVATE-ONE\n2. PRIVATE-TWO\n3. PRIVATE-THREE"
 	h.k.goal = classReply
 	e, ctx, _ := h.start()
 	review := func(sha string, files []github.PullRequestFile) (*fakeCheck, State) {

@@ -1797,6 +1797,7 @@ func TestGoalHistorySurvivesLegacyCapsAndOverflowAcrossRestart(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
 			h, api := issueHarness(t)
+			api.issue.Description = "Done when" + strings.Repeat("\n- Verify the result", maxCriteria)
 			answer := func(count int, verdict string) goalAnswer {
 				a := goalAnswer{Overall: verdict, Criteria: []GoalVerdict{}}
 				for n := range count {
@@ -5211,7 +5212,8 @@ func captureReviewSpans(t *testing.T) *tracetest.InMemoryExporter {
 
 func TestReviewTrace(t *testing.T) {
 	exporter := captureReviewSpans(t)
-	h, _ := issueHarness(t)
+	h, api := issueHarness(t)
+	api.issue.Description = "Done when\n1. Retry the operation"
 	secret, _ := testMACSecret()
 	h.k.goal = secret + "\n" + goalReply(`{"criteria":[{"criterion":1,"verdict":"met"}],"overall":"met"}`)
 	e, ctx, stop := h.start()
