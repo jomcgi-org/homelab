@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -160,7 +161,7 @@ func (s *Store) roundHistory(ctx context.Context, project string, from, to time.
 	}
 	rows, err = s.DB.QueryContext(ctx, `SELECT x.pull_request_id, x.head_sha, coalesce(x.tree_sha, ''), coalesce(x.parent_sha, ''),
  coalesce(x.failed_at, 'epoch'), coalesce(x.passed_at, 'epoch'), x.targets
- FROM ci_head x`+filter+` AND (x.failed_at IS NOT NULL OR x.passed_at IS NOT NULL) ORDER BY x.pull_request_id, x.head_sha LIMIT $4`, project, from, to, metricsScan*4)
+ FROM ci_head x`+filter+` ORDER BY x.pull_request_id, x.head_sha LIMIT $4`, project, from, to, metricsScan*4)
 	if err != nil {
 		return nil, fmt.Errorf("delivery metrics: ci: %w", err)
 	}
@@ -254,7 +255,7 @@ func roundCauses(prs []*prRounds) *RoundCauses {
 		c.Withdrawn += len(withdrawn)
 		c.DecisionCleared += len(decided)
 		classifyCI(p)
-		if len(p.ci) == 0 {
+		if !slices.ContainsFunc(p.ci, func(h ciRow) bool { return h.failed.Unix() > 0 || h.passed.Unix() > 0 }) {
 			c.CI.UnrecordedPRs++
 		} else {
 			c.CI.RecordedPRs++

@@ -398,7 +398,7 @@ type CIHead struct {
 // the first pass after it (or the first pass), and the head's tree. The delivery-metrics snapshot reads a
 // failure followed by a pass on the same tree as a flake.
 func (s *Store) RecordCIHead(ctx context.Context, c CIHead) error {
-	if !c.Failed && !c.Passed {
+	if !c.Failed && !c.Passed && c.Tree == "" && c.Parent == "" {
 		return nil
 	}
 	_, err := s.DB.ExecContext(ctx, `

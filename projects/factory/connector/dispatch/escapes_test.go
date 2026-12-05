@@ -454,6 +454,34 @@ func TestEscapedDefectScanPartialFix(t *testing.T) {
 	}
 }
 
+func TestEscapedDefectScanRotatesAfterRefusal(t *testing.T) {
+	v, first, merged := mergedDelivery(t)
+	f := &fixEnv{env: v, binding: v.cfg.Bindings[0].Binding, nextID: 500}
+	secondAt := merged.Add(time.Hour)
+	second := f.mergePR("HL-501", secondAt, 0, "second-merge")
+	g := pagedGitHub(v, merged, 2)
+	g.commits["second-merge"] = &github.CommitDetail{SHA: "second-merge", Files: []github.CommitChange{{Path: "a.go"}}}
+	g.blameErr = &github.RequestNotSentError{Cause: errors.New("rate limited")}
+	e := escapeEngine(t, v, g)
+	v.clk.Advance(merged.Add(16 * day).Sub(v.clk.Now()))
+	if err := e.EscapePass(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := readScan(t, v, first)
+	// Both merges are due again when the refusal backoff expires.
+	v.clk.Advance(time.Hour)
+	if err := e.EscapePass(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := readScan(t, v, first)
+	if before.bound == nil || after.bound == nil || !after.bound.Equal(*before.bound) || !after.checked.Equal(merged) || after.sha != before.sha || after.failures != 0 {
+		t.Fatalf("first scan before=%+v after=%+v", before, after)
+	}
+	if sc := readScan(t, v, second); sc.bound == nil || !sc.checked.Equal(secondAt) {
+		t.Fatalf("second scan: %+v", sc)
+	}
+}
+
 // A request that the client never sent, such as a rate-limit refusal, is no
 // failed read: the scan keeps its bound and its failure count, and the next
 // pass reads the same page.
