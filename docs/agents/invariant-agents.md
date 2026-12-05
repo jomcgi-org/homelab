@@ -16,6 +16,11 @@ delivers a proof with each row, not only a sentence.
 A proof counts only when it fails if the mechanism is removed. Each agent
 supplies that negative control with its proposal.
 
+Fable uses an **informal proof** to connect a reliability invariant to the
+implementation. It writes down why each step holds and tests any step it
+cannot justify from the code. The method comes from
+[Anthropic’s research on finding logic bugs](https://www.anthropic.com/research/finding-logic-bugs).
+
 ## One catalogue, three kinds of proof
 
 ```

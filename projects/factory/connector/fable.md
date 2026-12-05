@@ -9,7 +9,9 @@ job ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21
 The design is in [invariant agents](../../../docs/agents/invariant-agents.md).
 
 The deploy values turn the job on: the `fable` schedule runs on Mondays at
-04:35 UTC, with at most 2 proposals a week.
+04:35 UTC, with at most 2 proposals a week. Each run clones `main` and reads
+this file, so the first run after merge picks up a contract change.
+[Scheduled prompt](../deploy/values.yaml#L657-L660)
 
 ```mermaid
 flowchart TD
@@ -26,6 +28,15 @@ flowchart TD
   G -->|"valid"| T["HOME issue with a fixed title<br/>and fixed instructions.<br/>A coder builds the PR."]
   G -->|"no verdict, unknown verdict<br/>or bug without repro"| X["rejected and counted<br/>in the run's dropped total"]
 ```
+
+## Informal proof
+
+Before reading implementation code, collect the subsystem’s catalogue rows and
+spec invariants as hypotheses. Write a plain-language proof for each invariant
+you examine. Map each spec action to the code and cite the guard, effect and
+failure modes that justify each step. Turn every unsupported step into a test
+of the expected behaviour. Apply the existing evidence rules to its result
+and include the proof in the proposal evidence.
 
 ## What you read
 
