@@ -21,8 +21,7 @@ import yaml
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[3]
-# Bazel passes the packaged chart; a local run renders the chart directory.
-_CHART = Path(os.environ.get("FACTORY_CHART", _HERE.parent))
+_CHART = Path(os.environ.get("FACTORY_CHART", _HERE.parent / "Chart.yaml")).parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _ROOT / "projects/factory/deploy/values.yaml"))
 _GOLDEN = Path(os.environ.get("GATE_CONFIG", _HERE / "gate_config.json"))
 _HELM = os.environ.get("HELM_BIN", "helm")
@@ -42,12 +41,15 @@ _CONNECTOR_ROUTINE = {
 
 
 def _configs() -> dict[str, dict]:
-    out = subprocess.run(
+    result = subprocess.run(
         [_HELM, "template", "factory", str(_CHART), "-n", "kagent", "-f", str(_DEPLOY)],
         capture_output=True,
         text=True,
-        check=True,
-    ).stdout
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    out = result.stdout
     configs = {}
     for doc in yaml.safe_load_all(out):
         if not doc or doc.get("kind") != "ConfigMap":
