@@ -58,9 +58,9 @@ tar(
         "@everystate_linux_amd64//:everystate",
     ],
     mtree = [
-        "./usr/local/bin/everystate type=file mode=0755 content=$(execpath @everystate_linux_amd64//:everystate)",
-        "./usr/local/bin/model-server type=file mode=0755 content=$(execpath model-server)",
-        "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model)",
+        "./usr/local/bin/everystate type=file mode=0755 content=$(execpath @everystate_linux_amd64//:everystate) uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/model-server type=file mode=0755 content=$(execpath model-server) uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model) uid=0 gid=0 time=1672560000",
     ],
     visibility = ["//projects/factory/harness/model:__pkg__"],
 )

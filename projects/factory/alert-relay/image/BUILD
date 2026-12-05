@@ -13,7 +13,7 @@ platform_transition_filegroup(
 tar(
     name = "alert_relay_tar_amd64",
     srcs = [":alert_relay_amd64_bin"],
-    mtree = ["./usr/local/bin/alert-relay type=file content=$(execpath :alert_relay_amd64_bin) mode=0755 uid=0 gid=0"],
+    mtree = ["./usr/local/bin/alert-relay type=file content=$(execpath :alert_relay_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000"],
 )
 
 apko_image(

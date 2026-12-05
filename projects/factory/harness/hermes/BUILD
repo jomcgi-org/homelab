@@ -48,7 +48,7 @@ run_binary(
 # The durable /data directory the runner writes HERMES_HOME into.
 tar(
     name = "data_layer",
-    mtree = ["./data type=dir mode=0755 uid=65532 gid=65532"],
+    mtree = ["./data type=dir mode=0755 uid=65532 gid=65532 time=1672560000"],
 )
 
 oci_image(
