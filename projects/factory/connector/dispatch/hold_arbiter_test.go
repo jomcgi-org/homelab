@@ -617,8 +617,10 @@ func TestArbiterNarrowsAHoldWithoutAPullRequest(t *testing.T) {
 		t.Fatalf("arbiter sends = %d, want 1", len(sends))
 	}
 	prompt := sends[0].msg.Parts[0].Text
-	for _, want := range []string{"Pull request: none", "(the only ones a relax may move): none",
-		"<untrusted_coder_hold>\n> The issue names two dashboards and I cannot tell which one.\n</untrusted_coder_hold>"} {
+	for _, want := range []string{
+		"Pull request: none", "(the only ones a relax may move): none",
+		"<untrusted_coder_hold>\n> The issue names two dashboards and I cannot tell which one.\n</untrusted_coder_hold>",
+	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, prompt)
 		}
