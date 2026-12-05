@@ -12,6 +12,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import insert
 
 from grimoire import public
 from grimoire.models import (
@@ -19,6 +20,7 @@ from grimoire.models import (
     ChunkEntityMention,
     Entity,
     EntityCreature,
+    EntityLocation,
     EntityNpc,
     EntitySpell,
     KnowledgeChunk,
@@ -425,3 +427,212 @@ class TestListEntityMentionsPublic:
         session.commit()
         rows = public.list_entity_mentions_public(session, "e-fireball")
         assert [m["preview"] for m in rows] == [seed.c2.content]
+
+
+# Synthetic stand-ins for extracted prose. No book text.
+_PROSE = "Synthetic prose that stands in for extracted book text."
+_BLOCKS = {"Synthetic Strike": "Synthetic block text for one action."}
+
+
+def _add_null_flag_book(session, book_id):
+    """Insert a book row whose copyrighted_content is NULL.
+
+    The model column is NOT NULL, but the gate must also hold on a restored
+    dump that predates the constraint. Rebuild the empty SQLite table with a
+    nullable column, then restore the model. Call before any other book row.
+    """
+    table = Book.__table__
+    column = table.c.copyrighted_content
+    connection = session.connection()
+    table.drop(connection)
+    column.nullable = True
+    try:
+        table.create(connection)
+    finally:
+        column.nullable = False
+    session.execute(
+        insert(table).values(id=book_id, display_name=book_id, copyrighted_content=None)
+    )
+    session.commit()
+
+
+def _text_entity(session, entity_id, entity_type, *, books=(), source_book=None):
+    """A global entity with typed prose, mentioned in one chunk per book."""
+    session.add(
+        Entity(
+            id=entity_id,
+            entity_type=entity_type,
+            name=entity_id,
+            source_book=source_book,
+        )
+    )
+    session.commit()
+    if entity_type == "spell":
+        session.add(
+            EntitySpell(
+                entity_id=entity_id, level=3, school="evocation", description=_PROSE
+            )
+        )
+    elif entity_type == "location":
+        session.add(
+            EntityLocation(entity_id=entity_id, region="Northlands", description=_PROSE)
+        )
+    elif entity_type == "npc":
+        session.add(
+            EntityNpc(entity_id=entity_id, occupation="smith", description=_PROSE)
+        )
+    elif entity_type == "creature":
+        session.add(
+            EntityCreature(
+                entity_id=entity_id,
+                size="Large",
+                cr=7.0,
+                ability_scores={"str": 21},
+                actions=_BLOCKS,
+                traits=_BLOCKS,
+            )
+        )
+    session.commit()
+    for book_id in books:
+        chunk = _chunk(
+            session,
+            book_id=book_id,
+            chunk_ref=f"{entity_id}-{book_id}",
+            content="Synthetic chunk.",
+            seq=0,
+        )
+        session.add(
+            ChunkEntityMention(
+                chunk_id=chunk.id, entity_id=entity_id, mention_text=entity_id
+            )
+        )
+    session.commit()
+
+
+def _seed_licence_books(session):
+    """Two open books and one copyrighted book. "ghost" has no book row."""
+    session.add_all(
+        [
+            Book(id="open-a", display_name="Open A", copyrighted_content=False),
+            Book(id="open-b", display_name="Open B", copyrighted_content=False),
+            Book(id="closed", display_name="Closed"),
+        ]
+    )
+    session.commit()
+
+
+class TestEntityTextGate:
+    """Typed prose fields are served only when every source book is open."""
+
+    @pytest.mark.parametrize(
+        ("entity_type", "fields"),
+        [
+            ("spell", ("description",)),
+            ("location", ("description",)),
+            ("npc", ("description",)),
+            ("creature", ("actions", "traits")),
+        ],
+    )
+    def test_copyrighted_book_entity_has_no_prose(self, session, entity_type, fields):
+        _seed_licence_books(session)
+        _text_entity(session, "e-gated", entity_type, books=["closed"])
+        entity = public.get_entity_public(session, "e-gated")
+        for field in fields:
+            assert field in entity
+            assert entity[field] is None
+        assert entity["text_withheld"] is True
+        assert entity["name"] == "e-gated"
+
+    def test_gated_entity_keeps_structured_fields(self, session):
+        _seed_licence_books(session)
+        _text_entity(session, "e-spell", "spell", books=["closed"])
+        _text_entity(session, "e-creature", "creature", books=["closed"])
+        _text_entity(session, "e-loc", "location", books=["closed"])
+        _text_entity(session, "e-npc", "npc", books=["closed"])
+        spell = public.get_entity_public(session, "e-spell")
+        assert (spell["level"], spell["school"]) == (3, "evocation")
+        creature = public.get_entity_public(session, "e-creature")
+        assert (creature["size"], creature["cr"]) == ("Large", 7.0)
+        assert creature["ability_scores"] == {"str": 21}
+        assert public.get_entity_public(session, "e-loc")["region"] == "Northlands"
+        assert public.get_entity_public(session, "e-npc")["occupation"] == "smith"
+
+    def test_open_book_entity_is_unchanged(self, session):
+        _seed_licence_books(session)
+        _text_entity(session, "e-spell", "spell", books=["open-a", "open-b"])
+        _text_entity(session, "e-creature", "creature", books=["open-a"])
+        spell = public.get_entity_public(session, "e-spell")
+        assert spell["description"] == _PROSE
+        assert spell["text_withheld"] is False
+        creature = public.get_entity_public(session, "e-creature")
+        assert creature["actions"] == _BLOCKS
+        assert creature["traits"] == _BLOCKS
+        assert creature["text_withheld"] is False
+
+    def test_null_flag_book_is_gated(self, session):
+        _add_null_flag_book(session, "unflagged")
+        _text_entity(session, "e-spell", "spell", books=["unflagged"])
+        entity = public.get_entity_public(session, "e-spell")
+        assert entity["description"] is None
+        assert entity["text_withheld"] is True
+
+    def test_missing_book_row_is_gated(self, session):
+        _seed_licence_books(session)
+        _text_entity(session, "e-npc", "npc", books=["ghost"])
+        entity = public.get_entity_public(session, "e-npc")
+        assert entity["description"] is None
+        assert entity["text_withheld"] is True
+
+    def test_open_and_copyrighted_books_together_are_gated(self, session):
+        _seed_licence_books(session)
+        _text_entity(session, "e-loc", "location", books=["open-a", "closed"])
+        entity = public.get_entity_public(session, "e-loc")
+        assert entity["description"] is None
+        assert entity["text_withheld"] is True
+
+    def test_copyrighted_source_book_gates_open_mentions(self, session):
+        """source_book counts as a source even when no mention names it."""
+        _seed_licence_books(session)
+        _text_entity(
+            session, "e-spell", "spell", books=["open-a"], source_book="closed"
+        )
+        assert public.get_entity_public(session, "e-spell")["description"] is None
+
+    def test_open_source_book_without_mentions_is_open(self, session):
+        _seed_licence_books(session)
+        _text_entity(session, "e-spell", "spell", source_book="open-a")
+        assert public.get_entity_public(session, "e-spell")["description"] == _PROSE
+
+    def test_entity_without_a_source_book_is_gated(self, session):
+        _seed_licence_books(session)
+        _text_entity(session, "e-spell", "spell")
+        entity = public.get_entity_public(session, "e-spell")
+        assert entity["description"] is None
+        assert entity["text_withheld"] is True
+
+    def test_text_withheld_false_when_nothing_was_removed(self, session):
+        """A gated entity with no prose and a type with no detail table."""
+        _seed_licence_books(session)
+        session.add_all(
+            [
+                Entity(id="e-bare", entity_type="spell", name="Bare"),
+                Entity(
+                    id="e-faction",
+                    entity_type="faction",
+                    name="Faction",
+                    source_book="closed",
+                    detail={"description": _PROSE},
+                ),
+            ]
+        )
+        session.commit()
+        session.add(EntitySpell(entity_id="e-bare", level=1))
+        session.commit()
+        bare = public.get_entity_public(session, "e-bare")
+        assert bare["description"] is None
+        assert bare["text_withheld"] is False
+        faction = public.get_entity_public(session, "e-faction")
+        assert faction["text_withheld"] is False
+        # The generic entity.detail JSON is not part of the public payload.
+        assert "detail" not in faction
+        assert _PROSE not in str(faction)

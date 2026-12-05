@@ -26,6 +26,7 @@ from grimoire.models import (
     Entity,
     EntityCreature,
     EntityLocation,
+    EntityNpc,
     EntitySpell,
     KnowledgeChunk,
     Relationship,
@@ -526,6 +527,175 @@ class TestCopyrightGate:
         assert by_chunk[seed.orphan.id]["preview"] is None
         assert "Closed text" not in r.text
         assert "Unclassified text" not in r.text
+
+
+class TestEntityTextGate:
+    """No public route serves the typed prose of an entity whose source books
+    are not all open. Fixture prose is synthetic."""
+
+    MARKER = "WITHHELD-SYNTHETIC-PROSE"
+    OPEN_PROSE = "Open synthetic prose."
+
+    def _seed(self, session):
+        session.add(Book(id="cos", display_name="Curse of Strahd"))
+        session.add(
+            Book(id="srd", display_name="Open Rules", copyrighted_content=False)
+        )
+        closed_chunk = _chunk(
+            session, book_id="cos", chunk_ref="r0", content="Closed chunk.", seq=0
+        )
+        open_chunk = _chunk(
+            session, book_id="srd", chunk_ref="r0", content="Open chunk.", seq=0
+        )
+        gated = {
+            "e-gated-creature": "creature",
+            "e-gated-spell": "spell",
+            "e-gated-location": "location",
+            "e-gated-npc": "npc",
+        }
+        session.add_all(
+            [
+                Entity(id=entity_id, entity_type=entity_type, name=entity_id)
+                for entity_id, entity_type in gated.items()
+            ]
+        )
+        session.add(Entity(id="e-open-spell", entity_type="spell", name="e-open-spell"))
+        session.commit()
+        blocks = {"Synthetic Strike": self.MARKER}
+        session.add_all(
+            [
+                EntityCreature(
+                    entity_id="e-gated-creature",
+                    size="Large",
+                    cr=7.0,
+                    actions=blocks,
+                    traits=blocks,
+                ),
+                EntitySpell(
+                    entity_id="e-gated-spell",
+                    level=3,
+                    school="evocation",
+                    description=self.MARKER,
+                ),
+                EntityLocation(
+                    entity_id="e-gated-location",
+                    region="Northlands",
+                    description=self.MARKER,
+                ),
+                EntityNpc(
+                    entity_id="e-gated-npc",
+                    occupation="smith",
+                    description=self.MARKER,
+                ),
+                EntitySpell(
+                    entity_id="e-open-spell",
+                    level=1,
+                    school="abjuration",
+                    description=self.OPEN_PROSE,
+                ),
+            ]
+        )
+        session.add_all(
+            [
+                ChunkEntityMention(
+                    chunk_id=closed_chunk.id, entity_id=entity_id, mention_text="name"
+                )
+                for entity_id in gated
+            ]
+        )
+        session.add(
+            ChunkEntityMention(
+                chunk_id=open_chunk.id, entity_id="e-open-spell", mention_text="name"
+            )
+        )
+        session.add_all(
+            [
+                Relationship(
+                    from_entity_id="e-gated-creature",
+                    to_entity_id=other,
+                    rel_type="knows",
+                )
+                for other in (
+                    "e-gated-spell",
+                    "e-gated-location",
+                    "e-gated-npc",
+                    "e-open-spell",
+                )
+            ]
+        )
+        adventure = Adventure(
+            book_id="cos", name="Synthetic Adventure", seq=1, start_seq=0, end_seq=0
+        )
+        session.add(adventure)
+        session.commit()
+        session.refresh(adventure)
+        return SimpleNamespace(gated=gated, adventure_id=adventure.id)
+
+    def test_no_route_serves_gated_prose(self, session, client):
+        seed = self._seed(session)
+        paths = [
+            "/books",
+            "/books/cos/sections",
+            "/books/cos/adventures",
+            "/adventures",
+            f"/adventures/{seed.adventure_id}",
+            "/entities",
+            "/entities?q=gated",
+            "/search?q=gated",
+        ]
+        for entity_id, entity_type in seed.gated.items():
+            paths += [
+                f"/entities?type={entity_type}",
+                f"/entities/{entity_id}",
+                f"/entities/{entity_id}/mentions",
+                f"/entities/{entity_id}/relationships",
+                f"/explore/ego?id={entity_id}&lens=everything",
+            ]
+        for path in paths:
+            r = client.get(f"/api/grimoire{path}")
+            assert r.status_code == 200, path
+            assert self.MARKER not in r.text, path
+
+    def test_gated_detail_keeps_keys_and_structured_fields(self, session, client):
+        self._seed(session)
+        creature = client.get("/api/grimoire/entities/e-gated-creature").json()
+        assert creature["actions"] is None
+        assert creature["traits"] is None
+        assert creature["text_withheld"] is True
+        assert (creature["size"], creature["cr"]) == ("Large", 7.0)
+        spell = client.get("/api/grimoire/entities/e-gated-spell").json()
+        assert spell["description"] is None
+        assert spell["text_withheld"] is True
+        assert (spell["level"], spell["school"]) == (3, "evocation")
+        location = client.get("/api/grimoire/entities/e-gated-location").json()
+        assert location["description"] is None
+        assert location["region"] == "Northlands"
+        npc = client.get("/api/grimoire/entities/e-gated-npc").json()
+        assert npc["description"] is None
+        assert npc["occupation"] == "smith"
+
+    def test_gated_entities_stay_listed_and_linked(self, session, client):
+        """The gate removes prose only: names, rosters and edges stay."""
+        seed = self._seed(session)
+        listed = client.get("/api/grimoire/entities").json()["items"]
+        assert set(seed.gated) <= {item["id"] for item in listed}
+        roster = client.get(f"/api/grimoire/adventures/{seed.adventure_id}").json()
+        assert {e["id"] for e in roster["entities"]} == set(seed.gated)
+        edges = client.get(
+            "/api/grimoire/entities/e-gated-creature/relationships"
+        ).json()
+        assert len(edges) == 4
+        ego = client.get(
+            "/api/grimoire/explore/ego?id=e-gated-creature&lens=everything"
+        ).json()
+        assert len(ego["nodes"]) == 5
+
+    def test_open_book_entity_is_unchanged(self, session, client):
+        self._seed(session)
+        spell = client.get("/api/grimoire/entities/e-open-spell").json()
+        assert spell["description"] == self.OPEN_PROSE
+        assert spell["text_withheld"] is False
+        assert (spell["level"], spell["school"]) == (1, "abjuration")
 
 
 class TestEntities:

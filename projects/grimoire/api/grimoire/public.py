@@ -102,6 +102,60 @@ def _public_preview(chunk: KnowledgeChunk, open_book_ids: set[str]) -> str | Non
     return chunk.content[:_PREVIEW_LEN]
 
 
+# Typed detail columns that extraction fills with prose from the book, keyed
+# by entity_type. Measured on the restored corpus (HOME-1843): a verbatim run
+# of 100 characters or more from a copyrighted book's chunk is in 712 of 1,329
+# long spell descriptions, 427 of 2,322 location descriptions and 34 of 593
+# NPC descriptions. Creature actions and traits were not measured and are held
+# to the same rule. Every other typed column is a stat or a short label (level,
+# school, casting time, size, ability scores, region, occupation) and stays.
+_BOOK_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
+    "creature": ("actions", "traits"),
+    "spell": ("description",),
+    "location": ("description",),
+    "npc": ("description",),
+}
+
+
+def _entity_text_is_open(session: Session, entity: Entity) -> bool:
+    """Whether ``entity``'s extracted free text may be served publicly.
+
+    The text is open only when the entity has at least one known source book
+    and every source book is open (see _open_book_ids: a NULL flag or a
+    missing book row is closed). The source books are the books of every chunk
+    that mentions the entity, plus ``entity.source_book``. source_book alone
+    is not enough: it names only the book whose chunk first created the
+    entity, and extraction enriches the same row from later chunks of other
+    books. An entity with no known source book stays closed.
+    """
+    book_ids = set(
+        session.exec(
+            select(KnowledgeChunk.book_id)
+            .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+            .where(ChunkEntityMention.entity_id == entity.id)
+            .distinct()
+        ).all()
+    )
+    if entity.source_book:
+        book_ids.add(entity.source_book)
+    return bool(book_ids) and _open_book_ids(session, book_ids) == book_ids
+
+
+def _withhold_book_text(entity_type: str, detail: dict[str, Any]) -> bool:
+    """Null the book-prose fields of a flattened typed detail, in place.
+
+    The keys stay so the payload shape does not change. Returns True when a
+    non-empty value was removed, so the caller can tell the client that text
+    exists but the licence withholds it.
+    """
+    withheld = False
+    for field in _BOOK_TEXT_FIELDS.get(entity_type, ()):
+        if field in detail:
+            withheld = withheld or bool(detail[field])
+            detail[field] = None
+    return withheld
+
+
 def adventure_entities_public(
     session: Session, adventure_id: str
 ) -> dict[str, Any] | None:
@@ -419,6 +473,11 @@ def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None
     illustration; null if the entity has no image mention. This is computed
     only for the single focused entity here, never for a list, so it stays a
     one-extra-query cost per detail fetch.
+
+    The typed fields that hold book prose (_BOOK_TEXT_FIELDS) are null unless
+    every source book of the entity is open (_entity_text_is_open).
+    ``text_withheld`` is true when that gate removed a value. The generic
+    ``entity.detail`` JSON is not in the public spine, so it is never served.
     """
     entity = session.get(Entity, entity_id)
     # A campaign-private entity (is_global false) is not public: treat it as
@@ -428,9 +487,14 @@ def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None
     detail_model = ENTITY_DETAIL_MODELS.get(entity.entity_type)
     detail = session.get(detail_model, entity_id) if detail_model else None
     spine = {field: getattr(entity, field) for field in _PUBLIC_SPINE_FIELDS}
+    typed = _flatten_detail(detail)
+    text_withheld = False
+    if not _entity_text_is_open(session, entity):
+        text_withheld = _withhold_book_text(entity.entity_type, typed)
     return {
         **spine,
-        **_flatten_detail(detail),
+        **typed,
+        "text_withheld": text_withheld,
         "image_chunk_id": focus_entity_image_chunk_id(session, entity_id),
     }
 
