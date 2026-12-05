@@ -25,8 +25,9 @@ import (
 // A full reconcile every poll interval repairs missed deliveries.
 
 const (
-	consumer  = "reviewer"
-	factBatch = 500
+	goalReplyPollInterval = 10 * time.Second
+	consumer              = "reviewer"
+	factBatch             = 500
 	// debounce collects the burst of check and status events of one CI run
 	// into one focused tick.
 	debounce = 250 * time.Millisecond
@@ -57,7 +58,6 @@ type fact struct {
 
 type factStore interface {
 	pendingReplies(context.Context) (map[int]int64, error)
-	ackReply(context.Context, int, int64) error
 	checkpoint(ctx context.Context) (int64, error)
 	latest(ctx context.Context) (int64, error)
 	facts(ctx context.Context, after int64, limit int) ([]fact, error)
@@ -212,8 +212,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		if err != nil || pr <= 0 {
 			return 0
 		}
-		// Capture the committed delivery before the pass so its completion
-		// cannot acknowledge a newer reply for this PR.
+		// Suppress another poll of the same delivery while its pass runs.
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		rows, err := st.pendingReplies(qctx)
@@ -273,17 +272,9 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 						keepUnread(focus)
 					}
 					pr := pending[len(pending)-1]
-					if id := versions[pr]; id != 0 {
-						if ok {
-							qctx, stop := context.WithTimeout(ctx, 3*time.Second)
-							err := st.ackReply(qctx, pr, id)
-							stop()
-							if err != nil {
-								log.Warn("cannot acknowledge goal reply", "error", err)
-							}
-						}
-						delete(versions, pr)
-					}
+					// The connector clears the row on exact revision evidence.
+					// Retry on the next poll while that evidence is missing.
+					delete(versions, pr)
 					pending = pending[:len(pending)-1]
 					break wait
 				case <-replyPoll:
@@ -564,11 +555,6 @@ func (p pgFacts) pendingReplies(ctx context.Context) (map[int]int64, error) {
 	return pending, rows.Err()
 }
 
-func (p pgFacts) ackReply(ctx context.Context, pr int, id int64) error {
-	_, err := p.db.ExecContext(ctx, "DELETE FROM goal_reply_wake WHERE pr=$1 AND delivery_id=$2", pr, id)
-	return err
-}
-
 func (p pgFacts) save(ctx context.Context, version int64) error {
 	_, err := p.db.ExecContext(ctx, `UPDATE github_consumer_checkpoint SET change_version = GREATEST(change_version, $2) WHERE consumer = $1`, consumer, version)
 	return err
@@ -612,7 +598,7 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	defer t.Stop()
 	defer eng.Wait()
 	log.Info("reviewer wakes on GitHub webhook facts", "reconcile", poll.String())
-	replyPoll := time.NewTicker(10 * time.Second)
+	replyPoll := time.NewTicker(goalReplyPollInterval)
 	defer replyPoll.Stop()
 	return consume(ctx, eng, pgFacts{db}, listener.Notify, t.C, replyPoll.C, appID, commentAuthor, newWakeMetrics(reg), log)
 }

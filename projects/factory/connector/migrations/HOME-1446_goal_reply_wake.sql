@@ -2,7 +2,7 @@ CREATE TABLE goal_reply_wake (
     pr integer PRIMARY KEY,
     delivery_id bigint NOT NULL
 );
-GRANT SELECT, DELETE ON goal_reply_wake TO factory_reviewer;
+GRANT SELECT ON goal_reply_wake TO factory_reviewer;
 
 CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, rule text)
     LANGUAGE sql IMMUTABLE PARALLEL SAFE

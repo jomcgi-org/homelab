@@ -209,23 +209,31 @@ func (e *Engine) ticketFeedback(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		resultKey := goalReasonsKey(wi, pr, pr.HeadSHA, revision)
 		var queued bool
-		if err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM outbox WHERE dedupe_key = $1)`, resultKey).Scan(&queued); err != nil || queued {
+		if err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM outbox WHERE dedupe_key = $1)`, resultKey).Scan(&queued); err != nil {
 			return false, false, err
 		}
-		g, _, err := e.readGoalReasons(ctx, b, wi, pr, pr.HeadSHA)
-		if err != nil {
+		var g *GoalReasons
+		if !queued {
+			g, _, err = e.readGoalReasons(ctx, b, wi, pr, pr.HeadSHA)
+			if err != nil {
+				return false, false, err
+			}
+			if g == nil || g.ReplyRevision != revision {
+				break
+			}
+		}
+		// The trusted check names the revision it read. A successful
+		// focused scan alone can have skipped an active review.
+		if _, err := e.st.DB.ExecContext(ctx, `DELETE FROM goal_reply_wake w USING outbox o
+            WHERE w.delivery_id=o.id AND w.pr=$1 AND o.dedupe_key=$2`, pr.Number, key); err != nil {
 			return false, false, err
 		}
-		if g == nil || g.ReplyRevision != revision {
-			// The public check can arrive before the matching private assessment.
-			// Check it again before the PR leaves this delivery path.
-			break
+		if queued {
+			return false, false, nil
 		}
 		return false, false, e.enqueueGoalReasons(ctx, e.st.DB, wi, pr, 0, g)
 	}
-	// The reviewer reads goal replies (itsaplan comments, which no GitHub
-	// webhook announces) on its 10 min reconcile, so a reply is late only
-	// after two of them.
+	// Allow two full reconcile intervals for the completed assessment.
 	late = delivered.Valid && !e.cfg.Now().Before(delivered.Time.Add(goalReplyLate))
 	if late {
 		err = e.st.Enqueue(ctx, e.st.DB, store.OutboxComment, "comment/goal-reply-wait/"+strings.TrimPrefix(key, "comment/goal-reply/"), 0, "",

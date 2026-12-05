@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -28,15 +30,6 @@ func (s *memStore) pendingReplies(context.Context) (map[int]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return maps.Clone(s.replies), nil
-}
-
-func (s *memStore) ackReply(_ context.Context, pr int, id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.replies[pr] == id {
-		delete(s.replies, pr)
-	}
-	return nil
 }
 
 func (s *memStore) add(kind string, key []any, data map[string]any) {
@@ -499,6 +492,38 @@ func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
 	waitFor(t, "focused replay without notification", func() bool {
 		_, passes, _ := eng.state()
 		rows, _ := st.pendingReplies(context.Background())
-		return len(rows) == 0 && len(passes) == 1 && passes[0].PRs[7]
+		return rows[7] == 42 && len(passes) == 1 && passes[0].PRs[7]
 	})
+	r.replyPoll <- time.Now()
+	waitFor(t, "retry while the check has no matching assessment", func() bool { _, passes, _ := eng.state(); return len(passes) == 2 && passes[1].PRs[7] })
+}
+
+// The dispatch test starts this peer after the ticket accepts the reply.
+// Its notification channel is disconnected and the ordinary reconcile blocks.
+func TestPostedReplyWakePeer(t *testing.T) {
+	dsn := os.Getenv("GOAL_REPLY_TEST_DSN")
+	if dsn == "" {
+		t.Skip("started by the dispatch replay test")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
+	seen := false
+	eng.onTick = func(f review.Focus) {
+		if f.PRs[1] {
+			seen = true
+			cancel()
+		}
+	}
+	poll := time.NewTicker(goalReplyPollInterval)
+	defer poll.Stop()
+	consume(ctx, eng, pgFacts{db}, nil, nil, poll.C, ownApp, "review-bot", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
+	if !seen {
+		t.Fatal("focused pass missed posted reply")
+	}
 }

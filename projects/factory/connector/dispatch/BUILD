@@ -125,11 +125,15 @@ go_test(
     ],
     data = [
         "//projects/factory/connector/specs:writer_model_inputs",
+        "//projects/factory/reviewer/cmd/reviewer:reviewer_test",
         "//projects/factory/reviewer/review:review_test",
         "@postgres_test//:postgres",
     ],  # keep
     embed = [":dispatch"],
-    env = {"REVIEW_PEER": "$(rootpath //projects/factory/reviewer/review:review_test)"},
+    env = {
+        "REVIEW_PEER": "$(rootpath //projects/factory/reviewer/review:review_test)",
+        "WAKE_PEER": "$(rootpath //projects/factory/reviewer/cmd/reviewer:reviewer_test)",
+    },
     shard_count = 6,  # keep
     deps = [
         "//projects/factory/broker/actorjwt",

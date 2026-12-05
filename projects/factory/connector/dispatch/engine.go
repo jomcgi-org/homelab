@@ -3426,10 +3426,15 @@ func (e *Engine) refused(ctx context.Context, it *store.OutboxItem, err error) b
 	return true
 }
 
+func recordGoalWake(ctx context.Context, tx *sql.Tx, id int64, pr int) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id) VALUES ($1, $2)
+        ON CONFLICT (pr) DO UPDATE SET delivery_id = greatest(goal_reply_wake.delivery_id, EXCLUDED.delivery_id)`, pr, id)
+	return err
+}
+
 func (e *Engine) finishGoalReply(ctx context.Context, id int64, pr int) error {
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id) VALUES ($1, $2)
-            ON CONFLICT (pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id`, pr, id); err != nil {
+		if err := recordGoalWake(ctx, tx, id, pr); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "SELECT pg_notify('factory_goal_reply', $1)", strconv.Itoa(pr)); err != nil {
@@ -3440,10 +3445,15 @@ func (e *Engine) finishGoalReply(ctx context.Context, id int64, pr int) error {
 }
 
 func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commentPayload) error {
+	body := p.Body
+	if !strings.HasPrefix(it.DedupeKey, holdRulingCommentKey) {
+		// Only an Arbiter ruling's own comment may carry its marker.
+		body = holdruling.Neutralize(body)
+	}
 	if p.Once {
 		if it.SendStarted {
 			if p.GoalReplyPR > 0 {
-				found, err := e.its.HasComment(ctx, p.IssueID, p.Body, func(page int) error {
+				found, err := e.its.HasComment(ctx, p.IssueID, body, func(page int) error {
 					return e.w.RecordStatusRead(ctx, fmt.Sprintf("%s/read/feed/%d", it.DedupeKey, page))
 				})
 				if err != nil {
@@ -3459,17 +3469,24 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID,
 				"an earlier send's outcome is unknown; not resent, so the comment posts at most once")
 		}
-		if err := e.st.OutboxSendStarted(ctx, it.ID); err != nil {
+		if p.GoalReplyPR > 0 {
+			// Commit the replay record before the external post. Its delivery
+			// transaction may roll back after the ticket already has the reply.
+			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+				if err := recordGoalWake(ctx, tx, it.ID, p.GoalReplyPR); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, "UPDATE outbox SET send_started_at=now() WHERE id=$1", it.ID)
+				return err
+			}); err != nil {
+				return err
+			}
+		} else if err := e.st.OutboxSendStarted(ctx, it.ID); err != nil {
 			return err
 		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
-	}
-	body := p.Body
-	if !strings.HasPrefix(it.DedupeKey, holdRulingCommentKey) {
-		// Only an Arbiter ruling's own comment may carry its marker.
-		body = holdruling.Neutralize(body)
 	}
 	err := e.its.Comment(ctx, p.IssueID, body)
 	switch {
