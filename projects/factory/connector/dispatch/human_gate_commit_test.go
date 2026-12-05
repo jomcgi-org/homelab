@@ -99,6 +99,8 @@ func TestHumanGateLostCommitAcknowledgmentCreatesOnceAfterSettling(t *testing.T)
 	v.st.DB = sql.OpenDB(&gateFaultConnector{
 		base: db.Driver(), dsn: fmt.Sprintf("host=127.0.0.1 port=%d user=test dbname=%s sslmode=disable", port, database), fault: fault,
 	})
+	// The writer session opens from WriterDB; the fault must reach it.
+	v.st.WriterDB = v.st.DB
 	t.Cleanup(func() { db.Close() })
 	v.e = v.engine("lost-gate-commit")
 	v.clk.Advance(61 * time.Second)

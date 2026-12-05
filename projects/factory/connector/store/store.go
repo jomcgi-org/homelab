@@ -33,10 +33,10 @@ const writerLockKey = 0x666163746f7279 // "factory"
 // Store wraps the connector database.
 type Store struct {
 	DB *sql.DB
-	// writerDB opens the writer lock's session. Its driver calls ignore
+	// WriterDB opens the writer lock's session. Its driver calls ignore
 	// context cancellation: lib/pq closes a connection whose query context
 	// ends, and that drops the advisory lock (see detachedConn). Nil uses DB.
-	writerDB     *sql.DB
+	WriterDB     *sql.DB
 	CurrentCrash func(context.Context, string, string, string, int64) (bool, error)
 	// Now stamps the one column the dispatch loop compares with its own
 	// clock, an outbox item's first due time. Nil is time.Now. A database
@@ -63,7 +63,7 @@ func Open(dsn string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, writerDB: sql.OpenDB(detachedConnector{c})}, nil
+	return &Store{DB: db, WriterDB: sql.OpenDB(detachedConnector{c})}, nil
 }
 
 // writerStatementTimeout bounds one statement on the writer session. The
@@ -128,7 +128,7 @@ type Writer struct {
 // it, increments the writer epoch. It returns nil when another process holds
 // the lock.
 func (s *Store) TryAcquireWriter(ctx context.Context, holder string) (*Writer, error) {
-	db := s.writerDB
+	db := s.WriterDB
 	if db == nil {
 		db = s.DB
 	}
