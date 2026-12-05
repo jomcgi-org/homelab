@@ -13,6 +13,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/lib/pq"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -308,6 +309,22 @@ func TestPassingReviewWithoutOwnershipReadsNoReasons(t *testing.T) {
 
 func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	v := newDeliveryEnv(t)
+	listener := pq.NewListener(v.dsn, time.Second, time.Second, nil)
+	defer listener.Close()
+	if err := listener.Listen("factory_goal_reply"); err != nil {
+		t.Fatal(err)
+	}
+	wantWake := func() {
+		t.Helper()
+		select {
+		case n := <-listener.Notify:
+			if n == nil || n.Extra != "1" {
+				t.Fatalf("unexpected goal reply notification: %+v", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("goal reply delivery did not notify the reviewer")
+		}
+	}
 	goal := &fakeGoalReasons{issue: "HL-7", reasons: "Verified criterion 2."}
 	v.cfg.GoalReasons = goal
 	v.e.Release()
@@ -326,6 +343,27 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	v.poll()
 	if v.gh.queued(1) {
 		t.Fatal("PR queued before the reviewer read the ticket reply")
+	}
+	wantWake()
+	// Simulate acknowledgement of the first delivery. Recovery must
+	// recreate the durable wake even with no listener connected.
+	var wakeID int64
+	if err := v.st.DB.QueryRow("DELETE FROM goal_reply_wake WHERE pr=1 RETURNING delivery_id").Scan(&wakeID); err != nil {
+		t.Fatal(err)
+	}
+	// Recover the state left when the post succeeded but its delivery transaction rolled back.
+	if _, err := v.st.DB.Exec(`UPDATE outbox SET delivered_at=NULL WHERE dedupe_key LIKE 'comment/goal-reply/%'`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	wantWake()
+	var recoveredID int64
+	if err := v.st.DB.QueryRow("SELECT delivery_id FROM goal_reply_wake WHERE pr=1").Scan(&recoveredID); err != nil || recoveredID != wakeID {
+		t.Fatalf("recovered wake = %d, want %d, err = %v", recoveredID, wakeID, err)
+	}
+	var delivered bool
+	if err := v.st.DB.QueryRow(`SELECT delivered_at IS NOT NULL FROM outbox WHERE dedupe_key LIKE 'comment/goal-reply/%'`).Scan(&delivered); err != nil || !delivered {
+		t.Fatalf("recovered goal reply delivered = %v, error = %v", delivered, err)
 	}
 	// Outbox delivery uses the database clock. Anchor the delivered reply
 	// to the fixture clock before crossing the late-reply threshold.

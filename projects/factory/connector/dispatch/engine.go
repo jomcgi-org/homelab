@@ -2204,8 +2204,9 @@ func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkI
 }
 
 type commentPayload struct {
-	IssueID int64  `json:"issueId"`
-	Body    string `json:"body"`
+	GoalReplyPR int    `json:"goalReplyPR,omitempty"`
+	IssueID     int64  `json:"issueId"`
+	Body        string `json:"body"`
 	// Once posts the comment at most once: itsaplan comments have no
 	// idempotency key, so a send whose outcome is unknown is not repeated.
 	Once           bool `json:"once,omitempty"`
@@ -2571,7 +2572,7 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				if b := e.binding(wi.BindingName); b != nil && pr != nil && pr.State == "open" {
 					replyKey = goalReplyKey(wi, pr, head) + strconv.FormatInt(a.ID, 10)
 					reply = commentPayload{
-						IssueID: wi.IssueID, Once: true,
+						IssueID: wi.IssueID, Once: true, GoalReplyPR: pr.Number,
 						Body: itsaplan.GoalReplyMarker(b.repo(), pr.Number, head) + fmt.Sprintf("%d -->\n", a.ID) +
 							fmt.Sprintf("@factory-reviewer The implementer supplied evidence for PR #%d at `%s`.\n\n%s", pr.Number, head, evidence),
 					}
@@ -3425,9 +3426,36 @@ func (e *Engine) refused(ctx context.Context, it *store.OutboxItem, err error) b
 	return true
 }
 
+func (e *Engine) finishGoalReply(ctx context.Context, id int64, pr int) error {
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id) VALUES ($1, $2)
+            ON CONFLICT (pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id`, pr, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "SELECT pg_notify('factory_goal_reply', $1)", strconv.Itoa(pr)); err != nil {
+			return err
+		}
+		return e.st.OutboxDelivered(ctx, tx, id)
+	})
+}
+
 func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commentPayload) error {
 	if p.Once {
 		if it.SendStarted {
+			if p.GoalReplyPR > 0 {
+				found, err := e.its.HasComment(ctx, p.IssueID, p.Body, func(page int) error {
+					return e.w.RecordStatusRead(ctx, fmt.Sprintf("%s/read/feed/%d", it.DedupeKey, page))
+				})
+				if err != nil {
+					if e.refused(ctx, it, err) {
+						return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, clip(err.Error(), maxErrorText))
+					}
+					return err
+				}
+				if found {
+					return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
+				}
+			}
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID,
 				"an earlier send's outcome is unknown; not resent, so the comment posts at most once")
 		}
@@ -3446,6 +3474,9 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 	err := e.its.Comment(ctx, p.IssueID, body)
 	switch {
 	case err == nil:
+		if p.GoalReplyPR > 0 {
+			return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
+		}
 		return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
 	case p.Once && errors.Is(err, itsaplan.ErrBeforeSend):
 		if clearErr := e.st.OutboxSendCleared(ctx, it.ID); clearErr != nil {
@@ -3459,6 +3490,9 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 		if cerr := e.st.OutboxSendCleared(ctx, it.ID); cerr != nil {
 			return cerr
 		}
+	case p.Once && p.GoalReplyPR > 0:
+		// Reconcile the marked comment on retry after an ambiguous response.
+		return err
 	case p.Once:
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID,
 			clip("send outcome unknown; not resent: "+err.Error(), maxErrorText))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -17,9 +18,25 @@ import (
 const ownApp = 77
 
 type memStore struct {
-	mu    sync.Mutex
-	rows  []fact
-	saved int64
+	replies map[int]int64
+	mu      sync.Mutex
+	rows    []fact
+	saved   int64
+}
+
+func (s *memStore) pendingReplies(context.Context) (map[int]int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.replies), nil
+}
+
+func (s *memStore) ackReply(_ context.Context, pr int, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replies[pr] == id {
+		delete(s.replies, pr)
+	}
+	return nil
 }
 
 func (s *memStore) add(kind string, key []any, data map[string]any) {
@@ -128,18 +145,19 @@ func (e *fakeEngine) state() (reconciles int, focused []review.Focus, seen map[i
 }
 
 type wakeRun struct {
+	replyPoll chan time.Time
 	wake      chan *pq.Notification
 	reconcile chan time.Time
 	stop      func()
 }
 
-func start(t *testing.T, eng *fakeEngine, st *memStore) wakeRun {
+func start(t *testing.T, eng waker, st *memStore) wakeRun {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	r := wakeRun{wake: make(chan *pq.Notification, 8), reconcile: make(chan time.Time, 1)}
+	r := wakeRun{replyPoll: make(chan time.Time, 1), wake: make(chan *pq.Notification, 8), reconcile: make(chan time.Time, 1)}
 	done := make(chan error, 1)
 	go func() {
-		done <- consume(ctx, eng, st, r.wake, r.reconcile, ownApp, "review-bot[bot]", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
+		done <- consume(ctx, eng, st, r.wake, r.reconcile, r.replyPoll, ownApp, "review-bot[bot]", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
 	}()
 	var once sync.Once
 	r.stop = func() {
@@ -382,4 +400,105 @@ func TestFactsAreHandledBetweenReconcileChunks(t *testing.T) {
 		t.Fatalf("passes %v, want chunk 1, the new fact alone, then chunk 2", focused)
 	}
 	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+}
+
+func TestGoalReplyWakesOnlyItsPR(t *testing.T) {
+	eng := newFakeEngine()
+	r := start(t, eng, &memStore{})
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "7"}
+	waitFor(t, "goal reply focused pass", func() bool {
+		_, f, _ := eng.state()
+		return len(f) == 1 && len(f[0].PRs) == 1 && f[0].PRs[7]
+	})
+}
+
+type blockedReconcile struct {
+	*fakeEngine
+	started chan struct{}
+	resumed chan struct{}
+}
+
+func (e *blockedReconcile) OpenPRs(context.Context) ([]int, bool) { return nil, false }
+
+func (e *blockedReconcile) Reconcile(ctx context.Context) bool {
+	select {
+	case <-e.started:
+		close(e.resumed)
+		return true
+	default:
+		close(e.started)
+		<-ctx.Done()
+		return false
+	}
+}
+
+func TestGoalReplyInterruptsFullReconcile(t *testing.T) {
+	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
+	r := start(t, eng, &memStore{})
+	select {
+	case <-eng.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("full reconcile did not start")
+	}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "7"}
+	select {
+	case <-eng.resumed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reply did not interrupt and resume the full reconcile")
+	}
+	_, f, _ := eng.state()
+	if len(f) != 1 || len(f[0].PRs) != 1 || !f[0].PRs[7] {
+		t.Fatalf("focused passes: %v", f)
+	}
+}
+
+type blockedGoalReply struct {
+	*fakeEngine
+	started chan struct{}
+}
+
+func (e *blockedGoalReply) TickFocus(ctx context.Context, f review.Focus) bool {
+	if f.PRs[7] {
+		select {
+		case <-e.started:
+		default:
+			close(e.started)
+			<-ctx.Done()
+			return false
+		}
+	}
+	return e.fakeEngine.TickFocus(ctx, f)
+}
+
+func TestSecondGoalReplyInterruptsFirst(t *testing.T) {
+	e := &blockedGoalReply{newFakeEngine(), make(chan struct{})}
+	r := start(t, e, &memStore{})
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "7"}
+	select {
+	case <-e.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first goal reply did not start")
+	}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "8"}
+	waitFor(t, "second reply and resumed first reply", func() bool {
+		_, passes, _ := e.state()
+		return len(passes) == 2 && passes[0].PRs[8] && passes[1].PRs[7]
+	})
+}
+
+func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
+	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
+	st := &memStore{replies: map[int]int64{7: 42}}
+	r := start(t, eng, st)
+	select {
+	case <-eng.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("full reconcile did not start")
+	}
+	r.replyPoll <- time.Now()
+	waitFor(t, "focused replay without notification", func() bool {
+		_, passes, _ := eng.state()
+		rows, _ := st.pendingReplies(context.Background())
+		return len(rows) == 0 && len(passes) == 1 && passes[0].PRs[7]
+	})
 }

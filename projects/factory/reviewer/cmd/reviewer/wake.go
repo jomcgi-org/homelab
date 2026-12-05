@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,6 +56,8 @@ type fact struct {
 }
 
 type factStore interface {
+	pendingReplies(context.Context) (map[int]int64, error)
+	ackReply(context.Context, int, int64) error
 	checkpoint(ctx context.Context) (int64, error)
 	latest(ctx context.Context) (int64, error)
 	facts(ctx context.Context, after int64, limit int) ([]fact, error)
@@ -152,7 +156,7 @@ func focusOf(facts []fact, appID int64, commentAuthor string) (f review.Focus, f
 // and saves the checkpoint after each batch. PRs a pass could not read are
 // retried from memory every unreadRetryAfter and by the reconcile.
 // reconcile fires the full pass that repairs missed deliveries.
-func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notification, reconcile <-chan time.Time,
+func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notification, reconcile, replyPoll <-chan time.Time,
 	appID int64, commentAuthor string, m *wakeMetrics, log *slog.Logger,
 ) error {
 	cp, known := int64(0), false
@@ -199,14 +203,138 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		defer func() { m.passes.WithLabelValues(kind).Observe(time.Since(start).Seconds()) }()
 		return pass()
 	}
+	versions := map[int]int64{}
+	goalPR := func(n *pq.Notification) int {
+		if n == nil || n.Channel != "factory_goal_reply" {
+			return 0
+		}
+		pr, err := strconv.Atoi(n.Extra)
+		if err != nil || pr <= 0 {
+			return 0
+		}
+		// Capture the committed delivery before the pass so its completion
+		// cannot acknowledge a newer reply for this PR.
+		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		rows, err := st.pendingReplies(qctx)
+		if err == nil {
+			versions[pr] = rows[pr]
+		}
+		return pr
+	}
+	// Each row survives a missed notification or process restart. Keep its
+	// delivery ID until the corresponding focused read has completed.
+	pollReplies := func() []int {
+		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		rows, err := st.pendingReplies(qctx)
+		if err != nil {
+			log.Warn("cannot read pending goal replies", "error", err)
+			return nil
+		}
+		var changed []int
+		for pr, id := range rows {
+			if versions[pr] != id {
+				versions[pr] = id
+				changed = append(changed, pr)
+			}
+		}
+		return changed
+	}
+	// Run one engine pass at a time. A new reply takes priority over
+	// interrupted replies, which resume before ordinary discovery.
+	factWake := make(chan struct{}, 1)
+	run := func(pass func(context.Context) bool, pending []int) bool {
+		for ctx.Err() == nil {
+			work := pass
+			reply := len(pending) > 0
+			var focus review.Focus
+			if reply {
+				focus = review.Focus{PRs: map[int]bool{pending[len(pending)-1]: true}}
+				m.ticks.WithLabelValues("goal_reply").Inc()
+				work = func(ctx context.Context) bool {
+					return timed("focused", func() bool { return eng.TickFocus(ctx, focus) })
+				}
+			} else if work == nil {
+				return true
+			}
+			scanCtx, cancel := review.ScanContext(ctx)
+			done := make(chan bool, 1)
+			go func() { done <- work(scanCtx) }()
+		wait:
+			for {
+				select {
+				case ok := <-done:
+					cancel()
+					if !reply {
+						return ok
+					}
+					if !ok {
+						keepUnread(focus)
+					}
+					pr := pending[len(pending)-1]
+					if id := versions[pr]; id != 0 {
+						if ok {
+							qctx, stop := context.WithTimeout(ctx, 3*time.Second)
+							err := st.ackReply(qctx, pr, id)
+							stop()
+							if err != nil {
+								log.Warn("cannot acknowledge goal reply", "error", err)
+							}
+						}
+						delete(versions, pr)
+					}
+					pending = pending[:len(pending)-1]
+					break wait
+				case <-replyPoll:
+					next := pollReplies()
+					if len(next) == 0 {
+						continue
+					}
+					cancel()
+					<-done
+					for _, pr := range next {
+						if i := slices.Index(pending, pr); i >= 0 {
+							pending = slices.Delete(pending, i, i+1)
+						}
+						pending = append(pending, pr)
+					}
+					break wait
+				case n := <-wake:
+					if next := goalPR(n); next > 0 {
+						cancel()
+						<-done
+						if idx := slices.Index(pending, next); idx >= 0 {
+							pending = slices.Delete(pending, idx, idx+1)
+						}
+						pending = append(pending, next)
+						break wait
+					}
+					select {
+					case factWake <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}
+		return false
+	}
+	scan := func(pass func(context.Context) bool) bool { return run(pass, nil) }
+	goalReply := func(n *pq.Notification) {
+		if pr := goalPR(n); pr > 0 {
+			run(nil, []int{pr})
+		}
+	}
 	focused := func(trigger string, f review.Focus) {
 		m.ticks.WithLabelValues(trigger).Inc()
-		if !timed("focused", func() bool { return eng.TickFocus(ctx, f) }) {
+		if !timed("focused", func() bool {
+			return scan(func(ctx context.Context) bool { return eng.TickFocus(ctx, f) })
+		}) {
 			keepUnread(f)
 		}
 	}
 	fullPass := func() bool {
-		return timed("full", func() bool { return eng.Reconcile(ctx) })
+		return timed("full", func() bool { return scan(eng.Reconcile) })
 	}
 	var drain func()
 	reconciles := 0
@@ -255,7 +383,12 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 			defer func() { covered = 0 }()
 		}
 		complete, wasFull := false, false
-		prs, listed := eng.OpenPRs(ctx)
+		var prs []int
+		listed := scan(func(ctx context.Context) bool {
+			var ok bool
+			prs, ok = eng.OpenPRs(ctx)
+			return ok
+		})
 		if reconciles%fullEvery == 0 || !listed {
 			complete, wasFull = fullPass(), true
 		} else {
@@ -265,12 +398,15 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				for _, n := range prs[i:min(i+reconcileChunk, len(prs))] {
 					chunk.PRs[n] = true
 				}
-				if !timed("chunk", func() bool { return eng.TickFocus(ctx, chunk) }) {
+				if !timed("chunk", func() bool { return scan(func(ctx context.Context) bool { return eng.TickFocus(ctx, chunk) }) }) {
 					complete = false
 					keepUnread(chunk)
 				}
 				select {
-				case <-wake:
+				case <-factWake:
+					drain()
+				case n := <-wake:
+					goalReply(n)
 					drain()
 				default:
 				}
@@ -333,13 +469,15 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-		case <-wake:
+		case n := <-wake:
+			goalReply(n)
 			// Gather the rest of a burst, then read every fact it committed.
 			timer := time.NewTimer(debounce)
 		gather:
 			for {
 				select {
-				case <-wake:
+				case n := <-wake:
+					goalReply(n)
 				case <-timer.C:
 					break gather
 				case <-ctx.Done():
@@ -348,6 +486,10 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				}
 			}
 			drain()
+		case <-factWake:
+			drain()
+		case <-replyPoll:
+			run(nil, pollReplies())
 		case <-reconcile:
 			reconcileNow()
 			drain()
@@ -404,6 +546,29 @@ func (p pgFacts) facts(ctx context.Context, after int64, limit int) ([]fact, err
 	return out, rows.Err()
 }
 
+func (p pgFacts) pendingReplies(ctx context.Context) (map[int]int64, error) {
+	rows, err := p.db.QueryContext(ctx, "SELECT pr, delivery_id FROM goal_reply_wake")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := map[int]int64{}
+	for rows.Next() {
+		var pr int
+		var id int64
+		if err := rows.Scan(&pr, &id); err != nil {
+			return nil, err
+		}
+		pending[pr] = id
+	}
+	return pending, rows.Err()
+}
+
+func (p pgFacts) ackReply(ctx context.Context, pr int, id int64) error {
+	_, err := p.db.ExecContext(ctx, "DELETE FROM goal_reply_wake WHERE pr=$1 AND delivery_id=$2", pr, id)
+	return err
+}
+
 func (p pgFacts) save(ctx context.Context, version int64) error {
 	_, err := p.db.ExecContext(ctx, `UPDATE github_consumer_checkpoint SET change_version = GREATEST(change_version, $2) WHERE consumer = $1`, consumer, version)
 	return err
@@ -436,6 +601,9 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	// Listen blocks while Postgres is down. Reconcile polls cover that time,
 	// and the listener's reconnect sends a nil notification, which drains.
 	go func() {
+		if err := listener.Listen("factory_goal_reply"); err != nil {
+			log.Warn("cannot listen for goal replies", "error", err)
+		}
 		if err := listener.Listen("github_state"); err != nil {
 			log.Warn("cannot listen for GitHub state", "error", err)
 		}
@@ -444,5 +612,7 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	defer t.Stop()
 	defer eng.Wait()
 	log.Info("reviewer wakes on GitHub webhook facts", "reconcile", poll.String())
-	return consume(ctx, eng, pgFacts{db}, listener.Notify, t.C, appID, commentAuthor, newWakeMetrics(reg), log)
+	replyPoll := time.NewTicker(10 * time.Second)
+	defer replyPoll.Stop()
+	return consume(ctx, eng, pgFacts{db}, listener.Notify, t.C, replyPoll.C, appID, commentAuthor, newWakeMetrics(reg), log)
 }

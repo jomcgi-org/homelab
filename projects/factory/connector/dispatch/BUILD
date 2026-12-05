@@ -153,6 +153,7 @@ go_test(
         "//projects/factory/discord/archive",
         "//projects/factory/reviewer/review",
         "//projects/factory/reviewer/reviewsim",
+        "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_k8s_api//core/v1:core",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
