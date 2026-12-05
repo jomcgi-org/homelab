@@ -63,6 +63,7 @@ invariants:
   statement: The reviewer reads rules and context documents from the base commit. Initial review and reconciliation read invariant policy at the PR merge base.
   mechanism:
   - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/verdict.go
   - projects/factory/reviewer/review/rules.go
   test: //projects/factory/reviewer/review:review_test
   state: live
@@ -95,6 +96,7 @@ invariants:
   statement: An error, a timeout or an unparseable answer gives no pass, no enqueue and no token.
   mechanism:
   - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/verdict.go
   - projects/factory/connector/dispatch/delivery.go
   state: unproven
 - id: FACT-19

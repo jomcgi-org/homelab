@@ -2861,7 +2861,7 @@ func TestHumanGateByPathHoldsUntilApprovalOnTheHead(t *testing.T) {
 	h := newHarness(t)
 	h.gh.addPR(&fakePR{Number: 7, Author: "jomcgi-factory[bot]", Title: "fix(reviewer): x", Head: shaA, Files: []github.PullRequestFile{
 		{Path: "projects/factory/reviewer/review/authorapproved.go", Status: "modified", Additions: 1},
-		{Path: "projects/factory/reviewer/review/engine.go", Status: "modified", Additions: 2},
+		{Path: "projects/factory/reviewer/review/verdict.go", Status: "modified", Additions: 2},
 		{Path: "docs/old.md", PreviousPath: "projects/REVIEW.md", Status: "renamed"},
 	}})
 	h.cfg.Bindings[0].EnqueueAuthors = []string{"jomcgi-factory[bot]"}
@@ -2872,7 +2872,7 @@ func TestHumanGateByPathHoldsUntilApprovalOnTheHead(t *testing.T) {
 	task := runReview(t, h, e, ctx, 7, shaA)
 	prompt := h.k.sent()[0].Parts[0].Text
 	if !strings.Contains(prompt, "## Human gate") || !strings.Contains(prompt, "it touches 3 gated paths, listed in the pull request block below") ||
-		!strings.Contains(prompt, "Gated paths (3):\n> - \"projects/REVIEW.md\"\n> - \"projects/factory/reviewer/review/authorapproved.go\"\n> - \"projects/factory/reviewer/review/engine.go\"\n") ||
+		!strings.Contains(prompt, "Gated paths (3):\n> - \"projects/REVIEW.md\"\n> - \"projects/factory/reviewer/review/authorapproved.go\"\n> - \"projects/factory/reviewer/review/verdict.go\"\n") ||
 		strings.Index(prompt, "Gated paths") < strings.Index(prompt, "<untrusted-pr-content-"+shaA[:12]+"-") {
 		t.Fatalf("prompt lacks the gate inside the PR block:\n%s", prompt)
 	}

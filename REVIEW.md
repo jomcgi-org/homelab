@@ -342,17 +342,23 @@ finding still blocks as before.
   and connector and broker code outside the permission config get normal
   review ([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6884458635)).
 - Changes to any of the following paths require approval of the head.
-  - `projects/factory/deploy/values.yaml`
-  - `projects/factory/chart/templates/_reviewer.tpl`
-  - `projects/factory/chart/templates/broker.yaml`
-  - `projects/factory/chart/templates/connector.yaml`
-  - `projects/factory/reviewer/review/engine.go`
+  - `projects/factory/reviewer/review/verdict.go`
   - `projects/factory/reviewer/cmd/**`
   - `buildbuddy.yaml`
-  - `bazel/tools/ci/**`
+  - `bazel/tools/ci/local-affected-test.sh`, `affected-targets.sh` and
+    `ratchets.sh`: they choose what `pr-checks` runs.
   - `AGENTS.md`
-  - `docs/agents/reference.md`
   - `renovate.json`
+  - `projects/factory/reviewer/review/verdict_boundary_test.go`: it keeps
+    passing verdicts in gated files.
+  - `projects/factory/chart/gate/**`: it pins the gate config that the chart
+    renders from the deploy values.
+- Busy files that only partly set the gate get normal review: deploy
+  `values.yaml`, the chart templates, the rest of the reviewer's
+  `engine.go`, other CI scripts and `docs/agents/reference.md`. The two
+  pinned files above catch a change there that reaches the gate
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-26958)).
+  A removed or weakened check stays critical (test 4).
 - Text that
   records a permission or decision of Joe's without a link to where Joe made
   it.
