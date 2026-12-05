@@ -67,6 +67,9 @@ func (f *fakeItsaplan) FindFeedItemPaged(_ context.Context, id int64, before fun
 	if err := before(0); err != nil {
 		return nil, err
 	}
+	if id == f.exhaustedFeedID {
+		return nil, itsaplan.ErrFeedBound
+	}
 	for _, c := range f.decisionComments {
 		if c.IssueID == id && matches(c) {
 			return &c, nil
@@ -85,6 +88,7 @@ func (f *fakeItsaplan) FindCommentPaged(ctx context.Context, id int64, before fu
 // leases, attempts, 404 for a reclaimed or finished attempt, offset-checked
 // events and terminal results.
 type fakeItsaplan struct {
+	exhaustedFeedID  int64
 	decisionComments []itsaplan.FeedItem
 	// archived is the project's archive; archivedReads counts its reads.
 	archived       []itsaplan.Issue

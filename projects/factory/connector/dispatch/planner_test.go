@@ -378,7 +378,7 @@ func TestShelvedIssueRefusesExactTitle(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			v := plannerFixture(t)
 			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
-			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "I’d rather pick this up once the migration is done"}}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "This should wait until the release."}}
 			if mode == "triage" {
 				if _, err := v.st.DB.Exec(`UPDATE planner_run SET triage_snapshot='{}',final_message=jsonb_build_object('actions','[]'::jsonb,'cards','[]'::jsonb,'proposals',final_message::jsonb)::text WHERE run_id='r'`); err != nil {
 					t.Fatal(err)
@@ -395,6 +395,10 @@ func TestShelvedIssueRefusesExactTitle(t *testing.T) {
 
 func TestFilingChecksDecisionAfterReservation(t *testing.T) {
 	v := plannerFixture(t)
+	const work = "Emit a notification when the standby loses quorum."
+	if _, err := v.st.DB.Exec("UPDATE planner_run SET final_message=replace(final_message,'quoted',$1) WHERE run_id='r'", work); err != nil {
+		t.Fatal(err)
+	}
 	v.its.activationCreateErr = &itsaplan.HTTPError{Status: 403}
 	v.tick(v.e)
 	v.its.activationCreateErr = nil
@@ -402,11 +406,33 @@ func TestFilingChecksDecisionAfterReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	archived := time.Now()
-	v.its.archived = []itsaplan.Issue{{ArchivedAt: &archived, ID: 17, Identifier: "HOME-17", Title: "Earlier request", Description: "quoted", ColumnID: 5, StatusSince: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)}}
-	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "This can wait until the release."}}
+	v.its.archived = []itsaplan.Issue{{ArchivedAt: &archived, ID: 17, Identifier: "HOME-17", Title: "Earlier request", Description: work, ColumnID: 5, StatusSince: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)}}
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "This should wait until the release."}}
 	v.tick(v.e)
 	var stopped bool
 	if err := v.st.DB.QueryRow("SELECT filing_stopped AND NOT create_started FROM planner_proposal WHERE run_id='r'").Scan(&stopped); err != nil || !stopped || v.its.activationCreates != 0 {
 		t.Fatalf("stopped=%v creates=%d err=%v", stopped, v.its.activationCreates, err)
+	}
+}
+
+func TestUnresolvedDispositionHoldsOnlyMatchingProposal(t *testing.T) {
+	v := plannerFixture(t)
+	v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+	v.its.exhaustedFeedID = 17
+	if _, err := v.e.TriageSnapshot(v.ctx, "bounded-feed", 25); err != nil {
+		t.Fatal(err)
+	}
+	var reason string
+	if err := v.st.DB.QueryRow("SELECT rejection_reason FROM triage_index WHERE rejected AND issue_id=17").Scan(&reason); err != nil || !strings.Contains(reason, "unresolved") {
+		t.Fatalf("reason=%q err=%v", reason, err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=(final_message::jsonb || jsonb_build_array((final_message::jsonb->0) || '{"title":"Independent change","fingerprint":"homelab:docs:file:other"}'::jsonb))::text WHERE run_id='r'`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var deduplicated int
+	var fingerprint string
+	if err := v.st.DB.QueryRow("SELECT r.deduplicated,p.fingerprint FROM planner_run r JOIN planner_proposal p USING(run_id) WHERE r.processed AND r.run_id='r'").Scan(&deduplicated, &fingerprint); err != nil || deduplicated != 1 || fingerprint != "homelab:docs:file:other" || v.its.activationCreates != 1 {
+		t.Fatalf("dedup=%d fingerprint=%q creates=%d err=%v", deduplicated, fingerprint, v.its.activationCreates, err)
 	}
 }

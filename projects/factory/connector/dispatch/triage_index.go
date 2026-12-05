@@ -133,6 +133,9 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 			return decision
 		})
 		err = journal.finish(ctx, readErr)
+		if errors.Is(err, itsaplan.ErrFeedBound) {
+			return rejection{summary: "Disposition unresolved: issue feed exceeds the lookup limit."}, nil
+		}
 		if err != nil {
 			return rejection{}, err
 		}

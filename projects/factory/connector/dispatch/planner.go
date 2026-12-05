@@ -253,7 +253,10 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 					at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
 					return c.OriginalComment() && members[c.ActorUserID] && c.Body == want && err == nil && !reason.decidedAt.IsZero() && at.After(reason.decidedAt)
 				})
-				if err := admission.finish(ctx, readErr); err != nil {
+				if err := admission.finish(ctx, readErr); errors.Is(err, itsaplan.ErrFeedBound) {
+					covered[p.Fingerprint] = true
+					continue
+				} else if err != nil {
 					return nil, err
 				}
 				if comment == nil {

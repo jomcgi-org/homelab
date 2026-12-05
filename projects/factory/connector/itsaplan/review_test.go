@@ -167,6 +167,10 @@ func TestIssueHistoryBoundAndReadFailure(t *testing.T) {
 	if err != nil || len(authors) != 2 || authors[0] != "" || authors[1] != "" || calls != 10 {
 		t.Fatalf("history bound: %v, %v, %d", authors, err, calls)
 	}
+	calls = 0
+	if _, err := c.FindFeedItemPaged(context.Background(), 95, nil, func(FeedItem) bool { return false }); !errors.Is(err, ErrFeedBound) || calls != 10 {
+		t.Fatalf("feed exhaustion: calls=%d err=%v", calls, err)
+	}
 	var got seen
 	c = server(t, 503, `{"message":"private failure"}`, &got)
 	if authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95}, nil); err == nil || authors != nil {

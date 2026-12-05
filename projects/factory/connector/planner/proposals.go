@@ -150,6 +150,7 @@ func sharesWorkItem(previous, proposed string) bool {
 // Compare an operative sentence from the rejected description with the new
 // request. The action and its object must agree, even if the titles differ.
 var actionNames = map[string]string{
+	"emit": "emit", "send": "send", "notify": "notify", "publish": "publish",
 	"remove": "remove", "delete": "remove", "purge": "remove",
 	"restart": "restart", "recycle": "restart",
 	"rename": "rename", "rotate": "rotate", "replace": "replace",
@@ -186,10 +187,6 @@ func workActions(body string) map[string]bool {
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
-	body := strings.TrimSpace(p.Body)
-	if body != "" && body == strings.TrimSpace(description) {
-		return true
-	}
 	if sharesWorkItem(title+"\n"+description, p.Title+"\n"+p.Body) {
 		return true
 	}
@@ -199,7 +196,7 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 		if raw, _, ok := strings.Cut(tail, evidenceSuffix); ok {
 			var previous Proposal
 			if json.Unmarshal([]byte(raw), &previous) == nil && previous.Title != "" &&
-				(strings.EqualFold(previous.Title, p.Title) || (body != "" && body == strings.TrimSpace(previous.Body)) || p.matchesSubject(previous.Title, previous.Body+" "+strings.Join(previous.Evidence, " "))) {
+				(strings.EqualFold(previous.Title, p.Title) || p.matchesSubject(previous.Title, previous.Body+"\n"+strings.Join(previous.Evidence, " "))) {
 				return true
 			}
 		}
@@ -258,6 +255,7 @@ var issueDeferral = regexp.MustCompile(`^(?:shelve|postpone|park|pause|put off|h
 	`(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
 
 var (
+	issueWait           = regexp.MustCompile(`^(?:this|it|this (?:issue|task|work)) (?:can|should|must|needs to|has to) (wait (?:until|for) )`)
 	backlogDeferral     = regexp.MustCompile(`^(?:leave|keep) (?:it|this|that|(?:this|that|the) (?:issue|work|task)) in (?:the )?backlog(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
 	conditionalReturn   = regexp.MustCompile(`^(?:pick (?:this|it|the (?:issue|task)) (?:back )?up|revisit (?:this|it)|come back to (?:this|it)|resume (?:this|it))\s+((?:once|when|after|following)\s+[^?]+)$`)
 	dispositionMarkdown = goldmark.New()
@@ -311,12 +309,7 @@ func DispositionLines(body, status string) []string {
 				}
 			}
 			if status != "Canceled" {
-				for _, subject := range []string{"this can ", "it can ", "this issue can "} {
-					if strings.HasPrefix(line, subject+"wait until ") || strings.HasPrefix(line, subject+"wait for ") {
-						line = strings.TrimPrefix(line, subject)
-						break
-					}
-				}
+				line = issueWait.ReplaceAllString(line, "${1}")
 			}
 			for _, prefix := range prefixes {
 				if strings.HasPrefix(line, prefix) {

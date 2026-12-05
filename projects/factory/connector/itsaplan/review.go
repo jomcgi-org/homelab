@@ -219,6 +219,9 @@ func (c *Client) FindFeedItemPaged(ctx context.Context, issueID int64, beforePag
 	return c.findFeedItem(ctx, issueID, "", beforePage, matches)
 }
 
+// ErrFeedBound means another page exists after the lookup budget is spent.
+var ErrFeedBound = errors.New("itsaplan: comment lookup exceeded feed bound")
+
 func (c *Client) findFeedItem(ctx context.Context, issueID int64, filter string, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
 	q := url.Values{"order": {"desc"}, "limit": {"100"}}
 	if filter != "" {
@@ -250,7 +253,7 @@ func (c *Client) findFeedItem(ctx context.Context, issueID int64, filter string,
 		}
 		q.Set("cursor", string(cursor))
 	}
-	return nil, errors.New("itsaplan: comment lookup exceeded feed bound")
+	return nil, ErrFeedBound
 }
 
 // GoalReplyMarker binds a ticket comment to one repository, PR and commit.

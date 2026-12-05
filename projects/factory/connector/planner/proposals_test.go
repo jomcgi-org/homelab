@@ -376,7 +376,7 @@ func TestIssueDeferralDirectives(t *testing.T) {
 			t.Errorf("%q: %v", body, got)
 		}
 	}
-	for _, body := range []string{"<blockquote>\nLet’s shelve this.\n</blockquote>", "<!--\nPlease postpone this task.\n-->", "> Example\nLet’s shelve this.", "> - Hold off on this until the upstream release.", "Let's shelve the example, then ship this.", "We should not shelve this until the upstream release.", "```text\nLet's shelve this until the upstream release.\n```"} {
+	for _, body := range []string{"<blockquote>\nLet’s shelve this.\n</blockquote>", "<!--\nPlease postpone this task.\n-->", "> Example\nLet’s shelve this.", "> - Hold off on this until the upstream release.", "This should not wait until the release.", "> This should wait until the release.", "Let's shelve the example, then ship this.", "We should not shelve this until the upstream release.", "```text\nLet's shelve this until the upstream release.\n```"} {
 		if got := DispositionLines(body, "Backlog"); len(got) != 0 {
 			t.Errorf("%q: %v", body, got)
 		}
@@ -454,5 +454,20 @@ func TestSameWorkDescriptionWithUnrelatedTitles(t *testing.T) {
 	}
 	if (Proposal{Title: "Operator visibility"}).SharesRejectedWork("Storage reliability", "") {
 		t.Error("empty bodies matched")
+	}
+}
+
+func TestSharedContextDoesNotIdentifyWork(t *testing.T) {
+	const context = "See the incident report for context."
+	old := Proposal{Title: "Remove legacy dashboards", Body: context}
+	rendered, ok := old.Description("Inspect the report.")
+	if !ok {
+		t.Fatal("invalid fixture")
+	}
+	p := Proposal{Title: "Rotate backup credentials", Body: context}
+	for _, body := range []string{context, rendered} {
+		if p.SharesRejectedWork(old.Title, body) {
+			t.Fatal("incidental context matched")
+		}
 	}
 }
