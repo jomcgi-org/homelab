@@ -790,9 +790,9 @@ reviewer:
   # (HOME-1384) from its own image: Python, everystate and the
   # Landlock-confined model scripts, built at db64f93d4 (tag
   # 2026.12.04.19.13.24-db64f93d4).
-  # Off 2026-12-04 ~23:30Z (Joe): the head-bound evidence gate failed every
-  # spec-touching PR during the rollout. Turn on again with HOME-1384.
-  modelChecks: false
+  # On again 2026-12-05 (HOME-1384): the harness image now has python3, so
+  # the review agent can run factory-model. Off is the revert lever (#9586).
+  modelChecks: true
   modelVerifierImage: ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:78092f432ab5d9bfb426cf05a275ac9127a0b35be5a361ad6b45bafaf083ee77 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # Wake on GitHub webhook facts in factory-db and reread only the PRs they
   # name; intervals.poll stays the full reconcile (HOME-1096, Joe
