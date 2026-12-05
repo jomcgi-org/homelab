@@ -43,7 +43,7 @@ rules:
   - apiGroups: [barmancloud.cnpg.io]
     resources: [objectstores]
     resourceNames: [factory-db-backups]
-    verbs: [patch]
+    verbs: [create, patch]
   - apiGroups: [postgresql.cnpg.io]
     resources: [clusters]
     verbs: [create]

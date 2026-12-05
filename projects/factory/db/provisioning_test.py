@@ -223,22 +223,18 @@ class SecretAPI:
 
     def call(self, method, path, body=None):
         if "/objectstores" in path:
-            name = "factory-db-backups"
-            if method == "POST":
-                assert ("factory-db", "*", "create") in self.permissions
-                assert path.endswith("/objectstores")
-                assert body["metadata"]["name"] == name
-                self.store = copy.deepcopy(body)
-                return
-            assert (
-                "factory-db",
-                name,
-                {"GET": "get", "PUT": "update"}[method],
-            ) in self.permissions
-            assert path.endswith("/objectstores/" + name)
-            if method == "PUT":
-                self.store = copy.deepcopy(body)
-            return copy.deepcopy(getattr(self, "store", None))
+            name = urlsplit(path).path.rsplit("/", 1)[1]
+            assert method == "PATCH"
+            assert parse_qs(urlsplit(path).query) == {
+                "fieldManager": ["factory-db-init"]
+            }
+            for verb in ("patch", "create"):
+                assert ("factory-db", name, verb) in self.permissions, (
+                    "RBAC denies ObjectStore"
+                )
+            assert body["metadata"]["name"] == name
+            self.store = copy.deepcopy(body)
+            return self.store
         key = (path.split("/")[4], path.rsplit("/", 1)[1])
         verb = {"GET": "get", "PUT": "update"}[method]
         assert (*key, verb) in self.permissions, f"RBAC denies {verb} {key}"
@@ -537,3 +533,14 @@ def test_backup_plugin(provisioning):
     schedule = docs["ScheduledBackup"]["spec"]
     assert schedule["method"] == "plugin"
     assert schedule["pluginConfiguration"]["name"] == plugin["name"]
+
+
+def test_setup_cannot_apply_another_store(provisioning):
+    _, api = provisioning
+    assert ("factory-db", "*", "create") not in api.permissions
+    with pytest.raises(AssertionError, match="RBAC denies ObjectStore"):
+        api.call(
+            "PATCH",
+            "/apis/barmancloud.cnpg.io/v1/namespaces/factory-db/objectstores/other?fieldManager=factory-db-init",
+            {"metadata": {"name": "other"}},
+        )

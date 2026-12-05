@@ -38,5 +38,8 @@ filegroup(
             "BUILD.bazel",
         ],
     ),
-    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+    visibility = [
+        "//projects/factory/db:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
 )
