@@ -408,7 +408,8 @@ func ParseMechanisms(file string, data []byte, paths map[string]bool) error {
 }
 
 // weakened returns the invariant files a head removes or weakens. Adding an
-// invariant, or moving one from unproven to live, gets normal review; any
+// invariant, or naming the test of an unproven one and moving it to live,
+// gets normal review; any
 // other change to an invariant that exists at base, a removed or renamed
 // file, or a head file that does not parse, needs Joe (REVIEW.md "Joe
 // decides", HOME-755). Each file is compared with its copy at the PR's merge
@@ -505,9 +506,15 @@ func weakensInvariants(name string, base, head []byte, present bool) bool {
 		if !ok {
 			return true
 		}
-		if old["state"] == "unproven" && cur["state"] == "live" {
+		if old["state"] == "unproven" && (cur["state"] == "live" || cur["state"] == "unproven") {
+			// An unproven invariant enforces nothing yet. Proving it means
+			// naming its test, so the move to live may add or change test;
+			// review checks that the test proves the statement (HOME-755).
 			old = maps.Clone(old)
-			old["state"] = "live"
+			old["state"] = cur["state"]
+			if t, ok := cur["test"]; ok {
+				old["test"] = t
+			}
 		}
 		if !jsonEqual(old, cur) {
 			return true
