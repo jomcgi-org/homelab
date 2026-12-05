@@ -881,22 +881,35 @@ to that head. The exporters batch spans outside check and delivery processing.
   Agent revision that serves that prompt, the reviewer's own prompt version
   (`reviewPromptVersion`) and a fingerprint of its task text, the PR title
   and description, the trusted comments and the rules. The saved State holds
-  that digest as `basis`. Anything that differs, is unreadable or is missing
+  that digest as `basis`. An unexplained difference, an unreadable input or a missing basis
   (a State from before this change) gives the head a full review. A new agent
   prompt or reviewer image therefore gets a full review. So does an earlier
   blocking finding that needs evidence or a hold, a commit message that
   answers a finding or names an Activation, and a retry attempt. The
   reviewer still checks again the goal check, the human gate and approval,
   labels, the issue and Semgrep evidence, CI and Joe's decisions for the
-  head. A decision clears a finding only after the agent reads Joe's comment
-  and links it (REVIEW.md "Clearing a finding without a fix"), so a new or
-  edited trusted comment changes the digest and the head is reviewed in
-  full. A pass that rests on a decision carries to later reused heads, and
-  the decision is revalidated each poll. The check summary says that no
-  review task ran. `factory_reviewer_review_sessions_total{path="reused"}`
-  counts these heads. The effort of a review is set per kagent Agent by its
-  ModelConfig URL (`/effort/<level>`), so a smaller effort for a small
-  interdiff needs a second Agent and is not built.
+  head. For a medium or high finding whose failure depends only on live rollout state,
+  the prior review of this tree must explicitly classify it under REVIEW.md,
+  “Clearing a finding without a fix”. For such a finding,
+  a configured human approver can post the following single-line decision,
+  substituting the exact finding ID, accepted evidence and follow-up check.
+
+      Decision: `ID` depends only on live rollout state. I accept EVIDENCE. After rollout, check CHECK.
+
+  For a medium finding about a behaviour choice, the reviewer can instead
+  record the implemented option. An approver selects that exact option with
+  the following comment.
+
+      Decision: for `ID`, I choose: OPTION
+
+  The service compares the earlier basis with the current inputs after
+  excluding the new decision and revalidates the linked comment during
+  assessment. Other new trusted comments trigger full review. The check summary and
+  `factory_reviewer_review_sessions_total{path="reused"}` identify reuse.
+  With an xhigh default, the first attempt on a scoped forward interdiff
+  covering up to three files and 100 added plus deleted lines requests high
+  effort through the interdiff Agent's ModelConfig. Each file must include
+  a patch. Both Agents use the same Harness and worker pool.
   ([Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-800#comment-10837): Joe chose cheaper re-reviews in his session on
   2026-11-22, after the reviewer made 71% of Codex calls over 26 hours.)
 

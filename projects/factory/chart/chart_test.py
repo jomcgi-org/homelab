@@ -4133,6 +4133,8 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
         + [
             ("factory-memory-audit", "homelab-planner"),
+            # HOME-800: the high-effort interdiff reviewer shares the route.
+            ("factory-r-homelab-review", "homelab-reviewer-interdiff"),
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),
             ("factory-fable", "fable"),

@@ -51,6 +51,9 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
   "enqueueAuthors" $c.enqueueAuthors
   "humanApprovers" $c.humanApprovers
 }}
+{{- if eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh" }}
+{{- $_ := set $binding "interdiffAgent" (printf "%s-interdiff" $binding.kagentAgent) }}
+{{- end }}
 {{- if $.Values.itsaplan.enabled }}
 {{- $project := $connector.itsaplanProject | default $.Values.itsaplan.bootstrap.project.key }}
 {{- if ne $project $.Values.itsaplan.bootstrap.project.key }}

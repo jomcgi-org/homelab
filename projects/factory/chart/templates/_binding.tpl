@@ -330,6 +330,9 @@ spec:
 {{- if .arms }}{{- $arms = .arms }}{{- end }}
 {{- end }}
 {{- end }}
+{{- if and (eq $r.agent "reviewer") (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
+{{- $arms = append $arms (dict "name" "interdiff" "model" $a.model "reasoningEffort" "high") }}
+{{- end }}
 {{- range $arm := $arms }}
 {{- $url := include "factory.brokerRelayURL" $ }}
 {{- if $arm.reasoningEffort }}{{- $url = printf "%s/effort/%s" $url $arm.reasoningEffort }}{{- end }}
@@ -372,7 +375,7 @@ metadata:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "2"
-    {{- if $suffix }}
+    {{- if and $suffix (ne $r.agent "reviewer") }}
     {{- include "factory.keep" $ | nindent 4 }}
     {{- end }}
 spec:
@@ -395,7 +398,7 @@ metadata:
     factory.jomcgi.dev/repository: {{ $r.name }}
   annotations:
     argocd.argoproj.io/sync-wave: "2"
-    {{- if $suffix }}
+    {{- if and $suffix (ne $r.agent "reviewer") }}
     {{- include "factory.keep" $ | nindent 4 }}
     {{- end }}
 spec:

@@ -114,6 +114,9 @@ func (e *Engine) sweepSessions(ctx context.Context, b *Binding, prs []github.Pul
 			e.mu.Unlock()
 		}()
 		e.sweep(ctx, b, open, l)
+		if alternate := b.interdiffBinding(); alternate != b {
+			e.sweep(ctx, alternate, open, l)
+		}
 	}()
 }
 

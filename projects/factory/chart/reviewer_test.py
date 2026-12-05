@@ -179,7 +179,7 @@ def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
         for d in docs
         if d["kind"] == "Agent"
         and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
-    ] == [(_REVIEW_NS, "homelab-reviewer")]
+    ] == [(_REVIEW_NS, "homelab-reviewer"), (_REVIEW_NS, "homelab-reviewer-interdiff")]
     agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")["spec"]
     assert agent["egressPolicyRefs"] == [{"name": "github-git"}, {"name": "workers-ai"}]
     item = _in(docs, "OnePasswordItem", _REVIEW_NS, "factory-workers-ai")
@@ -567,6 +567,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
             "baseBranch": "main",
             "kagentNamespace": _REVIEW_NS,
             "kagentAgent": "homelab-reviewer",
+            "interdiffAgent": "homelab-reviewer-interdiff",
             "runtime": {
                 "model": _in(docs, "ModelConfig", _REVIEW_NS, "reviewer")["spec"][
                     "model"
@@ -878,6 +879,16 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
         },
         "actorJwt": {"audiences": ["factory-broker"]},
     }
+    alternate = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer-interdiff")["spec"]
+    assert alternate["harnessRef"] == agent["harnessRef"]
+    assert alternate["template"]["inline"]["modelConfig"] == {
+        "name": "reviewer-interdiff"
+    }
+    alternate_model = _in(docs, "ModelConfig", _REVIEW_NS, "reviewer-interdiff")["spec"]
+    assert (
+        alternate_model["openAI"]["baseUrl"]
+        == model["openAI"]["baseUrl"] + "/effort/high"
+    )
     harness = _in(docs, "Harness", _REVIEW_NS, "codex")["spec"]
     assert harness["codex"] == {}
     assert harness["substrate"] == {
