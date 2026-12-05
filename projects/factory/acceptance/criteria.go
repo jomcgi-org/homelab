@@ -2,6 +2,8 @@
 package acceptance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"log/slog"
 	"strings"
@@ -14,10 +16,17 @@ type Criterion struct {
 
 // Load reads one role file. A deployment without it keeps checking the issue.
 func Load(config fs.FS, role string, log *slog.Logger) []Criterion {
+	checks, _ := LoadWithDigest(config, role, log)
+	return checks
+}
+
+// LoadWithDigest identifies the policy bytes used to evaluate a run.
+// A readable empty policy has a digest. A read failure has none.
+func LoadWithDigest(config fs.FS, role string, log *slog.Logger) ([]Criterion, string) {
 	data, err := fs.ReadFile(config, role+".acceptance.txt")
 	if err != nil {
 		log.Warn("role acceptance file unavailable", "role", role, "error", err)
-		return nil
+		return nil, ""
 	}
 	var checks []Criterion
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -26,7 +35,8 @@ func Load(config fs.FS, role string, log *slog.Logger) []Criterion {
 			checks = append(checks, Criterion{id, check})
 		}
 	}
-	return checks
+	sum := sha256.Sum256(data)
+	return checks, hex.EncodeToString(sum[:])
 }
 
 // Judge requires a verdict for each loaded criterion. Only IDs from the

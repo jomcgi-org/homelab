@@ -68,9 +68,10 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
-	roleReasons  map[string]string // Private explanations carried between the two goal calls.
-	RoleVerdicts map[string]string `json:"roleVerdicts,omitempty"`
-	Acknowledged map[string]string `json:"acknowledged,omitempty"`
+	roleReasons      map[string]string // Private explanations carried between the two goal calls.
+	RolePolicyDigest string            `json:"rolePolicyDigest,omitempty"`
+	RoleVerdicts     map[string]string `json:"roleVerdicts,omitempty"`
+	Acknowledged     map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
 	// hash, so the public State can keep it.
 	AuditID         string         `json:"audit_id,omitempty"`
@@ -224,6 +225,8 @@ var errGoalAnswer = errors.New("the goal check's answer is not valid")
 func goalVerdict(v string) bool {
 	return v == goalMet || v == goalNotMet || v == goalUnclear || v == goalLive
 }
+
+const unavailableRolePolicy = "unavailable"
 
 func roleVerdicts(checks []acceptance.Criterion, reply string) (map[string]string, bool) {
 	lines := strings.Split(replyReasons(reply), "\n")
@@ -507,7 +510,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 	}
 	issue, rest, _ := strings.Cut(id, ":goal")
 	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
-		if _, configured := g.RoleVerdicts[roleID]; !configured {
+		if _, configured := g.RoleVerdicts[roleID]; !configured && g.RolePolicyDigest != "" && g.RolePolicyDigest != unavailableRolePolicy {
 			return "The current role checks do not include " + roleID + "."
 		}
 		if g.RoleVerdicts[roleID] == goalMet {
@@ -642,12 +645,17 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			candidates = append(candidates, f)
 		}
 	}
-	if g := in.goal; g != nil && g.Head == pr.HeadSHA && g.Digest == digest && len(candidates) == 0 {
+	checks, policyDigest := acceptance.LoadWithDigest(os.DirFS("/etc/factory-reviewer"), "coder", l)
+	if policyDigest == "" {
+		policyDigest = unavailableRolePolicy
+	}
+	in.roleChecks = checks
+	if g := in.goal; g != nil && g.RolePolicyDigest == policyDigest && g.Head == pr.HeadSHA && g.Digest == digest && len(candidates) == 0 {
 		return g
 	}
 	prev := earlierGoal(in.prior.Goal, pr.HeadSHA, digest, activation)
 	history := GoalContext{Exposures: candidates}
-	if prev != nil {
+	if prev != nil && prev.RolePolicyDigest == policyDigest {
 		history.Previous = prev
 		if h, ok := e.cfg.GoalAudit.(GoalHistory); ok {
 			if reply, ok := h.Reply(b.repo(), pr.Number, prev.Head, goalKey(in.issues), digest); ok {
@@ -679,7 +687,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		break
 	}
 	text := GoalPrompt(b.repo(), pr, in.files, in.issues, history)
-	in.roleChecks = acceptance.Load(os.DirFS("/etc/factory-reviewer"), "coder", l)
+
 	for _, c := range in.roleChecks {
 		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check + " Before the JSON, write one separate line beginning with " + c.ID + " met or " + c.ID + " not_met followed by the reason. Give a specific reason on each failed role line. Judge the issue overall independently. Keep issue numbering unchanged."
 	}
@@ -698,6 +706,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		g.roleReasons = nil
 		g.unclearEvidence = ""
 		g.followUps = nil // Only the private audit retains ownership keys.
+		g.RolePolicyDigest = policyDigest
 		g.Activation = activationDigest(activation)
 	}
 	return g

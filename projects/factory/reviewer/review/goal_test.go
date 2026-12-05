@@ -1261,9 +1261,13 @@ func TestReconcilePriorRoleFailure(t *testing.T) {
 	for _, key := range []string{"HOME-58", "HOME-59"} {
 		for _, roles := range []map[string]string{nil, {"CODER-2": goalMet}, {"CODER-1": goalMet}} {
 			r := &Report{}
-			applyGoal(r, prior, "HOME", key, &GoalCheck{Counted: 1, Criteria: []GoalVerdict{{1, goalMet}}, Overall: goalMet, RoleVerdicts: roles})
+			digest := unavailableRolePolicy
+			if roles != nil {
+				digest = "read-policy"
+			}
+			applyGoal(r, prior, "HOME", key, &GoalCheck{RolePolicyDigest: digest, Counted: 1, Criteria: []GoalVerdict{{1, goalMet}}, Overall: goalMet, RoleVerdicts: roles})
 			want := StatusOpen
-			if verdict, configured := roles["CODER-1"]; !configured || verdict == goalMet {
+			if verdict, configured := roles["CODER-1"]; (!configured && digest != unavailableRolePolicy) || verdict == goalMet {
 				want = StatusFixed
 			}
 			if len(r.Previous) != 1 || r.Previous[0].Status != want {
@@ -1301,5 +1305,22 @@ func TestIncompleteRoleAnswerPreservesIssueBlocker(t *testing.T) {
 		}
 		h.k.goal = "CODER-1 invalid\nCODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
 		initial = g
+	}
+}
+
+func TestRolePolicyDigest(t *testing.T) {
+	files := fstest.MapFS{}
+	seen := map[string]bool{"": true}
+	for _, content := range []string{"", "CODER-1 Check behavior.", "CODER-1 Check tests.", "CODER-2 Check tests."} {
+		files["coder.acceptance.txt"] = &fstest.MapFile{Data: []byte(content)}
+		_, digest := acceptance.LoadWithDigest(files, "coder", slog.Default())
+		if seen[digest] {
+			t.Fatal("policy change reused a digest")
+		}
+		seen[digest] = true
+	}
+	_, digest := acceptance.LoadWithDigest(files, "missing", slog.Default())
+	if digest != "" {
+		t.Fatal("read failure returned a policy digest")
 	}
 }
