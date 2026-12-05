@@ -1,11 +1,14 @@
 from fastapi import FastAPI, Response
 
 from grimoire.admission import router as admission_router
+from grimoire.corpus_web import router as web_router
 from grimoire.router_public import router
 
 app = FastAPI(openapi_url=None)
 app.include_router(router)
 app.include_router(admission_router)
+# Last: the bundle's catch-all must not shadow an API route.
+app.include_router(web_router)
 
 
 @app.middleware("http")
