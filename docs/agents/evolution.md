@@ -116,7 +116,8 @@ work items merged in that window. A window without merges reports null.
 
 The connector's private `step_in` view counts Joe's GitHub approval reviews
 matching a recorded human-gate head and applied Joe decisions that reverted
-triage overrides. A triage decision can precede a PR. Approvals on superseded
-gate heads or missing webhook facts can be absent. Session merge records omit
+triage overrides. A triage decision can precede a PR. The connector retains held
+heads across revisions. Older approvals need a retained gate record and a
+review webhook fact. Session merge records omit
 who used an admin override. Break-glass actions and tracker reopens lack an
 attributed event history in factory-db. These three kinds are coverage gaps.
