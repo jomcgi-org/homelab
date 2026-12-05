@@ -718,6 +718,16 @@ func (f *File) validateAndDefault() error {
 	projects := map[string]bool{}
 	for i := range f.Bindings {
 		b := &f.Bindings[i]
+		for j := range b.Arms {
+			arm := &b.Arms[j]
+			switch arm.Provider {
+			case "":
+				arm.Provider = "codex"
+			case "codex", "claude":
+			default:
+				return fmt.Errorf("binding %s arm %s: unknown provider %q", b.Name, arm.Name, arm.Provider)
+			}
+		}
 		if err := b.Runtime.Validate(); err != nil {
 			return fmt.Errorf("binding %s: %w", b.Name, err)
 		}

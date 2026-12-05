@@ -96,7 +96,7 @@ type Tasks interface {
 
 // Quota reads the shared Codex grant before the reviewer sends work.
 type Quota interface {
-	Quota(context.Context) (github.QuotaReading, error)
+	Quota(context.Context, string) (github.QuotaReading, error)
 }
 
 // Check must succeed on a head before it is enqueued: a check run named
@@ -2077,7 +2077,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 	}
 	note := "Waiting for a usable reading from the broker."
 	if e.cfg.Quota != nil {
-		q, err := e.cfg.Quota.Quota(ctx)
+		q, err := e.cfg.Quota.Quota(ctx, "codex")
 		if err == nil && !q.Exhausted && (rec.QuotaSince.IsZero() || q.ReceivedAt.After(rec.QuotaSince)) {
 			return false
 		}

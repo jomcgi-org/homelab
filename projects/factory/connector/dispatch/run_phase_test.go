@@ -86,14 +86,14 @@ func TestFormerWriterCannotClearQuotaWait(t *testing.T) {
 	}
 	defer next.Release()
 	before := time.Now()
-	if _, err := st.ClearQuotaBlocks(ctx, first, before); !errors.Is(err, store.ErrNotWriter) {
+	if _, err := st.ClearQuotaBlocks(ctx, first, before, []string{scope}); !errors.Is(err, store.ErrNotWriter) {
 		t.Fatalf("former clear = %v, want ErrNotWriter", err)
 	}
 	blocked, _, err := st.GrantBlocked(ctx, scope)
 	if err != nil || !blocked {
 		t.Fatalf("grant blocked = %v, %v", blocked, err)
 	}
-	cleared, err := st.ClearQuotaBlocks(ctx, next, before)
+	cleared, err := st.ClearQuotaBlocks(ctx, next, before, []string{scope})
 	if err != nil || len(cleared) != 1 || cleared[0] != scope {
 		t.Fatalf("successor cleared = %v, %v", cleared, err)
 	}

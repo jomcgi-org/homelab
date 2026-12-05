@@ -29,6 +29,7 @@ func (r *Runtime) Validate() error {
 }
 
 type Arm struct {
+	Provider        string `yaml:"provider"`
 	Name            string `yaml:"name"`
 	Model           string `yaml:"model"`
 	ReasoningEffort string `yaml:"reasoningEffort"`

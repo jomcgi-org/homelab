@@ -211,9 +211,9 @@ type Config struct {
 	Planner *PlannerRuntime
 }
 
-// QuotaSource reads the broker's quota reading for its Codex grant.
+// QuotaSource reads the broker's quota reading for the requested provider.
 type QuotaSource interface {
-	Quota(ctx context.Context) (github.QuotaReading, error)
+	Quota(ctx context.Context, provider string) (github.QuotaReading, error)
 }
 
 // MinDispatchWindow is the smallest uncertainty window that covers a send's
@@ -633,11 +633,54 @@ func (e *Engine) checkQuota(ctx context.Context) error {
 	if err != nil || (len(blocks) == 0 && len(quiet) == 0) {
 		return err
 	}
+	providers := map[string]string{}
+	for _, b := range e.cfg.Bindings {
+		for _, arm := range b.Arms {
+			if arm.Provider != "" {
+				agent := b.Binding.AgentForArm(arm.Name)
+				providers[store.GrantScope(b.KagentNamespace, agent)] = arm.Provider
+			}
+		}
+	}
+	e.quotaRead = e.cfg.Now()
+	var errs []error
+	for _, provider := range []string{"codex", "claude"} {
+		matches := func(scope string) bool {
+			if p := providers[scope]; p != "" {
+				return p == provider
+			}
+			return provider == "codex"
+		}
+		var selected []store.QuotaBlock
+		for _, block := range blocks {
+			if matches(block.Scope) {
+				selected = append(selected, block)
+			}
+		}
+		var attempts []*store.Attempt
+		for _, a := range quiet {
+			if matches(store.GrantScope(a.KagentNamespace, a.KagentAgent)) {
+				attempts = append(attempts, a)
+			}
+		}
+		if len(selected)+len(attempts) == 0 {
+			continue
+		}
+		if err := e.checkProviderQuota(ctx, provider, selected, attempts); err != nil {
+			if fatal(err) {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) checkProviderQuota(ctx context.Context, provider string, blocks []store.QuotaBlock, quiet []*store.Attempt) error {
 	if err := e.st.RecordQuotaReads(ctx, e.w, quotaReadIDs(blocks, quiet)); err != nil {
 		return err
 	}
-	e.quotaRead = e.cfg.Now()
-	q, err := e.cfg.Quota.Quota(ctx)
+	q, err := e.cfg.Quota.Quota(ctx, provider)
 	if err != nil {
 		return err
 	}
@@ -647,7 +690,11 @@ func (e *Engine) checkQuota(ctx context.Context) error {
 	if len(blocks) == 0 || q.ReceivedAt.IsZero() {
 		return nil
 	}
-	scopes, err := e.st.ClearQuotaBlocks(ctx, e.w, q.ReceivedAt)
+	var selected []string
+	for _, b := range blocks {
+		selected = append(selected, b.Scope)
+	}
+	scopes, err := e.st.ClearQuotaBlocks(ctx, e.w, q.ReceivedAt, selected)
 	for _, scope := range scopes {
 		e.log.InfoContext(ctx, "quota block cleared", "scope", scope, "reading_received_at", q.ReceivedAt)
 	}

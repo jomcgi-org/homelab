@@ -34,12 +34,20 @@ type BrokerQuota struct {
 }
 
 // Quota returns the broker's latest reading.
-func (b *BrokerQuota) Quota(ctx context.Context) (QuotaReading, error) {
+func (b *BrokerQuota) Quota(ctx context.Context, provider string) (QuotaReading, error) {
+	path := DefaultQuotaPath
+	switch provider {
+	case "claude":
+		path = "/claude/quota"
+	case "codex":
+	default:
+		return QuotaReading{}, fmt.Errorf("unknown quota provider %q", provider)
+	}
 	bearer, err := b.Bearer.Token()
 	if err != nil {
 		return QuotaReading{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(b.URL, "/")+DefaultQuotaPath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(b.URL, "/")+path, nil)
 	if err != nil {
 		return QuotaReading{}, err
 	}
@@ -58,7 +66,7 @@ func (b *BrokerQuota) Quota(ctx context.Context) (QuotaReading, error) {
 		return QuotaReading{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return QuotaReading{}, fmt.Errorf("broker: %s: HTTP %d: %.200s", DefaultQuotaPath, resp.StatusCode, data)
+		return QuotaReading{}, fmt.Errorf("broker: %s: HTTP %d: %.200s", path, resp.StatusCode, data)
 	}
 	var out struct {
 		Exhausted  bool   `json:"exhausted"`
@@ -66,7 +74,7 @@ func (b *BrokerQuota) Quota(ctx context.Context) (QuotaReading, error) {
 		ReceivedAt string `json:"received_at"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return QuotaReading{}, fmt.Errorf("broker: decode %s: %w", DefaultQuotaPath, err)
+		return QuotaReading{}, fmt.Errorf("broker: decode %s: %w", path, err)
 	}
 	r := QuotaReading{Exhausted: out.Exhausted}
 	for _, f := range []struct {
@@ -77,7 +85,7 @@ func (b *BrokerQuota) Quota(ctx context.Context) (QuotaReading, error) {
 			continue
 		}
 		if *f.at, err = time.Parse(time.RFC3339Nano, f.text); err != nil {
-			return QuotaReading{}, fmt.Errorf("broker: %s %s: %w", DefaultQuotaPath, f.name, err)
+			return QuotaReading{}, fmt.Errorf("broker: %s %s: %w", path, f.name, err)
 		}
 	}
 	return r, nil

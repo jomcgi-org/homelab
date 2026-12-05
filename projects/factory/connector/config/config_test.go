@@ -58,6 +58,20 @@ func TestLoadRequiresTheControllersAuthority(t *testing.T) {
 	}
 }
 
+func TestArmProvider(t *testing.T) {
+	input := sample + "    arms:\n      - name: trial\n"
+	f, err := Parse([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Bindings[0].Arms[0].Provider; got != "codex" {
+		t.Fatalf("default provider = %q", got)
+	}
+	if _, err := Parse([]byte(input + "        provider: unknown\n")); err == nil {
+		t.Fatal("accepted unknown provider")
+	}
+}
+
 func TestParseAppliesDefaults(t *testing.T) {
 	f, err := Parse([]byte(sample))
 	if err != nil {
