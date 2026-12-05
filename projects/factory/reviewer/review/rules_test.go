@@ -507,6 +507,23 @@ const baseInvariants = `invariants:
 
 // HOME-755: the human gate covers removed or weakened invariants, not added
 // ones or edits to mechanism files.
+// A live invariant's test still needs Joe: a weaker test there unproves it.
+func TestLiveInvariantTestChangeWeakens(t *testing.T) {
+	live := strings.Replace(baseInvariants, "unproven", "live", 1)
+	for name, head := range map[string]string{
+		"changed test":     strings.Replace(live, "//a:a_test", "//a:weak_test", 1),
+		"dropped test":     strings.Replace(live, "  test: //a:a_test\n", "", 1),
+		"back to unproven": baseInvariants,
+	} {
+		if !weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(head), true) {
+			t.Errorf("%s: want weakened", name)
+		}
+	}
+	if weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(live), true) {
+		t.Error("unchanged live invariant: want not weakened")
+	}
+}
+
 func TestInvariantGateOnlyForWeakening(t *testing.T) {
 	added := baseInvariants + "- id: X-2\n  statement: New.\n  mechanism: [b.go]\n  state: live\n"
 	for name, tc := range map[string]struct {
@@ -524,6 +541,19 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 		},
 		"unproven to live": {
 			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "unproven", "live", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"unproven to live with a new test": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(baseInvariants, "unproven", "live", 1), "//a:a_test", "//a:proof_test", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"unproven to live without a test": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1), "unproven", "live", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"unproven test changed": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "//a:a_test", "//a:other_test", 1)},
 			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
 		},
 		"new invariant file": {
