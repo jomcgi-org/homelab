@@ -2,8 +2,12 @@ import os
 import re
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi import HTTPException
+from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
+from grimoire import corpus_web
 from grimoire.admission import COOKIE, signed_expiry
 from grimoire.app import app
 
@@ -92,16 +96,105 @@ def test_files_and_unknown_paths(bundle, client):
     assert 'content=""' not in client.get("/index.html").text
 
 
+def raw_get(client, raw_path: str):
+    """GET a path exactly as written: no client-side normalisation."""
+    url = httpx.URL("https://testserver/").copy_with(raw_path=raw_path.encode())
+    return client.get(url)
+
+
 def test_no_path_leaves_the_bundle(bundle, client):
-    (bundle.parent / "outside.txt").write_text("outside")
-    for path in [
+    """No request reads a file outside the bundle, with or without admission."""
+    marker = "outside-bytes"
+    outside = bundle.parent / "outside.txt"
+    outside.write_text(marker)
+    (bundle / "assets/link.js").symlink_to(outside)
+    (bundle / "linked").symlink_to(bundle.parent, target_is_directory=True)
+    absolute = str(outside)
+    assert absolute.startswith("/")
+    requests = [
+        # A double slash captures an absolute path.
+        "/" + absolute,
+        "//" + absolute.lstrip("/"),
+        "/%2F" + absolute.lstrip("/"),
+        "/%2f" + absolute.lstrip("/").replace("/", "%2F"),
+        # Symlinks inside the bundle that point outside.
+        "/assets/link.js",
+        "/linked/outside.txt",
+        # Dot segments, plain and percent-encoded, with encoded slashes.
         "/assets/../../outside.txt",
+        "/../outside.txt",
         "/%2e%2e/outside.txt",
         "/assets/%2e%2e/%2e%2e/outside.txt",
-    ]:
-        response = client.get(path)
-        assert "outside" not in response.text, path
-        assert response.status_code == 404, path
+        "/assets/%2E%2E%2F%2E%2E%2Foutside.txt",
+        "/assets%2F..%2F..%2Foutside.txt",
+        "/..%2Foutside.txt",
+        "/assets/..%5C..%5Coutside.txt",
+        "/assets/link.js%00",
+    ]
+    for raw in requests:
+        response = raw_get(client, raw)
+        assert response.status_code == 404, raw
+        assert marker.encode() not in response.content, raw
+        assert response.headers["cache-control"] == "private, no-store", raw
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/hostname",
+        "/proc/self/environ",
+        "OUTSIDE",
+        "assets/link.js",
+        "linked/outside.txt",
+        "../outside.txt",
+        "assets/../../outside.txt",
+        "assets\\..\\..\\outside.txt",
+        "assets/link.js\x00",
+        "\x00",
+    ],
+)
+def test_no_captured_path_leaves_the_bundle(bundle, path):
+    """The route function itself, for paths a client or proxy could capture."""
+    marker = "outside-bytes"
+    outside = bundle.parent / "outside.txt"
+    outside.write_text(marker)
+    (bundle / "assets/link.js").symlink_to(outside)
+    (bundle / "linked").symlink_to(bundle.parent, target_is_directory=True)
+    if path == "OUTSIDE":
+        path = str(outside)
+    try:
+        response = corpus_web.web(path)
+    except HTTPException as error:
+        assert error.status_code == 404
+        return
+    # Otherwise only the not-found shell: never a file response.
+    assert isinstance(response, HTMLResponse)
+    assert response.status_code == 404
+    assert marker.encode() not in response.body
+
+
+def test_only_regular_files_of_the_bundle_are_served(bundle, client):
+    (bundle / "assets/inner.js").symlink_to(bundle / "assets/index-fixture.js")
+    # A symlink that stays inside the bundle is a bundle file.
+    assert client.get("/assets/inner.js").text == "export {};"
+    # A directory is not a file: the shell answers, or JSON under assets/.
+    assert client.get("/assets/").status_code == 404
+    assert client.get("/assets").status_code == 404
+    assert "<!doctype" in client.get("/assets").text
+
+
+def test_response_headers(bundle, client):
+    shell = client.get("/library")
+    asset = client.get("/assets/index-fixture.js")
+    icon = client.get("/favicon.svg")
+    for response in (shell, asset, icon, client.get("/chat")):
+        assert response.headers["x-content-type-options"] == "nosniff"
+    # Only a hashed asset may be cached; a missing one may not.
+    assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert icon.headers["cache-control"] == "private, no-store"
+    assert shell.headers["cache-control"] == "private, no-store"
+    missing = client.get("/assets/missing.js")
+    assert missing.headers["cache-control"] == "private, no-store"
 
 
 def test_no_bundle_configured(client, monkeypatch):
