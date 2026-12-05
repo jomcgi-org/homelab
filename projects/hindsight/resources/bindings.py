@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from collections import defaultdict, deque
 from threading import Lock
 from time import monotonic
@@ -152,8 +153,98 @@ def prepare_retain(arguments, binding):
     return {**arguments, "tags": tags}
 
 
+def untrusted_memory(payload):
+    quoted = (
+        json.dumps(payload, ensure_ascii=True)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+    )
+    block = "<untrusted_memory>" + quoted + "</untrusted_memory>"
+    return ToolResult(content=block, structured_content={"untrusted_memory": block})
+
+
+AUDIT_REASONS = ("injection", "contradiction", "private", "stale")
+
+
 class RecallBoundary(Middleware):
+    def __init__(self, memory):
+        self.memory = memory
+
+    async def audit(self, name, arguments):
+        from hindsight_api.api.mcp import get_current_api_key, get_current_bank_id
+        from hindsight_api.models import RequestContext
+
+        key = get_current_api_key() or ""
+        binding = binding_for_key(key)
+        if (
+            not binding
+            or binding.role != "auditor"
+            or name not in binding.tools
+            or get_current_bank_id() != binding.bank
+            or arguments.get("bank_id", binding.bank) != binding.bank
+        ):
+            raise ToolError("Operation outside auditor binding")
+        ctx = RequestContext(
+            api_key=key, api_key_id=binding.name, mcp_authenticated=True
+        )
+        now = datetime.now(UTC)
+
+        async def page(offset):
+            return await self.memory.list_memory_units(
+                binding.bank,
+                fact_type=["world", "experience"],
+                tags=["trust:agent"],
+                tags_match="all_strict",
+                time_field="created_at",
+                start_date=now - timedelta(days=1),
+                end_date=now,
+                limit=100,
+                offset=offset,
+                request_context=ctx,
+            )
+
+        if name == "list_memories":
+            offset = arguments.get("offset", 0)
+            if type(offset) is not int or offset < 0:
+                raise ToolError("Invalid offset")
+            result = await page(offset)
+            return untrusted_memory(result)
+
+        reason = arguments.get("reason")
+        if reason not in AUDIT_REASONS or arguments.get("restore"):
+            raise ToolError("Expected an audit reason")
+        memory_id = arguments.get("memory_id")
+        offset = 0
+        while True:
+            result = await page(offset)
+            for item in result["items"]:
+                if item["id"] != memory_id:
+                    continue
+                tag = next(
+                    (tag for tag in item["tags"] if tag.startswith("binding:")), None
+                )
+                if not tag:
+                    raise ToolError("Missing binding tag")
+                record = {"memory_id": memory_id, "binding": tag, "reason": reason}
+                updated = await self.memory.update_memory_unit(
+                    binding.bank,
+                    memory_id,
+                    state="invalidated",
+                    reason=json.dumps({"source": "memory-audit", **record}),
+                    request_context=ctx,
+                )
+                if updated is None:
+                    raise ToolError("Memory unavailable")
+                return ToolResult(content=json.dumps(record), structured_content=record)
+            offset += len(result["items"])
+            if not result["items"] or offset >= result["total"]:
+                raise ToolError("Memory outside audit window")
+
     async def on_call_tool(self, context, call_next):
+        if context.message.name in ("list_memories", "invalidate_memory"):
+            return await self.audit(
+                context.message.name, context.message.arguments or {}
+            )
         if context.message.name == "retain":
             from hindsight_api.api.mcp import get_current_api_key
 
@@ -168,30 +259,78 @@ class RecallBoundary(Middleware):
         payload = result.structured_content
         if payload is None:
             payload = json.loads(result.content[0].text)
-        quoted = (
-            json.dumps(payload, ensure_ascii=True)
-            .replace("<", "\\u003c")
-            .replace(">", "\\u003e")
-        )
-        block = "<untrusted_memory>" + quoted + "</untrusted_memory>"
-        return ToolResult(content=block, structured_content={"untrusted_memory": block})
+        return untrusted_memory(payload)
 
 
 class MemoryTools(MCPExtension):
     def register_tools(self, mcp, memory):
-        mcp.add_middleware(RecallBoundary())
+        mcp.add_middleware(RecallBoundary(memory))
 
 
 class ConnectorRetain(HttpExtension):
     def get_router(self, memory):
         router = APIRouter()
 
-        @router.post("/connector/retain")
-        async def retain(request: Request):
+        def authenticate_connector(request):
             token = os.environ["CONNECTOR_RETAIN_TOKEN"]
             supplied = request.headers.get("authorization", "").encode()
             if not token or not compare_digest(supplied, ("Bearer " + token).encode()):
                 raise HTTPException(status_code=401)
+
+        @router.get("/connector/audit-counts")
+        async def audit_counts(request: Request, since: datetime, until: datetime):
+            from hindsight_api.models import RequestContext
+
+            authenticate_connector(request)
+            if since.tzinfo is None or until.tzinfo is None or since > until:
+                raise HTTPException(status_code=400)
+            # Only one auditor run can be active. Every eligible fact was
+            # created no earlier than 24 hours before that run started.
+            memory_ids = defaultdict(list)
+            ctx = RequestContext(api_key=os.environ["HINDSIGHT_API_TENANT_API_KEY"])
+            counts = dict.fromkeys(AUDIT_REASONS, 0)
+            offset = 0
+            while True:
+                page = await memory.list_memory_units(
+                    "homelab",
+                    state="invalidated",
+                    tags=["trust:agent"],
+                    tags_match="all_strict",
+                    time_field="created_at",
+                    start_date=since - timedelta(days=1),
+                    end_date=until,
+                    limit=100,
+                    offset=offset,
+                    request_context=ctx,
+                )
+                for item in page["items"]:
+                    if (
+                        not since
+                        <= datetime.fromisoformat(item["invalidated_at"])
+                        <= until
+                    ):
+                        continue
+                    try:
+                        record = json.loads(item["invalidation_reason"] or "")
+                    except ValueError:
+                        continue
+                    if (
+                        isinstance(record, dict)
+                        and record.get("source") == "memory-audit"
+                        and record.get("memory_id") == item["id"]
+                        and record.get("binding") in item["tags"]
+                        and isinstance(record.get("reason"), str)
+                        and record["reason"] in counts
+                    ):
+                        counts[record["reason"]] += 1
+                        memory_ids[record["binding"]].append(item["id"])
+                offset += len(page["items"])
+                if not page["items"] or offset >= page["total"]:
+                    return {"counts": counts, "memoryIds": memory_ids}
+
+        @router.post("/connector/retain")
+        async def retain(request: Request):
+            authenticate_connector(request)
             # Forward only the retain body to the fixed bank inside this process.
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=request.app)

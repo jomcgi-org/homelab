@@ -22,12 +22,12 @@ import (
 // issue already covers, and counts it as deduplicated.
 func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	var run, message, namespace, schedule string
-	var snapshot []byte
+	var snapshot, auditIDs []byte
 	var observe bool
-	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot,s.triage_observe
+	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot,s.triage_observe,r.audit_ids
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
  WHERE r.final_message IS NOT NULL AND NOT processed AND finished_at IS NULL
- AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot, &observe)
+ AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot, &observe, &auditIDs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -59,7 +59,11 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	} else {
 		var parseErr error
 		parse := planner.Parse
-		if e.plannerSchedule(schedule).ReproGate {
+		if schedule == "memory-audit" {
+			parse = func(_ []byte, namespace string) ([]planner.Proposal, int, error) {
+				return planner.AuditProposals(auditIDs, namespace, run)
+			}
+		} else if e.plannerSchedule(schedule).ReproGate {
 			parse = planner.ParseGated
 		} else if fixes {
 			parse = planner.ParseMetric
@@ -82,7 +86,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 		var title, instructions string
 		err := tx.QueryRowContext(ctx, `SELECT s.issue_title,s.instructions
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
- WHERE r.run_id=$1 AND r.final_message IS NOT NULL AND r.final_message=$2 AND NOT processed AND finished_at IS NULL FOR UPDATE OF r`, run, message).Scan(&title, &instructions)
+ WHERE r.run_id=$1 AND r.final_message IS NOT NULL AND r.final_message=$2 AND (r.schedule <> 'memory-audit' OR r.audit_ids::text=$3) AND NOT processed AND finished_at IS NULL FOR UPDATE OF r`, run, message, string(auditIDs)).Scan(&title, &instructions)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

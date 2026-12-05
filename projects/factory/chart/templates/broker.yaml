@@ -31,6 +31,9 @@ comes from the review broker (factory.reviewBrokerBindings), so this broker
 gets no planner binding.
 */}}
 {{- $atespaces = append $atespaces (include "factory.plannerNamespace" .) }}
+{{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" }}
+{{- $atespaces = append $atespaces "factory-memory-audit" }}
+{{- end }}
 {{- end }}
 {{- /* Joe's operator session (discord.operator) runs Codex through the relay. */}}
 {{- if .Values.discord.operator.enabled }}

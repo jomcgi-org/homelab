@@ -1,3 +1,11 @@
+{{/* Keep the audit cron inside the chart version that supplies its Agent. */}}
+{{- define "factory.plannerSchedules" -}}
+{{- $jobs := .Values.connector.plannerSchedules | default list -}}
+{{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" -}}
+{{- $jobs = concat $jobs (.Files.Get "files/memory-audit.yaml" | fromYamlArray) -}}
+{{- end -}}
+{{- toJson $jobs -}}
+{{- end -}}
 {{/*
 Helpers for the scheduled planner (HOME-40). Nothing renders unless
 planner.enabled; see values.yaml "planner".
@@ -42,7 +50,7 @@ prompt names the job for the connector and is never sent to a model.
 {{- define "factory.plannerBootstrapSchedules" -}}
 {{- $out := list -}}
 {{- if .Values.planner.enabled -}}
-{{- range .Values.connector.plannerSchedules | default list -}}
+{{- range include "factory.plannerSchedules" . | fromJsonArray -}}
 {{- if and .cron .prompt -}}
 {{- $out = append $out (dict "name" (printf "%s%s" (include "factory.plannerSchedulePrefix" $) .name) "cron" .cron "prompt" (printf "%s%s" (include "factory.plannerPromptPrefix" $) .name)) -}}
 {{- end -}}

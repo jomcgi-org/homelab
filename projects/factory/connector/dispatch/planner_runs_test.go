@@ -1145,3 +1145,183 @@ func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
 		t.Fatal("continuation action did not raise HOME-1 priority")
 	}
 }
+
+func TestTimedOutMemoryAuditUsesJournaledArchive(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	schedule := &v.cfg.PlannerSchedules[0]
+	schedule.Name, schedule.Namespace, schedule.Ceiling = "memory-audit", "homelab:memory", "backlog"
+	v.e = v.engine("audit-runtime")
+	ids := []string{}
+	for i := 0; i < 6; i++ {
+		ids = append(ids, fmt.Sprintf("00000000-0000-4000-8000-%012x", i))
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var journaled bool
+		err := v.st.DB.QueryRow(`SELECT audit_read_attempts=1 AND audit_read_epoch=(SELECT epoch FROM writer WHERE id=1)
+ AND audit_until IS NOT NULL FROM planner_run WHERE run_id='itsaplan-907'`).Scan(&journaled)
+		if err != nil || !journaled || r.URL.Query().Get("until") == "" {
+			t.Errorf("missing archive attempt: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"counts": map[string]int{"injection": 0, "stale": 6, "private": 0, "contradiction": 0}, "memoryIds": map[string][]string{"binding:TEST": ids}})
+	}))
+	defer srv.Close()
+	t.Setenv("FACTORY_MEMORY_URL", srv.URL+"/connector/retain")
+	t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+	v.cron(907, planner.RunPromptPrefix+"memory-audit")
+	v.tick(v.e)
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET started_at=now()-interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	// Cancellation is acknowledged asynchronously. Rechecking the same task
+	// journals a new read but must not send a second acknowledged cancel.
+	v.tick(v.e)
+	var reads, cancels int
+	err := v.st.DB.QueryRow(`SELECT audit_task_reads,audit_task_cancels FROM planner_run
+ WHERE run_id='itsaplan-907' AND task_id=$1 AND audit_task_cancel_ack
+ AND audit_task_read_epoch=(SELECT epoch FROM writer WHERE id=1)
+ AND audit_task_cancel_epoch=audit_task_read_epoch`, v.kg.lastTask()).Scan(&reads, &cancels)
+	if err != nil || reads != 2 || cancels != 1 {
+		t.Fatalf("reads=%d cancels=%d: %v", reads, cancels, err)
+	}
+	v.endPlannerTask(kagent.StateCanceled, "[]")
+	for range 5 {
+		v.tick(v.e)
+	}
+	result := v.lastResult(907)
+	if result.Status != "failed" || !strings.Contains(result.Error, `"stale": 6`) || calls.Load() != 1 {
+		t.Fatalf("result %+v calls %d", result, calls.Load())
+	}
+	if v.its.activationCreates != 1 {
+		t.Fatalf("issues %d", v.its.activationCreates)
+	}
+	for _, issue := range v.its.issues {
+		for _, id := range ids {
+			if !strings.Contains(issue.Description, id) {
+				t.Fatal("missing archived id", id)
+			}
+		}
+	}
+}
+
+func TestTimedOutAuditReusesRequestIDsAfterLostReplies(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	schedule := &v.cfg.PlannerSchedules[0]
+	schedule.Name, schedule.Namespace, schedule.Ceiling = "memory-audit", "homelab:memory", "backlog"
+	v.e = v.engine("audit-runtime")
+	v.cron(907, planner.RunPromptPrefix+"memory-audit")
+	v.tick(v.e)
+	var messageID, taskID string
+	if err := v.st.DB.QueryRow(`UPDATE planner_run SET started_at=now()-interval '2 hours'
+ WHERE run_id='itsaplan-907' RETURNING message_id,task_id`).Scan(&messageID, &taskID); err != nil {
+		t.Fatal(err)
+	}
+
+	var reads, cancels atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rpc struct {
+			ID, Method string
+			Params     struct{ ID string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
+			t.Error(err)
+			return
+		}
+		want := messageID + "/" + taskID + "/" + rpc.Method
+		if rpc.ID != want || rpc.Params.ID != taskID {
+			t.Errorf("%s sent id %q for task %q, want %q for %q", rpc.Method, rpc.ID, rpc.Params.ID, want, taskID)
+		}
+		switch rpc.Method {
+		case "GetTask":
+			if reads.Add(1) == 1 {
+				panic(http.ErrAbortHandler) // first read reply is lost
+			}
+		case "CancelTask":
+			if cancels.Add(1) == 1 {
+				panic(http.ErrAbortHandler) // cancellation accepted, reply lost
+			}
+		default:
+			t.Errorf("unexpected RPC %q", rpc.Method)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": rpc.ID, "result": kagent.Task{
+			ID: taskID, Status: kagent.TaskStatus{State: kagent.StateWorking},
+		}})
+	}))
+	defer srv.Close()
+
+	client := &kagent.A2A{BaseURL: srv.URL, HTTP: srv.Client()}
+	// Lose the read, then lose the cancel. Each replacement writer must
+	// reconstruct the same IDs from the run before it gets a working reply.
+	for _, holder := range []string{"first-read", "first-cancel", "retry-cancel"} {
+		v.e.Release()
+		v.e = v.engineWithTasks(holder, client)
+		v.tick(v.e)
+	}
+	v.tick(v.e) // a working acknowledgement permits reads but suppresses another cancel
+	var ack bool
+	if err := v.st.DB.QueryRow(`SELECT audit_task_cancel_ack FROM planner_run WHERE run_id='itsaplan-907'`).Scan(&ack); err != nil {
+		t.Fatal(err)
+	}
+	if !ack || reads.Load() != 4 || cancels.Load() != 2 {
+		t.Fatalf("cancel acknowledged=%v, reads=%d, cancels=%d", ack, reads.Load(), cancels.Load())
+	}
+}
+
+func TestAuditArchiveExhaustionReleasesPlannerSlot(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	audit := v.cfg.PlannerSchedules[0]
+	audit.Name, audit.Namespace, audit.Ceiling = "memory-audit", "homelab:memory", "backlog"
+	v.cfg.PlannerSchedules = append(v.cfg.PlannerSchedules, audit)
+	v.e = v.engine("audit-recovery")
+	v.cron(907, planner.RunPromptPrefix+"memory-audit")
+	v.tick(v.e)
+	v.endPlannerTask(kagent.StateCompleted, "[]")
+	v.tick(v.e)
+	// Resume after a writer crashed on the final permitted archive request.
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET audit_read_attempts=20,audit_read_at=now()-interval '1 minute' WHERE run_id='itsaplan-907'`); err != nil {
+		t.Fatal(err)
+	}
+	v.cron(908, planner.RunPromptPrefix+"smoke")
+	for range 5 {
+		v.tick(v.e)
+	}
+	got := v.lastResult(907)
+	if got.Status != "failed" || !strings.Contains(got.Error, "archive retry limit") {
+		t.Fatalf("archive exhaustion: %+v", got)
+	}
+	var retained bool
+	if err := v.st.DB.QueryRow(`SELECT audit_read_exhausted AND audit_read_attempts=20 AND audit_until IS NOT NULL AND audit_counts IS NULL AND finished_at IS NOT NULL FROM planner_run WHERE run_id='itsaplan-907'`).Scan(&retained); err != nil || !retained {
+		t.Fatalf("archive reconciliation window: %v %v", retained, err)
+	}
+	if v.plannerRows() != 2 || len(v.kg.Sends()) != 2 {
+		t.Fatal("next schedule did not start")
+	}
+}
+
+func TestQuietVerifiedAuditClearsLowYield(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	db := v.st.DB
+	if _, err := db.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run,low_yield)
+ VALUES('memory-audit','homelab:memory','backlog','23 hours','1 day',1,3)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, status := range []string{"success", "failed"} {
+		run := fmt.Sprintf("audit-%d", i)
+		if _, err := db.Exec(`INSERT INTO planner_run(run_id,schedule,report_status,audit_counts,audit_ids) VALUES($1,'memory-audit',$2,'{"stale":0,"private":0,"contradiction":0,"injection":0}','{}')`, run, status); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`SELECT finish_planner_run($1)`, run); err != nil {
+			t.Fatal(err)
+		}
+		var streak int
+		if err := db.QueryRow(`SELECT low_yield FROM planner_schedule WHERE name='memory-audit'`).Scan(&streak); err != nil || streak != i {
+			t.Fatalf("after %s streak=%d: %v", status, streak, err)
+		}
+	}
+}

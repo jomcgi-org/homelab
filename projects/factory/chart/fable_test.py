@@ -73,9 +73,7 @@ def _helm_args(
         # Off, the deploy values' fable schedule, its planner Agent entry,
         # watch and model entry go too: the entry needs the Agent.
         schedules = [
-            s
-            for s in _deploy()["connector"]["plannerSchedules"]
-            if s.get("agent") != "fable"
+            s for s in _deploy()["connector"]["plannerSchedules"] if not s.get("agent")
         ]
         unwatched = [
             n
@@ -438,7 +436,13 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
     assert weekly["maxPerDay"] == weekly["maxDelegatedPerDay"] == 2
     assert planner(docs) == {
         **without,
-        "agents": {"fable": {"kagentNamespace": _NS, "kagentAgent": "fable"}},
+        "agents": {
+            "fable": {"kagentNamespace": _NS, "kagentAgent": "fable"},
+            "memory-audit": {
+                "kagentNamespace": "factory-memory-audit",
+                "kagentAgent": "homelab-planner",
+            },
+        },
     }
     _one(docs, "Agent", "fable", _NS)
 

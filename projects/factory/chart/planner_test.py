@@ -728,3 +728,30 @@ def test_deployed_planner_runs_the_mandoline_image() -> None:
     ]
     prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
     assert "\n" + prompt in agent["spec"]["template"]["inline"]["systemPrompt"]
+
+
+def test_memory_audit_schedule_uses_isolated_auditor():
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    cfg = deploy["connector"]
+    assert all(s["name"] != "memory-audit" for s in cfg["plannerSchedules"])
+    agents = {"memory-audit": cfg["plannerAgents"]["memory-audit"]}
+    docs = _helm(
+        "connector.plannerAgents=" + json.dumps(agents),
+        "connector.plannerSchedules=[]",
+    )
+    (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
+    assert schedule["cron"] == "15 4 * * *"
+    assert (
+        schedule["maxPerDay"],
+        schedule["maxPerWeek"],
+        schedule["maxDelegatedPerDay"],
+    ) == (2, 8, 1)
+    assert schedule["ceiling"] == "backlog"
+    assert schedule["agent"] == "memory-audit"
+    servers = [
+        d
+        for d in docs
+        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "audit"
+    ]
+    assert [s["metadata"]["namespace"] for s in servers] == ["factory-memory-audit"]
+    assert "hindsight-auditor" in str(servers[0]["spec"])
