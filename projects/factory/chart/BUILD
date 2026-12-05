@@ -71,14 +71,6 @@ alias(
     visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
 )
 
-# The gate config test renders the package, so the chart's own tests stay out
-# of its pytest run (HOME-1769).
-alias(
-    name = "gate_test_chart",
-    actual = ":chart.package",
-    visibility = ["//projects/factory/chart/gate:__pkg__"],
-)
-
 # Kept here, not generated from deploy/application.yaml, because gazelle
 # resets chart visibility otherwise.
 argocd_app(
