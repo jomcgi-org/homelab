@@ -444,6 +444,7 @@ type State struct {
 	Semgrep            *SemgrepStamp                `json:"semgrep,omitempty"`
 	Activation         *github.ActivationAssessment `json:"activation,omitempty"`
 	Blocking           []Finding                    `json:"blocking"`
+	// invariant: HOME-756-2
 	// Capped are the medium findings AtCap deferred on this head. They stay
 	// unresolved: the next head accounts for them as for Blocking.
 	Capped []Finding `json:"capped,omitempty"`
