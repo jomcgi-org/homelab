@@ -1,19 +1,13 @@
 load("//bazel/helm:defs.bzl", "helm_admissibility_render")
 
 exports_files(
-    [
-        "application.yaml",
-        "values.yaml",
-    ],
-    visibility = [
-        "//projects/factory/chart:__pkg__",
-        "//projects/factory/chart/gate:__pkg__",
-    ],
+    ["application.yaml"],
+    visibility = ["//projects/factory/chart:__pkg__"],
 )
 
 filegroup(
     name = "deploy_values",
-    srcs = ["//projects/factory/chart:values-homelab.yaml"],
+    srcs = ["values.yaml"],
     visibility = [
         "//projects/factory/chart:__pkg__",
         "//projects/factory/chart/admission:__pkg__",

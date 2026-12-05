@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
-    os.environ.get("DEPLOY_VALUES", ROOT.parent / "chart/values-homelab.yaml")
+    os.environ.get("DEPLOY_VALUES", ROOT.parent / "deploy/values.yaml")
 )
 # (login Secret, login role, client namespace, connection-string Secret there)
 LOGINS = [

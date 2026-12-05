@@ -9,7 +9,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
     ["values-homelab.yaml"],
-    visibility = ["//projects/factory/deploy:__pkg__"],
+    visibility = ["//projects/factory/chart/gate:__pkg__"],
 )
 
 py_library(
@@ -101,13 +101,13 @@ py_test(
         ":chart",
         ":chart.package",
         "//projects/factory/deploy:application.yaml",
-        "//projects/factory/deploy:values.yaml",
+        "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ],
     env = {
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:values.yaml)",
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [

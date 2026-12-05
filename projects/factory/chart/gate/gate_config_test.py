@@ -6,7 +6,7 @@ with gate_config.json, which REVIEW.md "Joe decides" gates. A change that
 reaches the gate, by any template or values trick, fails here until the
 gated file changes with it.
 
-Bazel's deploy values are the chart's bundled values-homelab.yaml. Until
+The bundle and the active Git overlay are separate Bazel inputs. Until
 the Application stops reading the Git overlay deploy/values.yaml, both
 files must render the pinned config (HOME-1575).
 
@@ -26,9 +26,9 @@ import yaml
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[3]
 _CHART = Path(os.environ.get("FACTORY_CHART", _HERE.parent / "Chart.yaml")).parent
-_DEPLOY = Path(
+_BUNDLED = Path(
     os.environ.get(
-        "DEPLOY_VALUES", _ROOT / "projects/factory/chart/values-homelab.yaml"
+        "BUNDLED_VALUES", _ROOT / "projects/factory/chart/values-homelab.yaml"
     )
 )
 _GIT_VALUES = Path(
@@ -104,7 +104,7 @@ def _bindings(bindings: list[dict], routine: set[str]) -> list[dict]:
     return [{k: v for k, v in sorted(b.items()) if k not in routine} for b in bindings]
 
 
-def gate_config(values: Path = _DEPLOY) -> dict:
+def gate_config(values: Path = _BUNDLED) -> dict:
     c = _configs(values)
     reviewer = c["factory-reviewer"]
     connector = c["factory-connector"]
@@ -141,10 +141,10 @@ def test_renders_the_deployed_values_file():
     # The chart bundles projects/factory/chart/values-homelab.yaml, and Argo CD
     # reads projects/factory/deploy/values.yaml until the sources switch. A
     # BUILD edit that points a label at another file must not satisfy the pin.
-    assert _DEPLOY.as_posix().endswith("projects/factory/chart/values-homelab.yaml"), (
-        _DEPLOY
+    assert _BUNDLED.as_posix().endswith("projects/factory/chart/values-homelab.yaml"), (
+        _BUNDLED
     )
-    assert _DEPLOY.name == "values-homelab.yaml" and _DEPLOY.is_file()
+    assert _BUNDLED.name == "values-homelab.yaml" and _BUNDLED.is_file()
     assert _GIT_VALUES.as_posix().endswith("projects/factory/deploy/values.yaml"), (
         _GIT_VALUES
     )
@@ -154,7 +154,7 @@ def test_renders_the_deployed_values_file():
 def test_gate_config_matches_the_gated_record():
     # Compare values, not text: the repository formatter rewraps the JSON.
     want = json.loads(_GOLDEN.read_text())
-    for values in (_DEPLOY, _GIT_VALUES):
+    for values in (_BUNDLED, _GIT_VALUES):
         got = json.loads(_text(gate_config(values)))
         assert got == want, (
             f"The human gate config rendered from {values} changed. If the "

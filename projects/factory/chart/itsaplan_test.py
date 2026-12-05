@@ -20,7 +20,7 @@ from projects.factory.chart.render_helper import render as render_chart
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
-    os.environ.get("DEPLOY_VALUES", _CHART_DIR / "values-homelab.yaml")
+    os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy/values.yaml")
 )
 _APPLICATION = Path(
     os.environ.get("APPLICATION", _CHART_DIR.parent / "deploy" / "application.yaml")
