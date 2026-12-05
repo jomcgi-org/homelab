@@ -10,8 +10,16 @@ bazel build @multitool//tools/{crane,helm} --config=ci
 tools_dir=bazel-bin/external
 crane=$(find -L "$tools_dir" -name crane -type f -perm /111 -print -quit)
 helm=$(find -L "$tools_dir" -name helm -type f -perm /111 -print -quit)
-chart_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$cilium_dir/chart-mirror.json")
-"$cilium_dir/check-images.sh" "oci://ghcr.io/jomcgi/homelab/upstream-charts/cilium" "$helm" "$chart_version"
+lock="$cilium_dir/chart-mirror.json"
+if [[ "$on_main" == false ]] && ! git diff --quiet "$base_ref" HEAD -- "$lock"; then
+	archive=$(mktemp -d)
+	trap 'rm -rf "$archive"' EXIT
+	python3 bazel/helm/mirror-chart.py digest --archive-out "$archive/cilium.tgz" "$lock"
+	"$cilium_dir/check-images.sh" "$archive/cilium.tgz" "$helm"
+else
+	chart_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$cilium_dir/chart-mirror.json")
+	"$cilium_dir/check-images.sh" "oci://ghcr.io/jomcgi/homelab/upstream-charts/cilium" "$helm" "$chart_version"
+fi
 while IFS= read -r source; do
 	[[ "$source" =~ ^quay\.io/cilium/[a-z0-9-]+:[^@]+@sha256:[a-f0-9]{64}$ ]] || exit 1
 	digest=${source##*@}

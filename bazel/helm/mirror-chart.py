@@ -309,10 +309,20 @@ def main(argv=None):
     parser.add_argument(
         "--source", action="store_true", help="check: also rebuild from upstream"
     )
+    parser.add_argument(
+        "--archive-out", help="digest: save the verified upstream chart"
+    )
     args = parser.parse_args(argv)
+    if args.archive_out and (args.mode != "digest" or len(args.locks) != 1):
+        parser.error("--archive-out requires digest and a single lock")
     try:
         for path in args.locks:
-            run(args.mode, path, args.source)
+            if args.archive_out:
+                archive, _, _ = rebuild(path, load_lock(path), show=True)
+                with open(args.archive_out, "wb") as output:
+                    output.write(archive)
+            else:
+                run(args.mode, path, args.source)
     except (MirrorError, urllib.error.URLError, OSError) as err:
         print(f"mirror-chart: {err}", file=sys.stderr)
         return 1
