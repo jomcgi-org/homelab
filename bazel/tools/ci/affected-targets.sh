@@ -291,7 +291,7 @@ for file in "${changed_files[@]}"; do
 done
 
 if [[ ${#package_patterns[@]} -gt 0 ]]; then
-	mapfile -t package_patterns < <(printf '%s\n' "${package_patterns[@]}" | sort -u)
+	mapfile -t package_patterns < <(printf '%s\n' "${package_patterns[@]}" | LC_ALL=C sort -u)
 	echo "affected-targets: BUILD file(s) changed, testing rdeps of ${#package_patterns[@]} package(s): ${package_patterns[*]}" >&2
 fi
 

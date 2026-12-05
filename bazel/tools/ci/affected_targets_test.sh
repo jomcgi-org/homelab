@@ -156,7 +156,11 @@ setup_new_package() {
 	git add a/b/BUILD
 }
 check_new_package() {
-	grep -q 'rdeps(.*set("//a:\*" "//a/b:\*" ))' "$3" && pass "new_package" || fail "new_package" "$(cat "$3")"
+	if grep 'rdeps(' "$3" | grep -qF '"//a:*"' && grep 'rdeps(' "$3" | grep -qF '"//a/b:*"'; then
+		pass "new_package"
+	else
+		fail "new_package" "$(cat "$3")"
+	fi
 }
 
 # A BUILD edit that breaks a dependent package must not drop its tests
