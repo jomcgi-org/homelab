@@ -61,8 +61,11 @@ type InvariantScopeAnswer struct {
 // Report is the reviewer agent's findings and optional activation assessment.
 // The service decides the conclusion; any verdict the agent declares is ignored.
 type Report struct {
-	ModelRuns        []modelRun        `json:"model_runs,omitempty"`
-	SimulationHead   string            `json:"simulation_head,omitempty"`
+	ModelRuns      []modelRun `json:"model_runs,omitempty"`
+	SimulationHead string     `json:"simulation_head,omitempty"`
+	// modelFindings are compact copies of the counterexample findings that
+	// applyModelRuns added; the review state keeps them for recovery.
+	modelFindings    []Finding
 	SemgrepDecisions []semgrepDecision `json:"-"`
 	acknowledged     map[string]string
 	InvariantScopes  []InvariantScopeAnswer `json:"-"`
@@ -1179,7 +1182,10 @@ var stateRE = regexp.MustCompile(`<!-- factory-review:state v([12]) ([A-Za-z0-9+
 // findings and human gate on the completed check. The next round must
 // account for the findings; only a person clears the human gate.
 type State struct {
-	ModelDigest        string                       `json:"model_digest,omitempty"`
+	ModelDigest string `json:"model_digest,omitempty"`
+	// ModelFindings are the verified counterexample findings, with compact
+	// details. A "v2:" ModelDigest binds them; recovery restores them.
+	ModelFindings      []Finding                    `json:"model_findings,omitempty"`
 	Exposures          []Finding                    `json:"exposures,omitempty"` // Accepted under this state's IssueDigest.
 	PendingResolutions map[string]string            `json:"pending_resolutions,omitempty"`
 	OptionalIDs        []string                     `json:"optional_ids,omitempty"`
@@ -1839,7 +1845,7 @@ func encodeState(st State) string {
 			gate = &c
 		}
 		checkpoint := State{
-			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
+			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, ModelFindings: st.ModelFindings, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
 			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
@@ -2165,27 +2171,77 @@ var expectedModelViolation = map[string]string{
 	"work_item_writer_witness.cfg":                 "NoReassignedTurnAfterTakeover",
 }
 
-func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
-	required := map[string]bool{}
+func modelKey(run modelRun) string {
+	return run.Mode + "/" + run.Config + "/" + run.Input
+}
+
+// requiredModelRuns lists the runs a diff needs: check and simulate of each
+// touched model's main configuration, check of each touched configuration,
+// and conform of the main configuration with each touched trace. The service
+// runs each one itself; nothing depends on the agent naming them.
+func requiredModelRuns(head string, files []github.PullRequestFile) []modelRun {
+	var runs []modelRun
+	seen := map[string]bool{}
+	add := func(run modelRun) {
+		run.Head = head
+		if !seen[modelKey(run)] {
+			seen[modelKey(run)] = true
+			runs = append(runs, run)
+		}
+	}
 	for _, m := range reviewModels {
 		if !m.touched(files) {
 			continue
 		}
 		cfg := m.name + ".cfg"
-		required["check/"+cfg+"/"] = true
-		required["simulate/"+cfg+"/"] = true
+		add(modelRun{Mode: "check", Config: cfg})
+		add(modelRun{Mode: "simulate", Config: cfg})
 		for _, f := range files {
 			name, ok := strings.CutPrefix(f.Path, m.dir)
 			if !ok || f.Status == "removed" {
 				continue
 			}
 			if m.config(name) {
-				required["check/"+name+"/"] = true
+				add(modelRun{Mode: "check", Config: name})
 			}
 			if modelTrace.MatchString(name) {
-				required["conform/"+cfg+"/"+name] = true
+				add(modelRun{Mode: "conform", Config: cfg, Input: name})
 			}
 		}
+	}
+	return runs
+}
+
+// serviceModelRuns keeps each run the agent reported as a cross-check and
+// adds each required run it did not report, with no claimed result.
+func serviceModelRuns(head string, files []github.PullRequestFile, reported []modelRun) []modelRun {
+	have := map[string]bool{}
+	for _, run := range reported {
+		have[modelKey(run)] = true
+	}
+	runs := slices.Clone(reported)
+	for _, run := range requiredModelRuns(head, files) {
+		if !have[modelKey(run)] {
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
+// modelFindingsDigest binds the counterexample findings a state keeps.
+// The prefix tells recovery the findings, not the reply, are the evidence.
+func modelFindingsDigest(fs []Finding) string {
+	if len(fs) == 0 {
+		fs = nil // A stored empty list decodes as nil.
+	}
+	data, _ := json.Marshal(fs)
+	return fmt.Sprintf("v2:%x", sha256.Sum256(data))
+}
+
+func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
+	required := map[string]bool{}
+	for _, run := range requiredModelRuns(head, files) {
+		required[modelKey(run)] = true
 	}
 	var violated bool
 	seen := map[string]bool{}
@@ -2193,7 +2249,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 		if !validModelRun(head, run) {
 			return errors.New("invalid or stale model evidence")
 		}
-		key := run.Mode + "/" + run.Config + "/" + run.Input
+		key := modelKey(run)
 		if seen[key] {
 			return errors.New("duplicate model evidence")
 		}
@@ -2218,6 +2274,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 			if run.Input != "" {
 				id += "-" + run.Input
 			}
+			compact := fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Run the replay command to reproduce the trace.", replay, sha256.Sum256(trace))
 			detail := "Replay: " + replay + ". JSON trace (base64): " + run.Trace
 			if len(detail) > maxDetail {
 				var zipped bytes.Buffer
@@ -2226,10 +2283,13 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 				_ = writer.Close()
 				detail = "Replay: " + replay + ". JSON trace (gzip+base64): " + base64.StdEncoding.EncodeToString(zipped.Bytes())
 				if len(detail) > maxDetail {
-					detail = fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Retrieve model_runs[].trace from the original review task identified in the check footer and base64-decode the matching receipt.", replay, sha256.Sum256(trace))
+					detail = compact
 				}
 			}
-			r.Findings = append(r.Findings, Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail})
+			f := Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail}
+			r.Findings = append(r.Findings, f)
+			f.Detail = compact
+			r.modelFindings = append(r.modelFindings, f)
 			violated = true
 		} else if run.Status != "complete" || (expected != "" && run.Mode == "check") {
 			return errors.New("incomplete model run")

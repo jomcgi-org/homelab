@@ -3440,7 +3440,20 @@ heads:
 			if err != nil {
 				return gap()
 			}
-			if r.stored.ModelDigest != "" {
+			if strings.HasPrefix(r.stored.ModelDigest, "v2:") {
+				// The service derived and verified the runs; the reply's
+				// receipts are not evidence. Restore the bound findings and
+				// replace any agent finding with the same identity.
+				if modelFindingsDigest(r.stored.ModelFindings) != r.stored.ModelDigest {
+					return gap()
+				}
+				report.ModelRuns = nil
+				report.Findings = slices.DeleteFunc(report.Findings, func(f Finding) bool {
+					return slices.ContainsFunc(r.stored.ModelFindings, func(m Finding) bool { return m.ID == f.ID })
+				})
+				report.Findings = append(report.Findings, r.stored.ModelFindings...)
+			} else if r.stored.ModelDigest != "" {
+				// Earlier states bound the agent's own receipts.
 				if modelDigest(report.ModelRuns) != r.stored.ModelDigest || report.applyModelRuns(r.head, nil) != nil {
 					return gap()
 				}
@@ -3569,7 +3582,7 @@ heads:
 	prior.Round = saved.Round
 	prior.Goal, prior.GoalKey = saved.Goal, saved.GoalKey
 	prior.Semgrep = saved.Semgrep
-	prior.ModelDigest = saved.ModelDigest
+	prior.ModelDigest, prior.ModelFindings = saved.ModelDigest, saved.ModelFindings
 	if b.ItsaplanProject != "" && issueReader(b, pr) {
 		// Replay cannot reconstruct service findings omitted by legacy caps
 		// or overflow. Recheck current evidence in a fresh review before pass.
@@ -3934,13 +3947,16 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// The service's own evidence findings are added after lowering, so
 		// none of them is ever lowered.
 		if e.cfg.ModelChecks && modelPaths(in.files) {
-			// The sidecar's own receipts replace the agent's copies, so a
-			// published counterexample is always the verified one.
-			verified, err := e.verifyModelRuns(ctx, b, pr.HeadSHA, r.ModelRuns)
+			// The service derives every required run from the diff and runs
+			// it on its sidecar. An agent receipt for the same run is a
+			// cross-check; the sidecar's own receipts replace the agent's
+			// copies, so a published counterexample is always the verified one.
+			verified, err := e.verifyModelRuns(ctx, b, pr.HeadSHA, serviceModelRuns(pr.HeadSHA, in.files, r.ModelRuns))
 			if err != nil {
 				return result{reason: "incomplete independent model verification: " + err.Error()}
 			}
-			r.ModelRuns = verified
+			// The pr-checks gate below covers the replay targets.
+			r.ModelRuns, r.SimulationHead, r.modelFindings = verified, pr.HeadSHA, nil
 			if err := r.applyModelRuns(pr.HeadSHA, in.files); err != nil {
 				return result{reason: err.Error()}
 			}
@@ -4025,7 +4041,8 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st := stateOf(a, r, gate)
 		if e.cfg.ModelChecks && modelPaths(in.files) {
-			st.ModelDigest = modelDigest(r.ModelRuns)
+			st.ModelFindings = r.modelFindings
+			st.ModelDigest = modelFindingsDigest(st.ModelFindings)
 		}
 		st.OptionalIDs = optionalReviewIDs(in.prior.OptionalIDs, r, a)
 		// Comments shown in this review already had their opportunity.
@@ -5153,10 +5170,12 @@ func modelDigest(runs []modelRun) string {
 }
 
 // The service reads the immutable blobs itself. Only its loopback sidecar's
-// execution can corroborate a receipt supplied in an agent reply. It returns
-// the sidecar's receipts. An agent receipt names a run (head, mode, config,
-// input) and claims its status and invariant; the sidecar's trace is the
-// evidence, so a damaged agent copy of a trace cannot hide a counterexample.
+// execution can corroborate a run. It returns the sidecar's receipts. A run
+// names (head, mode, config, input). An agent receipt also claims a status
+// and invariant, which must match; a service-derived run claims none. The
+// sidecar's trace is the evidence, so a damaged agent copy of a trace cannot
+// hide a counterexample. A receipt with any other status (truncated, out of
+// memory, timed out) fails applyModelRuns, so it is never a pass.
 func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, runs []modelRun) ([]modelRun, error) {
 	seen := map[string]bool{}
 	for _, run := range runs {
@@ -5221,8 +5240,10 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 		if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil {
 			return nil, errors.New("checker receipt missing or incomplete")
 		}
+		// A run the service derived has no claimed result and takes the
+		// sidecar's verdict. An agent's claimed result must match it.
 		if actual.Head != head || actual.Mode != run.Mode || actual.Config != run.Config || actual.Input != run.Input ||
-			actual.Status != run.Status || actual.Invariant != run.Invariant || (actual.Status == "violation") != (actual.Trace != "") {
+			(run.Status != "" && (actual.Status != run.Status || actual.Invariant != run.Invariant)) || (actual.Status == "violation") != (actual.Trace != "") {
 			return nil, errors.New("checker receipt inconsistent with the reported run")
 		}
 		verified = append(verified, actual)

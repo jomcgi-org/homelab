@@ -741,6 +741,9 @@ func TestModelCheckDispatch(t *testing.T) {
 		if strings.Contains(p, "factory-model "+shaA+" check") != tc.want {
 			t.Errorf("model check dispatch for %s, enabled=%v", tc.path, tc.on)
 		}
+		if strings.Contains(p, "The service runs the model checks") != tc.want {
+			t.Errorf("model check ownership for %s, enabled=%v", tc.path, tc.on)
+		}
 	}
 }
 
