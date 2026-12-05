@@ -293,6 +293,13 @@ func BlockingIDs(text string) []string {
 	return ids
 }
 
+func RequiresMediumAuthorization(text string) bool {
+	var state struct {
+		Deferred []DeferredFinding `json:"deferred_medium"`
+	}
+	return decodeReviewState(text, &state) && len(state.Deferred) > 0
+}
+
 func ReviewedDeferred(text string) []DeferredFinding {
 	var state struct {
 		Deferred []DeferredFinding `json:"deferred"`

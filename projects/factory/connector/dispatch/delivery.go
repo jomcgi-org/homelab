@@ -34,6 +34,7 @@ import (
 // GitHub is the subset of the GitHub client delivery uses.
 type GitHub interface {
 	IssueComments(context.Context, string, int) ([]github.Comment, bool, error)
+	PullRequestComments(context.Context, string, int, func() error) ([]github.Comment, error)
 	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, func(int) error) ([]github.CheckRun, error)
 	MergedSince(context.Context, string, string, time.Time, func(int) error) ([]github.PullRequest, error)
 	RevertedMerge(ctx context.Context, repo, branch, sha string, number int, since, until time.Time, before func(int) error) (*time.Time, error)
@@ -1382,6 +1383,9 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if wait {
 		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
+	if authorized, err := e.enqueueAuthorized(ctx, wi, b, pr, d, checks); err != nil || !authorized {
+		return err
+	}
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
@@ -2566,6 +2570,30 @@ func writeThreads(s *strings.Builder, threads []github.ReviewThread, p *ReviewPo
 	if omitted > 0 {
 		fmt.Fprintf(s, "\n%d review comments from authors this repository binding does not trust were omitted.\n", omitted)
 	}
+}
+
+func (e *Engine) enqueueAuthorized(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun) (bool, error) {
+	c := mergedReviewerCheck(&b.Review, d, checks)
+	if c == nil || !github.RequiresMediumAuthorization(c.Text) {
+		return true, nil
+	}
+	resource := b.repo() + "/pulls/9243/comments"
+	before := func() error {
+		return e.beginDeliveryRead(ctx, pr, "enqueue", d.HeadSHA, "medium-policy-authorization", resource)
+	}
+	authorized, err := github.MediumPolicyAuthorized(ctx, e.gh, b.repo(), before)
+	var he *github.HTTPError
+	refused := errors.As(err, &he) && (he.Status == 401 || he.Status == 403)
+	if !e.refusalLimitReached(refusalKey{lookup: "medium-policy-authorization", id: pr.ID}, refused).IsZero() {
+		if err := e.guard(ctx); err != nil {
+			return false, err
+		}
+		return false, e.stopWork(ctx, wi, "GitHub repeatedly refused access to the medium deferral authorization")
+	}
+	if refused {
+		return false, &github.HTTPError{Status: he.Status}
+	}
+	return authorized, err
 }
 
 // gateOpen reports whether the head may enter the merge queue: no hold label

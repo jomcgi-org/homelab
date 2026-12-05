@@ -554,12 +554,11 @@ func Prompt(in PromptInput) string {
 	b.WriteString("Use line only for an actual changed head line. An optional start_line extends the finding to a contiguous range of changed lines ending at line. Omit line for missing tests or other findings without an anchor. Optionally include suggestion with integer start and end on that file and string replacement only if applying it fixes the finding by itself.\n")
 	b.WriteString(`{"summary": "...", "activation": "Remaining action and its precondition, or empty when none.", "invariant_scopes": [{"path": "added/file.go", "uncovered": false, "reason": "..."}], "findings": [{"id": "dir/file.go:correctness", "severity": "medium", "path": "dir/file.go", "line": 12, "title": "...", "detail": "...", "defer": false}], "previous": [{"id": "...", "status": "fixed", "note": "..."}]}`)
 	b.WriteString("\n```\n\n")
-	b.WriteString("- severity: \"critical\", \"high\", \"medium\" or \"low\", rated by the review rules above. Critical, high " +
-		"and medium block the merge; low never does.\n")
+	b.WriteString("- severity: \"critical\", \"high\", \"medium\" or \"low\", rated by the review rules above. Critical and high block the merge. Low never blocks.\n")
 	b.WriteString("- id: `<path>:<rule>` as the rules define it, the same on every head. Reuse a previous id only for the same failure.\n")
 	b.WriteString("- path and line: repository-relative, a line in the head commit. Omit both for a finding about no single place.\n")
 	b.WriteString("- title: the failure in one line. detail: the input or state, what happens, why it matters and what resolves it.\n")
-	b.WriteString("- defer: true for a low finding worth a follow-up issue.\n")
+	b.WriteString("- defer: true for every medium except an unmet goal criterion without an owner, a Facts outside the repository exposure, or a failure that passes silently or loses data. Set silent_failure: true for that last kind, including when reusing an existing general rule ID. Set defer: true for a low finding worth a follow-up issue.\n")
 	if in.PreviousHead != "" {
 		b.WriteString("- cause: for each finding that is new on this head or that an earlier review cleared, what changed since " +
 			in.PreviousHead + " and how that change introduced or exposed the failure, naming the changed file. Leave it empty " +

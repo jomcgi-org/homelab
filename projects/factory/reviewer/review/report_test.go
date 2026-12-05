@@ -149,6 +149,77 @@ func TestAssessDecidesFromSeveritiesOnly(t *testing.T) {
 	}
 }
 
+func TestMediumFollowup(t *testing.T) {
+	for _, f := range []Finding{
+		{ID: "HOME-1:goal:criterion-1", Verdict: goalNotMet},
+		{ID: "config:unverified:exposure"},
+		{ID: "write.go:silent-failure"},
+		{ID: "write.go:storage", SilentFailure: true},
+		{ID: "write.go:correctness"},
+		{ID: "read.go:missing-test"},
+		{ID: "HOME-1:goal:criterion-2", Verdict: goalUnclear, Kind: KindEvidence},
+		{ID: "HOME-1:goal", Verdict: goalUnclear, Kind: KindEvidence},
+		{ID: "HOME-1:goal:unavailable", Kind: KindHold},
+	} {
+		f.Severity, f.Defer = SeverityMedium, true
+		if a := Assess(&Report{Findings: []Finding{f}}, nil); a.Conclusion != ConclusionFailure {
+			t.Fatalf("default binding deferred %s", f.ID)
+		}
+		f.Defer = f.ID != "write.go:correctness" && f.Verdict == ""
+		a := AssessDecided(&Report{Findings: []Finding{f}}, nil, Decisions{deferOrdinaryMedium: true})
+		wantDeferred := f.ID == "read.go:missing-test" || f.ID == "HOME-1:goal:criterion-2"
+		if (a.Conclusion == ConclusionSuccess) != wantDeferred || (len(a.Deferred) == 1) != wantDeferred {
+			t.Fatalf("%s before cap: %v", f.ID, a)
+		}
+		a.AtCap()
+		wantAtCap := f.ID != "HOME-1:goal" && f.ID != "HOME-1:goal:unavailable"
+		if (a.Conclusion == ConclusionSuccess) != wantAtCap || (len(a.Deferred) == 1) != wantAtCap {
+			t.Fatalf("%s at cap: %v", f.ID, a)
+		}
+	}
+}
+
+func TestDeferredMediumAcrossHeads(t *testing.T) {
+	medium := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true, Path: "read.go", Detail: "Missing regression coverage"}
+	high := Finding{ID: "read.go:crash", Severity: SeverityHigh}
+	policy := Decisions{deferOrdinaryMedium: true}
+	first := AssessDecided(&Report{Findings: []Finding{medium, high}}, nil, policy)
+	next := &Report{Previous: []Previous{{ID: high.ID, Status: StatusFixed}}}
+	stored, ok := LoadState(encodeState(stateOf(first, nil, nil)))
+	if !ok || stored.Incomplete || first.Conclusion != ConclusionFailure {
+		t.Fatalf("first head: %+v", stored)
+	}
+	second := AssessDecided(next, stored.Previous(), policy)
+	merged := stateOf(second, next, nil)
+	if second.Conclusion != ConclusionSuccess || len(merged.Deferred) != 1 || merged.Deferred[0].Detail != medium.Detail || merged.Previous()[0].Path != medium.Path {
+		t.Fatalf("second head: %+v", merged)
+	}
+	fixed := Assess(&Report{Previous: []Previous{{ID: medium.ID, Status: StatusFixed}}}, merged.Previous())
+	if len(fixed.Deferred) != 0 || len(fixed.Fixed) != 1 {
+		t.Fatalf("fixed: %+v", fixed)
+	}
+	medium.Defer = false
+	medium.ID = "read.go:correctness"
+	report := &Report{}
+	for _, findings := range [][]Finding{nil, {medium}} {
+		medium.previouslyDeferred = len(findings) > 0
+		report.Findings = findings
+		open := AssessDecided(report, []Finding{medium}, policy)
+		if open.Conclusion != ConclusionFailure || len(open.Blocking) != 1 {
+			t.Fatalf("legacy blocker: %+v", open)
+		}
+	}
+	revoked := policy
+	revoked.Carried = []DecisionStamp{{ID: 42, Finding: medium.ID, Severity: SeverityMedium}}
+	if a := AssessDecided(&Report{}, nil, revoked); a.Conclusion != ConclusionFailure || len(a.Blocking) != 1 {
+		t.Fatalf("revoked legacy decision: %+v", a)
+	}
+	medium.Defer = true
+	if a := AssessDecided(&Report{Findings: []Finding{medium}}, []Finding{medium}, policy); a.Conclusion != ConclusionSuccess || len(a.Deferred) != 1 {
+		t.Fatalf("reassessed medium: %+v", a)
+	}
+}
+
 func TestNamesIDMatchesWholeIDs(t *testing.T) {
 	for _, c := range []struct {
 		text, id string
@@ -1451,9 +1522,10 @@ func TestOverflowCheckpointKeepsTaskAndServiceGate(t *testing.T) {
 	}
 	after := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	st := State{
-		Blocking:  []Finding{finding("a.go:x", SeverityHigh)},
-		TaskID:    "task-1",
-		Decisions: stamps,
+		Blocking:            []Finding{finding("a.go:x", SeverityHigh)},
+		TaskID:              "task-1",
+		DeferOrdinaryMedium: true,
+		Decisions:           stamps,
 		Gate: &Gate{
 			SharedHead: true, ObservedLabels: []string{}, ApprovalAfter: after, ApprovalNonce: "nonce",
 			Findings: []Finding{finding("a.go:gate:human-gate", SeverityHigh)},
@@ -1461,6 +1533,7 @@ func TestOverflowCheckpointKeepsTaskAndServiceGate(t *testing.T) {
 	}
 	got, ok := LoadState(encodeState(st))
 	failIf(t, !ok || !got.Incomplete, "an oversized state was not marked incomplete")
+	failIf(t, !got.DeferOrdinaryMedium, "lost the reviewed binding policy")
 	failIf(t, got.TaskID != "task-1", "large decision stamps dropped the task reference")
 	failIf(t, len(got.Decisions) != 0, "oversized decision stamps were kept")
 	failIf(t, got.Gate == nil || !got.Gate.SharedHead || !got.Gate.ApprovalAfter.Equal(after) || got.Gate.ApprovalNonce != "nonce",
@@ -1617,6 +1690,29 @@ func TestEditedVersionedDecisionNeedsNewComment(t *testing.T) {
 	r.Previous[0].Note = "decision: https://github.com/o/r/pull/7#issuecomment-43"
 	if got := AssessDecided(r, prior, d); len(got.Accepted) != 1 {
 		t.Fatalf("new decision comment failed: %+v", got.Blocking)
+	}
+}
+
+func TestMediumDeferralRequiresFindingReauthorization(t *testing.T) {
+	const id = "write.go:correctness"
+	prior := []Finding{{ID: id, Severity: SeverityMedium, previouslyDeferred: true}}
+	policy := Decisions{deferOrdinaryMedium: true, Carried: []DecisionStamp{{Finding: id, ID: 42, Severity: SeverityMedium}}}
+	for _, findings := range [][]Finding{nil, {{ID: id, Severity: SeverityMedium, Defer: true}}} {
+		report := &Report{Findings: findings, Previous: []Previous{{ID: id, Status: StatusJustified, Note: "ordinary medium"}}}
+		a := AssessDecided(report, prior, policy)
+		a.AtCap()
+		if a.Conclusion != ConclusionFailure || len(a.Deferred) != 0 || len(a.Blocking) != 1 || a.Blocking[0].ReauthorizeAfter != 42 {
+			t.Fatalf("findings=%v assessment=%+v", findings, a)
+		}
+		state, ok := LoadState(encodeState(stateOf(a, report, nil)))
+		if !ok || len(state.Blocking) != 1 || state.Blocking[0].ReauthorizeAfter != 42 {
+			t.Fatalf("lost cutoff in state: %+v", state)
+		}
+		next := Decisions{deferOrdinaryMedium: true, Repo: "o/r", Number: 7, Comments: []github.Comment{{ID: 43, Body: "Accept write.go:correctness.", CreatedAt: "2026-11-19T11:00:00Z", UpdatedAt: "2026-11-19T11:00:00Z"}}}
+		report.Previous[0].Note = "decision: https://github.com/o/r/pull/7#issuecomment-43"
+		if got := AssessDecided(report, state.Previous(), next); got.Conclusion != ConclusionSuccess || len(got.Accepted) != 1 {
+			t.Fatalf("new decision did not clear the blocker: %+v", got)
+		}
 	}
 }
 

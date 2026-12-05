@@ -1023,6 +1023,27 @@ type Comment struct {
 	Body         string
 }
 
+const MediumPolicyDecision = "I authorize pre-cap deferral of eligible new and already-blocking medium findings for jomcgi-org/homelab."
+
+func MediumPolicyAuthorized(ctx context.Context, reader interface {
+	PullRequestComments(context.Context, string, int, func() error) ([]Comment, error)
+}, repo string, before func() error,
+) (bool, error) {
+	if !strings.EqualFold(repo, "jomcgi-org/homelab") {
+		return false, nil
+	}
+	comments, err := reader.PullRequestComments(ctx, repo, 9243, before)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range comments {
+		if !c.ViaApp && c.Editor == "" && c.LastEditedAt == nil && strings.EqualFold(c.Author, "jomcgi") && c.CreatedAt != "" && c.CreatedAt == c.UpdatedAt && c.Body == MediumPolicyDecision {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type restComment struct {
 	NodeID    string `json:"node_id"`
 	CreatedAt string `json:"created_at"`
@@ -1041,10 +1062,10 @@ func (cm restComment) comment() Comment {
 
 // PullRequestComments lists the first 100 conversation comments on a PR,
 // oldest first.
-func (c *Client) PullRequestComments(ctx context.Context, repo string, number int) ([]Comment, error) {
+func (c *Client) PullRequestComments(ctx context.Context, repo string, number int, before func() error) ([]Comment, error) {
 	var out []restComment
 	path := repoPath(repo) + "/issues/" + strconv.Itoa(number) + "/comments?per_page=" + strconv.Itoa(MaxListed)
-	if err := c.do(ctx, repo, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: before}); err != nil {
 		return nil, err
 	}
 	if len(out) == 0 {
@@ -1071,7 +1092,7 @@ func (c *Client) PullRequestComments(ctx context.Context, repo string, number in
 			LastEditedAt json.RawMessage
 		}
 	}
-	if err := c.graphql(ctx, repo, query, map[string]any{"ids": ids}, &proof); err != nil {
+	if err := c.graphqlWithPolicy(ctx, repo, query, map[string]any{"ids": ids}, &proof, sendPolicy{before: before}); err != nil {
 		return nil, err
 	}
 	if len(proof.Nodes) != len(out) {

@@ -198,10 +198,20 @@ func removals(reason, action string, n float64) replayStep {
 
 func TestMergeQueueModelReplay(t *testing.T) {
 	start := seq(ciGreen, enqueue)
+	refusal := step("AuthorizationChanges(held)", func(v *env) {
+		markDeferredPass(v)
+		v.clk.Advance(61 * time.Second)
+		if err := v.e.Tick(v.ctx); err != nil && !strings.Contains(err.Error(), "authorization unavailable") {
+			v.t.Fatal(err)
+		}
+		checkAuthorizationAttempt(v)
+	})
 	for _, tc := range []struct {
 		name  string
 		trace []replayStep
 	}{
+		{"authorization_holds_enqueue", seq(ciGreen, refusal, enqueues(0))},
+		{"authorization_holds_requeue", seq(start, queueRemove("timed_out"), backoff(5*time.Minute), refusal, enqueues(1))},
 		// Witness (NoMergeAfterRequeue): an infrastructure removal re-queues
 		// the same head after the backoff, and it merges.
 		{"requeue_then_merge", seq(start, groupInfra, queueRemove("failed_checks"),

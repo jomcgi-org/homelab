@@ -352,7 +352,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// Only conversation comments captured in the prompt can justify a
 		// finding. Approval reviews are read separately by the human gate.
 		if len(in.promptVersions) > 0 {
-			comments, err := e.gh.PullRequestComments(ctx, b.repo(), pr.Number)
+			comments, err := e.gh.PullRequestComments(ctx, b.repo(), pr.Number, nil)
 			if err != nil {
 				e.ghError(ctx, l, b, "comments", err)
 				return result{reason: "the reviewer could not verify the PR's trusted comments."}
@@ -364,6 +364,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		decisions.Carried = in.prior.Decisions
 		recordFindings(trace.SpanFromContext(ctx), r.Findings)
+		decisions.deferOrdinaryMedium, _ = e.mediumPolicyAuthorized(ctx, b)
 		a := AssessDecided(r, prior, decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(in.prior.Cleared), !in.prior.ClearedComplete()
 		a.Later = in.priorHead != "" && in.priorHead != pr.HeadSHA
@@ -412,6 +413,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		st := stateOf(a, r, gate)
+		st.DeferOrdinaryMedium = decisions.deferOrdinaryMedium
 		if e.cfg.ModelChecks && modelPaths(in.files) {
 			st.ModelFindings = r.modelFindings
 			st.ModelDigest = modelFindingsDigest(st.ModelFindings)
@@ -732,6 +734,14 @@ func (e *Engine) gateCheck(ctx context.Context, b *Binding, pr github.PullReques
 		if st.Gate.held() {
 			f := gateFinding(b, st.Gate)
 			summary += "\n\n" + f.Title + ". " + f.Detail
+		}
+	}
+	// Recovery can restore deferred findings after the poll checked its snapshot.
+	if conclusion == ConclusionSuccess && len(st.DeferredMedium) > 0 {
+		if authorized, err := e.mediumPolicyAuthorized(ctx, b); err != nil || !authorized {
+			conclusion, title = ConclusionFailure, "Medium deferral authorization unavailable"
+			summary = "This head needs a fresh review because the reviewer could not confirm authorization for its deferred findings."
+			u = &CommentUpdate{Verdict: VerdictHold, Headline: title, Note: summary, Gate: st.Gate}
 		}
 	}
 	summary += fmt.Sprintf("\n\nThe review's findings are on the earlier `%s` check run", e.cfg.CheckName)

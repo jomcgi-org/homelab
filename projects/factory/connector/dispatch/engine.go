@@ -3379,12 +3379,24 @@ type refusal struct{ first, last time.Time }
 // up.
 func (e *Engine) lookupRefused(ctx context.Context, k refusalKey, err error) string {
 	refused := e.countRefusal(roleCoordinator, k.lookup, err)
+	first := e.refusalLimitReached(k, refused)
+	if first.IsZero() {
+		return ""
+	}
+	e.log.ErrorContext(ctx, "itsaplan keeps refusing the coordinator key; giving up on the lookup. "+
+		"Check the itsaplan agent key Secrets and the bootstrap",
+		"lookup", k.lookup, "id", k.id, "attempt", k.attempt, "since", first, "error", err)
+	return fmt.Sprintf("itsaplan has refused the coordinator key since %s (%s)",
+		first.UTC().Format(time.RFC3339), clip(err.Error(), 200))
+}
+
+func (e *Engine) refusalLimitReached(k refusalKey, refused bool) time.Time {
 	now := e.cfg.Now()
 	e.refusalsMu.Lock()
 	if !refused {
 		delete(e.refusals, k)
 		e.refusalsMu.Unlock()
-		return ""
+		return time.Time{}
 	}
 	if e.refusals == nil {
 		e.refusals = map[refusalKey]refusal{}
@@ -3396,13 +3408,9 @@ func (e *Engine) lookupRefused(ctx context.Context, k refusalKey, err error) str
 	e.refusals[k] = rf
 	e.refusalsMu.Unlock()
 	if now.Sub(rf.first) < authRefusalLimit {
-		return ""
+		return time.Time{}
 	}
-	e.log.ErrorContext(ctx, "itsaplan keeps refusing the coordinator key; giving up on the lookup. "+
-		"Check the itsaplan agent key Secrets and the bootstrap",
-		"lookup", k.lookup, "id", k.id, "attempt", k.attempt, "since", rf.first, "error", err)
-	return fmt.Sprintf("itsaplan has refused the coordinator key since %s (%s)",
-		rf.first.UTC().Format(time.RFC3339), clip(err.Error(), 200))
+	return rf.first
 }
 
 // refused reports that the outbox item must be abandoned after err: a

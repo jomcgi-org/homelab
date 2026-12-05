@@ -39,20 +39,21 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
-	probeEnqueue    bool
-	mergedListing   []github.PullRequest
-	listedMergeTime time.Time
-	scanRevert      func(time.Time, time.Time, func(int) error) (*time.Time, error)
-	mu              sync.Mutex
-	calls           int
-	branches        map[string]*fakeBranch
-	prs             []*fakePR
-	checks          map[string][]github.CheckRun
-	statuses        map[string][]github.Status
-	creates         int
-	enqueues        []string
-	nodes           int
-	detailErr       error // fails every PR detail read while set
+	mediumAuthStatus int
+	probeEnqueue     bool
+	mergedListing    []github.PullRequest
+	listedMergeTime  time.Time
+	scanRevert       func(time.Time, time.Time, func(int) error) (*time.Time, error)
+	mu               sync.Mutex
+	calls            int
+	branches         map[string]*fakeBranch
+	prs              []*fakePR
+	checks           map[string][]github.CheckRun
+	statuses         map[string][]github.Status
+	creates          int
+	enqueues         []string
+	nodes            int
+	detailErr        error // fails every PR detail read while set
 	// loseCreate opens the next PR but loses the response; findErr fails
 	// the next lookups.
 	delayed          *github.NewPullRequest
@@ -6105,5 +6106,54 @@ func TestOutboxFlushAttemptsSecondPage(t *testing.T) {
 	var attempted int
 	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key LIKE 'page/%' AND abandoned_at IS NOT NULL`).Scan(&attempted); err != nil || attempted != dueItems {
 		t.Fatalf("abandoned %d rows, err %v", attempted, err)
+	}
+}
+
+func markDeferredPass(v *env) {
+	state := []byte(`{"deferred_medium":[{"id":"read.go:missing-test"}]}`)
+	v.gh.mu.Lock()
+	for i, c := range v.gh.checks["sha-1"] {
+		if c.Name == "semgrep-review" {
+			v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString(state) + github.ReviewStateSuffix
+		}
+	}
+	v.gh.mu.Unlock()
+}
+
+func checkAuthorizationAttempt(v *env) {
+	v.t.Helper()
+	var attempts int
+	if err := v.st.DB.QueryRow(`SELECT attempts FROM delivery_read WHERE operation = 'medium-policy-authorization' AND message_id LIKE 'enqueue/%/sha-1/%'`).Scan(&attempts); err != nil || attempts != 1 {
+		v.t.Fatalf("authorization read attempts = %d, err = %v", attempts, err)
+	}
+}
+
+func TestUnreadableAuthorizationHoldsPublishedDeferredPass(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.check("sha-1", "test", 100, "success")
+	v.gh.check("sha-1", "semgrep-review", 200, "success")
+	markDeferredPass(v)
+	v.clk.Advance(61 * time.Second)
+	if err := v.e.Tick(v.ctx); err != nil && !strings.Contains(err.Error(), "authorization unavailable") {
+		t.Fatal(err)
+	}
+	if got := v.gh.Enqueues(); len(got) != 0 {
+		t.Fatalf("enqueued despite unreadable authorization: %v", got)
+	}
+	checkAuthorizationAttempt(v)
+	for i, status := range []int{401, 403, 401} {
+		v.gh.mediumAuthStatus = status
+		v.clk.Advance(15 * time.Minute)
+		err := v.e.Tick(v.ctx)
+		if err != nil && !strings.Contains(err.Error(), fmt.Sprint(status)) {
+			t.Fatal(err)
+		}
+		if got := v.work(101).State; (got == store.WorkStopped) != (i == 2) {
+			t.Fatalf("refusal %d: work state %s", i+1, got)
+		}
+	}
+	if len(v.gh.Enqueues()) != 0 {
+		t.Fatal("enqueued after credential refusal")
 	}
 }

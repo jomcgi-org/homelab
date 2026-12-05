@@ -973,6 +973,28 @@ func TestPullRequestQueueAndMergeQueueEntries(t *testing.T) {
 	}
 }
 
+func TestMediumAuthorizationFencesRetry(t *testing.T) {
+	sends := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sends++
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	client := &Client{BaseURL: server.URL, Tokens: fixedTokens{}}
+	lostWriter := errors.New("writer epoch changed")
+	attempts := 0
+	authorized, err := MediumPolicyAuthorized(context.Background(), client, "jomcgi-org/homelab", func() error {
+		attempts++
+		if attempts == 2 {
+			return lostWriter
+		}
+		return nil
+	})
+	if authorized || !errors.Is(err, lostWriter) || attempts != 2 || sends != 1 {
+		t.Fatalf("authorized=%v err=%v attempts=%d sends=%d", authorized, err, attempts, sends)
+	}
+}
+
 func TestReviewsCommentsAndCompare(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -997,7 +1019,7 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 	if err != nil || len(rv) != 1 || rv[0] != (PullRequestReview{ID: 80, NodeID: "PRR_80", Author: "jomcgi", State: "APPROVED", CommitSHA: "sha-1", Body: "ok", SubmittedAt: time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)}) {
 		t.Fatalf("reviews = %+v, %v", rv, err)
 	}
-	cm, err := c.PullRequestComments(ctx, "example-org/homelab", 7)
+	cm, err := c.PullRequestComments(ctx, "example-org/homelab", 7, nil)
 	if err != nil || len(cm) != 1 || cm[0].Author != "someone" || !cm[0].ViaApp || cm[0].Editor != "another" || cm[0].LastEditedAt == nil || cm[0].Body != "updated" {
 		t.Fatalf("comments = %+v, %v", cm, err)
 	}

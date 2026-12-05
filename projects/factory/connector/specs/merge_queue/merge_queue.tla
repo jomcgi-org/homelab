@@ -63,7 +63,7 @@ vars == <<head, ci, rv, defect, queue, removal, barred, requeues, round,
 
 TypeOK ==
     /\ head \in 1 .. MaxHeads
-    /\ ci \in Checks /\ rv \in Checks
+    /\ ci \in Checks /\ rv \in (Checks \cup {"held"})
     /\ defect \in Defects
     /\ queue \in {"in", "out"}
     /\ removal \in {"none"} \cup Reasons
@@ -88,7 +88,14 @@ Init ==
     /\ acted = FALSE /\ surfaced = FALSE /\ stopped = FALSE
     /\ merged = FALSE /\ enqStopped = FALSE
 
-Green == ci = "green" /\ rv = "green"
+\* A deferred pass stays green when its authorization read is refused.
+Green == ci = "green" /\ rv \in {"green", "held"}
+
+AuthorizationChanges ==
+    /\ queue = "out" /\ rv \in {"green", "held"}
+    /\ rv' = IF rv = "green" THEN "held" ELSE "green"
+    /\ UNCHANGED <<head, ci, defect, queue, removal, barred, requeues, round,
+                   reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 Live == ~stopped /\ ~merged
 
 \* A new head: CI and review start again, and the queue drops an entry at the
@@ -190,7 +197,7 @@ Enqueue ==
     /\ ~merged
     /\ ~stopped
     /\ queue = "out" /\ removal = "none" /\ round = "none"
-    /\ Green /\ ~barred /\ defect # "conflict"
+    /\ Green /\ rv # "held" /\ ~barred /\ defect # "conflict"
     /\ queue' = "in"
     /\ enqStopped' = (enqStopped \/ stopped)
     /\ UNCHANGED <<head, ci, rv, defect, removal, barred, requeues, round,
@@ -225,7 +232,7 @@ StartRound(kind, alert) ==
 \* enqueue call.
 Requeue ==
     /\ Live /\ Bug # "bar_head"
-    /\ removal = "infra" /\ requeues < RequeueCap /\ Green
+    /\ removal = "infra" /\ requeues < RequeueCap /\ Green /\ rv # "held"
     /\ queue' = "in"
     /\ removal' = "none"
     /\ requeues' = requeues + 1
@@ -261,7 +268,7 @@ HeadEvent ==
 Connector == Enqueue \/ Dequeue \/ DropRemoval \/ Requeue \/ Eject \/ HeadEvent
 
 Next ==
-    \/ CIDone \/ ReviewDone \/ BaseMoves \/ QueueMerge \/ QueueRemove
+    \/ CIDone \/ ReviewDone \/ AuthorizationChanges \/ BaseMoves \/ QueueMerge \/ QueueRemove
     \/ HumanPush \/ Stop \/ CoderPush \/ CoderIdle
     \/ Connector
 
@@ -285,7 +292,7 @@ RequeueBounded == requeues <= RequeueCap
 StoppedNeverEnqueued == ~enqStopped
 
 \* A head is in the queue only while both required checks are green on it.
-QueuedHeadGreen == queue = "in" => Green
+QueuedHeadGreen == queue = "in" => (Green /\ rv # "held")
 
 \* A silent park: a live PR is out of the queue with nothing left to act on
 \* its barred head, no round runs, and nothing tells a person.
@@ -304,7 +311,7 @@ NoStuckStalePR == ~(Live /\ defect = "stale" /\ ci = "red" /\ acted /\ round = "
 GreenHeadProgress ==
     \A h \in 1 .. MaxHeads :
         (head = h /\ Green /\ queue = "out" /\ Live)
-            ~> (queue = "in" \/ merged \/ stopped \/ surfaced \/ head # h)
+            ~> (rv = "held" \/ queue = "in" \/ merged \/ stopped \/ surfaced \/ head # h)
 
 \* Witness: the correct protocol merges a head after re-queueing it.
 NoMergeAfterRequeue == ~(merged /\ requeues > 0)

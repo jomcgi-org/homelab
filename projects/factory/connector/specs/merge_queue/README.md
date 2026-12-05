@@ -11,10 +11,10 @@ protocol updates the model and the replay traces in the same PR.
 ## What is modelled
 
 ```
-             Enqueue (both checks green, not barred, no conflict)
+             Enqueue (both checks green, authorized, not barred, no conflict)
    review ─────────────────────────────────────────────▶ queued ──QueueMerge──▶ merged
      ▲  ▲                                                   │
-     │  │ Requeue (infra, < 2 times, still green)           │ QueueRemove(reason)
+     │  │ Requeue (infra, < 2 times, green and authorized)           │ QueueRemove(reason)
      │  └───────────────────────────────────────────────────┤
      │                                                       ▼
      │   CoderPush (new head)                     Eject: bar the head, then
@@ -58,7 +58,7 @@ protocol updates the model and the replay traces in the same PR.
 | `StoppedNeverEnqueued` | No enqueue or re-queue happens while delivery is stopped. |
 | `QueuedHeadGreen` | A head is in the queue only while both required checks are green on it. |
 | `NoSilentPark` | A live PR is never out of the queue at a barred head, with no round and no removal to handle, unless a person was told. |
-| `GreenHeadProgress` | Liveness: a green head out of the queue is eventually queued, merged, replaced, stopped or surfaced. A round that pushes nothing is no progress. |
+| `GreenHeadProgress` | Liveness: a green head out of the queue is eventually held for authorization, queued, merged, replaced, stopped or surfaced. A round that pushes nothing is no progress. |
 | `TypeOK` | Variables stay in their domains. |
 
 `NoMergeAfterRequeue` is the non-vacuity witness. TLC must merge a head

@@ -69,7 +69,7 @@ type GitHub interface {
 	CommitPullRequests(ctx context.Context, repo, sha string) ([]github.PullRequest, bool, error)
 	PullRequestReviewAcknowledgement(ctx context.Context, repo string, number int, nodeID string) (*github.ReviewAcknowledgement, error)
 	PullRequestBodyProof(ctx context.Context, repo string, number int) (*github.BodyProof, error)
-	PullRequestComments(ctx context.Context, repo string, number int) ([]github.Comment, error)
+	PullRequestComments(ctx context.Context, repo string, number int, before func() error) ([]github.Comment, error)
 	CompareCommits(ctx context.Context, repo, base, head string) (*github.CommitComparison, error)
 	CommitTree(ctx context.Context, repo, sha string) (string, error)
 	MergeBase(ctx context.Context, repo, base, head string) (string, error)
@@ -145,7 +145,8 @@ type Binding struct {
 	// DeferAtReviewCap defers a factory PR's medium findings once the
 	// connector marks the PR at its review-round cap (HOME-756). It stays
 	// off until merge-time filing of deferred findings is live.
-	DeferAtReviewCap bool
+	DeferAtReviewCap    bool
+	DeferOrdinaryMedium bool
 }
 
 // Review-cap readings saved in State.ReviewCap (HOME-756).
@@ -791,7 +792,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case run.Status != "completed":
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			attach = append(attach, candidate{pr, run})
-		case unread:
+		case unread && !revoked:
 			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
@@ -801,11 +802,25 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			// the pass, and review the head again until a review runs. Its
 			// State keeps the decisions, so every poll retries.
 			if run.Conclusion == ConclusionSuccess {
+				title := "Joe's decision changed"
+				summary := "A decision of Joe's that this review relied on was edited or deleted. A new review of this head is required before it can pass."
+				if st, ok := LoadState(run.Text); ok && hasOverallGoalGate(st.Blocking) {
+					title = "Goal verification required"
+					summary = "This head passed with an unresolved goal gate. It needs a fresh review."
+				}
+				if unread {
+					title = "Medium deferral authorization unavailable"
+					summary = "The reviewer could not verify the authorization for this pass. This head needs a fresh review."
+				}
+				if st, ok := LoadState(run.Text); ok && st.Semgrep != nil && !st.Semgrep.Verified {
+					title = "Semgrep evidence unavailable"
+					summary = "This head passed before the reviewer verified its Semgrep evidence. It needs a fresh review."
+				}
 				updated, err := e.updateReviewVerdict(ctx, b, run.ID, github.CheckRunWrite{
 					Status: "completed", Conclusion: ConclusionFailure,
 					Output: &github.CheckRunOutput{
-						Title:   "Joe's decision changed",
-						Summary: "A decision of Joe's that this review relied on was edited or deleted. A new review of this head is required before it can pass.",
+						Title:   title,
+						Summary: summary,
 						Text:    run.Text,
 					},
 				})
@@ -2909,6 +2924,7 @@ func mergeInheritedState(merged *State, st State) {
 	merged.Incomplete = merged.Incomplete || st.Incomplete
 	merged.Overflow = merged.Overflow || st.Overflow
 	merged.Blocking = mergeFindings(merged.Blocking, st.Blocking)
+	merged.DeferredMedium = mergeFindings(merged.DeferredMedium, st.DeferredMedium)
 	merged.Capped = mergeFindings(merged.Capped, st.Capped)
 	// A blocker on any shared head needs accounting at its highest severity.
 	merged.Capped = slices.DeleteFunc(merged.Capped, func(f Finding) bool {
@@ -3017,6 +3033,25 @@ func (e *Engine) decisionsChanged(ctx context.Context, b *Binding, pr github.Pul
 	}
 	st, ok := LoadState(run.Text)
 	failed := run.Conclusion == ConclusionFailure && len(st.Blocking) > 0 && run.Title != "No review report"
+	// An older reviewer could pass while its required scan was unverified.
+	if ok && st.DeferOrdinaryMedium && st.Semgrep != nil && !st.Semgrep.Verified && (run.Conclusion == ConclusionSuccess || run.Title == "Semgrep evidence unavailable") {
+		return true, 0, false
+	}
+	if ok && hasOverallGoalGate(st.Blocking) && (run.Conclusion == ConclusionSuccess || run.Title == "Goal verification required") {
+		return true, 0, false
+	}
+	if ok && st.DeferOrdinaryMedium && run.Title == "Medium deferral authorization unavailable" {
+		return true, 0, false
+	}
+	if ok && len(st.DeferredMedium) > 0 {
+		authorized, err := e.mediumPolicyAuthorized(ctx, b)
+		if err != nil {
+			return true, 0, true
+		}
+		if !authorized {
+			return true, 0, false
+		}
+	}
 	if !ok || (!failed && len(st.Decisions) == 0) {
 		return false, 0, false
 	}
@@ -3054,6 +3089,13 @@ func machineComment(body string) bool {
 
 func authorControlsComment(c github.Comment) bool {
 	return !c.ViaApp && ((c.Editor == "" && c.LastEditedAt == nil) || (c.Editor != "" && c.LastEditedAt != nil && strings.EqualFold(c.Editor, c.Author)))
+}
+
+func (e *Engine) mediumPolicyAuthorized(ctx context.Context, b *Binding) (bool, error) {
+	if !b.DeferOrdinaryMedium {
+		return false, nil
+	}
+	return github.MediumPolicyAuthorized(ctx, e.gh, b.repo(), nil)
 }
 
 // replay is the outcome of a replay of earlier review history.
@@ -3374,10 +3416,23 @@ heads:
 				report.Previous[i].Status = StatusOpen
 			}
 		}
-		a := AssessDecided(report, prior.Previous(), decisions)
+		decisions.deferOrdinaryMedium = false
+		if r.stored.DeferOrdinaryMedium || len(r.stored.DeferredMedium) > 0 {
+			decisions.deferOrdinaryMedium, _ = e.mediumPolicyAuthorized(ctx, b)
+		}
+		previous := prior.Previous()
+		if r.reply == "" {
+			// A snapshot contains historical findings, not fresh classifications.
+			previous = mergeFindings(previous, r.stored.Previous())
+			for i := range report.Findings {
+				report.Findings[i].Defer = report.Findings[i].previouslyDeferred
+			}
+		}
+		a := AssessDecided(report, previous, decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(prior.Cleared), true // Recovery cannot certify the complete cleared record.
 		optionalIDs := optionalReviewIDs(prior.OptionalIDs, report, a)
 		prior = stateOf(a, report, &Gate{Findings: a.Gated})
+		prior.DeferOrdinaryMedium = decisions.deferOrdinaryMedium
 		prior.OptionalIDs = optionalIDs
 	}
 	// Keep the current gate's approval baseline and sticky service holds.
@@ -3476,7 +3531,7 @@ func (e *Engine) trustedComments(ctx context.Context, b *Binding, pr github.Pull
 	if err != nil {
 		return nil, 0, err
 	}
-	comments, err := e.gh.PullRequestComments(ctx, b.repo(), pr.Number)
+	comments, err := e.gh.PullRequestComments(ctx, b.repo(), pr.Number, nil)
 	if err != nil {
 		return nil, 0, err
 	}

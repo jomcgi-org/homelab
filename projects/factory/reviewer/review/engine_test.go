@@ -5975,3 +5975,113 @@ func TestCompletedPassCachesGatePathConfiguration(t *testing.T) {
 		t.Fatalf("head approval did not clear the gate: %+v", c)
 	}
 }
+
+type policyComments struct {
+	err error
+	GitHub
+	comment github.Comment
+}
+
+func (p policyComments) PullRequestComments(_ context.Context, repo string, number int, before func() error) ([]github.Comment, error) {
+	if repo != "jomcgi-org/homelab" || number != 9243 {
+		return nil, errors.New("wrong decision source")
+	}
+	return []github.Comment{p.comment}, p.err
+}
+
+func TestMediumPolicyAuthorization(t *testing.T) {
+	b := &Binding{Owner: "jomcgi-org", Repo: "homelab", DeferOrdinaryMedium: true}
+	for _, tc := range []struct {
+		author, body, updated string
+		want                  bool
+	}{
+		{"jomcgi", github.MediumPolicyDecision, "created", true},
+		{"other", github.MediumPolicyDecision, "created", false},
+		{"jomcgi", "Approved", "created", false},
+		{"jomcgi", github.MediumPolicyDecision, "edited", false},
+	} {
+		e := Engine{gh: policyComments{comment: github.Comment{Author: tc.author, Body: tc.body, CreatedAt: "created", UpdatedAt: tc.updated}}}
+		if got, _ := e.mediumPolicyAuthorized(context.Background(), b); got != tc.want {
+			t.Fatalf("decision %+v: authorized = %v", tc, got)
+		}
+	}
+}
+
+func TestCompletedMediumPolicyRevocation(t *testing.T) {
+	b := &Binding{Owner: "jomcgi-org", Repo: "homelab", DeferOrdinaryMedium: true}
+	f := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: encodeState(State{DeferredMedium: []Finding{f}})}
+	for _, tc := range []struct {
+		comment         policyComments
+		changed, unread bool
+	}{
+		{policyComments{comment: github.Comment{Author: "jomcgi", Body: github.MediumPolicyDecision, CreatedAt: "created", UpdatedAt: "created"}}, false, false},
+		{policyComments{}, true, false},
+		{policyComments{err: errors.New("read failed")}, true, true},
+	} {
+		e := Engine{gh: tc.comment}
+		changed, _, unread := e.decisionsChanged(context.Background(), b, github.PullRequest{}, run)
+		if changed != tc.changed || unread != tc.unread {
+			t.Fatalf("changed=%v unread=%v for %+v", changed, unread, tc)
+		}
+	}
+}
+
+func TestPreviouslyDeferredGoalGateRequiresReview(t *testing.T) {
+	f := Finding{ID: "HOME-1:goal:unavailable", Severity: SeverityMedium, Defer: true}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: encodeState(State{DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}})}
+	st, ok := LoadState(run.Text)
+	if !ok || len(st.Blocking) != 1 || st.Blocking[0].ID != f.ID || len(st.DeferredMedium) != 0 {
+		t.Fatalf("recovered state: %+v", st)
+	}
+	e := Engine{}
+	if changed, _, _ := e.decisionsChanged(context.Background(), &Binding{}, github.PullRequest{}, run); !changed {
+		t.Fatal("pass with deferred goal gate was retained")
+	}
+}
+
+func TestPollWithdrawsUnreadableMediumPolicyPass(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	b := &h.cfg.Bindings[0]
+	b.Owner = "jomcgi-org"
+	b.DeferOrdinaryMedium = true
+	h.gh.repo = b.repo()
+	h.gh.failWith("GET /repos/"+b.repo()+"/issues/9243/comments", http.StatusServiceUnavailable)
+	f := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true}
+	pass := seedCheck(h, shaA, ConclusionSuccess, encodeState(State{DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}}))
+	pass.ExternalID = MessageID(b.repo(), 7, shaA)
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	h.gh.withLock(func() {
+		if pass.Conclusion != ConclusionFailure || pass.Title != "Medium deferral authorization unavailable" {
+			t.Errorf("original check: %s %s", pass.Conclusion, pass.Title)
+		}
+	})
+	eventually(t, "fresh review dispatch", func() bool { return len(h.k.sent()) > 0 })
+}
+
+func TestHumanApprovalCannotRestoreRevokedMediumDeferral(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	b := &h.cfg.Bindings[0]
+	b.Owner = "jomcgi-org"
+	b.DeferOrdinaryMedium = true
+	b.HumanGatePaths = []string{"projects/factory/x.go"}
+	h.gh.repo = b.repo()
+	h.gh.prs[7].Author = "jomcgi-factory[bot]"
+	h.gh.addPR(&fakePR{Number: 9243, Base: "other", Head: shaB})
+	f := Finding{ID: "read.go:missing-test", Severity: SeverityMedium, Defer: true}
+	waiting := seedCheck(h, shaA, ConclusionFailure, encodeState(State{Blocking: []Finding{}, DeferOrdinaryMedium: true, DeferredMedium: []Finding{f}, Gate: &Gate{Paths: b.HumanGatePaths}}))
+	waiting.ExternalID = MessageID(b.repo(), 7, shaA)
+	waiting.Title = "Waiting for a human review"
+	h.gh.review(7, "jomcgi", "APPROVED", shaA, "")
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	for _, c := range h.gh.checksOn(shaA) {
+		if c.Conclusion == ConclusionSuccess {
+			t.Fatal("head approval published a pass after policy authorization was revoked")
+		}
+	}
+	eventually(t, "fresh review after revocation", func() bool { return len(h.k.sent()) > 0 })
+}
