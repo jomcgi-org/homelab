@@ -56,8 +56,13 @@ type fact struct {
 	Received time.Time
 }
 
+type replyTarget struct {
+	repo string
+	pr   int
+}
+
 type factStore interface {
-	pendingReplies(context.Context) (map[int]int64, error)
+	pendingReplies(context.Context) (map[replyTarget]int64, error)
 	checkpoint(ctx context.Context) (int64, error)
 	latest(ctx context.Context) (int64, error)
 	facts(ctx context.Context, after int64, limit int) ([]fact, error)
@@ -203,30 +208,33 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		defer func() { m.passes.WithLabelValues(kind).Observe(time.Since(start).Seconds()) }()
 		return pass()
 	}
-	versions := map[int]int64{}
-	goalPR := func(n *pq.Notification) int {
+	versions := map[replyTarget]int64{}
+	goalPR := func(n *pq.Notification) replyTarget {
 		if n == nil || n.Channel != "factory_goal_reply" {
-			return 0
+			return replyTarget{}
 		}
-		pr, err := strconv.Atoi(n.Extra)
-		if err != nil || pr <= 0 {
-			return 0
+		repo, number, ok := strings.Cut(n.Extra, "#")
+		pr, err := strconv.Atoi(number)
+		if !ok || repo == "" || err != nil || pr <= 0 {
+			return replyTarget{}
 		}
 		// Suppress another poll of the same delivery while its pass runs.
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
+		target := replyTarget{repo, pr}
 		rows, err := st.pendingReplies(qctx)
 		if err == nil {
-			versions[pr] = rows[pr]
+			versions[target] = rows[target]
 		}
-		return pr
+		return target
 	}
 	// Each row survives a missed notification or process restart. versions
 	// keeps the delivery ID of each row this process has woken for, so a row
 	// that stays (an overdue late reply, or one whose check does not yet name
 	// its revision) wakes once, not on every poll. A new delivery ID wakes
-	// again; a failed pass retries through unread and the reconcile.
-	pollReplies := func() []int {
+	// again. Until the connector confirms delivery, a negative ID retries
+	// on each poll outside reply discovery, including after a lost POST response.
+	pollReplies := func(retryPending bool) []replyTarget {
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		rows, err := st.pendingReplies(qctx)
@@ -239,9 +247,9 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 				delete(versions, pr)
 			}
 		}
-		var changed []int
+		var changed []replyTarget
 		for pr, id := range rows {
-			if versions[pr] != id {
+			if versions[pr] != id || (retryPending && id < 0) {
 				versions[pr] = id
 				changed = append(changed, pr)
 			}
@@ -251,13 +259,14 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 	// Run one engine pass at a time. A new reply takes priority over
 	// interrupted replies, which resume before ordinary discovery.
 	factWake := make(chan struct{}, 1)
-	run := func(pass func(context.Context) bool, pending []int) bool {
+	run := func(pass func(context.Context) bool, pending []replyTarget) bool {
 		for ctx.Err() == nil {
 			work := pass
 			reply := len(pending) > 0
 			var focus review.Focus
 			if reply {
-				focus = review.Focus{PRs: map[int]bool{pending[len(pending)-1]: true}}
+				target := pending[len(pending)-1]
+				focus = review.Focus{Repository: target.repo, PRs: map[int]bool{target.pr: true}}
 				m.ticks.WithLabelValues("goal_reply").Inc()
 				work = func(ctx context.Context) bool {
 					return timed("focused", func() bool { return eng.TickFocus(ctx, focus) })
@@ -277,7 +286,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 						return ok
 					}
 					if !ok {
-						keepUnread(focus)
+						delete(versions, pending[len(pending)-1])
 					}
 					// Keep the row's delivery ID in versions: the connector clears
 					// the row only on exact revision evidence, and a repeat wake
@@ -285,7 +294,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 					pending = pending[:len(pending)-1]
 					break wait
 				case <-replyPoll:
-					next := pollReplies()
+					next := pollReplies(!reply)
 					if len(next) == 0 {
 						continue
 					}
@@ -299,7 +308,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 					}
 					break wait
 				case n := <-wake:
-					if next := goalPR(n); next > 0 {
+					if next := goalPR(n); next.pr > 0 {
 						cancel()
 						<-done
 						if idx := slices.Index(pending, next); idx >= 0 {
@@ -319,8 +328,8 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 	}
 	scan := func(pass func(context.Context) bool) bool { return run(pass, nil) }
 	goalReply := func(n *pq.Notification) {
-		if pr := goalPR(n); pr > 0 {
-			run(nil, []int{pr})
+		if pr := goalPR(n); pr.pr > 0 {
+			run(nil, []replyTarget{pr})
 		}
 	}
 	focused := func(trigger string, f review.Focus) {
@@ -487,7 +496,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		case <-factWake:
 			drain()
 		case <-replyPoll:
-			run(nil, pollReplies())
+			run(nil, pollReplies(true))
 		case <-reconcile:
 			reconcileNow()
 			drain()
@@ -544,17 +553,17 @@ func (p pgFacts) facts(ctx context.Context, after int64, limit int) ([]fact, err
 	return out, rows.Err()
 }
 
-func (p pgFacts) pendingReplies(ctx context.Context) (map[int]int64, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT pr, CASE WHEN posted THEN delivery_id ELSE -delivery_id END FROM goal_reply_wake`)
+func (p pgFacts) pendingReplies(ctx context.Context) (map[replyTarget]int64, error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT repository, pr, CASE WHEN posted THEN delivery_id ELSE -delivery_id END FROM goal_reply_wake`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	pending := map[int]int64{}
+	pending := map[replyTarget]int64{}
 	for rows.Next() {
-		var pr int
+		var pr replyTarget
 		var id int64
-		if err := rows.Scan(&pr, &id); err != nil {
+		if err := rows.Scan(&pr.repo, &pr.pr, &id); err != nil {
 			return nil, err
 		}
 		pending[pr] = id

@@ -20,14 +20,14 @@ import (
 const ownApp = 77
 
 type memStore struct {
-	replies map[int]int64
+	replies map[replyTarget]int64
 	reads   int
 	mu      sync.Mutex
 	rows    []fact
 	saved   int64
 }
 
-func (s *memStore) pendingReplies(context.Context) (map[int]int64, error) {
+func (s *memStore) pendingReplies(context.Context) (map[replyTarget]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++
@@ -43,7 +43,7 @@ func (s *memStore) replyReads() int {
 func (s *memStore) setReply(pr int, id int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.replies[pr] = id
+	s.replies[replyTarget{"org/repo", pr}] = id
 }
 
 func (s *memStore) add(kind string, key []any, data map[string]any) {
@@ -412,10 +412,10 @@ func TestFactsAreHandledBetweenReconcileChunks(t *testing.T) {
 func TestGoalReplyWakesOnlyItsPR(t *testing.T) {
 	eng := newFakeEngine()
 	r := start(t, eng, &memStore{})
-	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "7"}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
 	waitFor(t, "goal reply focused pass", func() bool {
 		_, f, _ := eng.state()
-		return len(f) == 1 && len(f[0].PRs) == 1 && f[0].PRs[7]
+		return len(f) == 1 && f[0].Repository == "org/repo" && len(f[0].PRs) == 1 && f[0].PRs[7]
 	})
 }
 
@@ -447,7 +447,7 @@ func TestGoalReplyInterruptsFullReconcile(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("full reconcile did not start")
 	}
-	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "7"}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
 	select {
 	case <-eng.resumed:
 	case <-time.After(5 * time.Second):
@@ -480,13 +480,13 @@ func (e *blockedGoalReply) TickFocus(ctx context.Context, f review.Focus) bool {
 func TestSecondGoalReplyInterruptsFirst(t *testing.T) {
 	e := &blockedGoalReply{newFakeEngine(), make(chan struct{})}
 	r := start(t, e, &memStore{})
-	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "7"}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
 	select {
 	case <-e.started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("first goal reply did not start")
 	}
-	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "8"}
+	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#8"}
 	waitFor(t, "second reply and resumed first reply", func() bool {
 		_, passes, _ := e.state()
 		return len(passes) == 2 && passes[0].PRs[8] && passes[1].PRs[7]
@@ -495,7 +495,7 @@ func TestSecondGoalReplyInterruptsFirst(t *testing.T) {
 
 func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
 	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
-	st := &memStore{replies: map[int]int64{7: 42}}
+	st := &memStore{replies: map[replyTarget]int64{{"org/repo", 7}: 42}}
 	r := start(t, eng, st)
 	select {
 	case <-eng.started:
@@ -506,7 +506,7 @@ func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
 	waitFor(t, "focused replay without notification", func() bool {
 		_, passes, _ := eng.state()
 		rows, _ := st.pendingReplies(context.Background())
-		return rows[7] == 42 && len(passes) == 1 && passes[0].PRs[7]
+		return rows[replyTarget{"org/repo", 7}] == 42 && len(passes) == 1 && passes[0].PRs[7]
 	})
 	// The row stays until the check names the reply's revision. The same
 	// delivery does not wake again; a new one does.
@@ -555,7 +555,7 @@ func (e *stuckReconcile) cancels() int {
 // once. Later polls must not cancel the full reconcile again.
 func TestStuckReplyRowDoesNotRepeatTheWake(t *testing.T) {
 	eng := &stuckReconcile{fakeEngine: newFakeEngine(), started: make(chan struct{}, 4), release: make(chan struct{})}
-	st := &memStore{replies: map[int]int64{7: 42}}
+	st := &memStore{replies: map[replyTarget]int64{{"org/repo", 7}: 42}}
 	r := start(t, eng, st)
 	waitStart := func(what string) {
 		t.Helper()
@@ -608,7 +608,7 @@ func TestPostedReplyWakePeer(t *testing.T) {
 	seen := false
 	first := true
 	eng.onTick = func(f review.Focus) {
-		if f.PRs[1] {
+		if f.Repository == "jomcgi-org/homelab" && f.PRs[1] {
 			if first {
 				first = false
 				if err := os.WriteFile(os.Getenv("GOAL_REPLY_TEST_POLLED"), nil, 0o600); err != nil {
