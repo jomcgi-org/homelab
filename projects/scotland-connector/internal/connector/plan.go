@@ -544,7 +544,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	}
 	for _, day := range res.Days {
 		if hasCamping(day.Walks, day.Stargazing) {
-			sources = append(sources, sourceCampingZones, sourceParks)
+			sources = append(sources, sourceCampingZones, sourceLochLomondPark, sourceCairngormsPark)
 			break
 		}
 	}
