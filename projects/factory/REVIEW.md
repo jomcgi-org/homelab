@@ -101,7 +101,11 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   criterion findings for that issue with the note
   "Withdrawn: the trusted issue has no countable criteria list."
   This includes descriptions where ambiguity or markup prevents counting.
-  The overall verdict assesses requirements expressed in prose as well.
+  The overall goal check still assesses the issue requirements. An overall
+  `not_met` produces a high-severity finding. An overall `met` can clear
+  the last goal blocker even if markup hid a checklist from the counter.
+  The zero-count specification is recorded in
+  [HOME-1233](https://factory-plan.jomcgi.dev/factory/issue/HOME-1233).
   Untrusted or unreadable issue text keeps prior goal findings open. History replay withdraws nothing. A restated criterion gets
   a fresh verdict under the same ID. A missing reference or disagreement with
   a positive count withdraws nothing. The
