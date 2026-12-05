@@ -21,7 +21,7 @@ template names the existing ServiceAccount and completes the policy.
 {{- $_ := set $object.spec.template.spec "serviceAccountName" $.Values.serviceAccount }}
 {{- $api := first $object.spec.template.spec.containers }}
 {{- $source := dict "secretRef" (dict "name" $.Values.storage.source) }}
-{{- $derivatives := dict "prefix" "DERIVATIVES_" "secretRef" (dict "name" $.Values.storage.derivatives "optional" true) }}
+{{- $derivatives := dict "prefix" "DERIVATIVES_" "secretRef" (dict "name" $.Values.storage.derivatives) }}
 {{- $_ := set $api "envFrom" (list $source $derivatives) }}
 {{- end }}
 {{- if eq $object.kind "CiliumNetworkPolicy" }}

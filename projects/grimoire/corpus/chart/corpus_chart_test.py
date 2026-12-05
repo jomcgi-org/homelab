@@ -241,14 +241,25 @@ def test_the_pod_imports_the_two_image_storage_secrets():
     deployment = by_kind(render(ON), "Deployment")["grimoire-corpus"]
     (container,) = deployment["spec"]["template"]["spec"]["containers"]
     # The read-only source key as is, and the derivatives key under its
-    # prefix. The pod starts without the derivatives Secret.
+    # prefix. Neither is optional: both Secrets are placeholders that the
+    # grimoire Application creates and garage-init may update.
     assert container["envFrom"] == [
         {"secretRef": {"name": "grimoire-api-s3"}},
-        {
-            "prefix": "DERIVATIVES_",
-            "secretRef": {"name": "grimoire-derivatives-s3", "optional": True},
-        },
+        {"prefix": "DERIVATIVES_", "secretRef": {"name": "grimoire-derivatives-s3"}},
     ]
+    storage = [
+        doc
+        for doc in yaml.safe_load_all(
+            (REPO / "projects/grimoire/data/resources/storage.yaml").read_text()
+        )
+        if doc
+    ]
+    secrets = by_kind(storage, "Secret")
+    (role,) = [doc for doc in storage if doc["kind"] == "Role"]
+    for source in container["envFrom"]:
+        name = source["secretRef"]["name"]
+        assert secrets[name]["metadata"]["namespace"] == "grimoire"
+        assert name in role["rules"][0]["resourceNames"]
 
 
 def test_the_policy_admits_the_edge_and_reaches_only_the_listed_peers():

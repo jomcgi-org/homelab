@@ -38,3 +38,9 @@ exports_files(
     ["database.yaml"],
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
+
+# The corpus chart test checks the Secrets its pod imports against the claims.
+exports_files(
+    ["storage.yaml"],
+    visibility = ["//projects/grimoire/corpus/chart:__pkg__"],
+)

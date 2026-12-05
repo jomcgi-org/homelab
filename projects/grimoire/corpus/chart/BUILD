@@ -24,6 +24,7 @@ py_test(
         "values.yaml",
         "//projects/grimoire/corpus/deploy:application.yaml",
         "//projects/grimoire/data/resources:policy.yaml",
+        "//projects/grimoire/data/resources:storage.yaml",
         "//projects/home-cluster/platform/onepassword:admission.yaml",
         "@multitool//tools/helm",
     ] + glob([
