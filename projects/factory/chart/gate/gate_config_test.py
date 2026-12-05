@@ -92,12 +92,13 @@ def _text(config: dict) -> str:
 
 
 def test_gate_config_matches_the_gated_record():
-    want = _GOLDEN.read_text()
-    got = _text(gate_config())
+    # Compare values, not text: the repository formatter rewraps the JSON.
+    want = json.loads(_GOLDEN.read_text())
+    got = json.loads(_text(gate_config()))
     assert got == want, (
         "The rendered human gate config changed. If the change is intended, "
         "regenerate gate_config.json (see the module docstring); that file "
-        "needs Joe's approval.\n" + got
+        "needs Joe's approval.\n" + _text(got)
     )
 
 
