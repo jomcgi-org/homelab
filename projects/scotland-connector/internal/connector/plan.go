@@ -15,6 +15,7 @@ import (
 // PlanParams are the plan inputs: where, when, what, which walks and the
 // weather a walk needs.
 type PlanParams struct {
+	CarFree    bool     `json:"car_free,omitempty"`
 	Lat        *float64 `json:"lat,omitempty"`
 	Lon        *float64 `json:"lon,omitempty"`
 	RadiusKm   *float64 `json:"radius_km,omitempty"`
@@ -38,6 +39,7 @@ type WalkFilter struct {
 
 // PlanQuery echoes the canonical inputs used.
 type PlanQuery struct {
+	CarFree    bool     `json:"car_free,omitempty"`
 	Lat        float64  `json:"lat"`
 	Lon        float64  `json:"lon"`
 	RadiusKm   float64  `json:"radius_km"`
@@ -149,6 +151,7 @@ func planQuery(p PlanParams, today, tonight int32) (q PlanQuery, from, to int32,
 	if q.Lat, q.Lon, err = coordinates(p.Lat, p.Lon); err != nil {
 		return
 	}
+	q.CarFree = p.CarFree
 	q.RadiusKm = DefaultRadiusKm
 	if p.RadiusKm != nil {
 		r := *p.RadiusKm
@@ -210,10 +213,11 @@ func has(list []string, v string) bool {
 // walkCandidate is a walk ranked by its verdict before its option is built:
 // building every option would format a reason for walks that are dropped.
 type walkCandidate struct {
-	w    *walks.Walk
-	rank int
-	good int
-	dist float64
+	access *WalkAccess
+	w      *walks.Walk
+	rank   int
+	good   int
+	dist   float64
 }
 
 func (a walkCandidate) better(b walkCandidate) bool {
@@ -247,7 +251,10 @@ func walksInRange(ds *walks.Dataset, q PlanQuery) []walkCandidate {
 
 // planWalks is the day's best walks near the point that fit: go first, then
 // marginal, longest good slot, then conservative variety among nearby peers.
-func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int32, now time.Time, screens ...*warningScreen) ([]WalkOption, string) {
+func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int32, now time.Time, access *walks.AccessSnapshot, screens ...*warningScreen) ([]WalkOption, string) {
+	if q.CarFree && !access.Covers(dayName(day), now) {
+		return nil, "Public transport access unknown. No current timetable for this date."
+	}
 	var top []walkCandidate // the best q.Limit that fit, best first
 	var unknown *walks.Walk
 	var warningExclusion string
@@ -256,6 +263,18 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	for _, c := range inRange {
 		w := c.w
 		d := ds.DayWithin(w, day, now, ask.lim)
+		if q.CarFree {
+			if d.Best == nil {
+				if _, ok := access.Walks[w.ID]; ok && w.Verdict(d) == verdict.Unknown {
+					unknown = w
+				}
+				continue
+			}
+			c.access = accessFor(access, w, w.Assess(d, ds.HourlyUntil).StartFrom)
+			if c.access == nil {
+				continue
+			}
+		}
 		v := w.Verdict(d)
 		if screen != nil {
 			weather := w.Assess(d, ds.HourlyUntil)
@@ -291,6 +310,8 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		}
 		_, why := screen.walk(day, unknown, weather)
 		return nil, why
+	case len(top) == 0 && q.CarFree:
+		return nil, "No walk fits both the timetable and walking conditions."
 	case len(top) == 0 && screen != nil:
 		o, _ := walkOption(ds, inRange[0].w, day, now, ask)
 		return nil, o.Why
@@ -303,6 +324,7 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	out := make([]WalkOption, len(top))
 	for i, c := range top {
 		out[i], _ = walkOption(ds, c.w, day, now, ask)
+		out[i].Access = c.access
 		km := round(c.dist, 1)
 		out[i].FromPointKm = &km
 	}
@@ -472,6 +494,13 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	if wk != nil {
 		inRange = walksInRange(wk, q)
 	}
+	var access *walks.AccessSnapshot
+	if q.CarFree && wk != nil {
+		if s.AccessData != nil {
+			access = s.AccessData()
+		}
+		sources = append(sources, Source{Name: "BODS Scotland", License: "OGL", Attribution: "BODS Scotland", URL: "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/", Use: "Scheduled bus access"})
+	}
 	roads := s.roadworks()
 	if s.RoadworksData != nil && wk != nil {
 		sources = append(sources, sourceRoadworks)
@@ -490,7 +519,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		if day < today && (wk != nil || walksMissing) {
 			pd.WalkNote = "This day is over; its night is still under way."
 		} else if wk != nil {
-			pd.Walks, pd.WalkNote = planWalks(wk, q, inRange, day, now, screen)
+			pd.Walks, pd.WalkNote = planWalks(wk, q, inRange, day, now, access, screen)
 			attachRoadworks(roads, pd.Walks, pd.Date, now)
 			results += len(pd.Walks)
 		} else if walksMissing {
@@ -528,5 +557,33 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}
-	return &Envelope{NoStore: screen != nil || (s.RoadworksData != nil && has(q.Activities, ActivityWalk)), Data: res, Meta: meta, ETag: etag(parts...), Results: results}, nil
+	return &Envelope{NoStore: q.CarFree || screen != nil || (s.RoadworksData != nil && has(q.Activities, ActivityWalk)), Data: res, Meta: meta, ETag: etag(parts...), Results: results}, nil
+}
+
+type WalkAccess struct {
+	Stop     string   `json:"stop"`
+	Services []string `json:"services"`
+	Arrive   string   `json:"arrive"`
+	Depart   string   `json:"depart"`
+	Note     string   `json:"note"`
+}
+
+func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, start time.Time) *WalkAccess {
+	stop := snapshot.Walks[w.ID]
+	local := start.In(lightLondon)
+	kind := "weekday"
+	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
+		kind = strings.ToLower(local.Weekday().String())
+	}
+	day := stop.Days[kind]
+	if stop.ID == "" || len(day.Routes) == 0 {
+		return nil
+	}
+	date := local.Format(time.DateOnly) + " "
+	arrival, err := time.ParseInLocation(time.DateTime, date+day.Arrival, lightLondon)
+	departure, err2 := time.ParseInLocation(time.DateTime, date+day.Departure, lightLondon)
+	if err != nil || err2 != nil || !arrival.Before(start) || !departure.After(start.Add(time.Duration(w.DurationH*float64(time.Hour)))) {
+		return nil
+	}
+	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}
 }

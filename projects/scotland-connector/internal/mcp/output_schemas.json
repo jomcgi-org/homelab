@@ -1063,6 +1063,9 @@
               "max_length_km": {
                 "type": "number"
               },
+              "car_free": {
+                "type": "boolean"
+              },
               "max_ascent_m": {
                 "type": "integer"
               },
@@ -1208,6 +1211,30 @@
           "duration_h": {
             "type": "number",
             "description": "Walkhighlands' estimated time."
+          },
+          "access": {
+            "type": "object",
+            "required": ["stop", "services", "arrive", "depart", "note"],
+            "properties": {
+              "stop": {
+                "type": "string"
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "arrive": {
+                "type": "string"
+              },
+              "depart": {
+                "type": "string"
+              },
+              "note": {
+                "const": "timetable, not live"
+              }
+            }
           },
           "from_point_km": {
             "type": "number",
@@ -1833,6 +1860,30 @@
           "duration_h": {
             "type": "number",
             "description": "Walkhighlands' estimated time."
+          },
+          "access": {
+            "type": "object",
+            "required": ["stop", "services", "arrive", "depart", "note"],
+            "properties": {
+              "stop": {
+                "type": "string"
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "arrive": {
+                "type": "string"
+              },
+              "depart": {
+                "type": "string"
+              },
+              "note": {
+                "const": "timetable, not live"
+              }
+            }
           },
           "from_point_km": {
             "type": "number",

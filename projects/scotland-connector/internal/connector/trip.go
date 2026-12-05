@@ -124,6 +124,7 @@ func winterNote(day int32, lat, lon float64) *WinterNote {
 
 // WalkOption is one walk on one day.
 type WalkOption struct {
+	Access     *WalkAccess       `json:"access,omitempty"`
 	WinterNote *WinterNote       `json:"winter_note,omitempty"`
 	Hills      []walks.HillMatch `json:"hills,omitempty"`
 	RoadNote   *roadworks.Note   `json:"road_note,omitempty"`

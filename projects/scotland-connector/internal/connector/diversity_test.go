@@ -3,6 +3,7 @@ package connector
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
@@ -110,5 +111,14 @@ func TestThirdWalkIncludesSubstantialClimbPeer(t *testing.T) {
 	got := diverseWalks(append(append([]walkCandidate{}, city...), hill, other), 3)
 	if got[2].w.ID != "aaa" {
 		t.Fatal(got[2].w.ID)
+	}
+}
+
+func TestAccessDayType(t *testing.T) {
+	w := walks.Walk{ID: "walk", DurationH: 4}
+	snapshot := &walks.AccessSnapshot{Walks: map[string]walks.BusStop{"walk": {ID: "s1", Name: "Trailhead", Days: map[string]walks.BusDay{"weekday": {Arrival: "07:00:00", Departure: "19:00:00", Routes: []string{"12"}}}}}}
+	monday := time.Date(2026, 10, 19, 9, 0, 0, 0, lightLondon)
+	if accessFor(snapshot, &w, monday) == nil || accessFor(snapshot, &w, monday.AddDate(0, 0, -1)) != nil {
+		t.Fatal("weekday-only timetable matched the wrong days")
 	}
 }

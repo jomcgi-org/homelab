@@ -58,3 +58,17 @@ def test_aurora_structured_content_with_missing_weather_hours():
             },
         }
     )
+
+
+def test_plan_car_free_access():
+    defs = json.loads(OUTPUT.read_text())["plan"]["$defs"]
+    schema = defs["Walk"]["properties"]["access"]
+    Draft202012Validator(schema).validate(
+        {
+            "stop": "Trailhead",
+            "services": ["12"],
+            "arrive": "07:00:00",
+            "depart": "19:00:00",
+            "note": "timetable, not live",
+        }
+    )

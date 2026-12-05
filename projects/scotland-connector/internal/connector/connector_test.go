@@ -1056,3 +1056,34 @@ func TestAtlasCredit(t *testing.T) {
 		})
 	}
 }
+
+func TestCarFreePlan(t *testing.T) {
+	svc := fixture.Service(true)
+	date := "2026-10-20"
+	p := connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: &date, To: &date, Activities: []string{"walk"}, CarFree: true}
+	run := func() connector.PlanDay {
+		t.Helper()
+		env, err := svc.Plan(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env.Data.(connector.PlanResult).Days[0]
+	}
+	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+	snapshot := &walks.AccessSnapshot{Generated: fixture.Now, Walks: map[string]walks.BusStop{}}
+	svc.AccessData = func() *walks.AccessSnapshot { return snapshot }
+	if d := run(); len(d.Walks) != 0 || strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+	snapshot.Walks["wh-meall-a-bhuachaille"] = walks.BusStop{ID: "s1", Name: "Trailhead", Days: map[string]walks.BusDay{"weekday": {Arrival: "07:00:00", Departure: "19:00:00", Routes: []string{"12"}}}}
+	d := run()
+	if len(d.Walks) != 1 || d.Walks[0].Access == nil || d.Walks[0].Access.Stop != "Trailhead" {
+		t.Fatal(d)
+	}
+	snapshot.Generated = fixture.Now.AddDate(0, 0, -7)
+	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+}
