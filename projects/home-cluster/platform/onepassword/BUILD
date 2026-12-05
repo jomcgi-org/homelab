@@ -1,5 +1,6 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/helm:defs.bzl", "argocd_app")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 argocd_app(
     name = "onepassword",
@@ -44,4 +45,17 @@ filegroup(
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+py_test(
+    name = "namespace_items_test",
+    srcs = ["namespace_items_test.py"],
+    data = [
+        "admission.yaml",
+        "kustomization.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
