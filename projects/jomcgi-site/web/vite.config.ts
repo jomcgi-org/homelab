@@ -82,6 +82,7 @@ export default defineConfig({
       input: pages({
         index: "index.html",
         factory: "factory/index.html",
+        "factory-models": "factory/models/index.html",
         "404": "404.html",
         cv: "cv.html",
         scotland: "scotland.html",

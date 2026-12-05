@@ -132,6 +132,7 @@ type ColourRole =
   | "text"
   | "on-accent"
   | "non-text"
+  | "data"
   | "background"
   | "decorative"
   | "on-glass"
@@ -171,6 +172,11 @@ const ROLES: Record<string, Role> = {
   "--color-stars-high": "non-text",
   "--factory-review": "non-text",
   "--factory-stopped": "non-text",
+  "--dial-connector": "data",
+  "--dial-reviewer": "data",
+  "--dial-substrate": "data",
+  "--dial-bug": "data",
+  "--dial-edge": "decorative",
   "--color-accent": "non-text",
   "--color-on-accent": "on-accent",
   "--color-text-accent": "text",
@@ -269,6 +275,17 @@ const PAIRS: [string, string, number][] = [
   ),
   ...withRole("non-text").flatMap((token) =>
     backgrounds.map((bg): [string, string, number] => [token, bg, 3]),
+  ),
+  // A data hue is drawn on the dial's surface and named beside a word on the
+  // page, so it meets 3:1 on those grounds. The house focal hue
+  // (docs/visuals.md) does not reach 3:1 on the muted fill, and is not
+  // used there.
+  ...withRole("data").flatMap((token) =>
+    [
+      "--color-background-body",
+      "--color-background-surface",
+      "--color-background-card",
+    ].map((bg): [string, string, number] => [token, bg, 3]),
   ),
   ...withRole("on-accent").map((token): [string, string, number] => [
     token,

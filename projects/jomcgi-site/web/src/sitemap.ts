@@ -1,4 +1,4 @@
-import { HOME, ORIGIN, SECTIONS } from "./sections";
+import { HOME, ORIGIN, SECTIONS, UNLISTED_PATHS } from "./sections";
 
 export function sitemap(entries: string[]): string {
   const priorities: Record<string, string> = {
@@ -18,7 +18,7 @@ export function sitemap(entries: string[]): string {
     const section = listed.find(
       ({ path: root }) => path === root || path.startsWith(root + "/"),
     );
-    if (!section) return [];
+    if (!section || UNLISTED_PATHS.includes(path)) return [];
     const priority =
       priorities[path] ?? (path.startsWith("/scotland/") ? "0.3" : "0.7");
     return [

@@ -127,6 +127,11 @@ export const SECTIONS: readonly Section[] = [
   },
 ];
 
+/** Pages at their own address inside a listed section that no page links
+ * and the sitemap leaves out. `/factory/models` shows mock data while the
+ * real publisher is built (HOME-1811). */
+export const UNLISTED_PATHS: readonly string[] = ["/factory/models"];
+
 /** False for an entry of a section that is not live: the build skips it. */
 export function built(entry: string): boolean {
   return !SECTIONS.some(
