@@ -114,3 +114,49 @@ func dsnFor(dsn, database string) string {
 	}
 	return strings.Join(fields, " ")
 }
+
+// An operator's table in public that another role owns must not stop the
+// migrations or the periodic grants: the connector cannot grant on it
+// (HOME-1684 crash loop, ops_pushguard_unstick_20261203). Unowned lists it.
+func TestMigrationsSkipARelationAnotherRoleOwns(t *testing.T) {
+	ctx := context.Background()
+	dsn := strings.Replace(pgtest.NewDB(t), "user=factory_connector", "user=test", 1)
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	if _, err := admin.Exec(`CREATE DATABASE foreign_table OWNER factory_connector`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(`DROP DATABASE foreign_table WITH (FORCE)`) })
+	// The superuser owns this table, as an operator's break-glass copy would.
+	op, err := sql.Open("postgres", dsnFor(dsn, "foreign_table"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	if _, err := op.Exec(`CREATE TABLE public.ops_copy (id int)`); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := sql.Open("postgres", strings.Replace(dsnFor(dsn, "foreign_table"), "user=test", "user=factory_connector", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+
+	if err := migrations.Apply(ctx, owner); err != nil {
+		t.Fatalf("migrate beside another role's table: %v", err)
+	}
+	if _, err := migrations.GrantReaders(ctx, owner); err != nil {
+		t.Fatalf("grants beside another role's table: %v", err)
+	}
+	unowned, err := migrations.Unowned(ctx, owner)
+	if err != nil || len(unowned) != 1 || unowned[0] != "ops_copy" {
+		t.Fatalf("unowned = %v, %v", unowned, err)
+	}
+	var granted bool
+	if err := op.QueryRow(`SELECT has_table_privilege('bosun_reader', 'public.ops_copy', 'SELECT')`).Scan(&granted); err != nil || granted {
+		t.Fatalf("bosun_reader on another role's table = %t, %v", granted, err)
+	}
+}
