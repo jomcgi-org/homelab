@@ -20,7 +20,9 @@ const issueBriefIntro = "## Issue\nThis session has no itsaplan tools, so the is
 	"Use a Conventional Commit subject for every commit: `type(scope): description`. " +
 	"For example, `fix(factory): retry failed deliveries`.\n"
 
-const blockedBrief = "If you cannot proceed, end your answer with Factory-blocked: CLASS on its own line. Replace CLASS with decision, outside-state, ci-unreadable or criteria.\n"
+const blockedBrief = "If you cannot proceed, end your answer with Factory-blocked: CLASS on its own line. Replace CLASS with decision, ci-unreadable or criteria. " +
+	"Do not stop for live state or a rollout that you cannot reach: push the code, and name the live step, who does it and its check in the head commit's `Activation:` trailer. " +
+	"Use Factory-blocked: outside-state only when the issue needs no code change, only live work.\n"
 
 const selfCheckBrief = "## Before your final message\n" +
 	"1. For each \"Done when\" line, say if the diff meets it and name the file or command that shows it. " +
