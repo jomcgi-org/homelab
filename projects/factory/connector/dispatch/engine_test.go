@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,6 +23,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
+	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -3908,5 +3911,41 @@ func TestDrainAgentClaimsNothingButHeartbeatsHeldRuns(t *testing.T) {
 	}
 	if got := v.its.Run(1).beats; got <= beats {
 		t.Fatalf("held run beats = %d, want more than %d", got, beats)
+	}
+}
+
+type quotaTestBearer struct{}
+
+func (quotaTestBearer) Token() (string, error) { return "test", nil }
+
+func TestQuotaBlockUsesArmProvider(t *testing.T) {
+	v := newEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/claude/quota":
+			fmt.Fprint(w, `{"received_at":"2030-01-01T00:00:00Z"}`)
+		case "/codex/quota":
+			fmt.Fprint(w, `{"exhausted":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	v.cfg.Quota = &github.BrokerQuota{URL: srv.URL, Bearer: quotaTestBearer{}, HTTP: srv.Client()}
+	v.cfg.Bindings[0].Arms = []provenance.Arm{{Name: "trial", Provider: "claude"}}
+	v.e.Release()
+	v.e = v.engine("quota-provider")
+	for _, agent := range []string{"coder", "coder-trial"} {
+		_, err := v.st.DB.ExecContext(v.ctx, `INSERT INTO grant_block(scope,class,reason,created_at) VALUES ($1,'quota','exhausted','2026-01-01')`, store.GrantScope("factory-homelab", agent))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.tick(v.e)
+	for agent, want := range map[string]bool{"coder": true, "coder-trial": false} {
+		got, _, err := v.st.GrantBlocked(v.ctx, store.GrantScope("factory-homelab", agent))
+		if err != nil || got != want {
+			t.Fatalf("%s blocked = %v, %v; want %v", agent, got, err, want)
+		}
 	}
 }

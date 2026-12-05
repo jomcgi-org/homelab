@@ -270,6 +270,13 @@ type Binding struct {
 	MaxEngineeringRetries int
 }
 
+func (b Binding) AgentForArm(arm string) string {
+	if arm == "" || arm == "control" {
+		return b.KagentAgent
+	}
+	return b.KagentAgent + "-" + arm
+}
+
 // UpsertBinding records a binding from configuration.
 func (s *Store) UpsertBinding(ctx context.Context, b Binding) error {
 	_, err := s.DB.ExecContext(ctx, `
@@ -761,10 +768,7 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 		}
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			armAgent := n.Binding.KagentAgent
-			if n.FirstArm != "" && n.FirstArm != "control" {
-				armAgent += "-" + n.FirstArm
-			}
+			armAgent := n.Binding.AgentForArm(n.FirstArm)
 			w, err = scanWork(tx.QueryRowContext(ctx, `
 				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm, complexity_rating, complexity_source, complexity_map_version, complexity_step_down)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control'), nullif($9::integer,0), case when $9<>0 then 'label' end, nullif($10,''), $11) RETURNING `+workCols,
@@ -956,17 +960,17 @@ func (s *Store) RecordQuotaReads(ctx context.Context, w *Writer, messageIDs []st
 // returns the cleared scopes. A credential failure needs a person: a grant
 // with a credential-blocked work item keeps its block, and that work item
 // stays blocked, until the operator's unblock (ClearGrantBlock).
-func (s *Store) ClearQuotaBlocks(ctx context.Context, writer *Writer, before time.Time) ([]string, error) {
+func (s *Store) ClearQuotaBlocks(ctx context.Context, writer *Writer, before time.Time, selected []string) ([]string, error) {
 	var scopes []string
 	err := writer.Tx(ctx, func(tx *sql.Tx) error {
 		scopes = nil
 		rows, err := tx.QueryContext(ctx, `
 			UPDATE grant_block g SET cleared_at = now()
-			WHERE g.class = 'quota' AND g.cleared_at IS NULL AND g.created_at < $1
+			WHERE g.class = 'quota' AND g.cleared_at IS NULL AND g.created_at < $1 AND g.scope = ANY($2)
 				AND NOT EXISTS (SELECT 1 FROM work_item w
 					WHERE w.state = 'blocked' AND w.blocked_class = 'credential'
 						AND 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent = g.scope)
-			RETURNING g.scope`, before)
+			RETURNING g.scope`, before, pq.Array(selected))
 		if err != nil {
 			return err
 		}

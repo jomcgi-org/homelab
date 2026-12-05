@@ -41,7 +41,7 @@ type fakeQuota struct {
 	onRead func()
 }
 
-func (f *fakeQuota) Quota(context.Context) (github.QuotaReading, error) {
+func (f *fakeQuota) Quota(context.Context, string) (github.QuotaReading, error) {
 	if f.onRead != nil {
 		f.onRead()
 	}

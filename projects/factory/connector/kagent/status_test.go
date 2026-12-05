@@ -10,6 +10,9 @@ import (
 
 func TestStatusProjectionPreservesGrantFailures(t *testing.T) {
 	for _, tc := range []struct{ name, prefix, suffix, want string }{
+		{"claude_login_required", "", " claude_login_required", "credential"},
+		{"claude_token_unavailable", "", " claude_token_unavailable", "credential"},
+		{"rate_limit_error", "", " rate_limit_error", "quota"},
 		{"credential after budget", "", ` HTTP 401`, "credential"},
 		{"quota after budget", "", ` HTTP 429`, "quota"},
 		{"credential wins", `HTTP 429 `, ` HTTP 401`, "credential"},
@@ -67,7 +70,7 @@ func TestStatusProjectionRejectsMalformedMatchedText(t *testing.T) {
 }
 
 func FuzzStatusString(f *testing.F) {
-	for _, body := range []string{`"HTTP 401"`, `"HTTP \u0034\u0032\u0039"`, `"\ud83e\uddea"`, `"\uD800\u0031"`, `"\uDE00"`, `"\u+001"`, `"bad\q"`, `"truncated`, `"\b\f\n\r\t\/\\\""`, `"Kſ"`} {
+	for _, body := range []string{`"claude_login_required"`, `"claude_token_unavailable"`, `"rate_limit_error"`, `"HTTP 401"`, `"HTTP \u0034\u0032\u0039"`, `"\ud83e\uddea"`, `"\uD800\u0031"`, `"\uDE00"`, `"\u+001"`, `"bad\q"`, `"truncated`, `"\b\f\n\r\t\/\\\""`, `"Kſ"`} {
 		f.Add(body)
 	}
 	f.Fuzz(func(t *testing.T, body string) {
