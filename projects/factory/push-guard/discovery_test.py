@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -248,3 +249,94 @@ def test_wrong_workspace_rejected_before_git(tmp_path, script):
     assert result.returncode == 1
     assert "staged candidate workspace" in result.stderr
     assert not marker.exists()
+
+
+def test_stage_discovery_emits_only_isolated_resources():
+    def resource(kind, name, spec):
+        return {
+            "kind": kind,
+            "metadata": {"name": name, "namespace": "factory-r-homelab"},
+            "spec": spec,
+        }
+
+    origin = "https://receiver.example"
+    shared = [
+        resource(
+            "Agent",
+            "homelab-codex",
+            {
+                "harnessRef": {"name": "codex"},
+                "egressPolicyRefs": [{"name": "github-git"}, {"name": "tools"}],
+            },
+        ),
+        resource(
+            "Harness",
+            "codex",
+            {
+                "env": [
+                    {
+                        "name": "GIT_CONFIG_KEY_2",
+                        "value": f"url.{origin}/.pushInsteadOf",
+                    }
+                ]
+            },
+        ),
+        resource(
+            "EgressPolicy",
+            "github-git",
+            {
+                "destinations": [
+                    {"origin": "https://github.com"},
+                    {
+                        "origin": origin,
+                        "authentication": {
+                            "header": "Authorization",
+                            "prefix": "Basic ",
+                            "secretKeyRef": {"name": "github-git", "key": "basic"},
+                        },
+                    },
+                ]
+            },
+        ),
+        resource(
+            "Deployment",
+            "factory-push-guard",
+            {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {
+                                "name": "receiver",
+                                "image": "image",
+                                "args": ["--index-sha256", "index"],
+                            }
+                        ]
+                    }
+                }
+            },
+        ),
+        resource("Secret", "github-git", {}),
+    ]
+    output = subprocess.check_output(
+        [Path(__file__).with_name("stage-discovery")],
+        input="\n---\n".join(map(json.dumps, shared)),
+        text=True,
+    )
+    result = json.loads(output)
+    assert result["kind"] == "List"
+    harness, policy, agent = result["items"]
+    assert [harness["kind"], policy["kind"], agent["kind"]] == [
+        "Harness",
+        "EgressPolicy",
+        "Agent",
+    ]
+    meta = agent["metadata"]
+    assert meta["name"].startswith("push-canary-")
+    assert meta["namespace"] == "factory-r-homelab"
+    assert harness["metadata"] == policy["metadata"] == meta
+    assert agent["spec"]["harnessRef"] == {"name": meta["name"]}
+    assert agent["spec"]["egressPolicyRefs"] == [
+        {"name": meta["name"]},
+        {"name": "tools"},
+    ]
+    assert policy["spec"] == shared[2]["spec"]

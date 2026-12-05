@@ -528,6 +528,24 @@ def _git_read(ref: str, path: str) -> str | None:
     return result.stdout.decode("utf-8", errors="replace")
 
 
+def discovery_key_problem(trusted_main: str, head: str) -> str | None:
+    directory = "projects/factory/chart/files/"
+    receipt = _git_read(head, directory + "push-discovery.json")
+    if receipt is None or "baseline" in json.loads(receipt):
+        return None
+    # Bazel verifies the signature in isolated runfiles. Bind its PEM input
+    # to a regular file in trusted history, including when the PR adds a key.
+    key = directory + "push-discovery.pem"
+
+    def entry(ref: str) -> bytes:
+        return subprocess.check_output(["git", "ls-tree", ref, "--", key])
+
+    trusted = entry(trusted_main)
+    if not trusted.startswith(b"100644 blob ") or entry(head) != trusted:
+        return "Discovery receipt requires the operator key already enrolled on main"
+    return None
+
+
 def _changes(base: str, head: str) -> list[tuple[str | None, str | None]]:
     result = subprocess.run(
         ["git", "diff", "--name-status", "-M", base, head],
@@ -578,6 +596,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _hook()
     if not args.base:
         parser.error("BASE_REF is required")
+
+    problem = discovery_key_problem("refs/remotes/origin/main", args.head)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
 
     before, after = [], []
     for old, new in _changes(args.base, args.head):

@@ -80,8 +80,11 @@ openssl pkeyutl -sign -rawin -inkey "$operator_key" -in receipt.json -out receip
 Copy receipt.json to
 `projects/factory/chart/files/push-discovery.json` in the binding promotion PR.
 Review the receipt against the operator run. The chart regression checks the
-operator signature, binding digest, probe outcomes and receiver pins before merge. The initial entry records the existing main
-configuration. Ordinary Argo syncs require no receipt Job. Verify a fresh
+operator signature, binding digest, probe outcomes and receiver pins. PR CI
+compares the verification key with the key blob on fetched main. The Substrate
+render test compares the receipt's config name with the content-hashed ConfigMap
+mounted by the proposed gateway Deployment. The initial entry records the
+existing main configuration. Ordinary Argo syncs require no receipt Job. Verify a fresh
 shared coder's push URL after promotion. Stop the isolated session and run
 `kubectl delete -f candidate.json` after success or rollback. A failed write
 canary can leave its temporary branch; check its tip before deleting it.
