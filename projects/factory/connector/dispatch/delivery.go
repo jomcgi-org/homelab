@@ -38,9 +38,9 @@ type GitHub interface {
 	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, bool, func(int) error) ([]github.CheckRun, error)
 	MergedSince(context.Context, string, string, time.Time, func(int) error) ([]github.PullRequest, error)
 	RevertedMerge(ctx context.Context, repo, branch, sha string, number int, since, until time.Time, before func(int) error) (*time.Time, error)
-	PullRequestReviews(context.Context, string, int) ([]github.PullRequestReview, error)
-	DraftStopReview(context.Context, string, int, string) (int64, error)
-	PublishStopReview(context.Context, string, int, int64, string) error
+	PullRequestReviewsBeforeSend(context.Context, string, int, func() error) ([]github.PullRequestReview, error)
+	DraftStopReview(context.Context, string, int, string, func() error) (int64, error)
+	PublishStopReview(context.Context, string, int, int64, string, func() error) error
 	FindPullRequest(ctx context.Context, repo, branch string) (*github.PullRequest, error)
 	CreatePullRequest(ctx context.Context, repo string, n github.NewPullRequest) (*github.PullRequest, error)
 	UpdatePullRequest(ctx context.Context, repo string, number int, u github.PullRequestUpdate) (*github.PullRequest, error)
@@ -48,7 +48,7 @@ type GitHub interface {
 	Compare(ctx context.Context, repo, base, head string) (*github.Comparison, error)
 	PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error)
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
-	PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, before func() error) (*github.PullRequestDetail, error)
+	PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, retryForbidden bool, before func() error) (*github.PullRequestDetail, error)
 	CheckRuns(ctx context.Context, repo, sha string) ([]github.CheckRun, error)
 	StatusFrom(context.Context, string, string, string, string, bool, func(int) error) (string, error)
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
@@ -717,7 +717,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		id := fmt.Sprintf("stopped-grace/%d/%d/%d", wi.ID, stops, pr.Number)
 		validate := func() (bool, error) {
-			fresh, err := e.gh.PullRequestDetailWithReviews(ctx, b.repo(), pr.Number, nil, func() error {
+			fresh, err := e.gh.PullRequestDetailWithReviews(ctx, b.repo(), pr.Number, nil, true, func() error {
 				_, err := e.stoppedPRCall(ctx, id+"/revalidate")
 				return err
 			})
@@ -731,6 +731,9 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			if fresh.Merged {
 				observedMerge = fresh
 				return false, nil
+			}
+			if state == "closed" {
+				return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Title, false, e.cfg.Now())
 			}
 			held := b.Review.held(fresh.Labels) != ""
 			if !fresh.LabelsComplete || fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
@@ -768,6 +771,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			return err
 		}
 		deferred := errors.New("close conditions changed")
+		firstSend := true
 		err = e.gh.CloseStoppedPullRequest(ctx, b.repo(), pr.Number, func() error {
 			ok, err := validate()
 			if err != nil {
@@ -776,6 +780,13 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			if !ok {
 				return deferred
 			}
+			if !firstSend {
+				err := e.st.DB.QueryRowContext(ctx, `UPDATE stopped_pr_attempt SET attempts = attempts + 1 WHERE message_id = $1 AND attempts = $2 RETURNING attempts`, id+"/close", claimed).Scan(&claimed)
+				if err != nil {
+					return err
+				}
+			}
+			firstSend = false
 			return e.guard(ctx)
 		})
 		if errors.Is(err, deferred) {
@@ -1098,10 +1109,13 @@ func (e *Engine) stoppedPRCall(ctx context.Context, id string) (int64, error) {
 func (e *Engine) commentOnStoppedPR(ctx context.Context, repo string, number int, author, id, reason string) error {
 	marker := "<!-- " + id + " -->"
 	body := reason + "\n\n" + marker
-	if _, err := e.stoppedPRCall(ctx, id+"/list"); err != nil {
-		return err
+	before := func(operation string) func() error {
+		return func() error {
+			_, err := e.stoppedPRCall(ctx, id+operation)
+			return err
+		}
 	}
-	reviews, err := e.gh.PullRequestReviews(ctx, repo, number)
+	reviews, err := e.gh.PullRequestReviewsBeforeSend(ctx, repo, number, before("/list"))
 	if err != nil {
 		return err
 	}
@@ -1114,14 +1128,15 @@ func (e *Engine) commentOnStoppedPR(ctx context.Context, repo string, number int
 			pending = r.ID
 		}
 	}
-	draft, err := e.stoppedPRCall(ctx, id+"/draft")
-	if err != nil {
+	var draft int64
+	err = e.st.DB.QueryRowContext(ctx, "SELECT coalesce(review_id, 0) FROM stopped_pr_attempt WHERE message_id=$1", id+"/draft").Scan(&draft)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if draft == 0 {
 		draft = pending
 		if draft == 0 {
-			draft, err = e.gh.DraftStopReview(ctx, repo, number, body)
+			draft, err = e.gh.DraftStopReview(ctx, repo, number, body, before("/draft"))
 			if err != nil {
 				return err
 			}
@@ -1133,10 +1148,7 @@ func (e *Engine) commentOnStoppedPR(ctx context.Context, repo string, number int
 			return err
 		}
 	}
-	if _, err := e.stoppedPRCall(ctx, id+"/publish"); err != nil {
-		return err
-	}
-	return e.gh.PublishStopReview(ctx, repo, number, draft, body)
+	return e.gh.PublishStopReview(ctx, repo, number, draft, body, before("/publish"))
 }
 
 // invariant: HOME-138-1
@@ -1379,7 +1391,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if wi.State == store.WorkBlocked {
 		reader = e.holdGitHub
 	}
-	d, err := reader.PullRequestDetailWithReviews(ctx, repo, pr.Number, limited, before)
+	d, err := reader.PullRequestDetailWithReviews(ctx, repo, pr.Number, limited, len(limited) > 0, before)
 	if err != nil {
 		return err
 	}
