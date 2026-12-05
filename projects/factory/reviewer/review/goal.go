@@ -551,6 +551,9 @@ func goalKey(in *IssueContext) string {
 // The prompt holds private issue text, so the MAC uses the evidence key, as
 // sealIssues does. Nil is unavailable; the logs name only a fixed reason.
 func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullRequest, round int, in *inputs, r *Report, activation string, l *slog.Logger) (answer *GoalCheck) {
+	if b.primary != nil {
+		b = b.primary
+	}
 	ctx, span := otel.Tracer("factory-reviewer").Start(ctx, "goal check", reviewAttributes(pr, round))
 	ctx = withUsage(ctx, span)
 	var issue *IssueEvidence

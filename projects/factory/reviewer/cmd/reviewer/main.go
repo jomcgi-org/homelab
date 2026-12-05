@@ -218,8 +218,9 @@ func run(log *slog.Logger) error {
 	for _, b := range cfg.Bindings {
 		rb := review.Binding{
 			Name: b.Name, Owner: b.Owner, Repo: b.Repo, BaseBranch: b.BaseBranch, Runtime: b.Runtime,
-			Agent:      kagent.AgentRef{Namespace: b.KagentNamespace, Name: b.KagentAgent},
-			SkipLabels: b.SkipLabels, AuthorApproved: b.AuthorApproved, ReviewAuthors: b.ReviewAuthors, ReviewAfterChecks: b.ReviewAfterChecks, EnqueueAuthors: b.EnqueueAuthors,
+			InterdiffAgent: b.InterdiffAgent,
+			Agent:          kagent.AgentRef{Namespace: b.KagentNamespace, Name: b.KagentAgent},
+			SkipLabels:     b.SkipLabels, AuthorApproved: b.AuthorApproved, ReviewAuthors: b.ReviewAuthors, ReviewAfterChecks: b.ReviewAfterChecks, EnqueueAuthors: b.EnqueueAuthors,
 			HumanGatePaths: b.HumanGatePaths, HumanGateLabels: b.HumanGateLabels, HumanApprovers: b.HumanApprovers,
 			TrustedCommenters: b.TrustedCommenters, ContextDocs: b.ContextDocs,
 			ItsaplanProject: b.ItsaplanProject, BranchPrefix: b.BranchPrefix, TrustedItsaplanAuthors: b.TrustedItsaplanAuthors,

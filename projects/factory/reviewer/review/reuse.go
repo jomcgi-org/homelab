@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -46,8 +47,9 @@ const (
 
 // reuse is the earlier head's code review a head keeps.
 type reuse struct {
-	head string
-	task *kagent.Task
+	head      string
+	task      *kagent.Task
+	decisions []Previous
 }
 
 // reviewPromptVersion names how this reviewer binary builds the review task.
@@ -106,10 +108,8 @@ func (e *Engine) promptRevision(ctx context.Context, b *Binding, l *slog.Logger)
 // fingerprint, the PR's title and description, the trusted comments and the
 // rules. It is empty when the rules digest or the revision is, which keeps
 // the review from being reused. The State stores it with each review, so an
-// edited description, a new or edited comment (Joe's decisions among them:
-// the agent must read one before it clears a finding, REVIEW.md "Clearing a
-// finding without a fix"), a rules change, a new agent prompt or a new
-// reviewer prompt gives the next head a full review.
+// changed input changes the basis. reusable checks appended rollout decisions
+// separately before requiring a full review.
 func reviewBasis(b *Binding, pr github.PullRequest, comments []github.Comment, rules *Rules, revision string, modelChecks bool) string {
 	digest := rulesDigest(rules)
 	if digest == "" || revision == "" || b.Runtime == nil {
@@ -173,9 +173,36 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 		e.ghError(ctx, l, b, "comments", err)
 		return notReusedRead
 	}
-	basis := reviewBasis(b, pr, comments, rules, e.promptRevision(ctx, b, l), e.cfg.ModelChecks)
-	if basis == "" || basis != p.Basis {
+	if p.InterdiffTask {
+		b = b.interdiffBinding()
+	}
+	revision := e.promptRevision(ctx, b, l)
+	basis := reviewBasis(b, pr, comments, rules, revision, e.cfg.ModelChecks)
+	if basis == "" {
 		return notReusedInputs
+	}
+	var decisions []Previous
+	if basis != p.Basis {
+		// Prove the only change was an appended choice of a reviewed behaviour.
+		// Other comments, edits and deletions still require a full review.
+		kept := slices.Clone(comments)
+		kept = slices.DeleteFunc(kept, func(c github.Comment) bool {
+			if c.ID <= p.DecisionComment || c.UpdatedAt == "" || !containsFold(b.HumanApprovers, c.Author) {
+				return false
+			}
+			for _, f := range p.Blocking {
+				if findingKind(f) != KindDefect || goalFinding(b, f) || !acceptsDecision(f, c.Body) {
+					continue
+				}
+				note := fmt.Sprintf("decision: https://github.com/%s/pull/%d#issuecomment-%d", repo, pr.Number, c.ID)
+				decisions = append(decisions, Previous{ID: f.ID, Status: "justified", Note: note})
+				return true
+			}
+			return false
+		})
+		if len(decisions) == 0 || reviewBasis(b, pr, kept, rules, revision, e.cfg.ModelChecks) != p.Basis {
+			return notReusedInputs
+		}
 	}
 	was, err := e.gh.CommitTree(ctx, repo, in.priorHead)
 	if err != nil {
@@ -211,12 +238,20 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 	if answersFinding(commits, p.Previous(), pr.HeadSHA) {
 		return notReusedCommits
 	}
-	in.reuse = &reuse{head: in.priorHead, task: &kagent.Task{ID: p.TaskID, Status: kagent.TaskStatus{State: kagent.StateCompleted}}}
+	in.reuse = &reuse{decisions: decisions, head: in.priorHead, task: &kagent.Task{ID: p.TaskID, Status: kagent.TaskStatus{State: kagent.StateCompleted}}}
 	in.basis = basis
-	// The comments equal the earlier review's (basis), so the reused report
-	// carries the same decision stamps and watermark a full review would.
+	// Revalidate the exact decision versions during assessment.
 	in.promptVersions, in.decisionComment = decisionPrompt(b, pr, comments)
 	return ""
+}
+
+func acceptsDecision(f Finding, body string) bool {
+	if strings.ContainsAny(body, "\r\n") {
+		return false
+	}
+	// Rollout evidence and its follow-up need a review of the comment itself.
+	return !f.LiveOnly && f.Severity == SeverityMedium && strings.TrimSpace(f.DecisionOption) != "" &&
+		body == "Decision: for `"+f.ID+"`, I choose: "+f.DecisionOption
 }
 
 // answersFinding reports a commit message since the earlier head that
@@ -251,7 +286,10 @@ func answersFinding(c Commits, prior []Finding, head string) bool {
 // evidence apply to this head. A fresh copy each call, since the assessment
 // edits it.
 func (r *reuse) report(prior State) *Report {
-	return &Report{Findings: append([]Finding{}, prior.Blocking...), Previous: []Previous{}}
+	findings := slices.DeleteFunc(slices.Clone(prior.Blocking), func(f Finding) bool {
+		return slices.ContainsFunc(r.decisions, func(d Previous) bool { return d.ID == f.ID })
+	})
+	return &Report{Findings: findings, Previous: slices.Clone(r.decisions)}
 }
 
 // goalFinding reports a finding under the binding's goal check namespace.

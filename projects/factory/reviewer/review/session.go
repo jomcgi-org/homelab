@@ -129,6 +129,15 @@ func agentName(a kagent.AgentRef) string { return a.Namespace + "/" + a.Name }
 // invariant: HOME-574-1
 func (e *Engine) resumable(ctx context.Context, b *Binding, pr github.PullRequest, in *inputs, attempt int, refused bool, l *slog.Logger) (*SessionRef, string) {
 	ref := in.prior.Session
+	requested := b.Agent
+	if ref != nil && ref.Agent != agentName(b.Agent) {
+		if b.primary != nil {
+			b = b.primary
+		}
+		if b.InterdiffAgent != "" && ref.Agent == b.Agent.Namespace+"/"+b.InterdiffAgent {
+			b = b.interdiffBinding()
+		}
+	}
 	switch {
 	case ref == nil || in.priorHead == "":
 		return nil, reasonNone
@@ -200,6 +209,8 @@ func (e *Engine) resumable(ctx context.Context, b *Binding, pr github.PullReques
 		}
 	}
 	switch {
+	case requested != b.Agent:
+		return nil, reasonRevision
 	case in.priorHead == pr.HeadSHA || in.prior.Incomplete:
 		return nil, reasonNone
 	case e.cfg.Sessions == nil:

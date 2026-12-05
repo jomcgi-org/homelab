@@ -131,31 +131,25 @@ func TestUnchangedTreeKeepsTheEarlierReview(t *testing.T) {
 	}
 }
 
-// A decision clears a finding because the agent read Joe's comment, so a head
-// with a new comment is reviewed in full. The pass it earns then carries to
-// an empty commit, which keeps both the finding cleared and its decision.
-func TestDecisionClearsThroughAFullReviewThenCarriesToReusedHeads(t *testing.T) {
+func TestReviewedChoiceAppliesOnReusedHead(t *testing.T) {
 	exporter := captureReviewSpans(t)
 	h, _ := reuseHarness(t)
 	e, ctx, _ := h.start()
 	reviewOne(t, h, e, shaA, report(t, map[string]any{"summary": "s", "findings": []any{
-		map[string]any{"id": "a.yaml:live", "severity": "medium", "path": "a.yaml", "title": "Rollout unverified"},
+		map[string]any{"id": "a.yaml:retention", "severity": "medium", "path": "a.yaml", "title": "Choose retention behaviour", "decision_option": "Keep existing entries."},
 	}}))
 	if c := h.gh.check(shaA); c.Conclusion != ConclusionFailure {
 		t.Fatalf("first check = %s", c.Conclusion)
 	}
 	h.gh.withLock(func() {
-		h.gh.prs[7].Comments = append(h.gh.prs[7].Comments, github.Comment{ID: 42, UpdatedAt: "2026-11-25T10:00:00Z", Author: "jomcgi", Body: "Decision: accept `a.yaml:live` on the rollout log; check delivery after rollout."})
+		h.gh.prs[7].Comments = append(h.gh.prs[7].Comments, github.Comment{ID: 42, UpdatedAt: "2026-11-25T10:00:00Z", Author: "jomcgi", Body: "Decision: for `a.yaml:retention`, I choose: Keep existing entries."})
 	})
-	// The empty commit after the decision is reviewed in full: the comment
-	// is new, and only the agent's note can link it to the finding.
 	pushHead(h, shaB, "tree-1", "base-1", "chore: empty commit")
-	link := "https://github.com/" + testRepo + "/pull/7#issuecomment-42"
-	reviewOne(t, h, e, shaB, report(t, map[string]any{"summary": "s", "findings": []any{}, "previous": []any{
-		map[string]any{"id": "a.yaml:live", "status": "justified", "note": "decision: " + link + " accepts the rollout log."},
-	}}))
-	if got := reviewTasks(h); got != 2 {
-		t.Fatalf("the decision head ran %d review tasks, want a full review", got-1)
+	e.Tick(ctx)
+	eventually(t, "the decision check", func() bool { c := h.gh.check(shaB); return c != nil && c.Status == "completed" })
+	e.Wait()
+	if got := reviewTasks(h); got != 1 {
+		t.Fatalf("decision head started %d additional tasks", got-1)
 	}
 	if c := h.gh.check(shaB); c.Conclusion != ConclusionSuccess {
 		t.Fatalf("the decision did not clear the finding: %s %s", c.Conclusion, c.Title)
@@ -165,15 +159,15 @@ func TestDecisionClearsThroughAFullReviewThenCarriesToReusedHeads(t *testing.T) 
 	e.Tick(ctx)
 	eventually(t, "the reused check", func() bool { c := h.gh.check(shaC); return c != nil && c.Status == "completed" })
 	e.Wait()
-	if got := reviewTasks(h); got != 2 {
-		t.Fatalf("the reused head started %d review tasks", got-2)
+	if got := reviewTasks(h); got != 1 {
+		t.Fatalf("the reused head started %d review tasks", got-1)
 	}
 	c := h.gh.check(shaC)
 	st, _ := LoadState(c.Text)
 	if c.Conclusion != ConclusionSuccess || len(st.Blocking) != 0 || len(st.Decisions) != 1 || st.Decisions[0].ID != 42 {
 		t.Fatalf("reused check = %s %s, blocking %+v, decisions %+v", c.Conclusion, c.Title, st.Blocking, st.Decisions)
 	}
-	if len(st.Cleared) != 1 || st.Cleared[0].ID != "a.yaml:live" || st.Cleared[0].Decision == nil {
+	if len(st.Cleared) != 1 || st.Cleared[0].ID != "a.yaml:retention" || st.Cleared[0].Decision == nil {
 		t.Fatalf("the finding's clearing did not carry: %+v", st.Cleared)
 	}
 	// The decision watermark carries too, so the comment schedules no re-review.
@@ -449,4 +443,82 @@ func (s *fakeSessions) failAgent(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.promptErr = err
+}
+
+func TestSmallInterdiffDispatch(t *testing.T) {
+	h, _ := reuseHarness(t)
+	h.cfg.Bindings[0].InterdiffAgent = "reviewer-interdiff"
+	h.cfg.Bindings[0].Runtime.ReasoningEffort = "xhigh"
+	e, _, _ := h.start()
+	reviewOne(t, h, e, shaA, report(t, oneBlocking))
+	pushHead(h, shaB, "tree-2", "base-1", "fix: edit")
+	h.gh.withLock(func() {
+		h.gh.compares = map[string]map[string]any{shaA + "..." + shaB: {"status": "ahead", "files": []github.PullRequestFile{{Path: "a.yaml", Status: "modified", Additions: 1, Patch: "@@ -0,0 +1 @@\n+a"}}}}
+	})
+	reviewOne(t, h, e, shaB, report(t, oneBlocking))
+	st, _ := LoadState(h.gh.check(shaB).Text)
+	if !st.InterdiffTask || st.Session == nil || !strings.HasSuffix(st.Session.Agent, "/reviewer-interdiff") {
+		t.Fatalf("small interdiff session = %+v", st.Session)
+	}
+}
+
+func TestRolloutEvidenceRequiresReview(t *testing.T) {
+	for _, finding := range []map[string]any{
+		{"id": "a.yaml:live", "severity": "high", "path": "a.yaml", "title": "Rollout unverified", "live_only": true},
+		{"id": "a.yaml:validation", "severity": "medium", "kind": KindEvidence, "path": "a.yaml", "title": "Scored replay required"},
+		{"id": "a.yaml:correctness", "severity": "medium", "path": "a.yaml", "title": "Regression coverage missing", "behaviour_choice": "Keep the current coverage."},
+	} {
+		id := finding["id"].(string)
+		t.Run(id, func(t *testing.T) {
+			h, _ := reuseHarness(t)
+			e, _, _ := h.start()
+			reply := report(t, map[string]any{"summary": "Validation missing", "findings": []any{finding}})
+			reviewOne(t, h, e, shaA, reply)
+			saved, ok := LoadState(h.gh.check(shaA).Text)
+			if !ok || len(saved.Blocking) != 1 || saved.Blocking[0].ID != id || findingKind(saved.Blocking[0]) != KindDefect {
+				t.Fatalf("expected an unclassified validation finding saved as a defect: %+v", saved.Blocking)
+			}
+			h.gh.withLock(func() {
+				h.gh.prs[7].Comments = append(h.gh.prs[7].Comments, github.Comment{ID: 42, UpdatedAt: "2026-11-25T10:00:00Z", Author: "jomcgi", Body: "Decision: `" + id + "` depends only on live rollout state. I accept the rollout log. After rollout, check delivery."})
+			})
+			pushHead(h, shaB, "tree-1", "base-1", "chore: empty commit")
+			reviewOne(t, h, e, shaB, reply)
+			if reviewTasks(h) != 2 || h.gh.check(shaB).Conclusion != ConclusionFailure {
+				t.Fatal("the new decision requires another review and the missing evidence still blocks")
+			}
+		})
+	}
+}
+
+func TestChangedTreeDropsCarriedRolloutAssessment(t *testing.T) {
+	h, _ := reuseHarness(t)
+	e, _, _ := h.start()
+	reviewOne(t, h, e, shaA, report(t, map[string]any{"summary": "s", "findings": []any{map[string]any{"id": "a.yaml:live", "severity": "medium", "path": "a.yaml", "title": "Rollout unverified", "live_only": true}}}))
+	pushHead(h, shaB, "tree-2", "base-1", "fix: edit")
+	omitted := report(t, map[string]any{"summary": "s", "findings": []any{}})
+	reviewOne(t, h, e, shaB, omitted)
+	st, ok := LoadState(h.gh.check(shaB).Text)
+	if !ok || len(st.Blocking) != 1 || st.Blocking[0].LiveOnly {
+		t.Fatalf("carried finding: %+v", st.Blocking)
+	}
+	h.gh.withLock(func() {
+		h.gh.prs[7].Comments = append(h.gh.prs[7].Comments, github.Comment{ID: 42, UpdatedAt: "2026-11-25T10:00:00Z", Author: "jomcgi", Body: "Decision: `a.yaml:live` depends only on live rollout state. I accept the rollout log. After rollout, check delivery."})
+	})
+	pushHead(h, shaC, "tree-2", "base-1", "chore: empty commit")
+	reviewOne(t, h, e, shaC, omitted)
+	if reviewTasks(h) != 3 || h.gh.check(shaC).Conclusion != ConclusionFailure {
+		t.Fatal("stale classification cleared the carried finding")
+	}
+}
+
+func TestReviewedBehaviourDecision(t *testing.T) {
+	f := Finding{ID: "a.go:behaviour", Severity: SeverityMedium, DecisionOption: "Keep existing entries."}
+	body := "Decision: for `a.go:behaviour`, I choose: Keep existing entries."
+	if !acceptsDecision(f, body) || acceptsDecision(f, body+" And delete future entries.") {
+		t.Fatal("expected only the reviewed choice to match")
+	}
+	f.Severity = SeverityHigh
+	if acceptsDecision(f, body) {
+		t.Fatal("behaviour choice cleared high finding")
+	}
 }
