@@ -6,6 +6,7 @@ import "github.com/prometheus/client_golang/prometheus"
 
 // Metrics is the connector's metric set.
 type Metrics struct {
+	ActivationVerdicts      *prometheus.CounterVec
 	Claims                  *prometheus.CounterVec // agent, outcome
 	Sends                   *prometheus.CounterVec // kind, outcome
 	Heartbeats              *prometheus.CounterVec // outcome
@@ -104,6 +105,7 @@ func NewDispatchSnapshot() *DispatchSnapshot {
 // New registers the metrics with reg; a nil reg leaves them unregistered.
 func New(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
+		ActivationVerdicts: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "factory_connector_activation_verdicts_total", Help: "Recognized verdicts on activation turns completed without a pull request."}, []string{"verdict"}),
 		HeldRuns: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "factory_connector_held_runs",
 			Help: "Runs waiting for admission (issue brief or dependencies).",
@@ -333,7 +335,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
 			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.OutboxDue, m.OutboxOldest, m.OutboxFirst, m.ItsaplanUnavailable, m.TickErrors,
-			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
+			m.ActivationVerdicts, m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.ActivationReleases, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
 			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck, m.SessionMergesUnclosed, m.HoldRulings)
 	}

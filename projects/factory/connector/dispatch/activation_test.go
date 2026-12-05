@@ -96,6 +96,9 @@ func (f *fakeItsaplan) UpdateIssue(_ context.Context, id int64, patch itsaplan.I
 	if patch.AssigneeUserID != nil {
 		is.AssigneeUserID = *patch.AssigneeUserID
 	}
+	if patch.ClearDelegate {
+		is.DelegateUserID = nil
+	}
 	if patch.DelegateUserID != nil {
 		if f.activationDelegateErr != nil {
 			return f.activationDelegateErr
@@ -1535,6 +1538,7 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 		t.Run(tc.answer, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.cfg.Bindings[0].LiveObserveReads = true
+			v.cfg.Bindings[0].HumanGateAssignee = "joe"
 			v.pendingActivation()
 			v.poll()
 			v.its.moveTo(1001, 2, "")
@@ -1563,12 +1567,42 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 			if done := v.work(1001).State == store.WorkDone; done != (tc.verdict == "verified") {
 				t.Fatalf("follow-up work done = %v", done)
 			}
+			if tc.verdict != "" && tc.verdict != "verified" {
+				if v.work(1001).State == store.WorkStopped {
+					t.Fatal("handoff stopped the follow-up work item")
+				}
+				child := v.its.issues[1001]
+				if child.AssigneeUserID != "joe-id" || child.DelegateUserID != nil {
+					t.Fatalf("handoff ownership = %+v", child)
+				}
+				if tc.verdict == "partial" {
+					v.its.moveTo(1001, 3, "")
+					v.poll()
+					v.tick(v.e)
+					if v.its.issues[101].ColumnID != 3 {
+						t.Fatal("parent still open after human completion")
+					}
+				}
+				if tc.verdict == "obsolete" {
+					coder := "coder-user"
+					child.DelegateUserID = &coder
+					v.its.add(3, "coder", 1001, "HL-1001", "Check activation again")
+					before := len(v.kg.Sends())
+					v.tick(v.e)
+					if len(v.kg.Sends()) != before+1 {
+						t.Fatal("later delegation did not start a turn")
+					}
+				}
+			}
 			for _, c := range v.its.Comments() {
 				if c.issueID != 1001 {
 					continue
 				}
 				if tc.verdict == "" && strings.Contains(c.body, "no pull request yet") {
 					return
+				}
+				if tc.verdict != "" && tc.verdict != "verified" && !strings.Contains(c.body, pendingActivation) {
+					continue
 				}
 				if tc.verdict != "" && strings.Contains(c.body, "Verdict: "+tc.verdict+"\n") && strings.Contains(c.body, "https://plan.example/runs/2") {
 					return

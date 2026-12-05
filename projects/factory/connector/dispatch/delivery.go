@@ -553,7 +553,8 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		}
 		if followup {
 			eligible := false
-			if a.ActivationVerdict == "verified" {
+			need := ""
+			if a.ActivationVerdict != "" {
 				readKey := fmt.Sprintf("activation/verify/%d/%d", wi.ID, a.ID)
 				if err := e.BeginStatusRead(ctx, readKey+"/GetProject"); err != nil {
 					return nil, err
@@ -570,13 +571,22 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 					return nil, err
 				}
 				delegate := activationDelegate(project, wi.AgentKey)
-				eligible = inProject(issue, b.ItsaplanProject) && issueState(issue, project.Columns) == "started" && delegate != "" && !activationTakenOver(issue, delegate)
+				if a.ActivationVerdict != "verified" {
+					need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate)
+					if err != nil {
+						return nil, err
+					}
+				}
+				eligible = a.ActivationVerdict == "verified" && inProject(issue, b.ItsaplanProject) && issueState(issue, project.Columns) == "started" && delegate != "" && !activationTakenOver(issue, delegate)
 			}
-			return nil, e.st.Tx(ctx, func(tx *sql.Tx) error {
+			err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 				verdict := a.ActivationVerdict
 				body := fmt.Sprintf("The factory's turn on %s finished without commits on %s ahead of %s, so there is no pull request yet.", wi.IssueKey, wi.Branch, b.BaseBranch)
 				if verdict != "" {
 					body = "Verdict: " + verdict + "\n\n" + mdLink(fmt.Sprintf("activation run %d", r.ID), e.expand(e.cfg.Links.Run, wi, r.ID, ""))
+				}
+				if need != "" {
+					body += "\n\nActivation needs attention: " + need
 				}
 				key := fmt.Sprintf("comment/no-commits/%d/%d", wi.ID, a.ID)
 				if err := e.st.Enqueue(ctx, tx, store.OutboxComment, key, 0, "", commentPayload{IssueID: wi.IssueID, Body: body}); err != nil {
@@ -593,6 +603,10 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				}
 				return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
 			})
+			if err == nil && a.ActivationVerdict != "" {
+				e.m.ActivationVerdicts.WithLabelValues(a.ActivationVerdict).Inc()
+			}
+			return nil, err
 		}
 		return nil, e.stopWithoutPR(ctx, wi, a.ID, fmt.Sprintf(
 			"its turn finished without commits on %s ahead of %s, so no pull request opened",
