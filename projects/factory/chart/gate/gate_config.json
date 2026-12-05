@@ -7,6 +7,82 @@
       "privateKeyFile": "/etc/factory-github-app/private-key"
     }
   },
+  "configEnv": {
+    "factory-broker": {
+      "BROKER_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-broker/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-broker"
+          },
+          "name": "config"
+        }
+      }
+    },
+    "factory-connector": {
+      "FACTORY_CONNECTOR_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-connector/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-connector"
+          },
+          "name": "config"
+        }
+      }
+    },
+    "factory-review-broker": {
+      "BROKER_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-broker/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-review-broker"
+          },
+          "name": "config"
+        }
+      }
+    },
+    "factory-reviewer": {
+      "FACTORY_REVIEWER_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-reviewer/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-reviewer"
+          },
+          "name": "config"
+        }
+      }
+    }
+  },
+  "configKeys": {
+    "factory-broker": [
+      "config.yaml"
+    ],
+    "factory-connector": [
+      "config.yaml"
+    ],
+    "factory-review-broker": [
+      "config.yaml"
+    ],
+    "factory-reviewer": [
+      "config.yaml"
+    ]
+  },
   "connector": {
     "bindings": [
       {
@@ -26,7 +102,9 @@
           "appId": 5758326,
           "name": "factory review"
         },
-        "trustedReviewers": ["jomcgi"]
+        "trustedReviewers": [
+          "jomcgi"
+        ]
       }
     ]
   },
@@ -61,7 +139,9 @@
           "**/charts/*.tgz",
           "projects/home-cluster/platform/*/resources/upstream/*.yaml"
         ],
-        "humanApprovers": ["jomcgi"],
+        "humanApprovers": [
+          "jomcgi"
+        ],
         "itsaplanProject": "HOME",
         "name": "homelab",
         "owner": "jomcgi-org",
@@ -73,7 +153,10 @@
           }
         ],
         "reviewAfterChecks": true,
-        "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"]
+        "reviewAuthors": [
+          "jomcgi",
+          "jomcgi-factory[bot]"
+        ]
       }
     ],
     "checkName": "factory review",

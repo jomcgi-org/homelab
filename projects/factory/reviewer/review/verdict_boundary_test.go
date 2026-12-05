@@ -18,7 +18,10 @@ var gatedSources = []string{"authorapproved.go", "gate.go", "issues.go", "report
 // TestOnlyGatedFilesPass keeps the gate's verdict in gated files after the
 // rest of engine.go left the human gate. An ungated file may compare a
 // conclusion with success, but may set a conclusion only to failure or
-// cancelled, and may call authorApproved only as begin's whole if condition.
+// cancelled, may build Outcome and CheckRunWrite values only with keys, and
+// may call authorApproved only as begin's whole if condition. A file can
+// still compute a conclusion other ways; the review agent reports those
+// (REVIEW.md "Joe decides").
 func TestOnlyGatedFilesPass(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
@@ -65,6 +68,18 @@ func checkUngated(t *testing.T, fset *token.FileSet, f *ast.File) {
 					}
 				}
 			}
+		case *ast.CompositeLit:
+			// An unkeyed Outcome or CheckRunWrite could carry any conclusion.
+			if id, ok := n.Type.(*ast.Ident); ok && (id.Name == "Outcome") && len(n.Elts) > 0 {
+				if _, keyed := n.Elts[0].(*ast.KeyValueExpr); !keyed {
+					t.Errorf("%s: unkeyed %s literal", fset.Position(n.Pos()), id.Name)
+				}
+			}
+			if sel, ok := n.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "CheckRunWrite" && len(n.Elts) > 0 {
+				if _, keyed := n.Elts[0].(*ast.KeyValueExpr); !keyed {
+					t.Errorf("%s: unkeyed CheckRunWrite literal", fset.Position(n.Pos()))
+				}
+			}
 		case *ast.KeyValueExpr:
 			if k, ok := n.Key.(*ast.Ident); ok && k.Name == "Conclusion" && !failing(n.Value) {
 				t.Errorf("%s: sets Conclusion to a value that may pass", fset.Position(n.Pos()))
@@ -85,8 +100,9 @@ func checkUngated(t *testing.T, fset *token.FileSet, f *ast.File) {
 				t.Errorf("%s: ConclusionSuccess outside a comparison", fset.Position(n.Pos()))
 			}
 		case *ast.BasicLit:
-			if n.Kind == token.STRING && strings.Trim(n.Value, "\"`") == "success" && !compared[n] {
-				t.Errorf("%s: \"success\" outside a comparison", fset.Position(n.Pos()))
+			// GitHub branch protection also passes neutral and skipped.
+			if n.Kind == token.STRING && passingWords[strings.ToLower(strings.Trim(n.Value, "\"`"))] && !compared[n] {
+				t.Errorf("%s: %s outside a comparison", fset.Position(n.Pos()), n.Value)
 			}
 		case *ast.CallExpr:
 			if calls(n, "authorApproved") && !allowedCalls[n] {
@@ -96,6 +112,8 @@ func checkUngated(t *testing.T, fset *token.FileSet, f *ast.File) {
 		return true
 	})
 }
+
+var passingWords = map[string]bool{"success": true, "neutral": true, "skipped": true}
 
 func calls(c *ast.CallExpr, name string) bool {
 	switch fn := c.Fun.(type) {

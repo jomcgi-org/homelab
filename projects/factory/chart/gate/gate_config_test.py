@@ -42,6 +42,10 @@ _CONNECTOR_ROUTINE = {
 }
 
 
+_CONFIG_ENV: dict[str, dict] = {}
+_CONFIG_KEYS: dict[str, list[str]] = {}
+
+
 def _configs() -> dict[str, dict]:
     result = subprocess.run(
         [_HELM, "template", "factory", str(_CHART), "-n", "kagent", "-f", str(_DEPLOY)],
@@ -54,13 +58,34 @@ def _configs() -> dict[str, dict]:
     out = result.stdout
     configs = {}
     for doc in yaml.safe_load_all(out):
-        if not doc or doc.get("kind") != "ConfigMap":
+        if not doc:
+            continue
+        if doc.get("kind") == "Deployment":
+            # Pin where each service reads its config, so an ungated template
+            # cannot point it at another file or key.
+            pod = doc["spec"]["template"]["spec"]
+            volumes = {v["name"]: v for v in pod.get("volumes") or []}
+            for c in pod.get("containers", []):
+                mounts = {m["mountPath"]: m for m in c.get("volumeMounts") or []}
+                for e in c.get("env") or []:
+                    if "CONFIG" not in e["name"]:
+                        continue
+                    value = e.get("value", e.get("valueFrom"))
+                    mount = mounts.get(str(Path(str(value)).parent), {})
+                    _CONFIG_ENV.setdefault(doc["metadata"]["name"], {})[e["name"]] = {
+                        "value": value,
+                        "mount": {k: mount.get(k) for k in ("subPath", "subPathExpr")},
+                        "volume": volumes.get(mount.get("name"), {}),
+                    }
+            continue
+        if doc.get("kind") != "ConfigMap":
             continue
         data = doc.get("data") or {}
         if "config.yaml" in data:
             name = doc["metadata"]["name"]
             assert name not in configs, f"two ConfigMaps named {name}"
             configs[name] = yaml.safe_load(data["config.yaml"])
+            _CONFIG_KEYS[name] = sorted(data)
     return configs
 
 
@@ -72,7 +97,10 @@ def gate_config() -> dict:
     c = _configs()
     reviewer = c["factory-reviewer"]
     connector = c["factory-connector"]
+    services = ("factory-reviewer", "factory-connector", "factory-broker", "factory-review-broker")
     return {
+        "configEnv": {k: _CONFIG_ENV.get(k) for k in services},
+        "configKeys": {k: _CONFIG_KEYS.get(k) for k in services},
         "reviewer": {
             "appId": reviewer.get("appId"),
             "checkName": reviewer.get("checkName"),
@@ -89,6 +117,13 @@ def gate_config() -> dict:
 
 def _text(config: dict) -> str:
     return json.dumps(config, indent=2, sort_keys=True) + "\n"
+
+
+def test_renders_the_deployed_values_file():
+    # Argo CD reads projects/factory/deploy/values.yaml. A BUILD edit that
+    # points the label at another file must not satisfy the pin.
+    assert _DEPLOY.as_posix().endswith("projects/factory/deploy/values.yaml"), _DEPLOY
+    assert _DEPLOY.name == "values.yaml" and _DEPLOY.is_file()
 
 
 def test_gate_config_matches_the_gated_record():

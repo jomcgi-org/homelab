@@ -68,6 +68,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 		"projects/factory/reviewer/review/rules.go,projects/factory/reviewer/review/issues.go,projects/factory/broker/config/**," +
 		"projects/factory/reviewer/review/verdict.go," +
 		"projects/factory/reviewer/review/verdict_boundary_test.go,projects/factory/chart/gate/**," +
+		".bazelrc,.bazelignore,bazel/tools/pytest/**," +
 		"projects/factory/reviewer/review/authorapproved.go," +
 		"projects/factory/reviewer/cmd/**,buildbuddy.yaml," +
 		"bazel/tools/ci/local-affected-test.sh,bazel/tools/ci/affected-targets.sh," +

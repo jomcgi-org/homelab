@@ -353,6 +353,8 @@ finding still blocks as before.
     passing verdicts in gated files.
   - `projects/factory/chart/gate/**`: it pins the gate config that the chart
     renders from the deploy values.
+  - `.bazelrc`, `.bazelignore` and `bazel/tools/pytest/**`: they can stop
+    the two pinned tests from running.
 - Busy files that only partly set the gate get normal review: deploy
   `values.yaml`, the chart templates, the rest of the reviewer's
   `engine.go`, other CI scripts and `docs/agents/reference.md`. The two

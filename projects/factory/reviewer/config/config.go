@@ -206,6 +206,7 @@ var (
 		"projects/factory/reviewer/review/verdict.go",
 		"projects/factory/reviewer/review/verdict_boundary_test.go",
 		"projects/factory/chart/gate/**",
+		".bazelrc", ".bazelignore", "bazel/tools/pytest/**",
 		"projects/factory/reviewer/review/authorapproved.go",
 		"projects/factory/reviewer/cmd/**",
 		"buildbuddy.yaml",
