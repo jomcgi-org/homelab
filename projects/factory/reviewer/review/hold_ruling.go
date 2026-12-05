@@ -134,9 +134,11 @@ func applyRulings(g *GoalCheck, in *IssueContext) {
 // word is the service's.
 func rulingFinding(key string, n int, to string) Finding {
 	id := key + ":goal:criterion-" + strconv.Itoa(n)
-	f := Finding{ID: id, Severity: SeverityLow, Defer: true, Verdict: goalOwned,
+	f := Finding{
+		ID: id, Severity: SeverityLow, Defer: true, Verdict: goalOwned,
 		Title:  key + " criterion " + strconv.Itoa(n) + ": moved to a follow-up by an Arbiter ruling",
-		Detail: holdruling.FollowUpMark + key + " moves criterion " + strconv.Itoa(n) + " out of this PR to a follow-up issue. The connector files it after the merge."}
+		Detail: holdruling.FollowUpMark + key + " moves criterion " + strconv.Itoa(n) + " out of this PR to a follow-up issue. The connector files it after the merge.",
+	}
 	if to == holdruling.ToActivation {
 		f.Verdict = goalLive
 		f.Title = key + " criterion " + strconv.Itoa(n) + ": moved to a step after rollout by an Arbiter ruling"

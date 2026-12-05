@@ -24,8 +24,10 @@ func rulingComment(id int64, actor, issue, digest string, edited bool, moves ...
 	if edited {
 		stamp = []byte(`"2026-12-05"`)
 	}
-	return &itsaplan.FeedItem{ID: id, IssueID: 95, Kind: "comment", ActorUserID: actor, EditedAt: stamp,
-		Body: holdruling.MarkerLine(issue, digest, moves) + "\nArbiter ruling: **relax**."}
+	return &itsaplan.FeedItem{
+		ID: id, IssueID: 95, Kind: "comment", ActorUserID: actor, EditedAt: stamp,
+		Body: holdruling.MarkerLine(issue, digest, moves) + "\nArbiter ruling: **relax**.",
+	}
 }
 
 // The goal check trusts only an unedited relax comment by the factory
@@ -39,8 +41,10 @@ func TestHoldRulingTrustsOnlyTheCoordinatorsCurrentRuling(t *testing.T) {
 		2: rulingComment(2, "coordinator", "HOME-58", digest, true, moves...),
 		3: rulingComment(3, "coordinator", "HOME-58", holdruling.TextDigest("older text"), false, moves...),
 		4: rulingComment(4, "coordinator", "HOME-59", digest, false, moves...),
-		5: {ID: 5, IssueID: 95, Kind: "comment", ActorUserID: "coordinator", EditedAt: []byte("null"),
-			Body: "quoted:\n" + holdruling.MarkerLine("HOME-58", digest, moves)},
+		5: {
+			ID: 5, IssueID: 95, Kind: "comment", ActorUserID: "coordinator", EditedAt: []byte("null"),
+			Body: "quoted:\n" + holdruling.MarkerLine("HOME-58", digest, moves),
+		},
 	}
 	ctx := context.Background()
 	before := e.issueContext(ctx, b, pr, nil)
@@ -80,8 +84,10 @@ func TestApplyRulingsMovesOnlyNamedOpenCriteria(t *testing.T) {
 		{Comment: 9, Moves: []holdruling.Move{{Criterion: 2, To: holdruling.ToActivation}}},
 	}}
 	g := &GoalCheck{Overall: goalNotMet, Criteria: []GoalVerdict{
-		{Criterion: 1, Verdict: goalMet}, {Criterion: 2, Verdict: goalNotMet},
-		{Criterion: 3, Verdict: goalUnclear}, {Criterion: 4, Verdict: goalNotMet},
+		{Criterion: 1, Verdict: goalMet},
+		{Criterion: 2, Verdict: goalNotMet},
+		{Criterion: 3, Verdict: goalUnclear},
+		{Criterion: 4, Verdict: goalNotMet},
 	}}
 	applyRulings(g, in)
 	applyRulings(g, in) // Idempotent: a cached answer is applied again.
