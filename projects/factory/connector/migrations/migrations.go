@@ -41,6 +41,8 @@ func Versions() ([]string, error) {
 			return "HOME-567_triage_reporting.sql.1"
 		case "HOME-1939_storyboard_run_usage.sql":
 			return "HOME-567_triage_reporting.sql.2"
+		case "HOME-1446_goal_reply_wake.sql":
+			return "HOME-567_triage_reporting.sql.3"
 		}
 		return file
 	}

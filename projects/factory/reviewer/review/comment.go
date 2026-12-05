@@ -682,6 +682,7 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 	if u == nil || e.cfg.Comments == nil || e.cfg.CommentAuthor == "" {
 		return
 	}
+	ctx = workerContext(ctx)
 	update := *u
 	if u.Findings != nil {
 		findings := *u.Findings

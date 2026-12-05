@@ -106,7 +106,7 @@ func (e *Engine) holdSharedHead(ctx context.Context, b *Binding, pr github.PullR
 	if pending == nil && sharedHeadHeld(prev) && o.Output.Text == prev.Text {
 		return prev
 	}
-	run, err := e.createReviewVerdict(ctx, b, github.CheckRunWrite{
+	run, err := e.createReviewVerdict(ctx, b, pr, github.CheckRunWrite{
 		Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
 		Status: "completed", Conclusion: o.Conclusion, StartedAt: &now, CompletedAt: &now, Output: &o.Output,
 	})
@@ -765,7 +765,7 @@ func (e *Engine) gateCheck(ctx context.Context, b *Binding, pr github.PullReques
 	}
 	summary = keepEnqueueHistory(summary, prev)
 	text = recordComment(text, prev.Text, pr.HeadSHA, u)
-	run, err := e.createReviewVerdict(ctx, b, github.CheckRunWrite{
+	run, err := e.createReviewVerdict(ctx, b, pr, github.CheckRunWrite{
 		Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
 		Status: "completed", Conclusion: conclusion, StartedAt: &now, CompletedAt: &now,
 		Output: &github.CheckRunOutput{Title: title, Summary: summary, Text: text},
@@ -836,10 +836,22 @@ func (e *Engine) complete(ctx context.Context, b *Binding, run *github.CheckRun,
 	return true
 }
 
+// Check the individual PR immediately before creating a check. The open list can lag a merge.
+func (e *Engine) createPRCheck(ctx context.Context, b *Binding, pr github.PullRequest, write github.CheckRunWrite) (*github.CheckRun, error) {
+	current, err := e.gh.GetPullRequest(ctx, b.repo(), pr.Number)
+	if err != nil {
+		return nil, err
+	}
+	if current.State != "open" || current.Merged || current.HeadSHA != write.HeadSHA {
+		return nil, fmt.Errorf("PR %d is no longer open on the reviewed head", pr.Number)
+	}
+	return e.gh.CreateCheckRun(ctx, b.repo(), write)
+}
+
 // Record verdicts only after GitHub accepts a PR check write. Merge-group
 // checks and output-only updates do not represent PR review transitions.
-func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, write github.CheckRunWrite) (*github.CheckRun, error) {
-	run, err := e.gh.CreateCheckRun(ctx, b.repo(), write)
+func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, pr github.PullRequest, write github.CheckRunWrite) (*github.CheckRun, error) {
+	run, err := e.createPRCheck(ctx, b, pr, write)
 	if err == nil {
 		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
 	}

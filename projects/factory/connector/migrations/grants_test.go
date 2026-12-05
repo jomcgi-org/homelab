@@ -374,7 +374,7 @@ func plannerReaderSurfaceMismatch(t *testing.T, reader *sql.DB) string {
 	const publicRelations = `accepted_actor_call activation_followup admission_read alert_ticket arm_delivery_results
 assessment bosun_request bosun_request_status cancellation ci_head codex_call codex_usage
 deferred_fence delivery_attempt delivery_outcome delivery_read escape_scan escaped_defect
-fix_verdict github_consumer_checkpoint github_fact github_receipt grant_block hold_ruling human_gate_attempt
+fix_verdict github_consumer_checkpoint github_fact github_receipt goal_reply_wake grant_block hold_ruling human_gate_attempt
 human_gate_issue joe_decision merge_lesson notify_attempt outbox outbox_kind
 pending_merge_review planner_pending planner_proposal planner_run planner_schedule planner_tracker_attempt
 pr_delivery_results pull_request quota_read reaper_writer recovery_hold renovate_attempt
