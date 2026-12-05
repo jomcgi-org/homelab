@@ -299,9 +299,11 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 	prompt := renderIssueBrief(e.gh != nil, "Resume the held turn using the current issue.", wi.IssueKey, issue, nil)
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var queued []int64
+		var hasQueued bool
 		err := tx.QueryRowContext(ctx, `SELECT review_rounds, granted_rounds,
- ARRAY(SELECT run.id FROM run WHERE `+queuedDelegation+` ORDER BY run.id FOR UPDATE)
- FROM work_item WHERE id=$1 AND state='blocked' AND coder_hold_at IS NOT DISTINCT FROM $2 AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap') FOR UPDATE`, wi.ID, since).Scan(&wi.ReviewRounds, &wi.GrantedRounds, pq.Array(&queued))
+ EXISTS(SELECT FROM run WHERE `+queuedDelegation+`),
+ ARRAY(SELECT run.id FROM run WHERE `+eligibleQueuedDelegation+` ORDER BY run.id FOR UPDATE)
+ FROM work_item WHERE id=$1 AND state='blocked' AND coder_hold_at IS NOT DISTINCT FROM $2 AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap') FOR UPDATE`, wi.ID, since).Scan(&wi.ReviewRounds, &wi.GrantedRounds, &hasQueued, pq.Array(&queued))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -331,7 +333,9 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
  review_rounds=review_rounds+$3 WHERE id=$1`, wi.ID, state, admitted); err != nil {
 			return err
 		}
-		if available == 0 || len(queued) > 0 {
+		// A superseded delegation still occupies the queue. Only an empty
+		// queue needs a connector-created round to resume the held turn.
+		if available == 0 || hasQueued {
 			return nil
 		}
 		_, err = e.st.StartRound(ctx, tx, wi, prompt, head, tree)
