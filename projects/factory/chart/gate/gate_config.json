@@ -81,6 +81,7 @@
         "baseBranch": "main",
         "deferAtReviewCap": true,
         "itsaplanProject": "HOME",
+        "liveObserveReads": true,
         "name": "homelab",
         "owner": "jomcgi-org",
         "repo": "homelab",
