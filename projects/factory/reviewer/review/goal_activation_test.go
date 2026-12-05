@@ -123,7 +123,8 @@ func TestGoalCheckSwitchlessBackfill(t *testing.T) {
 	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, r))
 	e.Wait()
 	texts := goalTexts(h)
-	if len(texts) == 0 || !strings.Contains(texts[0], "Backfill historical records after the new status column rolls out.") || !strings.Contains(texts[0], step) || !strings.Contains(texts[0], "Without a switch, require independent evidence from the issue or a quoted trusted decision") {
+	if len(texts) == 0 || !strings.Contains(texts[0], "Backfill historical records after the new status column rolls out.") || !strings.Contains(texts[0], step) ||
+		!strings.Contains(texts[0], "judge that stage from the issue and the tree") || !strings.Contains(texts[0], "the step turns that switch on") {
 		t.Fatal("goal review did not receive the switchless staging rule and head step")
 	}
 	st, _ := LoadState(h.gh.check(shaA).Text)
