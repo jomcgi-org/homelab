@@ -2501,7 +2501,10 @@ func coderBlocked(text string) string {
 	return ""
 }
 
-func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, state, class string) error {
+// holdCoder parks the work item. blocked_reason keeps the coder's
+// explanation, the answer without its Factory-blocked and lesson lines, so
+// that the Arbiter can rule on a hold that has no PR yet.
+func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, state, class, answer string) error {
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
@@ -2513,7 +2516,7 @@ func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem
 		if err := e.st.CompleteTask(ctx, tx, a.ID, state); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULL,coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1`, wi.ID, class, watermark, e.cfg.Now()); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULLIF($5,''),coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1`, wi.ID, class, watermark, e.cfg.Now(), holdExplanation(answer)); err != nil {
 			return err
 		}
 		if r.Connector() {
@@ -2525,6 +2528,27 @@ func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem
 	})
 }
 
+// maxHoldExplanation bounds the coder's hold explanation that the
+// connector keeps.
+const maxHoldExplanation = 8000
+
+// holdExplanation is a held answer without its lesson and Factory-blocked
+// lines, clipped from the end, where the coder states the hold.
+func holdExplanation(answer string) string {
+	text, _ := splitLesson(answer)
+	text = strings.TrimRight(text, "\r\n")
+	text = strings.TrimSpace(text[:max(0, strings.LastIndexByte(text, '\n'))])
+	text = itsaplanText(text)
+	if len(text) > maxHoldExplanation {
+		cut := len(text) - maxHoldExplanation
+		for cut < len(text) && !utf8Start(text[cut]) {
+			cut++
+		}
+		text = text[cut:]
+	}
+	return text
+}
+
 // complete handles a quiescent task: the turn finished, failed or waits.
 func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, t *kagent.Task) error {
 	state := t.Status.State
@@ -2532,7 +2556,7 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 	case kagent.StateCompleted, kagent.StateInputRequired:
 		raw := taskAnswer(t)
 		if class := coderBlocked(raw); e.gh != nil && class != "" {
-			return e.holdCoder(ctx, r, wi, a, state, class)
+			return e.holdCoder(ctx, r, wi, a, state, class, raw)
 		}
 		answer, lesson := splitLesson(raw)
 		res := itsaplan.Result{Status: "success", Output: clip(itsaplanText(answer), maxOutput)}

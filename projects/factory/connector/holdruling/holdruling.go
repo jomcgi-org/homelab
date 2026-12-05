@@ -66,7 +66,6 @@ const (
 // checks each one in code before it asks (Limits), whatever the prompt says.
 const (
 	LimitCIUnreadable = "ci_unreadable"
-	LimitNoPR         = "no_pull_request"
 	LimitHoldLabel    = "hold_label"
 	LimitHumanGate    = "human_gate"
 	LimitInvariants   = "invariants"
