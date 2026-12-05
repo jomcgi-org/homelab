@@ -115,6 +115,12 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		}
 		findings = append(findings, prefix+reason)
 	}
+	for _, line := range strings.Split(reasons, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[1] == goalNotMet && effective.RoleVerdicts[fields[0]] == goalNotMet {
+			findings = append(findings, clip(line, 400))
+		}
+	}
 	if reasons == "" {
 		return GoalReasons{}, false, nil
 	}

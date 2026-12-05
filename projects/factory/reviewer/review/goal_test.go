@@ -1231,19 +1231,20 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 func TestRoleAcceptance(t *testing.T) {
 	files := fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
 	checks := acceptance.Load(files, "coder", slog.Default())
-	if len(checks) != 1 || !roleVerdictsValid(checks, "CODER-1 met", goalMet) {
-		t.Fatal("passed role check")
-	}
-	for _, reason := range []string{"", "CODER-1 not_met missing check", "Overall: missing check"} {
-		if roleVerdictsValid(checks, reason, goalNotMet) {
-			t.Fatal("accepted incomplete failure reason", reason)
+	for _, verdict := range []string{"met", "not_met missing regression test"} {
+		roles, ok := roleVerdicts(checks, "CODER-1 "+verdict)
+		if !ok || len(roles) != 1 {
+			t.Fatal(roles)
+		}
+		got := goalFindings("HOME-1", &GoalCheck{Overall: goalMet, RoleVerdicts: roles})
+		if verdict == "met" && len(got) != 0 || verdict != "met" && (len(got) != 1 || got[0].ID != "HOME-1:goal:role-CODER-1") {
+			t.Fatal(got)
 		}
 	}
-	reply := "CODER-1 not_met missing check\nOverall: CODER-1 missing check"
-	if !roleVerdictsValid(checks, reply, goalNotMet) || roleVerdictsValid(checks, reply, goalMet) {
-		t.Fatal("failed role check")
+	if _, ok := roleVerdicts(checks, ""); ok {
+		t.Fatal("accepted missing verdict")
 	}
-	if !roleVerdictsValid(acceptance.Load(files, "planner", slog.Default()), "", goalMet) {
-		t.Fatal("missing file blocked verdict")
+	if _, ok := roleVerdicts(acceptance.Load(files, "planner", slog.Default()), ""); !ok {
+		t.Fatal("missing file blocked check")
 	}
 }

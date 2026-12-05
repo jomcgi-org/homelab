@@ -18,6 +18,27 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
+func scheduledGoalReason(checks []acceptance.Criterion, id string, dropped int) string {
+	var unknown string
+	verdicts, valid := acceptance.Judge(checks, func(c acceptance.Criterion) string {
+		if c.ID != id {
+			unknown = c.ID
+			return ""
+		}
+		if dropped > 0 {
+			return "not_met"
+		}
+		return "met"
+	})
+	if !valid {
+		return "No result check for configured criterion " + unknown
+	}
+	if verdicts[id] == "not_met" {
+		return fmt.Sprintf("%s not_met: %d rejected result entries", id, dropped)
+	}
+	return ""
+}
+
 // Consume each final message once in the same transaction as its reservations.
 // Only the schedule supplies the title and instructions. The tracker lookup
 // precedes the transaction: it removes a proposal whose fingerprint an open
@@ -40,16 +61,6 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 		role = "triage"
 	}
 	checks := acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log)
-	reportDropped := func(id string, n int) {
-		if n > 0 {
-			for _, c := range checks {
-				if c.ID != id {
-					continue
-				}
-				e.log.WarnContext(ctx, "planner goal criterion failed", "run", run, "criterion", c.ID, "reason", c.Check)
-			}
-		}
-	}
 	parse := planner.Parse
 	fixes := e.plannerSchedule(schedule).FixVerdicts
 	switch {
@@ -96,21 +107,21 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 			dropped += more
-			reportDropped("TRIAGE-1", dropped)
+			reason := scheduledGoalReason(checks, "TRIAGE-1", dropped)
 			ops := map[string]int{}
 			for _, a := range actions {
 				ops[a.Op]++
 			}
 			// Op names are the schedule's fixed list; no model text is logged.
 			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", dropped)
-			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
+			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,failure=nullif($3,''),report_status=CASE WHEN $3 <> '' THEN 'failed' ELSE report_status END,dropped=dropped+$2 WHERE run_id=$1`, run, dropped, reason)
 			return err
 		}
 		items, dropped, parseErr := parse([]byte(message), namespace)
 		if parseErr != nil {
 			dropped++
 		}
-		reportDropped("PLANNER-1", dropped)
+		reason := scheduledGoalReason(checks, "PLANNER-1", dropped)
 		admissions := map[string]store.FixAdmission{}
 		if fixes {
 			fps := make([]string, 0, len(items))
@@ -153,7 +164,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated)
+		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,failure=nullif($4,''),report_status=CASE WHEN $4 <> '' THEN 'failed' ELSE report_status END,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated, reason)
 		return err
 	})
 }

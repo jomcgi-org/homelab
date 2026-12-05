@@ -68,6 +68,7 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
+	RoleVerdicts map[string]string `json:"roleVerdicts,omitempty"`
 	Acknowledged map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
 	// hash, so the public State can keep it.
@@ -219,33 +220,22 @@ func goalVerdict(v string) bool {
 	return v == goalMet || v == goalNotMet || v == goalUnclear || v == goalLive
 }
 
-func roleVerdictsValid(checks []acceptance.Criterion, reply, overall string) bool {
+func roleVerdicts(checks []acceptance.Criterion, reply string) (map[string]string, bool) {
 	lines := strings.Split(replyReasons(reply), "\n")
-	for _, c := range checks {
-		count := 0
+	return acceptance.Judge(checks, func(c acceptance.Criterion) string {
+		verdict := ""
 		for _, line := range lines {
 			fields := strings.Fields(line)
 			if len(fields) < 2 || fields[0] != c.ID {
 				continue
 			}
-			switch fields[1] {
-			case "met":
-			case "not_met":
-				if overall != goalNotMet || !slices.ContainsFunc(lines, func(reason string) bool {
-					return strings.HasPrefix(reason, "Overall: ") && strings.Contains(reason, c.ID)
-				}) {
-					return false
-				}
-			default:
-				return false
+			if verdict != "" || (fields[1] == goalNotMet && len(fields) < 3) {
+				return ""
 			}
-			count++
+			verdict = fields[1]
 		}
-		if count != 1 {
-			return false
-		}
-	}
-	return true
+		return verdict
+	})
 }
 
 // ParseGoal reads the last fenced block of a goal check's reply. Any other
@@ -422,6 +412,9 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	for _, c := range g.Criteria {
 		n := strconv.Itoa(c.Criterion)
 		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict, advisoryClass(g.Class))
+	}
+	for _, id := range slices.Sorted(maps.Keys(g.RoleVerdicts)) {
+		add(key+":goal:role-"+id, key+" "+id+": ", "role criterion "+id, g.RoleVerdicts[id], false)
 	}
 	return out
 }
@@ -643,7 +636,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 	text := GoalPrompt(b.repo(), pr, in.files, in.issues, history)
 	in.roleChecks = acceptance.Load(os.DirFS("/etc/factory-reviewer"), "coder", l)
 	for _, c := range in.roleChecks {
-		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check + " Before the JSON, write one separate line beginning with " + c.ID + " met or " + c.ID + " not_met followed by the reason. A failure requires overall not_met and its ID in the Overall: reason. Keep issue numbering unchanged."
+		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check + " Before the JSON, write one separate line beginning with " + c.ID + " met or " + c.ID + " not_met followed by the reason. Give a specific reason on each failed role line. Judge the issue overall independently. Keep issue numbering unchanged."
 	}
 	g := e.goalCall(ctx, b, pr, in, text, nil, l, candidates...)
 	if g != nil && (g.Overall == goalNotMet || slices.ContainsFunc(g.Criteria, func(c GoalVerdict) bool { return c.Verdict == goalNotMet })) &&
@@ -1016,12 +1009,13 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		recordUsage(ctx, t)
 		reply := ReplyText(t)
 		a, parseErr := ParseGoal(reply)
-		valid := parseErr == nil && roleVerdictsValid(in.roleChecks, reply, a.Overall) && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
+		roles, rolesValid := roleVerdicts(in.roleChecks, reply)
+		valid := parseErr == nil && rolesValid && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
 		var g *GoalCheck
 		var ownership, inheritedEvidence string
 		if valid {
 			a.verifyOwnership(in.issues)
-			g = &GoalCheck{Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
+			g = &GoalCheck{RoleVerdicts: roles, Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
 			evidenceReply := reply
 			if initial != nil {
 				// Only initial not_met verdicts are replaced by confirmation.

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 )
@@ -186,5 +188,20 @@ func TestPlannerDropsOversizeEvidence(t *testing.T) {
 	var dropped, proposals int
 	if err := v.st.DB.QueryRow(`SELECT dropped,(SELECT count(*) FROM planner_proposal) FROM planner_run WHERE run_id='r'`).Scan(&dropped, &proposals); err != nil || dropped != 1 || proposals != 0 || v.its.activationCreates != 0 {
 		t.Fatalf("dropped %d, proposals %d, creates %d: %v", dropped, proposals, v.its.activationCreates, err)
+	}
+}
+
+func TestScheduledGoalReasons(t *testing.T) {
+	for _, id := range []string{"PLANNER-1", "TRIAGE-1"} {
+		checks := []acceptance.Criterion{{ID: id}}
+		if got := scheduledGoalReason(checks, id, 1); !strings.Contains(got, id+" not_met") {
+			t.Fatal(got)
+		}
+		if got := scheduledGoalReason(checks, id, 0); got != "" {
+			t.Fatal(got)
+		}
+		if got := scheduledGoalReason(nil, id, 1); got != "" {
+			t.Fatal(got)
+		}
 	}
 }

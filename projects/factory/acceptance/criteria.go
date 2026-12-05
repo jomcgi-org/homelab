@@ -28,3 +28,20 @@ func Load(config fs.FS, role string, log *slog.Logger) []Criterion {
 	}
 	return checks
 }
+
+// Judge requires a verdict for each loaded criterion. Only IDs from the
+// mounted configuration enter the result.
+func Judge(checks []Criterion, verdict func(Criterion) string) (map[string]string, bool) {
+	var result map[string]string
+	for _, c := range checks {
+		v := verdict(c)
+		if v != "met" && v != "not_met" {
+			return nil, false
+		}
+		if result == nil {
+			result = make(map[string]string)
+		}
+		result[c.ID] = v
+	}
+	return result, true
+}

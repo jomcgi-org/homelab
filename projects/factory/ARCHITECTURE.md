@@ -1506,8 +1506,8 @@ through the usual chart review. The service reads the mounted ConfigMap on
 each new check. A missing file produces a warning and the run continues.
 
 The PR goal reviewer checks coder criteria alongside the numbered issue list.
-Its private overall failure reason includes the failed ID. Scheduled planner
+Each failed role check has its own finding and private reason. The issue keeps its own overall verdict. Scheduled planner
 and triage runs receive their criteria before returning results. The connector
 checks proposal format and triage actions as it processes those results and
-logs the corresponding ID for dropped results. Add a matching result check
+records the failed ID in the run and reports its reason to the tracker. Add a matching result check
 in `connector/dispatch/planner.go` when adding a scheduled-role criterion.

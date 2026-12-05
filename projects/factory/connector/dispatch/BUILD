@@ -130,6 +130,7 @@ go_test(
     env = {"REVIEW_PEER": "$(rootpath //projects/factory/reviewer/review:review_test)"},
     shard_count = 6,  # keep
     deps = [
+        "//projects/factory/acceptance",
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/grant",
         "//projects/factory/broker/metrics",
