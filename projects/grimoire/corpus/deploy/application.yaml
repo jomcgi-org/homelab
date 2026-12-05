@@ -1,10 +1,18 @@
 # The corpus read API's chart (projects/grimoire/corpus/chart). It deploys
-# with both switches off, so it renders nothing. Turn it on here:
+# with both switches off, so it renders nothing. The switches go here:
 #
 #   helm:
 #     valuesObject:
 #       enabled: true          # the workload, its policy and its secret items
-#       route: {enabled: true} # then the route on grimoire.jomcgi.dev
+#       route: {enabled: true} # then the HTTPRoute for grimoire.jomcgi.dev
+#
+# The second switch only renders the route. The route serves after the edge
+# admits it: namespace grimoire in the edge chart's routeNamespaces, an edge
+# proxy egress rule to grimoire-corpus:8080, the hostname on the tunnel and
+# its ownership rule in edge-admission (projects/home-cluster/platform).
+#
+# The grimoire Application (projects/grimoire/data) owns the namespace object
+# and its pod security labels, so this one neither creates nor labels it.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -28,17 +36,13 @@ spec:
     server: https://kubernetes.default.svc
     namespace: grimoire
   syncPolicy:
-    managedNamespaceMetadata:
-      labels:
-        pod-security.kubernetes.io/enforce: restricted
-        pod-security.kubernetes.io/enforce-version: latest
-        pod-security.kubernetes.io/warn: restricted
-        pod-security.kubernetes.io/audit: restricted
     automated:
       prune: true
       selfHeal: true
+      # The off render is empty. Without this, ArgoCD refuses to prune the
+      # last resources when enabled goes back to false.
+      allowEmpty: true
     syncOptions:
-      - CreateNamespace=true
       - ServerSideApply=true
     retry:
       limit: -1

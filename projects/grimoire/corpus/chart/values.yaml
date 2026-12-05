@@ -6,8 +6,9 @@ image:
 # its Service, its network policy and its three 1Password items.
 enabled: false
 
-# The second switch. True also renders the route on the edge Gateway. It
-# needs enabled, and the chart refuses to render the route alone.
+# The second switch. True also renders the route for the edge Gateway. It
+# needs enabled, and the chart refuses to render the route alone. The edge
+# must also admit the route (projects/grimoire/corpus/deploy/application.yaml).
 route:
   enabled: false
   hostname: grimoire.jomcgi.dev
@@ -28,8 +29,9 @@ storage:
   # Read-only on bucket grimoire-private, imported as is.
   source: grimoire-api-s3
   # Read and write on bucket grimoire-derivatives, imported with the prefix
-  # DERIVATIVES_. The pod starts without this Secret, and the image route
-  # then answers 503.
+  # DERIVATIVES_. The Secret does not exist on main yet: PR #9656 (HOME-1352)
+  # adds its claim to storage.yaml. The pod starts without it, and the image
+  # route then answers 503.
   derivatives: grimoire-derivatives-s3
 
 onePassword:

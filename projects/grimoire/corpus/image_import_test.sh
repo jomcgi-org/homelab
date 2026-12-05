@@ -20,9 +20,13 @@ mapfile -t entrypoint < <("$jq_bin" -r '.config.Entrypoint[]' "$config")
 touch "$root/dev/null" "$root/dev/urandom"
 
 # The image's own environment and entrypoint, with no database or key set.
+# The root is read-only, as in the pod. The runner's user namespace maps one
+# uid, so the check runs as that namespace's root and not as uid 65532.
 unshare -Urmpf bash -euc '
 	root=$1
 	shift
+	mount --bind "$root" "$root"
+	mount -o remount,bind,ro "$root"
 	mount --bind /dev/null "$root/dev/null"
 	mount --bind /dev/urandom "$root/dev/urandom"
 	mount -t proc proc "$root/proc"
