@@ -29,9 +29,13 @@ storage:
   # Read-only on bucket grimoire-private, imported as is.
   source: grimoire-api-s3
   # Read and write on bucket grimoire-derivatives, imported with the prefix
-  # DERIVATIVES_. The Secret does not exist on main yet: PR #9656 (HOME-1352)
-  # adds its claim to storage.yaml. The pod starts without it, and the image
-  # route then answers 503.
+  # DERIVATIVES_ (HOME-1352).
+  #
+  # Both Secrets are placeholders of the grimoire Application, so they exist
+  # before this chart syncs and neither reference is optional. garage-init
+  # fills their keys within about ten minutes of a new claim. A pod reads
+  # them only at start: one that started before the keys arrived answers 503
+  # on the image route until it restarts.
   derivatives: grimoire-derivatives-s3
 
 onePassword:
