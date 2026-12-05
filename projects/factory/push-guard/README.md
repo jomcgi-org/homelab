@@ -36,19 +36,39 @@ session, copy it to a temporary file under
 `<sha256>.json` after the copy completes. The receiver verifies that digest
 before it listens.
 
-Wait for receiver readiness before setting `repositories[].guardedPush`.
 Use a synthetic index and harmless fixtures to verify normal pushes and
-rejections from the active coder binding. Switch the index pin to the
-production index and verify the new receiver is Ready before selecting the
-private coder image.
+rejections. Switch to the production index and verify receiver readiness
+before selecting the private coder image.
 
-For a guarded-route rollout, keep existing coders on their working revision.
-After the candidate gateway policy, receiver, index and binding credential
-are ready, run `bash projects/factory/push-guard/canary.sh "$receiver_origin"` inside one coder
-with the candidate binding configuration. Set `receiver_origin` to the receiver
-HTTPS origin in the candidate github-git EgressPolicy. Require a successful exit before
-promoting that configuration to the remaining coders. The probe checks the
-push rewrite, pushes a unique empty commit through the receiver, reads the
-exact tip from GitHub, then deletes the branch through the same route.
-On failure, hold promotion and inspect the gateway and receiver logs. If a
-canary branch remains, verify its tip before deleting it.
+Stage proposed binding changes from their reviewed checkout before merging them.
+The receiver and gateway must already serve the candidate revisions. Roll their
+changes separately while retaining the working binding. On first install,
+provision the receiver pull secret and pinned index, the homelab WorkerPool,
+ModelConfig, Git secret and non-Git egress policies before starting the actor.
+
+```sh
+helm template factory projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml > render.yaml
+projects/factory/push-guard/stage-discovery < render.yaml > candidate.json
+kubectl apply -f candidate.json
+```
+
+Start a fresh coder session on the Agent named in candidate.json, with the
+reviewed checkout and both probe scripts. The staged Agent uses the same pool
+and model, its own Harness and its own receiver-scoped Git policy. The delivery
+owner runs the following with a command prefix that executes arguments in this
+session and with read access to the candidate objects and both Deployments.
+
+```sh
+projects/factory/push-guard/release-discovery "$gateway_revision" "$receiver_revision" "$gateway_config" "$receiver_image" "$index_sha256" "$receiver_url" render.yaml -- "${canary_exec[@]}" > receipt.json
+```
+
+Use the rollout revision numbers, gateway config volume's ConfigMap name,
+full receiver image, index digest and receiver repository URL from the staged
+rollout. After success, copy receipt.json to
+`projects/factory/chart/files/push-discovery.json` in the binding promotion PR.
+Review the receipt against the operator run. The chart regression checks the
+binding digest before merge. The initial entry records the existing main
+configuration. Ordinary Argo syncs require no receipt Job. Verify a fresh
+shared coder's push URL after promotion. Stop the isolated session and run
+`kubectl delete -f candidate.json` after success or rollback. A failed write
+canary can leave its temporary branch; check its tip before deleting it.

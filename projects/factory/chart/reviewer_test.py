@@ -2060,3 +2060,53 @@ def test_empty_role_policy_keeps_configmap_key(tmp_path: Path) -> None:
             and d["metadata"]["name"] == f"factory-{service}"
         )
         assert config[f"{role}.acceptance.txt"] == ""
+
+
+def test_shared_push_binding_matches_reviewed_discovery():
+    import runpy
+
+    files = _CHART / "files"
+    candidate = runpy.run_path(str(files / "discovery_candidate.py"))["candidate"]
+    docs = render_chart(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+        ]
+    )
+    digest, (harness, policy, agent), _ = candidate(docs)
+    receipt = json.loads((files / "push-discovery.json").read_text())
+    assert digest == receipt["binding"]
+    if "baseline" in receipt:
+        # The pre-existing guarded deployment predates operator receipts.
+        assert (
+            digest == "77c37df2c421471f7416dc328f7ed77e44c8306f0af0b90f5a2d6edc630f144b"
+        )
+        assert receipt["baseline"] == "332b3c018410dc4574da942da26aec8d12456f0b"
+    else:
+        revisions = receipt["revisions"]
+        assert all(
+            revisions.get(key)
+            for key in ("receiver", "gateway", "config", "image", "index")
+        )
+    assert harness["metadata"]["name"] == agent["spec"]["harnessRef"]["name"]
+    assert {"name": policy["metadata"]["name"]} in agent["spec"]["egressPolicyRefs"]
+    for doc in docs:
+        meta = doc["metadata"]
+        if meta.get("namespace") != "factory-r-homelab":
+            continue
+        if doc["kind"] == "Agent":
+            shared = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"]
+            for ref in ("harnessRef", "egressPolicyRefs"):
+                assert doc["spec"][ref] == shared[ref]
+        if doc["kind"] == "Agent" or (doc["kind"], meta["name"]) in {
+            ("Harness", "codex"),
+            ("EgressPolicy", "github-git"),
+        }:
+            assert meta["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+        assert not (doc["kind"] == "Job" and meta["name"].startswith("push-discovery-"))

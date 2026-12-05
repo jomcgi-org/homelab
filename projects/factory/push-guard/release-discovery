@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Verify the candidate around a discovery run from its isolated coder."""
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chart/files"))
+from discovery_candidate import candidate  # noqa: E402
+
+
+def ready_deployment(namespace, name):
+    doc = json.loads(
+        subprocess.check_output(
+            ["kubectl", "-n", namespace, "get", "deployment", name, "-o", "json"]
+        )
+    )
+    spec, status, meta = doc["spec"], doc["status"], doc["metadata"]
+    replicas = spec["replicas"]
+    if (
+        not replicas
+        or status["observedGeneration"] != meta["generation"]
+        or any(
+            status.get(key) != replicas
+            for key in (
+                "replicas",
+                "readyReplicas",
+                "updatedReplicas",
+                "availableReplicas",
+            )
+        )
+    ):
+        raise SystemExit(f"{name} rollout is incomplete")
+    return spec["template"]["spec"], (
+        meta["uid"],
+        meta["generation"],
+        meta["annotations"]["deployment.kubernetes.io/revision"],
+    )
+
+
+def snapshot(args):
+    gateway, gateway_rev = ready_deployment("ate-system", "atenet-egress")
+    receiver, receiver_rev = ready_deployment("factory-r-homelab", "factory-push-guard")
+    config = next(
+        v["configMap"]["name"] for v in gateway["volumes"] if v["name"] == "config"
+    )
+    container = next(c for c in receiver["containers"] if c["name"] == "receiver")
+    if (
+        gateway_rev[2] != args.gateway_revision
+        or receiver_rev[2] != args.receiver_revision
+        or config != args.gateway_config
+        or container["image"] != args.receiver_image
+        or container["args"] != ["--index-sha256", args.index]
+    ):
+        raise SystemExit("Serving configuration differs from candidate render")
+    return {
+        "gateway": gateway_rev,
+        "receiver": receiver_rev,
+        "config": config,
+        "image": container["image"],
+        "index": args.index,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in (
+        "gateway_revision",
+        "receiver_revision",
+        "gateway_config",
+        "receiver_image",
+        "index",
+        "receiver_url",
+    ):
+        parser.add_argument(name)
+    parser.add_argument("render", type=Path, help="candidate Helm render")
+    parser.add_argument("canary_exec", nargs="+")
+    args = parser.parse_args()
+    receiver = urlsplit(args.receiver_url)
+    if (
+        receiver.scheme != "https"
+        or receiver.path.removesuffix(".git") != "/jomcgi-org/homelab"
+        or receiver.query
+        or receiver.fragment
+    ):
+        parser.error("expected the candidate homelab HTTPS repository URL")
+    namespace = ["kubectl", "-n", "factory-r-homelab"]
+    with args.render.open() as stream:
+        digest, resources, pins = candidate(yaml.safe_load_all(stream))
+    if pins != [args.receiver_image, ["--index-sha256", args.index]]:
+        raise SystemExit("Receiver pins differ from render")
+
+    def verify_binding():
+        for resource in resources:
+            live = json.loads(
+                subprocess.check_output(
+                    [
+                        *namespace,
+                        "get",
+                        resource["kind"].lower() + ".api.kagent.dev",
+                        resource["metadata"]["name"],
+                        "-o",
+                        "json",
+                    ]
+                )
+            )
+            if live["spec"] != resource["spec"]:
+                raise SystemExit("Live candidate differs from render")
+
+    verify_binding()
+    before = snapshot(args)
+    subprocess.run(
+        [
+            *args.canary_exec,
+            "projects/factory/push-guard/check-discovery",
+            args.receiver_url,
+            digest,
+        ],
+        check=True,
+        stdout=sys.stderr,
+    )
+    subprocess.run(
+        [
+            *args.canary_exec,
+            "bash",
+            "projects/factory/push-guard/canary.sh",
+            f"https://{receiver.netloc}",
+            digest,
+        ],
+        check=True,
+        stdout=sys.stderr,
+    )
+    if before != snapshot(args):
+        raise SystemExit("Deployment changed during canary checks")
+    verify_binding()
+    print(json.dumps({"binding": digest, "revisions": before}))
+
+
+if __name__ == "__main__":
+    main()

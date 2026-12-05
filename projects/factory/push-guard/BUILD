@@ -21,3 +21,17 @@ py_test(
         "pre-receive",
     ],
 )
+
+py_test(
+    name = "discovery_test",
+    srcs = ["discovery_test.py"],
+    data = [
+        "check-discovery",
+        "release-discovery",
+        "//projects/factory/chart:files/discovery_candidate.py",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
