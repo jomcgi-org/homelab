@@ -179,7 +179,7 @@ job never overwrites a person's edit.
 path, with the triage schedule's ceiling `delegate` and fingerprints
 `homelab:factory:<component>:<failure-class>`. A request to clear a review
 finding becomes a decision card: the "Needs Joe" item for that PR (HOME-46),
-with the finding IDs. Only Joe's PR comment clears a finding. Each run sends
+with the finding IDs. Only Joe's PR comment clears a finding. Each run with new cards or completed or refused actions sends
 one digest through the notify sink (HOME-51) with the new cards, the actions
 done and the actions refused.
 
@@ -210,9 +210,11 @@ count and the HOME-386 link through the notify sink, which ships off
 ([notify](../deploy/notify.md)). The daily Discord digest also lists that
 day's overrides of Joe's decisions, each with its issue, field, values
 and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
-which restores the priority, position, column or delegate from that row, and
-the return to observe mode after three runs in a row in which the connector
-refuses most actions. Until then, a `done` row's `state_before` holds the
+which restores the priority, position, column or delegate from that row.
+After three consecutive runs with a strict majority of refused or stale applied-action candidates,
+the connector holds the schedule in observe mode and queues a decision request for delivery in the run digest.
+The hold survives restarts in `planner_schedule.triage_observe`. While held, new actions are
+audited and no fault proposals are reserved. For a manual revert, a `done` row's `state_before` holds the
 previous priority.
 
 **Why.** On 2026-11-18 the factory stalled for hours and no one saw it. Joe

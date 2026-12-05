@@ -491,7 +491,7 @@ connector:
     # set_priority, index and rank apply; other ops are observed (HOME-564, HOME-386).
     - name: triage
       namespace: homelab:factory
-      ceiling: backlog
+      ceiling: delegate
       # Under the 1 h cron period, so a run that starts seconds late does not refuse the next one.
       minInterval: 50m
       cooldown: 168h

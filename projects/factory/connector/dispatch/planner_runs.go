@@ -780,11 +780,13 @@ func taskUsage(t *kagent.Task) (in, out int64, ok bool) {
 }
 
 type triagePR struct {
-	Issue  string
-	Number int
-	Head   string
-	Review string
-	Checks string
+	Issue         string
+	Number        int
+	Head          string
+	Review        string
+	FindingIDs    []string `json:",omitempty"`
+	ReviewSummary string   `json:",omitempty"`
+	Checks        string
 }
 
 const triageFormatVersion = 1
@@ -1185,7 +1187,12 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 			for _, c := range checks {
 				if c.Name == check.Name && c.AppID == check.AppID && c.ID > newest {
 					newest = c.ID
+					p.FindingIDs = nil
+					if c.HeadSHA == p.Head && c.Status == "completed" && failedConclusion(c.Conclusion) {
+						p.FindingIDs = github.BlockingIDs(c.Text)
+					}
 					p.Review = c.Conclusion
+					p.ReviewSummary = truncateDescription(c.Summary, triageDescriptionBytes)
 				}
 			}
 		}

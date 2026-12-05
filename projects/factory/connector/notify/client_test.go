@@ -176,12 +176,17 @@ func TestRetryUsesSameKeyAndBackoff(t *testing.T) {
 		}
 		accepted(w)
 	}))
+	var attempts []string
+	c.config.BeforeRequest = func(_ context.Context, key, phase string) error { attempts = append(attempts, key); return nil }
 	c.backoff = 10 * time.Millisecond
 	if err := c.Notify(context.Background(), "info", smoke()); err != nil {
 		t.Fatal(err)
 	}
 	if len(keys) != 3 || keys[0] != keys[1] || keys[1] != keys[2] {
 		t.Fatal("retry key changed")
+	}
+	if len(attempts) != 3 || attempts[0] != keys[0] || attempts[1] != keys[1] || attempts[2] != keys[2] {
+		t.Fatalf("journal keys=%v sends=%v", attempts, keys)
 	}
 	if times[1].Sub(times[0]) < c.backoff || times[2].Sub(times[1]) < 2*c.backoff {
 		t.Fatal("missing backoff")
@@ -254,5 +259,22 @@ func TestFailureIsNotCachedOrLeaked(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatal("permanent failure retried or cached")
+	}
+}
+
+func TestTriageDigestRendersDecisionAndActionOutcomes(t *testing.T) {
+	d := Text{Key: "triage-run/example", Title: "Scheduled agent digest", Triage: &TriageCounts{Cards: 1, Done: 1, Refused: 2, Observe: true, PRs: []int64{42}, Applied: []string{"rank HOME"}, Rejected: []string{"set_priority HOME-7"}}}
+	body, err := d.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"New cards: 1", "Actions done: 1", "Actions refused: 2", "https://github.com/jomcgi-org/homelab/pull/42", "Done rank HOME", "Refused set_priority HOME-7", "Decision requested:"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %q", want, body)
+		}
+	}
+	d.Triage.Rejected = []string{"arbitrary finding text"}
+	if _, err := d.Render(); err == nil {
+		t.Fatal("accepted free-form notification")
 	}
 }

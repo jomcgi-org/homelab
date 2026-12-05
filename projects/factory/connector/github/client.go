@@ -277,6 +277,22 @@ type DeferredFinding struct {
 	Detail string `json:"detail"`
 }
 
+// BlockingIDs reads actionable findings from a completed, authenticated reviewer check.
+func BlockingIDs(text string) []string {
+	var state struct {
+		Blocking   []struct{ ID string }
+		Incomplete bool
+	}
+	if !decodeReviewState(text, &state) || state.Incomplete {
+		return nil
+	}
+	ids := make([]string, 0, len(state.Blocking))
+	for _, f := range state.Blocking {
+		ids = append(ids, f.ID)
+	}
+	return ids
+}
+
 func ReviewedDeferred(text string) []DeferredFinding {
 	var state struct {
 		Deferred []DeferredFinding `json:"deferred"`

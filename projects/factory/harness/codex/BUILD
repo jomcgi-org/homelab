@@ -124,6 +124,8 @@ py_test(
         "IMAGE_LAYOUT": "$(rootpath :image)",
         "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
     },
+    # The offload probe creates user and mount namespaces on the Linux workflow VM.
+    tags = ["no-remote-exec"],
     target_compatible_with = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",

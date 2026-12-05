@@ -498,6 +498,11 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		eng.Releases = releases
 	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+	if cfg.NotifyURL != "" {
+		eng.NotifyTriageRun = func(ctx context.Context, d dispatch.TriageRunDigest) error {
+			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Unresolved: d.Unresolved, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
+		}
+	}
 	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
 		// The notify sink goes first and deduplicates per day, so a webhook
 		// failure retries only the webhook on the next poll.
