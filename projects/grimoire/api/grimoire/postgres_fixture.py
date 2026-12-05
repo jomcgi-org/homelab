@@ -114,6 +114,8 @@ def pg(tmp_path_factory):
             with engine.begin() as connection:
                 connection.execute(text("CREATE EXTENSION vector"))
                 connection.execute(text("CREATE SCHEMA grimoire"))
+                # Empty unless a test imports the platform account models.
+                connection.execute(text("CREATE SCHEMA platform_auth"))
                 SQLModel.metadata.create_all(connection)
             engine.dispose()
             yield PgInfo(url=url, port=port)

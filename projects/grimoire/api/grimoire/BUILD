@@ -14,6 +14,7 @@ py_library(
         ],
     ),
     imports = [".."],
+    visibility = ["//projects/grimoire:__subpackages__"],
     deps = [
         "//projects/grimoire/api/auth",
         "@pip//boto3",
@@ -343,3 +344,9 @@ py_test(
         "postgres_fixture_test",
     ]
 ]
+
+# The platform account tests under //projects/grimoire/api/auth load the plugin.
+exports_files(
+    ["postgres_fixture.py"],
+    visibility = ["//projects/grimoire:__subpackages__"],
+)
