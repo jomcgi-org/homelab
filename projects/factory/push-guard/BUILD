@@ -30,5 +30,9 @@ py_test(
         "release-discovery",
         "//projects/factory/chart:files/discovery_candidate.py",
     ],
-    deps = ["@pip//pytest"],
+    # release-discovery imports yaml when runpy loads it from data.
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",  # keep
+    ],
 )
