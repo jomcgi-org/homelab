@@ -1169,9 +1169,13 @@ const (
 	enqueuedMarker      = markerStart + "enqueued -->"
 	gateOnlyMarker      = markerStart + "human-gate-only -->"
 	duplicateHeadMarker = markerStart + "duplicate-head -->"
-	labelHistoryMarker  = markerStart + "label-history-unavailable -->"
-	statePrefix         = github.ReviewStatePrefix
-	stateSuffix         = github.ReviewStateSuffix
+	// reviewRetryMarker marks a hold the service clears itself by reviewing
+	// the same head again (holdIssues). No revision round clears it, and it is
+	// not a human gate: the connector starts no round and asks no person.
+	reviewRetryMarker  = markerStart + "review-retry -->"
+	labelHistoryMarker = markerStart + "label-history-unavailable -->"
+	statePrefix        = github.ReviewStatePrefix
+	stateSuffix        = github.ReviewStateSuffix
 )
 
 const incompleteStateMessage = "The complete prior review state is unavailable. Known findings still require accounting, and this check stays blocked. A full review cannot clear missing history. Recovery requires complete history with original reports or verifiably lossless legacy records. If the history cannot be recovered, no review or approval clears this check: open a new PR from commits no review has seen, for example rebased or squashed onto main."

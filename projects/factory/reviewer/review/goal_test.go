@@ -1172,7 +1172,7 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 		t.Helper()
 		c := h.gh.check(shaA)
 		st, _ := LoadState(c.Text)
-		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !strings.Contains(c.Summary, gateOnlyMarker) ||
+		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !strings.Contains(c.Summary, reviewRetryMarker) || strings.Contains(c.Summary, gateOnlyMarker) ||
 			!strings.Contains(c.Summary, "The goal check gave no valid answer") {
 			t.Fatalf("not held for a goal retry: %s %q", c.Conclusion, c.Summary)
 		}
@@ -1203,7 +1203,7 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 		e.Wait()
 		c := h.gh.check(shaA)
 		st, _ := LoadState(c.Text)
-		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, gateOnlyMarker) ||
+		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, reviewRetryMarker) ||
 			!slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:unavailable" }) {
 			t.Fatalf("after %d retries: %s pending=%v %q", maxGoalRetries, c.Conclusion, st.IssuesPending, c.Summary)
 		}
@@ -1218,7 +1218,7 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 		e.Wait()
 		c := h.gh.check(shaA)
 		st, _ := LoadState(c.Text)
-		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, gateOnlyMarker) {
+		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, reviewRetryMarker) {
 			t.Fatalf("a code finding was held: pending=%v %q", st.IssuesPending, c.Summary)
 		}
 	})

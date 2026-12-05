@@ -66,3 +66,24 @@ func TestCurrentReviewWaitStatusCreator(t *testing.T) {
 		}
 	}
 }
+
+// HOME-1793: the reviewer's own retry hold starts no round and is not a human
+// gate, so it never makes a human-gate issue ready for Joe.
+func TestReviewRetryHoldIsNotAHumanGate(t *testing.T) {
+	p := ReviewPolicy{ReviewerCheck: &Check{Name: "review", AppID: 42}}
+	check := func(marker string) []github.CheckRun {
+		return []github.CheckRun{{ID: 1, Name: "review", AppID: 42, HeadSHA: "abc", Status: "completed", Conclusion: "failure",
+			Summary: "Waiting for current issue evidence\n\n" + marker}}
+	}
+	retry := check(reviewRetryMarker)
+	if !reviewerHold(&p, "abc", retry) || reviewerHumanHold(&p, "abc", retry) {
+		t.Fatal("a review retry must hold rounds without being a human gate")
+	}
+	human := check(humanHoldMarker)
+	if !reviewerHold(&p, "abc", human) || !reviewerHumanHold(&p, "abc", human) {
+		t.Fatal("the human gate must still hold and gate")
+	}
+	if plain := check(""); reviewerHold(&p, "abc", plain) || reviewerHold(&p, "def", retry) {
+		t.Fatal("a plain failure or another head must not hold")
+	}
+}
