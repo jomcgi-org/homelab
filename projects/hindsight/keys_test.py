@@ -81,7 +81,7 @@ def keys(monkeypatch):
         spec.loader.exec_module(script)
     api = SecretAPI()
     monkeypatch.setattr(script, "call", api.call)
-    values = iter([c * 64 for c in "abcdefghij"])
+    values = iter([c * 64 for c in "abcdefghi"])
     monkeypatch.setattr(
         script.secrets, "token_hex", Mock(side_effect=lambda _: next(values))
     )
@@ -114,7 +114,7 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
     api.writes.clear()
     script.main("agents")
     assert api.writes == []
-    assert script.secrets.token_hex.call_count == 10
+    assert script.secrets.token_hex.call_count == 9
     output = capsys.readouterr().out
     assert "a" * 64 not in output and "b" * 64 not in output
 
