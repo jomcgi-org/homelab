@@ -126,7 +126,12 @@ it("keeps CSP, the client-route rewrite and the live Factory link", () => {
   expect(headers).not.toMatch(/unsafe-inline|unsafe-eval/);
   expect(
     readFileSync("public/_redirects", "utf8").match(/^\/factory.*$/gm),
-  ).toEqual(["/factory /factory/ 200", "/factory/* /factory/ 200"]);
+  ).toEqual([
+    "/factory/models /factory/models/ 200",
+    "/factory/models/ /factory/models/ 200",
+    "/factory /factory/ 200",
+    "/factory/* /factory/ 200",
+  ]);
   expect(SECTIONS.find(({ path }) => path === "/factory")).toMatchObject({
     live: true,
   });

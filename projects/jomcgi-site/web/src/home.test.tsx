@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HomePage } from "./home-page";
 import { ALL_KEYS, HOME_KEYS, sectionHref } from "./home-data";
-import { HOME, hrefFor, SECTIONS } from "./sections";
+import { HOME, hrefFor, SECTIONS, UNLISTED_PATHS } from "./sections";
 import { sitemap } from "./sitemap";
 import { PAGES } from "./pages";
 import { Root } from "./root";
@@ -156,7 +156,9 @@ it("lists every live public page and excludes other entries", () => {
         ? HOME
         : SECTIONS.find((s) => path.split("/")[1] === s.path.slice(1));
     expect(locations.has("https://jomcgi.dev" + path), entry).toBe(
-      section?.live === true && section.listed !== false,
+      section?.live === true &&
+        section.listed !== false &&
+        !UNLISTED_PATHS.includes(path),
     );
   }
 });

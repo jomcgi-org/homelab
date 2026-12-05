@@ -27,7 +27,10 @@ export function factoryFixtures(): Plugin {
       // Match public/_redirects, while leaving the HTML entry itself to Vite.
       server.middlewares.use((request, _response, next) => {
         const path = request.url?.split("?")[0] ?? "";
-        if (path === "/factory" || path.startsWith("/factory/")) {
+        // The models dial is its own entry, as its rewrite rule says.
+        if (path === "/factory/models" || path === "/factory/models/") {
+          request.url = "/factory/models/index.html";
+        } else if (path === "/factory" || path.startsWith("/factory/")) {
           request.url = "/factory/index.html";
         }
         next();
