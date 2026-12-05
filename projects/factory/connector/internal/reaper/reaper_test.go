@@ -42,6 +42,33 @@ func TestSuspendDeletionScope(t *testing.T) {
 	}
 }
 
+// A running actor under a claim is a runbook target only when the claim is
+// stale: a suspend that failed before Substrate took the actor lease.
+func TestClaimedWorker(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		state uint64
+		stale bool
+		want  bool
+	}{
+		{3, false, true}, // suspending
+		{3, true, true},
+		{2, false, false}, // running, claim not yet past kagent's deadline
+		{2, true, true},   // running, failed suspend
+		{4, true, false},  // suspended
+		{5, true, false},  // crashed: the healer reverts it directly
+		{1, true, false},  // resuming
+	} {
+		ns, pod, uid, ok := ClaimedWorker(actorFixture("uid", c.state, now), c.stale)
+		if ok != c.want {
+			t.Fatalf("state %d stale %v: ok = %v, want %v", c.state, c.stale, ok, c.want)
+		}
+		if ok && (ns != "factory-r-homelab" || pod != "homelab-codex-worker" || uid != "uid") {
+			t.Fatalf("placement = %s/%s/%s", ns, pod, uid)
+		}
+	}
+}
+
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
 // Encode the pinned Actor message, including metadata.update_time and the

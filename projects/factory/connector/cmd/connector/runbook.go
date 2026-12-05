@@ -134,8 +134,10 @@ func lockedClaimQuery() string {
 	return "(time() - timestamp(" + metric + ") < 35) and (" + metric + " == 1) and ((timestamp(" + metric + ") - timestamp(" + metric + " offset 75s)) >= 60) and (" + metric + " offset 75s == 1)"
 }
 
-func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://prometheus.prometheus.svc:9090/api/v1/query?query="+url.QueryEscape(lockedClaimQuery()), nil)
+// claimRows runs one instant query against Prometheus and returns each
+// result's labels.
+func claimRows(ctx context.Context, query string) ([]map[string]string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://prometheus.prometheus.svc:9090/api/v1/query?query="+url.QueryEscape(query), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +155,32 @@ func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
 	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&data) != nil || data.Status != "success" {
 		return nil, errors.New("claim query failed")
 	}
-	var out []revertTarget
+	out := make([]map[string]string, 0, len(data.Data.Result))
 	for _, row := range data.Data.Result {
-		t := revertTarget{Session: row.Metric["session"], Executor: row.Metric["executor"]}
+		out = append(out, row.Metric)
+	}
+	return out, nil
+}
+
+func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
+	rows, err := claimRows(ctx, lockedClaimQuery())
+	if err != nil {
+		return nil, err
+	}
+	// A running actor is a target only when the same claim (session and
+	// executor) is older than healAfter, far past kagent's 2 min suspend
+	// deadline: the suspend has ended and failed.
+	old, err := claimRows(ctx, wedgedClaimQuery())
+	if err != nil {
+		return nil, err
+	}
+	stale := map[[2]string]bool{}
+	for _, m := range old {
+		stale[[2]string{m["session"], m["executor"]}] = true
+	}
+	var out []revertTarget
+	for _, row := range rows {
+		t := revertTarget{Session: row["session"], Executor: row["executor"]}
 		if t.Session == "" || t.Executor == "" {
 			continue
 		}
@@ -168,7 +193,7 @@ func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
 			return nil, err
 		}
 		var ok bool
-		t.Namespace, t.Pod, t.UID, ok = reaper.SuspendingWorker(proto)
+		t.Namespace, t.Pod, t.UID, ok = reaper.ClaimedWorker(proto, stale[[2]string{t.Session, t.Executor}])
 		if !ok || !workerName.MatchString(t.Pod) {
 			continue
 		}
@@ -189,6 +214,10 @@ type operation struct {
 	Deadline, LeaseUntil    time.Time
 	Epoch                   uint64
 }
+
+// errRecoveryBusy means the creator's single journal slot holds another
+// operation.
+var errRecoveryBusy = errors.New("busy")
 
 func journalName(owner string) string { return "runbook-revert-" + owner }
 func (b revertBackend) save(ctx context.Context, cm *v1.ConfigMap, op operation) error {
@@ -226,7 +255,7 @@ func (b revertBackend) submit(ctx context.Context, user string, t revertTarget) 
 		return err
 	}
 	if prev.Phase != "" && prev.Phase != "delivered" {
-		return errors.New("busy")
+		return errRecoveryBusy
 	}
 	return b.save(ctx, cm, operation{ID: rand.Text(), User: user, Target: t, Phase: "confirmed", Deadline: time.Now().Add(6 * time.Minute)})
 }
@@ -446,7 +475,19 @@ func runRevert(log *slog.Logger) error {
 		backend := revertBackend{actors: db, pods: pods, sessions: sessions}
 		backend.discover = backend.targets
 		if os.Getenv("RUNBOOK_HEAL") == "true" {
-			startHealer(owner, db, sessions, source, log)
+			escalate := func(ctx context.Context, session string) error {
+				targets, err := backend.discover(ctx)
+				if err != nil {
+					return err
+				}
+				for _, t := range targets {
+					if t.Session == session && t.Creator == owner {
+						return backend.submit(ctx, "healer", t)
+					}
+				}
+				return errors.New("no runbook target for the session")
+			}
+			startHealer(owner, db, sessions, source, escalate, log)
 		}
 		backend.poll(owner, source, nil, log)
 		return nil

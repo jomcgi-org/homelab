@@ -2456,11 +2456,22 @@ Run it again until step 1 finds no session. Revert before the connector
 sends to the session again. A connector recovery hold left by a send to the
 crashed session needs `connector recovery confirm-fenced`.
 
-Each creator's runbook owner heals a wedged session itself (HOME-1536):
-it reverts a claim older than 10 min on a CRASHED Actor as the session's
-creator, up to 3 tries 5 and 10 min apart, and never deletes anything.
-`factory_runbook_heal_total{outcome}` counts reverted, failed, skipped
-(an Actor still SUSPENDING, left to the reaper) and gave_up.
+Each creator's runbook owner heals a wedged session itself (HOME-1536),
+for a claim older than 10 min, up to 3 tries 5 and 10 min apart:
+
+| Actor state | Action |
+| --- | --- |
+| CRASHED | Revert as the session's creator |
+| RUNNING | Submit the runbook action as user `healer`: fenced worker delete, then revert, with the Discord audit |
+| SUSPENDING | Skip; the reaper deletes the worker after 5 min |
+
+A RUNNING Actor under a claim had a suspend that failed before Substrate
+took the actor lease. On 2026-12-04 at 22:25Z, `postgres.ate-system.svc`
+did not resolve, and 7 coder sessions stayed wedged for 8 h because the
+healer skipped them. kagent never retries such a suspend. The runbook
+button also lists a RUNNING Actor once its claim is 10 min old.
+`factory_runbook_heal_total{outcome}` counts reverted, escalated, failed,
+skipped and gave_up. A busy journal slot spends no try.
 `KagentSessionsWedged` fires when a claim stays for more than 50 min, past
 that schedule: self-healing gave up or is down. The summary gives the count. It uses the same claims as step 1
 (`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
@@ -2473,7 +2484,7 @@ actor ... crashed`, often because `/var/lib/ate` is full
 A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
 its claim, with no worker pod delete: run only step 4 for each session from
 step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
-SUSPENDING.
+SUSPENDING or RUNNING. `RevertSession` returns a RUNNING session unchanged.
 
 ### Measure recovery after a busy coder pod disappears
 
