@@ -1453,17 +1453,16 @@ func TestGoalModeRollout(t *testing.T) {
 			if err != nil || !reviewPassed(run) {
 				t.Fatalf("initial review: %v", err)
 			}
-			e.cfg.GoalCheckMode = "enforce"
-			if mode == "" || mode == "enforce" {
-				e.cfg.GoalCheckMode = "observe"
-			}
 			prs, complete, err := e.gh.ListPullRequests(ctx, b.repo(), b.BaseBranch)
 			if err != nil || !complete || len(prs) != 1 {
 				t.Fatalf("read reviewed PR: %v", err)
 			}
-			cur, pending, _ := e.reconcileIssues(ctx, b, prs[0], run)
-			if wantRefresh := mode == "observe" || mode == "off"; pending != wantRefresh || reviewPassed(cur) == wantRefresh {
-				t.Fatalf("rollout from %q: pending=%v, pass=%v", mode, pending, reviewPassed(cur))
+			for _, next := range []string{"off", "observe", "enforce"} {
+				e.cfg.GoalCheckMode = next
+				cur, pending, _ := e.reconcileIssues(ctx, b, prs[0], run)
+				if pending || cur != run || !reviewPassed(cur) {
+					t.Fatalf("rollout from %q to %q revoked a current pass", mode, next)
+				}
 			}
 		})
 	}

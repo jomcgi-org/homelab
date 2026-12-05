@@ -659,7 +659,7 @@ func (e *Engine) reconcileIssues(ctx context.Context, b *Binding, pr github.Pull
 	ready = len(unread) == 0
 	priorMode := cmp.Or(st.GoalMode, "enforce")
 	currentMode := cmp.Or(e.cfg.GoalCheckMode, "enforce")
-	modeCompatible := priorMode == currentMode || (priorMode == "enforce" && currentMode == "observe" && reviewPassed(run))
+	modeCompatible := priorMode == currentMode || reviewPassed(run)
 	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && (st.Goal == nil || e.rolePolicyCurrent(st.Goal)) && modeCompatible {
 		return run, false, false
 	}
