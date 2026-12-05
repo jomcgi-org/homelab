@@ -127,9 +127,28 @@ check_build_chg() {
 		fail "BUILD_package" "rdeps query lacks //p:*: $(cat "$3")"
 	elif grep -q '^set(' "$3"; then
 		fail "BUILD_package" "probed a package pattern: $(cat "$3")"
+	elif ! grep -Fxq '//p:all' "$1"; then
+		fail "BUILD_package" "edited package not built: $(cat "$1")"
 	else
 		pass "BUILD_package"
 	fi
+}
+
+# A moved BUILD file dissolves its old package: git must not pair it as a
+# rename, so the deleted-file fallback runs the full suite.
+setup_moved_build() {
+	mkdir -p a/p a/q
+	echo "" >a/BUILD
+	echo "" >a/p/BUILD
+	echo "x" >a/p/lib.py
+	git add .
+	git commit -q -m "base"
+	git branch origin/main
+	git mv a/p/BUILD a/q/BUILD
+	git commit -q -m "move"
+}
+check_moved_build() {
+	[[ "$(cat "$1")" == "//..." ]] && pass "moved_BUILD_fallback" || fail "moved_BUILD_fallback" "$(cat "$1")"
 }
 
 # The root BUILD file holds directives for every package: still the full gate
@@ -525,6 +544,7 @@ BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
 PROBE_TIMESTAMP='(12:34:56) ' BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
 run_test "build_chg" "setup_build_chg"
 run_test "root_build_chg" "setup_root_build_chg"
+run_test "moved_build" "setup_moved_build"
 run_test "new_package" "setup_new_package"
 run_test "build_load_error" "setup_build_load_error"
 run_test "new_shell_script" "setup_new_shell_script"

@@ -88,12 +88,12 @@ echo "affected-targets: diffing $base_ref...$head_ref" >&2
 changed_files=()
 while IFS= read -r file; do
 	[[ -n "$file" ]] && changed_files+=("$file")
-done < <(git diff --name-only --diff-filter=ACMRD "$base_ref...$head_ref" 2>/dev/null || true)
+done < <(git diff --no-renames --name-only --diff-filter=ACMRD "$base_ref...$head_ref" 2>/dev/null || true)
 
 # Include uncommitted changes (working tree, staged, and untracked)
 while IFS= read -r file; do
 	[[ -n "$file" ]] && changed_files+=("$file")
-done < <(git diff --name-only 2>/dev/null || true)
+done < <(git diff --no-renames --name-only 2>/dev/null || true)
 
 while IFS= read -r file; do
 	[[ -n "$file" ]] && changed_files+=("$file")
@@ -118,11 +118,11 @@ fi
 deleted_files=()
 while IFS= read -r file; do
 	[[ -n "$file" ]] && deleted_files+=("$file")
-done < <(git diff --name-only --diff-filter=D "$base_ref...$head_ref" 2>/dev/null || true)
+done < <(git diff --no-renames --name-only --diff-filter=D "$base_ref...$head_ref" 2>/dev/null || true)
 
 while IFS= read -r file; do
 	[[ -n "$file" ]] && deleted_files+=("$file")
-done < <(git diff --name-only --diff-filter=D 2>/dev/null || true)
+done < <(git diff --no-renames --name-only --diff-filter=D 2>/dev/null || true)
 
 while IFS= read -r file; do
 	[[ -n "$file" ]] && deleted_files+=("$file")
@@ -193,7 +193,7 @@ fi
 # parent, so the parent's globs change too.
 added_files=$(
 	{
-		git diff --name-only --diff-filter=A "$base_ref...$head_ref" 2>/dev/null || true
+		git diff --no-renames --name-only --diff-filter=A "$base_ref...$head_ref" 2>/dev/null || true
 		git diff --cached --name-only --diff-filter=A 2>/dev/null || true
 		git ls-files --others --exclude-standard 2>/dev/null || true
 	} | sort -u
@@ -436,8 +436,19 @@ fi
 filtered=$(printf '%s\n' "$query_output" | grep "^//" | grep -v '\.venv$' | sort -u || true)
 target_count=$(printf '%s\n' "$filtered" | grep -c . || true)
 
+# A BUILD edit can break a package's images, charts or binaries that no test
+# depends on. Build every target in the edited packages: the test command
+# builds non-test patterns and runs only the tests.
+build_patterns=()
+for pattern in "${package_patterns[@]}"; do
+	build_patterns+=("${pattern%:\*}:all")
+done
+
 if [[ $target_count -eq 0 ]]; then
 	echo "affected-targets: test-universe query returned no tests" >&2
+	if [[ ${#build_patterns[@]} -gt 0 ]]; then
+		printf '%s\n' "${build_patterns[@]}"
+	fi
 	exit 0
 fi
 
@@ -448,5 +459,8 @@ else
 fi
 
 printf '%s\n' "$filtered"
+if [[ ${#build_patterns[@]} -gt 0 ]]; then
+	printf '%s\n' "${build_patterns[@]}"
+fi
 
 exit 0
