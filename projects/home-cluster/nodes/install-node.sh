@@ -57,6 +57,13 @@ systemctl disable --now --quiet rpcbind.socket rpcbind.service 2>/dev/null || tr
 # Stage the T3 units on node-1. The rollout starts the listener after
 # GitOps applies and verifies the socket admission guard.
 if [[ "$(hostname -s)" == "node-1" ]]; then
+	install -Dm755 "${HERE}/node-disk-gc.sh" /usr/local/libexec/node-disk-gc.sh
+	install -m644 "${HERE}"/claude-scratch-gc.{service,timer} /etc/systemd/system/
+	systemctl daemon-reload
+	install -m644 "${HERE}"/scratch-{observer,lifecycle}.py /usr/local/libexec/
+	install -d -o 1000 -m755 /var/lib/claude-scratch-gc{,/completed}
+	install -Dm644 "${HERE}/scratch-hooks.json" /etc/claude-code/managed-settings.d/claude-scratch-gc.json
+	# The delivery owner enables the timer after verifying hook delivery.
 	bash "${HERE}/install-t3-socket.sh" --stage
 fi
 

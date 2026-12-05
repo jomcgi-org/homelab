@@ -1,3 +1,5 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The test needs installer and unit files as runfiles.
@@ -53,7 +55,11 @@ py_test(
 py_test(
     name = "node_disk_gc_test",
     srcs = ["node_disk_gc_test.py"],
-    data = ["node-disk-gc.sh"],
+    data = [
+        "node-disk-gc.sh",
+        "scratch-lifecycle.py",
+        "scratch-observer.py",
+    ],
     deps = ["@pip//pytest"],
 )
 
@@ -95,4 +101,19 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_venv_binary(
+    name = "scratch-observer",
+    srcs = ["scratch-observer.py"],
+    visibility = ["//:__subpackages__"],
+)
+
+py_library(
+    name = "nodes",
+    srcs = [
+        "scratch-lifecycle.py",
+        "scratch-observer.py",
+    ],
+    visibility = ["//:__subpackages__"],
 )

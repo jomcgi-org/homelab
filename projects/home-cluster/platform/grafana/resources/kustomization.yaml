@@ -63,6 +63,7 @@ configMapGenerator:
       - runbooks/GarageNodeDown.json
       - runbooks/GarageResyncErrors.json
       - runbooks/HomeAssistantBackupStale.json
+      - runbooks/ClaudeScratchCleanupFailed.json
       - runbooks/NodeMemoryHigh.json
       - runbooks/NodeMemoryPressure.json
       - runbooks/NodeNotReady.json
