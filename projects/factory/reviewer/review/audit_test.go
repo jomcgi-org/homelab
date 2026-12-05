@@ -243,7 +243,9 @@ func TestGoalReplySavedBeforeSessionDeletion(t *testing.T) {
 	}
 }
 
-func TestGoalAuditFailureKeepsSessionAndCannotPass(t *testing.T) {
+// A failed audit makes the goal check unavailable: the head is held for a
+// goal retry, not passed on this review.
+func TestGoalAuditFailureKeepsSessionAndHoldsTheHead(t *testing.T) {
 	for _, unavailable := range []bool{false, true} {
 		h, _ := issueHarness(t)
 		withComments(h)
@@ -258,7 +260,7 @@ func TestGoalAuditFailureKeepsSessionAndCannotPass(t *testing.T) {
 		e.Wait()
 		c := h.gh.check(shaA)
 		st, _ := LoadState(c.Text)
-		if c.Conclusion != ConclusionFailure || !slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:unavailable" }) || len(cleaner.deletions()) != 0 {
+		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable") || len(cleaner.deletions()) != 0 {
 			t.Fatal("missing audit must keep the session and hold the goal check")
 		}
 		if strings.Contains(published(t, h)+h.log.String(), "PRIVATE") {

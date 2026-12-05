@@ -137,7 +137,8 @@ type Finding struct {
 	// severity a note can justify.
 	Verdict string `json:"-"`
 	// Advisory marks a criterion finding the service rendered low on a docs,
-	// test or spike head (goalFindings, HOME-1127); the agent cannot set it.
+	// test or spike head (goalFindings, HOME-1127), and an unavailable goal
+	// check on every head; the agent cannot set it.
 	// Reported again after it blocked an earlier head, it stays low: the
 	// head's class decides, not the earlier severity.
 	Advisory bool `json:"-"`
