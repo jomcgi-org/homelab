@@ -263,11 +263,16 @@ def test_the_pod_imports_the_two_image_storage_secrets():
 
 
 def test_the_policy_admits_the_edge_and_reaches_only_the_listed_peers():
-    policy = by_kind(render(ON), "CiliumNetworkPolicy")["grimoire-corpus"]
+    docs = render(ON)
+    deployment = by_kind(docs, "Deployment")["grimoire-corpus"]["spec"]
+    policy = by_kind(docs, "CiliumNetworkPolicy")["grimoire-corpus"]
     spec = policy["spec"]
     assert spec["endpointSelector"] == {
         "matchLabels": {"app.kubernetes.io/name": "grimoire-corpus"}
     }
+    assert spec["endpointSelector"] == deployment["selector"]
+    labels = deployment["template"]["metadata"]["labels"]
+    assert spec["endpointSelector"]["matchLabels"].items() <= labels.items()
     assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
     (ingress,) = spec["ingress"]
     assert peers(ingress, "fromEndpoints") == {EDGE}
