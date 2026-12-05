@@ -288,6 +288,17 @@ func TestPlannerReadsRejectedReasons(t *testing.T) {
  ('HOME-303',303,'Hidden work','Canceled','x',true,'Depends on INTSEC-7')`); err != nil {
 		t.Fatal(err)
 	}
+	// Isolate the factory reader's verified rule from the all-login protection.
+	if _, err := owner.Exec(`DROP POLICY triage_rejection_visibility ON triage_index;
+ ALTER POLICY factory_reader_embargo ON triage_index USING (NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws(' ',title,blocked_by,summary)))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SQL(context.Background(), plannerSpace, SQLArgs{Database: db, Query: "SELECT rejection_reason FROM triage_index"}); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("read with incomplete embargo: %v", err)
+	}
+	if _, err := owner.Exec("SELECT public.factory_reader_provision('factory_reader')"); err != nil {
+		t.Fatal(err)
+	}
 	got := titles(t, f, plannerSpace, db, `SELECT rejection_reason FROM triage_index WHERE rejected ORDER BY issue_key`)
 	if len(got) != 2 || got[0] != "Already maintained upstream" || got[1] != "Wait for upstream release" {
 		t.Fatalf("planner-visible reasons = %v", got)

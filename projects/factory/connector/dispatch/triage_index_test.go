@@ -39,7 +39,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
 	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
-	v.its.archived = []itsaplan.Issue{{StatusSince: time.Unix(1, 0), ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}}
+	v.its.archived = []itsaplan.Issue{{StatusSince: time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC), ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}}
 	v.its.issues[20] = &itsaplan.Issue{ID: 20, Identifier: "HOME-20", Title: "Historical decision", ColumnID: 4}
 	id := v.joeDecides(nil, 20, "HOME-20", "cancel", "canceled", "Storage migration pending.")
 	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words='Storage migration pending.' WHERE id=$1`, id); err != nil {

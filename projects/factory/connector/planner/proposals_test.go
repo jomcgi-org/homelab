@@ -354,3 +354,14 @@ func TestDownstreamPolicyUpdateIsSeparateWork(t *testing.T) {
 		t.Fatal("signing policy matched a fork rebase")
 	}
 }
+
+func TestMirrorAlignmentMatchesForkRebase(t *testing.T) {
+	p := Proposal{Title: "Align downstream mirrors with source"}
+	if !p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("source alignment missed the fork rebase")
+	}
+	p.Title = "Update downstream mirrors with source attribution notices"
+	if p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("attribution matched synchronization")
+	}
+}

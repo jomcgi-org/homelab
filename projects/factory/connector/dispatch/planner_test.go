@@ -254,6 +254,7 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		accepted                             bool
 	}{
 		{"backlog wait for release", "", "", "", false},
+		{"intervening priority", "", "", "", false},
 		{"intervening activity", "", "", "", true},
 		{"no override", "", "", "", false},
 		{"condition still unmet", "Cancel until documentation ships.", "The documentation is still unpublished at https://example.org/doc", "", false},
@@ -283,13 +284,17 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 				}
 			}
 			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
-			if tc.name == "backlog wait for release" || tc.name == "intervening activity" {
+			if tc.name == "backlog wait for release" || tc.name == "intervening activity" || tc.name == "intervening priority" {
 				v.its.issues[17].ColumnID = 5
 				v.its.issues[17].StatusSince = time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
 				v.its.decisionComments[0].Body = "Wait for upstream release"
 			}
-			if tc.name == "intervening activity" {
-				v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "activity", IssueID: 17, Action: "column", CreatedAt: "2026-01-01T00:00:15Z"}}, v.its.decisionComments...)
+			if tc.name == "intervening activity" || tc.name == "intervening priority" {
+				action := "column"
+				if tc.name == "intervening priority" {
+					action = "priority"
+				}
+				v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "activity", IssueID: 17, Action: action, CreatedAt: "2026-01-01T00:00:15Z"}}, v.its.decisionComments...)
 			}
 			if tc.name == "unrelated cited change" {
 				if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'https://example.org/doc','https://example.org/routing') WHERE run_id='r'`); err != nil {
@@ -341,6 +346,7 @@ func TestRenamedArchivedRejection(t *testing.T) {
 		{"Synchronize the downstream repositories with upstream", false, 0},
 		{"Update downstream repositories to require signed commits", false, 1},
 		{"Synchronize the downstream repositories with upstream", true, 0},
+		{"Align downstream mirrors with source", true, 0},
 		{"Update downstream repositories to require signed commits", true, 1},
 	} {
 		t.Run(tc.title, func(t *testing.T) {

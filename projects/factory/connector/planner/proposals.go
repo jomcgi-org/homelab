@@ -83,7 +83,7 @@ func citedSources(text string) map[string]bool {
 	return out
 }
 
-var forkSync = regexp.MustCompile(`(?i)\b(?:re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring)\s+(?:(?:our|the|all|these|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))\s+(?:(?:with|from|against)\s+(?:the\s+)?upstream|(?:up to date|in sync)\s+with\s+upstream)\b`)
+var forkSync = regexp.MustCompile(`(?im)\b(?:align|re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring)\s+(?:(?:our|the|all|these|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))\s+(?:(?:with|from|against)\s+(?:the\s+)?(?:upstream\b|source\b(?:[.!?]|[ \t]*$))|(?:up to date|in sync)\s+with\s+upstream\b)`)
 
 func subjectWords(text string) map[string]bool {
 	out := map[string]bool{}
@@ -110,7 +110,7 @@ func subjectWords(text string) map[string]bool {
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
-	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+" "+p.Body, ""))
+	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+"\n"+p.Body, ""))
 	shared := 0
 	for w := range old {
 		if next[w] {

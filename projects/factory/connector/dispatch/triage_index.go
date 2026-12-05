@@ -104,7 +104,7 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 			return journal.begin(ctx, "decision_comments", fmt.Sprintf("%s/page/%d", i.Identifier, page))
 		}
 		find := e.its.FindCommentPaged
-		if status == "Backlog" && !i.StatusSince.IsZero() {
+		if !i.StatusSince.IsZero() {
 			find = e.its.FindFeedItemPaged
 		}
 		isDecision := func(c itsaplan.FeedItem) bool {
@@ -118,11 +118,11 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 					return false
 				}
 				if at.Before(i.StatusSince) {
-					// The first earlier event ends the search. An intervening
-					// column change or comment separates an older disposition
-					// from this move, even within the ten-minute window.
-					decision = status == "Backlog" && i.StatusSince.Sub(at) <= 10*time.Minute && isDecision(c)
-					return true
+					// A prior move separates decisions from different column stays.
+					// Other activity (for example a priority edit) does not.
+					if i.StatusSince.Sub(at) > 10*time.Minute || c.Kind == "activity" && (c.Action == "column" || c.Action == "status") {
+						return true
+					}
 				}
 			}
 			decision = isDecision(c)
