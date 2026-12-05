@@ -29,7 +29,7 @@ from sqlmodel import Session, select
 
 from grimoire.images import parse_s3_uri
 from grimoire.clock import aware_iso
-from grimoire.extraction_key import book_kind, current_extraction_key
+from grimoire.extract import book_kind, current_extraction_key
 from grimoire.models import (
     Adventure,
     Book,
