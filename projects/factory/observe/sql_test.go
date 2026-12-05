@@ -385,3 +385,42 @@ func TestRedactPasswordVerifiers(t *testing.T) {
 		}
 	}
 }
+
+func TestFactorySchemaOutboxReaderColumns(t *testing.T) {
+	f, db := factorySQL(t)
+	for _, atespace := range []string{homelabAtespace, glovesAtespace} {
+		t.Run(atespace, func(t *testing.T) {
+			args := SchemaArgs{Database: db, Schema: "public"}
+			out, err := f.Schema(context.Background(), atespace, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, table := range out.Tables {
+				if table.Name == "outbox" {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("public.outbox missing from relation listing")
+			}
+			args.Table = "outbox"
+			out, err = f.Schema(context.Background(), atespace, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string]bool{}
+			for _, col := range out.Columns {
+				columns[col.Name] = true
+			}
+			for _, name := range []string{"id", "unavailable_since", "last_error", "delivered_at", "abandoned_at"} {
+				if !columns[name] {
+					t.Errorf("missing outbox column %q", name)
+				}
+			}
+			if columns["payload"] {
+				t.Error("schema lists outbox.payload")
+			}
+		})
+	}
+}

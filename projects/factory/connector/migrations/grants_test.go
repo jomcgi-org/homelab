@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -215,5 +216,40 @@ func TestSkipUnownedReachesADatabaseThatAppliedHOME1684(t *testing.T) {
 	}
 	if _, err := migrations.GrantReaders(ctx, owner); err != nil {
 		t.Fatalf("grants after HOME-1750: %v", err)
+	}
+}
+
+func TestOutboxReaderColumns(t *testing.T) {
+	dsn := pgtest.NewDB(t)
+	owner, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	for _, kind := range []string{"manual_goal_feedback", "comment"} {
+		if _, err := owner.Exec(`INSERT INTO outbox (kind, dedupe_key, unavailable_since, payload) VALUES ($1, $1, now(), '{"body":"fixture"}')`, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, role := range []string{"bosun_reader", "bosun_gloves_reader"} {
+		reader := pgtest.AsRole(t, owner, role)
+		var state interface{ SQLState() string }
+		if _, err := reader.Exec(`SELECT payload FROM outbox`); !errors.As(err, &state) || state.SQLState() != "42501" {
+			t.Errorf("%s payload read: %v", role, err)
+		}
+		rows, err := reader.Query(`SELECT id, unavailable_since, last_error FROM outbox
+ WHERE unavailable_since IS NOT NULL AND delivered_at IS NULL AND abandoned_at IS NULL
+ ORDER BY unavailable_since LIMIT 20`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pending int
+		for rows.Next() {
+			pending++
+		}
+		if err := rows.Err(); err != nil || pending != 2 {
+			t.Errorf("%s pending deliveries = %d, %v", role, pending, err)
+		}
+		rows.Close()
 	}
 }
