@@ -9,6 +9,16 @@ exports_files(
 )
 
 filegroup(
+    name = "image_audit_inputs",
+    srcs = [
+        "application.yaml",
+        "chart-mirror.json",
+        "values.yaml",
+    ],
+    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+)
+
+filegroup(
     name = "factory_render_inputs",
     srcs = [
         "application.yaml",

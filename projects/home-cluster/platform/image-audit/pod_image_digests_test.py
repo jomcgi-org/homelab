@@ -2,6 +2,10 @@
 # invariant: PLAT-11
 # gazelle:ignore check_image_digests,check_image_digests.violations
 
+import hashlib
+import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -56,3 +60,29 @@ def test_cnpg_operator_digest():
     assert list(violations(deployment)) == [
         f"{deployment['metadata'].get('namespace', '')}/{deployment['metadata']['name']}: {container['image']}"
     ]
+
+
+def test_cilium_rendered_images():
+    root = Path(__file__).absolute().parents[4]
+    cilium = root / "projects/home-cluster/platform/cilium"
+    spec = yaml.safe_load((cilium / "application.yaml").read_text())["spec"]
+    (source,) = (item for item in spec["sources"] if "chart" in item)
+    chart = Path(os.environ["CILIUM_CHART"])
+    lock = json.loads((cilium / "chart-mirror.json").read_text())
+    assert hashlib.sha256(chart.read_bytes()).hexdigest() == lock["sha256"]
+    helm = source["helm"]
+    command = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        helm["releaseName"],
+        str(chart),
+        "--namespace",
+        spec["destination"]["namespace"],
+    ]
+    for values in helm["valueFiles"]:
+        command.extend(["--values", str(root / values.removeprefix("$values/"))])
+    docs = list(yaml.safe_load_all(subprocess.check_output(command, text=True)))
+    assert any(doc and doc["kind"] == "DaemonSet" for doc in docs)
+    assert not (missing := [msg for doc in docs if doc for msg in violations(doc)]), (
+        missing
+    )
