@@ -2079,7 +2079,7 @@ def test_shared_push_binding_matches_reviewed_discovery():
             str(_DEPLOY),
         ]
     )
-    digest, (harness, policy, agent), _ = candidate(docs)
+    digest, (harness, policy, agent), pins = candidate(docs)
     receipt = json.loads((files / "push-discovery.json").read_text())
     assert digest == receipt["binding"]
     if "baseline" in receipt:
@@ -2087,9 +2087,31 @@ def test_shared_push_binding_matches_reviewed_discovery():
         assert (
             digest == "77c37df2c421471f7416dc328f7ed77e44c8306f0af0b90f5a2d6edc630f144b"
         )
+        assert pins == [
+            "ghcr.io/jomcgi/homelab/projects/factory/push-guard@sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506",
+            [
+                "--index-sha256",
+                "ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed",
+            ],
+        ]
         assert receipt["baseline"] == "332b3c018410dc4574da942da26aec8d12456f0b"
     else:
+        subprocess.run(
+            [
+                os.environ.get("NODE_BIN", "node"),
+                str(files / "verify-discovery.mjs"),
+                str(files / "push-discovery.pem"),
+                str(files / "push-discovery.json"),
+                str(files / "push-discovery.sig"),
+            ],
+            check=True,
+        )
+        assert receipt["probes"] == {
+            "receive-pack-discovery": "passed",
+            "guarded-write": "passed",
+        }
         revisions = receipt["revisions"]
+        assert pins == [revisions["image"], ["--index-sha256", revisions["index"]]]
         assert all(
             revisions.get(key)
             for key in ("receiver", "gateway", "config", "image", "index")
@@ -2110,3 +2132,37 @@ def test_shared_push_binding_matches_reviewed_discovery():
         }:
             assert meta["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
         assert not (doc["kind"] == "Job" and meta["name"].startswith("push-discovery-"))
+
+
+def test_discovery_signature_binds_receipt_bytes(tmp_path):
+    node = (
+        str(Path(os.environ["NODE_BIN"]).resolve())
+        if "NODE_BIN" in os.environ
+        else "node"
+    )
+    subprocess.run(
+        [
+            node,
+            "--input-type=module",
+            "-e",
+            """
+import {generateKeyPairSync, sign} from 'node:crypto';
+import {writeFileSync} from 'node:fs';
+const {publicKey, privateKey} = generateKeyPairSync('ed25519');
+writeFileSync('key', publicKey.export({type:'spki',format:'pem'}));
+writeFileSync('receipt', 'probe result');
+writeFileSync('signature', sign(null, Buffer.from('probe result'), privateKey).toString('base64'));
+""",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    # The Bazel tool path is relative to the runfiles workspace.
+    command = [
+        node,
+        str(_CHART / "files/verify-discovery.mjs"),
+        *(str(tmp_path / f) for f in ("key", "receipt", "signature")),
+    ]
+    subprocess.run(command, check=True)
+    (tmp_path / "receipt").write_text("changed probe result")
+    assert subprocess.run(command, capture_output=True).returncode != 0

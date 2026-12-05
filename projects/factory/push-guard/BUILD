@@ -26,6 +26,7 @@ py_test(
     name = "discovery_test",
     srcs = ["discovery_test.py"],
     data = [
+        "canary.sh",
         "check-discovery",
         "release-discovery",
         "//projects/factory/chart:files/discovery_candidate.py",

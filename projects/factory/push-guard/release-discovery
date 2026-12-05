@@ -138,7 +138,18 @@ def main():
     if before != snapshot(args):
         raise SystemExit("Deployment changed during canary checks")
     verify_binding()
-    print(json.dumps({"binding": digest, "revisions": before}))
+    print(
+        json.dumps(
+            {
+                "binding": digest,
+                "revisions": before,
+                "probes": {
+                    "receive-pack-discovery": "passed",
+                    "guarded-write": "passed",
+                },
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -272,6 +272,7 @@ py_test(
         "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
+        "@nodejs_linux_amd64//:node_bin",
     ] + glob([
         "charts/**",
         "crds/**",
@@ -281,6 +282,7 @@ py_test(
     env = {
         "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
