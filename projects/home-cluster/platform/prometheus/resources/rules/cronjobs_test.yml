@@ -294,7 +294,17 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: sparse
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/sparse has no verifiable success for its latest run after 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
     promql_expr_test:
       - expr: cronjob:latest_run_outcome_unknown
         eval_time: 125m
@@ -334,7 +344,17 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: sparse
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/sparse has no verifiable success for its latest run after 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
     promql_expr_test:
       - expr: cronjob:latest_run_outcome_unknown
         eval_time: 125m

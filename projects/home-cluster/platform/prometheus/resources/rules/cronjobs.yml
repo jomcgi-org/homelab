@@ -86,8 +86,10 @@ groups:
         expr: |
           (
             (
-              max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
-              unless cronjob:latest_run_outcome_unknown
+              # Negative values select the missing-evidence annotation.
+              # Both outcomes share the same labels and pending timer.
+              (-1 * cronjob:latest_run_outcome_unknown)
+              or max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
               unless
               max by (namespace, cronjob) (cronjob:scheduled_job_unfinished == 0)
             )
@@ -120,7 +122,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has had a scheduled run outstanding for 2h'
+          summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} {{ if lt $value 0.0 }}has no verifiable success for its latest run after 2h{{ else }}has had a scheduled run outstanding for 2h{{ end }}'
           action: "Inspect the latest Job and its pod logs."
           graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}}'
           threshold: "7200"
