@@ -180,6 +180,25 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	// Kubelet atomically replaces the mounted ConfigMap. End this process
+	// through its normal shutdown path so the next start loads the new route.
+	go func(ctx context.Context) {
+		ticker := time.NewTicker(time.Second * 5)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if cfg.FileChanged() {
+					log.Info("connector configuration changed, restarting")
+					stop()
+					return
+				}
+			}
+		}
+	}(ctx)
+
 	// Health and metrics come up first, so the pod is ready while it waits for
 	// its keys and runs migrations: on a fresh install the itsaplan bootstrap
 	// writes the keys only once the rest of the release is healthy.

@@ -457,6 +457,22 @@ func (s *Store) OpenRuns(ctx context.Context) ([]*Run, error) {
 	return out, rows.Err()
 }
 
+// Keep arm suffixes when pairing grant scopes across a cutover or reversal.
+func counterpartScopeSQL(scope string) string {
+	const old = "'kagent:factory-r-homelab/homelab-codex'"
+	const active = "'kagent:factory-r-homelab/factory-agents'"
+	pair := func(from, to string) string {
+		return " WHEN " + scope + " = " + from + " OR starts_with(" + scope + ", " + from + " || '-') THEN " +
+			to + " || substr(" + scope + ", length(" + from + ") + 1)"
+	}
+	return "(CASE" + pair(old, active) + pair(active, old) + " END)"
+}
+
+const itemScope = "('kagent:' || w.kagent_namespace || '/' || w.kagent_agent)"
+
+var workItemGrantBlocked = "EXISTS (SELECT 1 FROM grant_block WHERE cleared_at IS NULL AND scope IN (" +
+	itemScope + ", " + counterpartScopeSQL(itemScope) + "))"
+
 // CountActiveRuns counts open runs of an agent key, for its concurrency.
 // A waiting run held by a block keeps no concurrency slot, so further runs
 // are still claimed while an operator fixes the grant.
@@ -470,9 +486,7 @@ func (s *Store) CountActiveRuns(ctx context.Context, agentKey string) (int, erro
 			), '') = 'abandoned')
 			AND NOT (r.state = 'waiting' AND EXISTS (
 				SELECT 1 FROM work_item w
-				LEFT JOIN grant_block g ON g.scope = 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent
-					AND g.cleared_at IS NULL
-				WHERE w.id = r.work_item_id AND (w.state = 'blocked' OR g.scope IS NOT NULL)))`, agentKey).Scan(&n)
+				WHERE w.id = r.work_item_id AND (w.state = 'blocked' OR `+workItemGrantBlocked+`)))`, agentKey).Scan(&n)
 	return n, err
 }
 
@@ -762,6 +776,11 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 			if n.FirstArm != "" && n.FirstArm != "control" {
 				armAgent += "-" + n.FirstArm
 			}
+			if n.Binding.KagentNamespace == "factory-r-homelab" && (n.Binding.KagentAgent == "factory-agents" || n.Binding.KagentAgent == "homelab-codex") {
+				if err := s.CheckCoderPoolCutover(ctx, tx, armAgent); err != nil {
+					return err
+				}
+			}
 			w, err = scanWork(tx.QueryRowContext(ctx, `
 				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm, complexity_rating, complexity_source, complexity_map_version, complexity_step_down)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control'), nullif($9::integer,0), case when $9<>0 then 'label' end, nullif($10,''), $11) RETURNING `+workCols,
@@ -816,6 +835,9 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 					return err
 				}
 			}
+		}
+		if err := s.SetAdmissionHold(ctx, tx, runID, "", s.now()); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE run SET work_item_id = $2, updated_at = now() WHERE id = $1`, runID, w.ID)
 		return err
@@ -878,7 +900,9 @@ func (s *Store) Block(ctx context.Context, q Querier, w *WorkItem, class, reason
 // GrantBlocked reports whether a grant is paused, and why.
 func (s *Store) GrantBlocked(ctx context.Context, scope string) (bool, string, error) {
 	var reason string
-	err := s.DB.QueryRowContext(ctx, `SELECT reason FROM grant_block WHERE scope = $1 AND cleared_at IS NULL`, scope).Scan(&reason)
+	err := s.DB.QueryRowContext(ctx, `SELECT reason FROM grant_block WHERE cleared_at IS NULL
+		AND scope IN ($1, `+counterpartScopeSQL("$1::text")+`)
+		ORDER BY (scope = $1) DESC LIMIT 1`, scope).Scan(&reason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", nil
 	}

@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+var ErrCoderGrantParity = errors.New("destination coder pool is missing a matching open grant block")
+
 // ErrAdmissionStopped fences a delegation that predates a work-item stop.
 var ErrAdmissionStopped = errors.New("delivery stopped after this run was claimed; a new delegation is required")
 
@@ -70,7 +72,7 @@ func (s *Store) DispatchCounts(ctx context.Context, agent string) (dispatched, r
 	err = s.DB.QueryRowContext(ctx, `
         SELECT count(*) FILTER (WHERE r.state = 'dispatched'),
                count(*) FILTER (WHERE r.state IN ('claimed', 'waiting') AND r.hold_reason = ''
-                   AND r.stopped_reason IS NULL AND w.state IS DISTINCT FROM 'blocked' AND g.scope IS NULL
+                   AND r.stopped_reason IS NULL AND w.state IS DISTINCT FROM 'blocked' AND NOT `+workItemGrantBlocked+`
                    AND NOT EXISTS (
                        SELECT 1 FROM cancellation c JOIN run owner ON owner.id = c.run_id
                        WHERE owner.work_item_id = w.id AND c.state = 'pending')
@@ -80,7 +82,25 @@ func (s *Store) DispatchCounts(ctx context.Context, agent string) (dispatched, r
                            AND a.state IN ('sending', 'ambiguous', 'accepted'))),
                count(*) FILTER (WHERE r.state `+busyRunStates+`)
         FROM run r LEFT JOIN work_item w ON w.id = r.work_item_id
-        LEFT JOIN grant_block g ON g.scope = 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent AND g.cleared_at IS NULL
         WHERE r.agent_key = $1 AND r.state NOT IN ('closed', 'stale')`, agent).Scan(&dispatched, &runnable, &busy)
 	return
+}
+
+// CheckCoderPoolCutover fences a routing change until both Agent scopes
+// carry the same open grant restriction.
+func (s *Store) CheckCoderPoolCutover(ctx context.Context, q Querier, destination string) error {
+	var missing bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM grant_block old
+		WHERE old.scope = `+counterpartScopeSQL("$1::text")+` AND old.cleared_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM grant_block active
+			WHERE active.scope = $1
+			AND active.cleared_at IS NULL AND active.class = old.class AND active.reason = old.reason))`, GrantScope("factory-r-homelab", destination)).Scan(&missing)
+	if err != nil {
+		return err
+	}
+	if missing {
+		return ErrCoderGrantParity
+	}
+	return nil
 }
