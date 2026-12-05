@@ -345,11 +345,8 @@ metadata:
 rules:
   - apiGroups: [barmancloud.cnpg.io]
     resources: [objectstores]
-    verbs: [create]
-  - apiGroups: [barmancloud.cnpg.io]
-    resources: [objectstores]
     resourceNames: [factory-db-backups]
-    verbs: [get, update]
+    verbs: [create, patch]
   - apiGroups: [""]
     resources: [secrets]
     resourceNames:

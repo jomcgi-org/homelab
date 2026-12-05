@@ -192,7 +192,9 @@ def call(method, path, body=None):
         data=None if body is None else json.dumps(body).encode(),
         headers={
             "Authorization": f"Bearer {TOKEN}",
-            "Content-Type": "application/json",
+            "Content-Type": "application/apply-patch+yaml"
+            if method == "PATCH"
+            else "application/json",
         },
     )
     try:
@@ -286,12 +288,7 @@ def ensure_store(bucket):
     )
     collection = f"/apis/barmancloud.cnpg.io/v1/namespaces/{NAMESPACE}/objectstores"
     path = f"{collection}/{store['metadata']['name']}"
-    existing = call("GET", path)
-    if existing is None:
-        call("POST", collection, store)
-    elif any(existing["spec"].get(k) != v for k, v in store["spec"].items()):
-        existing["spec"] = store["spec"]
-        call("PUT", path, existing)
+    call("PATCH", path + "?fieldManager=factory-db-init", store)
 
 
 def write_connections(passwords):
