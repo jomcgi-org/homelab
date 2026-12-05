@@ -24,6 +24,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+from urllib.parse import urlunsplit
 
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 API = "https://{}:{}".format(
@@ -267,14 +269,29 @@ def wait_for_key():
     """Return once garage-init has written factory-db's Garage key."""
     while True:
         data = get(S3).get("data") or {}
-        if "AWS_SECRET_ACCESS_KEY" in data:
+        if "AWS_SECRET_ACCESS_KEY" in data and data.get("BUCKET"):
             print(f"{NAMESPACE}/{S3} has a key")
-            return
+            return unb64(data["BUCKET"])
         print(
             f"waiting for garage-init (CronJob garage/garage-bootstrap, every "
             f"10 minutes) to fill {NAMESPACE}/{S3}"
         )
         time.sleep(15)
+
+
+def ensure_store(bucket):
+    store = json.loads(Path(__file__).with_name("store.json").read_text())
+    store["spec"]["configuration"]["destinationPath"] = urlunsplit(
+        ("s3", bucket, "/", "", "")
+    )
+    collection = f"/apis/barmancloud.cnpg.io/v1/namespaces/{NAMESPACE}/objectstores"
+    path = f"{collection}/{store['metadata']['name']}"
+    existing = call("GET", path)
+    if existing is None:
+        call("POST", collection, store)
+    elif any(existing["spec"].get(k) != v for k, v in store["spec"].items()):
+        existing["spec"] = store["spec"]
+        call("PUT", path, existing)
 
 
 def write_connections(passwords):
@@ -295,7 +312,7 @@ def write_connections(passwords):
 def main(mode):
     passwords = ensure_logins()
     if mode == "init":
-        wait_for_key()
+        ensure_store(wait_for_key())
     elif mode == "connections":
         write_connections(passwords)
     else:

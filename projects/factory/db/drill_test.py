@@ -14,8 +14,13 @@ def test_archive_recovery():
     assert "backup" not in spec
     (source,) = spec["externalClusters"]
     assert spec["bootstrap"] == {"recovery": {"source": "factory-db-v1"}}
-    store = source["barmanObjectStore"]
-    assert source["name"] == store["serverName"] == "factory-db-v1"
+    assert "barmanObjectStore" not in source
+    plugin = source["plugin"]
+    assert plugin["name"] == "barman-cloud.cloudnative-pg.io"
+    obj = yaml.safe_load((DRILL / "store.yaml").read_text())
+    assert plugin["parameters"]["barmanObjectName"] == obj["metadata"]["name"]
+    store = obj["spec"]["configuration"]
+    assert source["name"] == plugin["parameters"]["serverName"] == "factory-db-v1"
     assert store["destinationPath"] == "@DESTINATION@"
     assert {s["name"] for s in store["s3Credentials"].values()} == {
         "factory-db-recovery-s3"
@@ -47,28 +52,31 @@ def test_cleanup(tmp_path, result, wait, success):
     cli = tmp_path / "kubectl"
     cli.write_text(
         '#!/bin/sh\necho "$*" >> "$LOG"\n'
-        'case "$1" in create) cat > "$MANIFEST";; wait) exit "$WAIT";;'
+        'case "$1" in apply) cat > "$STORE";; wait) exit "$WAIT";;'
         ' exec) echo "$RESULT";; esac\n'
     )
     cli.chmod(0o755)
     log = tmp_path / "calls"
-    manifest = tmp_path / "manifest"
     env = dict(
         os.environ,
         PATH=f"{tmp_path}:{os.environ['PATH']}",
         RESULT=result,
         WAIT=wait,
         LOG=str(log),
-        MANIFEST=str(manifest),
-        ARCHIVE_SCHEME="scheme",
         BUCKET="example-bucket",
+        ARCHIVE_SCHEME="scheme",
+        STORE=str(tmp_path / "store"),
     )
     proc = subprocess.run(["sh", DRILL / "drill.sh"], env=env)
     assert (proc.returncode == 0) == success
     calls = log.read_text().splitlines()
-    assert calls[1] == "create -f -"
-    store = yaml.safe_load(manifest.read_text())["spec"]["externalClusters"][0]
-    assert store["barmanObjectStore"]["destinationPath"] == "scheme://example-bucket/"
+    assert (
+        yaml.safe_load((tmp_path / "store").read_text())["spec"]["configuration"][
+            "destinationPath"
+        ]
+        == "scheme://example-bucket/"
+    )
+    assert calls[2] == f"create -f {DRILL / 'recovery.yaml'}"
     assert calls[-1].startswith("delete cluster.postgresql.cnpg.io/scratch ")
     if wait == "0":
         assert 'FROM public."user"' in calls[-2]

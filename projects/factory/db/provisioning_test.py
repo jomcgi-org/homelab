@@ -206,16 +206,39 @@ class SecretAPI:
                 self.secrets[key] = secret
             elif doc["kind"] == "Role" and key in bound_roles:
                 for rule in doc["rules"]:
+                    if rule["resources"] == ["objectstores"]:
+                        for name in rule.get("resourceNames", ["*"]):
+                            for verb in rule["verbs"]:
+                                self.permissions.add((key[0], name, verb))
+                        continue
                     assert rule["apiGroups"] == [""]
                     assert rule["resources"] == ["secrets"]
                     for name in rule["resourceNames"]:
                         for verb in rule["verbs"]:
                             self.permissions.add((key[0], name, verb))
         self.secrets[("factory-db", "factory-db-s3")]["data"] = {
-            "AWS_SECRET_ACCESS_KEY": encode("fake-backup-key")
+            "AWS_SECRET_ACCESS_KEY": encode("fake-backup-key"),
+            "BUCKET": encode("factory-db-backups"),
         }
 
     def call(self, method, path, body=None):
+        if "/objectstores" in path:
+            name = "factory-db-backups"
+            if method == "POST":
+                assert ("factory-db", "*", "create") in self.permissions
+                assert path.endswith("/objectstores")
+                assert body["metadata"]["name"] == name
+                self.store = copy.deepcopy(body)
+                return
+            assert (
+                "factory-db",
+                name,
+                {"GET": "get", "PUT": "update"}[method],
+            ) in self.permissions
+            assert path.endswith("/objectstores/" + name)
+            if method == "PUT":
+                self.store = copy.deepcopy(body)
+            return copy.deepcopy(getattr(self, "store", None))
         key = (path.split("/")[4], path.rsplit("/", 1)[1])
         verb = {"GET": "get", "PUT": "update"}[method]
         assert (*key, verb) in self.permissions, f"RBAC denies {verb} {key}"
@@ -487,3 +510,30 @@ def test_database_ingress_is_scoped(namespace, name, port, allowed):
         for rule in policy["spec"]["ingress"]
     )
     assert permitted is allowed
+
+
+def test_backup_plugin(provisioning):
+    script, api = provisioning
+    script.main("init")
+    docs = {doc["kind"]: doc for doc in read("resources/cluster.yaml")}
+    cluster = docs["Cluster"]["spec"]
+    assert "backup" not in cluster
+    (plugin,) = cluster["plugins"]
+    store = api.store
+    assert plugin["name"] == "barman-cloud.cloudnative-pg.io"
+    assert plugin["isWALArchiver"] is True
+    assert plugin["parameters"] == {
+        "barmanObjectName": store["metadata"]["name"],
+        "serverName": "factory-db-v1",
+    }
+    assert store["spec"]["retentionPolicy"] == "3d"
+    assert urlsplit(store["spec"]["configuration"]["destinationPath"]) == (
+        "s3",
+        "factory-db-backups",
+        "/",
+        "",
+        "",
+    )
+    schedule = docs["ScheduledBackup"]["spec"]
+    assert schedule["method"] == "plugin"
+    assert schedule["pluginConfiguration"]["name"] == plugin["name"]

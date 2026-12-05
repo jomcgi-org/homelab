@@ -9,6 +9,7 @@ filegroup(
         "network-policy.yaml",
         "secret_init.py",
         "setup.yaml",
+        "store.json",
     ],
     visibility = ["//projects/factory/db:__pkg__"],
 )

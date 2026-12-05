@@ -31,6 +31,7 @@ spec:
               env:
                 - name: ARCHIVE_SCHEME
                   value: s3
+                # Wait for Garage to provision the read-only recovery key.
                 - name: BUCKET
                   valueFrom:
                     secretKeyRef:

@@ -375,31 +375,12 @@ spec:
         inRoles: [factory_discord_sql]
         passwordSecret:
           name: factory-db-discord-sql-1512814732392927463-login
-  backup:
-    retentionPolicy: "3d"
-    # The in-tree barman-cloud integration, as kagent-pg; CloudNativePG 1.31
-    # removes it, so the operator upgrade moves both to the plugin first.
-    barmanObjectStore:
-      destinationPath: s3://factory-db-backups/
-      # One prefix per incarnation. A Cluster created fresh refuses to
-      # archive into a non-empty prefix, so recreating it (rather than
-      # recovering from these backups) takes the next name.
-      serverName: factory-db-v1
-      endpointURL: http://garage.garage.svc:3900
-      s3Credentials:
-        accessKeyId:
-          name: factory-db-s3
-          key: AWS_ACCESS_KEY_ID
-        secretAccessKey:
-          name: factory-db-s3
-          key: AWS_SECRET_ACCESS_KEY
-        region:
-          name: factory-db-s3
-          key: AWS_REGION
-      wal:
-        compression: gzip
-      data:
-        compression: gzip
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: factory-db-backups
+        serverName: factory-db-v1
 ---
 # The connector's database, created empty now so its Secret and grants exist
 # before it deploys.
@@ -502,7 +483,9 @@ spec:
   # One base backup as soon as this is created, then daily.
   immediate: true
   backupOwnerReference: self
-  method: barmanObjectStore
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   cluster:
     name: factory-db
 ---

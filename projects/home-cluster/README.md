@@ -860,9 +860,23 @@ and a completed base backup in Garage. Recovery also needs the existing
 secrets. Their 1Password copies and an isolated restore drill remain on
 [#7952](https://github.com/jomcgi-org/homelab/issues/7952). The same archive
 incarnation rule and migration to the barman-cloud plugin before CNPG 1.31
-apply to Authentik and `factory-db`.
+apply to Authentik.
 
 ### factory-db
+
+Install the barman-cloud plugin and its ObjectStore CRD first. Garage provisions
+`factory-db-s3` in the database namespace and a read-only recovery key in
+`factory-db-drill`. Each namespace has a local ObjectStore. The primary archives
+WAL and daily gzip base backups to the bucket in the Garage Secret with three-day
+retention. Both plugin references select server `factory-db-v1` so recovery
+can use backups from before migration.
+
+After sync, check that `kubectl cnpg status -n factory-db factory-db` shows a
+new archived WAL and that a post-sync `factory-db-daily` Backup completes
+with method `plugin`. To roll back while CNPG still supports the in-tree
+store, revert this migration and sync both database and drill Applications.
+The generated ObjectStores remain unused. Garage keeps the backup objects and credentials. Check WAL and the next
+daily backup again.
 
 Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` restores the newest base backup from `factory-db-v1` and replays available WAL. A Complete Job means the restored `itsaplan.public."user"` table contained a row and cleanup succeeded. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL or cleanup errors. The next run removes any interrupted scratch cluster first.
 
