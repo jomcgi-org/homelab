@@ -1161,6 +1161,73 @@ and the overturn threshold are proposals in the contract for Joe to set on
 HOME-1445
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
 
+### Arbiter first on coder holds
+
+A coder turn that ends with `Factory-blocked: CLASS` holds its work item.
+Before this change, only Joe's edit of the issue released a hold. On
+2026-12-05, 39 of 64 open PRs were held. With `connector.holdArbiter`
+on, a hold whose round pushed nothing goes to the Arbiter before Joe
+([contract](connector/holdruling/contract.md),
+[caller](connector/dispatch/hold_arbiter.go)). The chart default is off. The
+deploy values turn it on in enforce mode.
+
+```mermaid
+flowchart TD
+  hold["coder hold, round pushed nothing"] --> joe0{"Joe released it?"}
+  joe0 -->|yes| resume["resume round, as before"]
+  joe0 -->|no| limits{"hard limit?"}
+  limits -->|yes| esc["escalate: row and issue comment, hold waits for Joe"]
+  limits -->|no| task["one Arbiter task for the hold"]
+  task -->|"invalid, refused, 3 failed sends or 15 min"| esc
+  task -->|escalate| esc
+  task -->|narrow| narrow["row, comment, resume round with the instruction"]
+  task -->|relax| relax["row, marked comment, resume round"]
+  relax --> review["goal check: named criteria become low deferred findings"]
+  review --> follow["merge, then one follow-up issue per moved criterion"]
+```
+
+- **Rulings.** `relax` moves named open goal criteria to a `follow_up` or an
+  `activation` step. `narrow` gives the coder one scope instruction.
+  `escalate` leaves the hold for Joe. Joe's edit or PR comment still
+  releases any hold first.
+- **Hard limits, in code.** These escalate with no session: a
+  `ci-unreadable` hold, a hold with no PR head, a `human` or `needs-human`
+  issue label, a changed `REVIEW.md`, `.github/CODEOWNERS`, `AGENTS.md`,
+  `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a reviewer human-gate or
+  security, exposure or invariant finding, and a follow-up that an earlier
+  ruling filed. A PR hold label already stops the hold poll. The connector
+  checks the limits again before it records a relax or narrow.
+- **Scope of a relax.** It may name only the `KEY:goal:criterion-N` findings
+  that the reviewer check of the held head reports open. It never moves the
+  stated problem, a code finding or a security finding.
+- **Once per hold.** One `hold_ruling` row per work item and hold time is
+  the audit record: class, head, open criteria, task, sends, decision,
+  cause, moves and reason. Each ruling posts one issue comment.
+  `factory_connector_hold_rulings_total{decision, cause}` counts them.
+- **Fail closed.** An answer in another shape, a refused send, 3 ambiguous
+  sends, a task that ends without an answer and no answer within
+  `timeout` (15 min) each escalate.
+- **How the reviewer trusts a relax.** With `holdRulings` (the chart sets it
+  with `connector.holdArbiter`), the goal check reads the issue's comments.
+  It trusts a comment only when its first line is the
+  `factory-arbiter-ruling` marker for this issue, the `factory-coordinator`
+  agent account posted it, nobody edited it, and its digest matches the
+  current issue description. The connector breaks the marker in every other
+  comment it posts. A head that touches a human-gate path, `INVARIANTS.yaml`
+  or the threat model reads no ruling. A named criterion that the goal check
+  finds `not_met` or `unclear` becomes a low deferred finding, so the merge
+  files a follow-up issue for it. The goal check's answer cannot set this.
+
+**Why.** Joe decided "Arbiter first" in session on 2026-12-05: most holds
+that pushed nothing are goal-check findings the coder cannot meet, such as
+a live rollout check or an out-of-scope criterion. The reviewer's finding
+already asks for a move "in the issue text or a linked trusted decision",
+and the coder cannot edit the issue. The Arbiter's relax is that decision,
+scoped to the criteria it names. The hard limits keep the gate, security
+and invariants with Joe (REVIEW.md "Joe decides"), and the policy files are
+human-gate paths: `connector/holdruling/**`,
+`connector/dispatch/hold_arbiter.go` and `reviewer/review/hold_ruling.go`.
+
 The connector checks for holds before enqueue. Other authors can request
 auto-merge on their own PRs. The reviewer checks the queued head again
 when reporting on the merge group. If the head loses its passing verdict,

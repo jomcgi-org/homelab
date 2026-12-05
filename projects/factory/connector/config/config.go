@@ -92,6 +92,27 @@ type File struct {
 	// SessionMerges, when set, closes the issues that merged session PRs
 	// name in a Closes line (HOME-1572). Absent, a person closes them.
 	SessionMerges *SessionMerges `yaml:"sessionMerges"`
+	// HoldArbiter, when set, asks the Arbiter about each coder hold whose
+	// round pushed nothing before the hold waits for Joe (holdruling).
+	// Absent, every such hold waits for Joe's edit.
+	HoldArbiter *HoldArbiter `yaml:"holdArbiter"`
+}
+
+// HoldArbiter names the Arbiter's kagent Agent and bounds one ruling.
+type HoldArbiter struct {
+	KagentNamespace string   `yaml:"kagentNamespace"`
+	KagentAgent     string   `yaml:"kagentAgent"`
+	Timeout         Duration `yaml:"timeout"`
+}
+
+func (h *HoldArbiter) validate() error {
+	if !k8sName.MatchString(h.KagentNamespace) || !k8sName.MatchString(h.KagentAgent) {
+		return fmt.Errorf("config: holdArbiter needs kagentNamespace and kagentAgent names")
+	}
+	if h.Timeout < Duration(time.Minute) || h.Timeout > Duration(2*time.Hour) {
+		return fmt.Errorf("config: holdArbiter.timeout must be 1m to 2h")
+	}
+	return nil
 }
 
 // SessionMerges configures the session merge healer.
@@ -647,6 +668,11 @@ func (f *File) validateAndDefault() error {
 	}
 	if f.SessionMerges != nil {
 		if err := f.SessionMerges.validate(); err != nil {
+			return err
+		}
+	}
+	if f.HoldArbiter != nil {
+		if err := f.HoldArbiter.validate(); err != nil {
 			return err
 		}
 	}

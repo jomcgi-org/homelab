@@ -60,6 +60,11 @@ type Config struct {
 	// head with the same git tree, merge base and review inputs, and sends
 	// no review task for it.
 	ReuseUnchangedTree bool `yaml:"reuseUnchangedTree"`
+	// HoldRulings makes the goal check read the connector's Arbiter relax
+	// rulings on the goal issue as trusted decisions for the criteria they
+	// name (review/hold_ruling.go). The chart sets it with the connector's
+	// holdArbiter.
+	HoldRulings bool `yaml:"holdRulings"`
 	// Concurrency bounds the reviews in flight across all bindings.
 	Concurrency int       `yaml:"concurrency"`
 	Intervals   Intervals `yaml:"intervals"`
@@ -215,6 +220,12 @@ var (
 		"bazel/tools/ci/ratchets.sh",
 		"AGENTS.md",
 		"renovate.json",
+		// The Arbiter's authority over coder holds: its contract and hard
+		// limits, the connector's caller, and the goal check's trust in a
+		// relax ruling (ARCHITECTURE.md "Arbiter first on coder holds").
+		"projects/factory/connector/holdruling/**",
+		"projects/factory/connector/dispatch/hold_arbiter.go",
+		"projects/factory/reviewer/review/hold_ruling.go",
 	}
 	DefaultHumanGateLabels        = []string{"human", "needs-human"}
 	DefaultMachineCommentMarkers  = []string{"<!-- helm-manifest-diff -->"}

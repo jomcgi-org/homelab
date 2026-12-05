@@ -413,6 +413,12 @@ connector:
   # (HOME-1522). The chart default names software-factory in argocd.
   fixVerdicts:
     enabled: true
+  # Arbiter first on coder holds (Joe, 2026-12-05): a hold whose round
+  # pushed nothing goes to the Arbiter (factory-arbiter/arbiter) before Joe.
+  # Joe chose enforce: a relax or narrow ruling releases the hold, and the
+  # reviewer trusts a relax for the criteria it names.
+  holdArbiter:
+    enabled: true
   # task-agent claims up to 30 runs at once, two fewer than the coder pool's
   # maximum (agents.codex.autoscaling.maxReplicas, see there). It is the
   # only delegate. homelab-codex is retired (HOME-898) and drains: it claims

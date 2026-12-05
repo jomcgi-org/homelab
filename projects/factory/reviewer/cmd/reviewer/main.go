@@ -259,6 +259,7 @@ func run(log *slog.Logger) error {
 		Concurrency:        cfg.Concurrency,
 		ModelChecks:        cfg.ModelChecks,
 		ReuseUnchangedTree: cfg.ReuseUnchangedTree,
+		HoldRulings:        cfg.HoldRulings,
 		TaskPoll:           time.Duration(cfg.Intervals.TaskPoll),
 		Reissue:            time.Duration(cfg.Intervals.Reissue),
 		Timeout:            time.Duration(cfg.Intervals.Timeout),

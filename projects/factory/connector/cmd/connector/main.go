@@ -456,6 +456,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		FixVerdicts:           fixVerdicts(cfg.File.FixVerdicts),
 		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
 		SessionMerges:         sessionMerges(cfg.File.SessionMerges),
+		HoldArbiter:           holdArbiter(cfg.File.HoldArbiter),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,
@@ -944,6 +945,16 @@ func applyMigrations(ctx context.Context, log *slog.Logger, db *sql.DB) error {
 		wait = min(2*wait, 60*time.Second)
 	}
 	return err
+}
+
+func holdArbiter(c *config.HoldArbiter) *dispatch.HoldArbiter {
+	if c == nil {
+		return nil
+	}
+	return &dispatch.HoldArbiter{
+		Agent:   kagent.AgentRef{Namespace: c.KagentNamespace, Name: c.KagentAgent},
+		Timeout: time.Duration(c.Timeout),
+	}
 }
 
 func sessionMerges(c *config.SessionMerges) *dispatch.SessionMerges {

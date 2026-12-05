@@ -75,8 +75,11 @@ def _helm_args(
     args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
     watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
     if not enabled:
-        # Off, the deploy values' watch and model entry go too.
+        # Off, the deploy values' watch and model entry go too, and so does
+        # the connector's hold ruling, which needs the Agent.
         args += [
+            "--set",
+            "connector.holdArbiter.enabled=false",
             "--set-json",
             f"kagent.rbac.namespaces={json.dumps(watched)}",
             "--set-json",
@@ -538,3 +541,34 @@ def test_the_reviewer_service_accepts_the_deploy_arbiter_block():
         "ProposerBranchPrefixes": None,
         "ProposerIssueAuthors": ["factory-coordinator"],
     }
+
+
+def _connector_config(docs) -> dict:
+    connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+    return yaml.safe_load(connector["data"]["config.yaml"])
+
+
+def test_hold_arbiter_is_off_in_the_chart_and_on_in_the_deploy_values():
+    # Arbiter first on coder holds (Joe, 2026-12-05): enforce, not observe.
+    chart = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert chart["connector"]["holdArbiter"] == {"enabled": False, "timeout": "15m"}
+    assert _deploy()["connector"]["holdArbiter"] == {"enabled": True}
+    docs = _deploy_docs()
+    assert _connector_config(docs)["holdArbiter"] == {
+        "kagentNamespace": _NS,
+        "kagentAgent": "arbiter",
+        "timeout": "15m",
+    }
+    # The goal check trusts relax rulings only while the connector asks.
+    assert _reviewer_config(docs)["holdRulings"] is True
+    off = _render("connector.holdArbiter.enabled=false")
+    assert "holdArbiter" not in _connector_config(off)
+    assert "holdRulings" not in _reviewer_config(off)
+
+
+def test_hold_arbiter_needs_the_arbiter_agent():
+    _fails(
+        "connector.holdArbiter.enabled=true",
+        enabled=False,
+        match="connector.holdArbiter.enabled needs arbiter.enabled",
+    )

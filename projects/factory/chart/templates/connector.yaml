@@ -208,6 +208,18 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- $_ := set $config "sessionMerges" (omit . "enabled") }}
 {{- end }}
 {{- end }}
+{{- /* Arbiter first on coder holds: the connector asks the Arbiter Agent (templates/arbiter.yaml) before a hold waits for Joe. */}}
+{{- $ha := $c.holdArbiter | default dict }}
+{{- if $ha.enabled }}
+{{- if not .Values.arbiter.enabled }}
+{{- fail "connector.holdArbiter.enabled needs arbiter.enabled: the Arbiter's Agent renders only then" }}
+{{- end }}
+{{- $_ := set $config "holdArbiter" (dict
+  "kagentNamespace" (include "factory.arbiterNamespace" .)
+  "kagentAgent" "arbiter"
+  "timeout" ($ha.timeout | default "15m")
+) }}
+{{- end }}
 {{- $configYAML := toYaml $config }}
 {{- if $bb.enabled }}
 # BuildBuddy's read-only API key; only the connector mounts it.

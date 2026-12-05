@@ -518,6 +518,35 @@ recoveryAutoAttest:
 	}
 }
 
+func TestParseHoldArbiter(t *testing.T) {
+	const good = `
+holdArbiter:
+  kagentNamespace: factory-arbiter
+  kagentAgent: arbiter
+  timeout: 15m
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := f.HoldArbiter; a == nil || a.KagentNamespace != "factory-arbiter" || a.KagentAgent != "arbiter" || a.Timeout != Duration(15*time.Minute) {
+		t.Fatalf("holdArbiter = %+v", a)
+	}
+	if f, err := Parse([]byte(sample)); err != nil || f.HoldArbiter != nil {
+		t.Fatalf("no holdArbiter key = %+v, %v", f.HoldArbiter, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "kagentNamespace: factory-arbiter", "kagentNamespace: Factory_Arbiter", 1),
+		strings.Replace(good, "  kagentAgent: arbiter\n", "", 1),
+		strings.Replace(good, "timeout: 15m", "timeout: 10s", 1),
+		strings.Replace(good, "timeout: 15m", "timeout: 3h", 1),
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	const minimal = "coordinator: {key: c, apiKeyFile: /c}\n"
 	const plannerStart = minimal + "planner: {agentKey: p, apiKeyFile: /p, kagentNamespace: ns, kagentAgent: p, agents: {"

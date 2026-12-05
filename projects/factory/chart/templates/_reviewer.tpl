@@ -99,6 +99,10 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- if $c.reuseUnchangedTree }}
 {{- $_ := set $config "reuseUnchangedTree" true }}
 {{- end }}
+{{- /* Arbiter first on coder holds: the goal check trusts the connector's relax rulings only while the connector asks the Arbiter. */}}
+{{- if and .Values.connector.enabled (.Values.connector.holdArbiter | default dict).enabled }}
+{{- $_ := set $config "holdRulings" true }}
+{{- end }}
 {{- if include "factory.goalReasons" . }}
 {{- $_ := set $config "goalReasonsAddr" (printf ":%d" (int $c.goalReasons.port)) }}
 {{- end }}
