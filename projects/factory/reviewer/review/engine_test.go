@@ -5975,3 +5975,20 @@ func TestCompletedPassCachesGatePathConfiguration(t *testing.T) {
 		t.Fatalf("head approval did not clear the gate: %+v", c)
 	}
 }
+
+func TestClosedQueuedHeadGetsNoReplacementHumanGateCheck(t *testing.T) {
+	h, e, ctx := approvedQueuedHead(t)
+	original := h.gh.check(shaA)
+	count := len(h.gh.checksOn(shaA))
+	// Dismissal requires a new failing gate check while the PR is open.
+	// This listing returns the open PR just before GitHub closes it.
+	h.gh.withLock(func() {
+		h.gh.prs[7].Reviews[0].State = "DISMISSED"
+		h.gh.closeAfterPage = [2]int{1, 7}
+	})
+	e.Tick(ctx)
+	got := h.gh.check(shaA)
+	if len(h.gh.checksOn(shaA)) != count || got.ID != original.ID || got.Conclusion != ConclusionSuccess {
+		t.Fatalf("closed head's checks = %+v, want original successful check %d", h.gh.checksOn(shaA), original.ID)
+	}
+}
