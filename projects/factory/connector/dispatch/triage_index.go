@@ -113,7 +113,12 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 				if at.Before(i.StatusSince) {
 					// A prior move separates decisions from different column stays.
 					// Other activity (for example a priority edit) does not.
-					if i.StatusSince.Sub(at) > 10*time.Minute || c.Kind == "activity" && (c.Action == "column" || c.Action == "status") {
+					if c.Kind == "activity" && (c.Action == "column" || c.Action == "status") {
+						return true
+					}
+					// Backlog decisions can precede the move by days. Only
+					// cancellations use a time window for nearby context.
+					if status == "Canceled" && i.StatusSince.Sub(at) > 10*time.Minute {
 						return true
 					}
 				}

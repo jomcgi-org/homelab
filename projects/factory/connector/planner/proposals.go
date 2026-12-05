@@ -156,9 +156,12 @@ var actionNames = map[string]string{
 	"upgrade": "upgrade", "bump": "upgrade",
 }
 
+// A decimal point or a dot in a resource name belongs to the target.
+var actionBoundary = regexp.MustCompile(`[\r\n;]+|\.(?:[[:space:]]+|$)`)
+
 func workActions(body string) map[string]bool {
 	out := map[string]bool{}
-	for _, sentence := range strings.FieldsFunc(body, func(r rune) bool { return r == '\n' || r == '.' || r == ';' }) {
+	for _, sentence := range actionBoundary.Split(body, -1) {
 		words := strings.Fields(strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(sentence), "-*"))))
 		if len(words) < 3 || actionNames[words[0]] == "" {
 			continue
@@ -183,6 +186,10 @@ func workActions(body string) map[string]bool {
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
+	body := strings.TrimSpace(p.Body)
+	if body != "" && body == strings.TrimSpace(description) {
+		return true
+	}
 	if sharesWorkItem(title+"\n"+description, p.Title+"\n"+p.Body) {
 		return true
 	}
@@ -192,7 +199,7 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 		if raw, _, ok := strings.Cut(tail, evidenceSuffix); ok {
 			var previous Proposal
 			if json.Unmarshal([]byte(raw), &previous) == nil && previous.Title != "" &&
-				(strings.EqualFold(previous.Title, p.Title) || p.matchesSubject(previous.Title, previous.Body+" "+strings.Join(previous.Evidence, " "))) {
+				(strings.EqualFold(previous.Title, p.Title) || (body != "" && body == strings.TrimSpace(previous.Body)) || p.matchesSubject(previous.Title, previous.Body+" "+strings.Join(previous.Evidence, " "))) {
 				return true
 			}
 		}

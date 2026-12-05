@@ -423,3 +423,36 @@ func TestRejectedDescriptionNamesSameAction(t *testing.T) {
 		t.Fatal("inspection matched deletion")
 	}
 }
+
+func TestActionTargetKeepsEmbeddedPeriods(t *testing.T) {
+	const previous = "Storage is healthy. Upgrade PostgreSQL to 16.4."
+	for _, tc := range []struct {
+		body string
+		same bool
+	}{
+		{"Bump PostgreSQL to 16.4.", true},
+		{"Upgrade PostgreSQL to 16.8.", false},
+	} {
+		if got := (Proposal{Title: "Next database release", Body: tc.body}).SharesRejectedWork("Storage maintenance", previous); got != tc.same {
+			t.Errorf("%q match = %v", tc.body, got)
+		}
+	}
+}
+
+func TestSameWorkDescriptionWithUnrelatedTitles(t *testing.T) {
+	const body = "Emit a notification whenever the standby loses quorum."
+	old := Proposal{Title: "Storage reliability", Body: body, Evidence: []string{"https://example.org/report"}}
+	rendered, ok := old.Description("Inspect the report.")
+	if !ok {
+		t.Fatal("invalid fixture")
+	}
+	next := Proposal{Title: "Operator visibility", Body: body}
+	for _, description := range []string{body, rendered} {
+		if !next.SharesRejectedWork("Scheduled follow-up", description) {
+			t.Error("identical task body missed")
+		}
+	}
+	if (Proposal{Title: "Operator visibility"}).SharesRejectedWork("Storage reliability", "") {
+		t.Error("empty bodies matched")
+	}
+}

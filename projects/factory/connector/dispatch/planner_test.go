@@ -402,7 +402,7 @@ func TestFilingChecksDecisionAfterReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	archived := time.Now()
-	v.its.archived = []itsaplan.Issue{{ArchivedAt: &archived, ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}}
+	v.its.archived = []itsaplan.Issue{{ArchivedAt: &archived, ID: 17, Identifier: "HOME-17", Title: "Earlier request", Description: "quoted", ColumnID: 5, StatusSince: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)}}
 	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "This can wait until the release."}}
 	v.tick(v.e)
 	var stopped bool
