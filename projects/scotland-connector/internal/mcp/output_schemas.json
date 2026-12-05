@@ -1179,6 +1179,9 @@
               }
             }
           },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
+          },
           "winter_note": {
             "$ref": "#/$defs/WinterNote"
           },
@@ -1265,6 +1268,19 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CampingNote": {
+        "type": "object",
+        "required": ["summary", "url"],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
           }
         }
       },
@@ -1506,6 +1522,9 @@
           },
           "lon": {
             "type": "number"
+          },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
           },
           "nearby_place": {
             "type": "string",
@@ -1828,6 +1847,9 @@
               }
             }
           },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
+          },
           "winter_note": {
             "$ref": "#/$defs/WinterNote"
           },
@@ -1914,6 +1936,19 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CampingNote": {
+        "type": "object",
+        "required": ["summary", "url"],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
           }
         }
       },
@@ -2274,6 +2309,9 @@
           },
           "lon": {
             "type": "number"
+          },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
           },
           "nearby_place": {
             "type": "string",

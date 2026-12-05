@@ -8,6 +8,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/roadworks"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
@@ -88,6 +89,26 @@ type WalkFacts struct {
 	DurationH float64 `json:"duration_h"`
 }
 
+type CampingNote struct {
+	Summary string `json:"summary"`
+	URL     string `json:"url"`
+}
+
+// LLTNP Camping Management Byelaws apply throughout March–September:
+// https://www.lochlomond-trossachs.org/things-to-do/camping/campingbyelaws/
+const campingMonths = (1 << (time.September + 1)) - (1 << time.March)
+
+func campingNote(m *camping.Membership, day int32) *CampingNote {
+	if m == nil {
+		return nil
+	}
+	month := time.Unix(int64(day)*86400, 0).UTC().Month()
+	if m.Zone != nil && campingMonths&(1<<month) != 0 {
+		return &CampingNote{"Camping here needs a permit or a campsite (LLTNP byelaws, 1 Mar to 30 Sep)", "https://www.lochlomond-trossachs.org/things-to-do/camping/get-a-permit/"}
+	}
+	return &CampingNote{"Use a small tent, stay briefly, give homes and livestock space, and take all litter home.", "https://www.outdooraccess-scotland.scot/practical-guide-all/camping"}
+}
+
 type WinterNote struct {
 	Area string `json:"area"`
 	URL  string `json:"url"`
@@ -125,6 +146,7 @@ func winterNote(day int32, lat, lon float64) *WinterNote {
 // WalkOption is one walk on one day.
 type WalkOption struct {
 	Access     *WalkAccess       `json:"access,omitempty"`
+	Camping    *CampingNote      `json:"camping,omitempty"`
 	WinterNote *WinterNote       `json:"winter_note,omitempty"`
 	Hills      []walks.HillMatch `json:"hills,omitempty"`
 	RoadNote   *roadworks.Note   `json:"road_note,omitempty"`
@@ -155,6 +177,7 @@ type SiteFacts struct {
 
 // NightOption is one dark-sky site on one night.
 type NightOption struct {
+	Camping *CampingNote `json:"camping,omitempty"`
 	SiteFacts
 	FromPointKm  float64         `json:"from_point_km"`
 	Verdict      verdict.Verdict `json:"verdict"`
@@ -272,6 +295,7 @@ func walkOption(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, ask 
 	a := w.AssessWithin(d, ds.HourlyUntil, ask.startFrom, ask.startBy)
 	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
 	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills}
+	o.Camping = campingNote(w.Membership, day)
 	o.WinterNote = winterNote(day, w.Lat, w.Lon)
 	good := 0.0
 	if a.Verdict == verdict.Go || a.Verdict == verdict.Marginal {
@@ -366,6 +390,7 @@ func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time,
 	a := ds.AssessNight(w.Site, n, night, now, w.Climate, options...)
 	a.Verdict, a.Why = screen.apply(w.Site.WarningRegion, night, true, a.Verdict, a.Why)
 	o := NightOption{
+		Camping:   campingNote(w.Site.Membership, night),
 		SiteFacts: siteFacts(w.Site, w.Climate), FromPointKm: round(w.DistanceKm, 1),
 		Verdict: a.Verdict, Why: a.Why, ClearDark: n.ClearDark, MoonlessDark: n.MoonlessDark,
 	}
@@ -387,4 +412,23 @@ func siteNight(ds *stars.Dataset, site *stars.Site, lat, lon float64, night int3
 	o, _ := nightOption(ds, &ws[0], night, now, screen, options...)
 	o.FromPointKm = round(stars.DistanceKm(lat, lon, site.Lat, site.Lon), 1)
 	return o, true
+}
+
+var (
+	sourceCampingZones = Source{Name: "LLTNP camping management zones", Attribution: "Data source LLTNPA. Contains OS data © Crown copyright and database right 2014.", License: "Open Government Licence v3.0", URL: "https://spatialdata.gov.scot/geonetwork/srv/api/records/8902e7ef-4a95-4ef0-bf2a-dc6870960e15/formatters/xml", Use: "camping management zone membership"}
+	sourceParks        = Source{Name: "Scottish national parks", Attribution: "Copyright Scottish Government, contains Ordnance Survey data © Crown copyright and database right 2013.", License: "Open Government Licence v3.0", URL: "https://maps.gov.scot/ATOM/shapefiles/SG_LochLomondTrossachsNationalPark_2002.zip", Use: "national park membership"}
+)
+
+func hasCamping(walks []WalkOption, nights []NightOption) bool {
+	for _, w := range walks {
+		if w.Camping != nil {
+			return true
+		}
+	}
+	for _, n := range nights {
+		if n.Camping != nil {
+			return true
+		}
+	}
+	return false
 }

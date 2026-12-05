@@ -18,6 +18,7 @@ import (
 	_ "time/tzdata" // the image ships no zoneinfo; days are UK calendar dates
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 )
 
 // Snapshot shapes this package reads. Version 1 holds the good hours only,
@@ -95,12 +96,13 @@ type Walk struct {
 	ID                string
 	Name              string
 	URL               string
-	WarningRegion     string
-	Lat, Lon          float64
-	LengthKm          float64
-	AscentM           int
-	DurationH         float64
-	Hours             []Hour
+	*camping.Membership
+	WarningRegion string
+	Lat, Lon      float64
+	LengthKm      float64
+	AscentM       int
+	DurationH     float64
+	Hours         []Hour
 	// good is Hours under DefaultTest, worked out once: most questions use
 	// the default test, and a plan asks it of every walk on every day.
 	good          []Hour
@@ -138,18 +140,19 @@ type doc struct {
 	SchemaVersion int     `json:"schema_version"`
 	FetchedAt     *string `json:"fetched_at"`
 	Walks         []struct {
-		ForecastFetchedAt *string      `json:"forecast_fetched_at"`
-		ID                string       `json:"id"`
-		Name              string       `json:"name"`
-		SummitNames       []string     `json:"summit_names"`
-		URL               string       `json:"url"`
-		WarningRegion     string       `json:"warning_region"`
-		Lat               float64      `json:"lat"`
-		Lon               float64      `json:"lon"`
-		DistanceKm        float64      `json:"distance_km"`
-		AscentM           int          `json:"ascent_m"`
-		DurationH         float64      `json:"duration_h"`
-		Hours             [][]*float64 `json:"hours"`
+		ForecastFetchedAt *string  `json:"forecast_fetched_at"`
+		ID                string   `json:"id"`
+		Name              string   `json:"name"`
+		SummitNames       []string `json:"summit_names"`
+		URL               string   `json:"url"`
+		*camping.Membership
+		WarningRegion string       `json:"warning_region"`
+		Lat           float64      `json:"lat"`
+		Lon           float64      `json:"lon"`
+		DistanceKm    float64      `json:"distance_km"`
+		AscentM       int          `json:"ascent_m"`
+		DurationH     float64      `json:"duration_h"`
+		Hours         [][]*float64 `json:"hours"`
 	} `json:"walks"`
 }
 
@@ -188,8 +191,8 @@ func Parse(body []byte, version string) (*Dataset, error) {
 			continue
 		}
 		out := Walk{
-			SummitNames:   w.SummitNames,
-			WarningRegion: w.WarningRegion, ID: w.ID, Name: w.Name, URL: w.URL, Lat: w.Lat, Lon: w.Lon,
+			SummitNames: w.SummitNames,
+			Membership:  w.Membership, WarningRegion: w.WarningRegion, ID: w.ID, Name: w.Name, URL: w.URL, Lat: w.Lat, Lon: w.Lon,
 			LengthKm: w.DistanceKm, AscentM: w.AscentM, DurationH: w.DurationH,
 			Hours:    make([]Hour, len(w.Hours)),
 			cosLat:   math.Cos(w.Lat * math.Pi / 180),

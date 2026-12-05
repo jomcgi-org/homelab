@@ -890,6 +890,7 @@
               }
             }
           },
+          "camping": { "$ref": "#/components/schemas/CampingNote" },
           "winter_note": { "$ref": "#/components/schemas/WinterNote" },
           "road_note": { "$ref": "#/components/schemas/RoadNote" },
           "walk_id": {
@@ -965,6 +966,7 @@
           "site_id": { "type": "string" },
           "lat": { "type": "number" },
           "lon": { "type": "number" },
+          "camping": { "$ref": "#/components/schemas/CampingNote" },
           "nearby_place": {
             "type": "string",
             "description": "Nearby place from OS Open Names."
@@ -1541,6 +1543,14 @@
           "location": {
             "type": "string"
           }
+        }
+      },
+      "CampingNote": {
+        "type": "object",
+        "required": ["summary", "url"],
+        "properties": {
+          "summary": { "type": "string" },
+          "url": { "type": "string", "format": "uri" }
         }
       },
       "WinterNote": {
