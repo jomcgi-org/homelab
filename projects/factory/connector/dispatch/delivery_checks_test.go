@@ -72,8 +72,10 @@ func TestCurrentReviewWaitStatusCreator(t *testing.T) {
 func TestReviewRetryHoldIsNotAHumanGate(t *testing.T) {
 	p := ReviewPolicy{ReviewerCheck: &Check{Name: "review", AppID: 42}}
 	check := func(marker string) []github.CheckRun {
-		return []github.CheckRun{{ID: 1, Name: "review", AppID: 42, HeadSHA: "abc", Status: "completed", Conclusion: "failure",
-			Summary: "Waiting for current issue evidence\n\n" + marker}}
+		return []github.CheckRun{{
+			ID: 1, Name: "review", AppID: 42, HeadSHA: "abc", Status: "completed", Conclusion: "failure",
+			Summary: "Waiting for current issue evidence\n\n" + marker,
+		}}
 	}
 	retry := check(reviewRetryMarker)
 	if !reviewerHold(&p, "abc", retry) || reviewerHumanHold(&p, "abc", retry) {
