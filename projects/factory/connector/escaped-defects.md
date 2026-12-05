@@ -88,9 +88,9 @@ delivery-metrics planner judges each candidate. It reads the fix commit and
 its PR on GitHub, and proposes a replay case only when that text states a
 defect that the original PR added. A filed proposal with fingerprint
 `homelab:metrics:escape:<key>` confirms the defect. The key is
-`<original PR>-<behaviour>`, as in `8318-home-644`. The planner files the
-proposal also when `cases.json` already names the key. For the four seeded cases the connector records the judgment and closes
-the proposal before creating a coder issue.
+`<original PR>-<behaviour>`, as in `8318-home-644`. For the four seeded cases,
+the connector records the replay match and closes the proposal before creating
+a coder issue. Only proposals with a filed issue count toward the escape rate.
 
 The 24-hour judgment window starts when the connector attaches the planner task that
 received the snapshot listing the candidate in `to_judge`. The attachment

@@ -111,7 +111,9 @@ func TestDeliveryMetricsEscapes(t *testing.T) {
 	exec(`INSERT INTO planner_run(run_id, schedule, finished_at) VALUES ('r1', 'delivery-metrics', now())`)
 	exec(`INSERT INTO planner_proposal(run_id, fingerprint, disposition, issue_key) VALUES ('r1', $1, 'delegate', 'HOME-99')`, store.EscapeFingerprint+"100-home-20")
 	// A reserved but unfiled proposal confirms nothing.
-	exec(`INSERT INTO planner_proposal(run_id, fingerprint, disposition) VALUES ('r1', $1, 'delegate')`, store.EscapeFingerprint+"100-home-21")
+	exec(`INSERT INTO planner_proposal(run_id, fingerprint, disposition) VALUES ('r1', $1, 'delegate')`, store.EscapeFingerprint+"103-home-23")
+	// A seeded replay closes without a filed issue and stays out of the rate.
+	exec(`INSERT INTO planner_proposal(run_id, fingerprint, disposition, replay_present, closed_at) VALUES ('r1', $1, 'delegate', true, now())`, store.EscapeFingerprint+"100-home-21")
 
 	m, err := st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{Project: "HOME", Now: now, MaxReviewRounds: 6, MaxRebaseRounds: 6})
 	if err != nil {
