@@ -33,15 +33,17 @@ func Load(config fs.FS, role string, log *slog.Logger) []Criterion {
 // mounted configuration enter the result.
 func Judge(checks []Criterion, verdict func(Criterion) string) (map[string]string, bool) {
 	var result map[string]string
+	complete := true
 	for _, c := range checks {
 		v := verdict(c)
 		if v != "met" && v != "not_met" {
-			return nil, false
+			v = "unclear"
+			complete = false
 		}
 		if result == nil {
 			result = make(map[string]string)
 		}
 		result[c.ID] = v
 	}
-	return result, true
+	return result, complete
 }

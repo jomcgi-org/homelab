@@ -2,6 +2,7 @@
 package review
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -1263,5 +1264,26 @@ func TestReconcilePriorRoleFailure(t *testing.T) {
 				t.Fatalf("%s roles %v: %+v", key, roles, r.Previous)
 			}
 		}
+	}
+}
+
+func TestIncompleteRoleAnswerPreservesIssueBlocker(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MACSecret = func() (string, error) { return strings.Repeat("k", 32), nil }
+	e := h.engine()
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+	in := &inputs{issues: &IssueContext{Issue: &IssueEvidence{Key: "HOME-58"}}, roleChecks: []acceptance.Criterion{{ID: "CODER-1"}, {ID: "CODER-2"}}}
+	h.k.goal = "CODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
+	var initial *GoalCheck
+	for _, phase := range []string{"initial", "confirmation"} {
+		g := e.goalCall(context.Background(), &e.cfg.Bindings[0], pr, in, "goal text", initial, e.log)
+		if g == nil || g.RoleVerdicts["CODER-1"] != goalUnclear || g.RoleVerdicts["CODER-2"] != goalMet {
+			t.Fatalf("%s: %+v", phase, g)
+		}
+		findings := goalFindings("HOME-58", g)
+		if len(findings) != 2 || findings[0].ID != "HOME-58:goal" || findings[0].Severity != SeverityHigh || findings[1].ID != "HOME-58:goal:role-CODER-1" {
+			t.Fatal(findings)
+		}
+		initial = g
 	}
 }

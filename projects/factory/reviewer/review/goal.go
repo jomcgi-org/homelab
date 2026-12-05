@@ -1012,8 +1012,8 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		recordUsage(ctx, t)
 		reply := ReplyText(t)
 		a, parseErr := ParseGoal(reply)
-		roles, rolesValid := roleVerdicts(in.roleChecks, reply)
-		valid := parseErr == nil && rolesValid && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
+		roles, _ := roleVerdicts(in.roleChecks, reply)
+		valid := parseErr == nil && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
 		var g *GoalCheck
 		var ownership, inheritedEvidence string
 		if valid {
