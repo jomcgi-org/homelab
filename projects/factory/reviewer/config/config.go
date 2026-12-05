@@ -191,7 +191,11 @@ var (
 	// DefaultHumanGatePaths are what could weaken the gate itself: the
 	// rules, the reviewer's verdict, gate and rule-loading code, its config
 	// defaults (these lists), the Apps' permission config and CODEOWNERS
-	// (Joe, 2026-11-14: #7817 comment 6884458635). The agent reports the
+	// (Joe, 2026-11-14: #7817 comment 6884458635), and the CI scripts that
+	// choose what pr-checks runs. Busy files that only partly set the gate
+	// (deploy values, chart templates, engine.go) get normal review: chart/gate
+	// pins their rendered gate config, and verdict_boundary_test keeps passing
+	// verdicts in gated files (Joe's decision HOME-1769). The agent reports the
 	// rest of REVIEW.md "Joe decides" wherever else it is set.
 	DefaultHumanGatePaths = []string{
 		"REVIEW.md", "**/REVIEW.md", ".github/CODEOWNERS",
@@ -199,17 +203,16 @@ var (
 		"projects/factory/reviewer/review/gate.go", "projects/factory/reviewer/review/rules.go",
 		"projects/factory/reviewer/review/issues.go",
 		"projects/factory/broker/config/**",
-		"projects/factory/deploy/values.yaml",
-		"projects/factory/chart/templates/_reviewer.tpl",
-		"projects/factory/chart/templates/broker.yaml",
-		"projects/factory/chart/templates/connector.yaml",
-		"projects/factory/reviewer/review/engine.go",
+		"projects/factory/reviewer/review/verdict.go",
+		"projects/factory/reviewer/review/verdict_boundary_test.go",
+		"projects/factory/chart/gate/**",
 		"projects/factory/reviewer/review/authorapproved.go",
 		"projects/factory/reviewer/cmd/**",
 		"buildbuddy.yaml",
-		"bazel/tools/ci/**",
+		"bazel/tools/ci/local-affected-test.sh",
+		"bazel/tools/ci/affected-targets.sh",
+		"bazel/tools/ci/ratchets.sh",
 		"AGENTS.md",
-		"docs/agents/reference.md",
 		"renovate.json",
 	}
 	DefaultHumanGateLabels        = []string{"human", "needs-human"}

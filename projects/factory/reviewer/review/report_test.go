@@ -652,11 +652,20 @@ func TestGlobsGatesAndBudget(t *testing.T) {
 	}
 }
 
-func TestConnectorTemplateTriggersDefaultHumanGate(t *testing.T) {
-	const path = "projects/factory/chart/templates/connector.yaml"
+// HOME-1769: busy files that only partly set the gate get normal review;
+// chart/gate pins their rendered gate config instead.
+func TestBusyFilesAreNotPathGated(t *testing.T) {
 	b := &Binding{HumanGatePaths: config.DefaultHumanGatePaths}
-	if g := humanGate(b, []string{path}, nil, nil); g == nil || !slices.Equal(g.Paths, []string{path}) {
-		t.Fatalf("gate for connector template = %+v", g)
+	busy := []string{
+		"projects/factory/chart/templates/connector.yaml", "projects/factory/deploy/values.yaml",
+		"projects/factory/reviewer/review/engine.go", "bazel/tools/ci/ci_test.sh", "docs/agents/reference.md",
+	}
+	if g := humanGate(b, busy, nil, nil); g != nil {
+		t.Fatalf("busy files gated by path: %+v", g)
+	}
+	pinned := []string{"projects/factory/chart/gate/gate_config.json", "projects/factory/reviewer/review/verdict.go", "projects/factory/reviewer/review/verdict_boundary_test.go"}
+	if g := humanGate(b, pinned, nil, nil); g == nil || len(g.Paths) != len(pinned) {
+		t.Fatalf("gate for pinned files = %+v", g)
 	}
 }
 

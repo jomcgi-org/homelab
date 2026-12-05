@@ -41,6 +41,7 @@ go_library(
         "s3.go",
         "semgrep.go",
         "session.go",
+        "verdict.go",
     ],
     embedsrcs = ["arbiter.md"],
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/review",
@@ -102,8 +103,10 @@ go_test(
         "session_test.go",
         "simulation_test.go",
         "starve_test.go",
+        "verdict_boundary_test.go",
     ],
-    data = [
+    # verdict_boundary_test parses the package's sources.
+    data = glob(["*.go"]) + [  # keep
         # keep
         "//projects:invariant_catalogues",
         "//projects/factory/harness/codex:factory-model",

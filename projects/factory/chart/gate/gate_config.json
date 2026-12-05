@@ -1,0 +1,89 @@
+{
+  "broker": {
+    "github": {
+      "appIdFile": "/etc/factory-github-app/app-id",
+      "expectedAppId": "5757158",
+      "installationIdFile": "/etc/factory-github-app/installation-id",
+      "privateKeyFile": "/etc/factory-github-app/private-key"
+    }
+  },
+  "connector": {
+    "bindings": [
+      {
+        "baseBranch": "main",
+        "deferAtReviewCap": true,
+        "itsaplanProject": "HOME",
+        "name": "homelab",
+        "owner": "jomcgi-org",
+        "repo": "homelab",
+        "requiredChecks": [
+          {
+            "name": "pr-checks",
+            "statusCreator": "buildbuddy-io[bot]"
+          }
+        ],
+        "reviewerCheck": {
+          "appId": 5758326,
+          "name": "factory review"
+        },
+        "trustedReviewers": [
+          "jomcgi"
+        ]
+      }
+    ]
+  },
+  "reviewBroker": {
+    "githubReview": {
+      "appIdFile": "/etc/factory-review-github-app/app-id",
+      "commentAuthor": "jomcgi-factory-review[bot]",
+      "commentContentsWrite": true,
+      "expectedAppId": "5758326",
+      "installationIdFile": "/etc/factory-review-github-app/installation-id",
+      "privateKeyFile": "/etc/factory-review-github-app/private-key"
+    }
+  },
+  "reviewer": {
+    "appId": 5758326,
+    "bindings": [
+      {
+        "authorApproved": true,
+        "baseBranch": "main",
+        "branchPrefix": "factory/",
+        "deferAtReviewCap": true,
+        "enqueueAuthors": [],
+        "generatedPaths": [
+          "**/*.lock",
+          "**/*.lock.json",
+          "**/*-lock.json",
+          "**/*-lock.yaml",
+          "**/go.sum",
+          "**/render.sha256",
+          "**/BUILD",
+          "**/BUILD.bazel",
+          "**/charts/*.tgz",
+          "projects/home-cluster/platform/*/resources/upstream/*.yaml"
+        ],
+        "humanApprovers": [
+          "jomcgi"
+        ],
+        "itsaplanProject": "HOME",
+        "name": "homelab",
+        "owner": "jomcgi-org",
+        "repo": "homelab",
+        "requiredChecks": [
+          {
+            "name": "pr-checks",
+            "statusCreator": "buildbuddy-io[bot]"
+          }
+        ],
+        "reviewAfterChecks": true,
+        "reviewAuthors": [
+          "jomcgi",
+          "jomcgi-factory[bot]"
+        ]
+      }
+    ],
+    "checkName": "factory review",
+    "ruleIds": []
+  }
+}
