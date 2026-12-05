@@ -213,7 +213,7 @@ Tracked in [HOME-397](https://factory-plan.jomcgi.dev/factory/issue/HOME-397).
 
 ### Cut over
 
-Tracked in [HOME-398](https://factory-plan.jomcgi.dev/factory/issue/HOME-398). The hub code left main with `projects/monolith`.
+Tracked in [HOME-398](https://factory-plan.jomcgi.dev/factory/issue/HOME-398).
 
 1. The restored database and the copied objects pass their checks, and a factory backup restores.
 2. Access boundaries hold on the production hosts.
