@@ -284,7 +284,7 @@ repository from `github.com` with no credential.
 | --- | --- | --- | --- | --- |
 | INTSEC audit and triage (Mythos) | `intsecAudit`, `intsecTriage` | `factory-intsec` | `claude-mythos-5-2` | Their CronJobs |
 | Fable, reliability | `fable` | `factory-fable` | `claude-fable-5-2` | A connector planner schedule (HOME-1442) |
-| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `max` | The reviewer service, in observe mode (HOME-1445) |
+| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `xhigh` | The reviewer service, in observe mode (HOME-1445) |
 
 The render fails unless the actor's `broker.claude.modelAllowlist` entry lists
 only the agent's model. It also fails when another actor lists the Mythos or

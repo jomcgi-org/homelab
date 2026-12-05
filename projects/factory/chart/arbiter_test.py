@@ -145,7 +145,7 @@ def test_off_by_default_renders_nothing():
     assert chart["arbiter"]["enabled"] is False
     assert chart["arbiter"]["workersAI"] is False
     assert chart["arbiter"]["model"] == _MODEL
-    assert chart["arbiter"]["effort"] == "max"
+    assert chart["arbiter"]["effort"] == "xhigh"
     assert chart["arbiter"]["model"] != chart["fable"]["model"]
     off = _helm(enabled=False)
     assert off.returncode == 0, off.stderr
@@ -177,7 +177,7 @@ def test_enabled_renders_one_agent_at_the_highest_effort_and_nothing_else():
     assert harness["workload"] == {"image": _IMAGE}
     env = {e["name"]: e["value"] for e in harness["env"]}
     assert env == {
-        "CLAUDE_CODE_EFFORT_LEVEL": "max",
+        "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "credential.helper",
@@ -449,7 +449,7 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
     # HOME-1445: Joe asked for the Arbiter in observe mode on 2026-12-03.
     deploy = _deploy()
     values = deploy["arbiter"]
-    # The model and the effort stay the chart's: Opus 5.5 at max.
+    # The model and the effort stay the chart's: Opus 5.5 at xhigh.
     assert values == {
         "enabled": True,
         "harnessImage": deploy["fable"]["harnessImage"],
@@ -479,7 +479,7 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
     ]
     harness = _one(docs, "Harness", "claude", _NS)["spec"]
     assert harness["workload"] == {"image": values["harnessImage"]}
-    assert {"name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "max"} in harness["env"]
+    assert {"name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "xhigh"} in harness["env"]
     model = _one(docs, "ModelConfig", "arbiter", _NS)["spec"]["model"]
     assert model == _MODEL
     assert model != _one(docs, "ModelConfig", "fable", _FABLE_NS)["spec"]["model"]
