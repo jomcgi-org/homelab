@@ -829,19 +829,19 @@ type PullRequestReview struct {
 
 // DraftStopReview leaves the event unset so GitHub reserves the author's
 // one pending review on this PR without publishing a comment.
-func (c *Client) DraftStopReview(ctx context.Context, repo string, number int, body string) (int64, error) {
+func (c *Client) DraftStopReview(ctx context.Context, repo string, number int, body string, before func() error) (int64, error) {
 	var draft struct {
 		ID int64 `json:"id"`
 	}
 	path := fmt.Sprintf("%s/pulls/%d/reviews", repoPath(repo), number)
-	err := c.do(ctx, repo, http.MethodPost, path, map[string]string{"body": body}, &draft)
+	err := c.send(ctx, repo, http.MethodPost, path, map[string]string{"body": body}, &draft, true, sendPolicy{before: before})
 	return draft.ID, err
 }
 
 // PublishStopReview submits this specific draft as a conversation comment.
-func (c *Client) PublishStopReview(ctx context.Context, repo string, number int, draft int64, body string) error {
+func (c *Client) PublishStopReview(ctx context.Context, repo string, number int, draft int64, body string, before func() error) error {
 	path := fmt.Sprintf("%s/pulls/%d/reviews/%d/events", repoPath(repo), number, draft)
-	return c.do(ctx, repo, http.MethodPost, path, map[string]string{"event": "COMMENT", "body": body}, nil)
+	return c.send(ctx, repo, http.MethodPost, path, map[string]string{"event": "COMMENT", "body": body}, nil, true, sendPolicy{before: before})
 }
 
 // MaxReviewPages bounds a PR's review listing: 3000 reviews.
@@ -855,6 +855,10 @@ var ErrTooMany = errors.New("github: listing longer than the client reads")
 // page. Past MaxReviewPages full pages it fails with ErrTooMany, since the
 // newest reviews would be the ones left out.
 func (c *Client) PullRequestReviews(ctx context.Context, repo string, number int) ([]PullRequestReview, error) {
+	return c.PullRequestReviewsBeforeSend(ctx, repo, number, nil)
+}
+
+func (c *Client) PullRequestReviewsBeforeSend(ctx context.Context, repo string, number int, before func() error) ([]PullRequestReview, error) {
 	var reviews []PullRequestReview
 	for page := 1; page <= MaxReviewPages; page++ {
 		var out []struct {
@@ -868,7 +872,7 @@ func (c *Client) PullRequestReviews(ctx context.Context, repo string, number int
 		}
 		q := url.Values{"per_page": {strconv.Itoa(MaxListed)}, "page": {strconv.Itoa(page)}}
 		path := repoPath(repo) + "/pulls/" + strconv.Itoa(number) + "/reviews?" + q.Encode()
-		if err := c.do(ctx, repo, http.MethodGet, path, nil, &out); err != nil {
+		if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: before}); err != nil {
 			return nil, err
 		}
 		if out == nil {

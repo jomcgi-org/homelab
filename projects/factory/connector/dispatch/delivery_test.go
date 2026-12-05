@@ -119,20 +119,20 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
-	moreLabels bool
+	moreLabels  bool
 	reopenCount int
-	tree       string
-	pr         github.PullRequest
-	body       string
-	reviews    []github.Review
-	threads    []github.ReviewThread
-	queue      string
-	previewSHA string
-	groupSHA   string
-	mergeable  string
-	mergeSHA   string
-	mergedAt   time.Time
-	lagSHA     string // merged on the read after next
+	tree        string
+	pr          github.PullRequest
+	body        string
+	reviews     []github.Review
+	threads     []github.ReviewThread
+	queue       string
+	previewSHA  string
+	groupSHA    string
+	mergeable   string
+	mergeSHA    string
+	mergedAt    time.Time
+	lagSHA      string // merged on the read after next
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -381,7 +381,10 @@ func (g *fakeGitHub) IssueComments(context.Context, string, int) ([]github.Comme
 	return nil, true, nil
 }
 
-func (g *fakeGitHub) PullRequestReviews(context.Context, string, int) ([]github.PullRequestReview, error) {
+func (g *fakeGitHub) PullRequestReviewsBeforeSend(_ context.Context, _ string, _ int, before func() error) ([]github.PullRequestReview, error) {
+	if err := before(); err != nil {
+		return nil, err
+	}
 	if g.delayedComment == "" {
 		return nil, nil
 	}
@@ -392,7 +395,10 @@ func (g *fakeGitHub) PullRequestReviews(context.Context, string, int) ([]github.
 	return []github.PullRequestReview{{ID: 42, Author: "jomcgi-factory[bot]", State: state, Body: g.delayedComment}}, nil
 }
 
-func (g *fakeGitHub) DraftStopReview(_ context.Context, _ string, _ int, body string) (int64, error) {
+func (g *fakeGitHub) DraftStopReview(_ context.Context, _ string, _ int, body string, before func() error) (int64, error) {
+	if err := before(); err != nil {
+		return 0, err
+	}
 	if g.delayedComment != "" {
 		return 0, &github.HTTPError{Status: 422}
 	}
@@ -400,7 +406,10 @@ func (g *fakeGitHub) DraftStopReview(_ context.Context, _ string, _ int, body st
 	return 42, nil
 }
 
-func (g *fakeGitHub) PublishStopReview(_ context.Context, _ string, _ int, id int64, body string) error {
+func (g *fakeGitHub) PublishStopReview(_ context.Context, _ string, _ int, id int64, body string, before func() error) error {
+	if err := before(); err != nil {
+		return err
+	}
 	if id != 42 || g.stopComment != "" {
 		return &github.HTTPError{Status: 422}
 	}
@@ -492,10 +501,10 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
-	return g.PullRequestDetailWithReviews(ctx, repo, number, nil, nil)
+	return g.PullRequestDetailWithReviews(ctx, repo, number, nil, false, nil)
 }
 
-func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, number int, limited []string, before func() error) (*github.PullRequestDetail, error) {
+func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, number int, limited []string, retryForbidden bool, before func() error) (*github.PullRequestDetail, error) {
 	if before != nil {
 		if err := before(); err != nil {
 			return nil, err
@@ -1140,6 +1149,7 @@ func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
 						p := v.gh.byNumber(1)
 						p.pr.State = "closed"
 						p.pr.Merged = state == "merged"
+						p.moreLabels = true
 						p.mergeSHA = "observed-merge"
 						p.mergedAt = v.cfg.Now().Add(-time.Minute)
 					}

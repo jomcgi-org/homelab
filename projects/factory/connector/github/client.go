@@ -873,11 +873,11 @@ type oid struct {
 // PullRequestDetail reads a PR's state, merge queue entry, labels, reviews
 // and review threads with GraphQL.
 func (c *Client) PullRequestDetail(ctx context.Context, repo string, number int) (*PullRequestDetail, error) {
-	return c.PullRequestDetailWithReviews(ctx, repo, number, nil, nil)
+	return c.PullRequestDetailWithReviews(ctx, repo, number, nil, false, nil)
 }
 
-func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, before func() error) (*PullRequestDetail, error) {
-	if len(limited) > 0 && before == nil {
+func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, retryForbidden bool, before func() error) (*PullRequestDetail, error) {
+	if (len(limited) > 0 || retryForbidden) && before == nil {
 		return nil, errors.New("targeted review read requires an attempt callback")
 	}
 	owner, name, _ := strings.Cut(repo, "/")
@@ -971,7 +971,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 			} `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	if err := c.graphqlWithPolicy(ctx, repo, pullRequestQuery, map[string]any{"owner": owner, "name": name, "number": number, "limited": limited}, &out, sendPolicy{before: before, retryForbidden: before != nil}); err != nil {
+	if err := c.graphqlWithPolicy(ctx, repo, pullRequestQuery, map[string]any{"owner": owner, "name": name, "number": number, "limited": limited}, &out, sendPolicy{before: before, retryForbidden: retryForbidden}); err != nil {
 		return nil, err
 	}
 	p := out.Repository.PullRequest
