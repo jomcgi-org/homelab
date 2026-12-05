@@ -59,3 +59,26 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "pod_image_digests_test",
+    srcs = [
+        "check_image_digests.py",  # keep: gazelle excludes the script
+        "pod_image_digests_test.py",
+    ],
+    args = ["$(rootpath pod_image_digests_test.py)"],
+    data = [
+        "//projects/home-cluster/platform/cilium:image_audit_inputs",
+        "//projects/home-cluster/platform/cloudnative-pg/resources/upstream:operator.yaml",
+        "@cilium_audit_chart//file",
+        "@multitool//tools/helm",
+    ],
+    env = {
+        "CILIUM_CHART": "$(rootpath @cilium_audit_chart//file)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",  # keep: imported by check_image_digests.py
+    ],
+)
