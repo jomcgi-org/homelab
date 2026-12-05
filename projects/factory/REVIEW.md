@@ -47,11 +47,16 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   the one exception (below). Only the goal check receives the issue
   and its decisions, in the same delimited and quoted blocks, with the diff
   and no PR title, description or comment. It also receives the head
-  commit's pending `Activation:` step in a quoted block. That step makes a
+  commit's pending `Activation:` step in a quoted block. That step alone makes a
   criterion `after_rollout` only when the tree implements it, ships it off by
   default, and the step turns it on and names the check that verifies it.
   A criterion that neither the diff nor the step addresses stays `not_met`
   ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-757#comment-10153)).
+  For work without a switch, the reviewer must independently establish from
+  the issue or a trusted decision that the criterion requires the operation
+  after rollout. Verify in the reviewed tree that the operation is implemented
+  and only execution remains. Check the trailer for the action, owner,
+  precondition and verification. A trailer alone cannot defer this criterion.
   A later head whose step is added, changed or removed gets no earlier goal
   verdicts, so the goal check judges each criterion again.
   Before reporting a missing fact,
