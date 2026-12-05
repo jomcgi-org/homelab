@@ -358,3 +358,27 @@ func TestOpenWaitCountsBeyondOldestList(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalStepInRate(t *testing.T) {
+	st := open(t)
+	now := time.Now().UTC()
+	seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: "done", age: 48 * time.Hour, merged: time.Hour}})
+	_, err := st.DB.Exec(`UPDATE repo_binding SET owner='jomcgi-org',repo='homelab' WHERE name='home';
+ INSERT INTO human_gate_issue(repository,number,pull_request_id,head_sha,state,description)
+ SELECT 'jomcgi-org/homelab',number,id,'abc','Done','' FROM pull_request;
+ INSERT INTO github_fact(repository,kind,object_key,source_version,fact,refresh,change_version)
+ SELECT 847803371,'pull_request_review',jsonb_build_array(100,head,n),floor(extract(epoch from now()-interval '1 day')*1000000)::bigint,
+ jsonb_build_object('state','APPROVED','reviewer',actor),false,n
+ FROM (VALUES (1,'abc','jomcgi'),(2,'old','jomcgi'),(3,'abc','bot')) v(n,head,actor)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.DeliveryMetrics(context.Background(), store.DeliveryMetricsQuery{Project: "HOME", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rate := m.Windows[0].StepInsPerMergedItem
+	if rate == nil || *rate != 1 || m.Windows[1].StepInsPerMergedItem != nil {
+		t.Fatalf("unexpected step-in rates: %+v", m.Windows)
+	}
+}
