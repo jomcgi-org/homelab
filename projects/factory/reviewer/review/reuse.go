@@ -192,7 +192,7 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 				return false
 			}
 			for _, f := range p.Blocking {
-				if findingKind(f) != KindDefect || goalFinding(b, f) || !acceptsDecision(f, c.Body) {
+				if findingKind(f) != KindDefect || goalFinding(b, f) || !acceptsDecision(f, c) {
 					continue
 				}
 				note := fmt.Sprintf("decision: https://github.com/%s/pull/%d#issuecomment-%d", repo, pr.Number, c.ID)
@@ -246,7 +246,8 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 	return ""
 }
 
-func acceptsDecision(f Finding, body string) bool {
+func acceptsDecision(f Finding, comment github.Comment) bool {
+	body := comment.Body
 	if strings.ContainsAny(body, "\r\n") {
 		return false
 	}
@@ -263,8 +264,12 @@ func acceptsDecision(f Finding, body string) bool {
 		if !ok {
 			return false
 		}
-		_, err := time.Parse(time.RFC3339, stamp)
-		return err == nil
+		ran, err := time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			return false
+		}
+		updated, err := time.Parse(time.RFC3339, comment.UpdatedAt)
+		return err == nil && !ran.After(updated)
 	}
 	return f.Severity == SeverityMedium && strings.TrimSpace(f.DecisionOption) != "" &&
 		body == "Decision: for `"+f.ID+"`, I choose: "+f.DecisionOption
