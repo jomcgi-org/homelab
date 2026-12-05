@@ -129,6 +129,12 @@ def test_the_deployed_application_sets_neither_switch():
     assert source["chart"] == "grimoire-corpus"
     assert source["helm"] == {"releaseName": "grimoire-corpus"}
     assert application["spec"]["destination"]["namespace"] == "grimoire"
+    # The grimoire Application owns the namespace object. This one must not
+    # create or label it, and it must prune down to its empty off render.
+    policy = application["spec"]["syncPolicy"]
+    assert "managedNamespaceMetadata" not in policy
+    assert "CreateNamespace=true" not in policy["syncOptions"]
+    assert policy["automated"] == {"prune": True, "selfHeal": True, "allowEmpty": True}
     values = yaml.safe_load((CHART / "values.yaml").read_text())
     assert values["enabled"] is False
     assert values["route"]["enabled"] is False
