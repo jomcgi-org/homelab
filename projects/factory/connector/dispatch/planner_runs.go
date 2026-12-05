@@ -430,6 +430,7 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 		}
 		prompt = r.Prompt + "\n\nAllowed operations: " + strings.Join(ops, ", ") + "\n" + planner.ActionFormat + "\n" + planner.EvidenceOpen + "\n> " + string(quoted) + "\n" + planner.EvidenceClose
 	}
+	prompt += "\nBefore proposing to create, reopen or delegate an issue, query triage_index with factory_sql for rejected rows. Compare the work with their titles and reasons (summary). Skip a match unless fresh evidence answers Joe's reason. For a proposal include override with issue (the rejected key) and reason (your answer), and cite the new evidence."
 	if inputs := e.scheduleInputs(r.Schedule); len(inputs) > 0 && !r.SendStarted.Valid {
 		block, err := e.plannerInputs(ctx, r, inputs)
 		if err != nil {
@@ -440,7 +441,6 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 	if r.Conversation && !r.Continuation.Valid {
 		prompt += "\nReturn an opening plan as one JSON string containing a nonempty summary. Return the scheduled result on the next turn."
 	}
-	prompt += "\nBefore proposing to create, reopen or delegate an issue, query triage_index with factory_sql for rejected rows. Compare the work with their titles and reasons (summary). Skip a match unless fresh evidence answers Joe's reason. For a proposal include override with issue (the rejected key) and reason (your answer), and cite the new evidence."
 	if r.ContextID == "" {
 		if err := e.guard(ctx); err != nil {
 			return err
