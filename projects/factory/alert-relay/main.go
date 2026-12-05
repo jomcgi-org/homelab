@@ -351,25 +351,17 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 // pollScrapeDown reads rule state directly so notification survives loss of Alertmanager.
 func (r *relay) pollScrapeDown(ctx context.Context) error {
-	a, err := r.firingScrapeDown(ctx)
-	if err != nil || a == nil {
-		return err
-	}
-	return r.deliverWithKey(ctx, *a, deliveryKey{fingerprint: scrapeFingerprint, status: a.Status, start: a.StartsAt.UTC(), observed: r.now()})
-}
-
-func (r *relay) firingScrapeDown(ctx context.Context) (*alert, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.prometheus, "/")+"/api/v1/alerts", nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Prometheus alerts returned %s", resp.Status)
+		return fmt.Errorf("Prometheus alerts returned %s", resp.Status)
 	}
 	var result struct {
 		Status string
@@ -382,20 +374,31 @@ func (r *relay) firingScrapeDown(ctx context.Context) (*alert, error) {
 		}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
+		return err
 	}
 	if result.Status != "success" {
-		return nil, errors.New("Prometheus alerts query failed")
+		return errors.New("Prometheus alerts query failed")
 	}
 	for _, rule := range result.Data.Alerts {
 		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
-			return &alert{
+			// The direct Prometheus response dates the observation in the same
+			// clock domain as activeAt and the webhook firing timestamp.
+			date, err := http.ParseTime(resp.Header.Get("Date"))
+			if err != nil {
+				return fmt.Errorf("invalid Prometheus response date: %w", err)
+			}
+			// HTTP dates have whole-second precision. Include the entire second.
+			key := deliveryKey{
+				fingerprint: scrapeFingerprint, status: rule.State,
+				start: rule.ActiveAt.UTC(), observed: date.Add(time.Second - time.Nanosecond),
+			}
+			return r.deliverWithKey(ctx, alert{
 				Status:   rule.State,
 				StartsAt: rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
-			}, nil
+			}, key)
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 func main() {
