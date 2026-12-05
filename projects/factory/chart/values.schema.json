@@ -1678,6 +1678,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "replicas": {
+              "description": "Workers in the pool. Each runs one session. Default 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
             "resources": {
               "type": "object"
             }
@@ -1719,6 +1725,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "replicas": {
+              "description": "Workers in the pool. Each runs one session. Default 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
             "resources": {
               "type": "object"
             }

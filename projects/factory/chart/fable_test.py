@@ -445,6 +445,8 @@ def test_the_invariant_agents_run_only_on_agent_nodes():
             if d["kind"] == "WorkerPool" and d["metadata"]["namespace"] == ns
         ]
         assert len(pools) == 1, ns
+        # Fable keeps one worker; the Arbiter's pool has three.
+        assert pools[0]["spec"]["replicas"] == (3 if ns == _ARBITER_NS else 1), ns
         affinity = pools[0]["spec"]["template"]["nodeAffinity"]
         terms = affinity["requiredDuringSchedulingIgnoredDuringExecution"]
         assert terms["nodeSelectorTerms"] == [
