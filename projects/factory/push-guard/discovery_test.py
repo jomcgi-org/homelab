@@ -162,7 +162,7 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, tmp_path, 
         main()
         assert (
             capsys.readouterr().out.strip()
-            == '{"binding": "digest", "revisions": {"gateway": "1"}}'
+            == '{"binding": "digest", "revisions": {"gateway": "1"}, "probes": {"receive-pack-discovery": "passed", "guarded-write": "passed"}}'
         )
     expected = [
         ["coder", "projects/factory/push-guard/check-discovery", receiver, "digest"]
@@ -220,3 +220,31 @@ def test_incomplete_rollout(monkeypatch, field):
     monkeypatch.setattr(subprocess, "check_output", lambda cmd: json.dumps(doc))
     with pytest.raises(SystemExit, match="rollout is incomplete"):
         check("ns", "candidate")
+
+
+@pytest.mark.parametrize("script", ["check-discovery", "canary.sh"])
+def test_wrong_workspace_rejected_before_git(tmp_path, script):
+    marker = tmp_path / "called-git"
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\ntouch "$GIT_MARKER"\nexit 1\n')
+    git.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            Path(__file__).with_name(script).resolve(),
+            "https://receiver.example",
+            "wanted",
+        ],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PATH=f"{tmp_path}:{os.environ['PATH']}",
+            GIT_MARKER=str(marker),
+            FACTORY_PUSH_CANDIDATE="different",
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "staged candidate workspace" in result.stderr
+    assert not marker.exists()

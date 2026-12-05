@@ -64,10 +64,23 @@ projects/factory/push-guard/release-discovery "$gateway_revision" "$receiver_rev
 
 Use the rollout revision numbers, gateway config volume's ConfigMap name,
 full receiver image, index digest and receiver repository URL from the staged
-rollout. After success, copy receipt.json to
+rollout. Before the first promotion, the delivery owner enrolls an Ed25519
+public key as `projects/factory/chart/files/push-discovery.pem` through a
+separate reviewed PR. Keep the private key in the operator context. Review
+promotions against the key already enrolled on main.
+
+After the wrapper exits successfully, format receipt.json with Prettier,
+then sign those exact bytes on the operator host:
+
+```sh
+openssl pkeyutl -sign -rawin -inkey "$operator_key" -in receipt.json -out receipt.sig &&
+  openssl base64 -A -in receipt.sig -out projects/factory/chart/files/push-discovery.sig
+```
+
+Copy receipt.json to
 `projects/factory/chart/files/push-discovery.json` in the binding promotion PR.
 Review the receipt against the operator run. The chart regression checks the
-binding digest before merge. The initial entry records the existing main
+operator signature, binding digest, probe outcomes and receiver pins before merge. The initial entry records the existing main
 configuration. Ordinary Argo syncs require no receipt Job. Verify a fresh
 shared coder's push URL after promotion. Stop the isolated session and run
 `kubectl delete -f candidate.json` after success or rollback. A failed write
