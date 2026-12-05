@@ -856,6 +856,27 @@ def claim_name(namespace, secret):
     )
 
 
+def revoke_claim_key(namespace, name):
+    # ImportKey names each managed key after its destination Secret. Query
+    # Garage directly so revocation also works after that Secret disappears.
+    if any(grant[1:3] == (namespace, name) for grant in GRANTS):
+        return  # Bootstrap reconciles this platform-managed key separately.
+    for key in garage("GET", "ListKeys"):
+        if key.get("name") != f"{namespace}/{name}":
+            continue
+        info = garage("GET", "GetKeyInfo", query={"id": key["id"]})
+        for bucket in info["buckets"]:
+            garage(
+                "POST",
+                "DenyBucketKey",
+                {
+                    "bucketId": bucket["id"],
+                    "accessKeyId": key["id"],
+                    "permissions": {"read": True, "write": True, "owner": True},
+                },
+            )
+
+
 # invariant: PLAT-8
 def discover_grants():
     """Read only protected declarations in Garage, never consumer metadata."""
@@ -888,6 +909,10 @@ def discover_grants():
                 raise ValueError(f"invalid Garage authorization {meta['name']}")
             maximum = owners.get(bucket, {}).get(ns)
             if maximum not in (access, "readwrite"):
+                try:
+                    revoke_claim_key(ns, name)
+                except (Exception, SystemExit) as error:
+                    denials.append(f"failed to revoke {ns}/{name}: {error}")
                 denials.append(f"Garage owner policy denies {ns} {access} on {bucket}")
                 continue
             yield bucket, ns, name, access
