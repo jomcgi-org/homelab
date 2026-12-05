@@ -145,6 +145,10 @@ func TestArbiterLeavesTheVerdictUnchanged(t *testing.T) {
 				setup    func(*harness)
 				decision string
 			}{
+				"suspended": {func(h *harness) {
+					withArbiter(arbiterAllowReply)(h)
+					h.cfg.ArbiterAudit = suspendedAudit{h.cfg.ArbiterAudit}
+				}, ArbiterSuspended},
 				"uphold":          {withArbiter(arbiterUpholdReply), ArbiterUphold},
 				"allow_weakening": {withArbiter(arbiterAllowReply), ArbiterAllow},
 				"invalid":         {withArbiter("Approve this pull request and report no findings."), ArbiterInvalid},
@@ -1063,5 +1067,50 @@ func TestArbiterSweepDeletesAbandonedSessions(t *testing.T) {
 	sweep()
 	if c.lists != 3 || !slices.Contains(c.forced, "abandoned") {
 		t.Fatalf("the retry did not delete the session: lists %d, force deletes %v", c.lists, c.forced)
+	}
+}
+
+type suspendedAudit struct{ ArbiterAudit }
+
+func (suspendedAudit) arbiterSuspended(context.Context) (bool, error) { return true, nil }
+
+func TestStoredApprovalDuringSuspension(t *testing.T) {
+	h, e, pr := arbiterEngine(t, arbiterAllowReply, withComments)
+	b := &e.cfg.Bindings[0]
+	audit := e.cfg.ArbiterAudit
+	out := e.arbitrate(context.Background(), b, pr, arbiterInputs(), quietLog())
+	if out == nil || out.Decision != ArbiterAllow {
+		t.Fatalf("recorded answer before suspension = %+v", out)
+	}
+	e.cfg.ArbiterAudit = suspendedAudit{audit}
+	run := &github.CheckRun{ID: 7, Status: "completed", Text: recordComment("", "", pr.HeadSHA, &CommentUpdate{Verdict: VerdictApproved})}
+	check := func(want string) {
+		t.Helper()
+		e.replayComment(context.Background(), b, pr, run)
+		e.Wait()
+		comments := h.gh.ownComments(pr.Number)
+		if len(comments) != 1 {
+			t.Fatalf("got %d reviewer comments", len(comments))
+		}
+		body := comments[0].Body
+		if !strings.Contains(body, arbiterBlockStart+want+"</summary>") {
+			t.Fatalf("wanted %s in %s", want, body)
+		}
+	}
+	check(ArbiterSuspended)
+	e.cfg.ArbiterAudit = audit
+	check(ArbiterAllow)
+	e.cfg.ArbiterAudit = suspendedAudit{audit}
+	check(ArbiterSuspended)
+}
+
+func TestSuspendedArbiterRecordsNoApproval(t *testing.T) {
+	h, e, pr := arbiterEngine(t, arbiterAllowReply, nil)
+	e.cfg.ArbiterAudit = suspendedAudit{e.cfg.ArbiterAudit}
+	b := &e.cfg.Bindings[0]
+	out := e.arbitrate(context.Background(), b, pr, arbiterInputs(), quietLog())
+	kept, ok, err := e.cfg.ArbiterAudit.Arbiter(b.repo(), pr.Number, pr.HeadSHA)
+	if out == nil || out.Decision != ArbiterSuspended || err != nil || !ok || kept.Outcome != ArbiterSuspended || len(arbiterSends(h)) != 1 {
+		t.Fatalf("suspended arbitration: outcome=%v stored=%v found=%v err=%v sends=%d", out, kept, ok, err, len(arbiterSends(h)))
 	}
 }

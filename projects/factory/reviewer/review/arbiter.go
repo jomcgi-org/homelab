@@ -45,6 +45,7 @@ const (
 	ArbiterAllow        = "allow_weakening"
 	ArbiterInvalid      = "invalid"
 	ArbiterSelfProposal = "self_proposal"
+	ArbiterSuspended    = "suspended"
 	ArbiterLeftToJoe    = "left_to_joe"
 	ArbiterUnavailable  = "unavailable"
 
@@ -60,7 +61,7 @@ const (
 	arbiterBadState        = "task_state"
 )
 
-var arbiterOutcomes = []string{ArbiterUphold, ArbiterAllow, ArbiterInvalid, ArbiterSelfProposal, ArbiterLeftToJoe, ArbiterUnavailable}
+var arbiterOutcomes = []string{ArbiterUphold, ArbiterAllow, ArbiterInvalid, ArbiterSelfProposal, ArbiterLeftToJoe, ArbiterSuspended, ArbiterUnavailable}
 
 // Bounds on the proposal, the answer and the sessions.
 const (
@@ -414,7 +415,8 @@ type arbiterState struct {
 	retry map[arbiterHead]time.Time
 	// shown is the outcome the PR comment shows for a head; a nil entry
 	// records that the audit store has none.
-	shown map[arbiterHead]*ArbiterOutcome
+	shown            map[arbiterHead]*ArbiterOutcome
+	renderedApproval map[arbiterHead]string
 	// asked lists the heads of a PR that got a session.
 	asked map[prKey][]string
 	// live is the session of the task arbitrate waits on, which the
@@ -514,6 +516,7 @@ func (e *Engine) pruneArbiter() {
 	for key := range e.arb.shown {
 		if !open[key.prKey] {
 			delete(e.arb.shown, key)
+			delete(e.arb.renderedApproval, key)
 		}
 	}
 	for key := range e.arb.asked {
@@ -538,6 +541,22 @@ func (e *Engine) superseded(b *Binding, pr github.PullRequest) bool {
 	return head != "" && head != pr.HeadSHA
 }
 
+// effectiveDecision consults current authority even for previously recorded approvals.
+func (e *Engine) effectiveDecision(ctx context.Context, outcome string) (string, error) {
+	if authority, ok := e.cfg.ArbiterAudit.(interface {
+		arbiterSuspended(context.Context) (bool, error)
+	}); ok && outcome == ArbiterAllow {
+		blocked, err := authority.arbiterSuspended(ctx)
+		if err != nil {
+			return ArbiterUnavailable, err
+		}
+		if blocked {
+			return ArbiterSuspended, nil
+		}
+	}
+	return outcome, nil
+}
+
 // arbitrate asks the arbiter about a head with weakening deltas and returns
 // the public part of its record, or nil when there is nothing to record: the
 // arbiter is off, the head is not one it may be asked about, the head
@@ -551,13 +570,13 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 	}
 	e.keepRootIfUnset()
 	key := arbiterHead{prKey{b.Name, pr.Number}, pr.HeadSHA}
-	decided := false
+	countDecision := ""
 	defer func() {
 		if recover() != nil {
-			out, decided = &ArbiterOutcome{Decision: ArbiterUnavailable}, true
+			out, countDecision = &ArbiterOutcome{Decision: ArbiterUnavailable}, ArbiterUnavailable
 		}
-		if out != nil && decided {
-			e.m.ArbiterDecisions.WithLabelValues(b.Name, out.Decision).Inc()
+		if countDecision != "" {
+			e.m.ArbiterDecisions.WithLabelValues(b.Name, countDecision).Inc()
 		}
 	}()
 	if !mayWeaken(in) {
@@ -577,7 +596,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 		e.arb.mu.Lock()
 		e.arb.retry[key] = e.cfg.Now().Add(arbiterRetryAfter)
 		e.arb.mu.Unlock()
-		decided = true
+		countDecision = ArbiterUnavailable
 		return &ArbiterOutcome{Decision: ArbiterUnavailable}
 	}
 	if e.cfg.ArbiterAudit == nil {
@@ -604,7 +623,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 		l.InfoContext(ctx, "arbiter recorded", "mode", "observe", "decision", record.Outcome, "evidence_kind", record.EvidenceKind,
 			"invalid", record.Invalid, "task", record.TaskID, "fidelity_deltas", len(proposal.Fidelity), "invariant_rows", len(proposal.Rows),
 			"left_to_joe", left)
-		decided = true
+		countDecision = record.Outcome
 		return &ArbiterOutcome{Decision: record.Outcome, EvidenceKind: record.EvidenceKind}
 	}
 	if proposal.empty() {
@@ -707,7 +726,11 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 	record.TaskID, record.SessionID, record.State, record.Reply = t.ID, t.ContextID, t.Status.State, reply
 	record.Outcome, record.Invalid = ArbiterInvalid, invalid
 	if invalid == "" {
-		record.Outcome, record.EvidenceKind, record.EvidenceRef, record.Reason = answer.Decision, answer.EvidenceKind, answer.EvidenceRef, answer.Reason
+		decision, err := e.effectiveDecision(ctx, answer.Decision)
+		if err != nil {
+			return unavailable("authority_read")
+		}
+		record.Outcome, record.EvidenceKind, record.EvidenceRef, record.Reason = decision, answer.EvidenceKind, answer.EvidenceRef, answer.Reason
 	}
 	// Keep the whole reply before its session goes. Never log it.
 	out = save()
@@ -885,6 +908,18 @@ func (e *Engine) withArbiterBlock(b *Binding, pr github.PullRequest, body string
 			}
 			e.arb.mu.Unlock()
 		}
+	}
+	if out != nil {
+		decision, _ := e.effectiveDecision(context.Background(), out.Decision)
+		if out.Decision == ArbiterAllow {
+			e.arb.mu.Lock()
+			if e.arb.renderedApproval == nil {
+				e.arb.renderedApproval = make(map[arbiterHead]string)
+			}
+			e.arb.renderedApproval[key] = decision
+			e.arb.mu.Unlock()
+		}
+		out = &ArbiterOutcome{Decision: decision, EvidenceKind: out.EvidenceKind}
 	}
 	block := arbiterComment(out)
 	if block == "" || len(body)+len(block)+1 > maxComment {
