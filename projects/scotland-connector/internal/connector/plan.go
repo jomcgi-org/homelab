@@ -213,11 +213,12 @@ func has(list []string, v string) bool {
 // walkCandidate is a walk ranked by its verdict before its option is built:
 // building every option would format a reason for walks that are dropped.
 type walkCandidate struct {
-	access *WalkAccess
-	w      *walks.Walk
-	rank   int
-	good   int
-	dist   float64
+	access             *WalkAccess
+	startFrom, startBy time.Time
+	w                  *walks.Walk
+	rank               int
+	good               int
+	dist               float64
 }
 
 func (a walkCandidate) better(b walkCandidate) bool {
@@ -270,7 +271,8 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 				}
 				continue
 			}
-			c.access = accessFor(access, w, w.Assess(d, ds.HourlyUntil).StartFrom)
+			assessment := w.Assess(d, ds.HourlyUntil)
+			c.access, c.startFrom, c.startBy = accessFor(access, w, assessment.StartFrom, assessment.StartBy)
 			if c.access == nil {
 				continue
 			}
@@ -324,7 +326,11 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	out := make([]WalkOption, len(top))
 	for i, c := range top {
 		out[i], _ = walkOption(ds, c.w, day, now, ask)
-		out[i].Access = c.access
+		if c.access != nil {
+			out[i].Access = c.access
+			out[i].StartFrom = timep(c.startFrom)
+			out[i].StartBy = timep(c.startBy)
+		}
 		km := round(c.dist, 1)
 		out[i].FromPointKm = &km
 	}
@@ -568,22 +574,32 @@ type WalkAccess struct {
 	Note     string   `json:"note"`
 }
 
-func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, start time.Time) *WalkAccess {
+func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, start, end time.Time) (*WalkAccess, time.Time, time.Time) {
 	stop := snapshot.Walks[w.ID]
 	local := start.In(lightLondon)
-	kind := "weekday"
-	if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
-		kind = strings.ToLower(local.Weekday().String())
-	}
-	day := stop.Days[kind]
+	day := stop.Days[local.Format(time.DateOnly)]
 	if stop.ID == "" || len(day.Routes) == 0 {
-		return nil
+		return nil, start, end
 	}
 	date := local.Format(time.DateOnly) + " "
 	arrival, err := time.ParseInLocation(time.DateTime, date+day.Arrival, lightLondon)
 	departure, err2 := time.ParseInLocation(time.DateTime, date+day.Departure, lightLondon)
-	if err != nil || err2 != nil || !arrival.Before(start) || !departure.After(start.Add(time.Duration(w.DurationH*float64(time.Hour)))) {
-		return nil
+	if err != nil || err2 != nil {
+		return nil, start, end
 	}
-	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}
+	// Estimate each stop-to-trailhead transfer at 4 km/h. Round inward to
+	// whole minutes so neither bus coincides with the required transfer.
+	transfer := time.Duration(stop.Distance / 4000 * float64(time.Hour))
+	earliest := arrival.Add(transfer).Truncate(time.Minute).Add(time.Minute)
+	latest := departure.Add(-transfer - time.Duration(w.DurationH*float64(time.Hour)) - time.Nanosecond).Truncate(time.Minute)
+	if earliest.After(start) {
+		start = earliest
+	}
+	if latest.Before(end) {
+		end = latest
+	}
+	if start.After(end) {
+		return nil, start, end
+	}
+	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}, start, end
 }

@@ -91,16 +91,13 @@ func stopDistance(a, b, c, d float64) float64 {
 
 func transportSummary(z *zip.Reader, walks []walk, start time.Time) (map[string]busStop, error) {
 	dates := [7]string{}
-	types := [7]string{}
+	serviceDates := [7]string{}
 	week := [7]string{}
 	for i := range dates {
 		day := start.AddDate(0, 0, i)
 		dates[i] = day.Format("20060102")
 		week[i] = strings.ToLower(day.Weekday().String())
-		types[i] = "weekday"
-		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
-			types[i] = week[i]
-		}
+		serviceDates[i] = day.Format(time.DateOnly)
 	}
 	services := map[string]byte{}
 	err := table(z, "calendar", true, "service_id start_date end_date monday tuesday wednesday thursday friday saturday sunday", func(v func(string) string) error {
@@ -195,14 +192,14 @@ func transportSummary(z *zip.Reader, walks []walk, start time.Time) (map[string]
 			return nil
 		}
 		t := trips[v("trip_id")]
-		for i, kind := range types {
+		for i, date := range serviceDates {
 			if t.mask&(1<<i) == 0 {
 				continue
 			}
-			day := days[kind]
+			day := days[date]
 			if day == nil {
 				day = &busDay{}
-				days[kind] = day
+				days[date] = day
 			}
 			first, last := v("arrival_time"), v("departure_time")
 			if len(first) == 7 {
@@ -280,7 +277,7 @@ func publishTransport(ctx context.Context, c *r2.Client, bucket string) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(map[string]any{"walks": summary, "source": "BODS Scotland (OGL)", "generated_at": now})
+	body, err := json.Marshal(map[string]any{"schema_version": 2, "walks": summary, "source": "BODS Scotland (OGL)", "generated_at": now})
 	if err != nil {
 		return err
 	}

@@ -1072,16 +1072,21 @@ func TestCarFreePlan(t *testing.T) {
 	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
 		t.Fatal(d)
 	}
-	snapshot := &walks.AccessSnapshot{Generated: fixture.Now, Walks: map[string]walks.BusStop{}}
+	snapshot := &walks.AccessSnapshot{Version: 2, Generated: fixture.Now, Walks: map[string]walks.BusStop{}}
 	svc.AccessData = func() *walks.AccessSnapshot { return snapshot }
 	if d := run(); len(d.Walks) != 0 || strings.Contains(d.WalkNote, "unknown") {
 		t.Fatal(d)
 	}
-	snapshot.Walks["wh-meall-a-bhuachaille"] = walks.BusStop{ID: "s1", Name: "Trailhead", Days: map[string]walks.BusDay{"weekday": {Arrival: "07:00:00", Departure: "19:00:00", Routes: []string{"12"}}}}
+	snapshot.Walks["wh-meall-a-bhuachaille"] = walks.BusStop{ID: "s1", Name: "Trailhead", Days: map[string]walks.BusDay{"2026-10-20": {Arrival: "07:00:00", Departure: "19:00:00", Routes: []string{"12"}}}}
 	d := run()
 	if len(d.Walks) != 1 || d.Walks[0].Access == nil || d.Walks[0].Access.Stop != "Trailhead" {
 		t.Fatal(d)
 	}
+	snapshot.Version = 0
+	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+	snapshot.Version = 2
 	snapshot.Generated = fixture.Now.AddDate(0, 0, -7)
 	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
 		t.Fatal(d)

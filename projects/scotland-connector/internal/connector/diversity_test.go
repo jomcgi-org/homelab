@@ -114,11 +114,21 @@ func TestThirdWalkIncludesSubstantialClimbPeer(t *testing.T) {
 	}
 }
 
-func TestAccessDayType(t *testing.T) {
+func TestAccessServiceDateAndStartWindow(t *testing.T) {
 	w := walks.Walk{ID: "walk", DurationH: 4}
-	snapshot := &walks.AccessSnapshot{Walks: map[string]walks.BusStop{"walk": {ID: "s1", Name: "Trailhead", Days: map[string]walks.BusDay{"weekday": {Arrival: "07:00:00", Departure: "19:00:00", Routes: []string{"12"}}}}}}
-	monday := time.Date(2026, 10, 19, 9, 0, 0, 0, lightLondon)
-	if accessFor(snapshot, &w, monday) == nil || accessFor(snapshot, &w, monday.AddDate(0, 0, -1)) != nil {
-		t.Fatal("weekday-only timetable matched the wrong days")
+	snapshot := &walks.AccessSnapshot{Walks: map[string]walks.BusStop{"walk": {ID: "s1", Distance: 1000, Days: map[string]walks.BusDay{"2026-10-20": {Arrival: "09:00:00", Departure: "15:00:00", Routes: []string{"12"}}}}}}
+	tuesday := time.Date(2026, 10, 20, 8, 0, 0, 0, lightLondon)
+	for _, offset := range []int{-2, -1, 0} {
+		start := tuesday.AddDate(0, 0, offset)
+		a, from, by := accessFor(snapshot, &w, start, start.Add(3*time.Hour))
+		if offset != 0 {
+			if a != nil {
+				t.Fatal("unexpected service", start)
+			}
+			continue
+		}
+		if a == nil || from.In(lightLondon).Format("15:04") != "09:16" || by.In(lightLondon).Format("15:04") != "10:44" {
+			t.Fatal(a, from, by)
+		}
 	}
 }
