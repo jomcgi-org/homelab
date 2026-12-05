@@ -1762,7 +1762,8 @@ connector:
   # rules relax, narrow or escalate once per hold; no answer within
   # `timeout` escalates. Hard limits escalate in code. On, it also sets the
   # reviewer's holdRulings, so the goal check trusts a relax ruling's issue
-  # comment for the criteria it names. Needs arbiter.enabled.
+  # comment for the criteria it names. It stays off while arbiter.enabled
+  # is off.
   holdArbiter:
     enabled: false
     timeout: 15m
