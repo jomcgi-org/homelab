@@ -217,12 +217,6 @@ type delivery struct {
 
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
-	// This aggregate rule has one instance. Prometheus reports when it
-	// became pending, while the webhook reports when it started firing.
-	scrapeDown := a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing"
-	if scrapeDown {
-		key = deliveryKey{fingerprint: "prometheus/AlertmanagerScrapeDown", status: a.Status}
-	}
 	var pending *delivery
 	if key.fingerprint != "" {
 		r.mu.Lock()
@@ -232,8 +226,7 @@ func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 				delete(r.delivered, k)
 			}
 		}
-		// A scrape outage that began after our last post is a new incident.
-		if sentAt, ok := r.delivered[key]; ok && !(scrapeDown && a.StartsAt.After(sentAt)) {
+		if _, ok := r.delivered[key]; ok {
 			r.mu.Unlock()
 			r.skipped.Add(1)
 			return nil
@@ -305,7 +298,13 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	failed := false
 	for _, a := range batch.Alerts {
-		if err := r.deliverOnce(req.Context(), a); err != nil {
+		// Both paths use the Prometheus pending start to identify this outage.
+		if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
+			err = r.pollScrapeDown(req.Context())
+		} else {
+			err = r.deliverOnce(req.Context(), a)
+		}
+		if err != nil {
 			log.Print(err)
 			failed = true
 		}
@@ -350,8 +349,9 @@ func (r *relay) pollScrapeDown(ctx context.Context) error {
 	for _, rule := range result.Data.Alerts {
 		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
 			return r.deliverOnce(ctx, alert{
-				Status:   rule.State,
-				StartsAt: rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
+				Fingerprint: "prometheus/AlertmanagerScrapeDown",
+				Status:      rule.State,
+				StartsAt:    rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
 			})
 		}
 	}
