@@ -21,9 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -326,13 +328,14 @@ type Config struct {
 
 // Engine runs the reviewer.
 type Engine struct {
-	cfg   Config
-	gh    GitHub
-	tasks Tasks
-	m     *metrics.Metrics
-	log   *slog.Logger
-	rules map[string]bool
-	epoch string
+	rolePolicy fs.FS
+	cfg        Config
+	gh         GitHub
+	tasks      Tasks
+	m          *metrics.Metrics
+	log        *slog.Logger
+	rules      map[string]bool
+	epoch      string
 
 	// modelSlot queues independent model checks: the sidecar runs one at a
 	// time, so concurrent reviews wait here instead of on its busy reply.
@@ -535,7 +538,8 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		rules[strings.ToLower(r)] = true
 	}
 	return &Engine{
-		cfg: cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
+		rolePolicy: os.DirFS("/etc/factory-reviewer"),
+		cfg:        cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
 		cleanupRequests: make(map[int64]cleanupRequest), cleanupChecks: make(map[int64]cleanupCheck), cleanupSlots: make(chan struct{}, cfg.Concurrency),
 		inflight: map[headKey]*running{}, parked: map[headKey]*parkedRoot{}, pendingHolds: map[headKey]*github.CheckRun{}, contexts: map[string]*heldContext{}, recoveries: map[prKey]recovery{}, rootScans: map[prKey]rootScan{},
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
@@ -1447,6 +1451,9 @@ func (e *Engine) Reasons(ctx context.Context, repo string, number int, head stri
 			}
 			if goalKey(fresh) == "" || goalKey(fresh) != st.GoalKey || issueDigest(fresh) != st.IssueDigest {
 				return GoalReasons{}, false, nil // The issue changed; the next check answers.
+			}
+			if !e.rolePolicyCurrent(st.Goal) {
+				return GoalReasons{}, false, nil
 			}
 			return selectedReasons(audit, repo, number, head, st.GoalKey, st.Goal)
 		}

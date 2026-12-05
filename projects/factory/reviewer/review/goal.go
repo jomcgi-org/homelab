@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -224,6 +223,19 @@ var errGoalAnswer = errors.New("the goal check's answer is not valid")
 
 func goalVerdict(v string) bool {
 	return v == goalMet || v == goalNotMet || v == goalUnclear || v == goalLive
+}
+
+func (e *Engine) loadRolePolicy(l *slog.Logger) ([]acceptance.Criterion, string) {
+	checks, policyDigest := acceptance.LoadWithDigest(e.rolePolicy, "coder", l)
+	if policyDigest == "" {
+		policyDigest = unavailableRolePolicy
+	}
+	return checks, policyDigest
+}
+
+func (e *Engine) rolePolicyCurrent(goal *GoalCheck) bool {
+	_, digest := e.loadRolePolicy(e.log)
+	return goal.RolePolicyDigest == digest
 }
 
 const unavailableRolePolicy = "unavailable"
@@ -652,10 +664,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			candidates = append(candidates, f)
 		}
 	}
-	checks, policyDigest := acceptance.LoadWithDigest(os.DirFS("/etc/factory-reviewer"), "coder", l)
-	if policyDigest == "" {
-		policyDigest = unavailableRolePolicy
-	}
+	checks, policyDigest := e.loadRolePolicy(l)
 	in.roleChecks = checks
 	if g := in.goal; g != nil && g.RolePolicyDigest == policyDigest && g.Head == pr.HeadSHA && g.Digest == digest && len(candidates) == 0 {
 		return g

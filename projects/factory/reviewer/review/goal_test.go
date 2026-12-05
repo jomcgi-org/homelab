@@ -788,6 +788,16 @@ func TestGoalCheckRunsOncePerHeadAndEvidence(t *testing.T) {
 	api.issue.Description = "Changed criteria"
 	e.Tick(ctx)
 	review(2)
+	e.rolePolicy = fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+	if _, ok, err := e.Reasons(ctx, h.cfg.Bindings[0].repo(), 7, shaA); ok || err != nil {
+		t.Fatalf("obsolete reasons: %v %v", ok, err)
+	}
+	h.k.goal = "CODER-1 met\n" + h.k.goal
+	e.Tick(ctx)
+	review(3)
+	if _, ok, err := e.Reasons(ctx, h.cfg.Bindings[0].repo(), 7, shaA); !ok || err != nil {
+		t.Fatalf("fresh reasons: %v %v", ok, err)
+	}
 }
 
 // A later head keeps an earlier not_met at its severity when the goal check
