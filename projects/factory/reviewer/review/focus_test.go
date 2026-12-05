@@ -183,6 +183,16 @@ func TestFocusedHeadUpdateAcrossRepositories(t *testing.T) {
 	check(false, second.repo(), otherHead, testRepo, newHead)
 	e.Tick(ctx)
 	check(true, testRepo, newHead, second.repo(), otherHead)
+
+	// Both repositories have a new head for PR 8. A ticket wake names
+	// only the second repository, so the first observation must survive.
+	firstPush, secondPush := sha40('d'), sha40('e')
+	h.gh.push(8, firstPush)
+	other.push(8, secondPush)
+	if !e.TickFocus(ctx, Focus{ByRepository: map[string]map[int]bool{second.repo(): {8: true}}}) {
+		t.Fatal("repository-scoped reply pass was incomplete")
+	}
+	check(false, testRepo, newHead, second.repo(), secondPush)
 }
 
 func TestServedQueueAcrossReconcileRetry(t *testing.T) {
