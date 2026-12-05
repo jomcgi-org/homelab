@@ -43,6 +43,9 @@ drawings about 600 pixels wide and top-to-bottom Mermaid chains, because a
 ## House theme
 
 The renderer applies one theme to every image. The agent cannot replace it.
+Chart storytelling and diagram restraint follow `docs/visuals.md`; this
+renderer enforces the fixed opaque-white ground for Discord's light and dark
+themes.
 
 - `theme/mermaid.json` is the mmdr config: the `modern` preset with Inter,
   slate nodes and lines, and the chart palette for pie slices. Mermaid

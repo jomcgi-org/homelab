@@ -133,6 +133,10 @@ component. These stay, for these reasons (HOME-965):
 ## Rules
 
 - Use the theme tokens for colour and spacing.
+- Follow `docs/visuals.md` for charts and diagrams (claim titles with key
+  numbers, zero-baseline bars, rate normalization, visible gaps and
+  uncertainty, direct labels, and small multiples past two or three series),
+  keeping `src/palette.css` tokens authoritative on the site.
 - A component may set custom properties at runtime. The pre-rendered HTML
   has no `style` attribute, and the sources have no inline style: the
   policy `style-src 'self'` blocks both.
