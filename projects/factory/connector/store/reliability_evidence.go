@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +41,7 @@ type ReliabilityEvidence struct {
 // ReliabilityReport is a candidate for Fable to verify against the checkout.
 // The board carries observations, never a verdict or a proof selection.
 type ReliabilityReport struct {
+	Kind        string `json:"kind"`
 	Source      string `json:"source"`
 	Scope       string `json:"scope"`
 	Observation string `json:"observation"`
@@ -59,7 +62,7 @@ func reliabilityReport(key, title string) (ReliabilityReport, bool) {
 			return ReliabilityReport{}, false
 		}
 	}
-	r := ReliabilityReport{Source: key, Scope: parts[1], Observation: parts[2]}
+	r := ReliabilityReport{Kind: parts[0], Source: key, Scope: parts[1], Observation: parts[2]}
 	switch parts[0] {
 	case "incident":
 		if len(parts) != 3 {
@@ -322,7 +325,7 @@ func (s *Store) ReliabilityEvidence(ctx context.Context, q ReliabilityEvidenceQu
 		}
 		if report, ok := reliabilityReport(key, title); ok {
 			e.Reports = append(e.Reports, report)
-			if strings.HasPrefix(title, "conform:") {
+			if report.Kind == "conform" {
 				e.Conform = "reported"
 				delete(e.Unavailable, "conform")
 			}
@@ -516,6 +519,12 @@ func (e *ReliabilityEvidence) Encode(max int) ([]byte, error) {
 		shrunk := false
 		for _, drop := range lists {
 			shrunk = drop() || shrunk
+		}
+		if c.Conform == "reported" && len(c.Reports) < len(e.Reports) && !slices.ContainsFunc(c.Reports, func(r ReliabilityReport) bool { return r.Kind == "conform" }) {
+			c.Conform = ValueUnavailable
+			c.Unavailable = make(map[string]string, len(e.Unavailable)+1)
+			maps.Copy(c.Unavailable, e.Unavailable)
+			c.Unavailable["conform"] = "conform evidence removed to fit snapshot size limit"
 		}
 		if !shrunk {
 			return nil, fmt.Errorf("reliability evidence: %d bytes without rows, limit %d", len(raw), max)

@@ -431,6 +431,9 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
     connector = _one(docs, "ConfigMap", "factory-connector", "factory")
     schedules = yaml.safe_load(connector["data"]["config.yaml"])["plannerSchedules"]
     [weekly] = [schedule for schedule in schedules if schedule.get("agent") == "fable"]
+    assert weekly["cron"] == "35 4 * * 1"
+    assert weekly["inputs"] == ["reliability-evidence"]
+    assert weekly["reproGate"] is True
     assert weekly["perRun"] == weekly["maxPerWeek"] == 2
     assert weekly["maxPerDay"] == weekly["maxDelegatedPerDay"] == 2
     assert planner(docs) == {

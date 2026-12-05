@@ -365,3 +365,17 @@ func TestFableFilesReliabilityEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestWeeklyFableFilesAtMostTwoProposals(t *testing.T) {
+	v := fableEnv(t, func(s *planner.Schedule) { s.PerRun, s.MaxPerDay, s.MaxPerWeek, s.MaxDelegatedPerDay = 2, 2, 2, 2 })
+	v.cron(900, planner.RunPromptPrefix+"fable")
+	v.tick(v.e)
+	proposals := []string{fableBug("lease:first"), fableBug("lease:second"), fableBug("lease:third")}
+	v.endPlannerTask(kagent.StateCompleted, "["+strings.Join(proposals, ",")+"]")
+	for range 5 {
+		v.tick(v.e)
+	}
+	if v.its.activationCreates != 2 {
+		t.Fatalf("filed %d proposals, want 2", v.its.activationCreates)
+	}
+}
