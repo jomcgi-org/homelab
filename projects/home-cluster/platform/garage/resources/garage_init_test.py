@@ -225,6 +225,16 @@ def test_discovery_rbac_and_garage_ingress():
 
     here = Path(__file__).parent
     bootstrap = list(yaml.safe_load_all((here / "bootstrap.yaml").read_text()))
+    writers = []
+    for doc in bootstrap:
+        if doc and doc["kind"] in ("Job", "CronJob"):
+            spec = doc["spec"]
+            template = spec.get("template") or spec["jobTemplate"]["spec"]["template"]
+            if any(
+                c["command"][-1] == "bootstrap" for c in template["spec"]["containers"]
+            ):
+                writers.append((doc["kind"], spec.get("concurrencyPolicy")))
+    assert writers == [("CronJob", "Forbid")]
     assert not any(
         doc and doc["kind"] in ("ClusterRole", "ClusterRoleBinding")
         for doc in bootstrap
