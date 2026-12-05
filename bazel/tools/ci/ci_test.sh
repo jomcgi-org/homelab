@@ -935,6 +935,7 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	mkdir -p "$workflow_root/projects/service/chart" "$workflow_root/projects/service/deploy"
 	printf 'version: 1.0.0\n' >"$workflow_root/projects/service/chart/Chart.yaml"
 	printf 'targetRevision: 1.0.0\n' >"$workflow_root/projects/service/deploy/application.yaml"
+	touch "$workflow_root/projects/service/chart-mirror.json"
 	printf 'source\n' >"$workflow_root/source.py"
 	# The destination must be new for Git's default rename detection to hide
 	# source.py behind the allowed destination. This case catches that regression.
@@ -1120,6 +1121,7 @@ EOF
 		esac
 		case "$scenario" in
 		ordinary | handmade | formatter)
+			awk '/write-back-versions.sh/ {published=1} /mirror-chart.py push/ {charts=published} /mirror-cilium-images.sh/ {checked=charts} END {exit !checked}' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium validation must follow publication'
 			grep -q 'write-back-versions.sh' "$TRACE" || fail "workflow_${scenario}_publish" 'normal main publication was skipped'
 			;;
 		*)
@@ -1128,6 +1130,9 @@ EOF
 			fi
 			;;
 		esac
+		if [[ "$scenario" == pr-main || "$scenario" == queue ]]; then
+			grep -q 'tool .*mirror-cilium-images.sh' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium mirror validation was skipped'
+		fi
 		case "$scenario" in
 		qualifying | chart-only | app-only | multi-project)
 			if ! grep -q '^bazel test\|push_all\|push-changed.sh\|write-back-versions.sh\|gazelle_python_manifest' "$TRACE"; then

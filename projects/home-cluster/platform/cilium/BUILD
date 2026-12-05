@@ -24,6 +24,9 @@ py_test(
         "application.yaml",
         "chart-mirror.json",
         "//projects/home-cluster:bootstrap-gitops.sh",
+        "check-images.sh",
+        "images.lock",
+        "//bazel/helm:mirror-cilium-images.sh",
     ],
     deps = ["@pip//pyyaml"],
 )
