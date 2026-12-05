@@ -885,7 +885,9 @@ func (s *Store) Block(ctx context.Context, q Querier, w *WorkItem, class, reason
 		return false, err
 	}
 	res, err := q.ExecContext(ctx, `
-		INSERT INTO grant_block (scope, class, reason) VALUES ($1, $2, $3)
+		INSERT INTO grant_block (scope, class, reason)
+		SELECT scope, $2, $3 FROM (VALUES ($1::text), (`+counterpartScopeSQL("$1::text")+`)) AS pair(scope)
+		WHERE scope IS NOT NULL ORDER BY scope
 		ON CONFLICT (scope) DO UPDATE SET class = $2, reason = $3, created_at = now(), cleared_at = NULL
 		WHERE grant_block.cleared_at IS NOT NULL
 			OR (grant_block.class = 'quota' AND EXCLUDED.class = 'credential')`,
@@ -914,16 +916,21 @@ func (s *Store) GrantBlocked(ctx context.Context, scope string) (bool, string, e
 func (s *Store) ClearGrantBlock(ctx context.Context, scope string) (bool, error) {
 	var n int64
 	err := s.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE grant_block SET cleared_at = now() WHERE scope = $1 AND cleared_at IS NULL`, scope)
-		if err != nil {
-			return err
-		}
-		if n, err = res.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `
-			UPDATE work_item SET state = 'active', blocked_class = NULL, blocked_reason = NULL, updated_at = now()
-			WHERE state = 'blocked' AND blocked_class IN ('credential','quota') AND 'kagent:' || kagent_namespace || '/' || kagent_agent = $1`, scope)
+		// An operator clearing one grant also clears its matching mirror.
+		// Preserve a different restriction if the operator is repairing parity.
+		err := tx.QueryRowContext(ctx, `
+			WITH cleared AS (
+				UPDATE grant_block g SET cleared_at = now() FROM grant_block requested
+				WHERE requested.scope = $1 AND requested.cleared_at IS NULL
+					AND g.scope IN ($1, `+counterpartScopeSQL("$1::text")+`)
+					AND g.cleared_at IS NULL AND g.class = requested.class AND g.reason = requested.reason
+				RETURNING g.scope
+			), released AS (
+				UPDATE work_item SET state = 'active', blocked_class = NULL, blocked_reason = NULL, updated_at = now()
+				WHERE state = 'blocked' AND blocked_class IN ('credential','quota')
+					AND 'kagent:' || kagent_namespace || '/' || kagent_agent IN (SELECT scope FROM cleared)
+			)
+			SELECT count(*) FROM cleared`, scope).Scan(&n)
 		return err
 	})
 	return n > 0, err
@@ -984,9 +991,12 @@ func (s *Store) ClearQuotaBlocks(ctx context.Context, writer *Writer, before tim
 		rows, err := tx.QueryContext(ctx, `
 			UPDATE grant_block g SET cleared_at = now()
 			WHERE g.class = 'quota' AND g.cleared_at IS NULL AND g.created_at < $1
+				AND NOT EXISTS (SELECT 1 FROM grant_block peer
+					WHERE peer.scope = `+counterpartScopeSQL("g.scope")+` AND peer.cleared_at IS NULL
+						AND (peer.class = 'credential' OR peer.created_at >= $1))
 				AND NOT EXISTS (SELECT 1 FROM work_item w
 					WHERE w.state = 'blocked' AND w.blocked_class = 'credential'
-						AND 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent = g.scope)
+						AND `+itemScope+` IN (g.scope, `+counterpartScopeSQL("g.scope")+`))
 			RETURNING g.scope`, before)
 		if err != nil {
 			return err
