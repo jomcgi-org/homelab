@@ -1,0 +1,17 @@
+[Unit]
+Description=Deliver arbiter notices and reconcile post-merge vetoes
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=factory-arbiter-notices
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Environment=JOURNAL=/var/lib/factory-arbiter-notices/decisions.sqlite
+EnvironmentFile=/etc/factory-arbiter-notices.env
+ExecStart=/opt/factory-arbiter-notices/venv/bin/python /opt/factory-arbiter-notices/reconcile.py
