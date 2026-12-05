@@ -397,7 +397,7 @@ def test_credential_provider_reads_only_granted_namespaces() -> None:
                     "resourceNames": [
                         "factory-workers-ai",
                         "github-git",
-                        "hindsight-coder",
+                        "hindsight-recall",
                     ],
                 }
             ]
@@ -1575,7 +1575,9 @@ def test_deployed_memory_bindings_and_prompts() -> None:
                 "name": "Authorization",
                 "valueFrom": {
                     "type": "Secret",
-                    "name": f"hindsight-{role}",
+                    "name": "hindsight-recall"
+                    if role == "coder"
+                    else f"hindsight-{role}",
                     "key": "token",
                 },
             }
@@ -1588,13 +1590,22 @@ def test_deployed_memory_bindings_and_prompts() -> None:
         ]
         assert agents
         for agent in agents:
-            assert (prompt in agent["systemPrompt"]) == (ns in roles)
+            assert (prompt in agent["systemPrompt"]) == (
+                roles.get(ns) in {"planner", "fable", "arbiter"}
+            )
             memory = [
                 t["mcp"]["tools"]
                 for t in agent.get("tools", [])
                 if t.get("mcp", {}).get("server", {}).get("name") == "memory"
             ]
-            assert memory == ([["recall", "retain"]] if ns in roles else [])
+            expected = {
+                "coder": [["recall"]],
+                "reviewer": [["recall"]],
+                "arbiter": [["retain"]],
+            }
+            assert memory == expected.get(
+                roles.get(ns), [["recall", "retain"]] if ns in roles else []
+            )
 
 
 def test_egress_gateway_reaches_hindsight() -> None:

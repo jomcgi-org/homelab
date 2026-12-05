@@ -32,7 +32,7 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $cutover := and (not (empty $r.memory)) (eq $r.name "homelab") (eq $r.memory.secret "hindsight-mcp") }}
 {{- if $r.memory }}
 {{- $roleMemory := eq (include "factory.retainEnabled" $r) "true" }}
-{{- $secret := ternary (ternary "hindsight-coder" "hindsight-recall" $roleMemory) $r.memory.secret $cutover }}
+{{- $secret := ternary "hindsight-recall" $r.memory.secret $cutover }}
 {{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (ternary $r.memory.tools (list "recall") $roleMemory)) }}
 {{- end }}
 {{- range $r.mcpServers }}

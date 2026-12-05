@@ -253,7 +253,7 @@ spec:
       tools:
         - mcp:
             server: {kind: RemoteMCPServer, name: memory}
-            tools: [recall, retain]
+            tools: {{ ternary (list "retain") (list "recall" "retain") (eq .name "arbiter") | toJson }}
       systemPrompt: {{ printf "%s\n%s" (ternary (printf "%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt")) $v.systemPrompt (eq .name "fable")) ($.Files.Get "files/retain-prompt.txt") | quote }}
   harnessRef:
     name: claude

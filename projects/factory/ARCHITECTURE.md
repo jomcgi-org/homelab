@@ -271,7 +271,7 @@ route can therefore send unpublished findings to Workers AI in a prompt.
 
 ### Memory
 
-The homelab coder, planner, reviewer, Fable and Arbiter can recall and retain during a run. When the submitted head merges, the
+The homelab coder and reviewer can recall, planner and Fable can recall and retain, and Arbiter can retain during a run. When the submitted head merges, the
 connector retains its lesson. [Factory memory](memory.md) covers the coding
 binding, bank configuration and recovery procedure.
 

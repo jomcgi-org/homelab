@@ -177,7 +177,7 @@ def test_enabled_renders_one_agent_at_the_highest_effort_and_nothing_else():
         {
             "mcp": {
                 "server": {"kind": "RemoteMCPServer", "name": "memory"},
-                "tools": ["recall", "retain"],
+                "tools": ["retain"],
             }
         }
     ]

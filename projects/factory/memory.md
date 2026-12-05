@@ -1,7 +1,7 @@
 # Factory memory
 
 The homelab coder, planner, reviewer, Fable and Arbiter use separate tokens
-for RemoteMCPServer `memory` on bank `homelab`. Each can recall and retain.
+for RemoteMCPServer `memory` on bank `homelab`. Coder and reviewer can recall, planner and Fable can recall and retain, and Arbiter can retain.
 Hindsight wraps recalled text in an untrusted block. A final result may end with one lesson line of up to 5 lessons
 ([format](lessons/lessons.go)), which the connector checks:
 
@@ -108,7 +108,7 @@ calls per rolling hour. The recall-only coder binding has a cap of zero.
 The single Hindsight process counts admitted calls, including downstream
 failures, and starts a new window on restart. Connector writes keep their tags.
 
-Each role has a separate ten-call hourly cap. On a fresh install the factory
+Each write-enabled role has a separate ten-call hourly cap. On a fresh install the factory
 chart creates the namespaces, hindsight-agents supplies the Secret placeholders
 and writer RBAC, and Hindsight's key Jobs generate and distribute the tokens.
 The gateway injects each token for its namespace. Reverting both applications

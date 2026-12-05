@@ -119,11 +119,11 @@ spec:
                   "AUDITOR_TOKEN": {"bank": "homelab", "role": "auditor", "retainPerHour": 0, "tools": ["list_memories", "invalidate_memory"]},
                   "HOMELAB_MCP_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 10, "tools": ["recall", "retain"]},
                   "HOMELAB_RECALL_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 0, "tools": ["recall"]},
-                  "CODER_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 10, "tools": ["recall", "retain"]},
-                  "REVIEWER_TOKEN": {"bank": "homelab", "role": "reviewer", "retainPerHour": 10, "tools": ["recall", "retain"]},
+                  "CODER_TOKEN": {"bank": "homelab", "role": "coder", "retainPerHour": 0, "tools": ["recall"]},
+                  "REVIEWER_TOKEN": {"bank": "homelab", "role": "reviewer", "retainPerHour": 0, "tools": ["recall"]},
                   "PLANNER_TOKEN": {"bank": "homelab", "role": "planner", "retainPerHour": 10, "tools": ["recall", "retain"]},
                   "FABLE_TOKEN": {"bank": "homelab", "role": "fable", "retainPerHour": 10, "tools": ["recall", "retain"]},
-                  "ARBITER_TOKEN": {"bank": "homelab", "role": "arbiter", "retainPerHour": 10, "tools": ["recall", "retain"]}
+                  "ARBITER_TOKEN": {"bank": "homelab", "role": "arbiter", "retainPerHour": 10, "tools": ["retain"]}
                 }
             - name: CODER_TOKEN
               valueFrom:

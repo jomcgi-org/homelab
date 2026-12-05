@@ -190,8 +190,12 @@ def test_role_tokens_match_their_capped_bank_bindings(keys):
         assert bindings[name] == {
             "bank": "homelab",
             "role": role,
-            "tools": ["recall", "retain"],
-            "retainPerHour": 10,
+            "tools": {
+                "coder": ["recall"],
+                "reviewer": ["recall"],
+                "arbiter": ["retain"],
+            }.get(role, ["recall", "retain"]),
+            "retainPerHour": 0 if role in {"coder", "reviewer"} else 10,
         }
         assert env[name]["secretKeyRef"] == {
             "name": "hindsight-keys",

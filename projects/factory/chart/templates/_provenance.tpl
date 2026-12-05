@@ -1,8 +1,6 @@
-{{/* Only the five deployed identities have provisioned retain credentials.
-     Fable and Arbiter use their dedicated invariant-agent template. */}}
+{{/* Fable and Arbiter use their dedicated invariant-agent template. */}}
 {{- define "factory.retainEnabled" -}}
-{{- $credentials := dict "factory-r-homelab" "hindsight-mcp" "factory-r-homelab-review" "hindsight-reviewer" "factory-r-homelab-planner" "hindsight-planner" -}}
-{{- if and .memory (eq .name "homelab") (eq (get $credentials .namespace) .memory.secret) (has "retain" .memory.tools) -}}true{{- end -}}
+{{- if and .memory (eq .name "homelab") (eq .namespace "factory-r-homelab-planner") (eq .memory.secret "hindsight-planner") (has "retain" .memory.tools) -}}true{{- end -}}
 {{- end -}}
 
 {{/* One rendering for the Agent and its dispatch provenance. */}}

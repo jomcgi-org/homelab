@@ -15,7 +15,7 @@
 {{- /* Only the review Harness takes a workload image (HOME-530). */}}
 {{- $_ := set $binding "workloadImage" $.Values.reviewer.harnessImage }}
 {{- if and $r.memory (eq $r.namespace "factory-r-homelab") (eq $binding.namespace "factory-r-homelab-review") (has "retain" $r.memory.tools) }}
-{{- $_ := set $binding "memory" (dict "url" $r.memory.url "secret" "hindsight-reviewer" "tools" $r.memory.tools) }}
+{{- $_ := set $binding "memory" (dict "url" $r.memory.url "secret" "hindsight-reviewer" "tools" (list "recall")) }}
 {{- end }}
 {{- toJson $binding }}
 {{- end }}
