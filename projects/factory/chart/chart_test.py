@@ -1560,7 +1560,6 @@ def test_deployed_memory_bindings_and_prompts() -> None:
         "factory-r-homelab-review": "reviewer",
         "factory-r-homelab-planner": "planner",
         "factory-fable": "fable",
-        "factory-arbiter": "arbiter",
     }
     servers = {
         d["metadata"]["namespace"]: d["spec"]
@@ -1582,7 +1581,7 @@ def test_deployed_memory_bindings_and_prompts() -> None:
                 },
             }
         ]
-    for ns in [*roles, "factory-intsec"]:
+    for ns in [*roles, "factory-intsec", "factory-arbiter"]:
         agents = [
             d["spec"]["template"]["inline"]
             for d in docs
@@ -1591,7 +1590,7 @@ def test_deployed_memory_bindings_and_prompts() -> None:
         assert agents
         for agent in agents:
             assert (prompt in agent["systemPrompt"]) == (
-                roles.get(ns) in {"planner", "fable", "arbiter"}
+                roles.get(ns) in {"planner", "fable"}
             )
             memory = [
                 t["mcp"]["tools"]
@@ -1601,7 +1600,6 @@ def test_deployed_memory_bindings_and_prompts() -> None:
             expected = {
                 "coder": [["recall"]],
                 "reviewer": [["recall"]],
-                "arbiter": [["retain"]],
             }
             assert memory == expected.get(
                 roles.get(ns), [["recall", "retain"]] if ns in roles else []

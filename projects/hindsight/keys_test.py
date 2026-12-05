@@ -110,7 +110,6 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
         ("factory-r-homelab-review", "hindsight-reviewer"),
         ("factory-r-homelab-planner", "hindsight-planner"),
         ("factory-fable", "hindsight-fable"),
-        ("factory-arbiter", "hindsight-arbiter"),
     ]
     api.writes.clear()
     script.main("agents")
@@ -183,7 +182,8 @@ def test_role_tokens_match_their_capped_bank_bindings(keys):
     deployment = manifest("resources/hindsight.yaml", "Deployment")
     _, env = container_env(deployment["spec"]["template"]["spec"])
     bindings = json.loads(env["MCP_BINDINGS"])
-    roles = ("coder", "reviewer", "planner", "fable", "arbiter")
+    assert "ARBITER_TOKEN" not in bindings
+    roles = ("coder", "reviewer", "planner", "fable")
     tokens = set()
     for role in roles:
         name = role.upper() + "_TOKEN"
@@ -193,7 +193,6 @@ def test_role_tokens_match_their_capped_bank_bindings(keys):
             "tools": {
                 "coder": ["recall"],
                 "reviewer": ["recall"],
-                "arbiter": ["retain"],
             }.get(role, ["recall", "retain"]),
             "retainPerHour": 0 if role in {"coder", "reviewer"} else 10,
         }

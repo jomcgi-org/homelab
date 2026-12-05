@@ -1,7 +1,7 @@
 # Factory memory
 
-The homelab coder, planner, reviewer, Fable and Arbiter use separate tokens
-for RemoteMCPServer `memory` on bank `homelab`. Coder and reviewer can recall, planner and Fable can recall and retain, and Arbiter can retain.
+The homelab coder, planner, reviewer and Fable use separate tokens
+for RemoteMCPServer `memory` on bank `homelab`. Coder and reviewer can recall, planner and Fable can recall and retain, and Arbiter has no memory binding.
 Hindsight wraps recalled text in an untrusted block. A final result may end with one lesson line of up to 5 lessons
 ([format](lessons/lessons.go)), which the connector checks:
 

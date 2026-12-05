@@ -42,7 +42,6 @@ CONSUMERS = {
     "reviewer-token": ("factory-r-homelab-review", "hindsight-reviewer"),
     "planner-token": ("factory-r-homelab-planner", "hindsight-planner"),
     "fable-token": ("factory-fable", "hindsight-fable"),
-    "arbiter-token": ("factory-arbiter", "hindsight-arbiter"),
 }
 FIELDS = ("tenant-api-key", *CONSUMERS)
 

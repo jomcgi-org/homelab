@@ -34,7 +34,6 @@ SECRET_VALUES = {
     "reviewer-token": "v" * 64,
     "planner-token": "c" * 64,
     "fable-token": "d" * 64,
-    "arbiter-token": "e" * 64,
 }
 
 
