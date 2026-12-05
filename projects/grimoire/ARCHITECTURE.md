@@ -164,7 +164,6 @@ flowchart LR
   proof --> corpus[corpus service on, route off]
   private --> corpus
   corpus -->|in-cluster smoke test| route[route on]
-  route --> redirects[legacy path redirects]
 ```
 
 1. Restore the dump with the [runbook](deploy/README.md#restore-a-dump). The Job compares foreign keys, pgvector indexes and the source inventory.
@@ -172,7 +171,7 @@ flowchart LR
 2. Copy the run's objects to `grimoire-private` and compare each with `SHA256SUMS` ([HOME-1827](https://factory-plan.jomcgi.dev/factory/issue/HOME-1827)).
 3. Restore a factory backup of the restored database and compare its inventory ([runbook](deploy/README.md#restore-a-backup)).
 4. Turn a service on with its route off. Check representative vector searches, reader links and images in the cluster.
-5. Turn its route on. Confirm the access boundaries on the production host, then add the legacy path redirects.
+5. Turn its route on. Confirm the access boundaries on the production host.
 
 Each service takes steps 4 and 5 on its own: the corpus first, then the campaign, operator and account tools. Enable writers and schedules once, after the campaign routes pass.
 
@@ -217,5 +216,5 @@ Tracked in [HOME-397](https://factory-plan.jomcgi.dev/factory/issue/HOME-397).
 Tracked in [HOME-398](https://factory-plan.jomcgi.dev/factory/issue/HOME-398). The hub code left main with `projects/monolith`.
 
 1. The restored database and the copied objects pass their checks, and a factory backup restores.
-2. Legacy deep links and access boundaries hold on the production hosts.
+2. Access boundaries hold on the production hosts.
 3. Factory ingestion, campaign writes and static playback work. Record path ownership for HOME-261.
