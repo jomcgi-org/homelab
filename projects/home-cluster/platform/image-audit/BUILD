@@ -67,6 +67,7 @@ py_test(
         "pod_image_digests_test.py",
     ],
     args = ["$(rootpath pod_image_digests_test.py)"],
+    data = ["//projects:home-cluster/platform/cloudnative-pg/resources/upstream/operator.yaml"],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",  # keep: imported by check_image_digests.py
