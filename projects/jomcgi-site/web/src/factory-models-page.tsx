@@ -225,6 +225,11 @@ export function FactoryModelsPage() {
   const stage = useRef<HTMLElement>(null);
   const [state, setState] = useState<DialState>(EMPTY);
   const [ticks, setTicks] = useState(true);
+  // The Astryx Switch positions its thumb with a style attribute, which the
+  // site CSP (style-src 'self') blocks in server HTML. Mount it after
+  // hydration, where React applies the style through the CSSOM.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const booted = useRef(false);
 
   const selected = state.selected ? NODES.get(state.selected) : undefined;
@@ -522,14 +527,18 @@ export function FactoryModelsPage() {
                 counterexample
               </li>
             </ul>
-            <Switch
-              label="Show a tick for each bug config"
-              value={ticks}
-              onChange={(on) => {
-                setTicks(on);
-                dial.current?.setTicks(on);
-              }}
-            />
+            <div className="models-ticks">
+              {hydrated ? (
+                <Switch
+                  label="Show a tick for each bug config"
+                  value={ticks}
+                  onChange={(on) => {
+                    setTicks(on);
+                    dial.current?.setTicks(on);
+                  }}
+                />
+              ) : null}
+            </div>
             <VisuallyHidden>
               <span aria-live="polite">
                 {selected

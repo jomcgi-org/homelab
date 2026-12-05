@@ -177,3 +177,8 @@
     top: var(--spacing-4);
   }
 }
+
+/* Holds the Switch's place until it mounts after hydration. */
+.models-ticks {
+  min-height: 32px;
+}
