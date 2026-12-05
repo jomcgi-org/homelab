@@ -155,6 +155,9 @@ func (s *Store) TryAcquireWriter(ctx context.Context, holder string) (*Writer, e
 		ON CONFLICT (id) DO UPDATE SET epoch = writer.epoch + 1, holder = $1, acquired_at = now()
 		RETURNING epoch`, holder).Scan(&epoch)
 	if err != nil {
+		// The session already holds the advisory lock. Discard it before
+		// retrying so the pool cannot retain a lock without a writer.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		conn.Close()
 		return nil, err
 	}

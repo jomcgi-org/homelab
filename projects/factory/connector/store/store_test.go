@@ -590,6 +590,44 @@ func TestResolveWorkItemRecordsComplexity(t *testing.T) {
 	}
 }
 
+// Reproduce the lock loss with the original lib/pq connection. Change only
+// the writer pool, so the same database and lock protocol serve as controls.
+func TestCancelledQueryDropsOriginalWriterSession(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	if err := migrations.Apply(ctx, st.DB); err != nil {
+		t.Fatal(err)
+	}
+	original := &store.Store{DB: st.DB}
+	w, err := original.TryAcquireWriter(ctx, "original")
+	if err != nil || w == nil {
+		t.Fatalf("acquire original writer: %v", err)
+	}
+	defer w.Release()
+	var deadlineErr error
+	err = w.Tx(ctx, func(tx *sql.Tx) error {
+		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		_, queryErr := tx.ExecContext(short, `SELECT pg_sleep(5)`)
+		deadlineErr = short.Err()
+		return queryErr
+	})
+	if err == nil || !errors.Is(deadlineErr, context.DeadlineExceeded) {
+		t.Fatalf("expected query timeout, got context %v and transaction %v", deadlineErr, err)
+	}
+	if err := w.Check(ctx); !errors.Is(err, store.ErrNotWriter) {
+		t.Fatalf("original session after cancellation: %v", err)
+	}
+	next, err := st.TryAcquireWriter(ctx, "successor")
+	if err != nil || next == nil {
+		t.Fatalf("cancelled session retained the advisory lock: %v", err)
+	}
+	defer next.Release()
+	if next.Epoch <= w.Epoch {
+		t.Fatalf("successor epoch %d, original %d", next.Epoch, w.Epoch)
+	}
+}
+
 // A caller's deadline that ends mid-statement must not cost the writer its
 // session. lib/pq closes a connection whose query context ends, which dropped
 // the advisory lock and exited the connector ("connection is already
