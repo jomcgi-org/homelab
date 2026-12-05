@@ -292,3 +292,11 @@ func TestRenamedWorkMatchesDescriptionAndSource(t *testing.T) {
 		t.Fatal("missed corroborated work with one title term")
 	}
 }
+
+func TestDiagnosticContextDoesNotIdentifyWork(t *testing.T) {
+	const source = "https://example.org/ci"
+	p := Proposal{Title: "Cache thumbnail manifests", Body: "See the Linux job logs", Evidence: []string{source}}
+	if p.SharesRejectedWork("Repair the build runner", "Linux job logs: "+source) {
+		t.Fatal("shared diagnostic context matched unrelated work")
+	}
+}

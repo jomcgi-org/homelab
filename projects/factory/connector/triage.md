@@ -60,12 +60,12 @@ data.
 **Rejection check.** Before proposing to create, reopen or delegate work, planners and triage
 query `triage_index WHERE rejected` through `factory_sql` and compare the proposed
 work with the title and reason in `summary`. The refresh retains open and archived
-Canceled issues and Backlog deferrals, including applied Joe decisions. A
+Canceled issues and Backlog deferrals, including applied Joe decisions. A Backlog deferral must date from the current stay in Backlog. Earlier decisions remain in tracker history. A
 cancellation without a recorded explanation is still a rejection. When the transition date is missing, the index labels the last applied decision or explicit cancellation comment as historical. Admission requires a rationale attributable to the current cancellation before it accepts an override. Canceled rows
 are outside the ranked index. Skip matching work unless new evidence answers
 the reason. Include the evidence link and an `override` object with the rejected
 issue key in `issue`, the full current summary in `rationale`, and the explanation
-and new evidence URL in `reason`. The explanation may paraphrase the rationale. The URL must also occur in the proposal evidence
+and new evidence URL in `reason`. The explanation must identify the disputed subject and may use a recognized equivalent term. The URL must also occur in the proposal evidence
 and be absent from the earlier description and rejection reason. The connector compares the
 live issue title, shared subject terms corroborated by evidence sources, configured fingerprint mapping and planner marker before
 reserving a proposal. Semantic comparisons also require planner judgment.

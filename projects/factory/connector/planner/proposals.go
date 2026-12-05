@@ -79,6 +79,11 @@ func subjectWords(text string) map[string]bool {
 		if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement until cancel canceled decision defer because there this changed evidence reason after before ", " "+word+" ") {
 			continue
 		}
+		// Use the same subject for common tracker vocabulary and its paraphrases.
+		switch word {
+		case "docs", "documentation", "manual", "manuals", "handbook", "guide", "guides":
+			word = "documentation"
+		}
 		out[strings.TrimSuffix(word, "s")] = true
 	}
 	return out
@@ -87,7 +92,7 @@ func subjectWords(text string) map[string]bool {
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
-	old, next := subjectWords(title), subjectWords(p.Title+" "+p.Body)
+	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+" "+p.Body, ""))
 	shared := 0
 	for w := range old {
 		if next[w] {
@@ -106,7 +111,7 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 			detailMatches++
 		}
 	}
-	if !(shared >= 2 && shared*2 >= len(old) || shared == 1 && detailMatches >= 1 || detailMatches >= 3) {
+	if !(shared >= 2 && shared*2 >= len(old) || shared == 1 && detailMatches >= 1) {
 		return false
 	}
 	sources := citedSources(description)
@@ -128,7 +133,17 @@ func (p Proposal) AnswersRejection(key, rationale, description string) bool {
 	// Bind the explanation to the selected decision by its exact rationale.
 	// Allow it to describe the changed condition in the planner's own words.
 	explanation := strings.TrimSpace(strings.ReplaceAll(sourceURL.ReplaceAllString(o.Reason, ""), rationale, ""))
-	if len(strings.Fields(explanation)) < 4 {
+	// Ground the change in the disputed subject. Citation text and an echoed
+	// rationale cannot contribute terms to this comparison.
+	grounds := subjectWords(sourceURL.ReplaceAllString(rationale, ""))
+	answered := false
+	for word := range subjectWords(explanation) {
+		if grounds[word] {
+			answered = true
+			break
+		}
+	}
+	if !answered || len(strings.Fields(explanation)) < 4 {
 		return false
 	}
 	previous := citedSources(description + " " + rationale)

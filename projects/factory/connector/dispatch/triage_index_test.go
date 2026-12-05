@@ -45,8 +45,8 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words='Storage migration pending.' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5}
-	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {IssueID: 19, ActorUserID: joe, Body: "Wait until the upstream release."}}
+	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Reviewed the release plan.\nWait until the upstream release."}}
 	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
@@ -249,5 +249,26 @@ func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	}
 	if v.its.priorityWrites != 0 {
 		t.Fatal("a failed read wrote a priority")
+	}
+}
+
+func TestHistoricalBacklogDeferral(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	issue := &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Deferred work", ColumnID: 5, StartDate: "2026-12-20"}
+	v.its.issues[19] = issue
+	id := v.joeDecides(nil, 19, "HOME-19", "defer", issue.StartDate, "Wait until upstream ships.")
+	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),applied_at=now(),field_written_at='2026-01-01',joe_words=rationale WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Wait until upstream ships."}}
+	for n, since := range []time.Time{{}, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)} {
+		issue.StatusSince = since
+		if _, err := v.e.TriageSnapshot(v.ctx, fmt.Sprintf("historical-%d", n), 25); err != nil {
+			t.Fatal(err)
+		}
+		var rejected bool
+		if err := v.st.DB.QueryRow("SELECT rejected FROM triage_index WHERE issue_key='HOME-19'").Scan(&rejected); err != nil || rejected {
+			t.Fatalf("since %v rejected %v: %v", since, rejected, err)
+		}
 	}
 }
