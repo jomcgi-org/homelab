@@ -3,7 +3,17 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import Column, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlmodel import Field, SQLModel
 
@@ -28,8 +38,16 @@ def user_key():
 
 def timestamp():
     return Field(
-        default_factory=now, sa_column=Column(DateTime(timezone=True), nullable=False)
+        default_factory=now,
+        sa_column=Column(
+            DateTime(timezone=True), nullable=False, server_default=func.now()
+        ),
     )
+
+
+def server_default(value):
+    """The hub migration's column default; the service always sends a value."""
+    return {"server_default": text(value)}
 
 
 class PlatformUser(SQLModel, table=True):
@@ -39,13 +57,17 @@ class PlatformUser(SQLModel, table=True):
     username: str
     email: str | None = None
     display_name: str
-    active: bool = True
+    active: bool = Field(default=True, sa_column_kwargs=server_default("true"))
     created_at: datetime = timestamp()
 
 
 class PlatformIdentity(SQLModel, table=True):
     __tablename__ = "identity"
-    __table_args__ = (UniqueConstraint("issuer", "subject"), {"schema": SCHEMA})
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject"),
+        Index("platform_identity_user_idx", "user_id"),
+        {"schema": SCHEMA},
+    )
     id: str = primary_key()
     user_id: str = user_key()
     issuer: str
@@ -57,6 +79,9 @@ class PlatformApplicationUser(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint("application", "application_user_id"),
         UniqueConstraint("application", "user_id"),
+        CheckConstraint(
+            "application = 'grimoire'", name="application_user_application_check"
+        ),
         {"schema": SCHEMA},
     )
     id: str = primary_key()
@@ -67,11 +92,34 @@ class PlatformApplicationUser(SQLModel, table=True):
 
 class PlatformInvitation(SQLModel, table=True):
     __tablename__ = "invitation"
-    __table_args__ = (UniqueConstraint("token_digest"), {"schema": SCHEMA})
+    __table_args__ = (
+        UniqueConstraint("token_digest"),
+        CheckConstraint(
+            "status IN ('awaiting_delivery', 'pending', 'accepted', 'revoked')",
+            name="invitation_status_check",
+        ),
+        CheckConstraint(
+            "(status = 'accepted') = (accepted_user_id IS NOT NULL)",
+            name="invitation_check",
+        ),
+        CheckConstraint(
+            "(status = 'accepted') = "
+            "(accepted_issuer IS NOT NULL AND accepted_subject IS NOT NULL)",
+            name="invitation_check1",
+        ),
+        CheckConstraint(
+            "status NOT IN ('pending', 'accepted') OR token_digest IS NOT NULL",
+            name="invitation_check2",
+        ),
+        {"schema": SCHEMA},
+    )
     id: str = primary_key()
     recipient_label: str
     issued_by: str
-    status: str = "awaiting_delivery"
+    status: str = Field(
+        default="awaiting_delivery",
+        sa_column_kwargs=server_default("'awaiting_delivery'"),
+    )
     token_digest: str | None = Field(default=None, repr=False)
     expires_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), nullable=False)
@@ -82,12 +130,21 @@ class PlatformInvitation(SQLModel, table=True):
     )
     accepted_issuer: str | None = None
     accepted_subject: str | None = None
-    identity_activated: bool = False
+    identity_activated: bool = Field(
+        default=False, sa_column_kwargs=server_default("false")
+    )
 
 
 class PlatformGrant(SQLModel, table=True):
     __tablename__ = "grant"
-    __table_args__ = (UniqueConstraint("user_id", "permission"), {"schema": SCHEMA})
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission"),
+        CheckConstraint(
+            "permission IN ('grimoire.access', 'grimoire.create_game')",
+            name="grant_permission_check",
+        ),
+        {"schema": SCHEMA},
+    )
     id: str = primary_key()
     user_id: str = user_key()
     permission: str
@@ -107,7 +164,10 @@ class PlatformCommand(SQLModel, table=True):
 
 class PlatformAudit(SQLModel, table=True):
     __tablename__ = "audit"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = (
+        Index("platform_audit_target_idx", "target", "created_at"),
+        {"schema": SCHEMA},
+    )
     id: str = primary_key()
     issuer: str
     subject: str

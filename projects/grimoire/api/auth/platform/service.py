@@ -1,4 +1,4 @@
-"""Commands shared by HTTP and MCP; all authority checks live here."""
+"""Commands for the HTTP transport; all authority checks live here."""
 
 import hashlib
 import json
@@ -458,16 +458,12 @@ def _command(
     return {**result, "token": raw_token} if raw_token is not None else result
 
 
-def read(
-    session, principal, kind, *, user_id=None, invitation_id=None, limit=50, after=None
-):
+def read(session, principal, kind, *, invitation_id=None, limit=50, after=None):
     require_operator(session, principal)
     if type(limit) is not int or not 1 <= limit <= 100:
         raise HTTPException(400, "Page size must be one to 100.")
     if kind == "permissions":
         return [{"name": k, "description": v} for k, v in PERMISSIONS.items()]
-    if kind == "user":
-        return user_view(session, target_user(session, user_id))
     if kind == "invitation":
         return invitation_view(target_invitation(session, invitation_id))
     model = (

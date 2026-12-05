@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, create_engine, select
 
@@ -234,7 +235,53 @@ def test_revoke_wins_while_completion_is_waiting(lane):
         )
 
 
-def test_table_creation_is_repeatable_and_adds_only_platform_tables(lane):
+TABLES = [
+    "application_user",
+    "audit",
+    "command",
+    "grant",
+    "identity",
+    "invitation",
+    "user",
+]
+
+# Hub migration 20261005060000_platform_auth.sql, with PostgreSQL's default names.
+MIGRATION_CONSTRAINTS = {
+    *((f"{table}_pkey", "p") for table in TABLES),
+    ("user_username_key", "u"),
+    ("identity_issuer_subject_key", "u"),
+    ("identity_user_id_fkey", "f"),
+    ("application_user_application_application_user_id_key", "u"),
+    ("application_user_application_user_id_key", "u"),
+    ("application_user_user_id_fkey", "f"),
+    ("application_user_application_check", "c"),
+    ("invitation_token_digest_key", "u"),
+    ("invitation_accepted_user_id_fkey", "f"),
+    ("invitation_status_check", "c"),
+    ("invitation_check", "c"),
+    ("invitation_check1", "c"),
+    ("invitation_check2", "c"),
+    ("grant_user_id_permission_key", "u"),
+    ("grant_user_id_fkey", "f"),
+    ("grant_permission_check", "c"),
+    ("command_actor_request_id_key", "u"),
+}
+MIGRATION_INDEXES = {
+    ("platform_identity_user_idx", "(user_id)"),
+    ("platform_audit_target_idx", "(target, created_at)"),
+}
+MIGRATION_DEFAULTS = {
+    ("user", "active", "true"),
+    ("user", "created_at", "now()"),
+    ("invitation", "status", "'awaiting_delivery'"),
+    ("invitation", "created_at", "now()"),
+    ("invitation", "identity_activated", "false"),
+    ("grant", "created_at", "now()"),
+    ("audit", "created_at", "now()"),
+}
+
+
+def test_table_creation_is_repeatable_and_matches_the_hub_migration(lane):
     with lane[0][2].begin() as connection:
         create_tables(connection)
         create_tables(connection)
@@ -244,15 +291,110 @@ def test_table_creation_is_repeatable_and_adds_only_platform_tables(lane):
                 " WHERE table_schema = 'platform_auth' ORDER BY table_name"
             )
         ).scalars()
-        assert list(tables) == [
-            "application_user",
-            "audit",
-            "command",
-            "grant",
-            "identity",
-            "invitation",
-            "user",
-        ]
+        assert list(tables) == TABLES
+        constraints = connection.execute(
+            text(
+                "SELECT conname, contype::text FROM pg_constraint"
+                " WHERE connamespace = 'platform_auth'::regnamespace"
+                " AND contype IN ('p', 'u', 'f', 'c')"
+            )
+        ).all()
+        assert {tuple(row) for row in constraints} == MIGRATION_CONSTRAINTS
+        indexes = connection.execute(
+            text(
+                "SELECT indexname, indexdef FROM pg_indexes"
+                " WHERE schemaname = 'platform_auth' AND indexname NOT IN"
+                " (SELECT conname FROM pg_constraint"
+                " WHERE connamespace = 'platform_auth'::regnamespace)"
+            )
+        ).all()
+        assert {
+            (name, definition[definition.rindex("(") :]) for name, definition in indexes
+        } == MIGRATION_INDEXES
+        defaults = connection.execute(
+            text(
+                "SELECT table_name, column_name, column_default"
+                " FROM information_schema.columns"
+                " WHERE table_schema = 'platform_auth' AND column_default IS NOT NULL"
+            )
+        ).all()
+        assert {
+            (table, column, default.split("::")[0])
+            for table, column, default in defaults
+        } == MIGRATION_DEFAULTS
+
+
+INVITATION = (
+    "INSERT INTO platform_auth.invitation"
+    " (id, recipient_label, issued_by, expires_at, status, token_digest,"
+    " accepted_user_id, accepted_issuer, accepted_subject)"
+    " VALUES (gen_random_uuid(), 'Friend', 'test', now(), :status, :digest,"
+    " :user_id, :issuer, :subject)"
+)
+ACCOUNT = (
+    'INSERT INTO platform_auth."user" (id, username, display_name)'
+    " VALUES (gen_random_uuid(), :name, 'Friend') RETURNING id"
+)
+
+
+@pytest.mark.parametrize(
+    "statement,case",
+    [
+        (INVITATION, {"status": "bogus"}),
+        (INVITATION, {"status": "pending"}),
+        (INVITATION, {"status": "accepted", "digest": "d"}),
+        (INVITATION, {"status": "accepted", "digest": "d", "user_id": True}),
+        (INVITATION, {"status": "revoked", "user_id": True}),
+        (INVITATION, {"status": "revoked", "issuer": "i", "subject": "s"}),
+        (
+            'INSERT INTO platform_auth."grant" (id, user_id, permission, issued_by)'
+            " VALUES (gen_random_uuid(), :user_id, 'grimoire.admin', 'test')",
+            {"user_id": True},
+        ),
+        (
+            "INSERT INTO platform_auth.application_user"
+            " (id, user_id, application, application_user_id)"
+            " VALUES (gen_random_uuid(), :user_id, 'moving', 'app-user')",
+            {"user_id": True},
+        ),
+    ],
+)
+def test_raw_sql_cannot_store_an_invalid_state(lane, statement, case):
+    with lane[0][2].connect() as connection:
+        values = {"digest": None, "user_id": None, "issuer": None, "subject": None}
+        values |= case
+        if values["user_id"]:
+            values["user_id"] = connection.execute(
+                text(ACCOUNT), {"name": "raw-" + uuid4().hex}
+            ).scalar()
+        with pytest.raises(IntegrityError) as error:
+            connection.execute(text(statement), values)
+        assert "check constraint" in str(error.value)
+        connection.rollback()
+
+
+def test_a_new_role_has_no_access_after_table_creation(lane):
+    role = "platform_probe_" + uuid4().hex
+    with lane[0][2].connect() as connection:
+        connection.execute(text(f"CREATE ROLE {role}"))
+        connection.execute(text("GRANT USAGE ON SCHEMA platform_auth TO PUBLIC"))
+        connection.execute(text("GRANT SELECT ON platform_auth.audit TO PUBLIC"))
+        create_tables(connection)
+        for privilege in ("USAGE", "CREATE"):
+            assert not connection.execute(
+                text("SELECT has_schema_privilege(:role, 'platform_auth', :privilege)"),
+                {"role": role, "privilege": privilege},
+            ).scalar()
+        for table in TABLES:
+            assert not connection.execute(
+                text(
+                    "SELECT has_table_privilege"
+                    "(:role, :table, 'SELECT,INSERT,UPDATE,DELETE')"
+                ),
+                {"role": role, "table": f'platform_auth."{table}"'},
+            ).scalar()
+        # Nothing commits: the role and the test grants roll back.
+        connection.rollback()
 
 
 @pytest.mark.parametrize("permission", ["grimoire.access", "grimoire.create_game"])
