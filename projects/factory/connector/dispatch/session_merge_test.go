@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -47,6 +48,11 @@ func (g *fakeGitHub) PullRequestCommits(_ context.Context, _ string, number int,
 // sessionEnv is newEnv with the session merge healer on for project HL.
 func sessionEnv(t *testing.T) *env {
 	t.Helper()
+	return sessionEnvForProject(t, "HL")
+}
+
+func sessionEnvForProject(t *testing.T, project string) *env {
+	t.Helper()
 	v := newEnv(t)
 	v.gh = newFakeGitHub()
 	v.gh.commits = map[int][]github.PullRequestCommit{}
@@ -55,8 +61,9 @@ func sessionEnv(t *testing.T) *env {
 		{UserID: "ana-id", Username: "ana", Kind: "member"},
 	}
 	v.its.projectLabels = []itsaplan.ProjectLabel{{ID: 9, Name: "human"}}
+	v.cfg.Bindings[0].ItsaplanProject = project
 	v.cfg.SessionMerges = &dispatch.SessionMerges{
-		Project: "HL", Interval: 10 * time.Minute, Lookback: 72 * time.Hour, StuckAfter: time.Hour, SessionUser: "joesessions",
+		Project: project, Interval: 10 * time.Minute, Lookback: 72 * time.Hour, StuckAfter: time.Hour, SessionUser: "joesessions",
 		OwnerUser: "joe", OwnerLogin: "jomcgi",
 	}
 	v.e.Release()
@@ -184,6 +191,39 @@ func TestSessionMergeClosesIssueOnce(t *testing.T) {
 	v.ticks(3)
 	if got := v.movesOf(101); len(got) != 1 {
 		t.Fatalf("HL-7 moved %d times, want once", len(got))
+	}
+}
+
+func TestSessionMergeCommitRefsVisibility(t *testing.T) {
+	v := sessionEnvForProject(t, "HOME")
+	v.issue(101, "HOME-7", "sessions-id")
+	v.merge(50, "See the investigation on other-9.\nCloses HOME-7", "fix: session work\n\nRefs OTHER-8")
+	v.ticks(3)
+
+	const countRows = `SELECT count(*) FROM outbox WHERE dedupe_key IN
+		('session-merge/homelab/50/HOME-7','comment/session-merge/homelab/50/HOME-7')`
+	for _, login := range []string{"bosun_reader", "bosun_gloves_reader"} {
+		db, err := sql.Open("postgres", strings.Replace(v.dsn, "user=factory_connector", "user="+login, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, key := range []string{"OTHER-8", "OTHER-9"} {
+			for _, withheld := range []bool{true, false} {
+				if _, err := v.st.DB.Exec(`INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
+					VALUES ($1, 102, $2) ON CONFLICT (issue_key) DO UPDATE SET withheld = excluded.withheld`, key, withheld); err != nil {
+					t.Fatal(err)
+				}
+				want := 2
+				if withheld {
+					want = 0
+				}
+				var rows int
+				if err := db.QueryRow(countRows).Scan(&rows); err != nil || rows != want {
+					t.Fatalf("%s with %s withheld=%t reads %d rows, want %d: %v", login, key, withheld, rows, want, err)
+				}
+			}
+		}
 	}
 }
 
