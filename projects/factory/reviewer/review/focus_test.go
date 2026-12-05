@@ -251,3 +251,53 @@ func TestClosedAfterListingGetsNoNewCheck(t *testing.T) {
 	e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true}})
 	failIf(t, h.gh.check(shaA) != nil, "created a check after closure")
 }
+
+// Hold the discovery pass in its queue read after it has launched workers.
+type blockedMergeGroupRead struct {
+	GitHub
+	started chan struct{}
+}
+
+func (g *blockedMergeGroupRead) MergeGroupHeads(ctx context.Context, _, _ string) (map[string]bool, error) {
+	close(g.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestInterruptedDiscoveryWorkerCompletesOriginalCheck(t *testing.T) {
+	h := newPR7Harness(t)
+	e, service, _ := h.start()
+	queue := &blockedMergeGroupRead{GitHub: e.gh, started: make(chan struct{})}
+	e.gh = queue
+	scan, interrupt := ScanContext(service)
+	defer interrupt()
+	result := make(chan bool, 1)
+	go func() { result <- e.Reconcile(scan) }()
+
+	select {
+	case <-queue.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("discovery did not reach the queue read")
+	}
+	var task string
+	eventually(t, "the scan's review task", func() bool {
+		task = h.taskOn(7, shaA, 1)
+		return task != ""
+	})
+	checkID := h.gh.check(shaA).ID
+	interrupt()
+	select {
+	case complete := <-result:
+		if complete {
+			t.Fatal("interrupted discovery reported a complete scan")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("discovery did not stop")
+	}
+
+	h.k.finish(task, kagent.StateCompleted, report(t, passing))
+	eventually(t, "the original worker to publish its result", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.ID == checkID && c.Conclusion == ConclusionSuccess
+	})
+}
