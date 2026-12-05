@@ -67,11 +67,11 @@ GET /search
 
 ### Live campaign and operator API under `/api/grimoire`
 
-The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. The routes are not registered yet.
+The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. `grimoire/app_campaign.py` registers the routes below on its own app, separate from the corpus app. No workload serves that app yet. GitHub issue filing from feedback is off. Session-end fact extraction is off unless `GRIMOIRE_FACT_EXTRACTION_ENABLED` is `true`.
 
 The `auth` package beside it under `api/` verifies identity for those routes. It validates an OIDC token against its issuer and audience, and it accepts a bearer token or a Cloudflare Access assertion. `grimoire/access.py` adds the friends cookie lane, which refuses a write from another origin, and `grimoire/accounts.py` maps a verified identity to its `app_user` row. The platform account tables and their routes are not ported, so `PLATFORM_AUTH_ENFORCEMENT_ENABLED` stays off.
 
-Alias review (`aliases.py`) is in the package too, without its routes. `postgres_fixture.py` is a pytest plugin for the `*_postgres_test.py` files: it starts PostgreSQL 16 with pgvector from `@postgres_test` and creates the tables from the SQLModel metadata.
+Alias review (`aliases.py`) is in the package too. `postgres_fixture.py` is a pytest plugin for the `*_postgres_test.py` files: it starts PostgreSQL 16 with pgvector from `@postgres_test` and creates the tables from the SQLModel metadata.
 
 ```text
 GET /alias-candidates

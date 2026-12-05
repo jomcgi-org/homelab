@@ -23,5 +23,7 @@ dependencies = [
     "pytest>=9.0.3",
     # The [crypto] extra gives PyJWT its RSA backend for RS256.
     "pyjwt[crypto]>=2.13.0",
+    # FastAPI needs it to parse an uploaded file (the Grimoire handout upload).
+    "python-multipart>=0.0.20",
     "pyyaml~=6.0",
 ]
