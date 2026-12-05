@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -71,7 +73,7 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		return GoalReasons{}, false, nil
 	}
 	reasons := strings.TrimSpace(best.Ownership + best.InheritedEvidence + replyReasons(best.Reply))
-	if reasons == "" && best.ReplyRevision == 0 {
+	if reasons == "" && best.ReplyRevision == 0 && len(best.RoleReasons) == 0 {
 		return GoalReasons{}, false, nil
 	}
 	var findings []string
@@ -115,10 +117,21 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		}
 		findings = append(findings, prefix+reason)
 	}
-	for _, line := range strings.Split(reasons, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && fields[1] == goalNotMet && effective.RoleVerdicts[fields[0]] == goalNotMet {
-			findings = append(findings, clip(line, 400))
+	if len(best.RoleReasons) > 0 {
+		var labels []string
+		for _, id := range slices.Sorted(maps.Keys(best.RoleReasons)) {
+			reason := best.RoleReasons[id]
+			findings = append(findings, clip(reason, 400))
+			labels = append(labels, reason)
+		}
+		reasons = strings.Join(labels, "\n") + "\n" + reasons
+	} else {
+		// Records written before role explanations were stored separately.
+		for _, line := range strings.Split(reasons, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[1] == goalNotMet && effective.RoleVerdicts[fields[0]] == goalNotMet {
+				findings = append(findings, clip(line, 400))
+			}
 		}
 	}
 	if reasons == "" {

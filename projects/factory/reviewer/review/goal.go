@@ -68,6 +68,7 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
+	roleReasons  map[string]string // Private explanations carried between the two goal calls.
 	RoleVerdicts map[string]string `json:"roleVerdicts,omitempty"`
 	Acknowledged map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
@@ -236,6 +237,31 @@ func roleVerdicts(checks []acceptance.Criterion, reply string) (map[string]strin
 		}
 		return verdict
 	})
+}
+
+func privateRoleReasons(roles map[string]string, reply string) map[string]string {
+	var reasons map[string]string
+	lines := strings.Split(replyReasons(reply), "\n")
+	for id, verdict := range roles {
+		if verdict == goalMet {
+			continue
+		}
+		if reasons == nil {
+			reasons = make(map[string]string)
+		}
+		if verdict == goalUnclear {
+			reasons[id] = id + " unclear: The goal reply omitted a valid, unique verdict for this role criterion."
+			continue
+		}
+		for _, line := range lines {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[0] == id && fields[1] == goalNotMet {
+				reasons[id] = strings.TrimSpace(line)
+				break
+			}
+		}
+	}
+	return reasons
 }
 
 // ParseGoal reads the last fenced block of a goal check's reply. Any other
@@ -653,6 +679,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		g = e.goalCall(ctx, b, pr, in, text, g, l, candidates...)
 	}
 	if g != nil {
+		g.roleReasons = nil
 		g.unclearEvidence = ""
 		g.followUps = nil // Only the private audit retains ownership keys.
 		g.Activation = activationDigest(activation)
@@ -682,6 +709,14 @@ func confirmOnly(initial, confirmed *GoalCheck) *GoalCheck {
 		return nil
 	}
 	out := *confirmed
+	out.RoleVerdicts = maps.Clone(confirmed.RoleVerdicts)
+	out.roleReasons = maps.Clone(confirmed.roleReasons)
+	for id, verdict := range initial.RoleVerdicts {
+		if verdict == goalNotMet && out.RoleVerdicts[id] == goalUnclear {
+			out.RoleVerdicts[id] = goalNotMet
+			out.roleReasons[id] = initial.roleReasons[id]
+		}
+	}
 	out.Criteria = slices.Clone(confirmed.Criteria)
 	out.followUps = maps.Clone(confirmed.followUps)
 	if out.followUps == nil {
@@ -1016,9 +1051,10 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		valid := parseErr == nil && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
 		var g *GoalCheck
 		var ownership, inheritedEvidence string
+		var roleReasons map[string]string
 		if valid {
 			a.verifyOwnership(in.issues)
-			g = &GoalCheck{RoleVerdicts: roles, Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
+			g = &GoalCheck{roleReasons: privateRoleReasons(roles, reply), RoleVerdicts: roles, Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
 			evidenceReply := reply
 			if initial != nil {
 				// Only initial not_met verdicts are replaced by confirmation.
@@ -1031,6 +1067,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 			}
 			if g != nil {
 				ownership = g.ownershipFeedback()
+				roleReasons = g.roleReasons
 			}
 		}
 		// Persist the entire reply, including prose and malformed answers,
@@ -1039,7 +1076,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 			Repository: b.repo(), PullRequest: pr.Number, Head: pr.HeadSHA,
 			Issue: goalKey(in.issues), Digest: issueDigest(in.issues), ReplyRevision: goalReplyRevision(in.issues),
 			MessageID: msg.MessageID, TaskID: t.ID, SessionID: t.ContextID,
-			Initial: initial, InheritedEvidence: inheritedEvidence, Ownership: ownership, Phase: phase, CreatedAt: e.cfg.Now().UTC(), State: t.Status.State, Reply: reply,
+			RoleReasons: roleReasons, Initial: initial, InheritedEvidence: inheritedEvidence, Ownership: ownership, Phase: phase, CreatedAt: e.cfg.Now().UTC(), State: t.Status.State, Reply: reply,
 		}); err != nil {
 			why = "audit"
 			break

@@ -1272,8 +1272,8 @@ func TestIncompleteRoleAnswerPreservesIssueBlocker(t *testing.T) {
 	h.cfg.MACSecret = func() (string, error) { return strings.Repeat("k", 32), nil }
 	e := h.engine()
 	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
-	in := &inputs{issues: &IssueContext{Issue: &IssueEvidence{Key: "HOME-58"}}, roleChecks: []acceptance.Criterion{{ID: "CODER-1"}, {ID: "CODER-2"}}}
-	h.k.goal = "CODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
+	in := &inputs{issues: &IssueContext{digest: strings.Repeat("a", 64), Issue: &IssueEvidence{Key: "HOME-58"}}, roleChecks: []acceptance.Criterion{{ID: "CODER-1"}, {ID: "CODER-2"}, {ID: "CODER-3"}}}
+	h.k.goal = "CODER-3 not_met Missing regression coverage.\nCODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
 	var initial *GoalCheck
 	for _, phase := range []string{"initial", "confirmation"} {
 		g := e.goalCall(context.Background(), &e.cfg.Bindings[0], pr, in, "goal text", initial, e.log)
@@ -1281,9 +1281,16 @@ func TestIncompleteRoleAnswerPreservesIssueBlocker(t *testing.T) {
 			t.Fatalf("%s: %+v", phase, g)
 		}
 		findings := goalFindings("HOME-58", g)
-		if len(findings) != 2 || findings[0].ID != "HOME-58:goal" || findings[0].Severity != SeverityHigh || findings[1].ID != "HOME-58:goal:role-CODER-1" {
+		if len(findings) != 3 || findings[0].ID != "HOME-58:goal" || findings[0].Severity != SeverityHigh || findings[1].ID != "HOME-58:goal:role-CODER-1" {
 			t.Fatal(findings)
 		}
+		reasons, ok, err := selectedReasons(h.cfg.GoalTasks.(*FileGoalAudit), e.cfg.Bindings[0].repo(), 7, shaA, "HOME-58", g)
+		for _, want := range []string{"CODER-1 unclear: The goal reply omitted a valid, unique verdict for this role criterion.", "CODER-3 not_met Missing regression coverage."} {
+			if err != nil || !ok || !slices.Contains(reasons.Findings, want) || !strings.Contains(reasons.Reasons, want) {
+				t.Fatalf("%s missing %q: %+v, %v", phase, want, reasons, err)
+			}
+		}
+		h.k.goal = "CODER-1 invalid\nCODER-2 met\n" + goalReply(`{"criteria":[],"overall":"not_met"}`)
 		initial = g
 	}
 }
