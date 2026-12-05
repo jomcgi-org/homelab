@@ -752,8 +752,13 @@ func quotaHandler(read func() quota.View) http.Handler {
 		view := read()
 		until := quotaReset(view)
 		var out QuotaStatus
-		if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" && len(view.Windows) == 0 {
-			out.Exhausted = true
+		if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" {
+			out.Exhausted = len(view.Windows) == 0
+			// Claude records one unified window. Preserve its elapsed reset so
+			// dispatch can retry without waiting for another upstream response.
+			if len(view.Windows) == 1 && view.Windows[0].Expired {
+				out.ResetsAt = view.Windows[0].ResetsAt
+			}
 		}
 		if !until.IsZero() {
 			out.Exhausted, out.ResetsAt = true, until.UTC().Format(time.RFC3339)

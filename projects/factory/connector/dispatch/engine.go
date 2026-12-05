@@ -690,11 +690,19 @@ func (e *Engine) checkProviderQuota(ctx context.Context, provider string, blocks
 	if len(blocks) == 0 || q.ReceivedAt.IsZero() {
 		return nil
 	}
+	before := q.ReceivedAt
+	if provider == "claude" && !q.ResetsAt.IsZero() && !q.ResetsAt.After(e.cfg.Now()) {
+		// A failed task can report the block after the reset itself. Give
+		// each such block a poll interval before readmitting its work.
+		if retryBefore := e.cfg.Now().Add(-e.cfg.QuotaPoll); retryBefore.After(before) {
+			before = retryBefore
+		}
+	}
 	var selected []string
 	for _, b := range blocks {
 		selected = append(selected, b.Scope)
 	}
-	scopes, err := e.st.ClearQuotaBlocks(ctx, e.w, q.ReceivedAt, selected)
+	scopes, err := e.st.ClearQuotaBlocks(ctx, e.w, before, selected)
 	for _, scope := range scopes {
 		e.log.InfoContext(ctx, "quota block cleared", "scope", scope, "reading_received_at", q.ReceivedAt)
 	}
