@@ -15,6 +15,11 @@ if [[ "$on_main" == false ]] && ! git diff --quiet "$base_ref" HEAD -- "$lock"; 
 	archive=$(mktemp -d)
 	trap 'rm -rf "$archive"' EXIT
 	python3 bazel/helm/mirror-chart.py digest --archive-out "$archive/cilium.tgz" "$lock"
+	# Preserve feature selection but let the new chart select every image.
+	bazel run --config=ci @multitool//tools/yq -- 'del(.image, .operator.image, .envoy.image, .certgen.image, .hubble.relay.image)' "$PWD/$cilium_dir/values.yaml" >"$archive/upstream-values.yaml"
+	"$helm" template cilium "$archive/cilium.tgz" -n kube-system -f "$archive/upstream-values.yaml" >"$archive/upstream.yaml"
+	awk '$1 == "image:" {gsub(/"/, "", $2); print $2}' "$archive/upstream.yaml" | sort -u >"$archive/images"
+	diff -u <(sort "$cilium_dir/images.lock") "$archive/images"
 	"$cilium_dir/check-images.sh" "$archive/cilium.tgz" "$helm"
 else
 	chart_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$cilium_dir/chart-mirror.json")
