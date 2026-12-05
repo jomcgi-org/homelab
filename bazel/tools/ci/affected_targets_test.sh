@@ -110,7 +110,7 @@ run_test() {
 	fi
 }
 
-# Test 1: BUILD file is fallback
+# Test 1: a package BUILD file maps to every target in its package
 setup_build_chg() {
 	mkdir -p p
 	echo "" >p/BUILD
@@ -121,7 +121,53 @@ setup_build_chg() {
 }
 
 check_build_chg() {
-	[[ "$(cat "$1")" == "//..." ]] && pass "BUILD_fallback" || fail "BUILD_fallback" "$(cat "$1")"
+	if [[ "$(cat "$1")" == "//..." ]]; then
+		fail "BUILD_package" "fell back to //..."
+	elif ! grep -q 'rdeps(.*set("//p:\*" ))' "$3"; then
+		fail "BUILD_package" "rdeps query lacks //p:*: $(cat "$3")"
+	elif grep -q '^set(' "$3"; then
+		fail "BUILD_package" "probed a package pattern: $(cat "$3")"
+	else
+		pass "BUILD_package"
+	fi
+}
+
+# The root BUILD file holds directives for every package: still the full gate
+setup_root_build_chg() {
+	echo "" >BUILD
+	git add .
+	git commit -q -m "base"
+	git branch origin/main
+	echo "x" >BUILD
+}
+check_root_build_chg() {
+	[[ "$(cat "$1")" == "//..." ]] && pass "root_BUILD_fallback" || fail "root_BUILD_fallback" "$(cat "$1")"
+}
+
+# A new package takes files from its parent, so both packages are queried
+setup_new_package() {
+	mkdir -p a/b
+	echo "" >a/BUILD
+	echo "x" >a/b/lib.py
+	git add .
+	git commit -q -m "base"
+	git branch origin/main
+	echo "" >a/b/BUILD
+	git add a/b/BUILD
+}
+check_new_package() {
+	grep -q 'rdeps(.*set("//a:\*" "//a/b:\*" ))' "$3" && pass "new_package" || fail "new_package" "$(cat "$3")"
+}
+
+# A BUILD edit that breaks a dependent package must not drop its tests
+setup_build_load_error() {
+	setup_build_chg
+	echo "//p:p_test" >"$TMP/build_load_error.rdeps"
+	export BAZEL_RDEPS_OUTPUT="$TMP/build_load_error.rdeps" BAZEL_RDEPS_EXIT=3
+}
+check_build_load_error() {
+	unset BAZEL_RDEPS_OUTPUT BAZEL_RDEPS_EXIT
+	[[ "$(cat "$1")" == "//..." ]] && pass "build_load_error" || fail "build_load_error" "$(cat "$1")"
 }
 
 setup_new_shell_script() {
@@ -474,6 +520,9 @@ PROBE_TIMESTAMP='(12:34:56) ' run_test unowned setup_unowned
 BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
 PROBE_TIMESTAMP='(12:34:56) ' BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
 run_test "build_chg" "setup_build_chg"
+run_test "root_build_chg" "setup_root_build_chg"
+run_test "new_package" "setup_new_package"
+run_test "build_load_error" "setup_build_load_error"
 run_test "new_shell_script" "setup_new_shell_script"
 run_test "root_label" "setup_root_label"
 run_test "deleted" "setup_deleted"

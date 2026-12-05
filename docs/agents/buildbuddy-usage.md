@@ -96,9 +96,13 @@ Each is a hypothesis to confirm against a real invocation first.
 2. **Narrow the deleted-file fallback.** A deleted file can be mapped to a
    label from the base ref's tree, which still has the BUILD files. Deleting a
    BUILD file must still fall back, and that rule already fires first.
-3. **Narrow the BUILD-shaped fallback**, the riskiest lever: rdeps of the
-   edited package is the honest set, and too narrow means a green PR that was
-   never tested. Get a second opinion before touching it.
+3. **Narrow the BUILD-shaped fallback.** Done on 2026-12-05: a package BUILD
+   file maps to `//package:*` (plus the parent package for a new BUILD file).
+   The root BUILD file still falls back. A query that has loading errors after
+   a BUILD change falls back too. The queue runs `//...` before every merge,
+   so a miss ejects one PR and cannot land untested code. Before the change,
+   29% of merged PRs ran `//...` only because of a BUILD file, which was 25%
+   of download bytes.
 
 Removing or renaming a CI action has a trap: required status checks match by
 exact name, so a PR that deletes one blocks every PR, including itself. Flip
