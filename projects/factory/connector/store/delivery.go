@@ -13,10 +13,13 @@ import (
 
 // FinishTurn records a completed turn: the work item goes to review, unless
 // its merge was already observed, and its PR must reflect the attempt.
+//
+// A rebase-only round on a work item that waits for a person leaves the
+// item blocked with its hold (HOME-1817).
 func (s *Store) FinishTurn(ctx context.Context, q Querier, workID, attemptID int64) error {
 	_, err := q.ExecContext(ctx, `
 		UPDATE work_item SET turn_attempt_id = $2,
-			state = CASE WHEN state IN ('done', 'stopped') THEN state ELSE 'review' END, updated_at = now()
+			state = CASE WHEN state IN ('done', 'stopped') OR (`+HeldForPerson+`) THEN state ELSE 'review' END, updated_at = now()
 		WHERE id = $1`, workID, attemptID)
 	return err
 }
@@ -666,7 +669,43 @@ func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, 
 		}
 		return nil, err
 	}
-	return insertRound(ctx, q, w, prompt, head, tree, trigger)
+	return insertRound(ctx, q, w, prompt, head, tree, trigger, false)
+}
+
+// HeldForPerson matches a blocked work item that waits for a person: a coder
+// hold or the review-round cap. Credential and quota blocks clear by
+// themselves and do not match.
+const HeldForPerson = `(state = 'blocked' AND (coder_hold_at IS NOT NULL OR coalesce(blocked_class, '') = 'round-cap'))`
+
+// StartHoldRebaseRound starts a rebase-only round on a work item that waits
+// for a person (HOME-1817). It spends the rebase budget and keeps the item
+// blocked: the hold, its class and its watermark do not change. It waits
+// while a hold rebase is open or an Arbiter ruling on the hold is pending,
+// so the round cannot outlast the ruling's timeout.
+func (s *Store) StartHoldRebaseRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	res, err := q.ExecContext(ctx, `
+		UPDATE work_item w SET rebase_rounds = rebase_rounds + 1, engineering_retries = 0, updated_at = now()
+		WHERE id = $1 AND `+HeldForPerson+`
+			AND NOT EXISTS (SELECT 1 FROM run r WHERE r.work_item_id = w.id AND r.hold_rebase AND r.state NOT IN ('closed', 'stale'))
+			AND NOT EXISTS (SELECT 1 FROM hold_ruling h WHERE h.work_item_id = w.id AND h.hold_at = w.coder_hold_at AND h.decided_at IS NULL)`, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err == nil {
+			err = ErrNotReview
+		}
+		return nil, err
+	}
+	return insertRound(ctx, q, w, prompt, head, tree, "rebase", true)
+}
+
+// HoldRebaseOpen reports an unfinished rebase-only round on a held work item.
+func (s *Store) HoldRebaseOpen(ctx context.Context, workID int64) (bool, error) {
+	var open bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM run WHERE work_item_id = $1 AND hold_rebase
+		AND state NOT IN ('closed', 'stale'))`, workID).Scan(&open)
+	return open, err
 }
 
 // StartIdleRetry starts the one retry of a round that closed without a new
@@ -686,15 +725,15 @@ func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prom
 		}
 		return nil, err
 	}
-	return insertRound(ctx, q, w, prompt, head, tree, trigger)
+	return insertRound(ctx, q, w, prompt, head, tree, trigger, false)
 }
 
-func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string) (*Run, error) {
+func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string, holdRebase bool) (*Run, error) {
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
-			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree)
-		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, $7, $5, '', 1, 'waiting', true, true, nullif($6, ''), nullif($8, ''))
-		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger, tree))
+			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree, hold_rebase)
+		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, $7, $5, '', 1, 'waiting', true, true, nullif($6, ''), nullif($8, ''), $9)
+		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger, tree, holdRebase))
 }
 
 // invariant: HOME-756-3

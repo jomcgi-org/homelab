@@ -263,7 +263,7 @@ for changes on that poll, their feedback goes into that same round. A
 synthetic conflict event records each head and base pair once, with the
 round and its issue announcement, so polls and restarts cannot repeat it.
 When main moves on a conflicted head, the new pair starts one more round
-within `maxRebaseRounds` (HOME-1817). Holds and stopped work items block it.
+within `maxRebaseRounds` (HOME-1817). Hold labels and stops block it. A coder hold or round-cap block gets a rebase-only round: the item stays blocked with its hold, spends no review round, and the prompt carries only the conflict.
 Once that conflict event is consumed, independently new check failures or
 trusted review feedback can still start a review round within `maxReviewRounds`.
 Its prompt includes the remaining conflict, but the rebase count does not
