@@ -97,7 +97,12 @@ def gate_config() -> dict:
     c = _configs()
     reviewer = c["factory-reviewer"]
     connector = c["factory-connector"]
-    services = ("factory-reviewer", "factory-connector", "factory-broker", "factory-review-broker")
+    services = (
+        "factory-reviewer",
+        "factory-connector",
+        "factory-broker",
+        "factory-review-broker",
+    )
     return {
         "configEnv": {k: _CONFIG_ENV.get(k) for k in services},
         "configKeys": {k: _CONFIG_KEYS.get(k) for k in services},

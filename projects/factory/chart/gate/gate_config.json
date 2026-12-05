@@ -70,18 +70,10 @@
     }
   },
   "configKeys": {
-    "factory-broker": [
-      "config.yaml"
-    ],
-    "factory-connector": [
-      "config.yaml"
-    ],
-    "factory-review-broker": [
-      "config.yaml"
-    ],
-    "factory-reviewer": [
-      "config.yaml"
-    ]
+    "factory-broker": ["config.yaml"],
+    "factory-connector": ["config.yaml"],
+    "factory-review-broker": ["config.yaml"],
+    "factory-reviewer": ["config.yaml"]
   },
   "connector": {
     "bindings": [
@@ -102,9 +94,7 @@
           "appId": 5758326,
           "name": "factory review"
         },
-        "trustedReviewers": [
-          "jomcgi"
-        ]
+        "trustedReviewers": ["jomcgi"]
       }
     ]
   },
@@ -139,9 +129,7 @@
           "**/charts/*.tgz",
           "projects/home-cluster/platform/*/resources/upstream/*.yaml"
         ],
-        "humanApprovers": [
-          "jomcgi"
-        ],
+        "humanApprovers": ["jomcgi"],
         "itsaplanProject": "HOME",
         "name": "homelab",
         "owner": "jomcgi-org",
@@ -153,10 +141,7 @@
           }
         ],
         "reviewAfterChecks": true,
-        "reviewAuthors": [
-          "jomcgi",
-          "jomcgi-factory[bot]"
-        ]
+        "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"]
       }
     ],
     "checkName": "factory review",
