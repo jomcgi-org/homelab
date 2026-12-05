@@ -264,12 +264,14 @@ func TestOverlappingBatches(t *testing.T) {
 }
 
 func TestScrapeDownWithoutAlertmanager(t *testing.T) {
-	var state, activeAt atomic.Value
+	var state, activeAt, responseDate atomic.Value
+	responseDate.Store("Thu, 01 Jan 2026 00:05:00 GMT")
 	activeAt.Store("2026-01-01T00:00:00Z")
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != "/api/v1/alerts" {
 			t.Errorf("unexpected query %s", req.URL.Path)
 		}
+		w.Header().Set("Date", responseDate.Load().(string))
 		if state.Load() == "unavailable" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -291,11 +293,12 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := relay{client: prom.Client(), prometheus: prom.URL, webhookFile: file}
-	now := time.Date(2026, 1, 1, 0, 5, 30, 0, time.UTC)
+	// The relay clock is five seconds behind Prometheus.
+	now := time.Date(2026, 1, 1, 0, 4, 55, 900000000, time.UTC)
 	r.clock = func() time.Time {
-		// The first Discord response arrives a minute after the poll.
+		// The first Discord response arrives two minutes after the poll.
 		if posts.Load() > 0 {
-			return now.Add(time.Minute)
+			return now.Add(2 * time.Minute)
 		}
 		return now
 	}
@@ -308,7 +311,7 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 			t.Fatalf("poll %d: got %d posts", i, got)
 		}
 	}
-	body := `{"version":"4","alerts":[{"fingerprint":"acbd1234","status":"firing","startsAt":"2026-01-01T00:05:00Z","labels":{"alertname":"AlertmanagerScrapeDown"}}]}`
+	body := `{"version":"4","alerts":[{"fingerprint":"acbd1234","status":"firing","startsAt":"2026-01-01T00:05:00.500Z","labels":{"alertname":"AlertmanagerScrapeDown"}}]}`
 	state.Store("inactive")
 	resp := httptest.NewRecorder()
 	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
@@ -317,6 +320,7 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 	}
 	// The second pending interval began before the first Discord post completed.
 	now = now.Add(6 * time.Minute)
+	responseDate.Store("Thu, 01 Jan 2026 00:11:00 GMT")
 	activeAt.Store("2026-01-01T00:06:00Z")
 	for _, next := range []string{"pending", "firing", "firing"} {
 		state.Store(next)
@@ -347,6 +351,7 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 	if resp.Code != http.StatusNoContent || posts.Load() != 4 {
 		t.Fatalf("webhook during lookup failure: status %d, posts %d", resp.Code, posts.Load())
 	}
+	responseDate.Store("Thu, 01 Jan 2026 01:40:00 GMT")
 	activeAt.Store("2026-01-01T00:35:00Z")
 	state.Store("firing")
 	now = now.Add(time.Hour)
