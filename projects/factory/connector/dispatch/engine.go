@@ -664,10 +664,25 @@ func (e *Engine) checkQuota(ctx context.Context) error {
 	}
 	providers := map[string]string{}
 	for _, b := range e.cfg.Bindings {
+		bindings := []store.Binding{b.Binding}
+		if b.KagentNamespace == "factory-r-homelab" {
+			peer := b.Binding
+			switch peer.KagentAgent {
+			case "factory-agents":
+				peer.KagentAgent = "homelab-codex"
+			case "homelab-codex":
+				peer.KagentAgent = "factory-agents"
+			}
+			if peer.KagentAgent != b.KagentAgent {
+				bindings = append(bindings, peer)
+			}
+		}
 		for _, arm := range b.Arms {
 			if arm.Provider != "" {
-				agent := b.Binding.AgentForArm(arm.Name)
-				providers[store.GrantScope(b.KagentNamespace, agent)] = arm.Provider
+				for _, binding := range bindings {
+					scope := store.GrantScope(binding.KagentNamespace, binding.AgentForArm(arm.Name))
+					providers[scope] = arm.Provider
+				}
 			}
 		}
 	}

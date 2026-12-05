@@ -866,3 +866,41 @@ func TestCoderPoolCutoverRequiresMatchingOpenGrantBlock(t *testing.T) {
 		exec("DELETE FROM grant_block WHERE scope = $1", target)
 	}
 }
+
+func TestDrainingArmWritesPairedGrantBlocks(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	b := store.Binding{Name: "repo", Owner: "org", Repo: "repo", BaseBranch: "main", ItsaplanProject: "HL", KagentNamespace: "factory-r-homelab", KagentAgent: "homelab-codex"}
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 7, AgentKey: "coder", IssueID: 707, IssueKey: "HL-707", Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := st.ResolveWorkItem(ctx, 7, store.NewWorkItem{Binding: b, IssueID: 707, IssueKey: "HL-707", AgentKey: "coder", FirstArm: "sol-medium"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range []string{"quota", "credential"} {
+		err := st.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := st.Block(ctx, tx, w, class, class+" failure")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pool := range []string{"homelab-codex", "factory-agents"} {
+			var gotClass, reason string
+			err := st.DB.QueryRow("SELECT class, reason FROM grant_block WHERE scope=$1 AND cleared_at IS NULL", store.GrantScope(b.KagentNamespace, pool+"-sol-medium")).Scan(&gotClass, &reason)
+			if err != nil || gotClass != class || reason != class+" failure" {
+				t.Fatalf("%s block = %q %q: %v", pool, gotClass, reason, err)
+			}
+		}
+	}
+	if cleared, err := st.ClearGrantBlock(ctx, store.GrantScope(b.KagentNamespace, "factory-agents-sol-medium")); !cleared || err != nil {
+		t.Fatalf("clear mirrored block: %v, %v", cleared, err)
+	}
+	if blocked, _, err := st.GrantBlocked(ctx, store.GrantScope(b.KagentNamespace, w.KagentAgent)); err != nil || blocked {
+		t.Fatalf("draining arm still paused: %v, %v", blocked, err)
+	}
+}
