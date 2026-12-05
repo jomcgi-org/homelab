@@ -141,7 +141,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 // plannerCovered returns the fingerprints an open tracker issue already
 // covers: an issue that carries the fingerprint's marker, or an open issue
 // that reviewed configuration assigns the fingerprint to (HOME-4 to HOME-11).
-// Closed and rejected proposals are covered by the cooldown in Postgres.
+// Canceled issues and maintainer deferrals require a keyed override.
 func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (map[string]bool, error) {
 	covered := map[string]bool{}
 	if len(items) == 0 {
@@ -165,18 +165,34 @@ func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (
 	if err != nil {
 		return nil, err
 	}
-	closed := map[int64]bool{columnNamed(project, "Done"): true, columnNamed(project, "Canceled"): true}
+	columns := map[int64]string{}
+	for _, c := range project.Columns {
+		columns[c.ID] = c.Name
+	}
 	tracked := map[string]string{}
 	for _, t := range e.cfg.PlannerTracked {
 		tracked[t.Fingerprint] = t.Issue
 	}
 	for _, is := range issues {
-		if is.ArchivedAt != nil || closed[is.ColumnID] {
+		if is.ArchivedAt != nil || columns[is.ColumnID] == "Done" {
 			continue
 		}
 		for _, p := range items {
-			if tracked[p.Fingerprint] == is.Identifier || strings.Contains(is.Description, planner.FingerprintMarker(p.Fingerprint)) {
-				covered[p.Fingerprint] = true
+			marker := tracked[p.Fingerprint] == is.Identifier || strings.Contains(is.Description, planner.FingerprintMarker(p.Fingerprint))
+			namesIssue := namesAny(p.Title+" "+p.Body+" "+strings.Join(p.Evidence, " "), []string{is.Identifier})
+			if !marker && !namesIssue && !strings.EqualFold(strings.TrimSpace(is.Title), strings.TrimSpace(p.Title)) && (p.Override == nil || p.Override.Issue != is.Identifier) {
+				continue
+			}
+			reason, err := e.rejectionReason(ctx, project, is, columns[is.ColumnID], nil)
+			if err != nil {
+				return nil, err
+			}
+			if marker && columns[is.ColumnID] != "Canceled" {
+				covered[p.Fingerprint] = true // Keep the existing open-issue deduplication.
+			} else if reason != "" {
+				if p.Override == nil || p.Override.Issue != is.Identifier || strings.EqualFold(strings.TrimSpace(reason), strings.TrimSpace(p.Override.Reason)) {
+					covered[p.Fingerprint] = true
+				}
 			}
 		}
 	}

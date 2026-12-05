@@ -14,6 +14,10 @@ import (
 )
 
 type Proposal struct {
+	Override *struct {
+		Issue  string
+		Reason string
+	} `json:"override,omitempty"`
 	Title       string
 	Body        string
 	Evidence    []string
@@ -108,6 +112,7 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 	var p Proposal
 	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
+	fields["override"] = &p.Override
 	gated := mode == parseGated
 	if gated {
 		fields["verdict"], fields["repro"] = &p.Verdict, &repro
@@ -128,8 +133,12 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 		}
 		delete(fields, k)
 	}
-	// Only repro is optional, and only until the verdict is known.
+	// Overrides are optional. A gated verdict determines whether repro is required.
 	delete(fields, "repro")
+	delete(fields, "override")
+	if p.Override != nil && (strings.TrimSpace(p.Override.Reason) == "" || len(p.Override.Reason) > 1000 || strings.TrimSpace(p.Override.Issue) == "") {
+		return p, false
+	}
 	if gated && !p.gate(repro) {
 		return p, false
 	}

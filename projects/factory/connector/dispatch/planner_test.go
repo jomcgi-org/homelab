@@ -188,3 +188,20 @@ func TestPlannerDropsOversizeEvidence(t *testing.T) {
 		t.Fatalf("dropped %d, proposals %d, creates %d: %v", dropped, proposals, v.its.activationCreates, err)
 	}
 }
+
+func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		v := plannerFixture(t)
+		v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 4}
+		if override {
+			_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}','{"issue":"HOME-17","reason":"The newly published documentation confirms the missing section."}')::text WHERE run_id='r'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		v.tick(v.e)
+		if (v.its.activationCreates == 1) != override {
+			t.Fatalf("override %v: creates %d", override, v.its.activationCreates)
+		}
+	}
+}

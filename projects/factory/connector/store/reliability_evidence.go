@@ -391,7 +391,7 @@ func (s *Store) modelCheckEvidence(ctx context.Context) (ModelCheckEvidence, err
 	at := refreshed.Time.UTC()
 	m.IndexRefreshedAt, m.Status = &at, "none"
 	rows, err := s.DB.QueryContext(ctx, `SELECT issue_key, title, count(*) OVER () FROM triage_index
- WHERE left(title, 10) = 'invariant:' OR left(title, 11) = 'incomplete:'
+ WHERE status <> 'Canceled' AND (left(title, 10) = 'invariant:' OR left(title, 11) = 'incomplete:')
  ORDER BY issue_id LIMIT $1`, evidenceRows)
 	if err != nil {
 		return m, err

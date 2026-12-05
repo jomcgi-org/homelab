@@ -39,12 +39,21 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
 	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
+	v.its.issues[18] = &itsaplan.Issue{ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}
+	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5}
+	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {IssueID: 19, ActorUserID: joe, Body: "Defer until the upstream release."}}
 	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
 	sends := v.kg.Sends()
 	if len(sends) != 1 {
 		t.Fatalf("sends = %d", len(sends))
+	}
+	for _, c := range v.its.decisionComments {
+		var reason string
+		if err := v.st.DB.QueryRow("SELECT summary FROM triage_index WHERE issue_id=$1 AND rejected", c.IssueID).Scan(&reason); err != nil || reason != c.Body {
+			t.Fatalf("issue %d reason %q, err %v", c.IssueID, reason, err)
+		}
 	}
 	prompt := sends[0].msg.Parts[0].Text
 	// The index lists open issues only, with open blockers, and the title
@@ -110,7 +119,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Index) != 4 || s.Index[0][0] != "HOME-2" || s.Index[1][0] != "HOME-1" || s.Index[1][1] != "high" || s.Index[1][3] != "S" || s.Index[1][6] != "Adds one so two can start." {
+	if len(s.Index) != 5 || s.Index[0][0] != "HOME-2" || s.Index[1][0] != "HOME-1" || s.Index[1][1] != "high" || s.Index[1][3] != "S" || s.Index[1][6] != "Adds one so two can start." {
 		t.Fatalf("index = %v", s.Index)
 	}
 	if s.Board["HOME-1"].NeedsSummary || !s.Board["HOME-2"].NeedsSummary {
