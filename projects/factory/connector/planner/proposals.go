@@ -87,21 +87,23 @@ func citedSources(text string) map[string]bool {
 	return out
 }
 
-var forkSync = regexp.MustCompile(`(?im)\b(?:align|re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring)\s+(?:(?:our|the|all|these|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))\s+(?:(?:with|from|against)\s+(?:the\s+)?(?:upstream\b|source\b(?:[.!?]|[ \t]*$))|(?:up to date|in sync)\s+with\s+(?:upstream|(?:(?:their|the)\s+)?parent\s+(?:repositories|repos?))\b)`)
-
-// Upstream integrations can also name the source before the destination.
-var upstreamIntoFork = regexp.MustCompile(`(?i)\b(?:merge|pull|integrate)\s+(?:(?:the|latest|new)\s+)*upstream(?:\s+(?:changes|commits|updates))?\s+into\s+(?:(?:our|the|downstream)\s+)*forks?\b`)
+// Bind each integration verb to its source and destination. Fork work
+// going upstream is a different proposal from bringing upstream into a fork.
+const (
+	forkTarget  = `(?:(?:our|the|all|these|maintained|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))`
+	upstreamRef = `(?:(?:their|the|latest|new)\s+)*(?:upstream\b|parent (?:repositories|repos?|branches)\b|source(?:[.!?]|[ \t]*$))`
+)
 
 var (
-	forkObject     = regexp.MustCompile(`(?i)\b(?:forks?|downstream (?:mirrors?|repo(?:s|sitories)?|copies|branches))\b`)
-	upstreamSource = regexp.MustCompile(`(?i)\b(?:upstream|parent (?:repo(?:sitories)?|repos|branches)|original repositories)\b`)
-	integration    = regexp.MustCompile(`(?i)\b(?:rebases?|rebasing|resync|sync(?:hroni[sz]e)?|catch up|fast[- ]forward|pull in|merge|cherry[- ]pick|up[- ]to[- ]date)\b`)
+	forkFromUpstream = regexp.MustCompile(`(?i)\b(?:align|re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring|fast[- ]forward|catch up|rebase)\s+` + forkTarget + `\s+(?:(?:up to date|in sync)\s+with|with|from|against|onto|to)\s+` + upstreamRef)
+	forkIntoUpstream = regexp.MustCompile(`(?i)\b(?:merge|integrate|apply|port|pull|push)\s+(?:(?:changes|patches|commits|updates)\s+from\s+)?` + forkTarget + `(?:\s+(?:changes|patches|commits|updates))?\s+(?:into|to|onto)\s+` + upstreamRef)
+	upstreamIntoFork = regexp.MustCompile(`(?i)\b(?:merge|pull(?: in)?|integrate|cherry[- ]pick|apply|port)\s+(?:(?:the|latest|new)\s+)*(?:upstream(?:\s+(?:changes|commits|updates|patches))?|(?:changes|commits|updates|patches)\s+from\s+` + upstreamRef + `)\s+(?:into|to|onto)\s+` + forkTarget + `\b`)
 )
 
 func subjectWords(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, clause := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '.' || r == ';' }) {
-		if forkSync.MatchString(clause) || upstreamIntoFork.MatchString(clause) || (forkObject.MatchString(clause) && upstreamSource.MatchString(clause) && integration.MatchString(clause)) {
+		if forkFromUpstream.MatchString(clause) || upstreamIntoFork.MatchString(clause) {
 			out["rebase"] = true
 			out["fork"] = true
 			break
@@ -123,9 +125,67 @@ func subjectWords(text string) map[string]bool {
 	return out
 }
 
+// A work-item link used as the object of an action can identify the task
+// even when the new proposal shares no title words. Diagnostic URLs alone
+// carry no such meaning.
+var workItemAction = regexp.MustCompile(`(?i)\b(?:implement|complete|finish|resolve|fix|land|ship|deliver|address)\s+(?:(?:the|work|change|request|fix|described|tracked|proposed|in|at|by|for|from)\s+)*(?:\[[^\]\n]*\]\()?((?:https://github\.com/[^/\s]+/[^/\s]+/(?:pull|issues)/[0-9]+)\b)`)
+
+func sharesWorkItem(previous, proposed string) bool {
+	targets := workItemAction.FindAllStringSubmatch(proposed, -1)
+	if len(targets) == 0 {
+		return false
+	}
+	sources := map[string]bool{}
+	for _, target := range workItemAction.FindAllStringSubmatch(previous, -1) {
+		sources[sourceIdentity(target[1])] = true
+	}
+	for _, target := range targets {
+		if sources[sourceIdentity(target[1])] {
+			return true
+		}
+	}
+	return false
+}
+
+// Compare an operative sentence from the rejected description with the new
+// request. The action and its object must agree, even if the titles differ.
+var actionNames = map[string]string{
+	"remove": "remove", "delete": "remove", "purge": "remove",
+	"restart": "restart", "recycle": "restart",
+	"rename": "rename", "rotate": "rotate", "replace": "replace",
+	"upgrade": "upgrade", "bump": "upgrade",
+}
+
+func workActions(body string) map[string]bool {
+	out := map[string]bool{}
+	for _, sentence := range strings.FieldsFunc(body, func(r rune) bool { return r == '\n' || r == '.' || r == ';' }) {
+		words := strings.Fields(strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(sentence), "-*"))))
+		if len(words) < 3 || actionNames[words[0]] == "" {
+			continue
+		}
+		var object []string
+		for _, word := range words[1:] {
+			switch word {
+			case "a", "an", "the", "our":
+				continue
+			case "obsolete", "stale":
+				word = "stale"
+			}
+			object = append(object, strings.TrimSuffix(word, "s"))
+		}
+		if len(object) >= 2 {
+			out[actionNames[words[0]]+" "+strings.Join(object, " ")] = true
+		}
+	}
+	return out
+}
+
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
+	if sharesWorkItem(title+"\n"+description, p.Title+"\n"+p.Body) {
+		return true
+	}
 	// The visible title of a planner-filed issue comes from its schedule.
 	// Its original work title is in the evidence block.
 	if _, tail, ok := strings.Cut(description, evidencePrefix); ok {
@@ -142,6 +202,18 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 
 func (p Proposal) matchesSubject(title, description string) bool {
 	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+"\n"+p.Body, ""))
+	// Shared repository nouns alone do not identify a rebase when
+	// the proposed operation sends changes in the other direction.
+	if old["fork"] && old["rebase"] && !next["rebase"] && forkIntoUpstream.MatchString(p.Title+"\n"+p.Body) {
+		delete(next, "fork")
+		delete(next, "downstream")
+	}
+	proposalActions := workActions(p.Title + "\n" + p.Body)
+	for action := range workActions(title + "\n" + description) {
+		if proposalActions[action] {
+			return true
+		}
+	}
 	shared := 0
 	for w := range old {
 		if next[w] {
@@ -180,6 +252,7 @@ var issueDeferral = regexp.MustCompile(`^(?:shelve|postpone|park|pause|put off|h
 
 var (
 	backlogDeferral     = regexp.MustCompile(`^(?:leave|keep) (?:it|this|that|(?:this|that|the) (?:issue|work|task)) in (?:the )?backlog(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
+	conditionalReturn   = regexp.MustCompile(`^(?:pick (?:this|it|the (?:issue|task)) (?:back )?up|revisit (?:this|it)|come back to (?:this|it)|resume (?:this|it))\s+((?:once|when|after|following)\s+[^?]+)$`)
 	dispositionMarkdown = goldmark.New()
 )
 
@@ -213,7 +286,7 @@ func DispositionLines(body, status string) []string {
 		for i := 0; i < block.Lines().Len(); i++ {
 			segment := block.Lines().At(i)
 			line := strings.TrimSpace(string(segment.Value(source)))
-			for _, lead := range []string{"let's ", "we should ", "we decided to ", "i decided to ", "i want to ", "i'm ", "please "} {
+			for _, lead := range []string{"let's ", "we should ", "i'd rather ", "i would rather ", "we'd rather ", "we would rather ", "we decided to ", "i decided to ", "i want to ", "i'm ", "please "} {
 				line = strings.TrimPrefix(line, lead)
 			}
 			line = strings.TrimPrefix(line, "putting this on ")
@@ -221,6 +294,9 @@ func DispositionLines(body, status string) []string {
 				match := issueDeferral.FindStringSubmatch(line)
 				if match == nil {
 					match = backlogDeferral.FindStringSubmatch(line)
+				}
+				if match == nil {
+					match = conditionalReturn.FindStringSubmatch(line)
 				}
 				if match != nil {
 					lines = append(lines, strings.TrimSpace("defer "+match[1]))

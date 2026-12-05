@@ -357,7 +357,7 @@ func TestHistoricalBacklogDeferral(t *testing.T) {
 	archived := time.Now()
 	issue.ArchivedAt = &archived
 	v.its.archived = []itsaplan.Issue{*issue}
-	const latest = "This can wait until the next release."
+	const latest = "I’d rather pick this up once the migration is done"
 	v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-04-01T00:00:00Z", Body: latest}}, v.its.decisionComments...)
 	if _, err := v.e.TriageSnapshot(v.ctx, "latest-disposition", 25); err != nil {
 		t.Fatal(err)

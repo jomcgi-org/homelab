@@ -391,3 +391,35 @@ func TestRewordedPlannerWorkBehindScheduleTitle(t *testing.T) {
 		t.Fatal("missed original work behind schedule title")
 	}
 }
+
+func TestForkIntegrationDirection(t *testing.T) {
+	for _, title := range []string{"Merge fork changes into upstream", "Apply patches from our forks to upstream", "Merge downstream fork changes into upstream"} {
+		if (Proposal{Title: title}).SharesRejectedWork("Rebase downstream forks", "") {
+			t.Fatalf("reverse integration matched: %s", title)
+		}
+	}
+	if !(Proposal{Title: "Apply patches from upstream to our forks"}).SharesRejectedWork("Rebase forks", "") {
+		t.Fatal("incoming patches missed")
+	}
+}
+
+func TestRewordedWorkIdentifiedByActionTarget(t *testing.T) {
+	const issue = "https://github.com/example/widgets/issues/17"
+	old := "Complete the change tracked in " + issue
+	if !(Proposal{Title: "Restore service availability", Body: "Implement " + issue}).SharesRejectedWork("Repair worker scheduling", old) {
+		t.Fatal("same work item missed")
+	}
+	if (Proposal{Title: "Document deployments", Body: "See " + issue + " for background."}).SharesRejectedWork("Repair worker scheduling", old) {
+		t.Fatal("background citation matched")
+	}
+}
+
+func TestRejectedDescriptionNamesSameAction(t *testing.T) {
+	const description = "Purge obsolete registry manifests."
+	if !(Proposal{Title: "Recover disk space", Body: "Delete the stale registry manifests."}).SharesRejectedWork("Storage maintenance", description) {
+		t.Fatal("missed the same action in the rejected description")
+	}
+	if (Proposal{Title: "Inspect stale registry manifests"}).SharesRejectedWork("Storage maintenance", description) {
+		t.Fatal("inspection matched deletion")
+	}
+}

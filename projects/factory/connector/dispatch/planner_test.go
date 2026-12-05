@@ -346,6 +346,7 @@ func TestRenamedArchivedRejection(t *testing.T) {
 		{"Update downstream repositories to require signed commits", false, 1},
 		{"Synchronize the downstream repositories with upstream", true, 0},
 		{"Align downstream mirrors with source", true, 0},
+		{"Merge fork changes into upstream", true, 1},
 		{"Fast-forward our maintained forks to the latest upstream commit", true, 0},
 		{"Bring our forks up to date with their parent repositories", false, 0},
 		{"Bring our forks up to date with their parent repositories", true, 0},
@@ -377,7 +378,7 @@ func TestShelvedIssueRefusesExactTitle(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			v := plannerFixture(t)
 			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
-			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Let’s leave this in Backlog until the release."}}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "I’d rather pick this up once the migration is done"}}
 			if mode == "triage" {
 				if _, err := v.st.DB.Exec(`UPDATE planner_run SET triage_snapshot='{}',final_message=jsonb_build_object('actions','[]'::jsonb,'cards','[]'::jsonb,'proposals',final_message::jsonb)::text WHERE run_id='r'`); err != nil {
 					t.Fatal(err)
