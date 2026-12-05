@@ -1208,3 +1208,48 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 		"```json\n{\"acknowledged\": [], \"criteria\": [{\"criterion\": 1, \"verdict\": \"met\"}, {\"criterion\": 2, \"verdict\": \"not_met\"}], \"overall\": \"met\"}\n```\n")
 	return b.String()
 }
+
+// maxGoalRetries bounds the holds one head gets for a goal check that gave
+// no answer. After them the head publishes goal:unavailable as before, so a
+// goal check that never answers cannot hold a PR or spend reviews forever.
+const maxGoalRetries = 3
+
+// onlyGoalUnavailable reports an assessment whose blocking findings are the
+// goal check's unavailable hold and human gates, which no revision round can
+// fix. Any other blocker goes to the author as before.
+func onlyGoalUnavailable(a *Assessment, key string) bool {
+	found := false
+	for _, b := range a.Blocking {
+		switch {
+		case b.ID == key+":goal:unavailable":
+			found = true
+		case isGate(b.Finding):
+		default:
+			return false
+		}
+	}
+	return found
+}
+
+// retryGoal grants one more hold to a head whose goal check gave no answer,
+// at most maxGoalRetries per head while this process runs.
+func (e *Engine) retryGoal(b *Binding, head string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.goalRetries == nil || len(e.goalRetries) > 4096 {
+		e.goalRetries = map[headKey]int{}
+	}
+	k := headKey{b.Name, head}
+	if e.goalRetries[k] >= maxGoalRetries {
+		return false
+	}
+	e.goalRetries[k]++
+	return true
+}
+
+// goalRetryFinding is the pending read a goal retry hold names.
+func goalRetryFinding(key string) Finding {
+	f := issueFinding("goal", "The goal check gave no valid answer for "+key+". The service reviews this head again; no push is required.")
+	f.Kind = KindHold
+	return f
+}

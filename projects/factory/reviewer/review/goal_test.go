@@ -1163,3 +1163,63 @@ func TestUnclearAcceptsExtensionlessRootPath(t *testing.T) {
 		t.Fatal("lost the explanation for a root-level extensionless file")
 	}
 }
+
+// HOME-1793: a goal check that gives no answer holds the head and reviews it
+// again, with no revision round, up to maxGoalRetries times. Then the head
+// fails closed with goal:unavailable as before.
+func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
+	held := func(t *testing.T, h *harness) {
+		t.Helper()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !strings.Contains(c.Summary, gateOnlyMarker) ||
+			!strings.Contains(c.Summary, "The goal check gave no valid answer") {
+			t.Fatalf("not held for a goal retry: %s %q", c.Conclusion, c.Summary)
+		}
+	}
+	t.Run("answers on retry", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goalReplies = []string{"No answer."}
+		e, ctx, _ := h.start()
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		held(t, h)
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		if c := h.gh.check(shaA); c.Conclusion != ConclusionSuccess || len(goalTexts(h)) != 2 {
+			t.Fatalf("retry = %s after %d goal checks", c.Conclusion, len(goalTexts(h)))
+		}
+	})
+	t.Run("bounded", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goal = "No answer."
+		e, ctx, _ := h.start()
+		for i := 0; i < maxGoalRetries; i++ {
+			h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+			e.Wait()
+			held(t, h)
+		}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, gateOnlyMarker) ||
+			!slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:unavailable" }) {
+			t.Fatalf("after %d retries: %s pending=%v %q", maxGoalRetries, c.Conclusion, st.IssuesPending, c.Summary)
+		}
+	})
+	t.Run("code findings go to the author", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goal = "No answer."
+		e, ctx, _ := h.start()
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, map[string]any{"summary": "s", "findings": []any{
+			map[string]any{"id": "x.go:correctness", "severity": "high", "title": "Breaks the service"},
+		}}))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || st.IssuesPending || strings.Contains(c.Summary, gateOnlyMarker) {
+			t.Fatalf("a code finding was held: pending=%v %q", st.IssuesPending, c.Summary)
+		}
+	})
+}
