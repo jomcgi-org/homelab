@@ -264,12 +264,13 @@ func TestOverlappingBatches(t *testing.T) {
 }
 
 func TestScrapeDownWithoutAlertmanager(t *testing.T) {
-	var state atomic.Value
+	var state, activeAt atomic.Value
+	activeAt.Store("2026-01-01T00:00:00Z")
 	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != "/api/v1/alerts" {
 			t.Errorf("unexpected query %s", req.URL.Path)
 		}
-		fmt.Fprintf(w, `{"status":"success","data":{"alerts":[{"labels":{"alertname":"AlertmanagerScrapeDown"},"state":%q,"activeAt":"2026-01-01T00:00:00Z"}]}}`, state.Load())
+		fmt.Fprintf(w, `{"status":"success","data":{"alerts":[{"labels":{"alertname":"AlertmanagerScrapeDown"},"state":%q,"activeAt":%q}]}}`, state.Load(), activeAt.Load())
 	}))
 	defer prom.Close()
 	var posts atomic.Int32
@@ -300,5 +301,16 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
 	if resp.Code != http.StatusNoContent || posts.Load() != 1 {
 		t.Fatalf("webhook after poll: status %d, Discord posts %d", resp.Code, posts.Load())
+	}
+	// The second pending interval began before the first Discord post completed.
+	activeAt.Store("2026-01-01T00:06:00Z")
+	for _, next := range []string{"pending", "firing", "firing"} {
+		state.Store(next)
+		if err := r.pollScrapeDown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if posts.Load() != 2 {
+		t.Fatalf("after second outage: got %d Discord posts, want 2", posts.Load())
 	}
 }
