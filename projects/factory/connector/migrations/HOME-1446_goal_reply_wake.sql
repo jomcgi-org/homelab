@@ -1,5 +1,7 @@
 CREATE TABLE goal_reply_wake (
-    pr integer PRIMARY KEY,
+    repository text NOT NULL,
+    pr integer NOT NULL,
+    PRIMARY KEY (repository, pr),
     delivery_id bigint NOT NULL,
     posted boolean NOT NULL DEFAULT false
 );

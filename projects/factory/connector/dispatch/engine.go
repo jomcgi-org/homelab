@@ -2241,9 +2241,10 @@ func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkI
 }
 
 type commentPayload struct {
-	GoalReplyPR int    `json:"goalReplyPR,omitempty"`
-	IssueID     int64  `json:"issueId"`
-	Body        string `json:"body"`
+	GoalReplyRepo string `json:"goalReplyRepo,omitempty"`
+	GoalReplyPR   int    `json:"goalReplyPR,omitempty"`
+	IssueID       int64  `json:"issueId"`
+	Body          string `json:"body"`
 	// Once posts the comment at most once: itsaplan comments have no
 	// idempotency key, so a send whose outcome is unknown is not repeated.
 	Once           bool `json:"once,omitempty"`
@@ -2619,7 +2620,7 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				if b := e.binding(wi.BindingName); b != nil && pr != nil && pr.State == "open" {
 					replyKey = goalReplyKey(wi, pr, head) + strconv.FormatInt(a.ID, 10)
 					reply = commentPayload{
-						IssueID: wi.IssueID, Once: true, GoalReplyPR: pr.Number,
+						IssueID: wi.IssueID, Once: true, GoalReplyPR: pr.Number, GoalReplyRepo: b.repo(),
 						Body: itsaplan.GoalReplyMarker(b.repo(), pr.Number, head) + fmt.Sprintf("%d -->\n", a.ID) +
 							fmt.Sprintf("@factory-reviewer The implementer supplied evidence for PR #%d at `%s`.\n\n%s", pr.Number, head, evidence),
 					}
@@ -3470,20 +3471,20 @@ func (e *Engine) refused(ctx context.Context, it *store.OutboxItem, err error) b
 	return true
 }
 
-func recordGoalWake(ctx context.Context, tx *sql.Tx, id int64, pr int, posted bool) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id, posted) VALUES ($1, $2, $3)
-        ON CONFLICT (pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id, posted = EXCLUDED.posted
+func recordGoalWake(ctx context.Context, tx *sql.Tx, id int64, repo string, pr int, posted bool) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id, posted, repository) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (repository, pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id, posted = EXCLUDED.posted
         WHERE EXCLUDED.delivery_id > goal_reply_wake.delivery_id
-           OR (EXCLUDED.delivery_id = goal_reply_wake.delivery_id AND EXCLUDED.posted AND NOT goal_reply_wake.posted)`, pr, id, posted)
+           OR (EXCLUDED.delivery_id = goal_reply_wake.delivery_id AND EXCLUDED.posted AND NOT goal_reply_wake.posted)`, pr, id, posted, repo)
 	return err
 }
 
-func (e *Engine) finishGoalReply(ctx context.Context, id int64, pr int) error {
+func (e *Engine) finishGoalReply(ctx context.Context, id int64, repo string, pr int) error {
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		if err := recordGoalWake(ctx, tx, id, pr, true); err != nil {
+		if err := recordGoalWake(ctx, tx, id, repo, pr, true); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "SELECT pg_notify('factory_goal_reply', $1)", strconv.Itoa(pr)); err != nil {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_notify('factory_goal_reply', $1)", repo+"#"+strconv.Itoa(pr)); err != nil {
 			return err
 		}
 		return nil
@@ -3529,7 +3530,7 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 					return err
 				}
 				if found {
-					return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
+					return e.finishGoalReply(ctx, it.ID, p.GoalReplyRepo, p.GoalReplyPR)
 				}
 				return e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, "marked goal reply absent after earlier send; not resent")
 			}
@@ -3540,7 +3541,7 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			// Commit the replay record before the external post. Its delivery
 			// transaction may roll back after the ticket already has the reply.
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-				if err := recordGoalWake(ctx, tx, it.ID, p.GoalReplyPR, false); err != nil {
+				if err := recordGoalWake(ctx, tx, it.ID, p.GoalReplyRepo, p.GoalReplyPR, false); err != nil {
 					return err
 				}
 				_, err := tx.ExecContext(ctx, "UPDATE outbox SET send_started_at=now() WHERE id=$1", it.ID)
@@ -3559,7 +3560,7 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 	switch {
 	case err == nil:
 		if p.GoalReplyPR > 0 {
-			return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
+			return e.finishGoalReply(ctx, it.ID, p.GoalReplyRepo, p.GoalReplyPR)
 		}
 		return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
 	case p.Once && errors.Is(err, itsaplan.ErrBeforeSend):
@@ -3628,6 +3629,15 @@ func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {
 		}
 		if p.Once && p.GoalReplyPR == 0 {
 			p.GoalReplyPR = legacyGoalReplyPR(it.DedupeKey)
+		}
+		if p.GoalReplyPR > 0 && p.GoalReplyRepo == "" {
+			// Older connector payloads already bind the comment to its repository.
+			marker, ok := strings.CutPrefix(p.Body, "<!-- factory-goal-reply v1 ")
+			repo, _, found := strings.Cut(marker, "#"+strconv.Itoa(p.GoalReplyPR)+"@")
+			if !ok || !found || repo == "" {
+				return errors.New("goal reply lacks a repository marker")
+			}
+			p.GoalReplyRepo = repo
 		}
 		if err := e.guard(ctx); err != nil {
 			return err
