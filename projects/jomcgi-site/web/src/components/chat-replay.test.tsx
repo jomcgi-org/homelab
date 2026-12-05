@@ -292,9 +292,18 @@ describe("replay player", () => {
   });
 
   it("shows every turn at once to a reader who asked for less motion", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({ matches: query.includes("reduce") })),
+    // Astryx reads other media queries through the same function, so answer
+    // only the motion query and pass the rest on.
+    const real = window.matchMedia.bind(window);
+    vi.stubGlobal("matchMedia", (query: string) =>
+      query.includes("prefers-reduced-motion")
+        ? {
+            matches: true,
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          }
+        : real(query),
     );
     player();
     await press("Play");
