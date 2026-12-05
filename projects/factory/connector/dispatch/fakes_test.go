@@ -66,7 +66,14 @@ func (f *fakeQuota) count() int {
 // fakeItsaplan models the v1.10.0 runner semantics the connector relies on:
 // leases, attempts, 404 for a reclaimed or finished attempt, offset-checked
 // events and terminal results.
+func (f *fakeItsaplan) CompletedBefore(_ context.Context, end time.Time) ([]itsaplan.Issue, error) {
+	f.completionWindowEnd = end
+	return f.completed, nil
+}
+
 type fakeItsaplan struct {
+	completionWindowEnd time.Time
+	completed           []itsaplan.Issue
 	// archived is the project's archive; archivedReads counts its reads.
 	archived       []itsaplan.Issue
 	archivedReads  int

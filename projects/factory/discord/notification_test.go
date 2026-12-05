@@ -126,3 +126,29 @@ func TestNotificationReplayAfterRestart(t *testing.T) {
 		t.Fatalf("spoofed or old ref: got %d posts want 1", ch.posts)
 	}
 }
+
+func TestRetrospectiveReplayAcrossMidnight(t *testing.T) {
+	yesterday := time.Now().UTC().Truncate(24 * time.Hour).Add(-time.Hour)
+	for _, merges := range []int{0, 1} {
+		ch := &fakeChannel{}
+		api := httptest.NewServer(ch)
+		defer api.Close()
+		body := fmt.Sprintf(`{"Text":{"Key":"report-key","Title":"Daily delivery","Delivery":{"Day":"%s","Merges":%d,"JoeLink":"https://factory-plan.jomcgi.dev/factory/HOME","Items":[{"Project":"Maps","Outcome":"Routes load.","Link":"https://github.com/jomcgi-org/homelab/pull/7"}]}},"Level":"info","Channel":"homelab"}`, yesterday.Format(time.DateOnly), merges)
+		send := func() {
+			handler := NotificationHandler(map[string]string{"homelab": "123"}, func() (string, error) { return "caller", nil }, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
+			req := httptest.NewRequest("POST", "/notify", strings.NewReader(body))
+			req.SetBasicAuth("factory-connector", "caller")
+			w := httptest.NewRecorder()
+			handler(w, req)
+			if w.Code != 204 {
+				t.Fatalf("send returned %d", w.Code)
+			}
+		}
+		send()
+		ch.msgs[0].ID = snowflakeAt(yesterday, 1)
+		send()
+		if ch.posts != 1 {
+			t.Fatalf("%d merges: %d posts after midnight replay", merges, ch.posts)
+		}
+	}
+}

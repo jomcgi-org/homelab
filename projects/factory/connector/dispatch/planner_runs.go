@@ -381,6 +381,16 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 		return e.failPlannerRun(ctx, r, "schedule names no configured planner agent")
 	}
 	prompt := plannerTask(r)
+	if r.Schedule == deliverySchedule && !r.SendStarted.Valid {
+		window, err := e.deliverySnapshot(ctx, r)
+		if errors.Is(err, errTriageRefusal) {
+			return e.failPlannerRun(ctx, r, "delivery snapshot credential refusal limit")
+		}
+		if err != nil {
+			return err
+		}
+		prompt = r.Prompt + planner.QuotedEvidence(json.RawMessage(window))
+	}
 	if e.plannerSchedule(r.Schedule).ReproGate {
 		prompt += " " + planner.ReproFormat
 	}

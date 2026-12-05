@@ -452,7 +452,11 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 		if digest.Ranked, err = triageRanked(ctx, e.st.DB, triageDigestRanked); err != nil {
 			return err
 		}
-		if digest.Overrides, err = triageOverrides(ctx, e.st.DB, d, triageDigestDiscordLines); err != nil {
+		dayStart, err := time.Parse(time.DateOnly, d)
+		if err != nil {
+			return err
+		}
+		if digest.Overrides, err = triageOverrides(ctx, e.st.DB, dayStart, dayStart.Add(24*time.Hour), triageDigestDiscordLines); err != nil {
 			return err
 		}
 		if digest.Agreement, err = TriageAgreementSince(ctx, e.st.DB, e.cfg.Now().Add(-7*24*time.Hour)); err != nil {
@@ -539,12 +543,12 @@ func TriageAgreementSince(ctx context.Context, q queryer, from time.Time) (Triag
 	return a, rows.Err()
 }
 
-// triageOverrides reads up to limit decisions overridden on day, the first
+// triageOverrides reads up to limit decisions overridden in [start, end), the first
 // override of each, in order.
-func triageOverrides(ctx context.Context, q queryer, day string, limit int) ([]TriageOverride, error) {
+func triageOverrides(ctx context.Context, q queryer, start, end time.Time, limit int) ([]TriageOverride, error) {
 	rows, err := q.QueryContext(ctx, `SELECT issue_key,field,joe_value,coalesce(triage_value,'unpinned'),reason,outcome FROM (
- SELECT DISTINCT ON (decision_id) * FROM triage_override WHERE (applied_at AT TIME ZONE 'UTC')::date=$1::date ORDER BY decision_id,id) o
- ORDER BY id LIMIT $2`, day, limit)
+ SELECT DISTINCT ON (decision_id) * FROM triage_override WHERE applied_at >= $1 AND applied_at < $2 ORDER BY decision_id,id) o
+ ORDER BY id LIMIT $3`, start, end, limit)
 	if err != nil {
 		return nil, err
 	}

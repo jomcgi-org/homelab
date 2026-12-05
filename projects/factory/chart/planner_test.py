@@ -755,3 +755,49 @@ def test_memory_audit_schedule_uses_isolated_auditor():
     ]
     assert [s["metadata"]["namespace"] for s in servers] == ["factory-memory-audit"]
     assert "hindsight-auditor" in str(servers[0]["spec"])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_retrospective_cron_belongs_to_notify_capable_chart(enabled: bool) -> None:
+    jobs = {
+        j["name"]: j
+        for j in yaml.safe_load(_DEPLOY.read_text())["connector"]["plannerSchedules"]
+    }
+    job = jobs["delivery-retrospective"]
+    health = jobs["delivery-health"]
+    staged_cron = "35 0,2,6,8,10,12,14,16,18,20,22 * * *"
+    assert health["cron"] == staged_cron
+    assert "cron" not in job and "prompt" not in job
+    # Older value overrides must still obey the installed chart gate.
+    job.update(cron="1 * * * *", prompt="old configuration")
+    docs = _helm(
+        "connector.plannerSchedules=" + json.dumps([job, health]),
+        "connector.notify.enabled=" + str(enabled).lower(),
+    )
+    bootstrap = json.loads(
+        _in(docs, "ConfigMap", "factory", "factory-itsaplan-scripts")["data"][
+            "config.json"
+        ]
+    )
+    runtime_jobs = {
+        s["name"]: s for s in _config(docs, "factory-connector")["plannerSchedules"]
+    }
+    runtime = runtime_jobs["delivery-retrospective"]
+    health_runtime = runtime_jobs["delivery-health"]
+    schedules = {s["name"]: s["cron"] for s in bootstrap["plannerSchedules"]}
+    expected_health = "35 2,6,8,10,12,14,16,18,20,22 * * *" if enabled else staged_cron
+    assert (
+        schedules["planner-delivery-health"]
+        == health_runtime["cron"]
+        == expected_health
+    )
+    if enabled:
+        assert (
+            schedules["planner-delivery-retrospective"]
+            == runtime["cron"]
+            == "35 0 * * *"
+        )
+        assert runtime["prompt"]
+    else:
+        assert "planner-delivery-retrospective" not in schedules
+        assert "cron" not in runtime and "prompt" not in runtime

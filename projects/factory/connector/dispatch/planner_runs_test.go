@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,8 +13,10 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/connector/notify"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -1375,5 +1378,81 @@ func TestQuietVerifiedAuditClearsLowYield(t *testing.T) {
 		if err := db.QueryRow(`SELECT low_yield FROM planner_schedule WHERE name='memory-audit'`).Scan(&streak); err != nil || streak != i {
 			t.Fatalf("after %s streak=%d: %v", status, streak, err)
 		}
+	}
+}
+
+func TestScheduledDeliveryWindow(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Name = "delivery-retrospective"
+	v.gh = newFakeGitHub()
+	var end time.Time
+	if err := v.st.DB.QueryRow("SELECT date_trunc('day',now()-interval '35 minutes','UTC')+interval '35 minutes'").Scan(&end); err != nil {
+		t.Fatal(err)
+	}
+	v.gh.mergedListing = []github.PullRequest{
+		{Number: 7, Title: "fix(maps): display whole routes", MergedAt: end.Add(-time.Minute)},
+		{Number: 8, Title: "outside window", MergedAt: end.Add(-24*time.Hour - time.Minute)},
+	}
+	v.its.completed = []itsaplan.Issue{{ID: 3, Title: "Repair job retries"}} // Archived after completion, absent from the current board.
+	v.e = v.engine("retrospective")
+	var posts []string
+	send := func(_ context.Context, _ string, d notify.Delivery) error {
+		text, err := d.Render()
+		posts = append(posts, text)
+		return err
+	}
+	failedAttempts := 0
+	v.e.NotifyDelivery = func(context.Context, string, notify.Delivery) error {
+		failedAttempts++
+		return fmt.Errorf("channel unavailable")
+	}
+	v.cron(900, planner.RunPromptPrefix+"delivery-retrospective")
+	v.tick(v.e)
+	var started time.Time
+	if err := v.st.DB.QueryRow("SELECT started_at FROM planner_run WHERE schedule='delivery-retrospective'").Scan(&started); err != nil {
+		t.Fatal(err)
+	}
+	if !v.its.completionWindowEnd.Equal(end) || started.Before(end) || !started.Before(end.Add(24*time.Hour)) {
+		t.Fatalf("completion window ends at %s, run started at %s", v.its.completionWindowEnd, started)
+	}
+	sends := v.kg.Sends()
+	if len(sends) != 1 {
+		t.Fatalf("sends = %d", len(sends))
+	}
+	prompt := sends[0].msg.Parts[0].Text
+	if !strings.Contains(prompt, "display whole routes") || !strings.Contains(prompt, "Repair job retries") || strings.Contains(prompt, "outside window") {
+		t.Fatalf("window: %s", prompt)
+	}
+	v.endPlannerTask(kagent.StateCompleted, `[{"index":1,"project":"Factory","outcome":"Failed jobs retry."},{"index":1,"project":"Factory","outcome":"Repeated outcome."},{"index":0,"project":"Maps","outcome":"Maps show whole routes."}]`)
+	for range 4 {
+		v.tick(v.e)
+	}
+	// The first run finishes with its notification pending. Simulate the next
+	// day and admit a new run before the channel recovers.
+	if failedAttempts == 0 {
+		t.Fatal("expected a notification attempt before recovery")
+	}
+	var finished bool
+	if err := v.st.DB.QueryRow(`SELECT finished_at IS NOT NULL AND pending_delivery IS NOT NULL FROM planner_run WHERE schedule=$1`, "delivery-retrospective").Scan(&finished); err != nil || !finished {
+		t.Fatalf("pending delivery blocked completion: %v, %v", finished, err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET started_at=started_at-interval '1 day',delivery_retry_at=now() WHERE pending_delivery IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	v.e.Release()
+	v.e = v.engine("retrospective-restarted")
+	v.e.NotifyDelivery = send
+	v.cron(901, planner.RunPromptPrefix+"delivery-retrospective")
+	v.tick(v.e)
+	if len(v.kg.Sends()) != 2 {
+		t.Fatal("next daily run was not admitted")
+	}
+	var acknowledged bool
+	if err := v.st.DB.QueryRow("SELECT pending_delivery IS NULL AND delivery_retry_at IS NULL FROM planner_run WHERE itsaplan_run_id=900").Scan(&acknowledged); err != nil || !acknowledged {
+		t.Fatalf("delivery acknowledgement = %v, %v", acknowledged, err)
+	}
+	if len(posts) != 1 || strings.Contains(posts[0], "Repeated outcome") || !strings.Contains(posts[0], "Factory\nFailed jobs retry. <https://factory-plan.jomcgi.dev/issue/3>") || !strings.Contains(posts[0], "Maps\nMaps show whole routes. <https://github.com/jomcgi-org/homelab/pull/7>") {
+		t.Fatalf("posts = %v", posts)
 	}
 }

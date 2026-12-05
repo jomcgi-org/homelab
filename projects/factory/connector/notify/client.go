@@ -28,13 +28,14 @@ const (
 // Key is never sent as text. Unknown JSON fields are discarded by decoding.
 type Text struct {
 	// KeyDate pins retries of a scheduled run to its admission day.
-	KeyDate time.Time `json:"-"`
-	Key     string
-	Title   string
-	Link    string
-	Status  string
-	Count   int
-	Triage  *TriageCounts `json:",omitempty"`
+	KeyDate  time.Time `json:"-"`
+	Key      string
+	Title    string
+	Link     string
+	Status   string
+	Count    int
+	Triage   *TriageCounts `json:",omitempty"`
+	Delivery *Delivery     `json:",omitempty"`
 }
 
 type TriageCounts struct {
@@ -51,6 +52,12 @@ var itemLink = regexp.MustCompile(`^https://(github\.com/jomcgi-org/homelab/(iss
 func (t Text) Render() (string, error) {
 	if len(t.Key) < 1 || len(t.Key) > 256 || t.Count < 0 || t.Count > 9999 {
 		return "", errors.New("notify: invalid key or count")
+	}
+	if t.Title == "Daily delivery" && t.Delivery != nil && t.Triage == nil && t.Status == "" && t.Link == "" && t.Count == 0 {
+		return t.Delivery.Render()
+	}
+	if t.Delivery != nil {
+		return "", errors.New("unexpected delivery fields")
 	}
 	switch t.Title {
 	case "Joe: verify legacy gate explanation", "Factory itsaplan outage", "Factory notify sink is live", "Scheduled agent digest", "Scheduled agent alert":
@@ -185,6 +192,8 @@ func (c *Client) Notify(ctx context.Context, level string, text Text) error {
 	keyDay := day
 	if !text.KeyDate.IsZero() {
 		keyDay = text.KeyDate.UTC().Format("2006-01-02")
+	} else if text.Delivery != nil {
+		keyDay = text.Delivery.Day
 	}
 	key := "factory/" + keyDay + "/" + hex.EncodeToString(hash[:])
 	if c.seen[key] {

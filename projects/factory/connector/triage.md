@@ -205,11 +205,10 @@ one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,
 the connector comments one digest on HOME-386: each change as key, old and
-new priority, and the reasons as one quoted evidence line. It sends the
-count and the HOME-386 link through the notify sink, which ships off
-([notify](../deploy/notify.md)). The daily Discord digest also lists that
-day's overrides of Joe's decisions, each with its issue, field, values
-and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
+new priority, and the reasons as one quoted evidence line. The daily delivery retrospective lists overridden HOME issues in one short section.
+The scheduled agent summarizes the preceding 24 hours of merged factory PRs and HOME issues
+that entered Done. The connector groups linked outcomes by project and sends one
+message through the [notify sink](../deploy/notify.md). Not built yet: `connector triage revert <id>`,
 which restores the priority, position, column or delegate from that row.
 After three consecutive runs with a strict majority of refused or stale applied-action candidates,
 the connector holds the schedule in observe mode and queues a decision request for delivery in the run digest.

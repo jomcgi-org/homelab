@@ -34,6 +34,9 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if schedule == deliverySchedule {
+		return e.queueDelivery(ctx, run, snapshot, message)
+	}
 	fixes := e.plannerSchedule(schedule).FixVerdicts
 	var data triageSnapshot
 	var triage planner.TriageResult
