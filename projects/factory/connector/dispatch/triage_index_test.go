@@ -47,7 +47,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Unix(1, 0)}
 	v.its.extraAssignees = append(v.its.extraAssignees, itsaplan.Assignee{Kind: "member", Username: "joesessions", UserID: "sessions-id"})
-	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nLet's wait until the upstream release."}}
+	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nI’m putting this on hold until the upstream release."}}
 	// The feed is newest first. Both accounts represent the same maintainer.
 	currentComments := append([]itsaplan.FeedItem(nil), v.its.decisionComments...)
 	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})

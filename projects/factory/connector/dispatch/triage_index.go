@@ -117,38 +117,7 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 					return false
 				}
 			}
-			body := strings.ToLower(c.Body)
-			prefixes := []string{"defer ", "deferred ", "deferred:", "deferring ", "backlog:", "wait until ", "hold until ", "revisit after ", "not now:", "joe's decision (defer):"}
-			if status == "Canceled" {
-				prefixes = []string{"cancel ", "canceled ", "cancelled ", "canceling ", "cancelling ", "canceled:", "cancelled:", "joe's decision (cancel):"}
-			}
-			var fence string
-			for _, line := range strings.Split(body, "\n") {
-				line = strings.TrimRight(line, " \t\r")
-				if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
-					continue
-				}
-				line = strings.TrimLeft(line, " ")
-				if fence != "" {
-					if strings.HasPrefix(line, fence) && strings.Trim(line, fence[:1]) == "" {
-						fence = ""
-					}
-					continue
-				}
-				if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-					fence = line[:len(line)-len(strings.TrimLeft(line, line[:1]))]
-					continue
-				}
-				for _, lead := range []string{"let's ", "we should ", "i want to ", "i'm ", "please "} {
-					line = strings.TrimPrefix(line, lead)
-				}
-				for _, prefix := range prefixes {
-					if strings.HasPrefix(line, prefix) {
-						return true
-					}
-				}
-			}
-			return false
+			return len(planner.DispositionLines(c.Body, status)) != 0
 		})
 		err = journal.finish(ctx, readErr)
 		if err != nil {

@@ -313,6 +313,12 @@ func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
 	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
 		t.Fatal("fresh release announcement did not answer the shipping condition")
 	}
+	for _, rationale := range []string{"Reviewed the plan.\nLet's wait until upstream ships.", "I’m putting this on hold until the upstream release."} {
+		p.Override.Rationale = rationale
+		if !p.AnswersRejection("HOME-12", rationale, "") || p.AnswersRejection("HOME-12", "Wait until upstream ships.", "") {
+			t.Fatal("release override must answer the directive and bind the whole comment")
+		}
+	}
 	p.Override.Reason = p.Override.Rationale + " " + source
 	if p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
 		t.Fatal("restated rationale without an explanation accepted")
@@ -332,5 +338,12 @@ func TestDiagnosticContextDoesNotIdentifyWork(t *testing.T) {
 	p := Proposal{Title: "Cache thumbnail manifests", Body: "See the Linux job logs", Evidence: []string{source}}
 	if p.SharesRejectedWork("Repair the build runner", "Linux job logs: "+source) {
 		t.Fatal("shared diagnostic context matched unrelated work")
+	}
+}
+
+func TestRenamedForkRebase(t *testing.T) {
+	p := Proposal{Title: "Synchronize the downstream repositories with upstream"}
+	if !p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("renamed fork synchronization bypassed rejection")
 	}
 }

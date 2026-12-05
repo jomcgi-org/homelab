@@ -307,9 +307,9 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 
 func TestRenamedArchivedRejection(t *testing.T) {
 	v := plannerFixture(t)
-	v.its.archived = []itsaplan.Issue{{ID: 17, Identifier: "HOME-17", Title: "Rebase documentation forks", ColumnID: 4}}
+	v.its.archived = []itsaplan.Issue{{ID: 17, Identifier: "HOME-17", Title: "Rebase downstream forks", ColumnID: 4}}
 	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 17, ActorUserID: "joe-id", Body: "Cancel old plan."}}
-	_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'excerpt','Refresh forks with a documentation rebase') WHERE run_id='r'`)
+	_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'excerpt','Synchronize the downstream repositories with upstream') WHERE run_id='r'`)
 	if err != nil {
 		t.Fatal(err)
 	}

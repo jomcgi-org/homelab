@@ -38,7 +38,7 @@ type Proposal struct {
 // conditions stay held until the maintainer changes the tracker decision.
 var (
 	docShipping            = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until (?:the )?(?:documentation|docs|manual) ships[.!]?$`)
-	upstreamShipping       = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until upstream ships[.!]?$`)
+	upstreamShipping       = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until (?:upstream ships|(?:the )?upstream release)[.!]?$`)
 	documentationPublished = regexp.MustCompile(`(?i)^(?:the )?(?:upstream )?(?:documentation|docs|manual) (?:is |are |has been |have been )(?:now )?published(?: at)?$`)
 	upstreamReleased       = regexp.MustCompile(`(?i)^(?:version [0-9]+(?:\.[0-9]+)*|upstream) (?:is (?:now )?generally available|has (?:now )?shipped|has been released|was released)(?: at)?$`)
 )
@@ -83,14 +83,22 @@ func citedSources(text string) map[string]bool {
 	return out
 }
 
+var forkSync = regexp.MustCompile(`(?i)\b(?:re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring)\s+(?:(?:our|the|all|these|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))\b`)
+
 func subjectWords(text string) map[string]bool {
 	out := map[string]bool{}
+	if forkSync.MatchString(text) {
+		out["rebase"] = true
+		out["fork"] = true
+	}
 	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement until cancel canceled decision defer because there this changed evidence reason after before ", " "+word+" ") {
 			continue
 		}
 		// Use the same subject for common tracker vocabulary and its paraphrases.
 		switch word {
+		case "rebasing", "rebased", "rebases":
+			word = "rebase"
 		case "docs", "documentation", "manual", "manuals", "handbook", "guide", "guides":
 			word = "documentation"
 		}
@@ -133,6 +141,49 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 	return false
 }
 
+// DispositionLines extracts normalized maintainer directives from Markdown prose.
+// An empty status includes both cancellation and deferral directives.
+func DispositionLines(body, status string) []string {
+	body = strings.ReplaceAll(strings.ToLower(body), "’", "'")
+	var lines []string
+	prefixes := []string{"defer ", "deferred ", "deferred:", "deferring ", "backlog:", "wait until ", "hold until ", "revisit after ", "not now:", "joe's decision (defer):"}
+	if status == "Canceled" {
+		prefixes = nil
+	}
+	if status != "Backlog" {
+		prefixes = append(prefixes, "cancel ", "canceled ", "cancelled ", "canceling ", "cancelling ", "canceled:", "cancelled:", "joe's decision (cancel):")
+	}
+	var fence string
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		line = strings.TrimLeft(line, " ")
+		if fence != "" {
+			if strings.HasPrefix(line, fence) && strings.Trim(line, fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			fence = line[:len(line)-len(strings.TrimLeft(line, line[:1]))]
+			continue
+		}
+		for _, lead := range []string{"let's ", "we should ", "i want to ", "i'm ", "please "} {
+			line = strings.TrimPrefix(line, lead)
+		}
+		line = strings.TrimPrefix(line, "putting this on ")
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(line, prefix) {
+				lines = append(lines, line)
+				break
+			}
+		}
+	}
+	return lines
+}
+
 // AnswersRejection binds an override to the current decision and a cited
 // source absent from the rejected issue and its rationale.
 func (p Proposal) AnswersRejection(key, rationale, description string) bool {
@@ -147,7 +198,11 @@ func (p Proposal) AnswersRejection(key, rationale, description string) bool {
 		return false
 	}
 	claim = strings.TrimSpace(claim)
-	condition := strings.TrimSpace(rationale)
+	conditions := DispositionLines(rationale, "")
+	if len(conditions) != 1 {
+		return false
+	}
+	condition := conditions[0]
 	if !(docShipping.MatchString(condition) && documentationPublished.MatchString(claim) ||
 		upstreamShipping.MatchString(condition) && upstreamReleased.MatchString(claim)) {
 		return false

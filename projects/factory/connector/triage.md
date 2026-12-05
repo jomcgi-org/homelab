@@ -65,7 +65,7 @@ cancellation without a recorded explanation is still a rejection. When the trans
 are outside the ranked index. Skip matching work unless new evidence answers
 the reason. Include the evidence link and an `override` object with the rejected
 issue key in `issue`, the full current summary in `rationale`, and the explanation
-and new evidence URL in `reason`. Automatic overrides currently recognize an explicit documentation publication or upstream release that answers the corresponding shipping condition. Put the affirmative statement first and its HTTPS citation last. Other conditions stay held for a maintainer to update the tracker. The URL must also occur in the proposal evidence
+and new evidence URL in `reason`. Automatic overrides currently recognize an explicit documentation publication or upstream release that answers the corresponding shipping condition. For a decision comment, copy the full comment into `rationale`. Admission compares the affirmative statement to the disposition line within that comment. Put the affirmative statement first and its HTTPS citation last. Other conditions stay held for a maintainer to update the tracker. The URL must also occur in the proposal evidence
 and be absent from the earlier description and rejection reason. The connector compares the
 live issue title, shared subject terms corroborated by evidence sources, configured fingerprint mapping and planner marker before
 reserving a proposal. Semantic comparisons also require planner judgment.
