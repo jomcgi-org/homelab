@@ -535,6 +535,22 @@ def test_restore_refuses_other_pgvector_metadata(restored):
     assert "differ" in result.stdout + result.stderr
 
 
+def test_restore_accepts_a_source_on_an_earlier_pgvector_patch(restored):
+    env, tmp, metadata, _ = restored
+    version, schema = metadata.read_text().strip().split("|")
+    minor, patch = version.rsplit(".", 1)
+    earlier = tmp / "earlier.metadata"
+    earlier.write_text(f"{minor}.0|{schema}\n")
+    result = restore(env, tmp / "grimoire.dump", earlier)
+    # The version check passes; the restored target then fails the empty check.
+    assert "restore only into an empty database" in result.stderr
+    later = tmp / "later.metadata"
+    later.write_text(f"{minor}.{int(patch) + 1}|{schema}\n")
+    result = restore(env, tmp / "grimoire.dump", later)
+    assert result.returncode != 0
+    assert "differs from the source" in result.stderr
+
+
 def test_restore_accepts_the_hub_dump_and_matches_its_inventory(restored):
     env, tmp, _, _ = restored
     pg_bin = Path(shutil.which("pg_dump", path=env["PATH"])).parent
