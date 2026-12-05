@@ -21,6 +21,7 @@ const issueBriefIntro = "## Issue\nThis session has no itsaplan tools, so the is
 	"For example, `fix(factory): retry failed deliveries`.\n"
 
 const blockedBrief = "If you cannot proceed, end your answer with Factory-blocked: CLASS on its own line. Replace CLASS with decision, ci-unreadable or criteria. " +
+	"Read live state with your observe tools (metrics, alerts, logs, k8s_get, rollout_status) when you can. " +
 	"Do not stop for live state or a rollout that you cannot reach: push the code, and name the live step, who does it and its check in the head commit's `Activation:` trailer. " +
 	"Use Factory-blocked: outside-state only when the issue needs no code change, only live work.\n"
 
