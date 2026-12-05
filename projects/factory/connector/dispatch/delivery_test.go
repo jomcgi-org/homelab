@@ -1088,10 +1088,11 @@ func TestStoppedPRGraceRechecksReservation(t *testing.T) {
 
 func TestStoppedPRGraceRevalidatesBeforeSend(t *testing.T) {
 	for name, mutate := range map[string]func(*fakeGitHub, *fakePR){
-		"head":   func(g *fakeGitHub, p *fakePR) { g.push(p.pr.HeadRef, "replacement", "replacement") },
-		"hold":   func(_ *fakeGitHub, p *fakePR) { p.pr.Labels = []string{"human"} },
-		"queue":  func(_ *fakeGitHub, p *fakePR) { p.queue = "QUEUED" },
-		"reopen": func(_ *fakeGitHub, p *fakePR) { p.reopenCount++ },
+		"retarget": func(_ *fakeGitHub, p *fakePR) { p.pr.BaseRef = "release" },
+		"head":     func(g *fakeGitHub, p *fakePR) { g.push(p.pr.HeadRef, "replacement", "replacement") },
+		"hold":     func(_ *fakeGitHub, p *fakePR) { p.pr.Labels = []string{"human"} },
+		"queue":    func(_ *fakeGitHub, p *fakePR) { p.queue = "QUEUED" },
+		"reopen":   func(_ *fakeGitHub, p *fakePR) { p.reopenCount++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := newDeliveryEnv(t)

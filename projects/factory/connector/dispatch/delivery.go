@@ -717,11 +717,14 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		id := fmt.Sprintf("stopped-grace/%d/%d/%d", wi.ID, stops, pr.Number)
 		validate := func() (bool, error) {
-			if _, err := e.stoppedPRCall(ctx, id+"/revalidate"); err != nil {
+			fresh, err := e.gh.PullRequestDetailWithReviews(ctx, b.repo(), pr.Number, nil, func() error {
+				_, err := e.stoppedPRCall(ctx, id+"/revalidate")
+				return err
+			})
+			if err != nil {
 				return false, err
 			}
-			fresh, err := e.deliveryDetail(ctx, b.repo(), pr.Number)
-			if err != nil {
+			if err := e.checkDeliverySource(ctx, b.repo(), &fresh.PullRequest); err != nil {
 				return false, err
 			}
 			state := fresh.State
@@ -733,7 +736,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			if !fresh.LabelsComplete || fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
 				return false, nil
 			}
-			if state == "open" && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
+			if state == "open" && fresh.BaseRef == b.BaseBranch && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
 				return true, nil
 			}
 			return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Title, state == "open" && held, e.cfg.Now())
@@ -1401,7 +1404,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.closeCapped(ctx, wi, b); err != nil {
 			return err
 		}
-		if b.StoppedPRGrace > 0 && d.LabelsComplete && wi.RecutPR != pr.Number && state == "open" && d.MergeQueueState == "" && b.Review.held(d.Labels) == "" && d.HeadSHA != "" {
+		if b.StoppedPRGrace > 0 && d.BaseRef == b.BaseBranch && d.LabelsComplete && wi.RecutPR != pr.Number && state == "open" && d.MergeQueueState == "" && b.Review.held(d.Labels) == "" && d.HeadSHA != "" {
 			return e.closeAfterStop(ctx, wi, b, pr, d)
 		}
 		return e.stoppedPR(ctx, wi, b, pr, d)

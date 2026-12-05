@@ -971,7 +971,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 			} `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	if err := c.graphqlWithPolicy(ctx, repo, pullRequestQuery, map[string]any{"owner": owner, "name": name, "number": number, "limited": limited}, &out, sendPolicy{before: before, retryForbidden: len(limited) > 0}); err != nil {
+	if err := c.graphqlWithPolicy(ctx, repo, pullRequestQuery, map[string]any{"owner": owner, "name": name, "number": number, "limited": limited}, &out, sendPolicy{before: before, retryForbidden: before != nil}); err != nil {
 		return nil, err
 	}
 	p := out.Repository.PullRequest
