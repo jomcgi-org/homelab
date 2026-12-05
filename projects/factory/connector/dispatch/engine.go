@@ -3572,6 +3572,9 @@ func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {
 		if err := json.Unmarshal(it.Payload, &p); err != nil {
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, err.Error())
 		}
+		if p.Once && p.GoalReplyPR == 0 {
+			p.GoalReplyPR = legacyGoalReplyPR(it.DedupeKey)
+		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}

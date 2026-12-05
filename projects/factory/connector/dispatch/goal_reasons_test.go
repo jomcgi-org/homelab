@@ -356,7 +356,7 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Recover the state left when the post succeeded but its delivery transaction rolled back.
-	if _, err := v.st.DB.Exec(`UPDATE outbox SET delivered_at=NULL WHERE dedupe_key LIKE 'comment/goal-reply/%'`); err != nil {
+	if _, err := v.st.DB.Exec(`UPDATE outbox SET delivered_at=NULL, payload=payload - 'goalReplyPR' WHERE dedupe_key LIKE 'comment/goal-reply/%'`); err != nil {
 		t.Fatal(err)
 	}
 	v.poll()
@@ -509,8 +509,9 @@ func TestPostedReplyStartsFocusWithinThirtySecondsAfterDeliveryRollback(t *testi
  EXECUTE FUNCTION reject_goal_delivery()`); err != nil {
 		t.Fatal(err)
 	}
+	// The previous connector queued this reply before the upgrade.
 	const body = "posted reply"
-	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", "comment/goal-reply/1/1/head/42", 0, "", map[string]any{"issueId": 101, "body": body, "once": true, "goalReplyPR": 1}); err != nil {
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", "comment/goal-reply/17/1/head/42", 0, "", map[string]any{"issueId": 101, "body": body, "once": true}); err != nil {
 		t.Fatal(err)
 	}
 	// Start the deadline before the external post, including peer startup.

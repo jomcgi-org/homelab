@@ -172,6 +172,20 @@ func goalReplyKey(wi *store.WorkItem, pr *store.PullRequest, head string) string
 	return fmt.Sprintf("comment/goal-reply/%d/%d/%s/", wi.ID, pr.Number, head)
 }
 
+// Queued comments from before goalReplyPR was added carry the PR in
+// their connector-generated dedupe key.
+func legacyGoalReplyPR(key string) int {
+	parts := strings.Split(key, "/")
+	if len(parts) != 6 || parts[0] != "comment" || parts[1] != "goal-reply" {
+		return 0
+	}
+	pr, err := strconv.Atoi(parts[3])
+	if err != nil || pr <= 0 {
+		return 0
+	}
+	return pr
+}
+
 func goalReasonsKey(wi *store.WorkItem, pr *store.PullRequest, head string, revision int64) string {
 	if revision > 0 {
 		return fmt.Sprintf("comment/goal-reply-result/%d/%d/%s/%d", wi.ID, pr.Number, head, revision)
