@@ -14,7 +14,9 @@ manifest:
     boto3: boto3
     botocore: botocore
     certifi: certifi
+    cffi: cffi
     colorama: colorama
+    cryptography: cryptography
     dateutil: python_dateutil
     fastapi: fastapi
     google.protobuf: protobuf
@@ -27,6 +29,7 @@ manifest:
     jmespath: jmespath
     jsonschema: jsonschema
     jsonschema_specifications: jsonschema_specifications
+    jwt: pyjwt
     opentelemetry.attributes: opentelemetry_api
     opentelemetry.baggage: opentelemetry_api
     opentelemetry.context: opentelemetry_api
@@ -45,11 +48,13 @@ manifest:
     psycopg: psycopg
     psycopg_binary: psycopg_binary
     py: pytest
+    pycparser: pycparser
     pydantic: pydantic
     pydantic_core: pydantic_core
     pygments: pygments
     pyproj: pyproj
     pytest: pytest
+    pytest_asyncio: pytest_asyncio
     referencing: referencing
     rpds: rpds_py
     s3transfer: s3transfer
@@ -64,4 +69,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 2429e8c13b4faa493720d0a1efe0d33d188c751a2e41a25ad6b6b59d418c0cfc
+integrity: b7c4ec678c5ea62dc0565101057e218ee40d67cd20af177e490ecf1d6695323f
