@@ -3923,7 +3923,7 @@ func TestQuotaBlockUsesArmProvider(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/claude/quota":
-			fmt.Fprint(w, `{"received_at":"2030-01-01T00:00:00Z"}`)
+			fmt.Fprint(w, `{"received_at":"2025-12-30T00:00:00Z","resets_at":"2025-12-31T00:00:00Z"}`)
 		case "/codex/quota":
 			fmt.Fprint(w, `{"exhausted":true}`)
 		default:
