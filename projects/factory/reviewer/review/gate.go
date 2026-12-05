@@ -506,12 +506,12 @@ func weakensInvariants(name string, base, head []byte, present bool) bool {
 		if !ok {
 			return true
 		}
-		if old["state"] == "unproven" && (cur["state"] == "live" || cur["state"] == "unproven") {
-			// An unproven invariant enforces nothing yet. Proving it means
-			// naming its test, so the move to live may add or change test;
-			// review checks that the test proves the statement (HOME-755).
+		if old["state"] == "unproven" && cur["state"] == "live" {
+			// Proving an invariant means naming its test, so the move to
+			// live may add or change test; review checks that the test
+			// proves the statement (HOME-755).
 			old = maps.Clone(old)
-			old["state"] = cur["state"]
+			old["state"] = "live"
 			if t, ok := cur["test"]; ok {
 				old["test"] = t
 			}
