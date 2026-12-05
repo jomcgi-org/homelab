@@ -15,8 +15,9 @@ import (
 
 type Proposal struct {
 	Override *struct {
-		Issue  string
-		Reason string
+		Issue     string
+		Rationale string
+		Reason    string
 	} `json:"override,omitempty"`
 	Title       string
 	Body        string
@@ -30,6 +31,21 @@ type Proposal struct {
 	// Metric and Cause are set only for a schedule with fixVerdicts.
 	Metric string `json:",omitempty"`
 	Cause  string `json:",omitempty"`
+}
+
+// AnswersRejection binds an override to the current decision and a cited
+// source absent from the rejected issue and its rationale.
+func (p Proposal) AnswersRejection(key, rationale, description string) bool {
+	o := p.Override
+	if o == nil || o.Issue != key || o.Rationale != rationale {
+		return false
+	}
+	for _, link := range p.Evidence {
+		if strings.Contains(o.Reason, link) && !strings.Contains(description, link) && !strings.Contains(rationale, link) && len(strings.Fields(strings.ReplaceAll(o.Reason, link, ""))) >= 4 {
+			return true
+		}
+	}
+	return false
 }
 
 var (

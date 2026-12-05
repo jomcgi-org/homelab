@@ -430,7 +430,7 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 		}
 		prompt = r.Prompt + "\n\nAllowed operations: " + strings.Join(ops, ", ") + "\n" + planner.ActionFormat + "\n" + planner.EvidenceOpen + "\n> " + string(quoted) + "\n" + planner.EvidenceClose
 	}
-	prompt += "\nBefore proposing to create, reopen or delegate an issue, query triage_index with factory_sql for rejected rows. Compare the work with their titles and reasons (summary). Skip a match unless fresh evidence answers Joe's reason. For a proposal include override with issue (the rejected key) and reason (your answer), and cite the new evidence."
+	prompt += "\nBefore proposing to create, reopen or delegate an issue, query triage_index with factory_sql for rejected rows. Compare the work with their titles and reasons (summary). Skip a match unless fresh evidence answers Joe's reason. For a proposal include override with issue (the rejected key), rationale (the exact current summary) and reason (explain what changed and include a new evidence URL from the evidence array)."
 	if inputs := e.scheduleInputs(r.Schedule); len(inputs) > 0 && !r.SendStarted.Valid {
 		block, err := e.plannerInputs(ctx, r, inputs)
 		if err != nil {

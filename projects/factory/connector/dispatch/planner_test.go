@@ -190,18 +190,34 @@ func TestPlannerDropsOversizeEvidence(t *testing.T) {
 }
 
 func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
-	for _, override := range []bool{false, true} {
-		v := plannerFixture(t)
-		v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 4}
-		if override {
-			_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}','{"issue":"HOME-17","reason":"The newly published documentation confirms the missing section."}')::text WHERE run_id='r'`)
-			if err != nil {
-				t.Fatal(err)
+	for _, tc := range []struct {
+		name, rationale, answer, description string
+		accepted                             bool
+	}{
+		{"no override", "", "", "", false},
+		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
+		{"different decision", "A different decision", "Documentation is published at https://example.org/doc", "", false},
+		{"previous evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://example.org/doc", false},
+		{"new evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := plannerFixture(t)
+			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 4, Description: tc.description}
+			v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
+			if tc.answer != "" {
+				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		v.tick(v.e)
-		if (v.its.activationCreates == 1) != override {
-			t.Fatalf("override %v: creates %d", override, v.its.activationCreates)
-		}
+			v.tick(v.e)
+			if (v.its.activationCreates == 1) != tc.accepted {
+				t.Fatalf("creates %d", v.its.activationCreates)
+			}
+			var n int
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != 1 {
+				t.Fatalf("journal count %d: %v", n, err)
+			}
+		})
 	}
 }

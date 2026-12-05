@@ -63,7 +63,10 @@ func (f *fakeQuota) count() int {
 	return f.reads
 }
 
-func (f *fakeItsaplan) FindComment(_ context.Context, id int64, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+func (f *fakeItsaplan) FindCommentPaged(_ context.Context, id int64, before func(int) error, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+	if err := before(0); err != nil {
+		return nil, err
+	}
 	for _, c := range f.decisionComments {
 		if c.IssueID == id && matches(c) {
 			return &c, nil

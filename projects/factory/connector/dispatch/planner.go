@@ -45,7 +45,14 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
 		items = nil
 	}
-	covered, err := e.plannerCovered(ctx, items)
+	covered, err := e.plannerCovered(ctx, run, items)
+	if errors.Is(err, errTriageRefusal) {
+		return e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE planner_run SET processed=true, final_message=NULL, dropped=dropped+$2,failure='rejection lookup credential refusal limit' WHERE run_id=$1 AND NOT processed`, run, len(items))
+			return err
+		})
+	}
+
 	if err != nil {
 		return err
 	}
@@ -142,7 +149,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 // covers: an issue that carries the fingerprint's marker, or an open issue
 // that reviewed configuration assigns the fingerprint to (HOME-4 to HOME-11).
 // Canceled issues and maintainer deferrals require a keyed override.
-func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (map[string]bool, error) {
+func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner.Proposal) (map[string]bool, error) {
 	covered := map[string]bool{}
 	if len(items) == 0 {
 		return covered, nil
@@ -173,6 +180,7 @@ func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (
 	for _, t := range e.cfg.PlannerTracked {
 		tracked[t.Fingerprint] = t.Issue
 	}
+	journal := triageRead{engine: e, message: "admission/" + run}
 	for _, is := range issues {
 		if is.ArchivedAt != nil || columns[is.ColumnID] == "Done" {
 			continue
@@ -183,14 +191,14 @@ func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (
 			if !marker && !namesIssue && !strings.EqualFold(strings.TrimSpace(is.Title), strings.TrimSpace(p.Title)) && (p.Override == nil || p.Override.Issue != is.Identifier) {
 				continue
 			}
-			reason, err := e.rejectionReason(ctx, project, is, columns[is.ColumnID], nil)
+			reason, err := e.rejectionReason(ctx, project, is, columns[is.ColumnID], &journal)
 			if err != nil {
 				return nil, err
 			}
 			if marker && columns[is.ColumnID] != "Canceled" {
 				covered[p.Fingerprint] = true // Keep the existing open-issue deduplication.
 			} else if reason != "" {
-				if p.Override == nil || p.Override.Issue != is.Identifier || strings.EqualFold(strings.TrimSpace(reason), strings.TrimSpace(p.Override.Reason)) {
+				if !p.AnswersRejection(is.Identifier, reason, is.Description) {
 					covered[p.Fingerprint] = true
 				}
 			}

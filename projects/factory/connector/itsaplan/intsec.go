@@ -36,5 +36,5 @@ func (c *Client) ArchivedIssues(ctx context.Context, key string) ([]Issue, error
 // returns the first that matches. It reads at most ten pages of 100; past
 // that it fails, so a caller never mistakes a hidden comment for none.
 func (c *Client) FindComment(ctx context.Context, issueID int64, matches func(FeedItem) bool) (*FeedItem, error) {
-	return c.findComment(ctx, issueID, nil, matches)
+	return c.FindCommentPaged(ctx, issueID, nil, matches)
 }

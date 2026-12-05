@@ -84,21 +84,37 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 		if a.Kind != "member" || a.UserID == "" || (a.Username != "joe" && a.Username != "joesessions") {
 			continue
 		}
-		if err := e.guard(ctx); err != nil {
-			return "", err
+		before := func(page int) error {
+			if page > 0 {
+				if err := journal.finish(ctx, nil); err != nil {
+					return err
+				}
+			}
+			return journal.begin(ctx, "decision_comments", fmt.Sprintf("%s/page/%d", i.Identifier, page))
 		}
-		lookup := func() (*itsaplan.FeedItem, error) {
-			return e.its.FindComment(ctx, i.ID, func(c itsaplan.FeedItem) bool {
-				body := strings.ToLower(strings.TrimSpace(c.Body))
-				return c.ActorUserID == a.UserID && body != "" && (status == "Canceled" || strings.Contains(body, "defer") || strings.Contains(body, "not now"))
-			})
-		}
-		var c *itsaplan.FeedItem
-		if journal != nil {
-			c, err = readTriage(ctx, journal, "decision_comments", i.Identifier, lookup)
-		} else {
-			c, err = lookup()
-		}
+		c, readErr := e.its.FindCommentPaged(ctx, i.ID, before, func(c itsaplan.FeedItem) bool {
+			if c.ActorUserID != a.UserID {
+				return false
+			}
+			if !i.StatusSince.IsZero() {
+				at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
+				if err != nil || at.Before(i.StatusSince) {
+					return false
+				}
+			}
+			body := strings.ToLower(strings.TrimSpace(c.Body))
+			prefixes := []string{"defer ", "deferred:", "backlog:", "wait until ", "hold until ", "revisit after ", "not now:", "joe's decision (defer):"}
+			if status == "Canceled" {
+				prefixes = []string{"cancel ", "canceled:", "cancelled:", "joe's decision (cancel):"}
+			}
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(body, prefix) {
+					return true
+				}
+			}
+			return false
+		})
+		err = journal.finish(ctx, readErr)
 		if err != nil {
 			return "", err
 		}
