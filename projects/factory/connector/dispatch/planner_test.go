@@ -33,7 +33,7 @@ func plannerFixture(t *testing.T) *env {
 
 func TestPlannerClosesSeededReplayProposal(t *testing.T) {
 	v := plannerFixture(t)
-	if _, err := v.st.DB.Exec(`UPDATE planner_schedule SET namespace='homelab:metrics' WHERE name='smoke'`); err != nil {
+	if _, err := v.st.DB.Exec(`UPDATE planner_schedule SET low_yield=3, namespace='homelab:metrics' WHERE name='smoke'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'homelab:docs:file:missing','homelab:metrics:escape:8318-home-644') WHERE run_id='r'`); err != nil {
@@ -43,6 +43,11 @@ func TestPlannerClosesSeededReplayProposal(t *testing.T) {
 	var confirmed bool
 	if err := v.st.DB.QueryRow(`SELECT replay_present AND closed_at IS NOT NULL AND issue_key IS NULL FROM planner_proposal WHERE run_id='r'`).Scan(&confirmed); err != nil || !confirmed || v.its.activationCreates != 0 {
 		t.Fatalf("seeded replay confirmed=%v creates=%d err=%v", confirmed, v.its.activationCreates, err)
+	}
+	v.tick(v.e)
+	var streak int
+	if err := v.st.DB.QueryRow(`SELECT low_yield FROM planner_schedule s JOIN planner_run r ON r.schedule=s.name WHERE r.run_id='r' AND r.finished_at IS NOT NULL`).Scan(&streak); err != nil || streak != 0 {
+		t.Fatalf("finished seeded run: low_yield=%d err=%v", streak, err)
 	}
 }
 

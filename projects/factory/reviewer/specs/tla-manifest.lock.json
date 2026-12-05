@@ -78,7 +78,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery.go",
       "symbol": "Store.RecordCIHead",
-      "body": "sha256:84f271aa94e2eb49df4b5b311f7d1ecd80468dd91c7850c90e46499f89c4cff3",
+      "body": "sha256:671dc7687d7a4ce157735fe642fddfb93104cf5ee00712bebd1ffd1abb851540",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -99,7 +99,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery.go",
       "symbol": "Store.RecordCIHead",
-      "body": "sha256:84f271aa94e2eb49df4b5b311f7d1ecd80468dd91c7850c90e46499f89c4cff3",
+      "body": "sha256:671dc7687d7a4ce157735fe642fddfb93104cf5ee00712bebd1ffd1abb851540",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -108,7 +108,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery_metrics_rounds.go",
       "symbol": "roundCauses",
-      "body": "sha256:6fdc1a15709d0e204685709444b027d16f66e19b6f0f20325064872f96208019",
+      "body": "sha256:17a6f76dc94784ab0e2f9686dce252657c48528f8d07b08e5de7737505ea1d1c",
       "callee_slice": "sha256:839e875e789cf97bc37a6ab261975fbdb429caaacec0643cfe5ce8ddc6272c63",
       "callees": {
         "classifyCI": "sha256:aa36dedb78a2a63c5c1ce287d317a5a67376bfdf6a4cdaf16e40856c869b1845",
@@ -131,7 +131,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery_metrics_rounds.go",
       "symbol": "Store.roundHistory",
-      "body": "sha256:eb59848f8d782a17c36c5a8736e46a6428f49b21f8534de7c0110f67567b9cd0",
+      "body": "sha256:86719a109e7ea2338e4b1ebac8d440707ff27763bd03f883ea1c93e711c5c05e",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },

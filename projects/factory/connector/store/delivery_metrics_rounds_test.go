@@ -99,12 +99,13 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 	}
 
 	// HOME-2 (prior window): head 1 fails, its child head 2 changes code
-	// and passes.
+	// and stays pending; its child passes.
 	t2 := now.Add(-10 * day)
 	verdict(home2, sha('a'), t2, rec(sha('a'), false, false, "", ""))
 	ci(home2, sha('a'), "tree-a", "", true, false, t2.Add(time.Minute))
 	verdict(home2, sha('b'), t2.Add(time.Hour), rec(sha('b'), true, false, "", ""))
-	ci(home2, sha('b'), "tree-b", sha('a'), false, true, t2.Add(61*time.Minute))
+	ci(home2, sha('b'), "tree-b", sha('a'), false, false, t2.Add(61*time.Minute))
+	ci(home2, sha('c'), "tree-c", sha('b'), false, true, t2.Add(62*time.Minute))
 
 	// OTHER is another project.
 	verdict(other, sha('c'), t0, rec(sha('c'), false, false, "", ""))
