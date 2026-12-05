@@ -16,6 +16,7 @@ py_library(
     imports = [".."],
     deps = [
         "//projects/grimoire/api/auth",
+        "@pip//boto3",
         "@pip//fastapi",
         "@pip//httpx",
         "@pip//pgvector",
@@ -90,8 +91,78 @@ py_test(
 )
 
 py_test(
+    name = "extract_test",
+    srcs = [
+        "extract_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+        "@pip//pytest_asyncio",
+    ],
+)
+
+py_test(
+    name = "hierarchy_backfill_test",
+    srcs = [
+        "hierarchy_backfill_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "images_test",
     srcs = ["images_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "inference_test",
+    srcs = ["inference_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "ingest_test",
+    srcs = [
+        "ingest_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "jobs_main_test",
+    srcs = ["jobs_main_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "jobs_test",
+    srcs = ["jobs_test.py"],
     deps = [
         ":grimoire",
         "@pip//httpx",
@@ -120,6 +191,29 @@ py_test(
 )
 
 py_test(
+    name = "marker_test",
+    srcs = ["marker_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "migration_test",
+    srcs = [
+        "migration_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "models_test",
     srcs = [
         "models_test.py",
@@ -138,6 +232,16 @@ py_test(
         "public_test.py",
         "sqlite_fixture.py",
     ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "resume_test",
+    srcs = ["resume_test.py"],
     deps = [
         ":grimoire",
         "@pip//httpx",
@@ -173,8 +277,28 @@ py_test(
 )
 
 py_test(
+    name = "s3_test",
+    srcs = ["s3_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "search_test",
     srcs = ["search_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "verifier_test",
+    srcs = ["verifier_test.py"],
     deps = [
         ":grimoire",
         "@pip//httpx",

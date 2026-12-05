@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
 
 from grimoire import library
-from grimoire.extraction_key import current_extraction_key
+from grimoire.extract import current_extraction_key
 from grimoire.models import (
     Book,
     ChunkEntityMention,
