@@ -94,13 +94,19 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 			shared++
 		}
 	}
-	if shared < 2 {
-		return false
-	}
-	if shared*3 >= len(old)*2 {
+	if shared >= 2 && shared*3 >= len(old)*2 {
 		return true
 	}
-	if shared*2 < len(old) {
+	// Corroborate a shorter renamed title with the same source and terms
+	// from the earlier work description, excluding the citation text itself.
+	detail := subjectWords(sourceURL.ReplaceAllString(description, ""))
+	detailMatches := 0
+	for word := range next {
+		if detail[word] && !old[word] {
+			detailMatches++
+		}
+	}
+	if !(shared >= 2 && shared*2 >= len(old) || shared == 1 && detailMatches >= 1 || detailMatches >= 3) {
 		return false
 	}
 	sources := citedSources(description)
@@ -119,25 +125,17 @@ func (p Proposal) AnswersRejection(key, rationale, description string) bool {
 	if o == nil || o.Issue != key || o.Rationale != rationale {
 		return false
 	}
-	// The answer itself must discuss the disputed subject. The separate
-	// verbatim rationale and the words in a URL cannot supply that connection.
-	answer := sourceURL.ReplaceAllString(o.Reason, "")
-	grounds := subjectWords(sourceURL.ReplaceAllString(rationale, ""))
-	addressed := false
-	for term := range subjectWords(strings.ReplaceAll(answer, rationale, "")) {
-		if grounds[term] {
-			addressed = true
-			break
-		}
-	}
-	if !addressed {
+	// Bind the explanation to the selected decision by its exact rationale.
+	// Allow it to describe the changed condition in the planner's own words.
+	explanation := strings.TrimSpace(strings.ReplaceAll(sourceURL.ReplaceAllString(o.Reason, ""), rationale, ""))
+	if len(strings.Fields(explanation)) < 4 {
 		return false
 	}
 	previous := citedSources(description + " " + rationale)
 	cited := citedSources(o.Reason)
 	for _, link := range p.Evidence {
 		id := sourceIdentity(link)
-		if cited[id] && !previous[id] && len(strings.Fields(sourceURL.ReplaceAllString(o.Reason, ""))) >= 4 {
+		if cited[id] && !previous[id] {
 			return true
 		}
 	}

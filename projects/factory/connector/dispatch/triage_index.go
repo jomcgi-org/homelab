@@ -66,25 +66,27 @@ func descriptionHash(d string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type rejection struct {
+	summary string
+	current bool
+}
+
 // rejectionReason uses the applied decision or a maintainer's tracker comment.
-func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project, i itsaplan.Issue, status string, journal *triageRead) (string, error) {
+func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project, i itsaplan.Issue, status string, journal *triageRead) (rejection, error) {
 	if status != "Canceled" && status != "Backlog" {
-		return "", nil
+		return rejection{}, nil
 	}
 	var reason string
 	err := e.st.DB.QueryRowContext(ctx, `SELECT joe_words FROM joe_decision WHERE issue_key=$1 AND state='done' AND joe_words<>'' AND
  ((field='cancel' AND $2='Canceled' AND field_written_at >= $4) OR (field='defer' AND $2='Backlog' AND new_value=$3)) ORDER BY id DESC LIMIT 1`, i.Identifier, status, i.StartDate, i.StatusSince).Scan(&reason)
 	if err == nil {
 		if status == "Canceled" && i.StatusSince.IsZero() {
-			return "Last applied cancellation decision (current transition date unavailable): " + reason, nil
+			return rejection{summary: "Last applied cancellation decision (current transition date unavailable): " + reason}, nil
 		}
-		return reason, nil
+		return rejection{summary: reason, current: true}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	if status == "Canceled" && i.StatusSince.IsZero() {
-		return "Canceled in tracker; rationale unavailable.", nil
+		return rejection{}, err
 	}
 	for _, a := range project.Assignees {
 		if a.Kind != "member" || a.UserID == "" || (a.Username != "joe" && a.Username != "joesessions") {
@@ -122,16 +124,19 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 		})
 		err = journal.finish(ctx, readErr)
 		if err != nil {
-			return "", err
+			return rejection{}, err
 		}
 		if c != nil {
-			return c.Body, nil
+			if status == "Canceled" && i.StatusSince.IsZero() {
+				return rejection{summary: "Historical cancellation comment (current transition date unavailable): " + c.Body}, nil
+			}
+			return rejection{summary: c.Body, current: true}, nil
 		}
 	}
 	if status == "Canceled" {
-		return "Canceled in tracker; rationale unavailable.", nil
+		return rejection{summary: "Canceled in tracker; rationale unavailable."}, nil
 	}
-	return "", nil
+	return rejection{}, nil
 }
 
 // Board rows take precedence if an issue moves while the archive is read.
@@ -174,10 +179,10 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 		if err != nil {
 			return err
 		}
-		if keys[i.ID] == "" && reason == "" {
+		if keys[i.ID] == "" && reason.summary == "" {
 			continue
 		}
-		reasons = append(reasons, reason)
+		reasons = append(reasons, reason.summary)
 		var by []string
 		for _, l := range i.Links {
 			if l.Relation == "blocked_by" && keys[l.IssueID] != "" && !slices.Contains(by, keys[l.IssueID]) {

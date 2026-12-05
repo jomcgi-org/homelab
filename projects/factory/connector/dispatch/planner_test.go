@@ -198,15 +198,22 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
 		{"different decision", "A different decision", "Documentation is published at https://example.org/doc", "", false},
 		{"previous evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://example.org/doc", false},
-		{"unknown transition", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"historical decision", "Last applied cancellation decision (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"unknown transition", "Historical cancellation comment (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
 		{"equivalent URL", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://EXAMPLE.ORG/doc", false},
-		{"new evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", true},
+		{"new evidence", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := plannerFixture(t)
 			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", StatusSince: time.Unix(1, 0), Title: "excerpt", ColumnID: 4, Description: tc.description}
-			if tc.name == "unknown transition" {
+			if tc.name == "unknown transition" || tc.name == "historical decision" {
 				v.its.issues[17].StatusSince = time.Time{}
+			}
+			if tc.name == "historical decision" {
+				id := v.joeDecides(nil, 17, "HOME-17", "cancel", "canceled", "Cancel until documentation ships.")
+				if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words=rationale WHERE id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
 			}
 			v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
 			if tc.answer != "" {
@@ -220,9 +227,10 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 				t.Fatalf("creates %d", v.its.activationCreates)
 			}
 			wantPages := 1
-			if tc.name == "unknown transition" {
+			if tc.name == "historical decision" {
 				wantPages = 0
 			}
+
 			var n int
 			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
 				t.Fatalf("journal count %d: %v", n, err)

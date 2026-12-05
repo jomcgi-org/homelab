@@ -202,8 +202,8 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 			}
 			if marker && columns[is.ColumnID] != "Canceled" {
 				covered[p.Fingerprint] = true // Keep the existing open-issue deduplication.
-			} else if reason != "" {
-				if !p.AnswersRejection(is.Identifier, reason, is.Description) {
+			} else if reason.summary != "" {
+				if !reason.current || !p.AnswersRejection(is.Identifier, reason.summary, is.Description) {
 					covered[p.Fingerprint] = true
 				}
 			}

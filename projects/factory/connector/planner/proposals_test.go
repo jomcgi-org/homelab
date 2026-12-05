@@ -279,8 +279,16 @@ func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
 	if p.AnswersRejection("HOME-12", p.Override.Rationale, "See [original]("+source+").") {
 		t.Fatal("old source accepted")
 	}
-	p.Override.Reason = "The network now supports routing at " + source
+	p.Override.Reason = p.Override.Rationale + " " + source
 	if p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
-		t.Fatal("unrelated explanation accepted")
+		t.Fatal("restated rationale without an explanation accepted")
+	}
+}
+
+func TestRenamedWorkMatchesDescriptionAndSource(t *testing.T) {
+	const source = "https://example.org/reference"
+	p := Proposal{Title: "Refresh the mirror", Body: "Reconcile downstream forks", Evidence: []string{source}}
+	if !p.SharesRejectedWork("Rebase forks", "Reconcile each downstream mirror using "+source) {
+		t.Fatal("missed corroborated work with one title term")
 	}
 }
