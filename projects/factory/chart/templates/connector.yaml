@@ -299,6 +299,10 @@ spec:
         - name: connector
           image: {{ include "factory.connectorImage" . | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
+          # The last log line ("connector stopped") becomes the exit
+          # reason in the pod status, so a crash stays diagnosable after
+          # the pod is gone (no log store).
+          terminationMessagePolicy: FallbackToLogsOnError
           env:
             {{- range .Values.repositories }}
             {{- if and .memory (eq .name "homelab") }}
