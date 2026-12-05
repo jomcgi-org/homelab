@@ -569,6 +569,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		fn   func(context.Context) error
 	}{
 		{"heartbeats", e.Heartbeats},
+		{"storyboard_replay", e.replayStoryboardTask},
 		{"deferred", e.sweepDeferred},
 		{"claims", e.claim},
 		{"quota", e.checkQuota},

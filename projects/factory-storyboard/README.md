@@ -98,8 +98,8 @@ The factory-storyboard CronJob runs in the factory namespace every five
 minutes. Its ServiceAccount uses the read-only connector database login and
 a Garage read-write claim for `factory-public`. The publisher lists objects
 to enforce retention. Its root filesystem is read-only, and the secret scan
-writes its input files to a 256 MiB `/tmp` emptyDir.
-Its egress allows only factory-db, the itsaplan API and Garage. No
+writes its engine and input files to a 1 GiB `/tmp` emptyDir.
+Its egress allows only factory-db, the itsaplan API, Garage, DNS and HTTPS to `semgrep.dev`. No
 storyboard pod can reach the kagent controller, because its trusted-proxy
 listener accepts unverified bearer tokens
 (`projects/factory/ARCHITECTURE.md` finding 5).
@@ -122,7 +122,7 @@ Lowering the storyboard chart pin to its prior version selects
 | Completed tasks only | `storyboard_prose_messages` view |
 | Only tasks that the HOME binding's own kagent Agent ran; never the security agent in namespace `factory-intsec` | `storyboard_prose_messages` view |
 | No issue labelled `private`, `security`, `security-finding` or `INTSEC`, in any letter case | Publisher, from the itsaplan labels |
-| No turn, title or description that the secret scan matches | Publisher, with gitleaks |
+| No turn, title or description that the secret scan matches | Publisher, with gitleaks and Semgrep Secrets on turns |
 
 The view fixes the project in the database, so the publisher login cannot
 read the transcripts of another project. The view matches the session of
@@ -135,13 +135,40 @@ the labels from itsaplan and skips a private or security issue before any
 connector read. An issue that gets one of these labels stops publishing on
 the next cycle.
 
-The publisher redacts e-mail addresses and the project's assignee IDs. One
-gitleaks run then scans every turn, title and description, each as its own
-file. A matching turn keeps only its number, time and role. A matching title
-becomes the issue key, and a matching description becomes empty. Each
-withheld record gets one log line with its issue key and no text. A last
-gitleaks run scans every object and the manifest before the first write. A
-match stops the cycle.
+The connector marks a task journal when a tool call reads Kubernetes Secrets,
+1Password values, the environment, a dotenv file or a service account secret.
+The prose view excludes the marked task because tool calls and subsequent
+prose can arrive as separate artifacts. Earlier journals lack the tool inputs needed to make this decision. Their
+prose stays withheld unless the connector can assess the task snapshot again.
+The publisher also checks tool calls carried directly on a turn.
+
+After redacting email addresses and assignee IDs, the publisher hashes each
+encoded turn body. The private Garage object `storyboard-state/turn-verdicts/v2/<policy>.json`
+holds only SHA-256 digests and pass/withhold decisions. The policy digest covers the fetched rules and both deployed scanner images. A cache miss enters one
+gitleaks batch and one local Semgrep Pro batch per cycle. The publisher fetches
+Secrets rules from semgrep.dev with the 1Password token. Validation is disabled
+and findings stay local. A hit keeps only the turn header. An incomplete scan
+withholds all misses and retries them on the next cycle. Titles and descriptions
+retain their separate gitleaks check, and gitleaks checks the assembled objects
+and manifest before any public writes.
+
+A warm snapshot cycle took **3.44 seconds** (median of three local runs,
+3.45, 3.44 and 2.93 seconds). Each run assembled and published 100 issue
+documents and 100 sessions containing 3,000 distinct synthetic turns of 24
+sentences each. The run used gitleaks 8.24.3 for title and final-object
+screening, in-memory source and object stores, a fixed rules response and a
+populated verdict cache. The measurement includes rule hashing and cache
+lookup. Network latency and cold Pro scans require a deployed measurement.
+
+On upgrade the connector replays previously visible tasks from kagent before
+switching both the scheduled and rollback readers in one transaction. Transient
+read failures retry. Missing, oversized or inconsistent tasks stay withheld.
+
+Installation requires the private state bucket claim, the factory namespace's
+GHCR pull secret, Kubernetes image-volume support, and the 1Password operator.
+The chart syncs the factory-semgrep item in the k8s-homelab vault to
+`storyboard-semgrep` in the release namespace. The pod requires its API_TOKEN field. Rollback
+leaves the private verdict object and connector view migration in storage.
 
 The factory chart's itsaplan bootstrap creates the publisher's key. The
 bootstrap Job creates the external agent `factory-storyboard` with no
@@ -176,7 +203,7 @@ flowchart LR
 ```
 
 1. A new publisher cycle that starts before the migration applies logs
-   `connector view storyboard_prose_messages is absent` and writes nothing. The
+   `connector view storyboard_prose_messages awaits secret-read filtering` and writes nothing. The
    last manifest stays. The next cycle after the migration publishes.
 2. A cycle that starts before the bootstrap writes the key logs
    `itsaplan key not bootstrapped yet; skipping this cycle` and exits 0.

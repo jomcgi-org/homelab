@@ -504,6 +504,24 @@ def test_absent_review_views_publish_without_review_events(monkeypatch, caplog):
     validate(docs)
 
 
+def test_old_prose_view_waits_for_replay():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("ATTACH ':memory:' AS pg_catalog")
+        db.execute(
+            "CREATE TABLE pg_catalog.pg_attribute(attrelid, attname, attisdropped)"
+        )
+        db.create_function(
+            "to_regclass", 1, {"public.storyboard_prose_messages": 1}.get
+        )
+        db.execute("INSERT INTO pg_catalog.pg_attribute VALUES(1, 'text', 0)")
+        assert not runtime.messages_view_ready(db.cursor())
+        db.execute(
+            "INSERT INTO pg_catalog.pg_attribute VALUES(1, 'secret_read_filtered', 0)"
+        )
+        assert runtime.messages_view_ready(db.cursor())
+
+
 def test_absent_connector_view_publishes_nothing(monkeypatch, caplog):
     # The storyboard chart can roll out before the connector migration.
     store = Store(monkeypatch, [(4, "s", "t", FINISHED, "Reply")])
@@ -512,7 +530,7 @@ def test_absent_connector_view_publishes_nothing(monkeypatch, caplog):
         docs = runtime.documents(None, "HOME", PROJECT, board((4, 1, [])), no_secrets)
     assert docs is None
     assert store.queried == []
-    assert "storyboard_prose_messages is absent" in caplog.text
+    assert "storyboard_prose_messages awaits secret-read filtering" in caplog.text
 
 
 @pytest.mark.parametrize("value", [None, ""])

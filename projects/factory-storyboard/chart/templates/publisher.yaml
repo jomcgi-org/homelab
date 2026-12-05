@@ -1,20 +1,30 @@
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: storyboard-semgrep
+  namespace: {{ .Release.Namespace }}
+spec:
+  itemPath: vaults/k8s-homelab/items/factory-semgrep
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: factory-storyboard
 automountServiceAccountToken: false
-{{- if .Values.narrative.enabled }}
-{{- $_ := set .Values "buckets" (append .Values.buckets (dict "name" "storyboard-state" "access" "readwrite")) }}
-{{- end }}
 {{- range $doc := splitList "\n---" (include "factory-library.all" .) }}
 {{- if trim $doc }}
 {{- $resource := fromYaml $doc }}
 {{- if eq $resource.kind "CronJob" }}
 {{- $_ := set $resource.spec.jobTemplate.spec.template.spec "serviceAccountName" "factory-storyboard" }}
-{{- if $.Values.narrative.enabled }}
 {{- $pod := $resource.spec.jobTemplate.spec.template.spec }}
+{{- $_ := set $pod "imagePullSecrets" (list (dict "name" "ghcr-imagepull-secret")) }}
+{{- $_ := set $pod "nodeSelector" (merge (dict "kubernetes.io/arch" "amd64") ($pod.nodeSelector | default dict)) }}
 {{- $container := first $pod.containers }}
+{{- $_ := set $container "env" (append $container.env (dict "name" "SCAN_IMAGES" "value" (printf "%s %s" $container.image $.Values.engineImage))) }}
 {{- $_ := set $container "envFrom" (append ($container.envFrom | default (list)) (dict "prefix" "NARRATIVE_" "secretRef" (dict "name" (printf "%s-storyboard-state-s3" $.Release.Name)))) }}
+{{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "engine" "mountPath" "/engine" "readOnly" true)) }}
+{{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "engine" "image" (dict "reference" $.Values.engineImage))) }}
+{{- if $.Values.narrative.enabled }}
 {{- $_ := set $container "env" (append $container.env (dict "name" "STORYBOARD_AGENT_URL" "value" "http://factory-connector-status.factory.svc:8082/storyboard/narrative")) }}
 {{- $_ := set $container "volumeMounts" (append $container.volumeMounts (dict "name" "invocation" "mountPath" "/var/run/storyboard" "readOnly" true)) }}
 {{- $_ := set $pod "volumes" (append $pod.volumes (dict "name" "invocation" "projected" (dict "sources" (list (dict "serviceAccountToken" (dict "audience" "factory-storyboard-narrative" "expirationSeconds" 600 "path" "token")))))) }}
