@@ -43,6 +43,7 @@ Garage must reconcile both image claims before the API serves images. Import
 `grimoire-api-s3` into the API environment and import `grimoire-derivatives-s3`
 with the `envFrom` prefix `DERIVATIVES_`. Removing the derivatives claim leaves
 the protected Secret, Garage key, bucket and cached images in place.
+The image route returns 503 while a setting of either Secret is absent.
 
 ## Inputs
 

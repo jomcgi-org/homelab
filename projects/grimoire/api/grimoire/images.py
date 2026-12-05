@@ -7,10 +7,6 @@ from hashlib import sha256
 from io import BytesIO
 from urllib.parse import urlsplit
 
-import boto3
-from botocore.exceptions import ClientError
-from PIL import Image
-
 IMAGE_CONTENT_TYPES = {
     "png": "image/png",
     "jpg": "image/jpeg",
@@ -47,39 +43,85 @@ def iter_body(body, chunk_size: int = 64 * 1024) -> Iterator[bytes]:
         body.close()
 
 
+class StorageUnavailable(RuntimeError):
+    """Image storage has no settings or did not answer; the route returns 503."""
+
+
+def _setting(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise StorageUnavailable(f"{name} unset")
+    return value
+
+
 @cache
+def _client(prefix: str):
+    """One path-style client for each Garage claim Secret.
+
+    The Secret gives the endpoint, region and key pair. ``prefix`` is the
+    ``envFrom`` prefix of the Secret. boto3 loads on the first image request.
+    A failed build is not cached, so the next request reads the environment
+    again.
+    """
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError
+
+    try:
+        return boto3.client(
+            "s3",
+            endpoint_url=_setting(prefix + "AWS_ENDPOINT_URL"),
+            region_name=_setting(prefix + "AWS_REGION"),
+            aws_access_key_id=_setting(prefix + "AWS_ACCESS_KEY_ID"),
+            aws_secret_access_key=_setting(prefix + "AWS_SECRET_ACCESS_KEY"),
+            config=Config(s3={"addressing_style": "path"}),
+        )
+    except (BotoCoreError, ValueError) as exc:
+        raise StorageUnavailable(f"{prefix}AWS_* settings are not valid") from exc
+
+
 def storage():
-    return boto3.client("s3", region_name=os.environ["AWS_REGION"])
+    """Read client for the corpus bucket named by ``BUCKET``."""
+    return _client("")
 
 
-@cache
 def derivative_storage():
-    return boto3.client(
-        "s3",
-        region_name=os.environ["AWS_REGION"],
-        aws_access_key_id=os.environ["DERIVATIVES_AWS_ACCESS_KEY_ID"],
-        aws_secret_access_key=os.environ["DERIVATIVES_AWS_SECRET_ACCESS_KEY"],
-    )
+    """Read and write client for the bucket named by ``DERIVATIVES_BUCKET``."""
+    return _client("DERIVATIVES_")
 
 
 def _get(client, bucket, key):
+    from botocore.exceptions import BotoCoreError, ClientError
+
     try:
         return client.get_object(Bucket=bucket, Key=key)["Body"]
     except ClientError as exc:
         if exc.response["Error"]["Code"] in {"NoSuchKey", "NotFound", "404"}:
             return None
-        raise
+        raise StorageUnavailable(f"get {bucket} failed") from exc
+    except BotoCoreError as exc:
+        raise StorageUnavailable(f"get {bucket} failed") from exc
 
 
-def derivative(key, preset):
+def derivative(key: str, preset: str) -> Iterator[bytes] | None:
+    """Stream the WebP derivative of the corpus object ``key``.
+
+    ``key`` is the key part of ``image_ref``. The bucket always comes from the
+    environment, never from the row. The first request makes the derivative and
+    stores it; later requests stream the stored object. Returns None when the
+    corpus object is missing or is not an image Pillow can read.
+    """
+    from botocore.exceptions import BotoCoreError, ClientError
+    from PIL import Image
+
+    bucket = _setting("DERIVATIVES_BUCKET")
     client = derivative_storage()
-    bucket = os.environ["DERIVATIVES_BUCKET"]
     digest = sha256(key.encode()).hexdigest()
     target = f"derivatives/{preset}/{digest}.webp"
     cached = _get(client, bucket, target)
     if cached is not None:
         return iter_body(cached)
-    source = _get(storage(), os.environ["BUCKET"], key)
+    source = _get(storage(), _setting("BUCKET"), key)
     if source is None:
         return None
     try:
@@ -88,8 +130,15 @@ def derivative(key, preset):
                 image.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
             output = BytesIO()
             image.save(output, "WEBP", quality=82 if preset == "display" else 90)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
     finally:
         source.close()
     data = output.getvalue()
-    client.put_object(Bucket=bucket, Key=target, Body=data, ContentType="image/webp")
+    try:
+        client.put_object(
+            Bucket=bucket, Key=target, Body=data, ContentType="image/webp"
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise StorageUnavailable(f"put {bucket} failed") from exc
     return iter((data,))

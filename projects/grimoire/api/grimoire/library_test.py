@@ -378,48 +378,174 @@ class TestReadBook:
         )
 
 
-def test_private_image_cache(session, client, monkeypatch):
+S3_SETTINGS = (
+    "AWS_ENDPOINT_URL",
+    "AWS_REGION",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+)
+
+
+class FakeBucket:
+    """One Garage bucket behind one key pair: any other bucket name fails."""
+
+    def __init__(self, name):
+        self.name = name
+        self.objects = {}
+        self.puts = []
+
+    def get_object(self, *, Bucket, Key):
+        from io import BytesIO
+
+        from botocore.exceptions import ClientError
+        from botocore.response import StreamingBody
+
+        assert Bucket == self.name
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        data = self.objects[Key]
+        return {"Body": StreamingBody(BytesIO(data), len(data))}
+
+    def put_object(self, *, Bucket, Key, Body, ContentType):
+        assert Bucket == self.name and Key.startswith("derivatives/")
+        assert ContentType == "image/webp"
+        self.puts.append(Key)
+        self.objects[Key] = Body
+
+
+def png(width, height=100):
     from io import BytesIO
 
-    from botocore.exceptions import ClientError
-    from botocore.response import StreamingBody
     from PIL import Image
 
+    out = BytesIO()
+    Image.new("RGB", (width, height)).save(out, "PNG")
+    return out.getvalue()
+
+
+@pytest.fixture(name="buckets")
+def buckets_fixture(monkeypatch):
     from grimoire import images
+
+    corpus = FakeBucket("grimoire-private")
+    derivatives = FakeBucket("grimoire-derivatives")
+    monkeypatch.setenv("BUCKET", corpus.name)
+    monkeypatch.setenv("DERIVATIVES_BUCKET", derivatives.name)
+    monkeypatch.setattr(images, "storage", lambda: corpus)
+    monkeypatch.setattr(images, "derivative_storage", lambda: derivatives)
+    return SimpleNamespace(corpus=corpus, derivatives=derivatives)
+
+
+def test_private_image_cache(session, client, buckets):
+    from io import BytesIO
+
+    from PIL import Image
 
     seed = seed_book(session)
     url = f"/api/grimoire/chunks/{seed.c2.id}/image"
-    objects = {}
-
-    class Storage:
-        def get_object(self, *, Bucket, Key):
-            assert Bucket == (
-                "grimoire-derivatives"
-                if Key.startswith("derivatives/")
-                else "grimoire-private"
-            )
-            if Key not in objects:
-                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
-            data = objects[Key]
-            return {"Body": StreamingBody(BytesIO(data), len(data))}
-
-        def put_object(self, *, Bucket, Key, Body, ContentType):
-            assert Bucket == "grimoire-derivatives" and Key.startswith("derivatives/")
-            assert ContentType == "image/webp" and Key not in objects
-            objects[Key] = Body
-
-    monkeypatch.setenv("BUCKET", "grimoire-private")
-    monkeypatch.setenv("DERIVATIVES_BUCKET", "grimoire-derivatives")
-    monkeypatch.setattr(images, "derivative_storage", Storage)
-    monkeypatch.setattr(images, "storage", Storage)
     assert client.get(url).status_code == 404
-    png = BytesIO()
-    Image.new("RGB", (2000, 100)).save(png, "PNG")
-    objects["sample.png"] = png.getvalue()
-    for preset, width in [("display", 1920), ("full", 2000)]:
+    assert client.get(f"/api/grimoire/chunks/{seed.c0.id}/image").status_code == 404
+    buckets.corpus.objects["sample.png"] = png(2000)
+    for count, (preset, width) in enumerate([("display", 1920), ("full", 2000)], 1):
         path = f"{url}?preset={preset}"
         response = client.get(path)
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/webp"
+        assert response.headers["cache-control"] == "private, no-store"
         assert Image.open(BytesIO(response.content)).width == width
         assert client.get(path).content == response.content
+        # Made on the first request, read from the store on the second.
+        assert len(buckets.derivatives.puts) == count
+    assert not buckets.corpus.puts
+    assert client.get(f"{url}?preset=thumb").status_code == 422
+
+
+def test_image_ref_bucket_name_is_not_trusted(session, client, buckets):
+    """The rows name the hub bucket; the objects are in the configured one."""
+    session.add(Book(id="hb", display_name="Homebrew", copyrighted_content=False))
+    key = "books/sample-book/raw/img/a.png"
+    chunk = _chunk(
+        session,
+        book_id="hb",
+        chunk_ref="i0",
+        content="A map.",
+        seq=0,
+        image_ref=urlunsplit(("s3", "grimoire", "/" + key, "", "")),
+    )
+    buckets.corpus.objects[key] = png(10)
+    response = client.get(f"/api/grimoire/chunks/{chunk.id}/image")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/webp"
+
+
+def test_unreadable_image_is_404_and_is_not_stored(session, client, buckets):
+    seed = seed_book(session)
+    buckets.corpus.objects["sample.png"] = b"not an image"
+    assert client.get(f"/api/grimoire/chunks/{seed.c2.id}/image").status_code == 404
+    assert not buckets.derivatives.puts
+
+
+def test_image_storage_without_settings_is_503_after_the_gates(
+    session, client, monkeypatch
+):
+    from grimoire import images
+
+    for name in ("BUCKET", *S3_SETTINGS):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv("DERIVATIVES_" + name, raising=False)
+    images._client.cache_clear()
+    seed = seed_book(session)
+    session.add(Book(id="cr", display_name="Locked", copyrighted_content=True))
+    locked = _chunk(
+        session,
+        book_id="cr",
+        chunk_ref="l0",
+        content="A scan.",
+        seq=0,
+        image_ref=urlunsplit(("s3", "grimoire", "/books/cr/raw/img/a.png", "", "")),
+    )
+    url = f"/api/grimoire/chunks/{seed.c2.id}/image"
+    response = client.get(url)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "image storage unavailable"}
+    assert client.get(f"/api/grimoire/chunks/{locked.id}/image").status_code == 403
+    assert client.get("/api/grimoire/chunks/missing/image").status_code == 404
+    client.cookies.clear()
+    assert client.get(url).status_code == 401
+
+
+def test_image_storage_error_is_503(session, client, buckets, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    def denied(**_):
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+
+    seed = seed_book(session)
+    monkeypatch.setattr(buckets.derivatives, "get_object", denied)
+    assert client.get(f"/api/grimoire/chunks/{seed.c2.id}/image").status_code == 503
+
+
+def test_storage_clients_are_lazy_path_style_and_separate(monkeypatch):
+    from grimoire import images
+
+    images._client.cache_clear()
+    for prefix, host in (("", "corpus"), ("DERIVATIVES_", "derivatives")):
+        for name in S3_SETTINGS:
+            monkeypatch.setenv(prefix + name, f"{host}-{name.lower()}")
+        monkeypatch.setenv(prefix + "AWS_ENDPOINT_URL", f"http://{host}.invalid:3900")
+        monkeypatch.setenv(prefix + "AWS_REGION", "garage")
+    monkeypatch.delenv("DERIVATIVES_AWS_REGION")
+    # A missing derivative setting does not stop the corpus client.
+    assert images.storage().meta.endpoint_url == "http://corpus.invalid:3900"
+    with pytest.raises(images.StorageUnavailable, match="DERIVATIVES_AWS_REGION"):
+        images.derivative_storage()
+    monkeypatch.setenv("DERIVATIVES_AWS_REGION", "not a region")
+    with pytest.raises(images.StorageUnavailable, match="settings are not valid"):
+        images.derivative_storage()
+    monkeypatch.setenv("DERIVATIVES_AWS_REGION", "garage")
+    client = images.derivative_storage()
+    assert client.meta.endpoint_url == "http://derivatives.invalid:3900"
+    assert client.meta.config.s3["addressing_style"] == "path"
+    assert client is images.derivative_storage()
+    assert client is not images.storage()
+    images._client.cache_clear()

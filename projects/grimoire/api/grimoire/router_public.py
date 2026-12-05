@@ -203,13 +203,26 @@ def chunk_image(
     preset: Literal["display", "full"] = "display",
     session: Session = Depends(get_session),
 ) -> StreamingResponse:
+    """Stream a chunk's image as WebP from the private bucket.
+
+    The checks run in this order: admission (router dependency), 404 for a
+    missing chunk, 403 for a copyrighted or unclassified book, then storage.
+    A text chunk and a missing object return 404. Storage with no settings, or
+    one that does not answer, returns 503.
+    """
     row = session.get(KnowledgeChunk, chunk_id)
     if row is None:
         raise HTTPException(status_code=404, detail="chunk not found")
     if library.is_book_copyrighted(session, row.book_id):
         raise HTTPException(status_code=403, detail="book image is not public")
+    # Only the key part of image_ref is used: the rows name the hub bucket.
     key = library._image_object_key(row.image_ref)
-    body = images.derivative(key, preset) if key else None
+    try:
+        body = images.derivative(key, preset) if key else None
+    except images.StorageUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail="image storage unavailable"
+        ) from exc
     if body is None:
         raise HTTPException(status_code=404, detail="image not found")
     return StreamingResponse(
