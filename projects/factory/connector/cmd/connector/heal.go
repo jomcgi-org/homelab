@@ -31,11 +31,9 @@ import (
 // reaper, which deletes its worker after five minutes; the Actor is then
 // CRASHED and the next pass heals it. A RUNNING Actor under the claim had a
 // suspend that failed before Substrate took the actor lease (on 2026-12-04 the
-// Substrate database name did not resolve). kagent never retries it, so the
-// healer escalates it to the runbook action: the same journaled, UID-fenced
-// worker delete and revert as the runbook button, with its Discord audit.
-//
-//	claim held healAfter, Actor RUNNING ─▶ escalate ─▶ worker deleted ─▶ CRASHED ─▶ revert
+// Substrate database name did not resolve). kagent never retries it. The
+// runbook front confirms it as user "healer" (autoConfirm), because the
+// journal admission policy lets only the front confirm a worker delete.
 //
 // KagentSessionsWedged fires on a claim older than the whole schedule, so it
 // pages only when healing failed or the healer is down.
@@ -82,14 +80,10 @@ type healer struct {
 		RevertSession(context.Context, string) (*kagent.Session, error)
 	}
 	principal func() (string, error)
-	// escalate submits the runbook action for a running wedged session. It
-	// returns errRecoveryBusy while the creator's journal slot is in use. Nil
-	// leaves running actors alone.
-	escalate func(context.Context, string) error
-	now      func() time.Time
-	outcomes *prometheus.CounterVec
-	wedged   prometheus.Gauge
-	log      *slog.Logger
+	now       func() time.Time
+	outcomes  *prometheus.CounterVec
+	wedged    prometheus.Gauge
+	log       *slog.Logger
 
 	mu    sync.Mutex
 	state map[string]*healState
@@ -98,7 +92,7 @@ type healer struct {
 func newHealMetrics(owner string, reg prometheus.Registerer) (*prometheus.CounterVec, prometheus.Gauge) {
 	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name:        "factory_runbook_heal_total",
-		Help:        "Automatic healing of wedged kagent sessions by outcome (reverted, escalated, failed, gave_up, skipped).",
+		Help:        "Automatic RevertSession of wedged kagent sessions by outcome (reverted, failed, gave_up, skipped).",
 		ConstLabels: prometheus.Labels{"creator": owner},
 	}, []string{"outcome"})
 	wedged := prometheus.NewGauge(prometheus.GaugeOpts{
@@ -106,7 +100,7 @@ func newHealMetrics(owner string, reg prometheus.Registerer) (*prometheus.Counte
 		Help:        "Wedged sessions of this creator that the last heal pass saw.",
 		ConstLabels: prometheus.Labels{"creator": owner},
 	})
-	for _, o := range []string{"reverted", "escalated", "failed", "gave_up", "skipped"} {
+	for _, o := range []string{"reverted", "failed", "gave_up", "skipped"} {
 		outcomes.WithLabelValues(o)
 	}
 	reg.MustRegister(outcomes, wedged)
@@ -163,24 +157,8 @@ func (h *healer) pass(ctx context.Context) error {
 			h.log.Error("gave up healing a wedged session; a person must revert it", "creator", h.owner, "session", id, "tries", st.tries)
 			continue
 		}
-		if state == reaper.StateRunning && h.escalate != nil {
-			err := h.escalate(ctx, id)
-			if errors.Is(err, errRecoveryBusy) {
-				continue // another recovery holds the slot; no try is spent
-			}
-			st.tries++
-			st.next = h.now().Add(healBackoff << (st.tries - 1))
-			if err != nil {
-				h.outcomes.WithLabelValues("failed").Inc()
-				h.log.Warn("heal escalation failed", "creator", h.owner, "session", id, "try", st.tries, "error", err)
-				continue
-			}
-			h.outcomes.WithLabelValues("escalated").Inc()
-			h.log.Info("escalated a running wedged session to the runbook action", "creator", h.owner, "session", id, "try", st.tries)
-			continue
-		}
 		if state != reaper.StateCrashed {
-			// SUSPENDING: the reaper settles it.
+			// SUSPENDING is left to the reaper, RUNNING to the front's autoConfirm.
 			if !st.skipped {
 				st.skipped = true
 				h.outcomes.WithLabelValues("skipped").Inc()
@@ -259,7 +237,7 @@ func promClaims(ctx context.Context) ([]string, error) {
 
 // startHealer runs the heal loop beside the creator's journal loop and serves
 // its metrics on :9091 (scrape job factory-runbook-heal).
-func startHealer(owner string, db *sql.DB, sessions *kagent.Sessions, source *kagent.TokenSource, escalate func(context.Context, string) error, log *slog.Logger) {
+func startHealer(owner string, db *sql.DB, sessions *kagent.Sessions, source *kagent.TokenSource, log *slog.Logger) {
 	reg := prometheus.NewRegistry()
 	outcomes, wedged := newHealMetrics(owner, reg)
 	h := &healer{
@@ -278,7 +256,6 @@ func startHealer(owner string, db *sql.DB, sessions *kagent.Sessions, source *ka
 			}
 			return kagent.TokenPrincipal(token, os.Getenv("KAGENT_AUTHORITY"))
 		},
-		escalate: escalate,
 		now:      time.Now,
 		outcomes: outcomes,
 		wedged:   wedged,
