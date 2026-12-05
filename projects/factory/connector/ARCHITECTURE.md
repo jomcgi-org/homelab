@@ -106,35 +106,9 @@ connector quotes and sanitizes planner text. The rule is [REVIEW.md](../REVIEW.m
 
 The connector claims assignment, mention and delegation runs by agent key.
 Blockers and missing briefs hold the run without taking a slot. A run whose issue is in the backlog with no delegate ends (HOME-1557). A free slot
-goes by due date, wait and priority ([admission order](admission-order.md)).
+goes by due date, wait and priority ([admission order](admission-order.md)); a merged blocker waiting only for its activation does not hold a run ([start on merge](start-on-merge.md)).
 The heartbeat renews the lease. itsaplan reads live connector phases via `factory-run-phases`.
 A stop counter fences older delegations across restart and reassignment. A new work item gets a weighted coder arm ([trial arms](../run-provenance.md)); the homelab split ships off until HOME-444 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-247#comment-4565)).
-
-**Start on merge.** A blocker satisfies admission when it is Done, or when
-its delivery merged and its only open work is the connector's Activate
-follow-up ([model](specs/admission/README.md), HOME-1741). The blocker does
-not change: it stays In Progress, and its activation still happens.
-
-```
-blocker Done ─────────────────────────────────────────────▶ satisfied
-blocker started + only an Activate follow-up open ─┬─ no open PR names it,
-  (follow-up recorded for its merged work item       no human/needs-human ─▶ satisfied
-   or merged session PR)                           └─ otherwise ───────────▶ holds
-blocker canceled, unmerged, or other open blockers ───────────────────────▶ holds
-```
-
-Each release logs `admission started a run before its blocker's activation`,
-counts `factory_connector_admission_activation_releases_total{blocker,activation}`
-and comments once on the dependent's issue.
-
-**Why.** Coders cannot verify most activations, so dependents waited on
-work that only a person or a cluster-capable agent finishes. On 2026-12-04
-eight chains waited this way, and Joe chose "Start on merge"
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1741#comment-26436)).
-When a dependent needs the blocker's activated live state, for example a
-Done-when check of live behaviour that the blocker turns on, the
-dependent's own review and its own activation step cover that check.
-Admission does not.
 
 For a new session the coordinator reads the issue and attachment names. The
 attempt stores a bounded brief with quoted issue text, checklists and links.
