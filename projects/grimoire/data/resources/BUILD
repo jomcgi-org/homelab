@@ -28,7 +28,10 @@ filegroup(
 
 exports_files(
     ["policy.yaml"],
-    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+    visibility = [
+        "//projects/grimoire/corpus/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
+    ],
 )
 
 exports_files(

@@ -14,6 +14,7 @@ py_library(
         ],
     ),
     imports = [".."],
+    visibility = ["//projects/grimoire:__subpackages__"],
     deps = [
         "//projects/grimoire/api/auth",
         "@pip//boto3",

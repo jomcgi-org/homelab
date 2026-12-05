@@ -65,6 +65,8 @@ GET /explore/ego
 GET /search
 ```
 
+`projects/grimoire/corpus` holds the service's image and chart. The Application `grimoire-corpus` deploys the chart with both switches off, and the chart then renders nothing. `enabled` renders the pod, its network policy and its 1Password items. `route.enabled` then renders the route on grimoire.jomcgi.dev. The pod runs as `grimoire-api` with the database login `grimoire_corpus`, which has SELECT only.
+
 ### Live campaign and operator API under `/api/grimoire`
 
 The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. The routes are not registered yet.

@@ -50,7 +50,7 @@ The image route returns 503 while a setting of either Secret is absent.
 | Input | Where it comes from | Used for |
 | --- | --- | --- |
 | `grimoire-app` | The operator, at initdb | The owner login `grimoire_restore` |
-| `grimoire-api-login`, `grimoire-worker-login` | `grimoire-db-init` generates each password once | The runtime logins; the operator sets each role's password |
+| `grimoire-api-login`, `grimoire-worker-login`, `grimoire-corpus-login` | `grimoire-db-init` generates each password once | The runtime logins; the operator sets each role's password |
 | `grimoire-*-s3` | garage-init, from the claims in `storage.yaml` | One scoped Garage key for each user |
 | `grimoire-migration-r2` | 1Password item `grimoire-migration-r2`: an R2 API token with Object Read only on bucket `grimoire`, fields `access-key-id` and `secret-access-key` | The restore's fetch, the migration check and the object copy |
 | A run under `migration/` in R2 bucket `grimoire` | The hub CronWorkflow `grimoire-migration-dump` ([HOME-484](https://factory-plan.jomcgi.dev/factory/issue/HOME-484)) | The restore, the migration check and the object copy |
@@ -107,7 +107,8 @@ The `grimoire-db-grants` PostSync Job runs
 [grants.sql](../data/resources/grants.sql) as
 `grimoire_restore` after every sync. The runtime logins read and write rows
 and call `nextval`. They cannot call `setval`, own nothing and cannot create
-objects. The Job replaces a grant made by hand, so change a grant in
+objects. `grimoire_corpus`, the corpus read service's login, has SELECT on
+tables and nothing else. The Job replaces a grant made by hand, so change a grant in
 `grants.sql`.
 
 ### Restore a dump

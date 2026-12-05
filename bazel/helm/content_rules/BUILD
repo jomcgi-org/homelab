@@ -25,6 +25,7 @@ APPLICATIONS = [
 ]
 
 APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) for a in APPLICATIONS] + [
+    "//projects/grimoire/corpus/deploy:content_rules_opt_in",
     "//projects/grimoire/data:application.yaml",
     "//projects/jomcgi-site/deploy:content_rules_opt_in_prod",
 ]

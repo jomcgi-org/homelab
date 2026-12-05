@@ -435,6 +435,7 @@ def test_logins_come_from_the_chart():
     assert {role["name"]: role["passwordSecret"]["name"] for role in roles} == {
         "grimoire_api": "grimoire-api-login",
         "grimoire_worker": "grimoire-worker-login",
+        "grimoire_corpus": "grimoire-corpus-login",
     }
     for role in roles:
         assert role["login"] is True
@@ -545,6 +546,7 @@ def test_init_fills_missing_passwords_once(monkeypatch):
     api = FakeAPI(
         {
             "grimoire-api-login": {"data": {}},
+            "grimoire-corpus-login": {"data": {}},
             "grimoire-worker-login": {
                 "data": {
                     "username": base64.b64encode(b"grimoire_worker").decode(),
@@ -557,7 +559,7 @@ def test_init_fills_missing_passwords_once(monkeypatch):
     init = load_init(monkeypatch, api)
     init.ensure_logins()
     init.wait_for_key(sleep=lambda _: None)
-    assert api.puts == ["grimoire-api-login"]
+    assert api.puts == ["grimoire-api-login", "grimoire-corpus-login"]
     created = api.secrets["grimoire-api-login"]
     assert decode(created, "username") == "grimoire_api"
     assert len(decode(created, "password")) == 48
@@ -565,4 +567,4 @@ def test_init_fills_missing_passwords_once(monkeypatch):
     assert api.key_after == 0
 
     init.ensure_logins()
-    assert api.puts == ["grimoire-api-login"]
+    assert api.puts == ["grimoire-api-login", "grimoire-corpus-login"]

@@ -1,0 +1,49 @@
+# The corpus read API's chart (projects/grimoire/corpus/chart). It deploys
+# with both switches off, so it renders nothing. Turn it on here:
+#
+#   helm:
+#     valuesObject:
+#       enabled: true          # the workload, its policy and its secret items
+#       route: {enabled: true} # then the route on grimoire.jomcgi.dev
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grimoire-corpus
+  namespace: argocd
+  annotations:
+    # After the grimoire Application (wave 3), which owns the namespace, the
+    # database, the logins and the ServiceAccount.
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: grimoire-corpus
+    targetRevision: 0.1.0
+    helm:
+      releaseName: grimoire-corpus
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grimoire
+  syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/warn: restricted
+        pod-security.kubernetes.io/audit: restricted
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

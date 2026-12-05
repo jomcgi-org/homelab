@@ -3,6 +3,7 @@
 # means a restore from the backups.
 # grimoire_restore owns the database and every restored object. The two
 # runtime logins own nothing; grants.sql gives them their row access.
+# grimoire_corpus, the corpus read service's login, reads rows only.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -77,6 +78,18 @@ spec:
         connectionLimit: 16
         passwordSecret:
           name: grimoire-worker-login
+      - name: grimoire_corpus
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 16
+        passwordSecret:
+          name: grimoire-corpus-login
   backup:
     retentionPolicy: "3d"
     barmanObjectStore:
