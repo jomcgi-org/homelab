@@ -126,6 +126,7 @@ func message(a alert, graph bool) embed {
 }
 
 type relay struct {
+	clock                    func() time.Time
 	mu                       sync.Mutex
 	inFlight                 map[deliveryKey]*delivery
 	delivered                map[deliveryKey]time.Time
@@ -207,7 +208,32 @@ func retryDelay(header string) time.Duration {
 
 type deliveryKey struct {
 	fingerprint, status string
-	start               time.Time
+	start, observed     time.Time
+}
+
+const scrapeFingerprint = "prometheus/AlertmanagerScrapeDown"
+
+func (r *relay) now() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
+}
+
+// A poll observes a single continuous incident from pending start through
+// observation. Its webhook firing timestamp lies inside that interval, even
+// if Prometheus missed an evaluation during the pending period.
+func (k deliveryKey) matches(other deliveryKey) bool {
+	if k.fingerprint != scrapeFingerprint || other.fingerprint != scrapeFingerprint {
+		return k == other
+	}
+	if k.observed.IsZero() == other.observed.IsZero() {
+		return k.start.Equal(other.start)
+	}
+	if k.observed.IsZero() {
+		k, other = other, k
+	}
+	return !other.start.Before(k.start) && !other.start.After(k.observed)
 }
 
 type delivery struct {
@@ -216,7 +242,10 @@ type delivery struct {
 }
 
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
-	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
+	key := deliveryKey{fingerprint: a.Fingerprint, status: a.Status, start: a.StartsAt.UTC()}
+	if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
+		key.fingerprint = scrapeFingerprint
+	}
 	return r.deliverWithKey(ctx, a, key)
 }
 
@@ -224,18 +253,24 @@ func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) er
 	var pending *delivery
 	if key.fingerprint != "" {
 		r.mu.Lock()
-		now := time.Now()
+		now := r.now()
 		for k, sentAt := range r.delivered {
-			if now.Sub(sentAt) >= 15*time.Minute {
+			ttl := 15 * time.Minute
+			if k.fingerprint == scrapeFingerprint {
+				ttl = 12 * time.Hour
+			}
+			if now.Sub(sentAt) >= ttl {
 				delete(r.delivered, k)
+			} else if key.matches(k) {
+				r.mu.Unlock()
+				r.skipped.Add(1)
+				return nil
 			}
 		}
-		if _, ok := r.delivered[key]; ok {
-			r.mu.Unlock()
-			r.skipped.Add(1)
-			return nil
-		}
-		if existing := r.inFlight[key]; existing != nil {
+		for k, existing := range r.inFlight {
+			if !key.matches(k) {
+				continue
+			}
 			r.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -262,7 +297,7 @@ func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) er
 			if r.delivered == nil {
 				r.delivered = make(map[deliveryKey]time.Time)
 			}
-			r.delivered[key] = time.Now()
+			r.delivered[key] = r.now()
 		}
 		pending.err = err
 		delete(r.inFlight, key)
@@ -302,19 +337,7 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	failed := false
 	for _, a := range batch.Alerts {
-		if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
-			// A recovered or newer outage cannot identify this webhook. Keep
-			// its payload and retry identity when the current rule cannot match.
-			current, lookupErr := r.firingScrapeDown(req.Context())
-			if lookupErr == nil && current != nil && !a.StartsAt.Before(current.StartsAt) {
-				err = r.deliverWithKey(req.Context(), a, deliveryKey{current.Fingerprint, a.Status, current.StartsAt.UTC()})
-			} else {
-				err = r.deliverOnce(req.Context(), a)
-			}
-		} else {
-			err = r.deliverOnce(req.Context(), a)
-		}
-		if err != nil {
+		if err := r.deliverOnce(req.Context(), a); err != nil {
 			log.Print(err)
 			failed = true
 		}
@@ -332,7 +355,7 @@ func (r *relay) pollScrapeDown(ctx context.Context) error {
 	if err != nil || a == nil {
 		return err
 	}
-	return r.deliverOnce(ctx, *a)
+	return r.deliverWithKey(ctx, *a, deliveryKey{fingerprint: scrapeFingerprint, status: a.Status, start: a.StartsAt.UTC(), observed: r.now()})
 }
 
 func (r *relay) firingScrapeDown(ctx context.Context) (*alert, error) {
@@ -367,9 +390,8 @@ func (r *relay) firingScrapeDown(ctx context.Context) (*alert, error) {
 	for _, rule := range result.Data.Alerts {
 		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
 			return &alert{
-				Fingerprint: "prometheus/AlertmanagerScrapeDown",
-				Status:      rule.State,
-				StartsAt:    rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
+				Status:   rule.State,
+				StartsAt: rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
 			}, nil
 		}
 	}
