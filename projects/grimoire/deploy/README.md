@@ -174,4 +174,4 @@ The `grimoire` Cluster archives WAL to `s3://grimoire-backups/grimoire-v1`.
 | `sha256sum` reports `FAILED` in `fetch` | An input differs from the run's `SHA256SUMS` | Run the migration check, then start a new hub run |
 | `differs from the source inventory` | The restored rows, sequences, indexes or keys differ from the hub's | Read the listed lines. Sequence lines alone come from writes during the hub run |
 | `NOT VALID foreign keys in the dump` | The source has a foreign key that was never validated | Fix the orphan rows, run `ALTER TABLE ... VALIDATE CONSTRAINT` on the source, then dump again |
-| `cmp` reports that the metadata files differ | The target's pgvector version or schema differs from the source | Change the operator's pgvector image to match the source |
+| `pgvector ... differs from the source's` | The target's pgvector schema differs, or its version is older or on another minor version than the source | Change the operator's pgvector image to the source's minor version, at the same or a later patch |
