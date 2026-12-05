@@ -363,7 +363,7 @@ func (e *Engine) rateWorkItem(ctx context.Context, r *store.Run, b *Binding, ite
 	if err != nil {
 		return err
 	}
-	item.FirstArm, item.ComplexityRating = b.ComplexityMap.Select(r.IssueKey, b.Arms, labels)
+	item.FirstArm, item.ComplexityRating, item.ComplexityStepDown = b.ComplexityMap.Select(r.IssueKey, b.Arms, labels)
 	if item.ComplexityRating != 0 {
 		item.ComplexityMapVersion = b.ComplexityMap.Version
 	}

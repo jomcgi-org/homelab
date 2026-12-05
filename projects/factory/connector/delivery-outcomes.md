@@ -38,3 +38,13 @@ WHERE pr.merged_at IS NOT NULL
   )
 ORDER BY pr.node_id;
 ```
+
+### Compare rated routes
+
+Run `psql "$DATABASE_URL" -f projects/factory/connector/store/rated_arm_outcomes.sql`
+as the connector database owner after migrations have run. The view `factory_private.rated_arm_delivery_results` counts
+one observation per rated PR outcome by arm, rating and routing decision. False
+denotes the mapped arm and true denotes a cheaper selection. A null decision
+covers historical ratings and weighted fallback assignments. The comparison
+query excludes those unknowns. Merge rate uses all outcomes in the group,
+review rounds use the median of recorded rounds, and reverts count reverted PRs.
