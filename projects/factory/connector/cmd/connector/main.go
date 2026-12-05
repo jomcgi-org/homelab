@@ -160,7 +160,6 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 }
 
 func run(log *slog.Logger) error {
-	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tp, err := tracing.Init(ctx)
@@ -280,6 +279,54 @@ func run(log *slog.Logger) error {
 		return out, nil
 	}, func() { m.TickErrors.WithLabelValues("pool_demand").Inc() }))
 
+	// GitHub calls by kind, to compare quota use with and without webhook
+	// wakeups (HOME-1096). Kinds as in the reviewer's metric.
+	githubRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "factory_connector_github_requests_total",
+		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, graphql, error). " +
+			"graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; not_modified is free.",
+	}, []string{"operation", "kind"})
+	reg.MustRegister(githubRequests)
+
+	return superviseWriter(ctx, log, time.Duration(cfg.File.Intervals.AcquireRetry), func(posted digestCursor) error {
+		return runWriter(ctx, log, cfg, st, m, githubRequests, &dispatchMetrics, posted, &ready)
+	})
+}
+
+// Each invocation owns a distinct engine. Its deferred shutdown drains the
+// writer loops and releases the old session before another epoch can start.
+func superviseWriter(ctx context.Context, log *slog.Logger, retry time.Duration, run func(digestCursor) error) error {
+	posted := digestCursor{}
+	for ctx.Err() == nil {
+		err := run(posted)
+		if !errors.Is(err, store.ErrNotWriter) {
+			return err
+		}
+		log.Warn("writer lost, retrying acquisition", "error", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retry):
+		}
+	}
+	return ctx.Err()
+}
+
+// Writer epochs run serially, so the poll loop has exclusive access.
+type digestCursor map[string]int
+
+func (c digestCursor) deliver(ctx context.Context, day string, msgs []string, post func(context.Context, string) error) error {
+	for i := c[day]; i < len(msgs); i++ {
+		if err := post(ctx, msgs[i]); err != nil {
+			return err
+		}
+		c[day] = i + 1
+	}
+	return nil
+}
+
+func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *store.Store, m *metrics.Metrics, githubRequests *prometheus.CounterVec, dispatchMetrics *atomic.Pointer[dispatch.Engine], posted digestCursor, ready *readiness) error {
+	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
+	keys := cfg.File.KeyFiles()
 	var agents []dispatch.Agent
 	for _, a := range cfg.File.Agents {
 		agents = append(agents, dispatch.Agent{Key: a.Key, Concurrency: a.Concurrency, Drain: a.Drain})
@@ -339,14 +386,6 @@ func run(log *slog.Logger) error {
 	// open PR's statuses and check runs every reviewPoll. At most 256
 	// bodies of up to 256 KiB: 64 MiB within the 256 MiB memory limit.
 	githubETags := &github.ETagCache{Max: 256, MaxBody: 256 << 10}
-	// GitHub calls by kind, to compare quota use with and without webhook
-	// wakeups (HOME-1096). Kinds as in the reviewer's metric.
-	githubRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "factory_connector_github_requests_total",
-		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, graphql, error). " +
-			"graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; not_modified is free.",
-	}, []string{"operation", "kind"})
-	reg.MustRegister(githubRequests)
 	observeRequest := func(o github.RequestObservation) { githubRequests.WithLabelValues(o.Operation, o.Kind).Inc() }
 	var gh dispatch.GitHub
 	var quota dispatch.QuotaSource
@@ -458,8 +497,6 @@ func run(log *slog.Logger) error {
 		eng.Releases = releases
 	}
 	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
-	// The engine's poll loop is the only caller, so the map needs no lock.
-	digestPosted := map[string]int{}
 	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
 		// The notify sink goes first and deduplicates per day, so a webhook
 		// failure retries only the webhook on the next poll.
@@ -474,28 +511,17 @@ func run(log *slog.Logger) error {
 			return nil
 		}
 		// A retry skips the messages this process already posted for the day.
-		msgs := d.DiscordMessages()
-		for i := digestPosted[d.Day]; i < len(msgs); i++ {
-			if err := webhook.Post(ctx, msgs[i]); err != nil {
-				return err
-			}
-			digestPosted[d.Day] = i + 1
-		}
-		return nil
+		return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
 	}
 
-	// Startup succeeded: the pod is ready as a standby, so a rollout stops
-	// the old pod, which releases the lock (HOME-1748).
-	ready.set(phaseStandby)
-	// Wait for the writer lock: during a rollout the old pod holds it until it
-	// stops.
+	// A clean contention result lets the rollout retire the old writer.
 	for {
 		ok, err := eng.Acquire(ctx)
+		ready.acquired(ok, err)
 		if err != nil {
-			// Acquire released the lock; exit and let the pod restart.
-			return fmt.Errorf("acquire writer: %w", err)
-		}
-		if ok {
+			// The database may still be unavailable after a session loss.
+			log.Warn("cannot acquire writer", "error", err)
+		} else if ok {
 			break
 		}
 		select {
@@ -507,11 +533,11 @@ func run(log *slog.Logger) error {
 	defer eng.Release()
 	dispatchMetrics.Store(eng)
 	defer dispatchMetrics.Store(nil)
-	ready.set(phaseWriter)
+	defer ready.set(phaseStarting)
 	log.Info("writer acquired", "epoch", eng.Epoch(), "holder", cfg.Holder)
 
 	// Leases are kept by their own loop so a slow call in a tick cannot let
-	// itsaplan expire a run. Either loop ending stops the process.
+	// itsaplan expire a run. Either loop ending stops this epoch.
 	// Deferred in this order, the heartbeat loop is stopped and waited for
 	// before the deferred Release closes the writer's connection.
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -753,7 +779,7 @@ func run(log *slog.Logger) error {
 		lastTick = time.Now()
 		if err := eng.Tick(ctx); err != nil {
 			if errors.Is(err, store.ErrNotWriter) {
-				// Another process took over; exit so nothing writes twice.
+				// Stop this epoch before reacquiring.
 				return err
 			}
 			if ctx.Err() == nil {
