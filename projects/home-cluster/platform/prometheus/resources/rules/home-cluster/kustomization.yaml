@@ -13,6 +13,7 @@ configMapGenerator:
       - cpu-requests.yml
       - cpu-scheduling.yml
       - cpu-throttle.yml
+      - cronjobs.yml
       - egress-scan.yml
       - etcd-snapshots.yml
       - garage.yml
