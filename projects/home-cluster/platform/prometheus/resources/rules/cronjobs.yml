@@ -58,22 +58,18 @@ groups:
       # cannot clear an outstanding schedule. Retain the timestamp across cleanup.
       - record: cronjob:predecessor_success_time
         expr: |
-          max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-          and on (namespace, cronjob) (
+          max by (namespace, cronjob) (
+            max by (namespace, job_name) (max_over_time(kube_job_status_completion_time[7d]))
+            * on (namespace, job_name) group_left(cronjob)
             (
-              ((cronjob_completed_job unless cronjob_completed_job offset 30s) unless on (namespace, cronjob, job_name) cronjob:latest_scheduled_job)
-              and on (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m]) > 0)
+              label_replace(
+                max by (namespace, job_name, owner_name) (
+                  max_over_time(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}[7d])
+                ), "cronjob", "$1", "owner_name", "(.+)"
+              )
+              unless on (namespace, cronjob, job_name) cronjob:latest_scheduled_job
             )
-            or (
-              max by (namespace, cronjob) (
-                kube_job_status_completion_time * on (namespace, job_name) group_left(cronjob)
-                (
-                  label_replace(kube_job_owner{owner_kind="CronJob",owner_is_controller="true"}, "cronjob", "$1", "owner_name", "(.+)")
-                  unless on (namespace, cronjob, job_name) cronjob:latest_scheduled_job
-                )
-              ) == max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-            )
-          )
+          ) == max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
       - record: cronjob:latest_run_outcome_unknown
         expr: |
           max by (namespace, cronjob) (cronjob:latest_scheduled_job)
