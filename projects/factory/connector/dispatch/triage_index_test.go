@@ -47,7 +47,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)}
 	v.its.extraAssignees = append(v.its.extraAssignees, itsaplan.Assignee{Kind: "member", Username: "joesessions", UserID: "sessions-id"})
-	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nWait for upstream release."}}
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nLet’s shelve this until the upstream release."}}
 	// The feed is newest first. Both accounts represent the same maintainer.
 	currentComments := append([]itsaplan.FeedItem(nil), v.its.decisionComments...)
 	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})

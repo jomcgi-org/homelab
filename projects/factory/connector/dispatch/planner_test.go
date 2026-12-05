@@ -369,3 +369,23 @@ func TestRenamedArchivedRejection(t *testing.T) {
 		})
 	}
 }
+
+func TestShelvedIssueRefusesExactTitle(t *testing.T) {
+	for _, mode := range []string{"planner", "triage"} {
+		t.Run(mode, func(t *testing.T) {
+			v := plannerFixture(t)
+			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Let’s shelve this until the upstream release."}}
+			if mode == "triage" {
+				if _, err := v.st.DB.Exec(`UPDATE planner_run SET triage_snapshot='{}',final_message=jsonb_build_object('actions','[]'::jsonb,'cards','[]'::jsonb,'proposals',final_message::jsonb)::text WHERE run_id='r'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.tick(v.e)
+			var deduplicated, reservations int
+			if err := v.st.DB.QueryRow(`SELECT deduplicated,(SELECT count(*) FROM planner_proposal WHERE run_id='r') FROM planner_run WHERE run_id='r'`).Scan(&deduplicated, &reservations); err != nil || deduplicated != 1 || reservations != 0 || v.its.activationCreates != 0 {
+				t.Fatalf("deduplicated=%d reserved=%d created=%d: %v", deduplicated, reservations, v.its.activationCreates, err)
+			}
+		})
+	}
+}

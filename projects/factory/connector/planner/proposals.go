@@ -141,6 +141,12 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 	return false
 }
 
+// issueDeferral matches a directive about the current issue or work. Keep
+// its trailing condition for the same override checks used by "defer".
+var issueDeferral = regexp.MustCompile(`^(?:shelve|postpone|park|pause|put off|defer)\s+` +
+	`(?:it|this|that|(?:this|that|the) (?:issue|work|task|proposal))` +
+	`(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
+
 // DispositionLines extracts normalized maintainer directives from Markdown prose.
 // An empty status includes both cancellation and deferral directives.
 func DispositionLines(body, status string) []string {
@@ -174,6 +180,12 @@ func DispositionLines(body, status string) []string {
 			line = strings.TrimPrefix(line, lead)
 		}
 		line = strings.TrimPrefix(line, "putting this on ")
+		if status != "Canceled" {
+			if match := issueDeferral.FindStringSubmatch(line); match != nil {
+				lines = append(lines, strings.TrimSpace("defer "+match[1]))
+				continue
+			}
+		}
 		for _, prefix := range prefixes {
 			if strings.HasPrefix(line, prefix) {
 				lines = append(lines, line)

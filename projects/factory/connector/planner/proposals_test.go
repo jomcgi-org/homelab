@@ -313,7 +313,7 @@ func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
 	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
 		t.Fatal("fresh release announcement did not answer the shipping condition")
 	}
-	for _, rationale := range []string{"Reviewed the plan.\nLet's wait until upstream ships.", "I’m putting this on hold until the upstream release.", "Wait for upstream release"} {
+	for _, rationale := range []string{"Reviewed the plan.\nLet's wait until upstream ships.", "I’m putting this on hold until the upstream release.", "Wait for upstream release", "Let’s shelve this until the upstream release."} {
 		p.Override.Rationale = rationale
 		if !p.AnswersRejection("HOME-12", rationale, "") || p.AnswersRejection("HOME-12", "Wait until upstream ships.", "") {
 			t.Fatal("release override must answer the directive and bind the whole comment")
@@ -363,5 +363,19 @@ func TestMirrorAlignmentMatchesForkRebase(t *testing.T) {
 	p.Title = "Update downstream mirrors with source attribution notices"
 	if p.SharesRejectedWork("Rebase downstream forks", "") {
 		t.Fatal("attribution matched synchronization")
+	}
+}
+
+func TestIssueDeferralDirectives(t *testing.T) {
+	for _, body := range []string{"Let’s shelve this until the upstream release.", "Please postpone this task until the upstream release.", "Park the proposal until the upstream release."} {
+		got := DispositionLines(body, "Backlog")
+		if len(got) != 1 || got[0] != "defer until the upstream release." {
+			t.Errorf("%q: %v", body, got)
+		}
+	}
+	for _, body := range []string{"Let's shelve the example, then ship this.", "We should not shelve this until the upstream release.", "```text\nLet's shelve this until the upstream release.\n```"} {
+		if got := DispositionLines(body, "Backlog"); len(got) != 0 {
+			t.Errorf("%q: %v", body, got)
+		}
 	}
 }
