@@ -30,6 +30,7 @@ manifest:
     jsonschema: jsonschema
     jsonschema_specifications: jsonschema_specifications
     jwt: pyjwt
+    multipart: python_multipart
     opentelemetry.attributes: opentelemetry_api
     opentelemetry.baggage: opentelemetry_api
     opentelemetry.context: opentelemetry_api
@@ -55,6 +56,7 @@ manifest:
     pyproj: pyproj
     pytest: pytest
     pytest_asyncio: pytest_asyncio
+    python_multipart: python_multipart
     referencing: referencing
     rpds: rpds_py
     s3transfer: s3transfer
@@ -69,4 +71,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: b7c4ec678c5ea62dc0565101057e218ee40d67cd20af177e490ecf1d6695323f
+integrity: 394cf5b610cbda3d25752debe9b164278750c689365d42954296f3de3e269cf9

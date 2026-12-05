@@ -1,14 +1,16 @@
 """The browser-facing Grimoire identity: cookie credential, CSRF and lanes.
 
-Adapted from the hub test of the same name. The campaign routes are not in
-this package yet, so two synthetic routes carry the identity dependencies.
-The route audits return with the routes.
+Adapted from the hub test of the same name. The ``browser`` fixture carries the
+identity dependencies on two synthetic routes. The ``campaign_browser`` fixture
+runs the hub cases that need the campaign routes, and the route audits read the
+campaign app.
 """
 
 from __future__ import annotations
 
 import json
 import time
+from contextlib import contextmanager
 
 import jwt
 import pytest
@@ -16,17 +18,19 @@ from auth.api import AuthentikStandingVerifier, AuthSettings
 from auth.verifier import CloudflareAccessVerifier, TokenResolver
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from grimoire import access
+from grimoire.app_campaign import register
 from grimoire.browser_lane import (
     BROWSER_API_PREFIXES,
     GRIMOIRE_API_PREFIXES,
     is_browser_path,
 )
 from grimoire.db import get_session
-from grimoire.models import AppUser
+from grimoire.models import AppUser, Campaign, CampaignMember
 from grimoire.sqlite_fixture import sqlite_session
 
 ISSUER = "https://auth.example.test/application/o/grimoire/"
@@ -58,8 +62,8 @@ def _app() -> FastAPI:
     return app
 
 
-@pytest.fixture(name="browser")
-def browser_fixture(monkeypatch):
+@contextmanager
+def _browser(monkeypatch, app):
     monkeypatch.setenv("PLATFORM_AUTH_ENFORCEMENT_ENABLED", "false")
     monkeypatch.delenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", raising=False)
     monkeypatch.delenv("GRIMOIRE_CREATOR_EMAILS", raising=False)
@@ -104,7 +108,6 @@ def browser_fixture(monkeypatch):
         return jwt.encode(claims, key, algorithm="RS256", headers={"kid": "grimoire"})
 
     with sqlite_session() as session:
-        app = _app()
         app.dependency_overrides[get_session] = lambda: session
         app.state.auth_resolver = TokenResolver(
             [
@@ -116,6 +119,21 @@ def browser_fixture(monkeypatch):
             client.token = token
             client.table = session
             yield client
+
+
+@pytest.fixture(name="browser")
+def browser_fixture(monkeypatch):
+    with _browser(monkeypatch, _app()) as client:
+        yield client
+
+
+@pytest.fixture(name="campaign_browser")
+def campaign_browser_fixture(monkeypatch):
+    """The same credentials against the campaign routes."""
+    app = FastAPI()
+    register(app)
+    with _browser(monkeypatch, app) as client:
+        yield client
 
 
 def _cookie(token: str) -> dict[str, str]:
@@ -383,3 +401,216 @@ def test_prefixes_match_whole_segments():
     assert is_browser_path("/api/grimoire/campaigns/abc/notes")
     assert not is_browser_path("/api/grimoire/campaigns-export")
     assert not is_browser_path("/api/grimoire/chunks/abc/image")
+
+
+# The hub cases below need the campaign routes.
+
+
+@pytest.mark.parametrize(
+    "headers,status", [({"origin": ORIGIN}, 201), ({"origin": "null"}, 403), ({}, 403)]
+)
+def test_feedback_writes_share_the_cookie_rules(campaign_browser, headers, status):
+    browser = campaign_browser
+    response = browser.post(
+        "/api/grimoire/feedback",
+        json={"text": "The dice feel slow.", "page": "/"},
+        headers={**_cookie(browser.token()), **headers},
+    )
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    "allowed,verified,expected",
+    [
+        ("", True, False),
+        (", ,", True, False),
+        ("other@example.test", True, False),
+        ("player@example.test", False, False),
+        ("player@example.test", "true", False),
+        ("player@example.test", None, False),
+        ("player@example.test", True, True),
+        ("other@example.test, PLAYER@EXAMPLE.TEST ", True, True),
+    ],
+)
+def test_local_creation_policy_at_campaign_routes(
+    campaign_browser, monkeypatch, allowed, verified, expected
+):
+    browser = campaign_browser
+    monkeypatch.setenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", "true")
+    monkeypatch.setenv("GRIMOIRE_CREATOR_EMAILS", allowed)
+    headers = {
+        **_cookie(browser.token(email_verified=verified)),
+        "origin": ORIGIN,
+    }
+    lobby = browser.get("/api/grimoire/lobby", headers=headers)
+    assert lobby.status_code == 200, lobby.text
+    assert lobby.json()["can_create_game"] is expected
+    response = browser.post(
+        "/api/grimoire/campaigns", json={"name": "Our table"}, headers=headers
+    )
+    assert response.status_code == (200 if expected else 403), response.text
+    # Account synchronization may register a principal, but denial must not
+    # create either a campaign or its initial DM membership.
+    campaigns = browser.table.exec(select(Campaign)).all()
+    members = browser.table.exec(select(CampaignMember)).all()
+    assert len(campaigns) == len(members) == int(expected)
+    if expected:
+        assert members[0].role == "dm"
+        assert campaigns[0].owner_app_user_id == members[0].app_user_id
+
+
+@pytest.mark.parametrize("enabled", [None, "false"])
+def test_disabled_creation_policy_keeps_signed_email_compatibility(
+    campaign_browser, monkeypatch, enabled
+):
+    browser = campaign_browser
+    if enabled is not None:
+        monkeypatch.setenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", enabled)
+    monkeypatch.setenv("GRIMOIRE_CREATOR_EMAILS", "other@example.test")
+    headers = {"x-grimoire-token": browser.token(email_verified=False)}
+    assert (
+        browser.get("/api/grimoire/lobby", headers=headers).json()["can_create_game"]
+        is True
+    )
+    assert (
+        browser.post(
+            "/api/grimoire/campaigns", json={"name": "Compatible"}, headers=headers
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.parametrize(
+    "claims,projection",
+    [
+        ({"email": "other@example.test", "email_verified": True}, None),
+        (
+            {"email": "other@example.test", "email_verified": True},
+            "player@example.test",
+        ),
+        (
+            {"email": "player@example.test", "email_verified": True},
+            "other@example.test",
+        ),
+        ({"email": None, "email_verified": True}, None),
+        ({"aud": "wrong", "email_verified": True}, None),
+        ({"email_verified": True, "platform_user_type": "service_account"}, None),
+    ],
+)
+def test_creation_restriction_uses_verified_identity_not_request_fields(
+    campaign_browser, monkeypatch, claims, projection
+):
+    browser = campaign_browser
+    monkeypatch.setenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", "true")
+    monkeypatch.setenv("GRIMOIRE_CREATOR_EMAILS", "player@example.test")
+    headers = {"x-grimoire-token": browser.token(**claims)}
+    if projection:
+        headers["x-auth-email"] = projection
+    lobby = browser.get("/api/grimoire/lobby", headers=headers)
+    assert lobby.status_code in (200, 401, 403)
+    if lobby.status_code == 200:
+        assert lobby.json()["can_create_game"] is False
+    response = browser.post(
+        "/api/grimoire/campaigns",
+        json={"name": "Spoofed", "email": "player@example.test", "role": "dm"},
+        headers=headers,
+    )
+    assert response.status_code in (401, 403), response.text
+    assert browser.table.exec(select(Campaign)).all() == []
+    assert browser.table.exec(select(CampaignMember)).all() == []
+
+
+def test_projection_alone_cannot_create_an_allowlisted_campaign(
+    campaign_browser, monkeypatch
+):
+    browser = campaign_browser
+    monkeypatch.setenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", "true")
+    monkeypatch.setenv("GRIMOIRE_CREATOR_EMAILS", "player@example.test")
+    for path in ("/api/grimoire/lobby", "/api/grimoire/campaigns"):
+        response = browser.request(
+            "GET" if path.endswith("lobby") else "POST",
+            path,
+            headers={"x-auth-email": "player@example.test"},
+            json={"name": "Spoofed"},
+        )
+        assert response.status_code == 403
+    assert browser.table.exec(select(Campaign)).all() == []
+    assert browser.table.exec(select(CampaignMember)).all() == []
+
+
+def test_creation_normalizes_the_signed_mailbox(campaign_browser, monkeypatch):
+    browser = campaign_browser
+    monkeypatch.setenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", "true")
+    monkeypatch.setenv("GRIMOIRE_CREATOR_EMAILS", "player@example.test")
+    headers = {
+        "x-grimoire-token": browser.token(
+            email=" PLAYER@EXAMPLE.TEST ", email_verified=True
+        )
+    }
+    assert (
+        browser.get("/api/grimoire/lobby", headers=headers).json()["can_create_game"]
+        is True
+    )
+    assert (
+        browser.post(
+            "/api/grimoire/campaigns", json={"name": "Normalized"}, headers=headers
+        ).status_code
+        == 200
+    )
+
+
+def test_existing_owner_and_dm_cannot_create_when_not_allowlisted(
+    campaign_browser, monkeypatch
+):
+    browser = campaign_browser
+    headers = {"x-grimoire-token": browser.token(email_verified=True)}
+    first = browser.post(
+        "/api/grimoire/campaigns", json={"name": "Existing"}, headers=headers
+    )
+    assert first.status_code == 200
+    monkeypatch.setenv("GRIMOIRE_CREATION_RESTRICTION_ENABLED", "true")
+    monkeypatch.setenv("GRIMOIRE_CREATOR_EMAILS", "other@example.test")
+    lobby = browser.get("/api/grimoire/lobby", headers=headers).json()
+    assert lobby["can_create_game"] is False
+    assert lobby["campaigns"][0]["role"] == "dm"
+    assert lobby["campaigns"][0]["is_owner"] is True
+    assert (
+        browser.post(
+            "/api/grimoire/campaigns", json={"name": "Denied"}, headers=headers
+        ).status_code
+        == 403
+    )
+    assert len(browser.table.exec(select(Campaign)).all()) == 1
+    assert len(browser.table.exec(select(CampaignMember)).all()) == 1
+
+
+def _depends_on(dependant, call) -> bool:
+    return dependant.call is call or any(
+        _depends_on(child, call) for child in dependant.dependencies
+    )
+
+
+def _routes():
+    app = FastAPI()
+    register(app)
+    for context in iter_route_contexts(app.routes):
+        if not context.path.startswith("/api/"):
+            continue  # FastAPI's own docs routes.
+        assert isinstance(context.original_route, APIRoute), context.path
+        guarded = _depends_on(
+            context.original_route.dependant, access.get_authenticated_identity
+        )
+        yield context.path, sorted(context.methods), guarded
+
+
+def test_every_browser_routed_path_enforces_grimoire_identity():
+    routed = [route for route in _routes() if is_browser_path(route[0])]
+    assert len(routed) > 50, "the campaign API should be browser-routed"
+    assert [route for route in routed if not route[2]] == []
+
+
+def test_routes_without_an_identity_check_stay_off_the_browser_lane():
+    """Library reads rely on the private lane's gate, so never route them."""
+    open_paths = {path for path, _methods, guarded in _routes() if not guarded}
+    assert "/api/grimoire/books" in open_paths
+    assert not any(is_browser_path(path) for path in open_paths)
