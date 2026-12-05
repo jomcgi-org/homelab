@@ -94,6 +94,22 @@ tests:
         alertname: FactoryConnectorWriterFlapping
         exp_alerts: []
 
+  # An outage, recovery, then a fix rollout 10 minutes later (3-minute
+  # gap): 4 changes with the hourly share below 70%. No flapping alert.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="old"}'
+        values: "8x60 0x25 9x10 0x0 _x60"
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="new"}'
+        values: "_x96 0x2 10x60"
+    alert_rule_test:
+      - eval_time: 112m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+
   # A steady writer never alerts.
   - interval: 1m
     input_series:
