@@ -33,7 +33,7 @@ Checks == {"pending", "green", "red"}
 \* "conflict": GitHub reports the head as CONFLICTING. "mergecommit": the
 \* branch holds a merge commit. GitHub reports it as mergeable, and the
 \* REBASE merge method cannot apply it.
-Defects == {"none", "conflict", "mergecommit", "stale"}
+Defects == {"none", "conflict", "mergecommit", "stalePassingPreview", "staleWithoutPassingPreview"}
 \* The connector's classes of RemovedFromMergeQueueEvent.reason
 \* (queueRemovalClass). "infra": failed_checks with no failed required CI
 \* check in the merge group, a timeout or another reason. "ci":
@@ -109,14 +109,14 @@ NewHead(d) ==
 
 CIDone ==
     /\ ci = "pending"
-    /\ ci' \in IF defect = "stale" THEN {"red"} ELSE {"green", "red"}
+    /\ ci' \in IF defect \in {"stalePassingPreview", "staleWithoutPassingPreview"} THEN {"red"} ELSE {"green", "red"}
     /\ UNCHANGED <<head, rv, defect, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
 \* The reviewer can fail a new head, also after earlier heads passed.
 ReviewDone ==
     /\ rv = "pending"
-    /\ rv' \in IF defect = "stale" THEN {"green"} ELSE {"green", "red"}
+    /\ rv' \in IF defect \in {"stalePassingPreview", "staleWithoutPassingPreview"} THEN {"green"} ELSE {"green", "red"}
     /\ UNCHANGED <<head, ci, defect, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
@@ -124,7 +124,7 @@ ReviewDone ==
 BaseMoves ==
     /\ ~merged /\ defect = "none"
     /\ defect' \in IF ci = "pending" /\ rv # "red" /\ ~acted /\ round = "none"
-                     THEN {"conflict", "stale"} ELSE {"conflict"}
+                     THEN {"conflict", "stalePassingPreview", "staleWithoutPassingPreview"} ELSE {"conflict"}
     /\ UNCHANGED <<head, ci, rv, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
@@ -252,7 +252,7 @@ HeadEvent ==
     /\ Live
     /\ queue = "out" /\ removal = "none" /\ round = "none" /\ ~acted
     /\ \/ defect = "conflict" /\ StartRound("rebase", FALSE)
-       \/ defect # "conflict" /\ (ci = "red" \/ rv = "red") /\ StartRound(IF defect = "stale" /\ Bug # "conflict_only" THEN "rebase" ELSE "review", FALSE)
+       \/ defect # "conflict" /\ (ci = "red" \/ rv = "red") /\ StartRound(IF defect = "stalePassingPreview" /\ Bug # "conflict_only" THEN "rebase" ELSE "review", FALSE)
     /\ acted' = TRUE
     /\ UNCHANGED <<head, ci, rv, defect, queue, removal, barred, requeues, stopped, merged, enqStopped>>
 
@@ -297,7 +297,8 @@ SilentPark ==
 
 NoSilentPark == ~SilentPark
 
-NoStuckStalePR == ~(Live /\ defect = "stale" /\ ci = "red" /\ acted /\ round = "none" /\ ~surfaced)
+NoStuckStalePR == ~(Live /\ defect = "stalePassingPreview" /\ ci = "red" /\ acted /\ round = "none" /\ ~surfaced)
+NoRebaseWithoutPassingPreview == defect = "staleWithoutPassingPreview" => round # "rebase"
 
 \* Liveness: a green head out of the queue is eventually queued, merged,
 \* replaced, stopped or surfaced. A round that pushes nothing is no progress.

@@ -1383,7 +1383,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		p := &s.PRs[i]
 		target := fmt.Sprintf("%s#%d@%s", b.repo(), p.Number, p.Head)
 		if check := b.Review.ReviewerCheck; check != nil {
-			checks, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), p.Head, github.CheckRunFilter{Name: check.Name, AppID: check.AppID}, journal.pages(ctx, "check", target))
+			checks, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), p.Head, github.CheckRunFilter{Name: check.Name, AppID: check.AppID}, false, journal.pages(ctx, "check", target))
 			if err := journal.finish(ctx, err); err != nil {
 				return s, err
 			}
@@ -1402,7 +1402,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		}
 		for _, want := range b.Review.RequiredChecks {
 			if want.Name == "pr-checks" && want.StatusCreator != "" {
-				state, err := e.gh.StatusFrom(ctx, b.repo(), p.Head, want.Name, want.StatusCreator, journal.pages(ctx, "status", target))
+				state, err := e.gh.StatusFrom(ctx, b.repo(), p.Head, want.Name, want.StatusCreator, false, journal.pages(ctx, "status", target))
 				if err := journal.finish(ctx, err); err != nil {
 					return s, err
 				}

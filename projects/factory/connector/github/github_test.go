@@ -1977,7 +1977,7 @@ func TestMergedReviewHistoryPages(t *testing.T) {
 	defer server.Close()
 	var pages []int
 	c := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
-	runs, err := c.ListCheckRunsWithJournal(context.Background(), "example/repo", "sha", CheckRunFilter{All: true}, func(page int) error { pages = append(pages, page); return nil })
+	runs, err := c.ListCheckRunsWithJournal(context.Background(), "example/repo", "sha", CheckRunFilter{All: true}, false, func(page int) error { pages = append(pages, page); return nil })
 	if err != nil || len(runs) != 101 || runs[100].ExternalID != "pr-101" || !slices.Equal(pages, []int{1, 2}) {
 		t.Fatalf("runs=%d pages=%v err=%v", len(runs), pages, err)
 	}
@@ -2005,7 +2005,7 @@ func TestRequiredCheckFailureOnSecondPage(t *testing.T) {
 			defer server.Close()
 			client := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
 			var pages []int
-			runs, err := client.ListCheckRunsWithJournal(context.Background(), "example/repo", sha, CheckRunFilter{Name: "test", AppID: 100, All: true}, func(page int) error {
+			runs, err := client.ListCheckRunsWithJournal(context.Background(), "example/repo", sha, CheckRunFilter{Name: "test", AppID: 100, All: true}, false, func(page int) error {
 				pages = append(pages, page)
 				return nil
 			})
@@ -2059,7 +2059,7 @@ func TestStatusFromSkipsNewerForeignCreator(t *testing.T) {
 	defer gh.Close()
 	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
 	calls := 0
-	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", func(page int) error { calls++; return nil })
+	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", false, func(page int) error { calls++; return nil })
 	if err != nil || got != "failure" || calls != 1 {
 		t.Fatalf("state %s calls %d err %v", got, calls, err)
 	}

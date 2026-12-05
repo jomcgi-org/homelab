@@ -21,6 +21,7 @@ actions:
       push:
         branches:
           - "gh-readonly-queue/*"
+          - "factory-merge-preview/*"
           - "main"
     steps:
       - run: |
@@ -30,7 +31,19 @@ actions:
           # Between-stage samples understate peaks; see CI runner history.
 
           # ---- snapshot hygiene ------------------------------------------
-          trap 'rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true' EXIT
+          if [[ ${GIT_BRANCH:-} =~ ^factory-merge-preview/([0-9]+)-([0-9a-f]{40})$ ]]; then
+            test "$(git rev-parse HEAD)" = "${BASH_REMATCH[2]}"
+            export GIT_PR_NUMBER="${BASH_REMATCH[1]}" GIT_BASE_BRANCH=main
+          fi
+          finish_checks() {
+            rc=$?
+            rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true
+            if [[ $rc != 0 && ${GIT_BRANCH:-} != factory-merge-preview/* ]]; then
+              ./bazel/tools/ci/merge-preview.sh || true
+            fi
+            exit "$rc"
+          }
+          trap finish_checks EXIT
 
           workspace_breakdown() {
             echo "WORKSPACE $1:"
@@ -151,7 +164,7 @@ actions:
               current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
               # Queue refs are read-only; repair drift on the PR branch.
               case "${GIT_BRANCH:-$current_branch}" in
-                gh-readonly-queue/*)
+                gh-readonly-queue/* | factory-merge-preview/*)
                   echo "Format drift on merge-queue candidate ${GIT_BRANCH:-$current_branch}; commit it on the PR branch and re-enqueue."
                   git diff --stat
                   exit 1

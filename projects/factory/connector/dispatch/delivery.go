@@ -34,7 +34,7 @@ import (
 // GitHub is the subset of the GitHub client delivery uses.
 type GitHub interface {
 	IssueComments(context.Context, string, int) ([]github.Comment, bool, error)
-	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, func(int) error) ([]github.CheckRun, error)
+	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, bool, func(int) error) ([]github.CheckRun, error)
 	MergedSince(context.Context, string, string, time.Time, func(int) error) ([]github.PullRequest, error)
 	RevertedMerge(ctx context.Context, repo, branch, sha string, number int, since, until time.Time, before func(int) error) (*time.Time, error)
 	PullRequestReviews(context.Context, string, int) ([]github.PullRequestReview, error)
@@ -49,7 +49,7 @@ type GitHub interface {
 	PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error)
 	PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, before func() error) (*github.PullRequestDetail, error)
 	CheckRuns(ctx context.Context, repo, sha string) ([]github.CheckRun, error)
-	StatusFrom(context.Context, string, string, string, string, func(int) error) (string, error)
+	StatusFrom(context.Context, string, string, string, string, bool, func(int) error) (string, error)
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
 	EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error)
 	DequeuePullRequest(ctx context.Context, repo, nodeID string) error
@@ -1614,6 +1614,36 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 	return cands
 }
 
+// Require the same CI producer to pass on GitHub's merge of this head and base.
+func (e *Engine) previewPassed(ctx context.Context, repo, sha string, prID int64, c *candidate) (bool, error) {
+	before := func(page int) error {
+		resource := fmt.Sprintf("%s/%s/%s/%s/page/%d", sha, c.ev.Kind, c.ev.Source, c.ev.Author, page)
+		id := fmt.Sprintf("merge-preview/%d/%s", prID, resource)
+		if err := e.w.RecordDeliveryRead(ctx, prID, id, "merge-preview", resource); err != nil {
+			return err
+		}
+		return e.guard(ctx)
+	}
+	if c.ev.Kind == store.EventStatusFailed {
+		state, err := e.gh.StatusFrom(ctx, repo, sha, c.ev.Source, c.ev.Author, true, before)
+		return state == "success", err
+	}
+	checks, err := e.gh.ListCheckRunsWithJournal(ctx, repo, sha, github.CheckRunFilter{Name: c.ev.Source}, true, before)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, r := range checks {
+		if r.HeadSHA == sha && r.Name == c.ev.Source && "app/"+strconv.FormatInt(r.AppID, 10) == c.ev.Author {
+			if r.Status != "completed" || r.Conclusion != "success" {
+				return false, nil
+			}
+			found = true
+		}
+	}
+	return found, nil
+}
+
 func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, cands []candidate) (bool, error) {
 	p := &b.Review
 	ids := make([]string, 0, len(cands))
@@ -1627,6 +1657,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	}
 	selected := make(map[[2]string]bool) // All acting candidates share the current head.
 	var record, acting, sameSource []*candidate
+	rebaseRule := "merge_conflict"
 	var rebase, noProgress bool
 	for i := range cands {
 		c := &cands[i]
@@ -1676,7 +1707,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	if len(record) == 0 {
 		return false, nil
 	}
-	if _, activationOK := github.ActivationTrailer(d.HeadMessage); !rebase && activationOK {
+	if _, activationOK := github.ActivationTrailer(d.HeadMessage); !rebase && activationOK && len(acting) == 1 {
 		for _, c := range acting {
 			if c.ev.Source != "pr-checks" || (c.ev.Kind != store.EventStatusFailed && c.ev.Kind != store.EventCheckFailed) {
 				continue
@@ -1692,8 +1723,16 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			if err != nil {
 				return false, err
 			}
-			if cmp.BehindBy > 0 {
+			if cmp.BehindBy > 0 && d.PreviewSHA != "" {
+				passed, err := e.previewPassed(ctx, b.repo(), d.PreviewSHA, pr.ID, c)
+				if err != nil {
+					return false, err
+				}
+				if !passed {
+					continue
+				}
 				rebase = true
+				rebaseRule = "passing_merge_preview"
 				c.text += fmt.Sprintf("\nRebuild this PR as one commit on origin/%s, preserve the Activation: trailer, rerun the affected tests and push through the push guard with git push --force-with-lease.", b.BaseBranch)
 			}
 			break
@@ -1840,7 +1879,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 		// alert FactoryMergeQueueNeedsPerson hands it to a person (HOME-1513).
 		e.m.QueueParks.Inc()
 		e.log.WarnContext(ctx, "merge queue removal", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA,
-			"action", "rebase_limit", "needs_person", true)
+			"action", "rebase_limit", "rebase_rule", rebaseRule, "needs_person", true)
 	}
 	if splitLimited {
 		e.m.SplitRounds.WithLabelValues("limited").Inc()
@@ -2686,7 +2725,7 @@ func (e *Engine) waitChecks(ctx context.Context, b *Binding, pr *store.PullReque
 			continue
 		}
 		filter := github.CheckRunFilter{Name: c.Name, AppID: c.AppID, All: true}
-		found, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), sha, filter, func(page int) error {
+		found, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), sha, filter, false, func(page int) error {
 			return e.BeginStatusRead(ctx, fmt.Sprintf("wait-check/%s/%d/%s/%d/%s/%d", b.repo(), pr.Number, sha, c.AppID, c.Name, page))
 		})
 		if err != nil {
@@ -2713,7 +2752,7 @@ func (e *Engine) refreshHeadWait(ctx context.Context, b *Binding, pr *store.Pull
 		}) {
 			continue
 		}
-		state, err := e.gh.StatusFrom(ctx, b.repo(), d.HeadSHA, check.Name, check.StatusCreator, func(page int) error {
+		state, err := e.gh.StatusFrom(ctx, b.repo(), d.HeadSHA, check.Name, check.StatusCreator, false, func(page int) error {
 			return e.BeginStatusRead(ctx, fmt.Sprintf("wait-status/%s/%d/%s/%s/%s/%d", b.repo(), pr.Number, d.HeadSHA, check.Name, check.StatusCreator, page))
 		})
 		if err != nil {
@@ -2742,7 +2781,7 @@ func (e *Engine) refreshQueuedWait(ctx context.Context, b *Binding, pr *store.Pu
 			if c.StatusCreator == "" {
 				continue
 			}
-			state, err := e.gh.StatusFrom(ctx, b.repo(), sha, c.Name, c.StatusCreator, journal("status/"+c.Name+"/"+c.StatusCreator))
+			state, err := e.gh.StatusFrom(ctx, b.repo(), sha, c.Name, c.StatusCreator, false, journal("status/"+c.Name+"/"+c.StatusCreator))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -4091,7 +4130,7 @@ func (e *Engine) resolveMergedReviews(ctx context.Context, b *Binding, now time.
 	for _, pr := range due {
 		id := fmt.Sprintf("merged-reviews/checks/%s/%d/%s", b.repo(), pr.Number, pr.HeadSHA)
 		filter := github.CheckRunFilter{Name: b.Review.ReviewerCheck.Name, AppID: b.Review.ReviewerCheck.AppID, All: true}
-		checks, readErr := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), pr.HeadSHA, filter, func(page int) error {
+		checks, readErr := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), pr.HeadSHA, filter, false, func(page int) error {
 			return e.BeginStatusRead(ctx, fmt.Sprintf("%s/%d", id, page))
 		})
 
