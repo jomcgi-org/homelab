@@ -68,7 +68,10 @@ py_test(
         "SCANNER_MANIFEST": "$(rootpath //projects/home-cluster/platform/substrate/egress-scan/deploy:manifests/all.yaml)",
         "SCANNER_VALUES": "$(rootpath //projects/home-cluster/platform/substrate/egress-scan/chart:image_values)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 # The image audit renders this directory with kustomize
