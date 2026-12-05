@@ -1222,7 +1222,10 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     ]
     prompt = agent["template"]["inline"]["systemPrompt"]
     assert "bash projects/factory/toolchain/bootstrap.sh" in prompt
-    assert "Run ci lint and ci regen, commit, then run\nci ratchet before pushing" in prompt
+    assert (
+        "Run ci lint and ci regen, commit, then run\nci ratchet before pushing"
+        in prompt
+    )
     assert (
         "Use a Conventional Commit subject for every commit: `type(scope): description`."
         in prompt
