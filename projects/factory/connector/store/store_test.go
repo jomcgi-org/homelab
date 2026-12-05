@@ -797,9 +797,9 @@ INSERT INTO factory_private.session_merge_links (binding_name, number, linked_is
  VALUES ('home', 10, ARRAY['HOME-2']), ('home', 11, ARRAY['HOME-2']);
 UPDATE factory_private.session_merge_links SET linked_issue_ids = ARRAY['3'] WHERE number = 10;
 INSERT INTO session_merge (binding_name, number, issue_key, pr_url, seen_at)
- VALUES ('home',22,'','owned',now());
+ VALUES ('home',21,'','https://example.org/pull/21',now()), ('home',22,'','https://example.org/pull/22',now());
 INSERT INTO factory_private.session_merge_links (binding_name,number,linked_issue_keys)
- VALUES ('home',22,'{}');
+ VALUES ('home',21,'{}'), ('home',22,'{}');
 INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
  VALUES ('HOME-1', 1, true), ('HOME-2', 2, false), ('OTHER-3', 3, true);
 INSERT INTO run (id, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt, attempt, state)
@@ -813,7 +813,7 @@ INSERT INTO session_merge (binding_name, number, issue_key, followup_key, follow
 INSERT INTO factory_private.session_merge_links (binding_name,number,linked_issue_keys)
  VALUES ('home',12,'{}'), ('home',13,'{}');
 INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state)
- VALUES (1,21,'n1','h1','open'), (2,22,'n2','h2','merged'), (4,10,'n4','h4','merged')`); err != nil {
+ VALUES (1,21,'n1','h1','merged'), (2,22,'n2','h2','merged'), (4,10,'n4','h4','merged')`); err != nil {
 		t.Fatal(err)
 	}
 	kinds := []string{
@@ -891,8 +891,11 @@ INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state)
 		defer db.Close()
 		var exposed bool
 		if err := db.QueryRow(`SELECT EXISTS (SELECT FROM public.session_merge m
-			WHERE m.number IN (10,12,13))`).Scan(&exposed); err != nil || exposed {
+			WHERE m.number IN (10,12,13,21))`).Scan(&exposed); err != nil || exposed {
 			t.Fatalf("%s direct session_merge read: exposed=%t, err=%v", login, exposed, err)
+		}
+		if err := db.QueryRow(`SELECT EXISTS (SELECT FROM public.session_merge WHERE number=22 AND issue_key='')`).Scan(&exposed); err != nil || !exposed {
+			t.Fatalf("%s visible owner marker: visible=%t, err=%v", login, exposed, err)
 		}
 		err = db.QueryRow(`SELECT 'OTHER-3' = ANY(linked_issue_keys)
 			FROM factory_private.session_merge_links WHERE binding_name = 'home' AND number = 10`).Scan(&exposed)
