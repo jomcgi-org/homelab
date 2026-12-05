@@ -1867,6 +1867,7 @@ emptyDir: a restart forgets them.
 | [EgressScanCapacityLimited](https://factory-runbooks.jomcgi.dev/EgressScanCapacityLimited) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
 | [EgressScanDetectorFailing](https://factory-runbooks.jomcgi.dev/EgressScanDetectorFailing) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
 | [EgressScanScrapeDown](https://factory-runbooks.jomcgi.dev/EgressScanScrapeDown) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [CronJobLatestRunUnsuccessful](https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful) | [cronjobs](platform/prometheus/resources/rules/cronjobs.md) |
 | [FactoryCodexGrantNotReady](https://factory-runbooks.jomcgi.dev/FactoryCodexGrantNotReady) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaExhausted](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaLow](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow) | [codex](platform/prometheus/resources/rules/codex.md) |

@@ -35,7 +35,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # Only the overlapping predecessor is scraped before both Jobs are deleted.
   - interval: 30s
@@ -66,7 +66,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # Both Jobs disappear between scrapes. The older run reports success at 11m.
   - interval: 30s
@@ -95,7 +95,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # Hourly Jobs complete and are deleted before the first scrape after each
   # schedule. Each completion event outlives its Job.
@@ -145,7 +145,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # Each Job succeeds after 70s. The scrape at :30 sees both the new
   # schedule and the preceding completion for the first time.

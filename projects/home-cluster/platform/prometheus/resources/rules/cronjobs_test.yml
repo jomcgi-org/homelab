@@ -67,7 +67,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # Suspension interrupts the pending timer just before it would fire.
   - interval: 1m
@@ -114,7 +114,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
       - eval_time: 201m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
@@ -152,7 +152,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
       - eval_time: 201m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
@@ -190,7 +190,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
       - eval_time: 201m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
@@ -228,7 +228,7 @@ tests:
               action: "Inspect the latest Job and its pod logs."
               graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
               threshold: "7200"
-              runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
       - eval_time: 248m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []

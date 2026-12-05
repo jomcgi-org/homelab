@@ -94,4 +94,4 @@ groups:
           action: "Inspect the latest Job and its pod logs."
           graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}}'
           threshold: "7200"
-          runbook: "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cronjoblatestrununsuccessful"
+          runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"

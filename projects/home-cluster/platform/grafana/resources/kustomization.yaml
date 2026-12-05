@@ -55,6 +55,7 @@ configMapGenerator:
       - runbooks/ContainerOOMKilled.json
       - runbooks/EtcdSnapshotMetricsMissing.json
       - runbooks/EtcdSnapshotStale.json
+      - runbooks/CronJobLatestRunUnsuccessful.json
       - runbooks/FactoryRecoveryHoldUnattested.json
       - runbooks/FactoryReviewerGitHubFailing.json
       - runbooks/FactoryReviewStarved.json
