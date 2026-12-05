@@ -514,11 +514,11 @@ func TestChangedTreeDropsCarriedRolloutAssessment(t *testing.T) {
 func TestReviewedBehaviourDecision(t *testing.T) {
 	f := Finding{ID: "a.go:behaviour", Severity: SeverityMedium, DecisionOption: "Keep existing entries."}
 	body := "Decision: for `a.go:behaviour`, I choose: Keep existing entries."
-	if !acceptsDecision(f, body) || acceptsDecision(f, body+" And delete future entries.") {
+	if !acceptsDecision(f, github.Comment{Body: body}) || acceptsDecision(f, github.Comment{Body: body + " And delete future entries."}) {
 		t.Fatal("expected only the reviewed choice to match")
 	}
 	f.Severity = SeverityHigh
-	if acceptsDecision(f, body) {
+	if acceptsDecision(f, github.Comment{Body: body}) {
 		t.Fatal("behaviour choice cleared high finding")
 	}
 }
@@ -544,5 +544,23 @@ func TestReviewedRolloutDecisionAppliesOnReusedHead(t *testing.T) {
 	}
 	if c := h.gh.check(shaB); c.Conclusion != ConclusionSuccess {
 		t.Fatalf("the decision did not clear the finding: %s %s", c.Conclusion, c.Title)
+	}
+}
+
+func TestRolloutAttestationTime(t *testing.T) {
+	f := Finding{ID: "a:live", Severity: SeverityHigh, LiveOnly: true, RolloutEvidence: "replay passed", RolloutCheck: "delivery"}
+	for _, tc := range []struct {
+		updated string
+		want    bool
+	}{
+		{"2026-11-25T08:59:59.999999999Z", false},
+		{"2026-11-25T10:00:00+01:00", true},
+		{"2026-11-25T09:00:01Z", true},
+		{"invalid", false},
+	} {
+		comment := github.Comment{Body: "Decision: `a:live` depends only on live rollout state. I accept replay passed at 2026-11-25T09:00:00Z. After rollout, check delivery.", UpdatedAt: tc.updated}
+		if got := acceptsDecision(f, comment); got != tc.want {
+			t.Errorf("comment updated %q: got %t, want %t", tc.updated, got, tc.want)
+		}
 	}
 }
