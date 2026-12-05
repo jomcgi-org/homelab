@@ -64,7 +64,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 		t.Fatalf("binding = %+v", b)
 	}
 	gated := "REVIEW.md,**/REVIEW.md,.github/CODEOWNERS,projects/factory/reviewer/config/**," +
-		"projects/factory/reviewer/review/report.go,projects/factory/reviewer/review/gate.go," +
+		"projects/factory/reviewer/review/report.go,projects/factory/reviewer/review/evidence_checks.go,projects/factory/reviewer/review/goal_check.go,projects/factory/reviewer/review/issue_check.go,projects/factory/reviewer/review/model_check.go,projects/factory/reviewer/review/gate.go," +
 		"projects/factory/reviewer/review/rules.go,projects/factory/reviewer/review/issues.go,projects/factory/broker/config/**," +
 		"projects/factory/reviewer/review/verdict.go," +
 		"projects/factory/reviewer/review/verdict_boundary_test.go,projects/factory/chart/gate/**," +

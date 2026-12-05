@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/reviewer/config"
 )
 
 // gatedSources are the package files REVIEW.md "Joe decides" gates. Only they
@@ -29,7 +31,7 @@ func TestOnlyGatedFilesPass(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || slices.Contains(gatedSources, name) {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		src, err := os.ReadFile(name)
@@ -40,7 +42,22 @@ func TestOnlyGatedFilesPass(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkUngated(t, fset, f)
+		// Check registry access against the configured gate independently of
+		// the smaller list of files allowed to publish a passing conclusion.
+		if !slices.Contains(config.DefaultHumanGatePaths, "projects/factory/reviewer/review/"+name) {
+			ast.Inspect(f, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					switch id.Name {
+					case "beforeScope", "afterScope", "evidencePhase", "evidenceCheck", "evidenceContext":
+						t.Errorf("%s: verdict hook access requires a default human gate path", fset.Position(id.Pos()))
+					}
+				}
+				return true
+			})
+		}
+		if !slices.Contains(gatedSources, name) {
+			checkUngated(t, fset, f)
+		}
 	}
 }
 
