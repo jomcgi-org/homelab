@@ -364,7 +364,7 @@ func TestApprovalStepInRate(t *testing.T) {
 	now := time.Now().UTC()
 	seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: "done", age: 48 * time.Hour, merged: time.Hour}})
 	var pr store.PullRequest
-	if err := st.DB.QueryRow("SELECT id,number FROM pull_request").Scan(&pr.ID, &pr.Number); err != nil {
+	if err := st.DB.QueryRow("SELECT id,number,work_item_id FROM pull_request").Scan(&pr.ID, &pr.Number, &pr.WorkItemID); err != nil {
 		t.Fatal(err)
 	}
 	for _, observation := range []struct{ head, state string }{{"abc", "Todo"}, {"ungated", "Backlog"}, {"ungated", "Done"}} {
@@ -387,5 +387,16 @@ func TestApprovalStepInRate(t *testing.T) {
 	rate := m.Windows[0].StepInsPerMergedItem
 	if rate == nil || *rate != 1 || m.Windows[1].StepInsPerMergedItem != nil {
 		t.Fatalf("unexpected step-in rates: %+v", m.Windows)
+	}
+	replacement := store.PullRequest{WorkItemID: pr.WorkItemID, Number: pr.Number + 1, NodeID: "PR_recut", HeadSHA: "replacement", State: "open"}
+	if _, err := st.RecordPullRequest(context.Background(), st.DB, replacement); err != nil {
+		t.Fatal(err)
+	}
+	var approvedPR int
+	if err := st.DB.QueryRow("SELECT pr FROM factory_private.step_in WHERE kind='approval' AND issue_key='HOME-1'").Scan(&approvedPR); err != nil {
+		t.Fatal(err)
+	}
+	if approvedPR != pr.Number {
+		t.Fatalf("approval attributed to PR %d after re-cut, want %d", approvedPR, pr.Number)
 	}
 }
