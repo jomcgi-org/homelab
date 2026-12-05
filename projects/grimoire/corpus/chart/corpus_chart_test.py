@@ -262,17 +262,36 @@ def test_the_pod_imports_the_two_image_storage_secrets():
         assert name in role["rules"][0]["resourceNames"]
 
 
+def assert_policy_selects_deployment(spec, deployment):
+    assert spec["endpointSelector"] == {
+        "matchLabels": {"app.kubernetes.io/name": "grimoire-corpus"}
+    }
+    assert spec["endpointSelector"] == deployment["selector"], (
+        "deployment selector mismatch"
+    )
+    labels = deployment["template"]["metadata"]["labels"]
+    assert spec["endpointSelector"]["matchLabels"].items() <= labels.items(), (
+        "pod labels mismatch"
+    )
+
+
+def test_policy_check_rejects_a_deployment_outside_its_selector():
+    docs = render(ON)
+    deployment = by_kind(docs, "Deployment")["grimoire-corpus"]["spec"]
+    policy = by_kind(docs, "CiliumNetworkPolicy")["grimoire-corpus"]["spec"]
+    # Keep the Deployment internally consistent while moving its pods outside the policy.
+    deployment["selector"]["matchLabels"]["app.kubernetes.io/name"] = "other"
+    deployment["template"]["metadata"]["labels"]["app.kubernetes.io/name"] = "other"
+    with pytest.raises(AssertionError, match="deployment selector mismatch"):
+        assert_policy_selects_deployment(policy, deployment)
+
+
 def test_the_policy_admits_the_edge_and_reaches_only_the_listed_peers():
     docs = render(ON)
     deployment = by_kind(docs, "Deployment")["grimoire-corpus"]["spec"]
     policy = by_kind(docs, "CiliumNetworkPolicy")["grimoire-corpus"]
     spec = policy["spec"]
-    assert spec["endpointSelector"] == {
-        "matchLabels": {"app.kubernetes.io/name": "grimoire-corpus"}
-    }
-    assert spec["endpointSelector"] == deployment["selector"]
-    labels = deployment["template"]["metadata"]["labels"]
-    assert spec["endpointSelector"]["matchLabels"].items() <= labels.items()
+    assert_policy_selects_deployment(spec, deployment)
     assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
     (ingress,) = spec["ingress"]
     assert peers(ingress, "fromEndpoints") == {EDGE}
