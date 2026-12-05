@@ -62,6 +62,38 @@ tests:
               threshold: "0.7"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorWriterFlapping"
 
+  # One long outage, then recovery: the no-writer alert fires during the
+  # outage, also after the pod stops exporting (absent series), and both
+  # alerts stay silent after recovery although the hourly share is low.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="down"}'
+        values: "8x60 0x2 _x38 9x60"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No connector has held the writer lock for 10 minutes, so the factory dispatches nothing"
+              action: "Read the connector pod's last exit message and fix the start failure it names."
+              graph: "factory_connector:writer_held:max"
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter"
+      - eval_time: 90m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+      - eval_time: 130m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+
   # A steady writer never alerts.
   - interval: 1m
     input_series:

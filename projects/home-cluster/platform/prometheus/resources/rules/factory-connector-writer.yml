@@ -27,9 +27,14 @@ groups:
       # resets the 10-minute wait above. On 2026-12-03 from 05:40Z the writer
       # was down about 5 of every 9 minutes for over 2 hours. In 48 h of
       # history only that incident and the 12-05 outage held the writer for
-      # less than 70% of an hour.
+      # less than 70% of an hour. One long outage also drops the hourly
+      # share, and it stays low for up to an hour after recovery, so the
+      # alert also needs repeated drops: a flap changes the state about 13
+      # times an hour, one outage and recovery twice.
       - alert: FactoryConnectorWriterFlapping
-        expr: avg_over_time(factory_connector:writer_held:max[1h]) < 0.7
+        expr: |
+          avg_over_time(factory_connector:writer_held:max[1h]) < 0.7
+            and changes(factory_connector:writer_held:max[1h]) >= 4
         for: 10m
         keep_firing_for: 15m
         labels:
