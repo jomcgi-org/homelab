@@ -5,7 +5,10 @@ exports_files(
         "application.yaml",
         "values.yaml",
     ],
-    visibility = ["//projects/factory/chart:__pkg__"],
+    visibility = [
+        "//projects/factory/chart:__pkg__",
+        "//projects/factory/chart/gate:__pkg__",
+    ],
 )
 
 filegroup(
