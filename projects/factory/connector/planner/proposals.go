@@ -33,7 +33,7 @@ type Proposal struct {
 	Cause  string `json:",omitempty"`
 }
 
-var sourceURL = regexp.MustCompile(`(?i)https://[^[:space:]<>"'()\[\]\\]+`)
+var sourceURL = regexp.MustCompile(`(?i)https://[^[:space:]<>"'\[\]\\]+`)
 
 // sourceIdentity compares the resource, preserving path case and query values.
 func sourceIdentity(link string) string {
@@ -53,6 +53,19 @@ func sourceIdentity(link string) string {
 func citedSources(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, raw := range sourceURL.FindAllString(text, -1) {
+		depth := 0
+		for pos, r := range raw {
+			if r == '(' {
+				depth++
+			}
+			if r == ')' {
+				if depth == 0 {
+					raw = raw[:pos]
+					break
+				}
+				depth--
+			}
+		}
 		if id := sourceIdentity(strings.TrimRight(raw, ".,;:!?")); id != "" {
 			out[id] = true
 		}
@@ -60,33 +73,43 @@ func citedSources(text string) map[string]bool {
 	return out
 }
 
+func subjectWords(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement until cancel canceled decision defer because there this changed evidence reason after before ", " "+word+" ") {
+			continue
+		}
+		out[strings.TrimSuffix(word, "s")] = true
+	}
+	return out
+}
+
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
-	sources := citedSources(description)
-	for _, link := range p.Evidence {
-		if sources[sourceIdentity(link)] {
-			return true
-		}
-	}
-	words := func(text string) map[string]bool {
-		out := map[string]bool{}
-		for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-			if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement ", " "+word+" ") {
-				continue
-			}
-			out[strings.TrimSuffix(word, "s")] = true
-		}
-		return out
-	}
-	old, next := words(title), words(p.Title+" "+p.Body)
+	old, next := subjectWords(title), subjectWords(p.Title+" "+p.Body)
 	shared := 0
 	for w := range old {
 		if next[w] {
 			shared++
 		}
 	}
-	return shared >= 2 && shared*3 >= len(old)*2
+	if shared < 2 {
+		return false
+	}
+	if shared*3 >= len(old)*2 {
+		return true
+	}
+	if shared*2 < len(old) {
+		return false
+	}
+	sources := citedSources(description)
+	for _, link := range p.Evidence {
+		if sources[sourceIdentity(link)] {
+			return true
+		}
+	}
+	return false
 }
 
 // AnswersRejection binds an override to the current decision and a cited
@@ -94,6 +117,20 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 func (p Proposal) AnswersRejection(key, rationale, description string) bool {
 	o := p.Override
 	if o == nil || o.Issue != key || o.Rationale != rationale {
+		return false
+	}
+	// The answer itself must discuss the disputed subject. The separate
+	// verbatim rationale and the words in a URL cannot supply that connection.
+	answer := sourceURL.ReplaceAllString(o.Reason, "")
+	grounds := subjectWords(sourceURL.ReplaceAllString(rationale, ""))
+	addressed := false
+	for term := range subjectWords(strings.ReplaceAll(answer, rationale, "")) {
+		if grounds[term] {
+			addressed = true
+			break
+		}
+	}
+	if !addressed {
 		return false
 	}
 	previous := citedSources(description + " " + rationale)

@@ -261,3 +261,26 @@ func TestActionFormatMatchesObserve(t *testing.T) {
 		t.Fatal("message over MaxMessageBytes passed")
 	}
 }
+
+func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
+	const source = "https://example.org/docs/Widget_(API)"
+	p := Proposal{Title: "Fix delivery for mail", Evidence: []string{source}}
+	if p.SharesRejectedWork("Add a Bazel rule for storage", source) {
+		t.Fatal("reference alone matched unrelated work")
+	}
+	p.Override = &struct {
+		Issue     string
+		Rationale string
+		Reason    string
+	}{"HOME-12", "Wait until documentation ships.", "Documentation now covers this API in [the reference](" + source + ")."}
+	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("lost balanced parentheses")
+	}
+	if p.AnswersRejection("HOME-12", p.Override.Rationale, "See [original]("+source+").") {
+		t.Fatal("old source accepted")
+	}
+	p.Override.Reason = "The network now supports routing at " + source
+	if p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("unrelated explanation accepted")
+	}
+}

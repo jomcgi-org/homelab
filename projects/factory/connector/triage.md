@@ -61,13 +61,13 @@ data.
 query `triage_index WHERE rejected` through `factory_sql` and compare the proposed
 work with the title and reason in `summary`. The refresh retains open and archived
 Canceled issues and Backlog deferrals, including applied Joe decisions. A
-cancellation without a recorded explanation is still a rejection. Canceled rows
+cancellation without a recorded explanation is still a rejection. When the transition date is missing, the index labels the last applied decision as historical. Canceled rows
 are outside the ranked index. Skip matching work unless new evidence answers
 the reason. Include the evidence link and an `override` object with the rejected
 issue key in `issue`, the full current summary in `rationale`, and the explanation
 and new evidence URL in `reason`. The URL must also occur in the proposal evidence
 and be absent from the earlier description and rejection reason. The connector compares the
-live issue title, shared title terms and evidence sources, configured fingerprint mapping and planner marker before
+live issue title, shared subject terms corroborated by evidence sources, configured fingerprint mapping and planner marker before
 reserving a proposal. Semantic comparisons also require planner judgment.
 
 **Queue.** In one admission pass, at most `triageQueue` (default 15)

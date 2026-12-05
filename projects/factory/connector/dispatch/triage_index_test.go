@@ -40,6 +40,11 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
 	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
 	v.its.archived = []itsaplan.Issue{{StatusSince: time.Unix(1, 0), ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}}
+	v.its.issues[20] = &itsaplan.Issue{ID: 20, Identifier: "HOME-20", Title: "Historical decision", ColumnID: 4}
+	id := v.joeDecides(nil, 20, "HOME-20", "cancel", "canceled", "Storage migration pending.")
+	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words='Storage migration pending.' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
 	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5}
 	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {IssueID: 19, ActorUserID: joe, Body: "Wait until the upstream release."}}
 	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
@@ -48,6 +53,10 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	sends := v.kg.Sends()
 	if len(sends) != 1 {
 		t.Fatalf("sends = %d", len(sends))
+	}
+	var historical string
+	if err := v.st.DB.QueryRow("SELECT summary FROM triage_index WHERE issue_id=20 AND rejected").Scan(&historical); err != nil || historical != "Last applied cancellation decision (current transition date unavailable): Storage migration pending." {
+		t.Fatalf("historical reason %q: %v", historical, err)
 	}
 	for _, c := range v.its.decisionComments {
 		var reason string
