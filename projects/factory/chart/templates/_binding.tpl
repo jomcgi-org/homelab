@@ -57,12 +57,13 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" $reads) }}
 {{- end }}
 {{- /* factory_sql for every coder, reviewer and planner binding (HOME-1163, templates/_factory_sql.tpl). */}}
-{{- if not $repoReads }}
+{{- if and (not $repoReads) (ne $ns "factory-memory-audit") }}
 {{- with include "factory.factorySQLServer" $ }}
 {{- $servers = append $servers (fromJson .) }}
 {{- end }}
 {{- end }}
 {{- $names := dict }}
+{{- if ne $ns "factory-memory-audit" }}
 ---
 # Kept: deleting it would take the Agent's WorkerPool and the git token with
 # it; removing a binding is a deliberate cleanup.
@@ -82,6 +83,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" $ | nindent 4 }}
+{{- end }}
 ---
 # Worker pods run as this account, with no API token.
 apiVersion: v1

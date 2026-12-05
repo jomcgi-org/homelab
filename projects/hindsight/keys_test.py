@@ -81,7 +81,7 @@ def keys(monkeypatch):
         spec.loader.exec_module(script)
     api = SecretAPI()
     monkeypatch.setattr(script, "call", api.call)
-    values = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64])
+    values = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64])
     monkeypatch.setattr(
         script.secrets, "token_hex", Mock(side_effect=lambda _: next(values))
     )
@@ -105,11 +105,12 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
         AGENT_TOKEN,
         ("factory-r-homelab", "hindsight-recall"),
         ("factory", "hindsight-connector"),
+        ("factory-memory-audit", "hindsight-auditor"),
     ]
     api.writes.clear()
     script.main("agents")
     assert api.writes == []
-    assert script.secrets.token_hex.call_count == 4
+    assert script.secrets.token_hex.call_count == 5
     output = capsys.readouterr().out
     assert "a" * 64 not in output and "b" * 64 not in output
 
@@ -157,7 +158,16 @@ def test_agent_token_is_injectable_and_never_in_the_pod_as_the_tenant_key():
         "key": "mcp-token",
     }
     # The agents' token reaches MCP only, and MCP registers only these.
-    assert env["HINDSIGHT_API_MCP_ENABLED_TOOLS"] == "recall,retain"
+    assert set(env["HINDSIGHT_API_MCP_ENABLED_TOOLS"].split(",")) == {
+        "recall",
+        "retain",
+        "list_memories",
+        "invalidate_memory",
+    }
+    policies = json.loads(env["MCP_BINDINGS"])
+    assert policies["AUDITOR_TOKEN"]["tools"] == ["list_memories", "invalidate_memory"]
+    assert policies["HOMELAB_MCP_TOKEN"]["tools"] == ["recall", "retain"]
+    assert policies["HOMELAB_RECALL_TOKEN"]["tools"] == ["recall"]
     assert env["HF_HUB_OFFLINE"] == "1"
     assert deployment["spec"]["template"]["spec"]["enableServiceLinks"] is False
 

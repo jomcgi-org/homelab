@@ -4118,6 +4118,7 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
     docs = _render_deploy()
     namespaces = [
         *_FACTORY_AGENTS,
+        "factory-memory-audit",
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",
@@ -4131,6 +4132,7 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         [*_FACTORY_AGENTS.items()]
         + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
         + [
+            ("factory-memory-audit", "homelab-planner"),
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),
             ("factory-fable", "fable"),

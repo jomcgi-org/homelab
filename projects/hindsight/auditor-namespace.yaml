@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory-memory-audit
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    factory.jomcgi.dev/repository: homelab
+    factory.jomcgi.dev/substrate-workers: "true"
+    pod-security.kubernetes.io/enforce: privileged

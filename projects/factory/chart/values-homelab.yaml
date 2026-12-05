@@ -101,7 +101,7 @@ kagent:
   # Agents and the controller's watch: kagent's own namespace plus each
   # repository binding's.
   rbac:
-    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec, factory-fable, factory-arbiter, storyboard-agent]
+    namespaces: [kagent, factory-r-homelab, factory-r-homelab-review, factory-r-homelab-planner, factory-memory-audit, factory-discord-agent, factory-discord-operator, discord-1501965852042330302, discord-explorer, discord-unsafe, factory-intsec, factory-fable, factory-arbiter, storyboard-agent]
   # The controller's metrics for Prometheus
   # (projects/home-cluster/platform/prometheus): HTTPS on 8443, admitting a token
   # whose subject may GET /metrics.
@@ -470,6 +470,9 @@ connector:
   # The Fable Agent (fable below) runs the fable schedule's sessions
   # (HOME-1459).
   plannerAgents:
+    memory-audit:
+      kagentNamespace: factory-memory-audit
+      kagentAgent: homelab-planner
     fable:
       kagentNamespace: factory-fable
       kagentAgent: fable

@@ -755,6 +755,7 @@ def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
         "factory-r-homelab",
         "factory-r-homelab-review",
         "factory-r-homelab-planner",
+        "factory-memory-audit",
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",

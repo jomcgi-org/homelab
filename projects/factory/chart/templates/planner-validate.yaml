@@ -59,7 +59,7 @@
 {{- fail (printf "connector.plannerAgents.%s names namespace factory-fable, which needs fable.enabled: its Agent renders only then" $name) }}
 {{- end }}
 {{- end }}
-{{- range .Values.connector.plannerSchedules | default list }}
+{{- range include "factory.plannerSchedules" . | fromJsonArray }}
 {{- if and .agent (not (hasKey $plannerAgents .agent)) }}
 {{- fail (printf "connector.plannerSchedules %s: agent %s is not in connector.plannerAgents" .name .agent) }}
 {{- end }}

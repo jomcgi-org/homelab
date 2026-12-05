@@ -57,7 +57,7 @@ def _check_secret(docs):
           object.metadata.name == 'factory-broker-grant-codex-primary') ||
         (request.namespace != 'factory' &&
           (request.userInfo.username == {broker} ||
-            request.namespace in ['factory-r-homelab-review', 'factory-r-homelab-planner']) &&
+            request.namespace in ['factory-r-homelab-review', 'factory-r-homelab-planner', 'factory-memory-audit']) &&
           object.metadata.name == 'github-git' &&
           has(object.type) && object.type == 'Opaque')
     """

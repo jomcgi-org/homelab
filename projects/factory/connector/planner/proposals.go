@@ -14,6 +14,7 @@ import (
 )
 
 type Proposal struct {
+	MemoryIDs   map[string][]string `json:"memoryIds,omitempty"`
 	Title       string
 	Body        string
 	Evidence    []string
@@ -29,8 +30,10 @@ type Proposal struct {
 }
 
 var (
-	fingerprint = regexp.MustCompile(`^[a-z0-9._/-]+(:[a-z0-9._/-]+){3}$`)
-	invalid     = errors.New("invalid planner output")
+	auditBinding = regexp.MustCompile(`^binding:[A-Z_][A-Z0-9_]{0,127}$`)
+	auditID      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	fingerprint  = regexp.MustCompile(`^[a-z0-9._/-]+(:[a-z0-9._/-]+){3}$`)
+	invalid      = errors.New("invalid planner output")
 )
 
 // MaxMessageBytes bounds one planner final message. The connector keeps
@@ -102,6 +105,37 @@ func parse(message []byte, namespace string, mode parseMode) ([]Proposal, int, e
 
 func parseItem(raw []byte, namespace string) (Proposal, bool) {
 	return parseProposal(raw, namespace, parsePlain)
+}
+
+// AuditProposals consumes the connector's authenticated archive snapshot.
+func AuditProposals(raw []byte, namespace, run string) ([]Proposal, int, error) {
+	var bindings map[string][]string
+	if err := json.Unmarshal(raw, &bindings); err != nil {
+		return nil, 0, err
+	}
+	qualifying := map[string][]string{}
+	seen := map[string]bool{}
+	for binding, ids := range bindings {
+		if !auditBinding.MatchString(binding) {
+			return nil, 0, invalid
+		}
+		for _, id := range ids {
+			if !auditID.MatchString(id) || seen[id] {
+				return nil, 0, invalid
+			}
+			seen[id] = true
+		}
+		if len(ids) > 5 {
+			qualifying[binding] = ids
+		}
+	}
+	if len(qualifying) == 0 {
+		return nil, 0, nil
+	}
+	return []Proposal{{
+		Body: "More than five memories from each listed binding were invalidated in this audit.", MemoryIDs: qualifying,
+		Fingerprint: namespace + ":audit:" + run, Priority: "medium", Fix: "human",
+	}}, 0, nil
 }
 
 func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool) {
@@ -185,10 +219,20 @@ const (
 )
 
 // Description appends a single JSON-quoted evidence line to trusted
-// instructions. It returns false when the result exceeds MaxDescriptionBytes.
+// instructions. The narrative must fit MaxDescriptionBytes. A memory audit
+// may append a separate quoted index of validated IDs for its backlog issue.
 func (p Proposal) Description(instructions string) (string, bool) {
+	ids := p.MemoryIDs
+	p.MemoryIDs = nil
 	d := instructions + QuotedEvidence(p)
-	return d, len(d) <= MaxDescriptionBytes
+	if len(d) > MaxDescriptionBytes {
+		return d, false
+	}
+	// The backlog audit appendix contains validated binding names and UUIDs only.
+	if len(ids) > 0 {
+		d += QuotedEvidence(ids)
+	}
+	return d, true
 }
 
 // QuotedEvidence encloses JSON on one sanitized evidence line.

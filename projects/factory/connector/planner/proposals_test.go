@@ -2,6 +2,7 @@ package planner
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -259,5 +260,29 @@ func TestActionFormatMatchesObserve(t *testing.T) {
 	}
 	if _, dropped := Observe([]byte(`{"actions":[],"proposals":[],"cards":[]}`+strings.Repeat(" ", MaxMessageBytes)), "homelab:factory", allow, targets, nil); dropped != 1 {
 		t.Fatal("message over MaxMessageBytes passed")
+	}
+}
+
+func TestAuditIssueIncludesLongIDList(t *testing.T) {
+	var ids []string
+	for i := 0; i < 150; i++ {
+		ids = append(ids, fmt.Sprintf("00000000-0000-4000-8000-%012x", i))
+	}
+	raw, err := json.Marshal(map[string][]string{"binding:TEST": ids, "binding:OTHER": {"ffffffff-0000-4000-8000-000000000000"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposals, dropped, err := AuditProposals(raw, "homelab:memory", "itsaplan-123")
+	if err != nil || dropped != 0 || len(proposals) != 1 {
+		t.Fatal(err, dropped)
+	}
+	description, fits := proposals[0].Description("Review memories.")
+	if !fits || strings.Contains(description, "binding:OTHER") {
+		t.Fatal("incorrect archive issue")
+	}
+	for _, id := range ids {
+		if !strings.Contains(description, id) {
+			t.Fatal(id)
+		}
 	}
 }
