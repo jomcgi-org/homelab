@@ -595,9 +595,9 @@ func (e *Engine) Wait() {
 
 // Focus names the PRs that a wakeup re-examines: PR numbers and head SHAs.
 type Focus struct {
-	Repository string
-	PRs        map[int]bool
-	Heads      map[string]bool
+	ByRepository map[string]map[int]bool
+	PRs          map[int]bool
+	Heads        map[string]bool
 }
 
 func (f *Focus) covers(pr github.PullRequest) bool {
@@ -605,7 +605,7 @@ func (f *Focus) covers(pr github.PullRequest) bool {
 }
 
 // Empty reports a Focus that names nothing.
-func (f Focus) Empty() bool { return len(f.PRs) == 0 && len(f.Heads) == 0 }
+func (f Focus) Empty() bool { return len(f.PRs) == 0 && len(f.Heads) == 0 && len(f.ByRepository) == 0 }
 
 // Tick polls every binding once. Reviews it starts run in the background
 // under ctx.
@@ -679,10 +679,15 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		if focus != nil && focus.Repository != "" && focus.Repository != e.cfg.Bindings[i].repo() {
-			continue
+		bindingFocus := focus
+		if focus != nil && focus.ByRepository != nil {
+			prs := focus.ByRepository[e.cfg.Bindings[i].repo()]
+			if len(prs) == 0 {
+				continue
+			}
+			bindingFocus = &Focus{PRs: prs}
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, bindingFocus, observed, unreadQueue)
 	}
 	if ctx.Err() != nil {
 		return false

@@ -415,7 +415,7 @@ func TestGoalReplyWakesOnlyItsPR(t *testing.T) {
 	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#7"}
 	waitFor(t, "goal reply focused pass", func() bool {
 		_, f, _ := eng.state()
-		return len(f) == 1 && f[0].Repository == "org/repo" && len(f[0].PRs) == 1 && f[0].PRs[7]
+		return len(f) == 1 && len(f[0].ByRepository) == 1 && len(f[0].ByRepository["org/repo"]) == 1 && f[0].ByRepository["org/repo"][7]
 	})
 }
 
@@ -454,7 +454,7 @@ func TestGoalReplyInterruptsFullReconcile(t *testing.T) {
 		t.Fatal("reply did not interrupt and resume the full reconcile")
 	}
 	_, f, _ := eng.state()
-	if len(f) != 1 || len(f[0].PRs) != 1 || !f[0].PRs[7] {
+	if len(f) != 1 || len(f[0].ByRepository["org/repo"]) != 1 || !f[0].ByRepository["org/repo"][7] {
 		t.Fatalf("focused passes: %v", f)
 	}
 }
@@ -465,7 +465,7 @@ type blockedGoalReply struct {
 }
 
 func (e *blockedGoalReply) TickFocus(ctx context.Context, f review.Focus) bool {
-	if f.PRs[7] {
+	if f.ByRepository["org/repo"][7] {
 		select {
 		case <-e.started:
 		default:
@@ -489,7 +489,7 @@ func TestSecondGoalReplyInterruptsFirst(t *testing.T) {
 	r.wake <- &pq.Notification{Channel: "factory_goal_reply", Extra: "org/repo#8"}
 	waitFor(t, "second reply and resumed first reply", func() bool {
 		_, passes, _ := e.state()
-		return len(passes) == 2 && passes[0].PRs[8] && passes[1].PRs[7]
+		return len(passes) == 2 && passes[0].ByRepository["org/repo"][8] && passes[1].ByRepository["org/repo"][7]
 	})
 }
 
@@ -506,7 +506,7 @@ func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
 	waitFor(t, "focused replay without notification", func() bool {
 		_, passes, _ := eng.state()
 		rows, _ := st.pendingReplies(context.Background())
-		return rows[replyTarget{"org/repo", 7}] == 42 && len(passes) == 1 && passes[0].PRs[7]
+		return rows[replyTarget{"org/repo", 7}] == 42 && len(passes) == 1 && passes[0].ByRepository["org/repo"][7]
 	})
 	// The row stays until the check names the reply's revision. The same
 	// delivery does not wake again; a new one does.
@@ -515,7 +515,10 @@ func TestMissedGoalReplyInterruptsReconcile(t *testing.T) {
 	waitFor(t, "second poll", func() bool { return st.replyReads() > reads })
 	st.setReply(7, 43)
 	r.replyPoll <- time.Now()
-	waitFor(t, "wake for the new delivery", func() bool { _, passes, _ := eng.state(); return len(passes) == 2 && passes[1].PRs[7] })
+	waitFor(t, "wake for the new delivery", func() bool {
+		_, passes, _ := eng.state()
+		return len(passes) == 2 && passes[1].ByRepository["org/repo"][7]
+	})
 }
 
 // stuckReconcile blocks every full pass until it is cancelled or released,
@@ -586,7 +589,7 @@ func TestStuckReplyRowDoesNotRepeatTheWake(t *testing.T) {
 	if n := eng.cancels(); n != 1 {
 		t.Fatalf("stuck reply row cancelled the reconcile %d times, want 1", n)
 	}
-	if _, passes, _ := eng.state(); len(passes) != 1 || !passes[0].PRs[7] {
+	if _, passes, _ := eng.state(); len(passes) != 1 || !passes[0].ByRepository["org/repo"][7] {
 		t.Fatalf("focused passes: %v, want one pass for PR 7", passes)
 	}
 	close(eng.release)
@@ -600,7 +603,7 @@ type busyReplyPeer struct {
 }
 
 func (e *busyReplyPeer) TickFocus(ctx context.Context, f review.Focus) bool {
-	if f.Repository == "other/repo" {
+	if f.ByRepository["other/repo"][1] {
 		if err := os.WriteFile(os.Getenv("GOAL_REPLY_TEST_POLLED"), nil, 0o600); err != nil {
 			e.t.Error(err)
 		}
@@ -625,7 +628,7 @@ func TestPostedReplyWakePeer(t *testing.T) {
 	eng := &busyReplyPeer{&blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}, t}
 	seen := false
 	eng.onTick = func(f review.Focus) {
-		if f.Repository == "jomcgi-org/homelab" && f.PRs[1] {
+		if f.ByRepository["jomcgi-org/homelab"][1] {
 			if _, err := os.Stat(os.Getenv("GOAL_REPLY_TEST_POLLED")); err != nil {
 				t.Error("target focused before competing discovery")
 			}
@@ -638,5 +641,32 @@ func TestPostedReplyWakePeer(t *testing.T) {
 	consume(ctx, eng, pgFacts{db}, nil, nil, poll.C, ownApp, "review-bot", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
 	if !seen {
 		t.Fatal("focused pass missed posted reply")
+	}
+}
+
+func TestOnePollStartsFocusForAllReadyReplies(t *testing.T) {
+	eng := newFakeEngine()
+	started := make(chan review.Focus, 1)
+	release := make(chan struct{})
+	var first sync.Once
+	eng.onTick = func(f review.Focus) {
+		first.Do(func() {
+			started <- f
+			<-release
+		})
+	}
+	st := &memStore{replies: map[replyTarget]int64{
+		{"org/one", 7}: 41, {"org/one", 8}: 42, {"org/two", 7}: -43,
+	}}
+	r := start(t, eng, st)
+	defer close(release)
+	r.replyPoll <- time.Now()
+	select {
+	case f := <-started:
+		if !f.ByRepository["org/one"][7] || !f.ByRepository["org/one"][8] || !f.ByRepository["org/two"][7] || f.ByRepository["org/two"][8] {
+			t.Fatalf("first pass targets %v", f.ByRepository)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll did not start a focused pass")
 	}
 }
