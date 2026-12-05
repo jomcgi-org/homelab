@@ -528,6 +528,7 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 	liveBase := strings.Replace(baseInvariants, "unproven", "live", 1)
 	noTest := strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1)
 	designed := strings.Replace(noTest, "unproven", "designed", 1)
+	listState := strings.Replace(baseInvariants, "state: unproven", "state: [unproven]", 1)
 	added := baseInvariants + "- id: X-2\n  statement: New.\n  mechanism: [b.go]\n  state: live\n"
 	for name, tc := range map[string]struct {
 		head       map[string]string
@@ -593,6 +594,12 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "[a.go]", "[moved/c.go]", 1)},
 			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}, {Status: "renamed", Path: "moved/c.go", PreviousPath: "c.go"}},
 			gated: "policy/INVARIANTS.yaml",
+		},
+		"list state at base": {
+			head:       map[string]string{"policy/INVARIANTS.yaml": strings.Replace(listState, "//a:a_test", "//a:other_test", 1)},
+			mergeFiles: map[string]string{"policy/INVARIANTS.yaml": listState},
+			files:      []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated:      "policy/INVARIANTS.yaml",
 		},
 		"mechanism removed": {
 			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "[a.go]", "[]", 1)},

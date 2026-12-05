@@ -525,7 +525,7 @@ func weakensInvariants(name string, base, head []byte, present bool, renamed map
 			if t, ok := cur["test"]; ok {
 				old["test"] = t
 			}
-		case old["state"] != "live" && old["state"] == cur["state"]:
+		case notLive(old["state"]) && jsonEqual(old["state"], cur["state"]):
 			// An invariant that is not live claims no proof, so its test
 			// may change freely (HOME-1769).
 			setTest(old, cur)
@@ -544,6 +544,13 @@ func weakensInvariants(name string, base, head []byte, present bool, renamed map
 		}
 	}
 	return false
+}
+
+// notLive reports whether a state is a string other than live. Any other
+// value, such as a list, cannot relax the gate.
+func notLive(state any) bool {
+	s, ok := state.(string)
+	return ok && s != "live"
 }
 
 // setTest gives want the test of got, or no test when got has none.
