@@ -1238,7 +1238,7 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 func TestNoCountableListFindings(t *testing.T) {
 	for _, trusted := range []bool{false, true} {
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: trusted, Description: "## Problem\nA prose goal."}}
-		g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), ChecklistAbsent: checklistAbsent(in.Issue.Description), UntrustedIssue: !trusted, Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
+		g := &GoalCheck{ChecklistAbsent: trustedWithoutCriteria(in), UntrustedIssue: !trusted, Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
 		prior := []Finding{{ID: "HOME-1:goal:criterion-3"}, {ID: "HOME-1:goal:criterion-2"}}
 		var r Report
 		applyGoal(&r, prior, "HOME", "HOME-1", g)
@@ -1280,10 +1280,10 @@ func TestZeroCountUsesOverallVerdict(t *testing.T) {
 		description := tc.description
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
 		reply := goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
-		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || len(a.Criteria) != 0 {
+		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || (len(a.Criteria) == 0) != tc.withdraw {
 			t.Errorf("lost overall verdict for %q: %+v, %v", description, a, err)
 		}
-		g := &GoalCheck{Overall: goalMet, NoCountableList: trustedWithoutCriteria(in), ChecklistAbsent: checklistAbsent(description)}
+		g := &GoalCheck{Overall: goalMet, ChecklistAbsent: trustedWithoutCriteria(in)}
 		prior := Finding{ID: "HOME-1:goal:criterion-1", Severity: SeverityMedium}
 		var report Report
 		applyGoal(&report, []Finding{prior}, "HOME", "HOME-1", g)
@@ -1297,6 +1297,28 @@ func TestZeroCountUsesOverallVerdict(t *testing.T) {
 		}
 		if _, err := parseIssueGoal(goalReply(`{"criteria":[],"overall":"met"}`), in); err != nil {
 			t.Errorf("rejected overall verdict for %q: %v", description, err)
+		}
+	}
+}
+
+func TestAmbiguousChecklistCriterionTransition(t *testing.T) {
+	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "Done when\n- Verify retries\n```mermaid\nexample\n```"}}
+	var prior []Finding
+	for _, verdict := range []string{goalNotMet, goalMet} {
+		a, err := parseIssueGoal(goalReply(`{"criteria":[{"criterion":1,"verdict":"`+verdict+`"}],"overall":"met"}`), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &GoalCheck{Overall: a.Overall, Criteria: a.Criteria, ChecklistAbsent: trustedWithoutCriteria(in)}
+		var r Report
+		applyGoal(&r, prior, "HOME", "HOME-1", g)
+		if verdict == goalNotMet {
+			if len(r.Findings) != 1 || r.Findings[0].ID != "HOME-1:goal:criterion-1" {
+				t.Fatalf("missing criterion blocker: %+v", r)
+			}
+			prior = r.Findings
+		} else if len(r.Findings) != 0 || len(r.Previous) != 1 || r.Previous[0].Status != StatusFixed {
+			t.Fatalf("criterion was not resolved: %+v", r)
 		}
 	}
 }

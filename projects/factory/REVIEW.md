@@ -96,12 +96,14 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   must number the same count. A numbering gap or any other ambiguity
   counts nothing, as does an issue with an HTML tag start, triple backtick or
   triple tilde: comments, code fences and HTML can hide or fake list items.
-  When the service counts zero criteria for a trusted, readable issue, the
-  service uses only the overall verdict from a valid answer. If the description has no evidence of a checklist, it withdraws earlier
-  criterion findings for that issue with the note
+  When a trusted, readable issue has no checklist, the service uses only the
+  overall verdict from the next valid answer. It withdraws earlier criterion
+  findings for that issue with the note
   "Withdrawn: the trusted issue has no countable criteria list."
-  An ambiguous checklist, including one accompanied by a fenced diagram,
-  keeps existing criterion blockers open even when the overall verdict is met.
+  A zero count alone cannot establish absence. For an ambiguous checklist,
+  including one accompanied by a fenced diagram, a numbered unmet verdict
+  produces a criterion finding. A numbered met verdict resolves that criterion.
+  An overall met verdict alone keeps an earlier criterion blocker open.
   The zero-count specification is recorded in
   [HOME-1233](https://factory-plan.jomcgi.dev/factory/issue/HOME-1233).
   Untrusted or unreadable issue text keeps prior goal findings open. History replay withdraws nothing. A restated criterion gets

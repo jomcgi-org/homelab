@@ -63,7 +63,7 @@ type goalAnswer struct {
 }
 
 // Bump when a verdict policy change requires a fresh goal assessment.
-const goalPolicy = "prose-overall-v8"
+const goalPolicy = "prose-overall-v9"
 
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
@@ -79,7 +79,6 @@ type GoalCheck struct {
 	Digest          string         `json:"digest"`
 	Criteria        []GoalVerdict  `json:"criteria"`
 	Overall         string         `json:"overall,omitempty"`
-	NoCountableList bool           `json:"noCountableList,omitempty"`
 	ChecklistAbsent bool           `json:"checklistAbsent,omitempty"`
 	UntrustedIssue  bool           `json:"untrustedIssue,omitempty"`
 	// Counted is the number of criteria the service counted in the issue's
@@ -401,7 +400,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	} else {
 		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall, false)
 	}
-	if g.NoCountableList {
+	if g.ChecklistAbsent {
 		return out
 	}
 	for _, c := range g.Criteria {
@@ -487,7 +486,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil {
 		return "The goal check answered."
 	}
-	if g.NoCountableList {
+	if g.ChecklistAbsent {
 		return ""
 	}
 	for _, c := range g.Criteria {
@@ -523,7 +522,7 @@ func goalWithdrawn(id, key string, g *GoalCheck) string {
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil || n < 1 {
 		return ""
 	}
-	if g != nil && g.NoCountableList && g.ChecklistAbsent {
+	if g != nil && g.ChecklistAbsent {
 		return "Withdrawn: the trusted issue has no countable criteria list."
 	}
 	if countedCriteria(g) && n > g.Counted {
@@ -562,7 +561,7 @@ func parseIssueGoal(reply string, in *IssueContext) (*goalAnswer, error) {
 
 func trustedWithoutCriteria(in *IssueContext) bool {
 	return goalKey(in) != "" && in.Issue.Trusted &&
-		issueCriteria(in) == 0
+		issueCriteria(in) == 0 && checklistAbsent(in.Issue.Description)
 }
 
 // Counting can fail before Parse reaches a heading. Require affirmative
@@ -635,8 +634,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			// So are trusted Arbiter rulings (hold_ruling.go).
 			applyRulings(answer, in.issues)
 			answer.UntrustedIssue = issue == nil || !issue.Trusted || issue.Clipped
-			answer.NoCountableList = trustedWithoutCriteria(in.issues)
-			answer.ChecklistAbsent = answer.NoCountableList && checklistAbsent(issue.Description)
+			answer.ChecklistAbsent = trustedWithoutCriteria(in.issues)
 		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {
