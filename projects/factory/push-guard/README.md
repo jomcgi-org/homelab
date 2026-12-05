@@ -65,8 +65,8 @@ projects/factory/push-guard/release-discovery "$gateway_revision" "$receiver_rev
 Use the rollout revision numbers, gateway config volume's ConfigMap name,
 full receiver image, index digest and receiver repository URL from the staged
 rollout. Before the first promotion, the delivery owner enrolls an Ed25519
-public key as `projects/factory/chart/files/push-discovery.pem` through a
-separate reviewed PR. Keep the private key in the operator context. Review
+public key through a separate reviewed PR. In `projects/factory/chart/files`,
+create a file named `push-discovery.pem` containing the public key. Keep the private key in the operator context. Review
 promotions against the key already enrolled on main.
 
 After the wrapper exits successfully, format receipt.json with Prettier,
