@@ -50,6 +50,7 @@ py_test(
         "//projects/factory/kagent-postgres:application.yaml",
         "//projects/factory/kagent-postgres:application-kagent.yaml",
         "//projects/factory/kagent-postgres:kustomization.yaml",
+        "//projects/grimoire/corpus/deploy:factory_render_inputs",
         "//projects/grimoire/data:factory_render_inputs",
         "//projects/hikes/deploy:factory_render_inputs",
         "//projects/hindsight:factory_render_inputs",

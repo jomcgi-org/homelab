@@ -25,6 +25,7 @@ BACKUP_KEY = "grimoire-backup-s3"
 LOGINS = [
     ("grimoire-api-login", "grimoire_api"),
     ("grimoire-worker-login", "grimoire_worker"),
+    ("grimoire-corpus-login", "grimoire_corpus"),
 ]
 
 

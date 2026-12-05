@@ -25,4 +25,5 @@ dependencies = [
     # The [crypto] extra gives PyJWT its RSA backend for RS256.
     "pyjwt[crypto]>=2.13.0",
     "pyyaml~=6.0",
+    "uvicorn>=0.30",
 ]

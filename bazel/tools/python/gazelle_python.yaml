@@ -16,6 +16,7 @@ manifest:
     botocore: botocore
     certifi: certifi
     cffi: cffi
+    click: click
     colorama: colorama
     cryptography: cryptography
     dateutil: python_dateutil
@@ -67,7 +68,8 @@ manifest:
     typing_inspection: typing_inspection
     tzdata: tzdata
     urllib3: urllib3
+    uvicorn: uvicorn
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: cf8e134a602919b8b944400b2b8687e438413acdc32c43eb5b2ca282e10ea616
+integrity: b46ce4fde6383e203f64cad7532bdbf8e4f0e6a5bad04c0856080b46ec8cd8cb

@@ -30,6 +30,18 @@ stringData:
   username: grimoire_worker
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: grimoire-corpus-login
+  namespace: grimoire
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: grimoire_corpus
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: grimoire-db-setup
@@ -47,7 +59,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [grimoire-api-login, grimoire-worker-login]
+    resourceNames: [grimoire-api-login, grimoire-worker-login, grimoire-corpus-login]
     verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]

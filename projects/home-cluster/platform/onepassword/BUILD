@@ -23,6 +23,12 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
 
+# The corpus chart test checks its 1Password items against the allow list.
+exports_files(
+    ["admission.yaml"],
+    visibility = ["//projects/grimoire/corpus/chart:__pkg__"],
+)
+
 # Requires kubectl and the synced factory cluster.
 sh_test(
     name = "admission_test",
