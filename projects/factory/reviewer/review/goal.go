@@ -469,8 +469,7 @@ func applyGoal(r *Report, prior []Finding, project, key string, g *GoalCheck) {
 	applyGoalWith(r, prior, project, key, g, true)
 }
 
-// replayGoal applies the recorded role policy state. Only live reviews
-// withdraw issue findings under the current issue scope.
+// replayGoal applies recorded verdicts. Only live reviews withdraw findings.
 func replayGoal(r *Report, prior []Finding, project, key string, g *GoalCheck) {
 	applyGoalWith(r, prior, project, key, g, false)
 }
@@ -494,8 +493,6 @@ func applyGoalWith(r *Report, prior []Finding, project, key string, g *GoalCheck
 		account := Previous{ID: p.ID, Status: StatusOpen, Note: "No valid goal check answer resolves it."}
 		if note := goalResolved(p.ID, key, g); note != "" {
 			account.Status, account.Note = StatusFixed, note
-		} else if key != "" && g != nil && g.RolePolicyDigest == acceptance.MissingPolicy && strings.Contains(p.ID, ":goal:role-") {
-			account.Status, account.Note = StatusJustified, "Withdrawn: the optional role acceptance file is absent."
 		} else if note := goalWithdrawn(p.ID, key, g); withdraw && note != "" {
 			account.Status, account.Note = StatusJustified, note
 		}
@@ -511,9 +508,6 @@ func goalResolved(id, key string, g *GoalCheck) string {
 	}
 	issue, rest, _ := strings.Cut(id, ":goal")
 	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
-		if _, configured := g.RoleVerdicts[roleID]; !configured && g.RolePolicyDigest != "" && g.RolePolicyDigest != unavailableRolePolicy && g.RolePolicyDigest != acceptance.MissingPolicy {
-			return "The current role checks do not include " + roleID + "."
-		}
 		if g.RoleVerdicts[roleID] == goalMet {
 			return "The goal check found role criterion " + roleID + " met."
 		}
@@ -551,7 +545,15 @@ func goalResolved(id, key string, g *GoalCheck) string {
 func goalWithdrawn(id, key string, g *GoalCheck) string {
 	issue, rest, _ := strings.Cut(id, ":goal")
 
-	if key == "" || strings.HasPrefix(rest, ":role-") {
+	if key == "" {
+		return ""
+	}
+	if roleID, role := strings.CutPrefix(rest, ":role-"); role {
+		if g != nil && auditHash.MatchString(g.RolePolicyDigest) {
+			if _, configured := g.RoleVerdicts[roleID]; !configured {
+				return "Withdrawn: the reviewed role policy no longer includes " + roleID + "."
+			}
+		}
 		return ""
 	}
 	if issue != key {
