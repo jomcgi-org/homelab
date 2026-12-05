@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlmodel import Session
 
 from grimoire import explore, images, library, public
@@ -197,34 +196,33 @@ def explore_ego(
     return explore.ego_subgraph(session, id, scope, lens)
 
 
+NO_STORE = {"Cache-Control": "private, no-store"}
+
+
 @router.get("/chunks/{chunk_id}/image")
 def chunk_image(
     chunk_id: str,
     preset: Literal["display", "full"] = "display",
     session: Session = Depends(get_session),
-) -> StreamingResponse:
-    """Stream a chunk's image as WebP from the private bucket.
+) -> Response:
+    """Return a chunk's image as WebP from the private bucket.
 
     The checks run in this order: admission (router dependency), 404 for a
-    missing chunk, 403 for a copyrighted or unclassified book, then storage.
-    A text chunk and a missing object return 404. Storage with no settings, or
-    one that does not answer, returns 503.
+    missing chunk, 403 for a copyrighted or unclassified book, 404 for a text
+    chunk or a refused ``image_ref``, then storage. A missing, oversized or
+    unreadable object returns 404. Storage with no settings, or one that does
+    not answer, returns 503. Every response says ``private, no-store``.
     """
     row = session.get(KnowledgeChunk, chunk_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="chunk not found")
+        raise HTTPException(404, "chunk not found", headers=NO_STORE)
     if library.is_book_copyrighted(session, row.book_id):
-        raise HTTPException(status_code=403, detail="book image is not public")
-    # Only the key part of image_ref is used: the rows name the hub bucket.
-    key = library._image_object_key(row.image_ref)
+        raise HTTPException(403, "book image is not public", headers=NO_STORE)
+    key = images.corpus_key(row.image_ref)
     try:
-        body = images.derivative(key, preset) if key else None
+        data = images.derivative(key, preset) if key else None
     except images.StorageUnavailable as exc:
-        raise HTTPException(
-            status_code=503, detail="image storage unavailable"
-        ) from exc
-    if body is None:
-        raise HTTPException(status_code=404, detail="image not found")
-    return StreamingResponse(
-        body, media_type="image/webp", headers={"Cache-Control": "private, no-store"}
-    )
+        raise HTTPException(503, "image storage unavailable", headers=NO_STORE) from exc
+    if data is None:
+        raise HTTPException(404, "image not found", headers=NO_STORE)
+    return Response(data, media_type="image/webp", headers=NO_STORE)

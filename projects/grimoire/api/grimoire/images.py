@@ -1,11 +1,27 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterator
 from functools import cache
 from hashlib import sha256
 from io import BytesIO
 from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
+
+# The largest original the route reads into memory. The largest object of the
+# copied corpus is far below this.
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
+# The largest original the route decodes: 40 megapixels is about 160 MiB as RGBA.
+MAX_SOURCE_PIXELS = 40_000_000
+SOURCE_FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
+# WebP stores at most 16383 pixels on a side.
+WEBP_MAX_SIDE = 16383
+DISPLAY_BOX = (1920, 1080)
+CONNECT_TIMEOUT_SECONDS = 3
+READ_TIMEOUT_SECONDS = 5
+STORAGE_ATTEMPTS = 2
 
 IMAGE_CONTENT_TYPES = {
     "png": "image/png",
@@ -43,6 +59,24 @@ def iter_body(body, chunk_size: int = 64 * 1024) -> Iterator[bytes]:
         body.close()
 
 
+def corpus_key(image_ref: str | None) -> str | None:
+    """The corpus object key of ``image_ref``, or None when the route refuses it.
+
+    Only the key part is used: the rows name the hub bucket, and the bucket
+    always comes from the environment. A key must be under ``books/`` and have
+    no ``..`` segment, query or fragment.
+    """
+    parsed = parse_s3_uri(image_ref) if image_ref else None
+    if parsed is None:
+        return None
+    key = parsed[1]
+    if not key.startswith("books/") or "?" in key or "#" in key:
+        return None
+    if ".." in key.split("/"):
+        return None
+    return key
+
+
 class StorageUnavailable(RuntimeError):
     """Image storage has no settings or did not answer; the route returns 503."""
 
@@ -74,7 +108,12 @@ def _client(prefix: str):
             region_name=_setting(prefix + "AWS_REGION"),
             aws_access_key_id=_setting(prefix + "AWS_ACCESS_KEY_ID"),
             aws_secret_access_key=_setting(prefix + "AWS_SECRET_ACCESS_KEY"),
-            config=Config(s3={"addressing_style": "path"}),
+            config=Config(
+                s3={"addressing_style": "path"},
+                connect_timeout=CONNECT_TIMEOUT_SECONDS,
+                read_timeout=READ_TIMEOUT_SECONDS,
+                retries={"total_max_attempts": STORAGE_ATTEMPTS, "mode": "standard"},
+            ),
         )
     except (BotoCoreError, ValueError) as exc:
         raise StorageUnavailable(f"{prefix}AWS_* settings are not valid") from exc
@@ -90,55 +129,107 @@ def derivative_storage():
     return _client("DERIVATIVES_")
 
 
-def _get(client, bucket, key):
+class _TooLarge(Exception):
+    pass
+
+
+def _read(client, bucket: str, key: str) -> bytes | None:
+    """The whole object, or None when it does not exist.
+
+    Raises ``_TooLarge`` above ``MAX_SOURCE_BYTES`` without reading the body,
+    and ``StorageUnavailable`` for any other storage failure, including one in
+    the middle of the body.
+    """
     from botocore.exceptions import BotoCoreError, ClientError
+    from urllib3.exceptions import HTTPError
 
     try:
-        return client.get_object(Bucket=bucket, Key=key)["Body"]
+        response = client.get_object(Bucket=bucket, Key=key)
     except ClientError as exc:
         if exc.response["Error"]["Code"] in {"NoSuchKey", "NotFound", "404"}:
             return None
         raise StorageUnavailable(f"get {bucket} failed") from exc
     except BotoCoreError as exc:
         raise StorageUnavailable(f"get {bucket} failed") from exc
+    body = response["Body"]
+    try:
+        if response.get("ContentLength", 0) > MAX_SOURCE_BYTES:
+            raise _TooLarge
+        data = body.read(MAX_SOURCE_BYTES + 1)
+    except (BotoCoreError, HTTPError, OSError) as exc:
+        raise StorageUnavailable(f"read {bucket} failed") from exc
+    finally:
+        body.close()
+    if len(data) > MAX_SOURCE_BYTES:
+        raise _TooLarge
+    return data
 
 
-def derivative(key: str, preset: str) -> Iterator[bytes] | None:
-    """Stream the WebP derivative of the corpus object ``key``.
+def _pillow():
+    """Pillow, with its decompression-bomb warning raised as an error.
 
-    ``key`` is the key part of ``image_ref``. The bucket always comes from the
-    environment, never from the row. The first request makes the derivative and
-    stores it; later requests stream the stored object. Returns None when the
-    corpus object is missing or is not an image Pillow can read.
+    The filter is set on each call, because a caller can reset the filters.
+    """
+    import warnings
+
+    from PIL import Image, ImageOps
+
+    warnings.simplefilter("error", Image.DecompressionBombWarning)
+    return Image, ImageOps
+
+
+def render(data: bytes, preset: str) -> bytes | None:
+    """``data`` as WebP, or None when it is not an image the route accepts.
+
+    Refuses a format outside ``SOURCE_FORMATS`` and an image above
+    ``MAX_SOURCE_PIXELS`` before it decodes any pixel. ``display`` fits
+    ``DISPLAY_BOX``; ``full`` keeps the size up to the WebP side limit.
+    """
+    Image, ImageOps = _pillow()
+    try:
+        with Image.open(BytesIO(data), formats=SOURCE_FORMATS) as image:
+            if image.width * image.height > MAX_SOURCE_PIXELS:
+                return None
+            image = ImageOps.exif_transpose(image)
+            box = DISPLAY_BOX if preset == "display" else (WEBP_MAX_SIDE,) * 2
+            image.thumbnail(box, Image.Resampling.LANCZOS)
+            output = BytesIO()
+            image.save(output, "WEBP", quality=82 if preset == "display" else 90)
+    except Exception:
+        # Pillow raises many types on a corrupt file: OSError, SyntaxError,
+        # struct.error, EOFError and its decompression-bomb error and warning.
+        return None
+    return output.getvalue()
+
+
+def derivative(key: str, preset: str) -> bytes | None:
+    """The WebP derivative of the corpus object ``key``.
+
+    The first request makes the derivative and stores it; later requests read
+    the stored object. Returns None when the corpus object is missing, is over
+    a cap or is not an image Pillow can read: nothing is stored then. A failed
+    store still returns the rendered bytes, and the next request renders again.
     """
     from botocore.exceptions import BotoCoreError, ClientError
-    from PIL import Image
 
     bucket = _setting("DERIVATIVES_BUCKET")
     client = derivative_storage()
     digest = sha256(key.encode()).hexdigest()
     target = f"derivatives/{preset}/{digest}.webp"
-    cached = _get(client, bucket, target)
-    if cached is not None:
-        return iter_body(cached)
-    source = _get(storage(), _setting("BUCKET"), key)
-    if source is None:
-        return None
     try:
-        with Image.open(BytesIO(source.read())) as image:
-            if preset == "display":
-                image.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
-            output = BytesIO()
-            image.save(output, "WEBP", quality=82 if preset == "display" else 90)
-    except (OSError, ValueError, Image.DecompressionBombError):
+        cached = _read(client, bucket, target)
+        if cached is not None:
+            return cached
+        source = _read(storage(), _setting("BUCKET"), key)
+    except _TooLarge:
         return None
-    finally:
-        source.close()
-    data = output.getvalue()
+    data = render(source, preset) if source is not None else None
+    if data is None:
+        return None
     try:
         client.put_object(
             Bucket=bucket, Key=target, Body=data, ContentType="image/webp"
         )
-    except (BotoCoreError, ClientError) as exc:
-        raise StorageUnavailable(f"put {bucket} failed") from exc
-    return iter((data,))
+    except (BotoCoreError, ClientError):
+        logger.warning("image derivative was not stored", exc_info=True)
+    return data
