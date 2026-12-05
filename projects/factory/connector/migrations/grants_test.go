@@ -160,3 +160,60 @@ func TestMigrationsSkipARelationAnotherRoleOwns(t *testing.T) {
 		t.Fatalf("bosun_reader on another role's table = %t, %v", granted, err)
 	}
 }
+
+// Production recorded HOME-1684 with the body that grants on every relation,
+// so the fix ships as a later version. Simulate that state: old body in
+// place, HOME-1684b not yet applied, then an operator's table appears.
+func TestSkipUnownedReachesADatabaseThatAppliedHOME1684(t *testing.T) {
+	ctx := context.Background()
+	dsn := strings.Replace(pgtest.NewDB(t), "user=factory_connector", "user=test", 1)
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	if _, err := admin.Exec(`CREATE DATABASE applied_1684 OWNER factory_connector`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(`DROP DATABASE applied_1684 WITH (FORCE)`) })
+	op, err := sql.Open("postgres", dsnFor(dsn, "applied_1684"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Close()
+	owner, err := sql.Open("postgres", strings.Replace(dsnFor(dsn, "applied_1684"), "user=test", "user=factory_connector", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if err := migrations.Apply(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	// Roll back to production's state: the unfiltered body, 1684b unrecorded.
+	old, err := migrations.Body("HOME-1684_planner_reader_columns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old = strings.Replace(old, "\n          AND has_table_privilege(current_user, c.oid, 'SELECT WITH GRANT OPTION');", "\n;", 1)
+	if strings.Contains(old, "WITH GRANT OPTION") {
+		t.Fatal("could not rebuild the production body")
+	}
+	if _, err := owner.Exec(old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(`DELETE FROM schema_migrations WHERE version = 'HOME-1684b_reader_grants_skip_unowned'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := op.Exec(`CREATE TABLE public.ops_copy (id int)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrations.GrantReaders(ctx, owner); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("production body beside another role's table = %v, want permission denied", err)
+	}
+	if err := migrations.Apply(ctx, owner); err != nil {
+		t.Fatalf("HOME-1684b on a database that applied HOME-1684: %v", err)
+	}
+	if _, err := migrations.GrantReaders(ctx, owner); err != nil {
+		t.Fatalf("grants after HOME-1684b: %v", err)
+	}
+}
