@@ -106,7 +106,8 @@ go_test(
         "verdict_boundary_test.go",
     ],
     # verdict_boundary_test parses the package's sources.
-    data = glob(["*.go"]) + [  # keep
+    data = glob(["*.go"]) + [
+        # keep
         # keep
         "//projects:invariant_catalogues",
         "//projects/factory/harness/codex:factory-model",
