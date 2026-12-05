@@ -175,7 +175,9 @@ flowchart LR
 1. Restore the dump with the [runbook](deploy/README.md#restore-a-dump). The Job compares foreign keys, pgvector indexes and the source inventory.
    Done on 2026-12-05 (Job `grimoire-restore-20261205213500`): 33 tables, 57 valid foreign keys and no pgvector index, as in the source. The inventory matched except the pgvector version line: 0.8.1 on the hub, 0.8.6 here.
 2. Copy the run's objects to `grimoire-private` and compare each with `SHA256SUMS` ([HOME-1827](https://factory-plan.jomcgi.dev/factory/issue/HOME-1827)).
+   Done on 2026-12-05 (Job `grimoire-object-copy-20261205220500`): 6152 objects match. rclone's first attempt had 156 `object not found` errors and its second attempt succeeded.
 3. Restore a factory backup of the restored database and compare its inventory ([runbook](deploy/README.md#restore-a-backup)).
+   Done on 2026-12-05: Backup `grimoire-after-restore-20261205` restored into `grimoire-recovered`, and the two inventories (91 lines) were identical.
 4. Turn a service on with its route off. Check representative vector searches, reader links and images in the cluster.
 5. Turn its route on. Confirm the access boundaries on the production host.
 

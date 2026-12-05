@@ -144,9 +144,8 @@ flowchart LR
    the run ends.
 
 restore.sh compares the inventories after the commit, so a mismatch leaves
-the restored tables. On a live hub, a sequence line can differ: a writer can
-draw a value between the dump and the inventory, and sequences are outside
-the snapshot. The final transfer runs with the hub writers closed.
+the restored tables. The comparison leaves out the pgvector version line,
+because the version check accepts a later patch.
 
 ### Copy the objects
 
