@@ -227,7 +227,14 @@ def test_upstream_factory_contracts(tmp_path):
                 "--single-transaction",
                 "--set=ON_ERROR_STOP=1",
             ]
-            for migration in sorted((connector / "migrations").glob("*.sql")):
+            # Match migrations.Versions: HOME-1366 extends HOME-1750's grants.
+            order = {
+                "HOME-1366_outbox_reader_columns.sql": "HOME-1750_reader_grants_skip_unowned.sql.1"
+            }
+            for migration in sorted(
+                (connector / "migrations").glob("*.sql"),
+                key=lambda p: order.get(p.name, p.name),
+            ):
                 if migration.name == "20261119110000_delivery_outcomes.sql":
                     fixtures = Path(__file__).parent
                     migration_args.extend(

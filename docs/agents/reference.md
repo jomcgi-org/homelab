@@ -318,9 +318,9 @@ off GitHub: PR text, comments and commits. Keep it out of issue titles and
 descriptions, because the storyboard publishes those. Keep it out of factory
 agent tasks. The storyboard does not publish issue comments. Web sign-in to
 itsaplan admits only `factory-operators` and authentik admins, with a second
-factor. Dispatched agents have no itsaplan access. The connector also keeps
-the reply in its `outbox` table, which the `factory_sql` readers can read
-([HOME-1366](https://factory-plan.jomcgi.dev/factory/issue/HOME-1366)).
+factor. Dispatched agents have no itsaplan access. The connector stores the
+reply in its outbox payload. Both Bosun SQL readers can query delivery
+metadata only.
 
 ## Human handoff
 
