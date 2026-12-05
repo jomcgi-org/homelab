@@ -63,7 +63,7 @@ type goalAnswer struct {
 }
 
 // Bump when a verdict policy change requires a fresh goal assessment.
-const goalPolicy = "prose-overall-v9"
+const goalPolicy = "zero-count-overall-v10"
 
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
@@ -79,7 +79,7 @@ type GoalCheck struct {
 	Digest          string         `json:"digest"`
 	Criteria        []GoalVerdict  `json:"criteria"`
 	Overall         string         `json:"overall,omitempty"`
-	ChecklistAbsent bool           `json:"checklistAbsent,omitempty"`
+	NoCountableList bool           `json:"noCountableList,omitempty"`
 	UntrustedIssue  bool           `json:"untrustedIssue,omitempty"`
 	// Counted is the number of criteria the service counted in the issue's
 	// list (issueCriteria), or 0 when it could not count them. It shows a
@@ -400,7 +400,7 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 	} else {
 		add(key+":goal", key+": stated problem ", "the stated problem of "+key, g.Overall, false)
 	}
-	if g.ChecklistAbsent {
+	if g.NoCountableList {
 		return out
 	}
 	for _, c := range g.Criteria {
@@ -486,7 +486,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil {
 		return "The goal check answered."
 	}
-	if g.ChecklistAbsent {
+	if g.NoCountableList {
 		return ""
 	}
 	for _, c := range g.Criteria {
@@ -522,7 +522,7 @@ func goalWithdrawn(id, key string, g *GoalCheck) string {
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil || n < 1 {
 		return ""
 	}
-	if g != nil && g.ChecklistAbsent {
+	if g != nil && g.NoCountableList {
 		return "Withdrawn: the trusted issue has no countable criteria list."
 	}
 	if countedCriteria(g) && n > g.Counted {
@@ -561,39 +561,7 @@ func parseIssueGoal(reply string, in *IssueContext) (*goalAnswer, error) {
 
 func trustedWithoutCriteria(in *IssueContext) bool {
 	return goalKey(in) != "" && in.Issue.Trusted &&
-		issueCriteria(in) == 0 && checklistAbsent(in.Issue.Description)
-}
-
-// Counting can fail before Parse reaches a heading. Require affirmative
-// evidence of plain prose before retiring a historical criterion.
-var (
-	proseLine    = regexp.MustCompile(`^(?:#{1,6} +)?[\p{L}\p{N}][\p{L}\p{N}_ ,.!?;:'"()/–—-]*$`)
-	inlineCode   = regexp.MustCompile("`([^`]+)`")
-	inlineLink   = regexp.MustCompile(`\[([^\[\]]+)\]\([^()[:space:]]+\)`)
-	numberedItem = regexp.MustCompile(`^[0-9]+[.)]`)
-)
-
-func checklistAbsent(description string) bool {
-	for _, raw := range strings.FieldsFunc(description, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		line := strings.TrimSpace(raw)
-		if strings.Contains(line, "``") {
-			return false
-		}
-		// Classify visible text so formatting cannot conceal a heading or marker.
-		line = inlineLink.ReplaceAllString(line, "$1")
-		visible := strings.TrimSpace(inlineCode.ReplaceAllString(line, "$1"))
-		heading := strings.ToLower(strings.Trim(visible, "#* :"))
-		if heading == "done when" || heading == "acceptance criteria" {
-			return false
-		}
-		if numberedItem.MatchString(visible) || strings.HasPrefix(visible, ">") || criteria.StartsItem(visible) || strings.HasPrefix(visible, "[") {
-			return false
-		}
-		if line != "" && !proseLine.MatchString(inlineCode.ReplaceAllString(line, "code")) {
-			return false
-		}
-	}
-	return true
+		issueCriteria(in) == 0
 }
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
@@ -634,7 +602,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 			// So are trusted Arbiter rulings (hold_ruling.go).
 			applyRulings(answer, in.issues)
 			answer.UntrustedIssue = issue == nil || !issue.Trusted || issue.Clipped
-			answer.ChecklistAbsent = trustedWithoutCriteria(in.issues)
+			answer.NoCountableList = trustedWithoutCriteria(in.issues)
 		}
 		recordFindings(span, goalFindings(goalKey(in.issues), answer))
 		if answer == nil {

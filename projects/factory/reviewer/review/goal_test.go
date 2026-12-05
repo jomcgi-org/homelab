@@ -1238,7 +1238,7 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 func TestNoCountableListFindings(t *testing.T) {
 	for _, trusted := range []bool{false, true} {
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: trusted, Description: "## Problem\nA prose goal."}}
-		g := &GoalCheck{ChecklistAbsent: trustedWithoutCriteria(in), UntrustedIssue: !trusted, Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
+		g := &GoalCheck{NoCountableList: trustedWithoutCriteria(in), UntrustedIssue: !trusted, Overall: goalNotMet, Criteria: []GoalVerdict{{1, goalNotMet}, {2, goalMet}}}
 		prior := []Finding{{ID: "HOME-1:goal:criterion-3"}, {ID: "HOME-1:goal:criterion-2"}}
 		var r Report
 		applyGoal(&r, prior, "HOME", "HOME-1", g)
@@ -1258,67 +1258,28 @@ func TestNoCountableListFindings(t *testing.T) {
 }
 
 func TestZeroCountUsesOverallVerdict(t *testing.T) {
-	for _, tc := range []struct {
-		description string
-		withdraw    bool
-	}{
-		{"", true},
-		{"Requirements\nRequired behavior.", true},
-		{"Verify retries in retry_test.go.", true},
-		{"Run `go test ./...` to verify retries.", true},
-		{"<h2>Done when</h2>\n- Required behavior", false},
-		{"Done when\n- Required behavior\n```mermaid\nexample\n```", false},
-		{"> Requirements\n> - Verify retries", false},
-		{"Requirements\n1. Verify retries", false},
-		{"Done when\n1.Verify retries", false},
-		{"## `Done when`\n`1.` Verify retries", false},
-		{"## `Done when`\nVerify retries", false},
-		{"Requirements\n`1.` Verify retries", false},
-		{"Verify retries in [the guide](https://example.com/retries).", true},
-		{"[Done when](https://example.com)\nVerify retries", false},
+	for _, description := range []string{
+		"", "Requirements\nRequired behavior.",
+		"Verify retries in [the guide](https://example.com/retries).",
+		"Done when\n- Required behavior\n```mermaid\nexample\n```",
+		"> Requirements\n> - Verify retries",
+		"Done when\n1.Verify retries",
 	} {
-		description := tc.description
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
 		reply := goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
-		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || (len(a.Criteria) == 0) != tc.withdraw {
+		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || len(a.Criteria) != 0 {
 			t.Errorf("lost overall verdict for %q: %+v, %v", description, a, err)
 		}
-		g := &GoalCheck{Overall: goalMet, ChecklistAbsent: trustedWithoutCriteria(in)}
+		g := &GoalCheck{Overall: goalMet, NoCountableList: trustedWithoutCriteria(in)}
 		prior := Finding{ID: "HOME-1:goal:criterion-1", Severity: SeverityMedium}
 		var report Report
 		applyGoal(&report, []Finding{prior}, "HOME", "HOME-1", g)
-		if !tc.withdraw {
-			if len(report.Previous) != 1 || report.Previous[0].Status != StatusOpen {
-				t.Errorf("ambiguous checklist %q lost blocker: %+v", description, report)
-			}
-		} else if len(report.Previous) != 1 || report.Previous[0].ID != prior.ID ||
+		if len(report.Previous) != 1 || report.Previous[0].ID != prior.ID ||
 			report.Previous[0].Status != StatusJustified || report.Previous[0].Note != "Withdrawn: the trusted issue has no countable criteria list." {
 			t.Errorf("prior criterion for %q: %+v", description, report.Previous)
 		}
 		if _, err := parseIssueGoal(goalReply(`{"criteria":[],"overall":"met"}`), in); err != nil {
 			t.Errorf("rejected overall verdict for %q: %v", description, err)
-		}
-	}
-}
-
-func TestAmbiguousChecklistCriterionTransition(t *testing.T) {
-	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "Done when\n- Verify retries\n```mermaid\nexample\n```"}}
-	var prior []Finding
-	for _, verdict := range []string{goalNotMet, goalMet} {
-		a, err := parseIssueGoal(goalReply(`{"criteria":[{"criterion":1,"verdict":"`+verdict+`"}],"overall":"met"}`), in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		g := &GoalCheck{Overall: a.Overall, Criteria: a.Criteria, ChecklistAbsent: trustedWithoutCriteria(in)}
-		var r Report
-		applyGoal(&r, prior, "HOME", "HOME-1", g)
-		if verdict == goalNotMet {
-			if len(r.Findings) != 1 || r.Findings[0].ID != "HOME-1:goal:criterion-1" {
-				t.Fatalf("missing criterion blocker: %+v", r)
-			}
-			prior = r.Findings
-		} else if len(r.Findings) != 0 || len(r.Previous) != 1 || r.Previous[0].Status != StatusFixed {
-			t.Fatalf("criterion was not resolved: %+v", r)
 		}
 	}
 }
