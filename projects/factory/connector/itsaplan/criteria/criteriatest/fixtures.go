@@ -42,4 +42,8 @@ var Counts = map[string]int{
 	"Done when:\n1. a\nDone when:\n1. b":                                          0,
 	"Done when:\n   indented first":                                               0,
 	"Done when:\n1. ":                                                             0,
+	"Done when:\n1.     word":                                                     0,
+	"Done when:\n1.    word":                                                      1,
+	"Done when:\n1.\tword":                                                        1,
+	"Done when:\n1.\t\tword":                                                      0,
 }
