@@ -99,8 +99,10 @@ func (r *amReplay) step(t *testing.T, action string) {
 			if b.follow == "none" {
 				b.follow = "open"
 				v.its.mu.Lock()
-				v.its.issues[b.followID] = &itsaplan.Issue{ID: b.followID, Identifier: fmt.Sprintf("HL-%d", b.followID-100),
-					Title: "Activate " + b.key + ": Ship it", ColumnID: 1, Description: "A step.", Links: []itsaplan.IssueLink{}}
+				v.its.issues[b.followID] = &itsaplan.Issue{
+					ID: b.followID, Identifier: fmt.Sprintf("HL-%d", b.followID-100),
+					Title: "Activate " + b.key + ": Ship it", ColumnID: 1, Description: "A step.", Links: []itsaplan.IssueLink{},
+				}
 				v.its.mu.Unlock()
 				v.dependency(b.id, b.followID, "", 1)
 				v.its.mu.Lock()
