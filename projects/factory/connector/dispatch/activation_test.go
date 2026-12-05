@@ -29,7 +29,10 @@ func (f *fakeItsaplan) SearchIssues(_ context.Context, project, query string) ([
 	return hits, nil
 }
 
-func (f *fakeItsaplan) CreateIssue(_ context.Context, project string, n itsaplan.NewIssue) (*itsaplan.Issue, error) {
+func (f *fakeItsaplan) CreateIssue(ctx context.Context, project string, n itsaplan.NewIssue) (*itsaplan.Issue, error) {
+	if err := itsaplan.BeforeSend(ctx); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.activationCreateErr != nil {
@@ -653,6 +656,42 @@ func TestActivationSurvivesDowngradeBeforeAndAfterAmbiguousCreate(t *testing.T) 
 			v.tick(v.e)
 			if original, _ := v.its.GetIssue(v.ctx, 101); original.ColumnID != 3 {
 				t.Fatal("lost parent completion after downgrade")
+			}
+		})
+	}
+}
+
+func TestFollowupCreateRetriesAfterJournalFailure(t *testing.T) {
+	for _, kind := range []string{store.OutboxActivation, store.OutboxSessionMerge} {
+		t.Run(kind, func(t *testing.T) {
+			var v *env
+			if kind == store.OutboxActivation {
+				v = newDeliveryEnv(t)
+				v.pendingActivation()
+				v.its.moveTo(101, 2, "")
+			} else {
+				v = sessionEnv(t)
+				v.issue(101, "HL-7", "")
+				v.merge(52, "Closes HL-7\nActivation: turn the healer on after the chart deploys", "feat: z")
+			}
+			if _, err := v.st.DB.Exec(`ALTER TABLE outbox ADD CONSTRAINT reject_create_journal
+				CHECK (kind NOT IN ('activation', 'session_merge') OR first_attempt_at IS NULL)`); err != nil {
+				t.Fatal(err)
+			}
+			v.poll()
+			var retryable bool
+			err := v.st.DB.QueryRow(`SELECT tries > 0 AND send_started_at IS NULL AND abandoned_at IS NULL
+				AND first_attempt_at IS NULL FROM outbox WHERE kind=$1`, kind).Scan(&retryable)
+			if err != nil || !retryable || v.its.activationCreates != 0 {
+				t.Fatalf("after journal failure: retryable=%v creates=%d err=%v", retryable, v.its.activationCreates, err)
+			}
+			if _, err := v.st.DB.Exec(`ALTER TABLE outbox DROP CONSTRAINT reject_create_journal`); err != nil {
+				t.Fatal(err)
+			}
+			v.poll()
+			v.poll()
+			if v.its.activationCreates != 1 {
+				t.Fatalf("after retry: creates=%d, want 1", v.its.activationCreates)
 			}
 		})
 	}
