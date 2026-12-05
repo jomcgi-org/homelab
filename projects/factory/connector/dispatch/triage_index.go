@@ -85,6 +85,7 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 	if !hasApplied && !errors.Is(err, sql.ErrNoRows) {
 		return rejection{}, err
 	}
+	var cancellationContext string
 	maintainers := maintainerIDs(project)
 	if len(maintainers) != 0 {
 		before := func(page int) error {
@@ -117,6 +118,12 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 					}
 				}
 			}
+			// Cancellation establishes the disposition even when the
+			// maintainer explains it without an imperative. Prefer a
+			// directive if there is one. Context alone cannot grant an override.
+			if status == "Canceled" && cancellationContext == "" && c.Kind == "comment" && c.OriginalComment() && maintainers[c.ActorUserID] && strings.TrimSpace(c.Body) != "" && !strings.HasPrefix(c.Body, "Confirm override ") {
+				cancellationContext = c.Body
+			}
 			decision = isDecision(c)
 			return decision
 		})
@@ -147,6 +154,12 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 		return rejection{summary: reason, current: true, decidedAt: written}, nil
 	}
 	if status == "Canceled" {
+		if cancellationContext != "" {
+			if i.StatusSince.IsZero() {
+				return rejection{summary: "Historical maintainer comment (current transition date unavailable): " + cancellationContext}, nil
+			}
+			return rejection{summary: "Maintainer comment on cancellation: " + cancellationContext}, nil
+		}
 		return rejection{summary: "Canceled in tracker; rationale unavailable."}, nil
 	}
 	return rejection{}, nil

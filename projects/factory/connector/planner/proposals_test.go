@@ -370,15 +370,24 @@ func TestMirrorAlignmentMatchesForkRebase(t *testing.T) {
 }
 
 func TestIssueDeferralDirectives(t *testing.T) {
-	for _, body := range []string{"Let’s shelve this until the upstream release.", "Please postpone this task until the upstream release.", "Park the proposal until the upstream release.", "Let’s leave this in Backlog until the upstream release."} {
+	for _, body := range []string{"Let’s shelve this until the upstream release.", "Please postpone this task until the upstream release.", "- Hold off on this until the upstream release.", "Park the proposal until the upstream release.", "Let’s leave this in Backlog until the upstream release."} {
 		got := DispositionLines(body, "Backlog")
 		if len(got) != 1 || got[0] != "defer until the upstream release." {
 			t.Errorf("%q: %v", body, got)
 		}
 	}
-	for _, body := range []string{"<blockquote>\nLet’s shelve this.\n</blockquote>", "<!--\nPlease postpone this task.\n-->", "> Example\nLet’s shelve this.", "Let's shelve the example, then ship this.", "We should not shelve this until the upstream release.", "```text\nLet's shelve this until the upstream release.\n```"} {
+	for _, body := range []string{"<blockquote>\nLet’s shelve this.\n</blockquote>", "<!--\nPlease postpone this task.\n-->", "> Example\nLet’s shelve this.", "> - Hold off on this until the upstream release.", "Let's shelve the example, then ship this.", "We should not shelve this until the upstream release.", "```text\nLet's shelve this until the upstream release.\n```"} {
 		if got := DispositionLines(body, "Backlog"); len(got) != 0 {
 			t.Errorf("%q: %v", body, got)
 		}
+	}
+}
+
+func TestRewordedPlannerWorkBehindScheduleTitle(t *testing.T) {
+	old := Proposal{Title: "Rebase downstream forks", Body: "Bring in upstream changes."}
+	description, ok := old.Description("Inspect the reported work.")
+	p := Proposal{Title: "Fast-forward maintained forks to upstream HEAD"}
+	if !ok || !p.SharesRejectedWork("Scheduled maintenance", description) {
+		t.Fatal("missed original work behind schedule title")
 	}
 }

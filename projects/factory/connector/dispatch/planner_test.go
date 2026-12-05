@@ -346,6 +346,7 @@ func TestRenamedArchivedRejection(t *testing.T) {
 		{"Update downstream repositories to require signed commits", false, 1},
 		{"Synchronize the downstream repositories with upstream", true, 0},
 		{"Align downstream mirrors with source", true, 0},
+		{"Fast-forward our maintained forks to the latest upstream commit", true, 0},
 		{"Bring our forks up to date with their parent repositories", false, 0},
 		{"Bring our forks up to date with their parent repositories", true, 0},
 		{"Update downstream repositories to require signed commits", true, 1},

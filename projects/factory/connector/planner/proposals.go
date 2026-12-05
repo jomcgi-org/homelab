@@ -92,11 +92,20 @@ var forkSync = regexp.MustCompile(`(?im)\b(?:align|re-?sync|sync(?:hroni[sz]e|in
 // Upstream integrations can also name the source before the destination.
 var upstreamIntoFork = regexp.MustCompile(`(?i)\b(?:merge|pull|integrate)\s+(?:(?:the|latest|new)\s+)*upstream(?:\s+(?:changes|commits|updates))?\s+into\s+(?:(?:our|the|downstream)\s+)*forks?\b`)
 
+var (
+	forkObject     = regexp.MustCompile(`(?i)\b(?:forks?|downstream (?:mirrors?|repo(?:s|sitories)?|copies|branches))\b`)
+	upstreamSource = regexp.MustCompile(`(?i)\b(?:upstream|parent (?:repo(?:sitories)?|repos|branches)|original repositories)\b`)
+	integration    = regexp.MustCompile(`(?i)\b(?:rebases?|rebasing|resync|sync(?:hroni[sz]e)?|catch up|fast[- ]forward|pull in|merge|cherry[- ]pick|up[- ]to[- ]date)\b`)
+)
+
 func subjectWords(text string) map[string]bool {
 	out := map[string]bool{}
-	if forkSync.MatchString(text) || upstreamIntoFork.MatchString(text) {
-		out["rebase"] = true
-		out["fork"] = true
+	for _, clause := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '.' || r == ';' }) {
+		if forkSync.MatchString(clause) || upstreamIntoFork.MatchString(clause) || (forkObject.MatchString(clause) && upstreamSource.MatchString(clause) && integration.MatchString(clause)) {
+			out["rebase"] = true
+			out["fork"] = true
+			break
+		}
 	}
 	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement until cancel canceled decision defer because there this changed evidence reason after before ", " "+word+" ") {
@@ -117,6 +126,21 @@ func subjectWords(text string) map[string]bool {
 // SharesRejectedWork also checks source citations and distinctive title terms
 // in the proposed title and body when the rejected key and marker are absent.
 func (p Proposal) SharesRejectedWork(title, description string) bool {
+	// The visible title of a planner-filed issue comes from its schedule.
+	// Its original work title is in the evidence block.
+	if _, tail, ok := strings.Cut(description, evidencePrefix); ok {
+		if raw, _, ok := strings.Cut(tail, evidenceSuffix); ok {
+			var previous Proposal
+			if json.Unmarshal([]byte(raw), &previous) == nil && previous.Title != "" &&
+				(strings.EqualFold(previous.Title, p.Title) || p.matchesSubject(previous.Title, previous.Body+" "+strings.Join(previous.Evidence, " "))) {
+				return true
+			}
+		}
+	}
+	return p.matchesSubject(title, description)
+}
+
+func (p Proposal) matchesSubject(title, description string) bool {
 	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+"\n"+p.Body, ""))
 	shared := 0
 	for w := range old {
@@ -150,7 +174,7 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 
 // issueDeferral matches a directive about the current issue or work. Keep
 // its trailing condition for the same override checks used by "defer".
-var issueDeferral = regexp.MustCompile(`^(?:shelve|postpone|park|pause|put off|defer)\s+` +
+var issueDeferral = regexp.MustCompile(`^(?:shelve|postpone|park|pause|put off|hold off on|hold|table|defer)\s+` +
 	`(?:it|this|that|(?:this|that|the) (?:issue|work|task|proposal))` +
 	`(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
 
@@ -173,14 +197,23 @@ func DispositionLines(body, status string) []string {
 	}
 	source := []byte(body)
 	doc := dispositionMarkdown.Parser().Parse(text.NewReader(source))
-	for block := doc.FirstChild(); block != nil; block = block.NextSibling() {
-		if block.Kind() != ast.KindParagraph {
-			continue
+	// Descend through lists only. Block quotes, code and raw HTML
+	// cannot supply a maintainer directive.
+	_ = ast.Walk(doc, func(block ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch block.Kind() {
+		case ast.KindDocument, ast.KindList, ast.KindListItem:
+			return ast.WalkContinue, nil
+		case ast.KindParagraph, ast.KindTextBlock:
+		default:
+			return ast.WalkSkipChildren, nil
 		}
 		for i := 0; i < block.Lines().Len(); i++ {
 			segment := block.Lines().At(i)
 			line := strings.TrimSpace(string(segment.Value(source)))
-			for _, lead := range []string{"let's ", "we should ", "i want to ", "i'm ", "please "} {
+			for _, lead := range []string{"let's ", "we should ", "we decided to ", "i decided to ", "i want to ", "i'm ", "please "} {
 				line = strings.TrimPrefix(line, lead)
 			}
 			line = strings.TrimPrefix(line, "putting this on ")
@@ -209,7 +242,8 @@ func DispositionLines(body, status string) []string {
 				}
 			}
 		}
-	}
+		return ast.WalkSkipChildren, nil
+	})
 	return lines
 }
 
