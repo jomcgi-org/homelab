@@ -1015,8 +1015,10 @@ func TestArbiterSweepDeletesAbandonedSessions(t *testing.T) {
 		t.Fatalf("session age = %s", age)
 	}
 	mk := func(id string, old time.Duration, state int) *kagent.Session {
-		return &kagent.Session{ID: id, ContextID: id, State: state, CreatedAt: sweepNow.Add(-old),
-			AgentNamespace: arbiterAgent.Namespace, AgentName: arbiterAgent.Name}
+		return &kagent.Session{
+			ID: id, ContextID: id, State: state, CreatedAt: sweepNow.Add(-old),
+			AgentNamespace: arbiterAgent.Namespace, AgentName: arbiterAgent.Name,
+		}
 	}
 	other := mk("other-agent", 3*age, kagent.RuntimeReady)
 	other.AgentName = "fable"
