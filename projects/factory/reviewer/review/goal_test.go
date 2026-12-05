@@ -1175,8 +1175,8 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 		c := h.gh.check(shaA)
 		st, _ := LoadState(c.Text)
 		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !strings.Contains(c.Summary, reviewRetryMarker) || strings.Contains(c.Summary, gateOnlyMarker) ||
-			!strings.Contains(c.Summary, "The goal check gave no valid answer") {
-			t.Fatalf("not held for a goal retry: %s %q", c.Conclusion, c.Summary)
+			!strings.Contains(c.Summary, "The goal check gave no valid answer") || c.Title != "Waiting for the goal check" {
+			t.Fatalf("not held for a goal retry: %s %q %q", c.Conclusion, c.Title, c.Summary)
 		}
 	}
 	t.Run("answers on retry", func(t *testing.T) {

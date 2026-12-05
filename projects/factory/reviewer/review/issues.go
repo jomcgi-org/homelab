@@ -591,12 +591,16 @@ func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullReque
 			why += "\n- `" + f.ID + "`: " + f.Detail
 		}
 	}
+	title := "Waiting for current issue evidence"
+	if len(pending) == 1 && pending[0].ID == goalRetryFinding("").ID {
+		title = "Waiting for the goal check"
+	}
 	o := Outcome{Conclusion: ConclusionFailure, Output: github.CheckRunOutput{
-		Title:   "Waiting for current issue evidence",
+		Title:   title,
 		Summary: why + "\n\nThis head cannot pass on its earlier evidence. The service reads the evidence again on every poll and runs a fresh review on the same head when it can; no push is required.\n\n" + reviewRetryMarker,
 		Text:    encodeState(st),
 	}, Comment: &CommentUpdate{
-		Verdict: VerdictHold, Headline: "Waiting for current issue evidence", Gate: st.Gate,
+		Verdict: VerdictHold, Headline: title, Gate: st.Gate,
 		Note: "Issue evidence changed or could not be verified. The service will retry this head; no push is required.",
 	}}
 	if e.finish(ctx, b, pr, run, o, e.prLog(b, pr)) {

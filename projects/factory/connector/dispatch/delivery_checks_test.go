@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 func TestRequiredCIFailingSameHeadReruns(t *testing.T) {
@@ -87,5 +88,27 @@ func TestReviewRetryHoldIsNotAHumanGate(t *testing.T) {
 	}
 	if plain := check(""); reviewerHold(&p, "abc", plain) || reviewerHold(&p, "def", retry) {
 		t.Fatal("a plain failure or another head must not hold")
+	}
+
+	b := &Binding{Binding: store.Binding{BaseBranch: "main"}, Review: ReviewPolicy{
+		ReviewerCheck:  p.ReviewerCheck,
+		RequiredChecks: []Check{{Name: "pr-checks", AppID: 7}},
+	}}
+	d := &github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: "abc", BaseRef: "main"}}
+	green := github.CheckRun{ID: 2, Name: "pr-checks", AppID: 7, HeadSHA: "abc", Status: "completed", Conclusion: "success"}
+	if humanGateReady(b, d, append(retry, green), nil) != nil {
+		t.Fatal("a review retry must not open a human gate")
+	}
+	if humanGateReady(b, d, append(human, green), nil) == nil {
+		t.Fatal("the human gate must open on green CI")
+	}
+
+	if got := currentReviewWait(&p, d, retry, nil); got != "awaiting_review" {
+		t.Fatalf("retry hold wait = %q, want awaiting_review", got)
+	}
+	p.TrustedReviewers = []string{"jomcgi"}
+	d.Reviews = []github.Review{{Author: "jomcgi", State: "CHANGES_REQUESTED", CommitSHA: "abc"}}
+	if got := currentReviewWait(&p, d, retry, nil); got != "review_failing" {
+		t.Fatalf("retry hold under requested changes wait = %q, want review_failing", got)
 	}
 }

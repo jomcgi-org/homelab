@@ -2651,7 +2651,7 @@ func currentReviewWait(p *ReviewPolicy, d *github.PullRequestDetail, checks []gi
 			if strings.Contains(latest.Summary, humanHoldMarker) {
 				return "human_gate"
 			}
-			if strings.Contains(latest.Summary, reviewRetryMarker) {
+			if strings.Contains(latest.Summary, reviewRetryMarker) && human != "review_failing" {
 				return "awaiting_review"
 			}
 			return "review_failing"
