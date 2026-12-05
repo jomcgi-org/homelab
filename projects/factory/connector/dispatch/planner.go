@@ -181,7 +181,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 // plannerCovered returns the fingerprints an open tracker issue already
 // covers: an issue that carries the fingerprint's marker, or an open issue
 // that reviewed configuration assigns the fingerprint to (HOME-4 to HOME-11).
-// Closed and rejected proposals are covered by the cooldown in Postgres.
+// Canceled issues and maintainer deferrals require a keyed override.
 func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner.Proposal) (map[string]bool, error) {
 	covered := map[string]bool{}
 	if len(items) == 0 {
@@ -204,18 +204,55 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 	if err != nil {
 		return nil, err
 	}
-	closed := map[int64]bool{columnNamed(project, "Done"): true, columnNamed(project, "Canceled"): true}
+	columns := map[int64]string{}
+	for _, c := range project.Columns {
+		columns[c.ID] = c.Name
+	}
 	tracked := map[string]string{}
 	for _, t := range e.cfg.PlannerTracked {
 		tracked[t.Fingerprint] = t.Issue
 	}
+	admission := triageRead{engine: e, message: "admission/" + run}
+	issues, err = e.withArchivedCancellations(ctx, issues, columns, &admission)
+	if err != nil {
+		return nil, err
+	}
 	for _, is := range issues {
-		if is.ArchivedAt != nil || closed[is.ColumnID] {
+		if (is.ArchivedAt != nil && columns[is.ColumnID] != "Canceled") || columns[is.ColumnID] == "Done" {
 			continue
 		}
 		for _, p := range items {
-			if tracked[p.Fingerprint] == is.Identifier || strings.Contains(is.Description, planner.FingerprintMarker(p.Fingerprint)) {
-				covered[p.Fingerprint] = true
+			marker := tracked[p.Fingerprint] == is.Identifier || strings.Contains(is.Description, planner.FingerprintMarker(p.Fingerprint))
+			namesIssue := namesAny(p.Title+" "+p.Body+" "+strings.Join(p.Evidence, " "), []string{is.Identifier})
+			related := (columns[is.ColumnID] == "Canceled" || columns[is.ColumnID] == "Backlog") && p.SharesRejectedWork(is.Title, is.Description)
+			if !related && !marker && !namesIssue && !strings.EqualFold(strings.TrimSpace(is.Title), strings.TrimSpace(p.Title)) && (p.Override == nil || p.Override.Issue != is.Identifier) {
+				continue
+			}
+			reason, err := e.rejectionReason(ctx, project, is, columns[is.ColumnID], &admission)
+			if err != nil {
+				return nil, err
+			}
+			if marker && columns[is.ColumnID] != "Canceled" {
+				covered[p.Fingerprint] = true // Keep the existing open-issue deduplication.
+			} else if reason.summary != "" {
+				if !reason.current || !p.AnswersRejection(is.Identifier, reason.summary, is.Description) {
+					covered[p.Fingerprint] = true
+					continue
+				}
+				// The URL and the claim come from the same proposal. Only Joe
+				// can confirm that the citation answers this issue's decision.
+				members := maintainerIDs(project)
+				want := "Confirm override " + p.Fingerprint + ": " + p.Override.Reason
+				comment, readErr := e.its.FindCommentPaged(ctx, is.ID, admission.pages(ctx, "override_confirmation", is.Identifier), func(c itsaplan.FeedItem) bool {
+					at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
+					return c.OriginalComment() && members[c.ActorUserID] && c.Body == want && err == nil && !reason.decidedAt.IsZero() && at.After(reason.decidedAt)
+				})
+				if err := admission.finish(ctx, readErr); err != nil {
+					return nil, err
+				}
+				if comment == nil {
+					covered[p.Fingerprint] = true
+				}
 			}
 		}
 	}

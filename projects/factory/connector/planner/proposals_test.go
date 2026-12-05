@@ -286,3 +286,96 @@ func TestAuditIssueIncludesLongIDList(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
+	const source = "https://example.org/docs/Widget_(API)"
+	p := Proposal{Title: "Fix delivery for mail", Evidence: []string{source}}
+	if p.SharesRejectedWork("Add a Bazel rule for storage", source) {
+		t.Fatal("reference alone matched unrelated work")
+	}
+	p.Override = &struct {
+		Issue     string
+		Rationale string
+		Reason    string
+	}{"HOME-12", "Wait until documentation ships.", "Documentation is now published at " + source}
+	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("lost balanced parentheses")
+	}
+	if p.AnswersRejection("HOME-12", p.Override.Rationale, "See [original]("+source+").") {
+		t.Fatal("old source accepted")
+	}
+	p.Override.Reason = "The documentation is still unpublished at " + source
+	if p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("unmet shipping condition accepted")
+	}
+	p.Override.Rationale = "Cancel until upstream ships."
+	p.Override.Reason = "Version 4 is now generally available at " + source
+	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("fresh release announcement did not answer the shipping condition")
+	}
+	for _, rationale := range []string{"Reviewed the plan.\nLet's wait until upstream ships.", "I’m putting this on hold until the upstream release.", "Wait for upstream release", "Let’s shelve this until the upstream release."} {
+		p.Override.Rationale = rationale
+		if !p.AnswersRejection("HOME-12", rationale, "") || p.AnswersRejection("HOME-12", "Wait until upstream ships.", "") {
+			t.Fatal("release override must answer the directive and bind the whole comment")
+		}
+	}
+	p.Override.Reason = p.Override.Rationale + " " + source
+	if p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
+		t.Fatal("restated rationale without an explanation accepted")
+	}
+}
+
+func TestRenamedWorkMatchesDescriptionAndSource(t *testing.T) {
+	const source = "https://example.org/reference"
+	p := Proposal{Title: "Refresh the mirror", Body: "Reconcile downstream forks", Evidence: []string{source}}
+	if !p.SharesRejectedWork("Rebase forks", "Reconcile each downstream mirror using "+source) {
+		t.Fatal("missed corroborated work with one title term")
+	}
+}
+
+func TestDiagnosticContextDoesNotIdentifyWork(t *testing.T) {
+	const source = "https://example.org/ci"
+	p := Proposal{Title: "Cache thumbnail manifests", Body: "See the Linux job logs", Evidence: []string{source}}
+	if p.SharesRejectedWork("Repair the build runner", "Linux job logs: "+source) {
+		t.Fatal("shared diagnostic context matched unrelated work")
+	}
+}
+
+func TestRenamedForkRebase(t *testing.T) {
+	p := Proposal{Title: "Synchronize the downstream repositories with upstream"}
+	if !p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("renamed fork synchronization bypassed rejection")
+	}
+}
+
+func TestDownstreamPolicyUpdateIsSeparateWork(t *testing.T) {
+	p := Proposal{Title: "Update downstream repositories to require signed commits"}
+	if p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("signing policy matched a fork rebase")
+	}
+}
+
+func TestMirrorAlignmentMatchesForkRebase(t *testing.T) {
+	p := Proposal{Title: "Align downstream mirrors with source"}
+	if !p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("source alignment missed the fork rebase")
+	}
+	p.Title = "Update downstream mirrors with source attribution notices"
+	if p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("attribution matched synchronization")
+	}
+}
+
+func TestIssueDeferralDirectives(t *testing.T) {
+	for _, body := range []string{"Let’s shelve this until the upstream release.", "Please postpone this task until the upstream release.", "Park the proposal until the upstream release.", "Let’s leave this in Backlog until the upstream release."} {
+		got := DispositionLines(body, "Backlog")
+		if len(got) != 1 || got[0] != "defer until the upstream release." {
+			t.Errorf("%q: %v", body, got)
+		}
+	}
+	for _, body := range []string{"<blockquote>\nLet’s shelve this.\n</blockquote>", "<!--\nPlease postpone this task.\n-->", "> Example\nLet’s shelve this.", "Let's shelve the example, then ship this.", "We should not shelve this until the upstream release.", "```text\nLet's shelve this until the upstream release.\n```"} {
+		if got := DispositionLines(body, "Backlog"); len(got) != 0 {
+			t.Errorf("%q: %v", body, got)
+		}
+	}
+}

@@ -196,7 +196,7 @@ func (c *Client) IssueAuthor(ctx context.Context, id int64) (string, error) {
 // comments (including replies) can only be read through their issue's feed.
 // Missing comments and exhaustion both return no evidence.
 func (c *Client) LinkedComment(ctx context.Context, issueID, commentID int64) (*FeedItem, error) {
-	item, err := c.findComment(ctx, issueID, nil, func(item FeedItem) bool { return item.ID == commentID })
+	item, err := c.FindCommentPaged(ctx, issueID, nil, func(item FeedItem) bool { return item.ID == commentID })
 	if item == nil && err == nil {
 		return nil, ErrNotFound
 	}
@@ -204,14 +204,19 @@ func (c *Client) LinkedComment(ctx context.Context, issueID, commentID int64) (*
 }
 
 func (c *Client) HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error) {
-	item, err := c.findComment(ctx, issueID, beforePage, func(item FeedItem) bool { return item.Body == body })
+	item, err := c.FindCommentPaged(ctx, issueID, beforePage, func(item FeedItem) bool { return item.Body == body })
 	return item != nil, err
 }
 
-func (c *Client) findComment(ctx context.Context, issueID int64, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
+func (c *Client) FindCommentPaged(ctx context.Context, issueID int64, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
 	return c.findFeedItem(ctx, issueID, "comments", beforePage, func(item FeedItem) bool {
 		return item.Kind == "comment" && matches(item)
 	})
+}
+
+// FindFeedItemPaged reads comments and activity together, newest first.
+func (c *Client) FindFeedItemPaged(ctx context.Context, issueID int64, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {
+	return c.findFeedItem(ctx, issueID, "", beforePage, matches)
 }
 
 func (c *Client) findFeedItem(ctx context.Context, issueID int64, filter string, beforePage func(int) error, matches func(FeedItem) bool) (*FeedItem, error) {

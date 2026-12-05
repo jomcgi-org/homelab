@@ -63,10 +63,29 @@ func (f *fakeQuota) count() int {
 	return f.reads
 }
 
+func (f *fakeItsaplan) FindFeedItemPaged(_ context.Context, id int64, before func(int) error, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+	if err := before(0); err != nil {
+		return nil, err
+	}
+	for _, c := range f.decisionComments {
+		if c.IssueID == id && matches(c) {
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeItsaplan) FindCommentPaged(ctx context.Context, id int64, before func(int) error, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+	return f.FindFeedItemPaged(ctx, id, before, func(c itsaplan.FeedItem) bool {
+		return c.Kind == "comment" && matches(c)
+	})
+}
+
 // fakeItsaplan models the v1.10.0 runner semantics the connector relies on:
 // leases, attempts, 404 for a reclaimed or finished attempt, offset-checked
 // events and terminal results.
 type fakeItsaplan struct {
+	decisionComments []itsaplan.FeedItem
 	// archived is the project's archive; archivedReads counts its reads.
 	archived       []itsaplan.Issue
 	archivedReads  int

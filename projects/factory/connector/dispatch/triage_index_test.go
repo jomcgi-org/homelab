@@ -39,12 +39,38 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
 	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
+	v.its.archived = []itsaplan.Issue{{StatusSince: time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC), ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}}
+	v.its.issues[20] = &itsaplan.Issue{ID: 20, Identifier: "HOME-20", Title: "Historical decision", ColumnID: 4}
+	id := v.joeDecides(nil, 20, "HOME-20", "cancel", "canceled", "Storage migration pending.")
+	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words='Storage migration pending.' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)}
+	v.its.extraAssignees = append(v.its.extraAssignees, itsaplan.Assignee{Kind: "member", Username: "joesessions", UserID: "sessions-id"})
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nLet’s leave this in Backlog until the release."}}
+	// The feed is newest first. Both accounts represent the same maintainer.
+	currentComments := append([]itsaplan.FeedItem(nil), v.its.decisionComments...)
+	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})
 	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
 	sends := v.kg.Sends()
 	if len(sends) != 1 {
 		t.Fatalf("sends = %d", len(sends))
+	}
+	var historical string
+	if err := v.st.DB.QueryRow("SELECT rejection_reason FROM triage_index WHERE issue_id=20 AND rejected").Scan(&historical); err != nil || historical != "Last applied cancellation decision (current transition date unavailable): Storage migration pending." {
+		t.Fatalf("historical reason %q: %v", historical, err)
+	}
+	for _, c := range currentComments {
+		var reason string
+		if err := v.st.DB.QueryRow("SELECT rejection_reason FROM triage_index WHERE issue_id=$1 AND rejected", c.IssueID).Scan(&reason); err != nil || reason != c.Body {
+			t.Fatalf("issue %d reason %q, err %v", c.IssueID, reason, err)
+		}
+	}
+	var legacyText string
+	if err := v.st.DB.QueryRow("SELECT coalesce(summary,title) FROM triage_index WHERE issue_id=19").Scan(&legacyText); err != nil || legacyText != "Later work" {
+		t.Fatalf("rollback digest text %q: %v", legacyText, err)
 	}
 	prompt := sends[0].msg.Parts[0].Text
 	// The index lists open issues only, with open blockers, and the title
@@ -110,7 +136,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Index) != 4 || s.Index[0][0] != "HOME-2" || s.Index[1][0] != "HOME-1" || s.Index[1][1] != "high" || s.Index[1][3] != "S" || s.Index[1][6] != "Adds one so two can start." {
+	if len(s.Index) != 5 || s.Index[0][0] != "HOME-2" || s.Index[1][0] != "HOME-1" || s.Index[1][1] != "high" || s.Index[1][3] != "S" || s.Index[1][6] != "Adds one so two can start." {
 		t.Fatalf("index = %v", s.Index)
 	}
 	if s.Board["HOME-1"].NeedsSummary || !s.Board["HOME-2"].NeedsSummary {
@@ -159,6 +185,9 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 
 	// A day without changes still sends the ranking, with no comment.
 	comments := len(v.its.Comments())
+	if _, err := v.st.DB.Exec(`UPDATE triage_index SET status='Backlog',rejected=true,rejection_reason='Private deferral rationale' WHERE issue_key='HOME-2'`); err != nil {
+		t.Fatal(err)
+	}
 	v.clk.Advance(24 * time.Hour)
 	for range 3 {
 		v.tick(v.e)
@@ -295,5 +324,28 @@ func TestTriageReportsRefusalsThenObserves(t *testing.T) {
 	var result string
 	if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE run_id='3'").Scan(&result); err != nil || result != "observed" {
 		t.Fatalf("fourth action=%s err=%v", result, err)
+	}
+}
+
+func TestHistoricalBacklogDeferral(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	issue := &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Deferred work", ColumnID: 5, StartDate: "2026-12-20"}
+	v.its.issues[19] = issue
+	id := v.joeDecides(nil, 19, "HOME-19", "defer", issue.StartDate, "Wait until upstream ships.")
+	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),applied_at=now(),field_written_at='2026-01-01',joe_words=rationale WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Wait until upstream ships."}}
+	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-03-01T00:00:00Z", Body: "Example:\n```text\nWait until the upstream release\n```"})
+	for n, since := range []time.Time{{}, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)} {
+		issue.StatusSince = since
+		if _, err := v.e.TriageSnapshot(v.ctx, fmt.Sprintf("historical-%d", n), 25); err != nil {
+			t.Fatal(err)
+		}
+		var rejected bool
+		var reason string
+		if err := v.st.DB.QueryRow("SELECT rejected, coalesce(rejection_reason,'') FROM triage_index WHERE issue_key='HOME-19'").Scan(&rejected, &reason); err != nil || rejected != since.IsZero() || (rejected && !strings.Contains(reason, "Wait until upstream ships.")) {
+			t.Fatalf("since %v rejected %v: %v", since, rejected, err)
+		}
 	}
 }

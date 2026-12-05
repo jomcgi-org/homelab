@@ -66,9 +66,123 @@ func descriptionHash(d string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type rejection struct {
+	summary   string
+	current   bool
+	decidedAt time.Time
+}
+
+// rejectionReason uses the applied decision or a maintainer's tracker comment.
+func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project, i itsaplan.Issue, status string, journal *triageRead) (rejection, error) {
+	if status != "Canceled" && status != "Backlog" {
+		return rejection{}, nil
+	}
+	var reason string
+	var written time.Time
+	err := e.st.DB.QueryRowContext(ctx, `SELECT joe_words,field_written_at FROM joe_decision WHERE issue_key=$1 AND state='done' AND joe_words<>'' AND
+ ((field='cancel' AND $2='Canceled' AND field_written_at >= $4) OR (field='defer' AND $2='Backlog' AND new_value=$3 AND field_written_at >= $4)) ORDER BY id DESC LIMIT 1`, i.Identifier, status, i.StartDate, i.StatusSince).Scan(&reason, &written)
+	if err == nil {
+		if status == "Backlog" && i.StatusSince.IsZero() {
+			return rejection{summary: "Deferral (current transition date unavailable): " + reason}, nil
+		}
+		if status == "Canceled" && i.StatusSince.IsZero() {
+			return rejection{summary: "Last applied cancellation decision (current transition date unavailable): " + reason}, nil
+		}
+		return rejection{summary: reason, current: true, decidedAt: written}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return rejection{}, err
+	}
+	maintainers := maintainerIDs(project)
+	if len(maintainers) != 0 {
+		before := func(page int) error {
+			if page > 0 {
+				if err := journal.finish(ctx, nil); err != nil {
+					return err
+				}
+			}
+			return journal.begin(ctx, "decision_comments", fmt.Sprintf("%s/page/%d", i.Identifier, page))
+		}
+		find := e.its.FindCommentPaged
+		if !i.StatusSince.IsZero() {
+			find = e.its.FindFeedItemPaged
+		}
+		isDecision := func(c itsaplan.FeedItem) bool {
+			return c.Kind == "comment" && c.OriginalComment() && maintainers[c.ActorUserID] && len(planner.DispositionLines(c.Body, status)) != 0
+		}
+		var decision bool
+		c, readErr := find(ctx, i.ID, before, func(c itsaplan.FeedItem) bool {
+			if !i.StatusSince.IsZero() {
+				at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
+				if err != nil {
+					return false
+				}
+				if at.Before(i.StatusSince) {
+					// A prior move separates decisions from different column stays.
+					// Other activity (for example a priority edit) does not.
+					if i.StatusSince.Sub(at) > 10*time.Minute || c.Kind == "activity" && (c.Action == "column" || c.Action == "status") {
+						return true
+					}
+				}
+			}
+			decision = isDecision(c)
+			return decision
+		})
+		err = journal.finish(ctx, readErr)
+		if err != nil {
+			return rejection{}, err
+		}
+		if c != nil && decision {
+			if status == "Backlog" && i.StatusSince.IsZero() {
+				return rejection{summary: "Deferral comment (current transition date unavailable): " + c.Body}, nil
+			}
+			if status == "Canceled" && i.StatusSince.IsZero() {
+				return rejection{summary: "Historical cancellation comment (current transition date unavailable): " + c.Body}, nil
+			}
+			at, _ := time.Parse(time.RFC3339Nano, c.CreatedAt)
+			return rejection{summary: c.Body, current: true, decidedAt: at}, nil
+		}
+	}
+	if status == "Canceled" {
+		return rejection{summary: "Canceled in tracker; rationale unavailable."}, nil
+	}
+	return rejection{}, nil
+}
+
+func maintainerIDs(project *itsaplan.Project) map[string]bool {
+	maintainers := map[string]bool{}
+	for _, a := range project.Assignees {
+		if a.Kind != "member" || a.UserID == "" || (a.Username != "joe" && a.Username != "joesessions") {
+			continue
+		}
+		maintainers[a.UserID] = true
+	}
+	return maintainers
+}
+
+// Board rows take precedence if an issue moves while the archive is read.
+func (e *Engine) withArchivedCancellations(ctx context.Context, board []itsaplan.Issue, columns map[int64]string, journal *triageRead) ([]itsaplan.Issue, error) {
+	archive, err := readTriage(ctx, journal, "archive", "HOME", func() ([]itsaplan.Issue, error) { return e.its.ArchivedIssues(ctx, "HOME") })
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	for _, issue := range board {
+		seen[issue.ID] = true
+	}
+	for _, issue := range archive {
+		if !seen[issue.ID] && columns[issue.ColumnID] == "Canceled" {
+			board = append(board, issue)
+			seen[issue.ID] = true
+		}
+	}
+	return board, nil
+}
+
 // refreshTriageIndex writes the itsaplan fields of every open issue and
-// removes rows of issues that are no longer open. Summary, size and rank stay.
-func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue, closed map[int64]bool, columns map[int64]string) error {
+// retains canceled issues for proposal checks. Rejection reasons occupy the
+// embargo-filtered rejection_reason column while the decision applies.
+func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue, closed map[int64]bool, columns map[int64]string, project *itsaplan.Project, journal *triageRead) error {
 	keys := map[int64]string{}
 	for _, i := range issues {
 		if !closed[i.ColumnID] && i.ArchivedAt == nil {
@@ -77,10 +191,19 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 	}
 	var key, title, priority, status, blocked, hash []string
 	var ids []int64
+	var reasons []string
 	for _, i := range issues {
-		if keys[i.ID] == "" {
+		if i.ArchivedAt != nil && columns[i.ColumnID] != "Canceled" {
 			continue
 		}
+		reason, err := e.rejectionReason(ctx, project, i, columns[i.ColumnID], journal)
+		if err != nil {
+			return err
+		}
+		if keys[i.ID] == "" && reason.summary == "" {
+			continue
+		}
+		reasons = append(reasons, reason.summary)
 		var by []string
 		for _, l := range i.Links {
 			if l.Relation == "blocked_by" && keys[l.IssueID] != "" && !slices.Contains(by, keys[l.IssueID]) {
@@ -99,11 +222,16 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 		if _, err := tx.ExecContext(ctx, `DELETE FROM triage_index WHERE NOT issue_key = ANY($1::text[])`, pq.Array(key)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO triage_index(issue_key,issue_id,title,priority,status,blocked_by,description_sha256)
- SELECT k,i,t,nullif(p,''),s,b,h FROM unnest($1::text[],$2::bigint[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[]) AS u(k,i,t,p,s,b,h)
+		_, err := tx.ExecContext(ctx, `INSERT INTO triage_index(issue_key,issue_id,title,priority,status,blocked_by,description_sha256,rejected,rejection_reason)
+ SELECT k,i,t,nullif(p,''),s,b,h,r<>'',nullif(r,'') FROM unnest($1::text[],$2::bigint[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::text[]) AS u(k,i,t,p,s,b,h,r)
  ON CONFLICT (issue_key) DO UPDATE SET issue_id=excluded.issue_id,title=excluded.title,priority=excluded.priority,status=excluded.status,
+ rejected=excluded.rejected,
+ rejection_reason=excluded.rejection_reason,
+ summary=CASE WHEN NOT excluded.rejected THEN triage_index.summary END,
+ summary_sha256=CASE WHEN NOT excluded.rejected AND NOT triage_index.rejected THEN triage_index.summary_sha256 END,
+ rank=CASE WHEN excluded.status<>'Canceled' THEN triage_index.rank END,
  blocked_by=excluded.blocked_by,description_sha256=excluded.description_sha256,refreshed_at=now()`,
-			pq.Array(key), pq.Array(ids), pq.Array(title), pq.Array(priority), pq.Array(status), pq.Array(blocked), pq.Array(hash))
+			pq.Array(key), pq.Array(ids), pq.Array(title), pq.Array(priority), pq.Array(status), pq.Array(blocked), pq.Array(hash), pq.Array(reasons))
 		return err
 	})
 }
@@ -112,7 +240,7 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 // whose summary is missing or was written for another description.
 func (e *Engine) readTriageIndex(ctx context.Context) ([]indexRow, map[string]bool, error) {
 	rows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,coalesce(priority,''),status,coalesce(size,''),blocked_by,coalesce(rank,0),
- coalesce(summary,title),summary_sha256 IS DISTINCT FROM description_sha256 FROM triage_index ORDER BY rank NULLS LAST,issue_id`)
+ coalesce(summary,title),NOT rejected AND summary_sha256 IS DISTINCT FROM description_sha256 FROM triage_index WHERE status<>'Canceled' ORDER BY rank NULLS LAST,issue_id`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,7 +316,7 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=NULL`); err != nil {
 					return 0, err
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=o.n FROM unnest($1::text[]) WITH ORDINALITY o(k,n) WHERE issue_key=o.k`, pq.Array(args.Order)); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=o.n FROM unnest($1::text[]) WITH ORDINALITY o(k,n) WHERE issue_key=o.k AND status<>'Canceled'`, pq.Array(args.Order)); err != nil {
 					return 0, err
 				}
 				// Joe's pins hold unless this ranking names one with an
@@ -231,7 +359,7 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 				return 0, err
 			}
 			res, err := tx.ExecContext(ctx, `UPDATE triage_index SET summary=$2,size=$3,summary_sha256=description_sha256
- WHERE issue_key=$1 AND summary_sha256 IS DISTINCT FROM description_sha256`, a.Target, strings.TrimSpace(args.Summary), args.Size)
+ WHERE issue_key=$1 AND NOT rejected AND summary_sha256 IS DISTINCT FROM description_sha256`, a.Target, strings.TrimSpace(args.Summary), args.Size)
 			if err != nil {
 				return 0, err
 			}
@@ -569,7 +697,7 @@ type TriageRanked struct {
 
 // triageRanked reads the first limit ranked index rows.
 func triageRanked(ctx context.Context, q queryer, limit int) ([]TriageRanked, error) {
-	rows, err := q.QueryContext(ctx, `SELECT rank,issue_key,coalesce(priority,''),coalesce(size,''),coalesce(summary,title)
+	rows, err := q.QueryContext(ctx, `SELECT rank,issue_key,coalesce(priority,''),coalesce(size,''),CASE WHEN rejected THEN title ELSE coalesce(summary,title) END
  FROM triage_index WHERE rank IS NOT NULL ORDER BY rank,issue_id LIMIT $1`, limit)
 	if err != nil {
 		return nil, err

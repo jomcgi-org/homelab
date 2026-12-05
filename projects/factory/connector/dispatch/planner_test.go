@@ -247,3 +247,147 @@ func TestTriageFilesFaultOnlyOnce(t *testing.T) {
 		t.Fatalf("duplicates=%d creates=%d err=%v", repeats, v.its.activationCreates, err)
 	}
 }
+
+func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name, rationale, answer, description string
+		accepted                             bool
+	}{
+		{"backlog wait for release", "", "", "", false},
+		{"intervening priority", "", "", "", false},
+		{"intervening activity", "", "", "", true},
+		{"no override", "", "", "", false},
+		{"condition still unmet", "Cancel until documentation ships.", "The documentation is still unpublished at https://example.org/doc", "", false},
+		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
+		{"unrelated cited change", "Cancel until documentation ships.", "The network now supports routing at https://example.org/routing", "", false},
+		{"different decision", "A different decision", "Documentation is published at https://example.org/doc", "", false},
+		{"previous evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://example.org/doc", false},
+		{"historical decision", "Last applied cancellation decision (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"unknown transition", "Historical cancellation comment (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"equivalent URL", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://EXAMPLE.ORG/doc", false},
+		{"unconfirmed citation", "Cancel until documentation ships.", "Documentation is now published at https://example.org/doc", "", false},
+		{"stale confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
+		{"edited confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
+		{"non-maintainer confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
+		{"new evidence", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := plannerFixture(t)
+			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", StatusSince: time.Unix(1, 0), Title: "excerpt", ColumnID: 4, Description: tc.description}
+			if tc.name == "unknown transition" || tc.name == "historical decision" {
+				v.its.issues[17].StatusSince = time.Time{}
+			}
+			if tc.name == "historical decision" {
+				id := v.joeDecides(nil, 17, "HOME-17", "cancel", "canceled", "Cancel until documentation ships.")
+				if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words=rationale WHERE id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
+			if tc.name == "backlog wait for release" || tc.name == "intervening activity" || tc.name == "intervening priority" {
+				v.its.issues[17].ColumnID = 5
+				v.its.issues[17].StatusSince = time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
+				v.its.decisionComments[0].Body = "Wait for upstream release"
+			}
+			if tc.name == "intervening activity" || tc.name == "intervening priority" {
+				action := "column"
+				if tc.name == "intervening priority" {
+					action = "priority"
+				}
+				v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "activity", IssueID: 17, Action: action, CreatedAt: "2026-01-01T00:00:15Z"}}, v.its.decisionComments...)
+			}
+			if tc.name == "unrelated cited change" {
+				if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'https://example.org/doc','https://example.org/routing') WHERE run_id='r'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "new evidence" || tc.name == "edited confirmation" || tc.name == "stale confirmation" || tc.name == "non-maintainer confirmation" {
+				author, at := "joe-id", "2026-02-01T00:00:00Z"
+				if tc.name == "stale confirmation" {
+					at = "2025-12-01T00:00:00Z"
+				}
+				if tc.name == "non-maintainer confirmation" {
+					author = "someone-else"
+				}
+				v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: author, CreatedAt: at, Body: "Confirm override homelab:docs:file:missing: " + tc.answer})
+			}
+			if tc.name == "edited confirmation" {
+				v.its.decisionComments[1].EditedAt = []byte(`"2026-02-02T00:00:00Z"`)
+			}
+			if tc.answer != "" {
+				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.tick(v.e)
+			if (v.its.activationCreates == 1) != tc.accepted {
+				t.Fatalf("creates %d", v.its.activationCreates)
+			}
+			wantPages := 1
+			if tc.name == "historical decision" {
+				wantPages = 0
+			}
+
+			var n int
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND operation='decision_comments' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
+				t.Fatalf("journal count %d: %v", n, err)
+			}
+		})
+	}
+}
+
+func TestRenamedArchivedRejection(t *testing.T) {
+	for _, tc := range []struct {
+		title   string
+		triage  bool
+		creates int
+	}{
+		{"Synchronize the downstream repositories with upstream", false, 0},
+		{"Update downstream repositories to require signed commits", false, 1},
+		{"Synchronize the downstream repositories with upstream", true, 0},
+		{"Align downstream mirrors with source", true, 0},
+		{"Bring our forks up to date with their parent repositories", false, 0},
+		{"Bring our forks up to date with their parent repositories", true, 0},
+		{"Update downstream repositories to require signed commits", true, 1},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			v := plannerFixture(t)
+			v.its.archived = []itsaplan.Issue{{ID: 17, Identifier: "HOME-17", Title: "Rebase downstream forks", ColumnID: 4}}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", Body: "Cancel old plan."}}
+			_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'excerpt',$1) WHERE run_id='r'`, tc.title)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.triage {
+				if _, err := v.st.DB.Exec(`UPDATE planner_run SET triage_snapshot='{}',final_message=jsonb_build_object('actions','[]'::jsonb,'cards','[]'::jsonb,'proposals',final_message::jsonb)::text WHERE run_id='r'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.tick(v.e)
+			if v.its.activationCreates != tc.creates {
+				t.Fatalf("created %d issues, want %d", v.its.activationCreates, tc.creates)
+			}
+		})
+	}
+}
+
+func TestShelvedIssueRefusesExactTitle(t *testing.T) {
+	for _, mode := range []string{"planner", "triage"} {
+		t.Run(mode, func(t *testing.T) {
+			v := plannerFixture(t)
+			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Let’s leave this in Backlog until the release."}}
+			if mode == "triage" {
+				if _, err := v.st.DB.Exec(`UPDATE planner_run SET triage_snapshot='{}',final_message=jsonb_build_object('actions','[]'::jsonb,'cards','[]'::jsonb,'proposals',final_message::jsonb)::text WHERE run_id='r'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.tick(v.e)
+			var deduplicated, reservations int
+			if err := v.st.DB.QueryRow(`SELECT deduplicated,(SELECT count(*) FROM planner_proposal WHERE run_id='r') FROM planner_run WHERE run_id='r'`).Scan(&deduplicated, &reservations); err != nil || deduplicated != 1 || reservations != 0 || v.its.activationCreates != 0 {
+				t.Fatalf("deduplicated=%d reserved=%d created=%d: %v", deduplicated, reservations, v.its.activationCreates, err)
+			}
+		})
+	}
+}

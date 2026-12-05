@@ -11,10 +11,19 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 type Proposal struct {
-	MemoryIDs   map[string][]string `json:"memoryIds,omitempty"`
+	MemoryIDs map[string][]string `json:"memoryIds,omitempty"`
+	Override  *struct {
+		Issue     string
+		Rationale string
+		Reason    string
+	} `json:"override,omitempty"`
 	Title       string
 	Body        string
 	Evidence    []string
@@ -27,6 +36,204 @@ type Proposal struct {
 	// Metric and Cause are set only for a schedule with fixVerdicts.
 	Metric string `json:",omitempty"`
 	Cause  string `json:",omitempty"`
+}
+
+// Automatic overrides recognize complete affirmative statements. Other
+// conditions stay held until the maintainer changes the tracker decision.
+var (
+	docShipping            = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until (?:the )?(?:documentation|docs|manual) ships[.!]?$`)
+	upstreamShipping       = regexp.MustCompile(`(?i)^(?:(?:wait|cancel|defer|hold) until (?:upstream ships|(?:the )?upstream release)|wait for (?:the )?upstream release)[.!]?$`)
+	documentationPublished = regexp.MustCompile(`(?i)^(?:the )?(?:upstream )?(?:documentation|docs|manual) (?:is |are |has been |have been )(?:now )?published(?: at)?$`)
+	upstreamReleased       = regexp.MustCompile(`(?i)^(?:version [0-9]+(?:\.[0-9]+)*|upstream) (?:is (?:now )?generally available|has (?:now )?shipped|has been released|was released)(?: at)?$`)
+)
+
+var sourceURL = regexp.MustCompile(`(?i)https://[^[:space:]<>"'\[\]\\]+`)
+
+// sourceIdentity compares the resource, preserving path case and query values.
+func sourceIdentity(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	u.Fragment = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String()
+}
+
+func citedSources(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, raw := range sourceURL.FindAllString(text, -1) {
+		depth := 0
+		for pos, r := range raw {
+			if r == '(' {
+				depth++
+			}
+			if r == ')' {
+				if depth == 0 {
+					raw = raw[:pos]
+					break
+				}
+				depth--
+			}
+		}
+		if id := sourceIdentity(strings.TrimRight(raw, ".,;:!?")); id != "" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+var forkSync = regexp.MustCompile(`(?im)\b(?:align|re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring)\s+(?:(?:our|the|all|these|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))\s+(?:(?:with|from|against)\s+(?:the\s+)?(?:upstream\b|source\b(?:[.!?]|[ \t]*$))|(?:up to date|in sync)\s+with\s+(?:upstream|(?:(?:their|the)\s+)?parent\s+(?:repositories|repos?))\b)`)
+
+func subjectWords(text string) map[string]bool {
+	out := map[string]bool{}
+	if forkSync.MatchString(text) {
+		out["rebase"] = true
+		out["fork"] = true
+	}
+	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement until cancel canceled decision defer because there this changed evidence reason after before ", " "+word+" ") {
+			continue
+		}
+		// Use the same subject for common tracker vocabulary and its paraphrases.
+		switch word {
+		case "rebasing", "rebased", "rebases":
+			word = "rebase"
+		case "docs", "documentation", "manual", "manuals", "handbook", "guide", "guides":
+			word = "documentation"
+		}
+		out[strings.TrimSuffix(word, "s")] = true
+	}
+	return out
+}
+
+// SharesRejectedWork also checks source citations and distinctive title terms
+// in the proposed title and body when the rejected key and marker are absent.
+func (p Proposal) SharesRejectedWork(title, description string) bool {
+	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+"\n"+p.Body, ""))
+	shared := 0
+	for w := range old {
+		if next[w] {
+			shared++
+		}
+	}
+	if shared >= 2 && shared*3 >= len(old)*2 {
+		return true
+	}
+	// Corroborate a shorter renamed title with the same source and terms
+	// from the earlier work description, excluding the citation text itself.
+	detail := subjectWords(sourceURL.ReplaceAllString(description, ""))
+	detailMatches := 0
+	for word := range next {
+		if detail[word] && !old[word] {
+			detailMatches++
+		}
+	}
+	if !(shared >= 2 && shared*2 >= len(old) || shared == 1 && detailMatches >= 1) {
+		return false
+	}
+	sources := citedSources(description)
+	for _, link := range p.Evidence {
+		if sources[sourceIdentity(link)] {
+			return true
+		}
+	}
+	return false
+}
+
+// issueDeferral matches a directive about the current issue or work. Keep
+// its trailing condition for the same override checks used by "defer".
+var issueDeferral = regexp.MustCompile(`^(?:shelve|postpone|park|pause|put off|defer)\s+` +
+	`(?:it|this|that|(?:this|that|the) (?:issue|work|task|proposal))` +
+	`(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
+
+var (
+	backlogDeferral     = regexp.MustCompile(`^(?:leave|keep) (?:it|this|that|(?:this|that|the) (?:issue|work|task)) in (?:the )?backlog(?:[.!]?|\s+((?:until|pending|for|because|while|after)\b.*))$`)
+	dispositionMarkdown = goldmark.New()
+)
+
+// DispositionLines extracts normalized maintainer directives from Markdown prose.
+// An empty status includes both cancellation and deferral directives.
+func DispositionLines(body, status string) []string {
+	body = strings.ReplaceAll(strings.ToLower(body), "’", "'")
+	var lines []string
+	prefixes := []string{"defer ", "deferred ", "deferred:", "deferring ", "backlog:", "wait until ", "wait for ", "hold until ", "revisit after ", "not now:", "joe's decision (defer):"}
+	if status == "Canceled" {
+		prefixes = nil
+	}
+	if status != "Backlog" {
+		prefixes = append(prefixes, "cancel ", "canceled ", "cancelled ", "canceling ", "cancelling ", "canceled:", "cancelled:", "joe's decision (cancel):")
+	}
+	source := []byte(body)
+	doc := dispositionMarkdown.Parser().Parse(text.NewReader(source))
+	for block := doc.FirstChild(); block != nil; block = block.NextSibling() {
+		if block.Kind() != ast.KindParagraph {
+			continue
+		}
+		for i := 0; i < block.Lines().Len(); i++ {
+			segment := block.Lines().At(i)
+			line := strings.TrimSpace(string(segment.Value(source)))
+			for _, lead := range []string{"let's ", "we should ", "i want to ", "i'm ", "please "} {
+				line = strings.TrimPrefix(line, lead)
+			}
+			line = strings.TrimPrefix(line, "putting this on ")
+			if status != "Canceled" {
+				match := issueDeferral.FindStringSubmatch(line)
+				if match == nil {
+					match = backlogDeferral.FindStringSubmatch(line)
+				}
+				if match != nil {
+					lines = append(lines, strings.TrimSpace("defer "+match[1]))
+					continue
+				}
+			}
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(line, prefix) {
+					lines = append(lines, line)
+					break
+				}
+			}
+		}
+	}
+	return lines
+}
+
+// AnswersRejection binds an override to the current decision and a cited
+// source absent from the rejected issue and its rationale.
+func (p Proposal) AnswersRejection(key, rationale, description string) bool {
+	o := p.Override
+	if o == nil || o.Issue != key || o.Rationale != rationale {
+		return false
+	}
+	// The citation must follow the claim. Keeping the full statement in
+	// the match prevents a hypothetical or negated change from passing.
+	claim, citation, found := strings.Cut(strings.TrimSpace(o.Reason), "https://")
+	if !found || !slices.Contains(p.Evidence, "https://"+citation) {
+		return false
+	}
+	claim = strings.TrimSpace(claim)
+	conditions := DispositionLines(rationale, "")
+	if len(conditions) != 1 {
+		return false
+	}
+	condition := conditions[0]
+	if !(docShipping.MatchString(condition) && documentationPublished.MatchString(claim) ||
+		upstreamShipping.MatchString(condition) && upstreamReleased.MatchString(claim)) {
+		return false
+	}
+	previous := citedSources(description + " " + rationale)
+	cited := citedSources(o.Reason)
+	for _, link := range p.Evidence {
+		id := sourceIdentity(link)
+		if cited[id] && !previous[id] {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -142,6 +349,7 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 	var p Proposal
 	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
+	fields["override"] = &p.Override
 	gated := mode == parseGated
 	if gated {
 		fields["verdict"], fields["repro"] = &p.Verdict, &repro
@@ -162,8 +370,12 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 		}
 		delete(fields, k)
 	}
-	// Only repro is optional, and only until the verdict is known.
+	// Overrides are optional. A gated verdict determines whether repro is required.
 	delete(fields, "repro")
+	delete(fields, "override")
+	if p.Override != nil && (strings.TrimSpace(p.Override.Reason) == "" || len(p.Override.Reason) > 1000 || strings.TrimSpace(p.Override.Issue) == "") {
+		return p, false
+	}
 	if gated && !p.gate(repro) {
 		return p, false
 	}
