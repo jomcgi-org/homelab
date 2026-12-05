@@ -8,6 +8,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
+// EnqueueComment queues an issue comment under an outbox key.
+func EnqueueComment(ctx context.Context, st *store.Store, key string, issueID int64, body string) error {
+	return st.Enqueue(ctx, st.DB, store.OutboxComment, key, 0, "", commentPayload{IssueID: issueID, Body: body})
+}
+
 // HandlePlannerClaim hands a claimed itsaplan run to planner admission.
 func (e *Engine) HandlePlannerClaim(ctx context.Context, run *itsaplan.Run) error {
 	return e.handlePlannerClaim(ctx, run)

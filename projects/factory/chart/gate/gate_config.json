@@ -145,6 +145,7 @@
       }
     ],
     "checkName": "factory review",
+    "holdRulings": true,
     "ruleIds": []
   }
 }

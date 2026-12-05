@@ -271,6 +271,9 @@ type Config struct {
 	// ReuseUnchangedTree keeps the earlier reviewed head's code review for a
 	// head with the same tree (reuse.go), instead of starting a new task.
 	ReuseUnchangedTree bool
+	// HoldRulings reads the connector's Arbiter relax rulings on the goal
+	// issue as trusted decisions for the criteria they name (hold_ruling.go).
+	HoldRulings bool
 	// Sessions reads kagent sessions, so a later head's review can resume
 	// the session that reviewed the previous head; nil starts every review
 	// in a fresh session.

@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/holdruling"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
@@ -202,6 +203,9 @@ type Config struct {
 	// SessionMerges, when set, closes the issues that merged session PRs
 	// name in a Closes line (session_merge.go, HOME-1572).
 	SessionMerges *SessionMerges
+	// HoldArbiter, when set, asks the Arbiter about each coder hold whose
+	// round pushed nothing before the hold waits for Joe (hold_arbiter.go).
+	HoldArbiter *HoldArbiter
 
 	PlannerSchedules []planner.Schedule
 	// PlannerTracked assigns fingerprints to the HOME issues that cover them.
@@ -3293,7 +3297,12 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			return err
 		}
 	}
-	err := e.its.Comment(ctx, p.IssueID, p.Body)
+	body := p.Body
+	if !strings.HasPrefix(it.DedupeKey, holdRulingCommentKey) {
+		// Only an Arbiter ruling's own comment may carry its marker.
+		body = holdruling.Neutralize(body)
+	}
+	err := e.its.Comment(ctx, p.IssueID, body)
 	switch {
 	case err == nil:
 		return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)

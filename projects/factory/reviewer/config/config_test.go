@@ -72,7 +72,9 @@ func TestParseAppliesDefaults(t *testing.T) {
 		"projects/factory/reviewer/review/authorapproved.go," +
 		"projects/factory/reviewer/cmd/**,buildbuddy.yaml," +
 		"bazel/tools/ci/local-affected-test.sh,bazel/tools/ci/affected-targets.sh," +
-		"bazel/tools/ci/ratchets.sh,AGENTS.md,renovate.json"
+		"bazel/tools/ci/ratchets.sh,AGENTS.md,renovate.json," +
+		"projects/factory/connector/holdruling/**,projects/factory/connector/dispatch/hold_arbiter.go," +
+		"projects/factory/reviewer/review/hold_ruling.go"
 	if strings.Join(b.EnqueueAuthors, ",") != "jomcgi" || strings.Join(b.HumanGatePaths, ",") != gated ||
 		strings.Join(b.HumanGateLabels, ",") != "human,needs-human" || strings.Join(b.HumanApprovers, ",") != "jomcgi" ||
 		strings.Join(b.TrustedCommenters, ",") != "jomcgi" || strings.Join(b.ContextDocs, ",") != "AGENTS.md,docs/agents/reference.md" ||

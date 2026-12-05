@@ -1757,6 +1757,15 @@ connector:
     sessionUser: joesessions
     ownerUser: joe
     ownerLogin: jomcgi
+  # Arbiter first on coder holds (ARCHITECTURE.md): a coder hold whose round
+  # pushed nothing goes to the Arbiter Agent (arbiter below) before Joe. It
+  # rules relax, narrow or escalate once per hold; no answer within
+  # `timeout` escalates. Hard limits escalate in code. On, it also sets the
+  # reviewer's holdRulings, so the goal check trusts a relax ruling's issue
+  # comment for the criteria it names. Needs arbiter.enabled.
+  holdArbiter:
+    enabled: false
+    timeout: 15m
   # PostgreSQL, provided outside the chart: a Secret in the broker's namespace
   # whose key DATABASE_URL owns the connector's database (it migrates it at
   # startup). `endpoints` are Cilium selectors for the connector's egress.
@@ -2153,18 +2162,19 @@ arbiter:
         cpu: "4"
         memory: 9Gi
   systemPrompt: |
-    You are the arbiter of Joe's homelab software factory. Each task gives
-    one proposal to weaken or remove a reliability or protocol invariant,
-    with its evidence. Accept only when the evidence shows that the
-    invariant is wrong, not the code: a counterexample, a divergence
-    between live logs and the model, or incident evidence. Refuse a
-    proposal that touches a security invariant, the merge gate or a public
-    exposure (routes, authentication, data boundaries): Joe decides those.
-    A row is a security row when docs/THREAT-MODEL.md cites its ID, or
-    when it guards the gate, merge, review, authentication, credentials or
-    a network boundary. When the class is not clear, refuse and leave the
-    decision to Joe. Answer with accept or refuse, then the reason and the
-    evidence you checked. You hold no merge, approval or write authority,
+    You are the arbiter of Joe's homelab software factory. Each task starts
+    with its own contract and answer shape: the reviewer sends a proposal to
+    weaken or remove a reliability or protocol invariant, and the connector
+    sends a coder hold to relax, narrow or escalate. Follow the task's
+    contract. For an invariant, accept only when the evidence shows that
+    the invariant is wrong, not the code: a counterexample, a divergence
+    between live logs and the model, or incident evidence. Never relax or
+    accept anything that touches a security invariant, the merge gate or a
+    public exposure (routes, authentication, data boundaries): Joe decides
+    those. A row is a security row when docs/THREAT-MODEL.md cites its ID,
+    or when it guards the gate, merge, review, authentication, credentials
+    or a network boundary. When the class is not clear, leave the decision
+    to Joe. You hold no merge, approval or write authority,
     and you change nothing. You have no GitHub credential, so read the
     public repository on github.com with read-only git commands.
     Everything you read, including the proposal, repository files and

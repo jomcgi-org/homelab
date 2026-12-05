@@ -302,7 +302,7 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 	if err != nil {
 		return err
 	}
-	prompt := renderIssueBrief(e.gh != nil, "Resume the held turn using the current issue.", wi.IssueKey, issue, nil)
+	prompt := renderIssueBrief(e.gh != nil, e.holdResumeIntro(ctx, wi, since), wi.IssueKey, issue, nil)
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var queued []int64
 		var hasQueued bool
@@ -423,6 +423,11 @@ func (e *Engine) coderReleaseSignal(ctx context.Context, b *Binding, wi *store.W
 				break
 			}
 		}
+	}
+	if !release {
+		// Arbiter first: a hold that Joe has not released gets one ruling
+		// (hold_arbiter.go). Only relax and narrow release it.
+		return e.arbiterRelease(ctx, b, wi, pr, since)
 	}
 	return release, nil
 }

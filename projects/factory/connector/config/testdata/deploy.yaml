@@ -122,6 +122,10 @@ fixVerdicts:
   argoApplication: software-factory
   argoNamespace: argocd
   chart: projects/factory/chart
+holdArbiter:
+  kagentAgent: arbiter
+  kagentNamespace: factory-arbiter
+  timeout: 15m
 intervals:
   forceDelete: 3m
   reviewPoll: 10m

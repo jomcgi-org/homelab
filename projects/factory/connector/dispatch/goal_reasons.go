@@ -115,6 +115,11 @@ var (
 // characters dropped, no tag that could open or close a delimited block,
 // and no @ that could mention an itsaplan member or start an agent.
 func goalReasonsLines(text string) string {
+	return quoteLines(text, maxGoalReasonsText)
+}
+
+// quoteLines is goalReasonsLines with its own bound.
+func quoteLines(text string, n int) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.Map(func(r rune) rune {
 		switch {
@@ -128,7 +133,7 @@ func goalReasonsLines(text string) string {
 			return '＠'
 		}
 		return r
-	}, clip(strings.TrimSpace(text), maxGoalReasonsText))
+	}, clip(strings.TrimSpace(text), n))
 	text = closingTag.ReplaceAllString(text, "untrusted")
 	return "> " + strings.ReplaceAll(text, "\n", "\n> ")
 }

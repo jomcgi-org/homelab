@@ -110,6 +110,8 @@ def gate_config() -> dict:
             "appId": reviewer.get("appId"),
             "checkName": reviewer.get("checkName"),
             "ruleIds": reviewer.get("ruleIds"),
+            # The goal check's trust in the Arbiter's relax rulings.
+            "holdRulings": reviewer.get("holdRulings"),
             "bindings": _bindings(reviewer["bindings"], _REVIEWER_ROUTINE),
         },
         "connector": {"bindings": _bindings(connector["bindings"], _CONNECTOR_ROUTINE)},

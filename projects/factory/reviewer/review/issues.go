@@ -55,6 +55,9 @@ type IssueContext struct {
 	FollowUps     map[string]string `json:",omitempty"`
 	GoalReply     string            `json:",omitempty"`
 	ReplyRevision int64             `json:",omitempty"`
+	// Rulings are the trusted Arbiter relax rulings on the issue
+	// (hold_ruling.go), read only with Config.HoldRulings.
+	Rulings []RulingEvidence `json:",omitempty"`
 	// Findings are evidence failures that another read cannot fix, such as
 	// text over its bound or a reference to no issue. The review goes ahead
 	// and reports each one, so the author sees what to change.
@@ -94,7 +97,7 @@ func (e *Engine) evidenceKey() ([]byte, error) {
 func (e *Engine) sealIssues(in *IssueContext) {
 	key, err := e.evidenceKey()
 	if err != nil {
-		in.Issue, in.Decisions, in.GoalReply, in.ReplyRevision = nil, nil, "", 0
+		in.Issue, in.Decisions, in.GoalReply, in.ReplyRevision, in.Rulings = nil, nil, "", 0, nil
 		in.unread("key", "The evidence key could not be read. The service will retry; no issue evidence was supplied.")
 		return
 	}
@@ -480,6 +483,11 @@ func (e *Engine) issueContext(ctx context.Context, b *Binding, pr github.PullReq
 			in.GoalReply, in.ReplyRevision, err = e.ticketGoalReply(ctx, b, pr, p, goal.ID)
 			if err != nil {
 				in.unread("goal-reply", "The ticket replies could not be read. The service will retry.")
+			}
+			if e.cfg.HoldRulings && !rulingBlocked(b, files) {
+				if in.Rulings, err = e.holdRulings(ctx, p, goal); err != nil {
+					in.unread("hold-ruling", "The issue's Arbiter rulings could not be read. The service will retry.")
+				}
 			}
 			e.readFollowUps(ctx, b.ItsaplanProject, p, goal, in)
 			in.Issue = &IssueEvidence{
