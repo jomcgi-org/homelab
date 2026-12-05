@@ -344,8 +344,7 @@ When the current PR head passes `pr-checks` and the configured reviewer
 App marks its failed review `human-gate-only`, the connector creates one
 issue titled `Merge #<n> past the human gate`. It is assigned to Joe with
 no delegate, in Todo, so it appears in Needs Joe. Its body links the PR,
-names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, at most once per PR in 24 hours and within `maxRebaseRounds`. Either hold label blocks every trigger.
-A `review-retry` check (the reviewer reviews the same head again, HOME-1793) also starts no round, but it is not a human gate: it opens no issue, and the wait shows as `awaiting_review`.
+names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, at most once per PR in 24 hours and within `maxRebaseRounds`. Either hold label blocks every trigger. A `review-retry` check (the reviewer reviews the same head again, HOME-1793) also starts no round, but it is not a human gate: it opens no issue, and the wait shows as `awaiting_review`.
 The issue names the approval that clears the gate under `REVIEW.md` "Joe decides":
 
 | PR | Approval |
