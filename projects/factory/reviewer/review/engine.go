@@ -32,6 +32,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -1940,6 +1942,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 
 // inputs are what a review is judged with, read before its task is sent.
 type inputs struct {
+	roleChecks      []acceptance.Criterion
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string

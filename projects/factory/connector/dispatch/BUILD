@@ -46,6 +46,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//projects/factory-storyboard/publishrule",
+        "//projects/factory/acceptance",
         "//projects/factory/connector/buildbuddy",
         "//projects/factory/connector/github",
         "//projects/factory/connector/internal/tracing",

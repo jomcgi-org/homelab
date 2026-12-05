@@ -47,6 +47,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/review",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/factory/acceptance",
         "//projects/factory/connector/dispatch",
         "//projects/factory/connector/github",
         "//projects/factory/connector/itsaplan",
@@ -122,6 +123,7 @@ go_test(
     },
     visibility = ["//projects/factory/connector/dispatch:__pkg__"],
     deps = [
+        "//projects/factory/acceptance",
         "//projects/factory/broker/config",
         "//projects/factory/broker/github",
         "//projects/factory/broker/metrics",

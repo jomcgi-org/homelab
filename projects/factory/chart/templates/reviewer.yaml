@@ -38,6 +38,10 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 data:
+  {{- with .Files.Get "coder.acceptance.txt" }}
+  coder.acceptance.txt: |
+    {{- . | nindent 4 }}
+  {{- end }}
   config.yaml: |
     {{- $configYAML | nindent 4 }}
 ---

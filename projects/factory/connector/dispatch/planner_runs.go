@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -439,6 +441,13 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 	}
 	if r.Conversation && !r.Continuation.Valid {
 		prompt += "\nReturn an opening plan as one JSON string containing a nonempty summary. Return the scheduled result on the next turn."
+	}
+	role := "planner"
+	if len(e.scheduleActions(r.Schedule)) > 0 {
+		role = "triage"
+	}
+	for _, c := range acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log) {
+		prompt += "\nCheck before returning the scheduled result: " + c.ID + " " + c.Check
 	}
 	if r.ContextID == "" {
 		if err := e.guard(ctx); err != nil {

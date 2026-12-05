@@ -6,10 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
 
@@ -1222,4 +1226,24 @@ func TestUnavailableGoalHoldsAndRetriesTheHead(t *testing.T) {
 			t.Fatalf("a code finding was held: pending=%v %q", st.IssuesPending, c.Summary)
 		}
 	})
+}
+
+func TestRoleAcceptance(t *testing.T) {
+	files := fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+	checks := acceptance.Load(files, "coder", slog.Default())
+	if len(checks) != 1 || !roleVerdictsValid(checks, "CODER-1 met", goalMet) {
+		t.Fatal("passed role check")
+	}
+	for _, reason := range []string{"", "CODER-1 not_met missing check", "Overall: missing check"} {
+		if roleVerdictsValid(checks, reason, goalNotMet) {
+			t.Fatal("accepted incomplete failure reason", reason)
+		}
+	}
+	reply := "CODER-1 not_met missing check\nOverall: CODER-1 missing check"
+	if !roleVerdictsValid(checks, reply, goalNotMet) || roleVerdictsValid(checks, reply, goalMet) {
+		t.Fatal("failed role check")
+	}
+	if !roleVerdictsValid(acceptance.Load(files, "planner", slog.Default()), "", goalMet) {
+		t.Fatal("missing file blocked verdict")
+	}
 }

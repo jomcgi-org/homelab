@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -214,6 +217,35 @@ var errGoalAnswer = errors.New("the goal check's answer is not valid")
 
 func goalVerdict(v string) bool {
 	return v == goalMet || v == goalNotMet || v == goalUnclear || v == goalLive
+}
+
+func roleVerdictsValid(checks []acceptance.Criterion, reply, overall string) bool {
+	lines := strings.Split(replyReasons(reply), "\n")
+	for _, c := range checks {
+		count := 0
+		for _, line := range lines {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[0] != c.ID {
+				continue
+			}
+			switch fields[1] {
+			case "met":
+			case "not_met":
+				if overall != goalNotMet || !slices.ContainsFunc(lines, func(reason string) bool {
+					return strings.HasPrefix(reason, "Overall: ") && strings.Contains(reason, c.ID)
+				}) {
+					return false
+				}
+			default:
+				return false
+			}
+			count++
+		}
+		if count != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseGoal reads the last fenced block of a goal check's reply. Any other
@@ -609,6 +641,10 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		break
 	}
 	text := GoalPrompt(b.repo(), pr, in.files, in.issues, history)
+	in.roleChecks = acceptance.Load(os.DirFS("/etc/factory-reviewer"), "coder", l)
+	for _, c := range in.roleChecks {
+		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check + " Before the JSON, write one separate line beginning with " + c.ID + " met or " + c.ID + " not_met followed by the reason. A failure requires overall not_met and its ID in the Overall: reason. Keep issue numbering unchanged."
+	}
 	g := e.goalCall(ctx, b, pr, in, text, nil, l, candidates...)
 	if g != nil && (g.Overall == goalNotMet || slices.ContainsFunc(g.Criteria, func(c GoalVerdict) bool { return c.Verdict == goalNotMet })) &&
 		codeReviewClear(r, in.prior.Previous(), b.ItsaplanProject) {
@@ -980,7 +1016,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		recordUsage(ctx, t)
 		reply := ReplyText(t)
 		a, parseErr := ParseGoal(reply)
-		valid := parseErr == nil && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
+		valid := parseErr == nil && roleVerdictsValid(in.roleChecks, reply, a.Overall) && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
 		var g *GoalCheck
 		var ownership, inheritedEvidence string
 		if valid {

@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
@@ -31,6 +34,21 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	role := "planner"
+	if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
+		role = "triage"
+	}
+	checks := acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log)
+	reportDropped := func(id string, n int) {
+		if n > 0 {
+			for _, c := range checks {
+				if c.ID != id {
+					continue
+				}
+				e.log.WarnContext(ctx, "planner goal criterion failed", "run", run, "criterion", c.ID, "reason", c.Check)
+			}
+		}
 	}
 	parse := planner.Parse
 	fixes := e.plannerSchedule(schedule).FixVerdicts
@@ -78,6 +96,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 			dropped += more
+			reportDropped("TRIAGE-1", dropped)
 			ops := map[string]int{}
 			for _, a := range actions {
 				ops[a.Op]++
@@ -91,6 +110,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 		if parseErr != nil {
 			dropped++
 		}
+		reportDropped("PLANNER-1", dropped)
 		admissions := map[string]store.FixAdmission{}
 		if fixes {
 			fps := make([]string, 0, len(items))
