@@ -39,6 +39,26 @@ py_test(
 )
 
 py_test(
+    name = "campaign_services_test",
+    srcs = ["campaign_services_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "dice_test",
+    srcs = ["dice_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "explore_test",
     srcs = [
         "explore_test.py",
@@ -54,6 +74,16 @@ py_test(
 py_test(
     name = "images_test",
     srcs = ["images_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "journal_test",
+    srcs = ["journal_test.py"],
     deps = [
         ":grimoire",
         "@pip//httpx",
@@ -117,6 +147,16 @@ py_test(
         "sqlite_fixture.py",
     ],
     data = ["//projects/grimoire:ARCHITECTURE.md"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "search_test",
+    srcs = ["search_test.py"],
     deps = [
         ":grimoire",
         "@pip//httpx",

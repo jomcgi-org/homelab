@@ -65,6 +65,8 @@ GET /search
 
 ### Live campaign and operator API under `/api/grimoire`
 
+The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. The routes are not registered yet.
+
 ```text
 GET /alias-candidates
 POST /alias-candidates/scan
