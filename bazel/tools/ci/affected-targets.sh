@@ -19,7 +19,7 @@
 # Algorithm:
 #   1. Collect all changed files (merge-base, working tree, staged, and untracked)
 #   2. Fallback to //... if any file in the graph-mutation set changed:
-#      - BUILD files: BUILD, BUILD.bazel
+#      - The root BUILD file (its directives reach every package)
 #      - Workspace files: WORKSPACE, WORKSPACE.bazel, MODULE.bazel, MODULE.bazel.lock
 #      - Config files: .bazelrc, .bazelversion, buildbuddy.yaml
 #      - Deps and locks: *.bzl, *.lock, *requirements.txt, pnpm-lock.yaml,
@@ -27,17 +27,23 @@
 #      - Tooling: anything under bazel/ directory
 #      - Deleted files: any file removed from the tree
 #   3. Otherwise map each changed file to a Bazel label: //package:relative/path
-#      (root package uses //:relative/path)
+#      (root package uses //:relative/path). A changed BUILD file maps to every
+#      target in its package (//package:*). An added BUILD file also maps to its
+#      parent package, which loses the files the new package now owns.
 #   4. Probe for label existence with one set() query; fail on unexpected probe errors
 #   5. Build a global test-only universe and find tests that transitively depend
 #      on the labels.
 #   6. Filter out external repos (@) and output sorted results
 #
 # The fallback set covers changes that invalidate a reverse dependency walk over
-# source files. Graph-shape mutations (new BUILD files, imports, deps changes,
-# toolchain changes) make the forward walk unreliable, so the full test suite
-# is needed as the gate. Deleted source files cannot be mapped to labels by
-# static inspection (the file no longer exists to find a containing package).
+# source files. Graph-shape mutations (imports, deps changes, toolchain changes)
+# make the forward walk unreliable, so the full test suite is needed as the
+# gate. A package BUILD file is not in that set: the query reads the new graph,
+# so the tests that depend on the package's targets now are the honest set. A
+# BUILD edit that breaks another package makes the test-universe query exit 3,
+# and that falls back to //.... The queue still runs //... before every merge.
+# Deleted source files cannot be mapped to labels by static inspection (the
+# file no longer exists to find a containing package).
 #
 # Integration with buildbuddy.yaml (pr-checks action):
 #   - Queue candidates (gh-readonly-queue/* branches) run //... (full gate)
@@ -132,8 +138,15 @@ fi
 for file in "${changed_files[@]}"; do
 	# Check basename
 	basename_only="${file##*/}"
+	case "$file" in
+	BUILD | BUILD.bazel)
+		echo "affected-targets: fallback to //... because the root BUILD file changed: $file" >&2
+		echo "//..."
+		exit 0
+		;;
+	esac
 	case "$basename_only" in
-	BUILD | BUILD.bazel | WORKSPACE | WORKSPACE.bazel | MODULE.bazel | MODULE.bazel.lock | .bazelrc | .bazelversion | buildbuddy.yaml | package.json | go.mod | go.sum | pnpm-lock.yaml)
+	WORKSPACE | WORKSPACE.bazel | MODULE.bazel | MODULE.bazel.lock | .bazelrc | .bazelversion | buildbuddy.yaml | package.json | go.mod | go.sum | pnpm-lock.yaml)
 		echo "affected-targets: fallback to //... because BUILD-shaped file changed: $file" >&2
 		echo "//..."
 		exit 0
@@ -176,12 +189,65 @@ if ! git diff --quiet "$base_ref...$head_ref" -- '*.sh' ||
 	echo "//bazel/tools/ci:shellcheck_test"
 fi
 
+# Added BUILD files (committed, staged or untracked) split a package out of its
+# parent, so the parent's globs change too.
+added_files=$(
+	{
+		git diff --name-only --diff-filter=A "$base_ref...$head_ref" 2>/dev/null || true
+		git diff --cached --name-only --diff-filter=A 2>/dev/null || true
+		git ls-files --others --exclude-standard 2>/dev/null || true
+	} | sort -u
+)
+
+# Nearest enclosing package of a directory, or "." for the root package, or
+# empty when no BUILD file encloses it.
+package_of() {
+	local dir="$1"
+	while [[ "$dir" != "" && "$dir" != "." ]]; do
+		if [[ -f "$dir/BUILD" || -f "$dir/BUILD.bazel" ]]; then
+			printf '%s\n' "$dir"
+			return
+		fi
+		if [[ "$dir" == */* ]]; then
+			dir="${dir%/*}"
+		else
+			dir="."
+		fi
+	done
+	if [[ -f "BUILD" || -f "BUILD.bazel" ]]; then
+		printf '.\n'
+	fi
+}
+
+package_pattern() {
+	if [[ "$1" == "." ]]; then
+		printf '//:*\n'
+	else
+		printf '//%s:*\n' "$1"
+	fi
+}
+
 # Map changed files to source labels: //package:relative/path or //:relative/path for root
 echo "affected-targets: ${#changed_files[@]} changed file(s), mapping to labels" >&2
 source_labels=()
+package_patterns=()
 outside_count=0
 
 for file in "${changed_files[@]}"; do
+	case "${file##*/}" in
+	BUILD | BUILD.bazel)
+		pkg_dir="${file%/*}"
+		package_patterns+=("$(package_pattern "$pkg_dir")")
+		if grep -Fxq "$file" <<<"$added_files"; then
+			parent="${pkg_dir%/*}"
+			[[ "$parent" == "$pkg_dir" ]] && parent="."
+			parent_pkg=$(package_of "$parent")
+			[[ -n "$parent_pkg" ]] && package_patterns+=("$(package_pattern "$parent_pkg")")
+		fi
+		continue
+		;;
+	esac
+
 	# Find the nearest enclosing package (directory with BUILD or BUILD.bazel)
 	dir="${file%/*}"
 	[[ "$dir" == "$file" ]] && dir="."
@@ -224,7 +290,12 @@ for file in "${changed_files[@]}"; do
 	source_labels+=("$label")
 done
 
-if [[ ${#source_labels[@]} -eq 0 ]]; then
+if [[ ${#package_patterns[@]} -gt 0 ]]; then
+	mapfile -t package_patterns < <(printf '%s\n' "${package_patterns[@]}" | sort -u)
+	echo "affected-targets: BUILD file(s) changed, testing rdeps of ${#package_patterns[@]} package(s): ${package_patterns[*]}" >&2
+fi
+
+if [[ ${#source_labels[@]} -eq 0 && ${#package_patterns[@]} -eq 0 ]]; then
 	if [[ $outside_count -gt 0 ]]; then
 		echo "affected-targets: changed files are outside every Bazel package; nothing to test ($outside_count files)" >&2
 	else
@@ -254,13 +325,18 @@ recover_bazel() {
 # printf through `xargs`: xargs does its own quote removal and would silently
 # undo the fix on the line it touches.
 QUERY_TIMEOUT="${AFFECTED_TARGETS_QUERY_TIMEOUT:-600}"
-echo "affected-targets: probing ${#source_labels[@]} label(s) (timeout ${QUERY_TIMEOUT}s)" >&2
+echo "affected-targets: probing ${#source_labels[@]} file label(s) (timeout ${QUERY_TIMEOUT}s)" >&2
 probe_errors=$(mktemp)
 # The ci config sets --color=yes and --curses=yes; plain diagnostics keep the
 # awk patterns below anchored to "ERROR:" and "WARNING:".
 trap 'rm -f "$probe_errors"' EXIT
 probe_rc=0
-probe_output=$(timeout "$QUERY_TIMEOUT" "${BAZEL:-bazel}" query "set($(printf '"%s" ' "${source_labels[@]}"))" --keep_going --output=label "${bazel_args[@]}" --color=no --curses=no 2>"$probe_errors") || probe_rc=$?
+probe_output=""
+if [[ ${#source_labels[@]} -gt 0 ]]; then
+	probe_output=$(timeout "$QUERY_TIMEOUT" "${BAZEL:-bazel}" query "set($(printf '"%s" ' "${source_labels[@]}"))" --keep_going --output=label "${bazel_args[@]}" --color=no --curses=no 2>"$probe_errors") || probe_rc=$?
+else
+	: >"$probe_errors"
+fi
 # Exit 3 is also used for real loading errors. Accept partial results only
 # when the missing-source diagnostic accounts for the failure.
 if [[ $probe_rc -eq 3 ]]; then
@@ -313,6 +389,11 @@ for label in "${source_labels[@]}"; do
 	fi
 done
 
+# Package patterns from changed BUILD files go straight to the test-universe
+# query: the package exists (a deleted BUILD file already fell back), and a
+# package that no longer loads fails that query, which falls back to //....
+valid_labels+=("${package_patterns[@]}")
+
 if [[ ${#valid_labels[@]} -eq 0 ]]; then
 	echo "affected-targets: $((outside_count + unreferenced)) files not referenced by any Bazel rule; nothing to test" >&2
 	exit 0
@@ -330,6 +411,14 @@ query_rc=${query_rc:-0}
 if [[ $query_rc -eq 124 ]]; then
 	echo "affected-targets: fallback to //... because the test-universe query timed out after ${QUERY_TIMEOUT}s" >&2
 	recover_bazel
+	echo "//..."
+	exit 0
+fi
+
+# A BUILD edit can break a package that depends on it. --keep_going then drops
+# that package's tests and exits 3, so run the full suite instead.
+if [[ $query_rc -eq 3 && ${#package_patterns[@]} -gt 0 ]]; then
+	echo "affected-targets: fallback to //... because the test-universe query had loading errors after a BUILD change" >&2
 	echo "//..."
 	exit 0
 fi
