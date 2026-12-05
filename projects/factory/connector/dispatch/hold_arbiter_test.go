@@ -204,6 +204,7 @@ func TestArbiterHardLimitsEscalateWithoutASession(t *testing.T) {
 		{"boundary finding", "decision", `{"blocking":[{"id":"chart/x.yaml:boundary","severity":"high"}]}`, holdruling.LimitSecurity, nil, false},
 		{"no review state", "decision", "", holdruling.LimitReview, nil, false},
 		{"incomplete review", "decision", `{"blocking":[],"incomplete":true}`, holdruling.LimitReview, nil, false},
+		{"capped boundary finding", "decision", `{"blocking":[{"id":"HL-7:goal:criterion-2","severity":"medium"}],"capped":[{"id":"chart/x.yaml:boundary","severity":"medium"}]}`, holdruling.LimitSecurity, nil, false},
 		{"invariants", "criteria", openCriterion, holdruling.LimitInvariants, []github.PullRequestFile{{Path: "projects/factory/INVARIANTS.yaml"}}, false},
 		{"review gate file", "criteria", openCriterion, holdruling.LimitHumanGate, []github.PullRequestFile{{Path: "projects/factory/REVIEW.md"}}, false},
 		{"hold label", "decision", openCriterion, holdruling.LimitHoldLabel, nil, true},
@@ -436,5 +437,55 @@ func TestJoesReleaseAbandonsAPendingRuling(t *testing.T) {
 	}
 	if n := len(v.rulingComments(wid)); n != 0 {
 		t.Fatalf("ruling comments = %d, want none", n)
+	}
+}
+
+// A held head whose review is still running gets no ruling yet: no row and
+// no send, so the hold keeps its one ruling. The completed review starts it.
+func TestArbiterWaitsForARunningReview(t *testing.T) {
+	v, wid := heldForArbiter(t, "outside-state", openCriterion)
+	v.gh.check("sha-1", "semgrep-review", 200, "") // A re-review in progress.
+	v.poll()
+	v.poll()
+	if n := len(v.arbiterSends()); n != 0 {
+		t.Fatalf("arbiter sends during the review = %d", n)
+	}
+	var rows int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM hold_ruling WHERE work_item_id=$1`, wid).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows during the review = %d, %v", rows, err)
+	}
+	v.gh.check("sha-1", "semgrep-review", 200, "failure")
+	v.gh.mu.Lock()
+	for i := range v.gh.checks["sha-1"] {
+		if v.gh.checks["sha-1"][i].Name == "semgrep-review" {
+			v.gh.checks["sha-1"][i].Text = reviewText(openCriterion)
+		}
+	}
+	v.gh.mu.Unlock()
+	v.poll()
+	if n := len(v.arbiterSends()); n != 1 {
+		t.Fatalf("arbiter sends after the review = %d, want 1", n)
+	}
+}
+
+// A held round that pushed returns to review (releasePushedHold), and a
+// pending ruling on the old head stops like it does on Joe's release.
+func TestPushedHoldAbandonsAPendingRuling(t *testing.T) {
+	v, wid := heldForArbiter(t, "decision", openCriterion)
+	v.poll()
+	task := v.kg.lastTask()
+	v.gh.push("factory/HL-7", "sha-2", "fix(test): stop the flake")
+	v.poll()
+	if w := v.work(101); w.State != store.WorkReview {
+		t.Fatalf("work = %+v, want review", w)
+	}
+	if r := v.ruling(wid); r.decision != "abandoned" {
+		t.Fatalf("ruling = %+v, want abandoned", r)
+	}
+	v.kg.mu.Lock()
+	cancelled := v.kg.tasks[task].cancelRequested
+	v.kg.mu.Unlock()
+	if !cancelled {
+		t.Fatal("the arbiter task was not cancelled")
 	}
 }

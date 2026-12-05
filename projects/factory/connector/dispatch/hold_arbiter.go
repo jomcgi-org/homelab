@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,9 @@ const (
 	maxHoldIssueText = 16000
 	// causeArbiter is a ruling the Arbiter made.
 	causeArbiter = "arbiter"
+	// limitWait is holdLimit's answer for a held head whose review is not
+	// complete yet: no limit and no ruling until a later poll.
+	limitWait = "wait"
 )
 
 // holdRuling is one row of hold_ruling.
@@ -170,9 +174,11 @@ func (e *Engine) holdLimit(ctx context.Context, b *Binding, wi *store.WorkItem, 
 	// of the held head, never from the summary's prose.
 	review := mergedReviewerCheck(&b.Review, &github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: pr.HeadSHA}}, checks)
 	if review == nil {
-		return holdruling.LimitReview, nil, nil
+		// No completed review of the held head yet, for example a re-review
+		// after an evidence change: ask again on a later poll.
+		return limitWait, nil, nil
 	}
-	blocking, gated, incomplete, ok := github.ReviewedBlockingFindings(review.Text)
+	blocking, capped, gated, incomplete, ok := github.ReviewedBlockingFindings(review.Text)
 	if !ok {
 		return holdruling.LimitReview, nil, nil
 	}
@@ -180,7 +186,13 @@ func (e *Engine) holdLimit(ctx context.Context, b *Binding, wi *store.WorkItem, 
 	for _, f := range blocking {
 		ids = append(ids, f.ID)
 	}
-	if limit := holdruling.ReviewLimit(ids, gated || strings.Contains(review.Summary, humanHoldMarker), incomplete); limit != "" {
+	// A finding deferred at the review cap is still unresolved: it counts
+	// for the limits, never for the open set.
+	all := slices.Clone(ids)
+	for _, f := range capped {
+		all = append(all, f.ID)
+	}
+	if limit := holdruling.ReviewLimit(all, gated || strings.Contains(review.Summary, humanHoldMarker), incomplete); limit != "" {
 		return limit, nil, nil
 	}
 	facts.relaxable = holdruling.Relaxable(ids, wi.IssueKey)
@@ -201,8 +213,8 @@ func (e *Engine) arbiterRelease(ctx context.Context, b *Binding, wi *store.WorkI
 	}
 	if r == nil {
 		limit, facts, err := e.holdLimit(ctx, b, wi, pr)
-		if err != nil {
-			return false, err
+		if err != nil || limit == limitWait {
+			return false, err // No row: the hold keeps its one ruling.
 		}
 		r = &holdRuling{Class: wi.BlockedClass, MessageID: fmt.Sprintf("hold-ruling/%d/%d", wi.ID, since.UnixNano()), StartedAt: e.cfg.Now(), Relaxable: []int64{}}
 		if pr != nil {
@@ -272,8 +284,8 @@ func (e *Engine) arbiterRelease(ctx context.Context, b *Binding, wi *store.WorkI
 		// The hard limits hold at the ruling too: a label or a gated file
 		// that came while the Arbiter worked sends the hold to Joe.
 		limit, facts, err := e.holdLimit(ctx, b, wi, pr)
-		if err != nil {
-			return false, err
+		if err != nil || limit == limitWait {
+			return false, err // Look again on a later poll, within the timeout.
 		}
 		if limit == "" && facts.digest != r.IssueDigest {
 			// The criterion numbers refer to the text the Arbiter read.
@@ -443,7 +455,7 @@ func limitReason(limit string) string {
 	case holdruling.LimitSecurity:
 		return "The reviewer reports a security, exposure or invariant finding."
 	case holdruling.LimitReview:
-		return "The held head has no completed, readable and complete review, so the connector cannot see which findings block."
+		return "The held head's completed review has no readable state, or it is incomplete, so the connector cannot see which findings block."
 	case holdruling.LimitIssueChanged:
 		return "The issue description changed after the connector read it for the Arbiter, so the criterion numbers may no longer match."
 	case holdruling.LimitOwnRuling:
