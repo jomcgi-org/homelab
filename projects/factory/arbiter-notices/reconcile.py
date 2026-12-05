@@ -182,10 +182,10 @@ def deliver(
     if decision == "allow_weakening" and blocked:
         decision = "suspended"
     message = f"Arbiter {decision} on https://github.com/{REPO}/pull/{row['pr']} at {row['head']}"
-    actionable = matches and (
-        not pr["merged_at"] or (merged is not None and now < merged + 86400)
-    )
+    actionable = not pr["merged_at"] or (merged is not None and now < merged + 86400)
     description = "Reply with exactly /veto within 24 hours after this head merges to open a revert PR."
+    if not pr["merged_at"] and not matches:
+        message += ". If this exact head merges, its 24-hour veto window opens."
     if not actionable:
         description = "There is no open veto window for this head."
         message += ". " + description
@@ -266,9 +266,21 @@ def poll(db, services, now, publish):
     return int(failed)
 
 
+def validate_policy(record):
+    if (
+        record.get("msg") != "arbiter enabled in observe mode"
+        or record.get("veto_window") != "24h0m0s"
+        or record.get("overturn_threshold") != 2
+        or record.get("overturn_window") != 10
+    ):
+        raise ValueError("deployed reviewer policy must be 24 hours and 2 of 10")
+
+
 def main():
     import boto3
 
+    with Path(os.environ["REVIEWER_POLICY_RECORD"]).open() as source:
+        validate_policy(json.load(source))
     db = journal(Path(os.environ["JOURNAL"]))
     bucket = boto3.resource(
         "s3",

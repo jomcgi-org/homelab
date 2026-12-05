@@ -27,6 +27,8 @@ journal, tickets, Discord posts, revert PRs and bucket suspension record.
 
 Joe must first approve the veto input and authority policy and land human-gate coverage for both files named in the [arbiter contract](../reviewer/review/arbiter.md#proposed-for-joe-to-set). The delivery owner verifies both prerequisites before enabling the timer.
 
+From the current homelab reviewer pod, save the single JSON startup log record with message `arbiter enabled in observe mode` to an operator-owned file readable by the worker. Set `REVIEWER_POLICY_RECORD` to its absolute path. Each run checks the effective veto window (24 hours), threshold (2) and decision count (10) before opening the journal. Stop the timer before changing reviewer policy and repeat this check with the new pod before restarting it.
+
 For a systemd host, install the script under `/opt/factory-arbiter-notices`
 with its boto3 virtualenv at `venv`. Install both unit files into
 `/etc/systemd/system` and the root-readable environment file at

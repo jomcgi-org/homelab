@@ -278,3 +278,43 @@ def test_reopen_and_veto_during_discord_outage():
     services.ticket.assert_called_once()
     services.revert.assert_called_once_with(pr)
     assert db.execute("SELECT notified FROM decisions").fetchone()[0] == 1
+
+
+def test_notice_before_head_is_restored():
+    db = worker.journal(":memory:")
+    db.execute(
+        "INSERT INTO decisions(key,pr,head,outcome) VALUES('k',1,'abc','uphold')"
+    )
+    services = Mock()
+    services.ticket.return_value = 12
+    pr = {"head": {"sha": "other"}, "state": "open", "merged_at": None}
+    services.pull.return_value = pr
+    assert worker.poll(db, services, 0, Mock()) == 0
+    assert "If this exact head merges" in services.notice.call_args.args[0]
+    assert (
+        "/veto within 24 hours after this head merges"
+        in services.ticket.call_args.args[2]
+    )
+    pr.update(head={"sha": "abc"}, state="closed", merged_at="2026-01-01T00:00:00Z")
+    services.veto.return_value = True
+    services.revert.return_value = 9
+    assert worker.poll(db, services, worker.timestamp(pr["merged_at"]) + 1, Mock()) == 0
+    services.ticket.assert_called_once()
+    services.revert.assert_called_once_with(pr)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("veto_window", "48h0m0s"), ("overturn_threshold", 3), ("overturn_window", 20)],
+)
+def test_activation_requires_matching_reviewer_policy(field, value):
+    record = dict(
+        msg="arbiter enabled in observe mode",
+        veto_window="24h0m0s",
+        overturn_threshold=2,
+        overturn_window=10,
+    )
+    worker.validate_policy(record)
+    record[field] = value
+    with pytest.raises(ValueError):
+        worker.validate_policy(record)
