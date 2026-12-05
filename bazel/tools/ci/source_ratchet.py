@@ -531,7 +531,12 @@ def _git_read(ref: str, path: str) -> str | None:
 def discovery_key_problem(trusted_main: str, head: str) -> str | None:
     directory = "projects/factory/chart/files/"
     receipt = _git_read(head, directory + "push-discovery.json")
-    if receipt is None or "baseline" in json.loads(receipt):
+    if receipt is None:
+        return None
+    if "baseline" in json.loads(receipt):
+        previous = _git_read(trusted_main, directory + "push-discovery.json")
+        if previous is not None and "baseline" not in json.loads(previous):
+            return "Returning to a previous binding requires a signed promotion receipt"
         return None
     # Bazel verifies the signature in isolated runfiles. Bind its PEM input
     # to a regular file in trusted history, including when the PR adds a key.

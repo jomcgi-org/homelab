@@ -251,6 +251,13 @@ actions:
           fi
 
           # ---- 2. tests ---------------------------------------------------
+          # A binding change needs a new matching receipt (reviewer_test).
+          # Compare serving pins only at promotion, after prerequisite rollouts.
+          if ! git diff --quiet "$base_ref" HEAD -- projects/factory/chart/files/push-discovery.json; then
+            bazel test --config=ci --test_env=FACTORY_DISCOVERY_PROMOTION=1 \
+              --test_arg=-k --test_arg='shared_push_binding_matches_reviewed_discovery or guarded_promotion_matches_rendered_gateway' \
+              //projects/factory/chart:reviewer_test //projects/home-cluster/platform/substrate/resources:resources_test
+          fi
           # Run the stress check on pull requests that change the dispatch
           # package. pr-checks then reports each pass count.
           if [ "${GIT_PR_NUMBER:-0}" != "0" ] && ! git diff --quiet "$scan_base...HEAD" -- projects/factory/connector/dispatch; then
