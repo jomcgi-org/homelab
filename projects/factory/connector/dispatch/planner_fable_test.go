@@ -319,6 +319,7 @@ func TestPlannerReliabilityEvidenceInput(t *testing.T) {
 func TestFableFilesReliabilityEvidence(t *testing.T) {
 	for _, tc := range []struct{ title, prefix, detail string }{
 		{"incident:apps/live/Chart.yaml:pruned", "Test seam:", "chart render test"},
+		{"conform:connector/hold:retry:wait:stop", "Confirmed bug:", "Observed retry, model predicts wait, protocol requires stop."},
 		{"conform:connector/hold:retry:stop:stop", "Confirmed bug:", "Observed retry, model predicts stop, protocol requires stop."},
 		{"conform:connector/hold:retry:stop:retry", "Model-assumption fix:", "Observed retry, model predicts stop, protocol requires retry."},
 	} {

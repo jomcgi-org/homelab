@@ -79,10 +79,8 @@ func reliabilityReport(key, title string) (ReliabilityReport, bool) {
 		r.Reason = fmt.Sprintf("Observed %s, model predicts %s, protocol requires %s.", parts[2], parts[3], parts[4])
 		if parts[2] == parts[4] {
 			r.Verdict = "FALSE_POSITIVE_OR_INTENT"
-		} else if parts[3] == parts[4] {
-			r.Verdict = "CONFIRMED_BUG"
 		} else {
-			return ReliabilityReport{}, false
+			r.Verdict = "CONFIRMED_BUG"
 		}
 	default:
 		return ReliabilityReport{}, false
