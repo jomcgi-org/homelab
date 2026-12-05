@@ -198,12 +198,17 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
 		{"different decision", "A different decision", "Documentation is published at https://example.org/doc", "", false},
 		{"previous evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://example.org/doc", false},
+		{"unknown transition", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"equivalent URL", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://EXAMPLE.ORG/doc", false},
 		{"new evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := plannerFixture(t)
-			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 4, Description: tc.description}
-			v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
+			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", StatusSince: time.Unix(1, 0), Title: "excerpt", ColumnID: 4, Description: tc.description}
+			if tc.name == "unknown transition" {
+				v.its.issues[17].StatusSince = time.Time{}
+			}
+			v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
 			if tc.answer != "" {
 				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
 				if err != nil {
@@ -214,10 +219,28 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 			if (v.its.activationCreates == 1) != tc.accepted {
 				t.Fatalf("creates %d", v.its.activationCreates)
 			}
+			wantPages := 1
+			if tc.name == "unknown transition" {
+				wantPages = 0
+			}
 			var n int
-			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != 1 {
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
 				t.Fatalf("journal count %d: %v", n, err)
 			}
 		})
+	}
+}
+
+func TestRenamedArchivedRejection(t *testing.T) {
+	v := plannerFixture(t)
+	v.its.archived = []itsaplan.Issue{{ID: 17, Identifier: "HOME-17", Title: "Rebase documentation forks", ColumnID: 4}}
+	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 17, ActorUserID: "joe-id", Body: "Cancel old plan."}}
+	_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'excerpt','Refresh forks with a documentation rebase') WHERE run_id='r'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	if v.its.activationCreates != 0 {
+		t.Fatal("renamed archived cancellation was refiled")
 	}
 }

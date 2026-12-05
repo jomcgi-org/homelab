@@ -1026,7 +1026,11 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	if err != nil {
 		return s, err
 	}
-	if err := e.refreshTriageIndex(ctx, issues, closed, s.Columns, project, &journal); err != nil {
+	indexed, err := e.withArchivedCancellations(ctx, issues, s.Columns, &journal)
+	if err != nil {
+		return s, err
+	}
+	if err := e.refreshTriageIndex(ctx, indexed, closed, s.Columns, project, &journal); err != nil {
 		return s, err
 	}
 	index, needsSummary, err := e.readTriageIndex(ctx)

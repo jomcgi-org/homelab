@@ -71,9 +71,12 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 	if status != "Canceled" && status != "Backlog" {
 		return "", nil
 	}
+	if status == "Canceled" && i.StatusSince.IsZero() {
+		return "Canceled in tracker; rationale unavailable.", nil
+	}
 	var reason string
 	err := e.st.DB.QueryRowContext(ctx, `SELECT joe_words FROM joe_decision WHERE issue_key=$1 AND state='done' AND joe_words<>'' AND
- ((field='cancel' AND $2='Canceled') OR (field='defer' AND $2='Backlog' AND new_value=$3)) ORDER BY id DESC LIMIT 1`, i.Identifier, status, i.StartDate).Scan(&reason)
+ ((field='cancel' AND $2='Canceled' AND field_written_at >= $4) OR (field='defer' AND $2='Backlog' AND new_value=$3)) ORDER BY id DESC LIMIT 1`, i.Identifier, status, i.StartDate, i.StatusSince).Scan(&reason)
 	if err == nil {
 		return reason, nil
 	}
@@ -128,6 +131,25 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 	return "", nil
 }
 
+// Board rows take precedence if an issue moves while the archive is read.
+func (e *Engine) withArchivedCancellations(ctx context.Context, board []itsaplan.Issue, columns map[int64]string, journal *triageRead) ([]itsaplan.Issue, error) {
+	archive, err := readTriage(ctx, journal, "archive", "HOME", func() ([]itsaplan.Issue, error) { return e.its.ArchivedIssues(ctx, "HOME") })
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	for _, issue := range board {
+		seen[issue.ID] = true
+	}
+	for _, issue := range archive {
+		if !seen[issue.ID] && columns[issue.ColumnID] == "Canceled" {
+			board = append(board, issue)
+			seen[issue.ID] = true
+		}
+	}
+	return board, nil
+}
+
 // refreshTriageIndex writes the itsaplan fields of every open issue and
 // retains canceled issues for proposal checks. Rejection reasons occupy the
 // embargo-filtered summary column while the decision applies.
@@ -142,7 +164,7 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 	var ids []int64
 	var reasons []string
 	for _, i := range issues {
-		if i.ArchivedAt != nil {
+		if i.ArchivedAt != nil && columns[i.ColumnID] != "Canceled" {
 			continue
 		}
 		reason, err := e.rejectionReason(ctx, project, i, columns[i.ColumnID], journal)

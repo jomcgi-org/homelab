@@ -39,9 +39,9 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[3] = &itsaplan.Issue{ID: 3, Identifier: "HOME-3", Title: "Joe's", ColumnID: 1, Priority: priority("low"), AssigneeUserID: joe}
 	v.its.issues[4] = &itsaplan.Issue{ID: 4, Identifier: "HOME-4", Title: "Done", ColumnID: 3}
-	v.its.issues[18] = &itsaplan.Issue{ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}
+	v.its.archived = []itsaplan.Issue{{StatusSince: time.Unix(1, 0), ID: 18, Identifier: "HOME-18", Title: "Earlier idea", ColumnID: 4}}
 	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5}
-	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {IssueID: 19, ActorUserID: joe, Body: "Wait until the upstream release."}}
+	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {IssueID: 19, ActorUserID: joe, Body: "Wait until the upstream release."}}
 	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)

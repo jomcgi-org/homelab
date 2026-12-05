@@ -181,14 +181,19 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 		tracked[t.Fingerprint] = t.Issue
 	}
 	journal := triageRead{engine: e, message: "admission/" + run}
+	issues, err = e.withArchivedCancellations(ctx, issues, columns, &journal)
+	if err != nil {
+		return nil, err
+	}
 	for _, is := range issues {
-		if is.ArchivedAt != nil || columns[is.ColumnID] == "Done" {
+		if (is.ArchivedAt != nil && columns[is.ColumnID] != "Canceled") || columns[is.ColumnID] == "Done" {
 			continue
 		}
 		for _, p := range items {
 			marker := tracked[p.Fingerprint] == is.Identifier || strings.Contains(is.Description, planner.FingerprintMarker(p.Fingerprint))
 			namesIssue := namesAny(p.Title+" "+p.Body+" "+strings.Join(p.Evidence, " "), []string{is.Identifier})
-			if !marker && !namesIssue && !strings.EqualFold(strings.TrimSpace(is.Title), strings.TrimSpace(p.Title)) && (p.Override == nil || p.Override.Issue != is.Identifier) {
+			related := (columns[is.ColumnID] == "Canceled" || columns[is.ColumnID] == "Backlog") && p.SharesRejectedWork(is.Title, is.Description)
+			if !related && !marker && !namesIssue && !strings.EqualFold(strings.TrimSpace(is.Title), strings.TrimSpace(p.Title)) && (p.Override == nil || p.Override.Issue != is.Identifier) {
 				continue
 			}
 			reason, err := e.rejectionReason(ctx, project, is, columns[is.ColumnID], &journal)

@@ -33,6 +33,62 @@ type Proposal struct {
 	Cause  string `json:",omitempty"`
 }
 
+var sourceURL = regexp.MustCompile(`(?i)https://[^[:space:]<>"'()\[\]\\]+`)
+
+// sourceIdentity compares the resource, preserving path case and query values.
+func sourceIdentity(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	u.Fragment = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String()
+}
+
+func citedSources(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, raw := range sourceURL.FindAllString(text, -1) {
+		if id := sourceIdentity(strings.TrimRight(raw, ".,;:!?")); id != "" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// SharesRejectedWork also checks source citations and distinctive title terms
+// in the proposed title and body when the rejected key and marker are absent.
+func (p Proposal) SharesRejectedWork(title, description string) bool {
+	sources := citedSources(description)
+	for _, link := range p.Evidence {
+		if sources[sourceIdentity(link)] {
+			return true
+		}
+	}
+	words := func(text string) map[string]bool {
+		out := map[string]bool{}
+		for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement ", " "+word+" ") {
+				continue
+			}
+			out[strings.TrimSuffix(word, "s")] = true
+		}
+		return out
+	}
+	old, next := words(title), words(p.Title+" "+p.Body)
+	shared := 0
+	for w := range old {
+		if next[w] {
+			shared++
+		}
+	}
+	return shared >= 2 && shared*3 >= len(old)*2
+}
+
 // AnswersRejection binds an override to the current decision and a cited
 // source absent from the rejected issue and its rationale.
 func (p Proposal) AnswersRejection(key, rationale, description string) bool {
@@ -40,8 +96,11 @@ func (p Proposal) AnswersRejection(key, rationale, description string) bool {
 	if o == nil || o.Issue != key || o.Rationale != rationale {
 		return false
 	}
+	previous := citedSources(description + " " + rationale)
+	cited := citedSources(o.Reason)
 	for _, link := range p.Evidence {
-		if strings.Contains(o.Reason, link) && !strings.Contains(description, link) && !strings.Contains(rationale, link) && len(strings.Fields(strings.ReplaceAll(o.Reason, link, ""))) >= 4 {
+		id := sourceIdentity(link)
+		if cited[id] && !previous[id] && len(strings.Fields(sourceURL.ReplaceAllString(o.Reason, ""))) >= 4 {
 			return true
 		}
 	}
