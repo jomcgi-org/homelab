@@ -22,7 +22,9 @@ import yaml
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[3]
 _CHART = Path(os.environ.get("FACTORY_CHART", _HERE.parent / "Chart.yaml")).parent
-_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _ROOT / "projects/factory/deploy/values.yaml"))
+_DEPLOY = Path(
+    os.environ.get("DEPLOY_VALUES", _ROOT / "projects/factory/deploy/values.yaml")
+)
 _GOLDEN = Path(os.environ.get("GATE_CONFIG", _HERE / "gate_config.json"))
 _HELM = os.environ.get("HELM_BIN", "helm")
 
@@ -79,7 +81,9 @@ def gate_config() -> dict:
         },
         "connector": {"bindings": _bindings(connector["bindings"], _CONNECTOR_ROUTINE)},
         "broker": {"github": c["factory-broker"].get("github")},
-        "reviewBroker": {"githubReview": c["factory-review-broker"].get("githubReview")},
+        "reviewBroker": {
+            "githubReview": c["factory-review-broker"].get("githubReview")
+        },
     }
 
 

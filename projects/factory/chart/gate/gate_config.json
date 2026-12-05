@@ -26,9 +26,7 @@
           "appId": 5758326,
           "name": "factory review"
         },
-        "trustedReviewers": [
-          "jomcgi"
-        ]
+        "trustedReviewers": ["jomcgi"]
       }
     ]
   },
@@ -63,9 +61,7 @@
           "**/charts/*.tgz",
           "projects/home-cluster/platform/*/resources/upstream/*.yaml"
         ],
-        "humanApprovers": [
-          "jomcgi"
-        ],
+        "humanApprovers": ["jomcgi"],
         "itsaplanProject": "HOME",
         "name": "homelab",
         "owner": "jomcgi-org",
@@ -77,10 +73,7 @@
           }
         ],
         "reviewAfterChecks": true,
-        "reviewAuthors": [
-          "jomcgi",
-          "jomcgi-factory[bot]"
-        ]
+        "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"]
       }
     ],
     "checkName": "factory review",
