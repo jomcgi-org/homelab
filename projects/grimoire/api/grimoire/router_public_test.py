@@ -291,6 +291,24 @@ class TestAdventures:
         r = client.get("/api/grimoire/adventures/nope")
         assert r.status_code == 404
 
+    def test_detail_roster_excludes_non_global_entity(self, session, client):
+        """A campaign-private entity (is_global=False) mentioned inside the
+        adventure's chunk range must not appear in the public roster."""
+        seed = seed_adventures(session)
+        session.add(
+            Entity(id="e-secret", entity_type="npc", name="Secret NPC", is_global=False)
+        )
+        session.commit()
+        session.add(
+            ChunkEntityMention(chunk_id=seed.chunks[0].id, entity_id="e-secret")
+        )
+        session.commit()
+        r = client.get(f"/api/grimoire/adventures/{seed.adv1.id}")
+        assert r.status_code == 200
+        body = r.json()
+        assert [e["name"] for e in body["entities"]] == ["Fistandia"]
+        assert "Secret NPC" not in r.text
+
 
 class TestBooksAndSections:
     def test_no_campaign_param_needed(self, session, client):
@@ -431,6 +449,80 @@ class TestCopyrightGate:
         rows = {b["book_id"]: b for b in client.get("/api/grimoire/books").json()}
         assert rows["mm"]["copyrighted_content"] is False
         assert rows["cos"]["copyrighted_content"] is True
+
+    def _seed_mixed_mentions(self, session):
+        """One global entity mentioned in an open book (mm), a copyrighted
+        book (cos) and a chunk with no book row (ghost). Every chunk content
+        holds the search needle "zorblax"."""
+        session.add(
+            Book(id="mm", display_name="Monster Manual", copyrighted_content=False)
+        )
+        session.add(Book(id="cos", display_name="Curse of Strahd"))
+        open_chunk = _chunk(
+            session,
+            book_id="mm",
+            chunk_ref="r0",
+            content="Open text about zorblax.",
+            seq=0,
+            section_path="Monsters/Zorblax",
+        )
+        closed_chunk = _chunk(
+            session,
+            book_id="cos",
+            chunk_ref="r0",
+            content="Closed text about zorblax.",
+            seq=0,
+            section_path="Chapter 1",
+        )
+        orphan_chunk = _chunk(
+            session,
+            book_id="ghost",
+            chunk_ref="r0",
+            content="Unclassified text about zorblax.",
+            seq=0,
+        )
+        session.add(Entity(id="e-zorblax", entity_type="creature", name="Zorblax"))
+        session.commit()
+        session.add_all(
+            [
+                ChunkEntityMention(
+                    chunk_id=c.id, entity_id="e-zorblax", mention_text="zorblax"
+                )
+                for c in (open_chunk, closed_chunk, orphan_chunk)
+            ]
+        )
+        session.commit()
+        return SimpleNamespace(
+            open=open_chunk, closed=closed_chunk, orphan=orphan_chunk
+        )
+
+    def test_mentions_withhold_copyrighted_preview(self, session, client):
+        seed = self._seed_mixed_mentions(session)
+        r = client.get("/api/grimoire/entities/e-zorblax/mentions")
+        assert r.status_code == 200
+        by_chunk = {m["chunk_id"]: m for m in r.json()}
+        assert set(by_chunk) == {seed.open.id, seed.closed.id, seed.orphan.id}
+        assert by_chunk[seed.open.id]["preview"] == "Open text about zorblax."
+        # Copyrighted and unclassified books keep the source row (book,
+        # section) but carry no text.
+        assert by_chunk[seed.closed.id]["preview"] is None
+        assert by_chunk[seed.closed.id]["section_path"] == "Chapter 1"
+        assert by_chunk[seed.orphan.id]["preview"] is None
+        assert "Closed text" not in r.text
+        assert "Unclassified text" not in r.text
+
+    def test_search_lore_withholds_copyrighted_preview(self, session, client):
+        seed = self._seed_mixed_mentions(session)
+        r = client.get("/api/grimoire/search?q=zorblax")
+        assert r.status_code == 200
+        by_chunk = {hit["chunk_id"]: hit for hit in r.json()["lore"]}
+        assert set(by_chunk) == {seed.open.id, seed.closed.id, seed.orphan.id}
+        assert by_chunk[seed.open.id]["preview"] == "Open text about zorblax."
+        assert by_chunk[seed.closed.id]["preview"] is None
+        assert by_chunk[seed.closed.id]["display_name"] == "Curse of Strahd"
+        assert by_chunk[seed.orphan.id]["preview"] is None
+        assert "Closed text" not in r.text
+        assert "Unclassified text" not in r.text
 
 
 class TestEntities:
