@@ -3328,6 +3328,10 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 	switch {
 	case err == nil:
 		return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
+	case p.Once && errors.Is(err, itsaplan.ErrBeforeSend):
+		if clearErr := e.st.OutboxSendCleared(ctx, it.ID); clearErr != nil {
+			return errors.Join(err, clearErr)
+		}
 	case e.refused(ctx, it, err):
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, clip(err.Error(), maxErrorText))
 	case p.Once && notCreated(err):

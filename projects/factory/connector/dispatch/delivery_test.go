@@ -3264,6 +3264,44 @@ func TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome(t *testing.T) {
 	}
 }
 
+func TestOnceCommentRetriesAfterFirstAttemptJournalFailure(t *testing.T) {
+	v := newDeliveryEnv(t)
+	_, err := v.st.DB.Exec(`ALTER TABLE outbox ADD CONSTRAINT fail_journal
+		CHECK (dedupe_key <> 'journal-test' OR first_attempt_at IS NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.st.DB.Exec(`INSERT INTO outbox(kind,dedupe_key,payload,next_attempt_at)
+		VALUES ('comment','journal-test','{"issueId":101,"body":"journal retry","once":true}', $1)`, v.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	var retryable bool
+	if err := v.st.DB.QueryRow(`SELECT tries = 1 AND send_started_at IS NULL AND abandoned_at IS NULL
+		AND first_attempt_at IS NULL FROM outbox WHERE dedupe_key='journal-test'`).Scan(&retryable); err != nil || !retryable {
+		t.Fatalf("retryable = %v, err = %v", retryable, err)
+	}
+	if _, err := v.st.DB.Exec(`ALTER TABLE outbox DROP CONSTRAINT fail_journal`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	var delivered bool
+	if err := v.st.DB.QueryRow(`SELECT first_attempt_at IS NOT NULL AND delivered_at IS NOT NULL
+		FROM outbox WHERE dedupe_key='journal-test'`).Scan(&delivered); err != nil || !delivered {
+		t.Fatalf("measured and delivered = %v, err = %v", delivered, err)
+	}
+	var posted int
+	for _, comment := range v.its.Comments() {
+		if comment.body == "journal retry" {
+			posted++
+		}
+	}
+	if posted != 1 {
+		t.Fatalf("posted %d copies after retry, want 1", posted)
+	}
+}
+
 func TestIdleRoundCommentRetriesARequestThatCreatedNothing(t *testing.T) {
 	for name, refusal := range map[string]error{
 		"dial":           &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},

@@ -1785,7 +1785,8 @@ func (s *Store) DueOutboxDepth(ctx context.Context, now time.Time, includeRetain
 func (s *Store) DueOutboxPage(ctx context.Context, now time.Time, limit int, includeRetain bool, after, through int64) ([]*OutboxItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, kind, dedupe_key, coalesce(run_id, 0), coalesce(agent_key, ''), payload, tries,
-			send_started_at IS NOT NULL, first_attempt_at IS NULL AND tries = 0
+			send_started_at IS NOT NULL, first_attempt_at IS NULL AND created_at >=
+				(SELECT applied_at FROM schema_migrations WHERE version = 'HOME-1718_outbox_first_attempt')
 		FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
 		AND ($3 OR kind <> 'retain') AND id > $4 AND id <= $5
 		ORDER BY id LIMIT $2`, now, limit, includeRetain, after, through)
