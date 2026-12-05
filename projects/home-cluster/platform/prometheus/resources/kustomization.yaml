@@ -42,6 +42,7 @@ configMapGenerator:
       - rules/discord-gateway.yml
       - rules/egress-scan.yml
       - rules/etcd-snapshots.yml
+      - rules/factory-connector-writer.yml
       - rules/factory-connector.yml
       - rules/factory-delivery.yml
       - rules/factory-dispatch.yml

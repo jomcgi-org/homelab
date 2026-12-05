@@ -1871,7 +1871,9 @@ emptyDir: a restart forgets them.
 | [FactoryCodexQuotaExhausted](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaLow](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaReadingStale](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryConnectorNoWriter](https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter) | [factory-connector-writer](platform/prometheus/resources/rules/factory-connector-writer.md) |
 | [FactoryConnectorStalled](https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryConnectorWriterFlapping](https://factory-runbooks.jomcgi.dev/FactoryConnectorWriterFlapping) | [factory-connector-writer](platform/prometheus/resources/rules/factory-connector-writer.md) |
 | [FactoryEgressIPChanged](https://factory-runbooks.jomcgi.dev/FactoryEgressIPChanged) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
 | [FactoryHealthStale](https://factory-runbooks.jomcgi.dev/FactoryHealthStale) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
 | [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |

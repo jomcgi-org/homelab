@@ -123,3 +123,5 @@ configMapGenerator:
       - runbooks/CloudflareCredentialRefused.json
       - runbooks/ArgoCDAppStuck.json
       - runbooks/FactoryItsaplanOutage.json
+      - runbooks/FactoryConnectorNoWriter.json
+      - runbooks/FactoryConnectorWriterFlapping.json

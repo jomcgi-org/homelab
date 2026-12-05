@@ -157,6 +157,10 @@ def assert_inhibitions_and_quota_route(config):
             "target_matchers": ['alertname="AteFilesystemFilling"'],
             "equal": ["node", "mount"],
         },
+        {
+            "source_matchers": ['alertname="FactoryConnectorNoWriter"'],
+            "target_matchers": ['alertname="FactoryConnectorWriterFlapping"'],
+        },
     ]
     # A grant out of quota sends once per notification log retention, not
     # every 12 h.

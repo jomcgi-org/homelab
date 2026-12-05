@@ -1,0 +1,42 @@
+groups:
+  # The connector does all factory dispatch while it holds the writer lock.
+  # factory_connector_writer_epoch is 0 until a process holds the lock and
+  # again after it releases it, so "no pod above 0" means no writer. On
+  # 2026-12-05 a migration failed at startup and no writer ran from 01:05Z to
+  # 04:05Z. No alert fired: the dispatch alerts read connector metrics that
+  # were absent, and PodCrashLooping and WorkloadUnavailable restarted their
+  # wait each time the pod was briefly ready (HOME-1749).
+  - name: factory-connector-writer
+    rules:
+      - record: factory_connector:writer_held:max
+        # Absent counts as no writer: a crashed pod exports nothing.
+        expr: (max(factory_connector_writer_epoch{job="factory-connector"}) or vector(0)) > bool 0
+      # Normal rollouts left no writer for 1 to 7 minutes in 48 h of history.
+      - alert: FactoryConnectorNoWriter
+        expr: factory_connector:writer_held:max == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No connector has held the writer lock for 10 minutes, so the factory dispatches nothing"
+          action: "Read the connector pod's last exit message and fix the start failure it names."
+          graph: "factory_connector:writer_held:max"
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter"
+      # A crash loop that holds the lock for a few minutes between restarts
+      # resets the 10-minute wait above. On 2026-12-03 from 05:40Z the writer
+      # was down about 5 of every 9 minutes for over 2 hours. In 48 h of
+      # history only that incident and the 12-05 outage held the writer for
+      # less than 70% of an hour.
+      - alert: FactoryConnectorWriterFlapping
+        expr: avg_over_time(factory_connector:writer_held:max[1h]) < 0.7
+        for: 10m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A connector held the writer lock for {{ $value | humanizePercentage }} of the last hour, below 70%'
+          action: "Read the connector pod's last exit message and restart count; fix the repeated exit it names."
+          graph: "avg_over_time(factory_connector:writer_held:max[1h])"
+          threshold: "0.7"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorWriterFlapping"
