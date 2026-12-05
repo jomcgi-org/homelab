@@ -395,7 +395,11 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
     docs = _render(["connector.image.digest=sha256:" + "c" * 64])
     deploy = _in(docs, "Deployment", _NS, "factory-connector")
     assert deploy["spec"]["replicas"] == 1
-    assert deploy["spec"]["strategy"] == {"type": "Recreate"}
+    # A new pod that cannot start leaves the old writer running (HOME-1748).
+    assert deploy["spec"]["strategy"] == {
+        "type": "RollingUpdate",
+        "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0},
+    }
     pod = deploy["spec"]["template"]["spec"]
     assert [c["name"] for c in pod["containers"]] == ["runbook-owner", "connector"]
     # The sidecar holds the kagent token, the fence certificate and its own
@@ -427,6 +431,9 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
     # Health is served before migrations; a slow first one must not trip
     # liveness.
     assert c["startupProbe"]["httpGet"] == {"path": "/healthz", "port": "metrics"}
+    assert c["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "metrics"}
+    # Ready means "can take over": config, migrations and startup passed.
+    assert c["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "metrics"}
     assert (
         c["startupProbe"]["failureThreshold"] * c["startupProbe"]["periodSeconds"]
         >= 300

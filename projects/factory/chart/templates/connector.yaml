@@ -1,7 +1,7 @@
 {{- if .Values.connector.enabled }}
 {{- /*
-The connector (ARCHITECTURE.md, "Connector"): one replica, Recreate, with a
-Postgres advisory lock as its writer fence. It claims itsaplan runs with the
+The connector (ARCHITECTURE.md, "Connector"): one replica, rolled out beside
+the old pod, with a Postgres advisory lock as its writer fence. It claims itsaplan runs with the
 coding agents' keys, sends them to the repository binding's kagent Agent as
 its own ServiceAccount, and delivers the pushed branch as a pull request with
 GitHub tokens the broker mints for that ServiceAccount.
@@ -263,11 +263,18 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  # One writer: the advisory lock fences a second process, and Recreate keeps
-  # a rollout from waiting on it.
+  # One writer: the advisory lock fences a second process. A rollout starts
+  # the new pod beside the old one and stops the old pod only once the new
+  # one is ready (/readyz: config, migrations and startup passed). A new pod
+  # that cannot start leaves the old writer running (HOME-1748). The ready
+  # standby waits for the lock, which the old pod releases when it stops.
+  # Migrations therefore run while the old code is live: keep them additive.
   replicas: 1
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       {{- include "factory.connectorSelector" . | nindent 6 }}
@@ -400,7 +407,7 @@ spec:
             failureThreshold: 30
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: metrics
             periodSeconds: 10
           livenessProbe:

@@ -196,6 +196,8 @@ func run(log *slog.Logger) error {
 		return eng.RefreshDispatchMetrics(ctx, snapshot)
 	}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	var ready readiness
+	mux.Handle("/readyz", &ready)
 	srv := &http.Server{Addr: cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -206,10 +208,12 @@ func run(log *slog.Logger) error {
 
 	keys := cfg.File.KeyFiles()
 	if err := keys.WaitForKeys(ctx, 30*time.Second, func(missing []string) {
+		ready.set(phaseWaitingKeys)
 		log.Info("waiting for itsaplan API keys", "missing", missing)
 	}); err != nil {
 		return err
 	}
+	ready.set(phaseStarting)
 
 	st, err := store.Open(cfg.DatabaseURL)
 	if err != nil {
@@ -480,8 +484,11 @@ func run(log *slog.Logger) error {
 		return nil
 	}
 
-	// Wait for the writer lock: during a Recreate rollout the old pod may
-	// still hold it.
+	// Startup succeeded: the pod is ready as a standby, so a rollout stops
+	// the old pod, which releases the lock (HOME-1748).
+	ready.set(phaseStandby)
+	// Wait for the writer lock: during a rollout the old pod holds it until it
+	// stops.
 	for {
 		ok, err := eng.Acquire(ctx)
 		if err != nil {
@@ -500,6 +507,7 @@ func run(log *slog.Logger) error {
 	defer eng.Release()
 	dispatchMetrics.Store(eng)
 	defer dispatchMetrics.Store(nil)
+	ready.set(phaseWriter)
 	log.Info("writer acquired", "epoch", eng.Epoch(), "holder", cfg.Holder)
 
 	// Leases are kept by their own loop so a slow call in a tick cannot let

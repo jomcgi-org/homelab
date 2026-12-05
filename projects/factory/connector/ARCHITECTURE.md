@@ -46,8 +46,11 @@ stateDiagram-v2
 
 ## Work items and writer ownership
 
-Go, built with rules_go and apko, one replica with `Recreate` and a Postgres
-advisory lock. Each takeover increments a writer epoch, and every external
+Go, built with rules_go and apko, one replica and a Postgres advisory lock.
+A rollout starts the new pod beside the old one and stops the old pod only
+when the new pod is ready (`/readyz`: config, migrations and startup passed),
+so a new pod that cannot start leaves the old writer running (HOME-1748).
+Migrations run while the old code is live, so they stay additive. Each takeover increments a writer epoch, and every external
 side effect checks it first. The epoch check runs on the lock's own
 connection, so a lost session also fails it. kagent guarantees one non-quiescent task per
 session and one execution per actor, which keeps one writer per worktree.
