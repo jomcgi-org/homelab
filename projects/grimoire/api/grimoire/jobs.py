@@ -316,15 +316,60 @@ async def grimoire_embed_play(session: Session) -> None:
 # end keeps queueing while nothing claims.
 
 DEFAULT_FACT_TIMEOUT_SECONDS = 300.0
+# Cap on the response body of the fact endpoint (untrusted). The hub had none.
+MAX_FACT_RESPONSE_BYTES = 1_048_576
 
 
-def _fact_limit() -> int:
-    raw = os.environ.get("GRIMOIRE_FACT_LIMIT", "0")
+class FactResponseTooLarge(ValueError):
+    """The endpoint sent more than MAX_FACT_RESPONSE_BYTES."""
+
+
+def _fact_settings() -> tuple[int, str, str, float] | None:
+    """Read every setting before any claim. A malformed value stops the run.
+
+    Returns None while the job is off: the limit is 0, or no endpoint or model
+    is set.
+    """
+    raw_limit = os.environ.get("GRIMOIRE_FACT_LIMIT", "0")
+    raw_timeout = os.environ.get(
+        "GRIMOIRE_FACT_TIMEOUT", str(DEFAULT_FACT_TIMEOUT_SECONDS)
+    )
+    base_url = os.environ.get("GRIMOIRE_FACT_BASE_URL", "")
+    model = os.environ.get("GRIMOIRE_FACT_MODEL", "")
     try:
-        return max(int(raw), 0)
+        limit = int(raw_limit)
     except ValueError:
-        logger.warning("grimoire_extract_facts: invalid GRIMOIRE_FACT_LIMIT %r", raw)
-        return 0
+        raise ValueError("GRIMOIRE_FACT_LIMIT must be an integer") from None
+    try:
+        timeout = float(raw_timeout)
+    except ValueError:
+        timeout = 0.0
+    if limit < 0:
+        raise ValueError("GRIMOIRE_FACT_LIMIT must not be negative")
+    if not 0 < timeout < float("inf"):
+        raise ValueError("GRIMOIRE_FACT_TIMEOUT must be a positive number of seconds")
+    if base_url and not base_url.startswith(("http://", "https://")):
+        raise ValueError("GRIMOIRE_FACT_BASE_URL must be an http or https URL")
+    if limit == 0:
+        logger.info("grimoire_extract_facts: GRIMOIRE_FACT_LIMIT is 0, claims are off")
+        return None
+    if not base_url or not model:
+        logger.warning(
+            "grimoire_extract_facts: GRIMOIRE_FACT_BASE_URL or GRIMOIRE_FACT_MODEL "
+            "unset, skipping run"
+        )
+        return None
+    return limit, base_url, model, timeout
+
+
+def _provider_fault(exc: Exception) -> bool:
+    """A fault of the endpoint or its credential, not of one job."""
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return code >= 500 or code in (401, 403, 429)
+    return isinstance(exc, httpx.TransportError)
 
 
 def _claim_fact_job(holder: str) -> tuple[str, str, str, str] | None:
@@ -333,11 +378,10 @@ def _claim_fact_job(holder: str) -> tuple[str, str, str, str] | None:
 
     with Session(get_engine()) as session:
         job = fact_extraction.claim_job(session, holder)
-        if job is None:
-            return None
-        claimed = (job.name, job.campaign_id, job.session_id, job.viewer_key)
+        claimed = job and (job.name, job.campaign_id, job.session_id, job.viewer_key)
+        # Commit without a claim too: the claim can mark abandoned jobs failed.
         session.commit()
-        return claimed
+        return claimed or None
 
 
 def _fact_prompt(campaign_id: str, session_id: str, viewer_key: str) -> str:
@@ -371,17 +415,29 @@ def _fail_fact_job(name: str, holder: str, reason: str) -> str:
         return status
 
 
-async def _fact_completion(base_url: str, model: str, prompt: str) -> str:
-    """One tool-free chat completion. The request carries no tool definitions."""
+def _release_fact_job(name: str, holder: str, reason: str) -> None:
+    from grimoire import fact_extraction
+    from grimoire.db import engine as get_engine
+
+    with Session(get_engine()) as session:
+        fact_extraction.release_job(session, name, holder, reason)
+        session.commit()
+
+
+async def _fact_completion(
+    base_url: str, model: str, prompt: str, timeout: float, *, transport=None
+) -> str:
+    """One tool-free chat completion. The request carries no tool definitions.
+
+    The body is read as a stream and refused past MAX_FACT_RESPONSE_BYTES.
+    """
     import httpx
 
     credential = os.environ.get("GRIMOIRE_FACT_API_KEY", "")
     headers = {"Authorization": f"Bearer {credential}"} if credential else {}
-    timeout = float(
-        os.environ.get("GRIMOIRE_FACT_TIMEOUT", str(DEFAULT_FACT_TIMEOUT_SECONDS))
-    )
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(  # base_url is a config value, not user input
+    async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+        async with client.stream(  # base_url is a config value, not user input
+            "POST",
             base_url,
             json={
                 "model": model,
@@ -389,9 +445,17 @@ async def _fact_completion(base_url: str, model: str, prompt: str) -> str:
                 "temperature": 0,
             },
             headers=headers,
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
+        ) as resp:
+            resp.raise_for_status()
+            body = bytearray()
+            async for chunk in resp.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_FACT_RESPONSE_BYTES:
+                    raise FactResponseTooLarge("fact response is over the size cap")
+    content = json.loads(body)["choices"][0]["message"]["content"]
+    if not isinstance(content, str):
+        raise TypeError("fact response content is not text")
+    return content
 
 
 async def grimoire_extract_facts(session: Session) -> None:
@@ -399,26 +463,26 @@ async def grimoire_extract_facts(session: Session) -> None:
 
     The run stops without a claim unless GRIMOIRE_FACT_LIMIT is positive and
     GRIMOIRE_FACT_BASE_URL (a chat completions URL) and GRIMOIRE_FACT_MODEL are
-    set. GRIMOIRE_FACT_API_KEY is optional. A failed attempt records only the
-    exception type, because the queue row must stay free of campaign text.
+    set. GRIMOIRE_FACT_API_KEY is optional. A malformed setting raises before
+    any claim. A failed attempt records only the exception type, because the
+    queue row must stay free of campaign text.
+
+    When the endpoint fails before any call of this run succeeded (no
+    connection, 5xx, 429, 401 or 403), the fault is not the job's: the claim
+    goes back uncounted and the run stops.
     """
     import uuid
 
-    limit = _fact_limit()
-    base_url = os.environ.get("GRIMOIRE_FACT_BASE_URL", "")
-    model = os.environ.get("GRIMOIRE_FACT_MODEL", "")
-    if limit < 1:
-        logger.info("grimoire_extract_facts: GRIMOIRE_FACT_LIMIT is 0, claims are off")
+    from grimoire.fact_extraction import ClaimLost
+
+    settings = _fact_settings()
+    if settings is None:
         return None
-    if not base_url or not model:
-        logger.warning(
-            "grimoire_extract_facts: GRIMOIRE_FACT_BASE_URL or GRIMOIRE_FACT_MODEL "
-            "unset, skipping run"
-        )
-        return None
+    limit, base_url, model, timeout = settings
 
     holder = uuid.uuid4().hex
     done = failed = 0
+    endpoint_answered = False
     for _ in range(limit):
         claimed = await asyncio.to_thread(_claim_fact_job, holder)
         if claimed is None:
@@ -426,21 +490,36 @@ async def grimoire_extract_facts(session: Session) -> None:
         name = claimed[0]
         try:
             prompt = await asyncio.to_thread(_fact_prompt, *claimed[1:])
-            result_text = await _fact_completion(base_url, model, prompt)
+            result_text = await _fact_completion(base_url, model, prompt, timeout)
+            endpoint_answered = True
             summary = await asyncio.to_thread(
                 _apply_fact_result, name, holder, result_text
             )
         except Exception as exc:
-            failed += 1
-            status = await asyncio.to_thread(
-                _fail_fact_job, name, holder, type(exc).__name__
-            )
+            reason = type(exc).__name__
+            stop = _provider_fault(exc) and not endpoint_answered
+            try:
+                if isinstance(exc, ClaimLost):
+                    status = "lost"
+                elif stop:
+                    await asyncio.to_thread(_release_fact_job, name, holder, reason)
+                    status = "released"
+                else:
+                    failed += 1
+                    status = await asyncio.to_thread(
+                        _fail_fact_job, name, holder, reason
+                    )
+            except ClaimLost:
+                # Another run holds the job now. Its row is not ours to change.
+                status = "lost"
             logger.warning(
-                "grimoire_extract_facts: %s failed (%s), job %s",
-                name,
-                type(exc).__name__,
-                status,
+                "grimoire_extract_facts: %s failed (%s), job %s", name, reason, status
             )
+            if stop:
+                logger.warning(
+                    "grimoire_extract_facts: the endpoint is at fault, stopping the run"
+                )
+                break
             continue
         done += 1
         logger.info("grimoire_extract_facts: %s %s", name, summary)

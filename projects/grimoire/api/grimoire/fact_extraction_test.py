@@ -8,14 +8,19 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from grimoire import db, fact_extraction, jobs
+from grimoire.character_facts import build_fact_payload
 from grimoire.fact_extraction import (
     EXTRACTION_VERSION,
     JOB_KIND,
     MAX_ATTEMPTS,
+    MAX_FACTS,
+    MAX_RESULT_CHARS,
+    MAX_STATEMENT_CHARS,
     FactExtractionInvalid,
     build_fact_prompt,
     enqueue_session_facts,
@@ -28,6 +33,7 @@ from grimoire.models import (
     CharacterFact,
     FactExtractionJob,
     GameSession,
+    Note,
     PlayerCharacter,
     SessionEvent,
 )
@@ -59,20 +65,21 @@ def play(tmp_path, monkeypatch):
             game = GameSession(campaign_id=campaign.id, status="ended")
             session.add_all([*characters, game])
             session.flush()
+            players = [
+                CampaignMember(
+                    campaign_id=campaign.id,
+                    app_user_id=user.id,
+                    role="player",
+                    player_character_id=character.id,
+                )
+                for user, character in zip(users[1:3], characters)
+            ]
             session.add_all(
                 [
                     CampaignMember(
                         campaign_id=campaign.id, app_user_id=users[0].id, role="dm"
                     ),
-                    *(
-                        CampaignMember(
-                            campaign_id=campaign.id,
-                            app_user_id=user.id,
-                            role="player",
-                            player_character_id=character.id,
-                        )
-                        for user, character in zip(users[1:3], characters)
-                    ),
+                    *players,
                     # A player without a character is not a viewer.
                     CampaignMember(
                         campaign_id=campaign.id, app_user_id=users[3].id, role="player"
@@ -95,6 +102,8 @@ def play(tmp_path, monkeypatch):
                 "game": game.id,
                 "event": event.id,
                 "viewers": {*(row.id for row in characters), "party"},
+                "characters": [row.id for row in characters],
+                "members": [row.id for row in players],
             }
     finally:
         engine.dispose()
@@ -234,9 +243,9 @@ def test_a_claim_holds_for_its_lease_then_frees(play):
 def run_job(monkeypatch, answers, limit="5"):
     prompts = []
 
-    async def completion(base_url, model, prompt):
+    async def completion(base_url, model, prompt, timeout):
         prompts.append(prompt)
-        value = answers(prompt) if callable(answers) else answers
+        value = answers(len(prompts)) if callable(answers) else answers
         if isinstance(value, Exception):
             raise value
         return value
@@ -330,3 +339,235 @@ def test_embed_play_stays_off_without_an_endpoint(play, monkeypatch):
 
     monkeypatch.setattr(jobs, "_collect_play_inputs", collect)
     asyncio.run(jobs.grimoire_embed_play(None))
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("GRIMOIRE_FACT_TIMEOUT", "soon"),
+        ("GRIMOIRE_FACT_TIMEOUT", "0"),
+        ("GRIMOIRE_FACT_TIMEOUT", "inf"),
+        ("GRIMOIRE_FACT_LIMIT", "many"),
+        ("GRIMOIRE_FACT_LIMIT", "-1"),
+        ("GRIMOIRE_FACT_BASE_URL", "inference.example.test/v1"),
+    ],
+)
+def test_a_malformed_setting_stops_the_run_before_any_claim(
+    play, monkeypatch, name, value
+):
+    session = play["session"]
+    enqueue_session_facts(session, play["campaign"], play["game"])
+    session.commit()
+    monkeypatch.setenv("GRIMOIRE_FACT_LIMIT", "5")
+    monkeypatch.setenv("GRIMOIRE_FACT_BASE_URL", "https://inference.example.test/v1")
+    monkeypatch.setenv("GRIMOIRE_FACT_MODEL", "synthetic-model")
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        asyncio.run(jobs.grimoire_extract_facts(None))
+    assert all(row.attempts == 0 and row.claimed_at is None for row in queue(session))
+
+
+def status_error(code):
+    request = httpx.Request("POST", "https://inference.example.test/v1")
+    return httpx.HTTPStatusError(
+        "refused", request=request, response=httpx.Response(code, request=request)
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", [httpx.ConnectError("down"), status_error(503), status_error(429)]
+)
+def test_an_endpoint_fault_on_the_first_job_stops_the_run_uncounted(
+    play, monkeypatch, fault
+):
+    session = play["session"]
+    enqueue_session_facts(session, play["campaign"], play["game"])
+    session.commit()
+    assert len(run_job(monkeypatch, fault)) == 1
+    rows = queue(session)
+    assert {(row.status, row.attempts, row.claimed_by) for row in rows} == {
+        ("queued", 0, None)
+    }
+    assert sorted(row.summary or "" for row in rows) == ["", "", type(fault).__name__]
+
+
+def test_an_endpoint_fault_after_an_answer_counts_for_that_job_only(play, monkeypatch):
+    session = play["session"]
+    enqueue_session_facts(session, play["campaign"], play["game"])
+    session.commit()
+    prompts = run_job(
+        monkeypatch, lambda call: status_error(500) if call == 2 else answer(play)
+    )
+    assert len(prompts) == 3
+    assert sorted((row.status, row.attempts) for row in queue(session)) == [
+        ("done", 1),
+        ("done", 1),
+        ("queued", 1),
+    ]
+
+
+def test_a_lost_lease_writes_nothing_and_the_run_continues(play, monkeypatch):
+    session = play["session"]
+    enqueue_session_facts(session, play["campaign"], play["game"])
+    session.commit()
+
+    def steal_first(call):
+        if call == 1:
+            with Session(session.get_bind()) as other:
+                row = other.exec(
+                    select(FactExtractionJob).where(
+                        FactExtractionJob.claimed_by.is_not(None)
+                    )
+                ).one()
+                row.claimed_by = "another-run"
+                other.add(row)
+                other.commit()
+        return answer(play)
+
+    assert len(run_job(monkeypatch, steal_first)) == 3
+    rows = queue(session)
+    assert sorted(row.status for row in rows) == ["done", "done", "queued"]
+    assert [row.claimed_by for row in rows if row.status == "queued"] == ["another-run"]
+    assert len(session.exec(select(CharacterFact)).all()) == 2
+
+
+def test_an_abandoned_claim_is_claimable_only_to_the_cap(play):
+    session = play["session"]
+    enqueue_session_facts(session, play["campaign"], play["game"])
+    session.commit()
+    now = datetime.now(UTC)
+    claims = 0
+    for step in range(MAX_ATTEMPTS + 2):
+        at = now + step * (fact_extraction.CLAIM_LEASE + timedelta(seconds=1))
+        while fact_extraction.claim_job(session, f"run-{step}", now=at):
+            claims += 1
+        session.commit()
+    rows = queue(session)
+    assert claims == 3 * MAX_ATTEMPTS
+    assert {(row.status, row.attempts, row.summary) for row in rows} == {
+        ("failed", MAX_ATTEMPTS, "AttemptsExhausted")
+    }
+
+
+def facts(count=1, statement="x"):
+    return json.dumps(
+        {
+            "facts": [
+                {
+                    "statement": statement,
+                    "evidence_event_ids": ["id"],
+                    "entity_id": None,
+                    "confidence": 0.5,
+                }
+            ]
+            * count
+        }
+    )
+
+
+def test_model_output_over_a_cap_is_invalid():
+    assert len(parse_facts(facts(MAX_FACTS, "x" * MAX_STATEMENT_CHARS))) == MAX_FACTS
+    for output in (
+        facts(MAX_FACTS + 1),
+        facts(1, "x" * (MAX_STATEMENT_CHARS + 1)),
+        '{"facts": []}' + " " * MAX_RESULT_CHARS,
+    ):
+        with pytest.raises(FactExtractionInvalid) as caught:
+            parse_facts(output)
+        assert "xxx" not in str(caught.value)
+
+
+def test_completion_refuses_a_body_over_the_cap_and_sends_no_tools():
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        padding = " " * jobs.MAX_FACT_RESPONSE_BYTES if len(sent) == 2 else ""
+        return httpx.Response(
+            200,
+            content=json.dumps({"choices": [{"message": {"content": "ok"}}]}) + padding,
+        )
+
+    def call():
+        return asyncio.run(
+            jobs._fact_completion(
+                "https://inference.example.test/v1",
+                "synthetic-model",
+                "prompt",
+                5.0,
+                transport=httpx.MockTransport(handler),
+            )
+        )
+
+    assert call() == "ok"
+    assert set(sent[0]) == {"model", "messages", "temperature"}
+    with pytest.raises(jobs.FactResponseTooLarge):
+        call()
+
+
+def test_payload_never_holds_a_marker_hidden_from_its_viewer(play):
+    """The hub canary test, without the leak harness: two characters and party."""
+    session = play["session"]
+    first, second = play["characters"]
+    first_member, second_member = play["members"]
+
+    def event(seq, marker, audience, pcs=(), **changes):
+        return SessionEvent(
+            campaign_id=play["campaign"],
+            session_id=play["game"],
+            seq=seq,
+            kind="narration",
+            audience=audience,
+            audience_pc_ids=list(pcs),
+            body={"text": marker},
+            **changes,
+        )
+
+    def note(marker, kind, member=None, readable=False):
+        return Note(
+            campaign_id=play["campaign"],
+            kind=kind,
+            title=f"title {marker}",
+            markdown=marker,
+            author_member_id=member,
+            dm_readable=readable,
+        )
+
+    session.add_all(
+        [
+            event(10, "CANARY-TABLE", "table"),
+            event(11, "CANARY-DM", "dm"),
+            event(12, "CANARY-FIRST", "pcs", [first]),
+            event(13, "CANARY-SECOND", "pcs", [second]),
+            event(14, "CANARY-RETRACTED", "table", retracted_at=datetime.now(UTC)),
+            note("CANARY-NOTE-PARTY", "party"),
+            note("CANARY-NOTE-FIRST-PRIVATE", "character", first_member),
+            note("CANARY-NOTE-FIRST-SHARED", "character", first_member, True),
+            note("CANARY-NOTE-SECOND-SHARED", "character", second_member, True),
+        ]
+    )
+    session.commit()
+    expected = {
+        first: {"CANARY-TABLE", "CANARY-FIRST", "CANARY-NOTE-FIRST-SHARED"},
+        second: {"CANARY-TABLE", "CANARY-SECOND", "CANARY-NOTE-SECOND-SHARED"},
+        "party": {"CANARY-TABLE", "CANARY-NOTE-PARTY"},
+    }
+    markers = {
+        "CANARY-TABLE",
+        "CANARY-DM",
+        "CANARY-FIRST",
+        "CANARY-SECOND",
+        "CANARY-RETRACTED",
+        "CANARY-NOTE-PARTY",
+        "CANARY-NOTE-FIRST-PRIVATE",
+        "CANARY-NOTE-FIRST-SHARED",
+        "CANARY-NOTE-SECOND-SHARED",
+    }
+    for viewer, visible in expected.items():
+        payload = json.dumps(
+            build_fact_payload(session, play["campaign"], play["game"], viewer)
+        )
+        prompt = build_fact_prompt(session, play["campaign"], play["game"], viewer)
+        for text in (payload, prompt):
+            # No marker is a part of another marker.
+            assert {m for m in markers if m in text} == visible, viewer

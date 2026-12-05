@@ -11,7 +11,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import or_
+from sqlalchemy import or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
@@ -23,7 +23,13 @@ JOB_KIND = "grimoire-kg-drain"
 EXTRACTION_VERSION = "grimoire-kg-drain/luna@v1"
 # A claim that is older than the lease belongs to a run that died or failed.
 CLAIM_LEASE = timedelta(minutes=30)
+# Counted at claim time, so a run that dies after its claim uses an attempt.
 MAX_ATTEMPTS = 3
+# Caps on untrusted model output. The hub had none. Over a cap the result is
+# invalid and the job fails with a type name only.
+MAX_RESULT_CHARS = 262_144
+MAX_FACTS = 50
+MAX_STATEMENT_CHARS = 1_000
 _FENCED_JSON = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
 
@@ -31,11 +37,15 @@ class FactExtractionInvalid(ValueError):
     """The model did not return a complete, strictly shaped fact result."""
 
 
+class ClaimLost(RuntimeError):
+    """Another run holds the job now, or the job is finished."""
+
+
 class ExtractedFact(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    statement: str = Field(min_length=1)
-    evidence_event_ids: list[str] = Field(min_length=1)
+    statement: str = Field(min_length=1, max_length=MAX_STATEMENT_CHARS)
+    evidence_event_ids: list[str] = Field(min_length=1, max_length=MAX_FACTS)
     entity_id: str | None
     confidence: float = Field(ge=0, le=1, allow_inf_nan=False)
 
@@ -43,7 +53,7 @@ class ExtractedFact(BaseModel):
 class _Extraction(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    facts: list[ExtractedFact]
+    facts: list[ExtractedFact] = Field(max_length=MAX_FACTS)
 
 
 def parse_facts(result_text: str) -> list[ExtractedFact]:
@@ -52,6 +62,8 @@ def parse_facts(result_text: str) -> list[ExtractedFact]:
     The knowledge parser validates a different result schema, so keep this small
     local decoder rather than importing its extraction/writer machinery.
     """
+    if len(result_text) > MAX_RESULT_CHARS:
+        raise FactExtractionInvalid("result is over the size cap")
     objects = []
     for block in _FENCED_JSON.findall(result_text):
         try:
@@ -165,18 +177,44 @@ def create_queue_table(session: Session) -> None:
 def claim_job(
     session: Session, holder: str, *, now: datetime | None = None
 ) -> FactExtractionJob | None:
-    """Claim the oldest free job for ``holder``. The caller commits."""
+    """Claim the oldest free job for ``holder``. The caller commits.
+
+    The claim counts the attempt. A job at the cap whose lease ended was
+    abandoned by its last run, so it becomes failed here and is not claimed.
+    """
     now = now or datetime.now(UTC)
+    free = or_(
+        FactExtractionJob.claimed_at.is_(None),
+        FactExtractionJob.claimed_at < now - CLAIM_LEASE,
+    )
+    session.execute(
+        update(FactExtractionJob)
+        .where(
+            FactExtractionJob.status == "queued",
+            FactExtractionJob.attempts >= MAX_ATTEMPTS,
+            free,
+        )
+        .values(
+            status="failed",
+            finished_at=now,
+            claimed_by=None,
+            summary="AttemptsExhausted",
+        )
+        .execution_options(synchronize_session=False)
+    )
     job = session.exec(
         select(FactExtractionJob)
         .where(
             FactExtractionJob.status == "queued",
-            or_(
-                FactExtractionJob.claimed_at.is_(None),
-                FactExtractionJob.claimed_at < now - CLAIM_LEASE,
-            ),
+            FactExtractionJob.attempts < MAX_ATTEMPTS,
+            free,
         )
-        .order_by(FactExtractionJob.created_at, FactExtractionJob.name)
+        # Never-claimed jobs go first, so one released job cannot hold the head.
+        .order_by(
+            FactExtractionJob.claimed_at.is_not(None),
+            FactExtractionJob.created_at,
+            FactExtractionJob.name,
+        )
         .limit(1)
         .with_for_update(skip_locked=True)
         .execution_options(populate_existing=True)
@@ -197,7 +235,7 @@ def _held(session: Session, name: str, holder: str) -> FactExtractionJob:
         .execution_options(populate_existing=True)
     ).one_or_none()
     if job is None or job.status != "queued" or job.claimed_by != holder:
-        raise RuntimeError("fact extraction job claim ownership changed")
+        raise ClaimLost("fact extraction job claim ownership changed")
     return job
 
 
@@ -235,3 +273,15 @@ def fail_job(session: Session, name: str, holder: str, reason: str) -> str:
         job.status = "failed"
         job.finished_at = datetime.now(UTC)
     return job.status
+
+
+def release_job(session: Session, name: str, holder: str, reason: str) -> None:
+    """Give a claim back without counting its attempt.
+
+    For a fault of the endpoint, not of the job. ``claimed_at`` stays, so the
+    job waits for the lease to end. ``reason`` must be free of campaign text.
+    """
+    job = _held(session, name, holder)
+    job.summary = reason
+    job.claimed_by = None
+    job.attempts -= 1
