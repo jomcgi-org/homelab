@@ -163,6 +163,12 @@ func claimRows(ctx context.Context, query string) ([]map[string]string, error) {
 }
 
 func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
+	return b.claimTargets(ctx, false)
+}
+
+// claimTargets lists the runbook targets. With runningOnly it lists only
+// RUNNING actors under a stale claim, which autoConfirm handles.
+func (b revertBackend) claimTargets(ctx context.Context, runningOnly bool) ([]revertTarget, error) {
 	rows, err := claimRows(ctx, lockedClaimQuery())
 	if err != nil {
 		return nil, err
@@ -196,6 +202,11 @@ func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
 		t.Namespace, t.Pod, t.UID, ok = reaper.ClaimedWorker(proto, stale[[2]string{t.Session, t.Executor}])
 		if !ok || !workerName.MatchString(t.Pod) {
 			continue
+		}
+		if runningOnly {
+			if _, state, err := reaper.ActorState(proto); err != nil || state != reaper.StateRunning {
+				continue
+			}
 		}
 		t.Creator = "factory-connector"
 		if t.Namespace == "factory-r-homelab-review" {
@@ -258,6 +269,53 @@ func (b revertBackend) submit(ctx context.Context, user string, t revertTarget) 
 		return errRecoveryBusy
 	}
 	return b.save(ctx, cm, operation{ID: rand.Text(), User: user, Target: t, Phase: "confirmed", Deadline: time.Now().Add(6 * time.Minute)})
+}
+
+// autoConfirm submits, as user "healer", one RUNNING actor under a stale
+// claim per creator (HOME-1536). A suspend that failed before Substrate took
+// the actor lease leaves it so, and kagent never retries. The journal
+// admission policy lets only this front confirm; the creator still
+// authorizes from its own discovery, and the front revalidates the claim
+// before each delete, as for the runbook button. It returns the targets it
+// submitted.
+func (b revertBackend) autoConfirm(ctx context.Context, running func(context.Context) ([]revertTarget, error)) ([]revertTarget, error) {
+	targets, err := running(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var submitted []revertTarget
+	busy := map[string]bool{}
+	var errs []error
+	for _, t := range targets {
+		if busy[t.Creator] {
+			continue
+		}
+		err := b.submit(ctx, "healer", t)
+		if errors.Is(err, errRecoveryBusy) || err == nil {
+			busy[t.Creator] = true // one journal slot per creator
+		}
+		if err == nil {
+			submitted = append(submitted, t)
+		} else if !errors.Is(err, errRecoveryBusy) {
+			errs = append(errs, err)
+		}
+	}
+	return submitted, errors.Join(errs...)
+}
+
+func (b revertBackend) autoConfirmLoop(log *slog.Logger) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		submitted, err := b.autoConfirm(ctx, func(ctx context.Context) ([]revertTarget, error) { return b.claimTargets(ctx, true) })
+		cancel()
+		for _, t := range submitted {
+			log.Info("runbook action", "action", "kagent-revert", "user", "healer", "target", t, "result", "confirmed")
+		}
+		if err != nil {
+			log.Warn("runbook auto-confirm incomplete", "error", err)
+		}
+		time.Sleep(30 * time.Second)
+	}
 }
 
 // auditSink sends one outcome. The first argument is the journal operation
@@ -475,19 +533,7 @@ func runRevert(log *slog.Logger) error {
 		backend := revertBackend{actors: db, pods: pods, sessions: sessions}
 		backend.discover = backend.targets
 		if os.Getenv("RUNBOOK_HEAL") == "true" {
-			escalate := func(ctx context.Context, session string) error {
-				targets, err := backend.discover(ctx)
-				if err != nil {
-					return err
-				}
-				for _, t := range targets {
-					if t.Session == session && t.Creator == owner {
-						return backend.submit(ctx, "healer", t)
-					}
-				}
-				return errors.New("no runbook target for the session")
-			}
-			startHealer(owner, db, sessions, source, escalate, log)
+			startHealer(owner, db, sessions, source, log)
 		}
 		backend.poll(owner, source, nil, log)
 		return nil
@@ -512,6 +558,7 @@ func runRevert(log *slog.Logger) error {
 	for _, owner := range []string{"factory-connector", "factory-reviewer"} {
 		go b.poll(owner, nil, audit, log)
 	}
+	go b.autoConfirmLoop(log)
 	srv := http.Server{Addr: ":8080", ReadTimeout: 10 * time.Second, Handler: &revertAction{targets: b.targets, submit: b.submit, tickets: map[string]preview{}}}
 	return srv.ListenAndServe()
 }
