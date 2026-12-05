@@ -1176,8 +1176,16 @@ func (e *Engine) step(ctx context.Context, r *store.Run) (result error) {
 					var held bool
 					err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM work_item WHERE issue_id=$1 AND state='blocked'
  AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap'))`, r.IssueID).Scan(&held)
-					if err != nil || held {
+					if err != nil {
 						return err
+					}
+					if held {
+						if r.State == store.RunWaiting && r.HoldReason != "" {
+							return nil
+						}
+						return e.w.Tx(ctx, func(tx *sql.Tx) error {
+							return e.st.SetAdmissionHold(ctx, tx, r.ID, store.ErrSuperseded.Error(), e.cfg.Now())
+						})
 					}
 					return e.failRun(ctx, e.st.DB, r, store.ErrSuperseded.Error())
 				}

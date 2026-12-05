@@ -226,8 +226,12 @@ func TestHeldGrantAndReleaseSkipSupersededCandidate(t *testing.T) {
 	// Finish an admission pass before release so the test covers both
 	// phases even when the admission worker wins the race with delivery.
 	v.poll()
-	if r := v.run(2); r.State != store.RunClaimed {
+	if r := v.run(2); r.State != store.RunWaiting {
 		t.Fatalf("superseded delegation before release: %+v", r)
+	}
+	active, err := v.st.CountActiveRuns(v.ctx, "prior-agent")
+	if err != nil || active != 0 {
+		t.Fatalf("prior agent active runs = %d, err = %v", active, err)
 	}
 	v.its.historyEdit = itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
 	v.poll()
