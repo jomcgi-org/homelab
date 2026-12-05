@@ -112,9 +112,9 @@
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.decideFix",
       "body": "sha256:12346b13b38771a09a04ab015674166076f355e743e91b89513224f5cde80d29",
-      "callee_slice": "sha256:814359eeb7e5c4a9d041b88376f2780f13f606390ab10c26eba0af0674a41a6c",
+      "callee_slice": "sha256:b17d31f7c10205235a22c9a0751f53df78e69629eed3c8c1a4975c71fc607969",
       "callees": {
-        "Engine.readFixFacts": "sha256:7e6368a1106d9daccf8a0c6b1b3973b6316458918847122b686f54c285bb3430",
+        "Engine.readFixFacts": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
         "Engine.writeFixVerdict": "sha256:b38830f1ddb17cf602c202acf91d327883ee135f277fb8f827f43ce1f663fdee"
       }
     },
@@ -124,9 +124,9 @@
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.decideFix",
       "body": "sha256:12346b13b38771a09a04ab015674166076f355e743e91b89513224f5cde80d29",
-      "callee_slice": "sha256:814359eeb7e5c4a9d041b88376f2780f13f606390ab10c26eba0af0674a41a6c",
+      "callee_slice": "sha256:b17d31f7c10205235a22c9a0751f53df78e69629eed3c8c1a4975c71fc607969",
       "callees": {
-        "Engine.readFixFacts": "sha256:7e6368a1106d9daccf8a0c6b1b3973b6316458918847122b686f54c285bb3430",
+        "Engine.readFixFacts": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
         "Engine.writeFixVerdict": "sha256:b38830f1ddb17cf602c202acf91d327883ee135f277fb8f827f43ce1f663fdee"
       }
     },
@@ -135,7 +135,7 @@
       "kind": "action",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.readFixFacts",
-      "body": "sha256:7e6368a1106d9daccf8a0c6b1b3973b6316458918847122b686f54c285bb3430",
+      "body": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -182,7 +182,7 @@
       "kind": "assumption",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.readFixFacts",
-      "body": "sha256:7e6368a1106d9daccf8a0c6b1b3973b6316458918847122b686f54c285bb3430",
+      "body": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },

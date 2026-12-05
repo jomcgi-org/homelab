@@ -324,7 +324,7 @@ func (e *Engine) readFixFacts(ctx context.Context, r fixRow) (fixFacts, error) {
  coalesce(bool_or(state IN ('observing','decided') AND rolled_out_at >= $3 AND rolled_out_at < $4), false),
  count(*) FILTER (WHERE state = 'merged' AND merged_at < $4 OR state = 'filed' AND EXISTS (
    SELECT 1 FROM work_item w JOIN pull_request p ON p.work_item_id=w.id
-   WHERE w.issue_key=fix_verdict.issue_key AND p.merged_at < $4))
+   WHERE w.issue_key=fix_verdict.issue_key AND p.merged_at < $4 AND p.merge_commit_sha IS NOT NULL))
  FROM fix_verdict WHERE project = $1 AND metric = $2 AND issue_key <> $5`,
 		r.project, r.metric, r.baselineTo, r.windowEnd.Time, r.key).Scan(&f.Superseded, &unverifiedPeers)
 	if err != nil {
