@@ -293,6 +293,38 @@ func TestFactorySchemaListsTablesAndColumns(t *testing.T) {
 	}
 }
 
+func TestPlannerSchemaForBosunReaders(t *testing.T) {
+	f, db := factorySQL(t)
+	for _, space := range []string{homelabAtespace, glovesAtespace} {
+		t.Run(space, func(t *testing.T) {
+			listing, err := f.Schema(context.Background(), space, SchemaArgs{Database: db})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, table := range listing.Tables {
+				if table.Schema == "public" && table.Name == "planner_run" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("planner_run missing from schema listing")
+			}
+			desc, err := f.Schema(context.Background(), space, SchemaArgs{Database: db, Table: "planner_run"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string]bool{}
+			for _, c := range desc.Columns {
+				columns[c.Name] = true
+			}
+			if !columns["run_id"] || columns["opening_message"] || columns["continuation"] {
+				t.Fatalf("planner_run columns = %v", columns)
+			}
+		})
+	}
+}
+
 // TestFactorySQLToolsFollowTheCaller drives the MCP handler: the tools are
 // listed only with a login, and the verified atespace picks the login.
 func TestFactorySQLToolsFollowTheCaller(t *testing.T) {
