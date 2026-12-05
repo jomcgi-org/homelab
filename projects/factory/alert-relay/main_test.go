@@ -313,4 +313,14 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 	if posts.Load() != 2 {
 		t.Fatalf("after second outage: got %d Discord posts, want 2", posts.Load())
 	}
+	// A third outage cleared before its webhook arrived or any poll saw it.
+	state.Store("inactive")
+	late := strings.Replace(body, "00:05:00", "00:30:00", 1)
+	for range 2 {
+		resp := httptest.NewRecorder()
+		r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(late)))
+		if resp.Code != http.StatusNoContent || posts.Load() != 3 {
+			t.Fatalf("delayed webhook: status %d, Discord posts %d", resp.Code, posts.Load())
+		}
+	}
 }

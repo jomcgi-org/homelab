@@ -217,6 +217,10 @@ type delivery struct {
 
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
+	return r.deliverWithKey(ctx, a, key)
+}
+
+func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) error {
 	var pending *delivery
 	if key.fingerprint != "" {
 		r.mu.Lock()
@@ -298,9 +302,15 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	failed := false
 	for _, a := range batch.Alerts {
-		// Both paths use the Prometheus pending start to identify this outage.
 		if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
-			err = r.pollScrapeDown(req.Context())
+			// A recovered or newer outage cannot identify this webhook. Keep
+			// its payload and retry identity when the current rule cannot match.
+			current, lookupErr := r.firingScrapeDown(req.Context())
+			if lookupErr == nil && current != nil && !a.StartsAt.Before(current.StartsAt) {
+				err = r.deliverWithKey(req.Context(), a, deliveryKey{current.Fingerprint, a.Status, current.StartsAt.UTC()})
+			} else {
+				err = r.deliverOnce(req.Context(), a)
+			}
 		} else {
 			err = r.deliverOnce(req.Context(), a)
 		}
@@ -318,17 +328,25 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 // pollScrapeDown reads rule state directly so notification survives loss of Alertmanager.
 func (r *relay) pollScrapeDown(ctx context.Context) error {
+	a, err := r.firingScrapeDown(ctx)
+	if err != nil || a == nil {
+		return err
+	}
+	return r.deliverOnce(ctx, *a)
+}
+
+func (r *relay) firingScrapeDown(ctx context.Context) (*alert, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.prometheus, "/")+"/api/v1/alerts", nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Prometheus alerts returned %s", resp.Status)
+		return nil, fmt.Errorf("Prometheus alerts returned %s", resp.Status)
 	}
 	var result struct {
 		Status string
@@ -341,21 +359,21 @@ func (r *relay) pollScrapeDown(ctx context.Context) error {
 		}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return err
+		return nil, err
 	}
 	if result.Status != "success" {
-		return errors.New("Prometheus alerts query failed")
+		return nil, errors.New("Prometheus alerts query failed")
 	}
 	for _, rule := range result.Data.Alerts {
 		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
-			return r.deliverOnce(ctx, alert{
+			return &alert{
 				Fingerprint: "prometheus/AlertmanagerScrapeDown",
 				Status:      rule.State,
 				StartsAt:    rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
-			})
+			}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func main() {
