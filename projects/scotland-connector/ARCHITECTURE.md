@@ -980,3 +980,11 @@ that classification with the requested day keeps plan and check consistent
 across the LLTNP season boundary. An explicit null zone means the point was
 checked and falls outside the zones. Older snapshots omit the fields, so the
 connector omits the note when the location has not been classified.
+
+Camping notes depend on both snapshot writers and their public mirrors.
+Before enabling `campingMembership.enabled` for Hikes and Stars, deploy
+writer images with the embedded boundaries and complete the
+[generation retention rollout](../factory-public/README.md#enabling-generation-retention).
+After the next walks and sites snapshots reach the mirrors and the connector
+refreshes, check both operations for in-season permit advice, general advice
+outside the zone or season, and the boundary credits in `meta.sources`.
