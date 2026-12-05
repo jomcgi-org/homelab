@@ -29,6 +29,9 @@ delivery, not activation, and file no follow-up:
   rollout, with or without a switch. For a backfill or a default-off flag,
   record the action, who performs it, its precondition and the check afterward.
 
+A backfill trailer tracks required work. To stage a goal criterion on the
+strength of the trailer, the reviewer still requires a default-off switch.
+
 **Assessment.** A pending step enqueues only with the configured reviewer's
 assessment of the head, never on a human approval alone. The follow-up holds
 the step the reviewer assessed
