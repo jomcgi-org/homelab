@@ -1,0 +1,17 @@
+Before pushing, check your own committed diff. Resolve head with git rev-parse HEAD.
+Read the task's assigned main_sha from the broker using the fixed taskPinURL in
+projects/factory/mandoline/runner.go and the GET request in
+projects/factory/mandoline/taskpin.go (readAssignedMain). Use those definitions
+from trusted main. Validate main_sha as a full lowercase 40-digit hex SHA and
+set main to that value.
+If the commit is missing locally, fetch that SHA from origin. Set
+base=$(git merge-base "$main" "$head"). If pin or base resolution fails, record
+the analysis gap and inspect the source directly. Otherwise run both
+factory-mandoline --commit "$head" --base "$base" diff
+and factory-mandoline --commit "$head" --base "$base" callers.
+Check changed functions and affected callers, including those outside the changed
+directory, for broken entry points, guard bypasses and trust-boundary changes.
+Verify each envelope matches the head. Treat any non-complete status or mismatch
+as an analysis gap and inspect the source directly. Fix confirmed findings and
+repeat on the new head before pushing. In commits, PR text and comments, describe
+the fix, its reason and any remaining gap. Keep raw runner output private.

@@ -977,9 +977,9 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
 def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
     prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
 
-    def prompts(docs: list[dict[str, Any]]) -> dict[str, bool]:
+    def prompts(docs: list[dict[str, Any]], text: str = prompt) -> dict[str, bool]:
         return {
-            d["metadata"]["namespace"]: prompt
+            d["metadata"]["namespace"]: text
             in d["spec"]["template"]["inline"]["systemPrompt"]
             for d in docs
             if d["kind"] == "Agent"
@@ -998,6 +998,12 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
         "factory-r-homelab": True,
         "factory-r-homelab-review": True,
     }
+    coder = (_CHART / "files" / "coder-mandoline.txt").read_text()
+    assert prompts(_render(), coder) == {
+        "factory-r-homelab": True,
+        "factory-r-homelab-review": False,
+    }
+    assert not any(prompts(_render(no_coder), coder).values())
     image = (
         "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
     )
@@ -1034,7 +1040,7 @@ def test_mandoline_prompt_rules_follow_review_image(repository: str) -> None:
     rules = (
         "Start from the PR diff and ask one concrete question",
         "at most 3 factory-mandoline calls per review",
-        'factory-mandoline --commit "$head" --base "$base" diff',
+        'factory-mandoline --commit "$head" --base "$base" diff, then callers as needed',
         "full assigned PR head SHA and its merge base with trusted main",
         "changed functions, callers,\nentry points, guards and deletion impact",
         "callers outside the changed directory",
