@@ -349,6 +349,10 @@ func TestHistoricalBacklogDeferral(t *testing.T) {
 		}
 	}
 	issue.StatusSince = time.Unix(1, 0)
+	delete(v.its.issues, 19)
+	archived := time.Now()
+	issue.ArchivedAt = &archived
+	v.its.archived = []itsaplan.Issue{*issue}
 	const latest = "This can wait until the next release."
 	v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-04-01T00:00:00Z", Body: latest}}, v.its.decisionComments...)
 	if _, err := v.e.TriageSnapshot(v.ctx, "latest-disposition", 25); err != nil {

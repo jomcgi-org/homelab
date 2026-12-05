@@ -168,7 +168,13 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			if !route.Valid {
 				continue
 			}
-			_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET title=$3,description=$4,priority=$5,verdict=nullif($6,''),metric=nullif($7,''),cause=nullif($8,'') WHERE run_id=$1 AND fingerprint=$2`, run, p.Fingerprint, title, description, p.Priority, p.Verdict, p.Metric, p.Cause)
+			// Keep exact comparison inputs on the pending reservation. The
+			// issue description is display text and sanitizes format characters.
+			input, err := json.Marshal(planner.Proposal{Title: p.Title, Body: p.Body, Fingerprint: p.Fingerprint, Evidence: p.Evidence, Override: p.Override})
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE planner_proposal SET filing_input=$9,title=$3,description=$4,priority=$5,verdict=nullif($6,''),metric=nullif($7,''),cause=nullif($8,'') WHERE run_id=$1 AND fingerprint=$2`, run, p.Fingerprint, title, description, p.Priority, p.Verdict, p.Metric, p.Cause, input)
 			if err != nil {
 				return err
 			}
@@ -213,12 +219,12 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 		tracked[t.Fingerprint] = t.Issue
 	}
 	admission := triageRead{engine: e, message: "admission/" + run}
-	issues, err = e.withArchivedCancellations(ctx, issues, columns, &admission)
+	issues, err = e.withArchivedDispositions(ctx, issues, columns, &admission)
 	if err != nil {
 		return nil, err
 	}
 	for _, is := range issues {
-		if (is.ArchivedAt != nil && columns[is.ColumnID] != "Canceled") || columns[is.ColumnID] == "Done" {
+		if (is.ArchivedAt != nil && columns[is.ColumnID] != "Canceled" && columns[is.ColumnID] != "Backlog") || columns[is.ColumnID] == "Done" {
 			continue
 		}
 		for _, p := range items {
@@ -232,7 +238,7 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 			if err != nil {
 				return nil, err
 			}
-			if marker && columns[is.ColumnID] != "Canceled" {
+			if marker && is.ArchivedAt == nil && columns[is.ColumnID] != "Canceled" {
 				covered[p.Fingerprint] = true // Keep the existing open-issue deduplication.
 			} else if reason.summary != "" {
 				if !reason.current || !p.AnswersRejection(is.Identifier, reason.summary, is.Description) {
@@ -275,10 +281,11 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 		return err
 	}
 	var run, fp, route, title, description, priority, metric, cause string
+	var input []byte
 	var started bool
-	err := e.st.DB.QueryRowContext(ctx, `SELECT run_id,fingerprint,disposition,title,description,priority,create_started,coalesce(metric,''),coalesce(cause,'')
+	err := e.st.DB.QueryRowContext(ctx, `SELECT run_id,fingerprint,disposition,title,description,priority,create_started,coalesce(metric,''),coalesce(cause,''),filing_input
  FROM planner_proposal WHERE title IS NOT NULL AND issue_key IS NULL AND closed_at IS NULL AND (NOT filing_stopped OR create_started) AND next_attempt<=now()
- ORDER BY next_attempt,run_id,fingerprint LIMIT 1`).Scan(&run, &fp, &route, &title, &description, &priority, &started, &metric, &cause)
+ ORDER BY next_attempt,run_id,fingerprint LIMIT 1`).Scan(&run, &fp, &route, &title, &description, &priority, &started, &metric, &cause, &input)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e.finishPlannerRuns(ctx)
 	}
@@ -379,7 +386,11 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 		}
 		// Reservations can outlive the decision used at admission.
 		proposal := planner.Proposal{Title: title, Body: description, Fingerprint: fp}
-		if _, rest, ok := strings.Cut(description, "\n\n"+planner.EvidenceOpen+"\n> "); ok {
+		if input != nil {
+			if err := json.Unmarshal(input, &proposal); err != nil {
+				return err
+			}
+		} else if _, rest, ok := strings.Cut(description, "\n\n"+planner.EvidenceOpen+"\n> "); ok {
 			raw, _, _ := strings.Cut(rest, "\n"+planner.EvidenceClose)
 			var original planner.Proposal
 			if json.Unmarshal([]byte(raw), &original) == nil && original.Fingerprint == fp {
@@ -424,7 +435,7 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 		}
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET issue_key=$3,issue_id=$4,filing_stopped=false WHERE run_id=$1 AND fingerprint=$2 AND issue_key IS NULL`, run, fp, filed.Identifier, filed.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET issue_key=$3,issue_id=$4,filing_stopped=false,filing_input=NULL WHERE run_id=$1 AND fingerprint=$2 AND issue_key IS NULL`, run, fp, filed.Identifier, filed.ID)
 		if err != nil || fix == nil {
 			return err
 		}

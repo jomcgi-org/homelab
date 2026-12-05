@@ -89,9 +89,12 @@ func citedSources(text string) map[string]bool {
 
 var forkSync = regexp.MustCompile(`(?im)\b(?:align|re-?sync|sync(?:hroni[sz]e|ing)?|refresh|update|bring)\s+(?:(?:our|the|all|these|downstream)\s+)*(?:forks?|forked (?:repositories|repos|branches)|downstream (?:repositories|repos|branches|mirrors?|copies))\s+(?:(?:with|from|against)\s+(?:the\s+)?(?:upstream\b|source\b(?:[.!?]|[ \t]*$))|(?:up to date|in sync)\s+with\s+(?:upstream|(?:(?:their|the)\s+)?parent\s+(?:repositories|repos?))\b)`)
 
+// Upstream integrations can also name the source before the destination.
+var upstreamIntoFork = regexp.MustCompile(`(?i)\b(?:merge|pull|integrate)\s+(?:(?:the|latest|new)\s+)*upstream(?:\s+(?:changes|commits|updates))?\s+into\s+(?:(?:our|the|downstream)\s+)*forks?\b`)
+
 func subjectWords(text string) map[string]bool {
 	out := map[string]bool{}
-	if forkSync.MatchString(text) {
+	if forkSync.MatchString(text) || upstreamIntoFork.MatchString(text) {
 		out["rebase"] = true
 		out["fork"] = true
 	}

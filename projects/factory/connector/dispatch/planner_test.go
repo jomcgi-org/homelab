@@ -314,6 +314,10 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 			if tc.name == "edited confirmation" {
 				v.its.decisionComments[1].EditedAt = []byte(`"2026-02-02T00:00:00Z"`)
 			}
+			if tc.name == "new evidence" {
+				tc.rationale += "\nReviewed by 👩\u200d💻."
+				v.its.decisionComments[0].Body = tc.rationale
+			}
 			if tc.answer != "" {
 				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
 				if err != nil {
@@ -395,7 +399,8 @@ func TestFilingChecksDecisionAfterReservation(t *testing.T) {
 	if _, err := v.st.DB.Exec("UPDATE planner_proposal SET next_attempt=now()"); err != nil {
 		t.Fatal(err)
 	}
-	v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+	archived := time.Now()
+	v.its.archived = []itsaplan.Issue{{ArchivedAt: &archived, ID: 17, Identifier: "HOME-17", Title: "excerpt", ColumnID: 5, StatusSince: time.Unix(1, 0)}}
 	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "This can wait until the release."}}
 	v.tick(v.e)
 	var stopped bool

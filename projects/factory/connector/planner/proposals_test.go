@@ -342,6 +342,9 @@ func TestDiagnosticContextDoesNotIdentifyWork(t *testing.T) {
 }
 
 func TestRenamedForkRebase(t *testing.T) {
+	if !(Proposal{Title: "Merge upstream changes into our forks"}).SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("source-first integration missed fork rebase")
+	}
 	p := Proposal{Title: "Synchronize the downstream repositories with upstream"}
 	if !p.SharesRejectedWork("Rebase downstream forks", "") {
 		t.Fatal("renamed fork synchronization bypassed rejection")

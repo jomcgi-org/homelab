@@ -307,7 +307,7 @@ func (s *Store) ReliabilityEvidence(ctx context.Context, q ReliabilityEvidenceQu
 		return nil, fmt.Errorf("reliability evidence: model checks: %w", err)
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT issue_key, title FROM triage_index
- WHERE status <> 'Canceled' AND starts_with(issue_key, $1) AND (starts_with(title, 'incident:') OR starts_with(title, 'conform:'))
+ WHERE status NOT IN ('Canceled','Archived Backlog') AND starts_with(issue_key, $1) AND (starts_with(title, 'incident:') OR starts_with(title, 'conform:'))
  ORDER BY issue_id DESC LIMIT $2`, q.Project+"-", evidenceRows)
 	if err != nil {
 		return nil, err
@@ -471,7 +471,7 @@ func (s *Store) modelCheckEvidence(ctx context.Context) (ModelCheckEvidence, err
 	at := refreshed.Time.UTC()
 	m.IndexRefreshedAt, m.Status = &at, "none"
 	rows, err := s.DB.QueryContext(ctx, `SELECT issue_key, title, count(*) OVER () FROM triage_index
- WHERE status <> 'Canceled' AND (left(title, 10) = 'invariant:' OR left(title, 11) = 'incomplete:')
+ WHERE status NOT IN ('Canceled','Archived Backlog') AND (left(title, 10) = 'invariant:' OR left(title, 11) = 'incomplete:')
  ORDER BY issue_id LIMIT $1`, evidenceRows)
 	if err != nil {
 		return m, err

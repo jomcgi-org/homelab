@@ -164,7 +164,7 @@ func maintainerIDs(project *itsaplan.Project) map[string]bool {
 }
 
 // Board rows take precedence if an issue moves while the archive is read.
-func (e *Engine) withArchivedCancellations(ctx context.Context, board []itsaplan.Issue, columns map[int64]string, journal *triageRead) ([]itsaplan.Issue, error) {
+func (e *Engine) withArchivedDispositions(ctx context.Context, board []itsaplan.Issue, columns map[int64]string, journal *triageRead) ([]itsaplan.Issue, error) {
 	archive, err := readTriage(ctx, journal, "archive", "HOME", func() ([]itsaplan.Issue, error) { return e.its.ArchivedIssues(ctx, "HOME") })
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func (e *Engine) withArchivedCancellations(ctx context.Context, board []itsaplan
 		seen[issue.ID] = true
 	}
 	for _, issue := range archive {
-		if !seen[issue.ID] && columns[issue.ColumnID] == "Canceled" {
+		if !seen[issue.ID] && (columns[issue.ColumnID] == "Canceled" || columns[issue.ColumnID] == "Backlog") {
 			board = append(board, issue)
 			seen[issue.ID] = true
 		}
@@ -196,7 +196,7 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 	var ids []int64
 	var reasons []string
 	for _, i := range issues {
-		if i.ArchivedAt != nil && columns[i.ColumnID] != "Canceled" {
+		if i.ArchivedAt != nil && columns[i.ColumnID] != "Canceled" && columns[i.ColumnID] != "Backlog" {
 			continue
 		}
 		reason, err := e.rejectionReason(ctx, project, i, columns[i.ColumnID], journal)
@@ -219,7 +219,11 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 			p = *i.Priority
 		}
 		key, ids, title, priority = append(key, i.Identifier), append(ids, i.ID), append(title, i.Title), append(priority, p)
-		status, blocked, hash = append(status, columns[i.ColumnID]), append(blocked, strings.Join(by, " ")), append(hash, descriptionHash(i.Description))
+		indexedStatus := columns[i.ColumnID]
+		if i.ArchivedAt != nil && indexedStatus == "Backlog" {
+			indexedStatus = "Archived Backlog"
+		}
+		status, blocked, hash = append(status, indexedStatus), append(blocked, strings.Join(by, " ")), append(hash, descriptionHash(i.Description))
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM triage_index WHERE NOT issue_key = ANY($1::text[])`, pq.Array(key)); err != nil {
@@ -232,7 +236,7 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
  rejection_reason=excluded.rejection_reason,
  summary=CASE WHEN NOT excluded.rejected THEN triage_index.summary END,
  summary_sha256=CASE WHEN NOT excluded.rejected AND NOT triage_index.rejected THEN triage_index.summary_sha256 END,
- rank=CASE WHEN excluded.status<>'Canceled' THEN triage_index.rank END,
+ rank=CASE WHEN excluded.status NOT IN ('Canceled','Archived Backlog') THEN triage_index.rank END,
  blocked_by=excluded.blocked_by,description_sha256=excluded.description_sha256,refreshed_at=now()`,
 			pq.Array(key), pq.Array(ids), pq.Array(title), pq.Array(priority), pq.Array(status), pq.Array(blocked), pq.Array(hash), pq.Array(reasons))
 		return err
@@ -243,7 +247,7 @@ func (e *Engine) refreshTriageIndex(ctx context.Context, issues []itsaplan.Issue
 // whose summary is missing or was written for another description.
 func (e *Engine) readTriageIndex(ctx context.Context) ([]indexRow, map[string]bool, error) {
 	rows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key,coalesce(priority,''),status,coalesce(size,''),blocked_by,coalesce(rank,0),
- coalesce(summary,title),NOT rejected AND summary_sha256 IS DISTINCT FROM description_sha256 FROM triage_index WHERE status<>'Canceled' ORDER BY rank NULLS LAST,issue_id`)
+ coalesce(summary,title),NOT rejected AND summary_sha256 IS DISTINCT FROM description_sha256 FROM triage_index WHERE status NOT IN ('Canceled','Archived Backlog') ORDER BY rank NULLS LAST,issue_id`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -319,7 +323,7 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=NULL`); err != nil {
 					return 0, err
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=o.n FROM unnest($1::text[]) WITH ORDINALITY o(k,n) WHERE issue_key=o.k AND status<>'Canceled'`, pq.Array(args.Order)); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE triage_index SET rank=o.n FROM unnest($1::text[]) WITH ORDINALITY o(k,n) WHERE issue_key=o.k AND status NOT IN ('Canceled','Archived Backlog')`, pq.Array(args.Order)); err != nil {
 					return 0, err
 				}
 				// Joe's pins hold unless this ranking names one with an

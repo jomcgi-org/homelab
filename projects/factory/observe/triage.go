@@ -157,14 +157,14 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 	}
 	db := r.DB
 	out := TriageResult{Index: []TriageIndexRow{}, Runs: []TriageRun{}, Actions: []TriageAction{}, Overrides: []TriageOverride{}}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM triage_index WHERE status<>'Canceled'`).Scan(&out.Open); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM triage_index WHERE status NOT IN ('Canceled','Archived Backlog')`).Scan(&out.Open); err != nil {
 		return TriageResult{}, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT i.rank,i.issue_key,i.title,coalesce(i.priority,''),i.status,coalesce(i.size,''),i.blocked_by,coalesce(i.summary,''),
  j.id,coalesce(j.field,''),coalesce(CASE j.field WHEN 'note' THEN j.joe_words ELSE j.new_value END,''),coalesce(j.joe_words,''),j.applied_at
  FROM triage_index i LEFT JOIN LATERAL (SELECT d.id,d.field,d.new_value,d.joe_words,d.applied_at FROM joe_decision d
  WHERE d.issue_key=i.issue_key AND d.state='done' ORDER BY d.id DESC LIMIT 1) j ON true
- WHERE i.status<>'Canceled' ORDER BY i.rank NULLS LAST,i.issue_id LIMIT $1`, limit)
+ WHERE i.status NOT IN ('Canceled','Archived Backlog') ORDER BY i.rank NULLS LAST,i.issue_id LIMIT $1`, limit)
 	if err != nil {
 		return TriageResult{}, err
 	}

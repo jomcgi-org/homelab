@@ -1229,7 +1229,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 	if err != nil {
 		return s, err
 	}
-	indexed, err := e.withArchivedCancellations(ctx, issues, s.Columns, &journal)
+	indexed, err := e.withArchivedDispositions(ctx, issues, s.Columns, &journal)
 	if err != nil {
 		return s, err
 	}

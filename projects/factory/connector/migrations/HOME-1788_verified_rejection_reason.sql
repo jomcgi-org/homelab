@@ -50,3 +50,8 @@ CREATE OR REPLACE FUNCTION public.factory_reader_rules() RETURNS TABLE (tbl name
         ('joe_decision', 'NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws('' '', new_value, old_value, joe_words, refusal, rationale))')
     ) AS t (tbl, visible)
     $$;
+
+-- Pending reservations need the original comparison inputs until filing.
+ALTER TABLE planner_proposal ADD COLUMN IF NOT EXISTS filing_input bytea;
+CREATE POLICY planner_pending_input_visibility ON planner_proposal
+    AS RESTRICTIVE FOR SELECT TO PUBLIC USING (filing_input IS NULL);
