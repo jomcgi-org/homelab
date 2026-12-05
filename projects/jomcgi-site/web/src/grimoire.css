@@ -1,0 +1,20 @@
+/* Grimoire pages (grimoire.html, grimoire/chat.html). */
+.grimoire-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2) var(--spacing-6);
+  list-style: none;
+  margin: 0 0 var(--spacing-3);
+  padding: 0;
+}
+
+/* The numbers hang inside the page's left edge, so every step's text starts
+ * on one line. */
+.grimoire-steps {
+  margin: 0;
+  padding-inline-start: 1.25em;
+}
+
+.grimoire-steps li + li {
+  margin-top: var(--spacing-2);
+}

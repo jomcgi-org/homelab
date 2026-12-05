@@ -1,0 +1,28 @@
+/* The replay's controls sit in one row on the page's left edge, above the
+ * turns. The turns keep the reading measure on a wide screen. */
+.chat-replay {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  max-width: 68ch;
+}
+
+.chat-replay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+.chat-replay-progress {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A turn keeps its line breaks: the file holds plain text. */
+.chat-replay article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
