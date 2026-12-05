@@ -132,7 +132,8 @@ def get_entity(
 ) -> dict[str, Any]:
     """Full spine + typed detail for one entity, no grants.
 
-    The prose fields (description, creature actions and traits) are null with
+    The prose fields (description, spell components, NPC disposition,
+    creature actions and traits) are null with
     ``text_withheld`` true unless every source book of the entity is open;
     see public.get_entity_public."""
     entity = public.get_entity_public(session, entity_id)
@@ -148,8 +149,8 @@ def list_entity_mentions(
     """Chunks that mention this entity (the "Sources" list on entity detail).
 
     404s if the entity itself does not exist, matching get_entity's
-    not-found semantics. The preview is null for a chunk of a copyrighted
-    book; see public.list_entity_mentions_public.
+    not-found semantics. The preview and mention_text are null for a
+    chunk of a copyrighted book; see public.list_entity_mentions_public.
     """
     if public.get_entity_public(session, entity_id) is None:
         raise HTTPException(status_code=404, detail="entity not found")

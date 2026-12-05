@@ -106,14 +106,19 @@ def _public_preview(chunk: KnowledgeChunk, open_book_ids: set[str]) -> str | Non
 # by entity_type. Measured on the restored corpus (HOME-1843): a verbatim run
 # of 100 characters or more from a copyrighted book's chunk is in 712 of 1,329
 # long spell descriptions, 427 of 2,322 location descriptions and 34 of 593
-# NPC descriptions. Creature actions and traits were not measured and are held
-# to the same rule. Every other typed column is a stat or a short label (level,
-# school, casting time, size, ability scores, region, occupation) and stays.
+# NPC descriptions. The other gated columns were not measured and are held to
+# the same rule for what extraction puts in them: creature actions and traits
+# are stat-block prose, spell components carries the book's material-component
+# text, and NPC disposition is unconstrained free text. The typed columns that
+# stay open are stats and short labels: creature size, creature_type, ac,
+# hp_avg, cr, speed and ability_scores; spell level, school, casting_time,
+# range, duration and classes; location location_type and region; NPC race and
+# occupation.
 _BOOK_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "creature": ("actions", "traits"),
-    "spell": ("description",),
+    "spell": ("description", "components"),
     "location": ("description",),
-    "npc": ("description",),
+    "npc": ("description", "disposition"),
 }
 
 
@@ -190,7 +195,10 @@ def list_entity_mentions_public(
     session: Session, entity_id: str
 ) -> list[dict[str, Any]]:
     """Chunks that mention ``entity_id``, book then reading order, with the
-    preview withheld for copyrighted books (see _public_preview).
+    preview and the mention_text withheld for copyrighted books (see
+    _public_preview). mention_text is prose that extraction wrote from the
+    chunk, so it follows the chunk's book, like the preview. ``text_withheld``
+    is true on a row whose book is not open.
 
     Same row shape as library.list_entity_mentions. The caller confirms the
     entity is public (get_entity_public) before calling this.
@@ -207,8 +215,9 @@ def list_entity_mentions_public(
             "chunk_id": chunk.id,
             "book_id": chunk.book_id,
             "section_path": chunk.section_path,
-            "mention_text": mention_text,
+            "mention_text": (mention_text if chunk.book_id in open_book_ids else None),
             "preview": _public_preview(chunk, open_book_ids),
+            "text_withheld": chunk.book_id not in open_book_ids,
         }
         for chunk, mention_text in rows
     ]

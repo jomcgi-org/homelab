@@ -512,6 +512,9 @@ class TestCopyrightGate:
         assert by_chunk[seed.closed.id]["preview"] is None
         assert by_chunk[seed.closed.id]["section_path"] == "Chapter 1"
         assert by_chunk[seed.orphan.id]["preview"] is None
+        assert by_chunk[seed.open.id]["mention_text"] == "zorblax"
+        assert by_chunk[seed.closed.id]["mention_text"] is None
+        assert by_chunk[seed.orphan.id]["mention_text"] is None
         assert "Closed text" not in r.text
         assert "Unclassified text" not in r.text
 
@@ -535,6 +538,7 @@ class TestEntityTextGate:
 
     MARKER = "WITHHELD-SYNTHETIC-PROSE"
     OPEN_PROSE = "Open synthetic prose."
+    OPEN_MENTION = "An open synthetic sentence about this entity."
 
     def _seed(self, session):
         session.add(Book(id="cos", display_name="Curse of Strahd"))
@@ -575,6 +579,7 @@ class TestEntityTextGate:
                     entity_id="e-gated-spell",
                     level=3,
                     school="evocation",
+                    components=f"V, S, M ({self.MARKER})",
                     description=self.MARKER,
                 ),
                 EntityLocation(
@@ -585,12 +590,14 @@ class TestEntityTextGate:
                 EntityNpc(
                     entity_id="e-gated-npc",
                     occupation="smith",
+                    disposition=self.MARKER,
                     description=self.MARKER,
                 ),
                 EntitySpell(
                     entity_id="e-open-spell",
                     level=1,
                     school="abjuration",
+                    components="V, S",
                     description=self.OPEN_PROSE,
                 ),
             ]
@@ -598,14 +605,18 @@ class TestEntityTextGate:
         session.add_all(
             [
                 ChunkEntityMention(
-                    chunk_id=closed_chunk.id, entity_id=entity_id, mention_text="name"
+                    chunk_id=closed_chunk.id,
+                    entity_id=entity_id,
+                    mention_text=f"A synthetic sentence about it. {self.MARKER}",
                 )
                 for entity_id in gated
             ]
         )
         session.add(
             ChunkEntityMention(
-                chunk_id=open_chunk.id, entity_id="e-open-spell", mention_text="name"
+                chunk_id=open_chunk.id,
+                entity_id="e-open-spell",
+                mention_text=self.OPEN_MENTION,
             )
         )
         session.add_all(
@@ -665,6 +676,7 @@ class TestEntityTextGate:
         assert (creature["size"], creature["cr"]) == ("Large", 7.0)
         spell = client.get("/api/grimoire/entities/e-gated-spell").json()
         assert spell["description"] is None
+        assert spell["components"] is None
         assert spell["text_withheld"] is True
         assert (spell["level"], spell["school"]) == (3, "evocation")
         location = client.get("/api/grimoire/entities/e-gated-location").json()
@@ -672,7 +684,17 @@ class TestEntityTextGate:
         assert location["region"] == "Northlands"
         npc = client.get("/api/grimoire/entities/e-gated-npc").json()
         assert npc["description"] is None
+        assert npc["disposition"] is None
         assert npc["occupation"] == "smith"
+
+    def test_gated_mention_rows_keep_source_and_drop_text(self, session, client):
+        self._seed(session)
+        rows = client.get("/api/grimoire/entities/e-gated-npc/mentions").json()
+        assert len(rows) == 1
+        assert rows[0]["book_id"] == "cos"
+        assert rows[0]["mention_text"] is None
+        assert rows[0]["preview"] is None
+        assert rows[0]["text_withheld"] is True
 
     def test_gated_entities_stay_listed_and_linked(self, session, client):
         """The gate removes prose only: names, rosters and edges stay."""
@@ -695,7 +717,12 @@ class TestEntityTextGate:
         spell = client.get("/api/grimoire/entities/e-open-spell").json()
         assert spell["description"] == self.OPEN_PROSE
         assert spell["text_withheld"] is False
+        assert spell["components"] == "V, S"
         assert (spell["level"], spell["school"]) == (1, "abjuration")
+        rows = client.get("/api/grimoire/entities/e-open-spell/mentions").json()
+        assert [row["mention_text"] for row in rows] == [self.OPEN_MENTION]
+        assert [row["preview"] for row in rows] == ["Open chunk."]
+        assert [row["text_withheld"] for row in rows] == [False]
 
 
 class TestEntities:
