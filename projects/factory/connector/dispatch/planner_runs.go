@@ -569,11 +569,40 @@ func (e *Engine) attachPlanner(ctx context.Context, r *plannerRun, t *kagent.Tas
 	return nil
 }
 
-func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
-	if err := e.guard(ctx); err != nil {
-		return err
+// An unanswered poll keeps its number across attempts and writer takeovers.
+func (e *Engine) pollPlannerTask(ctx context.Context, r *plannerRun) (*kagent.Task, error) {
+	var replies int64
+	var attempt int
+	audit := r.Schedule == "memory-audit"
+	if audit {
+		err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `UPDATE planner_run SET audit_task_reads=audit_task_reads+1,
+ audit_task_read_at=now(), audit_task_read_epoch=$3 WHERE run_id=$1 AND task_id=$2 AND report_status IS NULL
+ RETURNING audit_poll_replies,audit_task_reads`, r.ID, r.TaskID, e.w.Epoch).Scan(&replies, &attempt)
+		})
+		if err != nil {
+			return nil, err
+		}
+		ctx = kagent.WithRequestID(ctx, fmt.Sprintf("%s/%s/poll/%d", r.MessageID, r.TaskID, replies+1))
 	}
-	t, err := e.tasks.GetTask(ctx, e.plannerRef(r.Schedule), r.TaskID)
+	if err := e.guard(ctx); err != nil {
+		return nil, err
+	}
+	task, err := e.tasks.GetTask(ctx, e.plannerRef(r.Schedule), r.TaskID)
+	if audit && (err == nil || errors.Is(err, kagent.ErrTaskNotFound)) {
+		if recordErr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `UPDATE planner_run SET audit_poll_replies=audit_poll_replies+1
+ WHERE run_id=$1 AND task_id=$2 AND report_status IS NULL AND audit_task_read_epoch=$3
+ AND audit_task_reads=$4 AND audit_poll_replies=$5 RETURNING audit_poll_replies`, r.ID, r.TaskID, e.w.Epoch, attempt, replies).Scan(&replies)
+		}); recordErr != nil {
+			return nil, recordErr
+		}
+	}
+	return task, err
+}
+
+func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
+	t, err := e.pollPlannerTask(ctx, r)
 	if errors.Is(err, kagent.ErrTaskNotFound) {
 		return e.failPlannerRun(ctx, r, "planner task is gone")
 	}

@@ -1272,6 +1272,58 @@ func TestTimedOutAuditReusesRequestIDsAfterLostReplies(t *testing.T) {
 	}
 }
 
+func TestActiveAuditRetriesUnansweredPoll(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	schedule := &v.cfg.PlannerSchedules[0]
+	schedule.Name, schedule.Namespace, schedule.Ceiling = "memory-audit", "homelab:memory", "backlog"
+	v.e = v.engine("audit-runtime")
+	v.cron(907, planner.RunPromptPrefix+"memory-audit")
+	v.tick(v.e)
+	var messageID, taskID string
+	if err := v.st.DB.QueryRow(`SELECT message_id,task_id FROM planner_run WHERE run_id='itsaplan-907'`).Scan(&messageID, &taskID); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rpc struct{ ID, Method string }
+		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil {
+			t.Error(err)
+			return
+		}
+		n := calls.Add(1)
+		var replies, attempt int
+		if err := v.st.DB.QueryRow(`SELECT audit_poll_replies,audit_task_reads FROM planner_run WHERE run_id='itsaplan-907'
+ AND audit_task_read_epoch=(SELECT epoch FROM writer WHERE id=1)`).Scan(&replies, &attempt); err != nil {
+			t.Error(err)
+			return
+		}
+		wantReplies := 0
+		if n == 3 {
+			wantReplies = 1
+		}
+		wantID := fmt.Sprintf("%s/%s/poll/%d", messageID, taskID, wantReplies+1)
+		if rpc.Method != "GetTask" || rpc.ID != wantID || replies != wantReplies || attempt != int(n) {
+			t.Errorf("poll %d: RPC %+v journal replies=%d attempt=%d, want ID %q", n, rpc, replies, attempt, wantID)
+		}
+		if n == 1 {
+			panic(http.ErrAbortHandler)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": rpc.ID, "result": kagent.Task{ID: taskID, Status: kagent.TaskStatus{State: kagent.StateWorking}}})
+	}))
+	defer srv.Close()
+	client := &kagent.A2A{BaseURL: srv.URL, HTTP: srv.Client()}
+	for _, holder := range []string{"lost-poll", "replacement"} {
+		v.e.Release()
+		v.e = v.engineWithTasks(holder, client)
+		v.tick(v.e)
+	}
+	v.tick(v.e)
+	if calls.Load() != 3 {
+		t.Fatalf("got %d polls", calls.Load())
+	}
+}
+
 func TestAuditArchiveExhaustionReleasesPlannerSlot(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
