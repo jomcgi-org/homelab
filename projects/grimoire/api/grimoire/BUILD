@@ -10,6 +10,8 @@ py_library(
             "*_test.py",
             "sqlite_fixture.py",
             "audience_matrix.py",
+            "notes_matrix.py",
+            "play_embedding_matrix.py",
             "postgres_fixture.py",
         ],
     ),
@@ -117,6 +119,16 @@ py_test(
         "@pip//httpx",
         "@pip//pytest",
         "@pip//pytest_asyncio",
+    ],
+)
+
+py_test(
+    name = "fact_extraction_test",
+    srcs = ["fact_extraction_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
     ],
 )
 
@@ -243,6 +255,21 @@ py_test(
 )
 
 py_test(
+    name = "play_embedding_predicate_test",
+    srcs = [
+        "audience_matrix.py",
+        "notes_matrix.py",
+        "play_embedding_matrix.py",
+        "play_embedding_predicate_test.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "public_test",
     srcs = [
         "public_test.py",
@@ -356,6 +383,9 @@ py_test(
     )
     for name in [
         "aliases_postgres_test",
+        "character_facts_postgres_test",
+        "fact_extraction_postgres_test",
+        "play_embeddings_postgres_test",
         "postgres_fixture_test",
     ]
 ]
@@ -365,3 +395,33 @@ exports_files(
     ["postgres_fixture.py"],
     visibility = ["//projects/grimoire:__subpackages__"],
 )
+
+# The matrix tests run the generated rows of their SQLite twins on PostgreSQL.
+[
+    py_test(
+        name = name,
+        size = "medium",
+        srcs = [
+            name + ".py",
+            "audience_matrix.py",
+            "notes_matrix.py",
+            "play_embedding_matrix.py",
+            "postgres_fixture.py",
+        ],
+        data = ["@postgres_test//:postgres"],
+        env = {"PYTEST_ADDOPTS": "-p grimoire.postgres_fixture"},
+        target_compatible_with = [
+            "@platforms//cpu:x86_64",
+            "@platforms//os:linux",
+        ],
+        deps = [
+            ":grimoire",
+            "@pip//httpx",
+            "@pip//pytest",
+        ],
+    )
+    for name in [
+        "audience_postgres_test",
+        "play_embedding_predicate_postgres_test",
+    ]
+]

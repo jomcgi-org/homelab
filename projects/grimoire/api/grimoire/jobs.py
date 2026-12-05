@@ -271,6 +271,11 @@ async def grimoire_embed_play(session: Session) -> None:
     )
 
     client = _embedding_client()
+    # Off until an endpoint is chosen: a different model breaks vector search
+    # over the restored vectors (HOME-1837).
+    if getattr(client, "base_url", None) == "":
+        logger.warning("grimoire_embed_play: EMBEDDING_URL unset, skipping run")
+        return None
     limit = _positive_int_env("GRIMOIRE_EMBED_PLAY_LIMIT", 500, "grimoire_embed_play")
     inputs = await asyncio.to_thread(_collect_play_inputs, client.model, limit)
     written = 0
@@ -300,6 +305,162 @@ async def grimoire_embed_play(session: Session) -> None:
             _persist_play_vectors, client.model, batch, vectors
         )
     logger.info("grimoire_embed_play: selected=%d written=%d", len(inputs), written)
+
+
+# --- campaign fact extraction (default off) ----------------------------------
+#
+# The hub ran this lens through its agent drainer and the shared routine-jobs
+# table. Here one job run claims rows of the Grimoire-owned queue
+# (grimoire.fact_extraction_job) and sends each prompt as one tool-free chat
+# completion. GRIMOIRE_FACT_LIMIT is the run cap and defaults to 0, so session
+# end keeps queueing while nothing claims.
+
+DEFAULT_FACT_TIMEOUT_SECONDS = 300.0
+
+
+def _fact_limit() -> int:
+    raw = os.environ.get("GRIMOIRE_FACT_LIMIT", "0")
+    try:
+        return max(int(raw), 0)
+    except ValueError:
+        logger.warning("grimoire_extract_facts: invalid GRIMOIRE_FACT_LIMIT %r", raw)
+        return 0
+
+
+def _claim_fact_job(holder: str) -> tuple[str, str, str, str] | None:
+    from grimoire import fact_extraction
+    from grimoire.db import engine as get_engine
+
+    with Session(get_engine()) as session:
+        job = fact_extraction.claim_job(session, holder)
+        if job is None:
+            return None
+        claimed = (job.name, job.campaign_id, job.session_id, job.viewer_key)
+        session.commit()
+        return claimed
+
+
+def _fact_prompt(campaign_id: str, session_id: str, viewer_key: str) -> str:
+    """Render the prompt from current visibility, not from the queue row."""
+    from grimoire import fact_extraction
+    from grimoire.db import engine as get_engine
+
+    with Session(get_engine()) as session:
+        return fact_extraction.build_fact_prompt(
+            session, campaign_id, session_id, viewer_key
+        )
+
+
+def _apply_fact_result(name: str, holder: str, result_text: str) -> str:
+    from grimoire import fact_extraction
+    from grimoire.db import engine as get_engine
+
+    with Session(get_engine()) as session:
+        summary = fact_extraction.apply_job(session, name, holder, result_text)
+        session.commit()
+        return summary
+
+
+def _fail_fact_job(name: str, holder: str, reason: str) -> str:
+    from grimoire import fact_extraction
+    from grimoire.db import engine as get_engine
+
+    with Session(get_engine()) as session:
+        status = fact_extraction.fail_job(session, name, holder, reason)
+        session.commit()
+        return status
+
+
+async def _fact_completion(base_url: str, model: str, prompt: str) -> str:
+    """One tool-free chat completion. The request carries no tool definitions."""
+    import httpx
+
+    credential = os.environ.get("GRIMOIRE_FACT_API_KEY", "")
+    headers = {"Authorization": f"Bearer {credential}"} if credential else {}
+    timeout = float(
+        os.environ.get("GRIMOIRE_FACT_TIMEOUT", str(DEFAULT_FACT_TIMEOUT_SECONDS))
+    )
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(  # base_url is a config value, not user input
+            base_url,
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+            },
+            headers=headers,
+        )
+        resp.raise_for_status()
+        return resp.json()["choices"][0]["message"]["content"]
+
+
+async def grimoire_extract_facts(session: Session) -> None:
+    """Drain queued session-end fact extractions. Off by default.
+
+    The run stops without a claim unless GRIMOIRE_FACT_LIMIT is positive and
+    GRIMOIRE_FACT_BASE_URL (a chat completions URL) and GRIMOIRE_FACT_MODEL are
+    set. GRIMOIRE_FACT_API_KEY is optional. A failed attempt records only the
+    exception type, because the queue row must stay free of campaign text.
+    """
+    import uuid
+
+    limit = _fact_limit()
+    base_url = os.environ.get("GRIMOIRE_FACT_BASE_URL", "")
+    model = os.environ.get("GRIMOIRE_FACT_MODEL", "")
+    if limit < 1:
+        logger.info("grimoire_extract_facts: GRIMOIRE_FACT_LIMIT is 0, claims are off")
+        return None
+    if not base_url or not model:
+        logger.warning(
+            "grimoire_extract_facts: GRIMOIRE_FACT_BASE_URL or GRIMOIRE_FACT_MODEL "
+            "unset, skipping run"
+        )
+        return None
+
+    holder = uuid.uuid4().hex
+    done = failed = 0
+    for _ in range(limit):
+        claimed = await asyncio.to_thread(_claim_fact_job, holder)
+        if claimed is None:
+            break
+        name = claimed[0]
+        try:
+            prompt = await asyncio.to_thread(_fact_prompt, *claimed[1:])
+            result_text = await _fact_completion(base_url, model, prompt)
+            summary = await asyncio.to_thread(
+                _apply_fact_result, name, holder, result_text
+            )
+        except Exception as exc:
+            failed += 1
+            status = await asyncio.to_thread(
+                _fail_fact_job, name, holder, type(exc).__name__
+            )
+            logger.warning(
+                "grimoire_extract_facts: %s failed (%s), job %s",
+                name,
+                type(exc).__name__,
+                status,
+            )
+            continue
+        done += 1
+        logger.info("grimoire_extract_facts: %s %s", name, summary)
+    logger.info("grimoire_extract_facts: done=%d failed=%d", done, failed)
+    return None
+
+
+def _create_fact_queue() -> None:
+    from grimoire import fact_extraction
+    from grimoire.db import engine as get_engine
+
+    with Session(get_engine()) as session:
+        fact_extraction.create_queue_table(session)
+        session.commit()
+
+
+async def grimoire_create_fact_queue(session: Session) -> None:
+    """Create grimoire.fact_extraction_job when it is absent (run once)."""
+    await asyncio.to_thread(_create_fact_queue)
+    logger.info("grimoire_create_fact_queue: table present")
 
 
 async def grimoire_load_chunks(session: Session) -> None:

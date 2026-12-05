@@ -32,6 +32,16 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
         "grimoire_embed_play",
         "Embed current notes and eligible session events in a bounded batch.",
     ),
+    "grimoire-extract-facts": (
+        "grimoire.jobs",
+        "grimoire_extract_facts",
+        "Extract campaign facts for queued ended sessions. Off by default.",
+    ),
+    "grimoire-create-fact-queue": (
+        "grimoire.jobs",
+        "grimoire_create_fact_queue",
+        "Create the fact extraction queue table when it is absent.",
+    ),
     "grimoire-redact-transcripts": (
         "grimoire.jobs",
         "grimoire_redact_transcripts",
