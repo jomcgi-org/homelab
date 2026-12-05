@@ -3,7 +3,8 @@
 # states its own DNS rule, the same CoreDNS allowance as the baseline, so its
 # policy lists every peer it can reach. No identity has inference egress yet:
 # the runtime chart that configures an endpoint adds that exact peer. Only the
-# restore and the migration check reach outside the cluster, to R2.
+# restore, the migration check and the object copy reach outside the cluster,
+# to R2.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -225,6 +226,46 @@ spec:
       toPorts:
         - ports:
             - port: "443"
+              protocol: TCP
+---
+# The object copy reads the hub run's objects from R2 and writes them to
+# grimoire-private in Garage. It has no database login and no database peer.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: grimoire-object-copy
+  namespace: grimoire
+spec:
+  endpointSelector:
+    matchLabels:
+      io.cilium.k8s.policy.serviceaccount: grimoire-object-copy
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: 7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
               protocol: TCP
 ---
 # grimoire-db-init reads and writes its Secrets and nothing else.

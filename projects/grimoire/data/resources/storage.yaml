@@ -41,6 +41,16 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grimoire-object-copy-s3
+  namespace: grimoire
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -51,7 +61,12 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [grimoire-backup-s3, grimoire-recovery-s3, grimoire-api-s3, grimoire-worker-s3]
+    resourceNames:
+      - grimoire-backup-s3
+      - grimoire-recovery-s3
+      - grimoire-api-s3
+      - grimoire-worker-s3
+      - grimoire-object-copy-s3
     verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -133,12 +148,29 @@ data:
   bucket: grimoire-private
   access: readwrite
 ---
+# The object copy writes the hub run's objects and reads them back for the
+# checksum (projects/grimoire/deploy/object-copy-cronjob.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-d350505d220f9fe5b1b9121c9a5c13c1f2eb59f0227832134b46f820be7ca820
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: grimoire
+  secretName: grimoire-object-copy-s3
+  bucket: grimoire-private
+  access: readwrite
+---
 # The read-only R2 key for the hub migration runs under migration/ of the
 # private R2 bucket grimoire (HOME-484). Joe creates the R2 API token with
 # Object Read only on that one bucket, and stores its S3 keys in this item as
 # access-key-id and secret-access-key. The operator writes them into Secret
-# grimoire-migration-r2. Only the restore's fetch container and the migration
-# check read it.
+# grimoire-migration-r2. Only the restore's fetch container, the migration
+# check and the object copy read it.
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
