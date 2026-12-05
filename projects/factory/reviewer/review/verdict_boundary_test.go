@@ -13,7 +13,7 @@ import (
 
 // gatedSources are the package files REVIEW.md "Joe decides" gates. Only they
 // may give a check a passing conclusion (HOME-1769).
-var gatedSources = []string{"authorapproved.go", "gate.go", "issues.go", "report.go", "rules.go", "verdict.go"}
+var gatedSources = []string{"assessment.go", "authorapproved.go", "gate.go", "issues.go", "report.go", "rules.go", "verdict.go"}
 
 // TestOnlyGatedFilesPass keeps the gate's verdict in gated files after the
 // rest of engine.go left the human gate. An ungated file may compare a
@@ -128,4 +128,24 @@ func calls(c *ast.CallExpr, name string) bool {
 func failing(e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	return ok && (id.Name == "ConclusionFailure" || id.Name == "ConclusionCancelled")
+}
+
+// Keep the package split small enough that unrelated reviewer changes can land independently.
+func TestProductionSourceSize(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("list sources: %v", err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Count(strings.TrimSuffix(string(body), "\n"), "\n") + 1; lines > 1500 {
+			t.Errorf("%s has %d lines, limit 1500", name, lines)
+		}
+	}
 }

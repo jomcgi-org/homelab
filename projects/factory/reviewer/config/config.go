@@ -204,7 +204,7 @@ var (
 	// rest of REVIEW.md "Joe decides" wherever else it is set.
 	DefaultHumanGatePaths = []string{
 		"REVIEW.md", "**/REVIEW.md", ".github/CODEOWNERS",
-		"projects/factory/reviewer/config/**", "projects/factory/reviewer/review/report.go",
+		"projects/factory/reviewer/config/**", "projects/factory/reviewer/review/report.go", "projects/factory/reviewer/review/assessment.go", "projects/factory/reviewer/review/scope.go", "projects/factory/reviewer/review/model_receipt.go", "projects/factory/reviewer/review/evidence_checks.go", "projects/factory/reviewer/review/model_check.go", "projects/factory/reviewer/review/issue_check.go", "projects/factory/reviewer/review/goal_check.go",
 		"projects/factory/reviewer/review/gate.go", "projects/factory/reviewer/review/rules.go",
 		"projects/factory/reviewer/review/issues.go",
 		"projects/factory/broker/config/**",

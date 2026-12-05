@@ -35,7 +35,7 @@ invariants:
 - id: HOME-650-1
   statement: A traced review keeps one root across restarts, including when tracing starts mid-review or later pushes supersede its head.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/review_history.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: FACT-5
@@ -83,13 +83,13 @@ invariants:
   statement: A reviewer waits for unrecorded turns in its prior review session to end before dispatching another review.
   mechanism:
   - projects/factory/reviewer/review/session.go
-  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/review_task.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: FACT-406
   statement: Within a native issue priority and an author priority, the reviewer starts the longest eligible head wait across polls and forks. A shared-head hold resets that wait.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/reconcile.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: FACT-10
@@ -108,7 +108,7 @@ invariants:
 - id: HOME-193-1
   statement: A new human approver comment naming a blocking finding on a failed review triggers one review of that head.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/reconcile.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: FACT-11
@@ -162,7 +162,7 @@ invariants:
 - id: FACT-302
   statement: The goal reasons API serves only the reply the published check selected, for the reviewed head and its current issue evidence digest.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/reconcile.go
   - projects/factory/reviewer/review/goalapi.go
   test: //projects/factory/reviewer/review:review_test
   state: live
@@ -234,7 +234,7 @@ invariants:
   statement: The goal check can justify only listed exposure IDs under a trusted accepted issue, with a service-written note.
   mechanism:
   - projects/factory/reviewer/review/goal.go
-  - projects/factory/reviewer/review/report.go
+  - projects/factory/reviewer/review/assessment.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: HOME-278-1
@@ -279,7 +279,7 @@ invariants:
   statement: A finding decision binds to the prompt comment's body hash and updated_at until a review reports the finding fixed.
   mechanism:
   - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/review/report.go
+  - projects/factory/reviewer/review/assessment.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: HOME-171-1
@@ -310,6 +310,7 @@ invariants:
 - id: HOME-756-2
   statement: A medium finding deferred at the review cap stays in the review state until a later head accounts for it.
   mechanism:
+  - projects/factory/reviewer/review/assessment.go
   - projects/factory/reviewer/review/report.go
   test: //projects/factory/reviewer/review:review_test
   state: unproven
@@ -580,7 +581,7 @@ invariants:
 - id: HOME-1728-1
   statement: A head that has waited StarveAfter for a review starts before every fresher head, oldest wait first, whatever their issue priorities, so no priority holds a head back for ever.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/reconcile.go
   - projects/factory/reviewer/specs
   test: //projects/factory/reviewer/review:review_test
   state: live

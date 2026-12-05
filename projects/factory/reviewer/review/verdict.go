@@ -297,10 +297,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		// second model call.
 		commits := e.commitMessages(ctx, b, pr, "", l)
 		key := goalKey(in.issues)
-		if key == "" {
-			in.goal = nil // The State keeps no answer for another issue.
-		} else {
-			in.goal = e.goalCheck(ctx, b, pr, round, in, r, headActivation(pr.HeadSHA, commits), l)
+		check := evidenceContext{engine: e, binding: b, pr: pr, inputs: in, report: r, goalKey: key, log: l, round: round, commits: commits}
+		if reason := beforeScope.run(ctx, check); reason != "" {
+			return result{reason: reason}
 		}
 		assessActivation(r, pr.HeadSHA, commits)
 		prior := in.prior.Previous()
@@ -318,35 +317,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		r = scope.Lower(r, prior, in.prior.Cleared)
 		// The service's own evidence findings are added after lowering, so
 		// none of them is ever lowered.
-		if e.cfg.ModelChecks && modelPaths(in.files) {
-			// The service derives every required run from the diff and runs
-			// it on its sidecar. An agent receipt for the same run is a
-			// cross-check; the sidecar's own receipts replace the agent's
-			// copies, so a published counterexample is always the verified one.
-			verified, err := e.verifyModelRuns(ctx, b, pr.HeadSHA, serviceModelRuns(pr.HeadSHA, in.files, r.ModelRuns))
-			if err != nil {
-				return result{reason: "incomplete independent model verification: " + err.Error()}
-			}
-			// The pr-checks gate below covers the replay targets.
-			r.ModelRuns, r.SimulationHead, r.modelFindings = verified, pr.HeadSHA, nil
-			if err := r.applyModelRuns(pr.HeadSHA, in.files); err != nil {
-				return result{reason: err.Error()}
-			}
-			if len(r.ModelRuns) > 0 && !slices.ContainsFunc(r.ModelRuns, func(run modelRun) bool {
-				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedModelViolation[run.Config] == run.Invariant)
-			}) {
-				// Each model supplies data to its corresponding Go replay target.
-				if !slices.ContainsFunc(b.RequiredChecks, func(c Check) bool { return c.Name == "pr-checks" }) {
-					return result{reason: "the binding has no required PR simulation check"}
-				}
-				if green, err := e.requiredGreen(ctx, b, pr.HeadSHA, l); err != nil || !green {
-					return result{reason: "the PR simulation check has no successful result for this head"}
-				}
-			}
-		}
-		applyIssueFindings(r, in.issues)
-		if b.ItsaplanProject != "" {
-			applyGoal(r, prior, b.ItsaplanProject, key, in.goal)
+		check.report, check.prior = r, prior
+		if reason := afterScope.run(ctx, check); reason != "" {
+			return result{reason: reason}
 		}
 		var decisions Decisions
 		// Only conversation comments captured in the prompt can justify a
