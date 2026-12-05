@@ -449,6 +449,7 @@
           },
           {
             "name": "car_free",
+            "description": "Require a scheduled bus arrival before noon and a departure at or after 18:00 UK local time, with time for the walk and both transfers.",
             "in": "query",
             "schema": { "type": "boolean" }
           },

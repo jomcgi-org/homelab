@@ -90,7 +90,7 @@ var Tools = []Tool{
     "max_duration_h": {"type": "number", "minimum": 0.5, "maximum": 24, "description": "Only walks whose estimated time is at most this many hours."},
     "min_length_km": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Only walks at least this long, in km."},
     "max_length_km": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Only walks at most this long, in km."},
-    "car_free": {"type":"boolean","description":"Only walks with scheduled bus access around the walking slot."},
+    "car_free": {"type":"boolean","description":"Require a scheduled bus arrival before noon and a departure at or after 18:00 UK local time, with time for the walk and both transfers."},
     "max_ascent_m": {"type": "integer", "minimum": 1, "maximum": 3000, "description": "Only walks with at most this much ascent, in metres."},
     "hill_class": {"type":"string", "enum":["Munro","Munro Top","Corbett","Graham","Donald"], "description":"Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments report hill filters are not enabled."},
     "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Requires enabled hill filters."},

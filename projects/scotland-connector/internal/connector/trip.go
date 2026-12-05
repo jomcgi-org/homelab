@@ -260,15 +260,16 @@ func slotOut(d *walks.Day, withHours bool) *SlotOut {
 // walkAsk is how a walk is assessed: the caller's weather limits, and
 // whether the slot comes back hour by hour.
 type walkAsk struct {
-	lim      walks.Limits
-	hours    bool
-	warnings *warningScreen
+	startFrom, startBy time.Time
+	lim                walks.Limits
+	hours              bool
+	warnings           *warningScreen
 }
 
 // walkOption assesses one walk on one day.
 func walkOption(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, ask walkAsk) (WalkOption, float64) {
 	d := ds.DayWithin(w, day, now, ask.lim)
-	a := w.Assess(d, ds.HourlyUntil)
+	a := w.AssessWithin(d, ds.HourlyUntil, ask.startFrom, ask.startBy)
 	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
 	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills}
 	o.WinterNote = winterNote(day, w.Lat, w.Lon)

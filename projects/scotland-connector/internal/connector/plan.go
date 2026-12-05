@@ -325,11 +325,10 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	top = diverseWalks(top, q.Limit)
 	out := make([]WalkOption, len(top))
 	for i, c := range top {
+		ask.startFrom, ask.startBy = c.startFrom, c.startBy
 		out[i], _ = walkOption(ds, c.w, day, now, ask)
 		if c.access != nil {
 			out[i].Access = c.access
-			out[i].StartFrom = timep(c.startFrom)
-			out[i].StartBy = timep(c.startBy)
 		}
 		km := round(c.dist, 1)
 		out[i].FromPointKm = &km
@@ -584,7 +583,8 @@ func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, start, end time.Ti
 	date := local.Format(time.DateOnly) + " "
 	arrival, err := time.ParseInLocation(time.DateTime, date+day.Arrival, lightLondon)
 	departure, err2 := time.ParseInLocation(time.DateTime, date+day.Departure, lightLondon)
-	if err != nil || err2 != nil {
+	// Morning ends at noon and evening starts at 18:00 UK local time.
+	if err != nil || err2 != nil || arrival.Hour() >= 12 || departure.Hour() < 18 {
 		return nil, start, end
 	}
 	// Estimate each stop-to-trailhead transfer at 4 km/h. Round inward to
