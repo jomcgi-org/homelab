@@ -16,6 +16,7 @@ go_library(
     srcs = [
         "arbiter.go",
         "arbiter_audit.go",
+        "assessment.go",
         "audit.go",
         "audit_bucket.go",
         "authorapproved.go",
@@ -32,6 +33,7 @@ go_library(
         "goalapi.go",
         "hold_ruling.go",
         "issues.go",
+        "model_receipt.go",
         "prompt.go",
         "provenance.go",
         "queue.go",
@@ -40,6 +42,7 @@ go_library(
         "rounds.go",
         "rules.go",
         "s3.go",
+        "scope.go",
         "semgrep.go",
         "session.go",
         "verdict.go",

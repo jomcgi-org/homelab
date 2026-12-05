@@ -234,7 +234,7 @@ invariants:
   statement: The goal check can justify only listed exposure IDs under a trusted accepted issue, with a service-written note.
   mechanism:
   - projects/factory/reviewer/review/goal.go
-  - projects/factory/reviewer/review/report.go
+  - projects/factory/reviewer/review/assessment.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: HOME-278-1
@@ -279,7 +279,7 @@ invariants:
   statement: A finding decision binds to the prompt comment's body hash and updated_at until a review reports the finding fixed.
   mechanism:
   - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/review/report.go
+  - projects/factory/reviewer/review/assessment.go
   test: //projects/factory/reviewer/review:review_test
   state: live
 - id: HOME-171-1
@@ -310,6 +310,7 @@ invariants:
 - id: HOME-756-2
   statement: A medium finding deferred at the review cap stays in the review state until a later head accounts for it.
   mechanism:
+  - projects/factory/reviewer/review/assessment.go
   - projects/factory/reviewer/review/report.go
   test: //projects/factory/reviewer/review:review_test
   state: unproven

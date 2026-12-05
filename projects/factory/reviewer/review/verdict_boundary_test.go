@@ -13,7 +13,7 @@ import (
 
 // gatedSources are the package files REVIEW.md "Joe decides" gates. Only they
 // may give a check a passing conclusion (HOME-1769).
-var gatedSources = []string{"authorapproved.go", "gate.go", "issues.go", "report.go", "rules.go", "verdict.go"}
+var gatedSources = []string{"assessment.go", "authorapproved.go", "gate.go", "issues.go", "report.go", "rules.go", "verdict.go"}
 
 // TestOnlyGatedFilesPass keeps the gate's verdict in gated files after the
 // rest of engine.go left the human gate. An ungated file may compare a
