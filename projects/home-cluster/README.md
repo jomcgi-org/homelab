@@ -689,7 +689,15 @@ For node loss, unhealthy membership, or resync errors, see the
 
 ```bash
 KUBECONFIG=~/.kube/factory.yaml kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml status
-KUBECONFIG=~/.kube/factory.yaml kubectl -n garage logs job/garage-bootstrap
+job=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n garage get jobs -o json | python3 -c '
+import json, sys
+jobs = [j["metadata"] for j in json.load(sys.stdin)["items"]
+        if any(o["kind"] == "CronJob" and o["name"] == "garage-bootstrap"
+               and o.get("controller") for o in j["metadata"].get("ownerReferences", []))]
+if not jobs:
+    sys.exit("No garage-bootstrap Job yet. Check again after the next ten-minute schedule.")
+print(max(jobs, key=lambda j: j["creationTimestamp"])["name"])
+') && KUBECONFIG=~/.kube/factory.yaml kubectl -n garage logs "job/$job"
 ```
 
 If the log reports a key that exists in Garage with a different secret,
@@ -832,8 +840,8 @@ the missing credentials and archives nothing until it restarts, so
 `kagent-pg-wait-for-key` (wave -1) holds the Cluster back until garage-init
 has filled `kagent-pg-s3`, at most one 10-minute run on a fresh install.
 If it gives up after 30 minutes (garage-init failing, say), the sync fails
-and Argo CD retries with backoff. Once
-`kubectl -n garage logs job/garage-bootstrap` shows the key, check kagent-postgres. If it is Synced and Healthy, skip
+and Argo CD retries with backoff. Use the [object storage procedure](#object-storage) to read the latest scheduled
+bootstrap Job log. Once the log shows the key, check kagent-postgres. If it is Synced and Healthy, skip
 the manual sync. If a new sync is needed, terminate any running operation
 and wait until no operation is active. Recheck the app and run the following
 command only if it still needs a sync:
