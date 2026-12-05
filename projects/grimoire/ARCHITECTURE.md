@@ -71,7 +71,7 @@ GET /search
 
 The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. The routes are not registered yet.
 
-The `auth` package beside it under `api/` verifies identity for those routes. It validates an OIDC token against its issuer and audience, and it accepts a bearer token or a Cloudflare Access assertion. `grimoire/access.py` adds the friends cookie lane, which refuses a write from another origin, and `grimoire/accounts.py` maps a verified identity to its `app_user` row. The platform account tables and their routes are not ported, so `PLATFORM_AUTH_ENFORCEMENT_ENABLED` stays off.
+The `auth` package beside it under `api/` verifies identity for those routes. It validates an OIDC token against its issuer and audience, and it accepts a bearer token or a Cloudflare Access assertion. `grimoire/access.py` adds the friends cookie lane, which refuses a write from another origin, and `grimoire/accounts.py` maps a verified identity to its `app_user` row. `PLATFORM_AUTH_ENFORCEMENT_ENABLED` stays off until the `platform_auth` tables exist on the factory database.
 
 Alias review (`aliases.py`) is in the package too, without its routes. `postgres_fixture.py` is a pytest plugin for the `*_postgres_test.py` files: it starts PostgreSQL 16 with pgvector from `@postgres_test` and creates the tables from the SQLModel metadata.
 
@@ -160,7 +160,27 @@ GET /shared/{snapshot_id}
 GET /transcript
 ```
 
-The shared account calls remain live under `/api/auth/platform`. Preserve GET on `/self`, `/management/users`, `/management/invitations`, `/management/invitation` and `/management/permissions`, plus POST on `/commands` and `/invitations/{id}/deliver`, with the existing permissions for each operation.
+The shared account calls remain live under `/api/auth/platform`. Preserve these operations, with the existing permissions for each one:
+
+```text
+GET /self
+GET /management/users
+GET /management/invitations
+GET /management/invitation
+GET /management/permissions
+POST /commands
+POST /invitations/{invitation_id}/deliver
+```
+
+The identity provider calls the enrollment callbacks. Each one carries its own capability and stays off the browser lane:
+
+```text
+POST /enrollment/validate
+POST /enrollment/complete
+POST /enrollment/acknowledge
+```
+
+`api/auth/platform` holds the router, its services and the `platform_auth` tables. No API process mounts the router yet. The restored dump holds schema `grimoire` only, so `python -m auth.platform.schema` creates the tables empty, and no hub account row moves.
 
 ## Transfer and cutover
 
