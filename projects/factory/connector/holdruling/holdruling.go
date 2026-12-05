@@ -75,9 +75,10 @@ const (
 	// The Arbiter never rules on its own outcome, so a criterion it moved
 	// cannot move again without Joe.
 	LimitOwnRuling = "own_ruling"
-	// LimitReview is a held head with no completed reviewer check, a check
-	// whose persisted state cannot be read, or an incomplete review: the
-	// connector cannot see which findings block.
+	// LimitReview is a held head whose completed reviewer check has no
+	// readable persisted state, or an incomplete review: the connector
+	// cannot see which findings block. A review still in progress is no
+	// limit: the connector asks on a later poll.
 	LimitReview = "review_state"
 	// LimitIssueChanged is an issue description that changed after the
 	// connector built the Arbiter's prompt: the ruling's criterion numbers

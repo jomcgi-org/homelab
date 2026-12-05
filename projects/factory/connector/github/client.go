@@ -294,26 +294,30 @@ type ReviewedFinding struct {
 }
 
 // ReviewedBlockingFindings reads the findings that block the reviewed head,
+// the medium findings deferred at the review cap (still unresolved),
 // whether its human gate applies (a gate record or a human-gate finding)
 // and whether the review was incomplete, from the reviewer's persisted
 // state. The state's blocking list holds no advisory, optional or deferred
 // finding. ok is false when the text holds no readable state. It does not
 // establish trust in the check that carried it.
-func ReviewedBlockingFindings(text string) (blocking []ReviewedFinding, gated, incomplete, ok bool) {
+func ReviewedBlockingFindings(text string) (blocking, capped []ReviewedFinding, gated, incomplete, ok bool) {
 	var state struct {
 		Blocking   *[]ReviewedFinding `json:"blocking"`
+		Capped     []ReviewedFinding  `json:"capped"`
 		Gate       json.RawMessage    `json:"gate"`
 		Incomplete bool               `json:"incomplete"`
 	}
 	if !decodeReviewState(text, &state) || state.Blocking == nil {
-		return nil, false, false, false
+		return nil, nil, false, false, false
 	}
 	gate := strings.TrimSpace(string(state.Gate))
 	gated = gate != "" && gate != "null"
-	for _, f := range *state.Blocking {
-		gated = gated || isHumanGate(f.ID)
+	for _, list := range [][]ReviewedFinding{*state.Blocking, state.Capped} {
+		for _, f := range list {
+			gated = gated || isHumanGate(f.ID)
+		}
 	}
-	return *state.Blocking, gated, state.Incomplete, true
+	return *state.Blocking, state.Capped, gated, state.Incomplete, true
 }
 
 func decodeReviewState(text string, state any) bool {

@@ -1193,11 +1193,13 @@ flowchart TD
 - **Hard limits, in code.** These escalate with no session: a
   `ci-unreadable` hold, a hold with no PR head, a `human` or `needs-human`
   issue label, a changed `REVIEW.md`, `.github/CODEOWNERS`, `AGENTS.md`,
-  `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a human gate, a blocking
-  security, exposure, boundary, invariant or Semgrep finding, a held head
-  with no completed, readable and complete review, and a follow-up that an
-  earlier ruling filed. A PR hold label already stops the hold poll. The
-  connector checks the limits again before it records a relax or narrow.
+  `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a human gate, a blocking or
+  review-cap-deferred security, exposure, boundary, invariant or Semgrep
+  finding, a completed review with no readable state or an incomplete one,
+  and a follow-up that an earlier ruling filed. A PR hold label already
+  stops the hold poll. A review still running is no limit: the hold gets no
+  row until the review completes. The connector checks the limits again
+  before it records a relax or narrow.
 - **Scope of a relax.** The connector reads the open set from the
   reviewer's persisted state of the held head (`factory-review:state`), never
   from the summary's prose: only blocking findings whose ID is exactly
@@ -1214,8 +1216,8 @@ flowchart TD
   `factory_connector_hold_rulings_total{decision, cause}` counts them.
 - **A few at a time.** At most `maxInFlight` (2) rulings run at once. A
   hold over the bound makes no row, so it keeps its one ruling for a later
-  poll. When Joe releases a hold while its ruling runs, the row records
-  `abandoned` and the connector cancels the task.
+  poll. When Joe or a pushed head releases a hold while its ruling runs,
+  the row records `abandoned` and the connector cancels the task.
 - **Fail closed.** An answer in another shape, a refused send, 3 ambiguous
   sends, a task that ends without an answer and no answer within
   `timeout` (15 min) each escalate.

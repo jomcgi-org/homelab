@@ -388,6 +388,10 @@ func (e *Engine) releasePushedHold(ctx context.Context, wi *store.WorkItem, pr *
 	})
 	if released {
 		e.log.InfoContext(ctx, "released a coder hold whose round pushed", "work_item", wi.ID, "pr", pr.Number, "head", head)
+		// The new head goes to review: a pending ruling on the old one stops.
+		if err == nil {
+			err = e.abandonHoldRuling(ctx, wi, since)
+		}
 	}
 	return released, err
 }
