@@ -59,6 +59,20 @@ func (b *Binding) activationInstructions() string {
 	return activationHandoffBrief
 }
 
+// An engineering retry or quota resume can reuse the previous binary's brief.
+func refreshActivationBrief(background, key, instructions string) (string, bool) {
+	marker := "### Issue " + key + ": "
+	before, after, found := strings.Cut(background, marker)
+	if found {
+		for _, old := range []string{blockedBrief + selfCheckBrief, selfCheckBrief, activationBrief, activationHandoffBrief} {
+			if strings.HasSuffix(before, "\n"+old) {
+				return strings.TrimSuffix(before, old) + instructions + marker + after, true
+			}
+		}
+	}
+	return background, false
+}
+
 func (e *Engine) sessionBrief(ctx context.Context, b *Binding, intro, key string, issue *itsaplan.Issue, attachments []itsaplan.Attachment) (string, error) {
 	followup, err := e.st.IsActivationFollowup(ctx, issue.ID)
 	if err != nil {
