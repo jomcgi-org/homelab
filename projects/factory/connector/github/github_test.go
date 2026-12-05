@@ -534,6 +534,13 @@ func TestLimitedReviewCredentialRetry(t *testing.T) {
 	})
 }
 
+func TestGraceDetailCredentialRetry(t *testing.T) {
+	checkCredentialRetry(t, func(c *Client, before func() error) error {
+		_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, nil, before)
+		return err
+	})
+}
+
 func TestCompareCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
 		_, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "head", before)
