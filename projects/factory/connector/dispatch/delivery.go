@@ -1376,6 +1376,14 @@ const humanHoldMarker = "<!-- factory-review:human-gate-only -->"
 // round counts against MaxSplitRounds instead of MaxReviewRounds.
 const splitOnlyMarker = "<!-- factory-review:split-only -->"
 
+// reviewRetryMarker is how the factory-reviewer marks a failed check that it
+// holds to review the same head again: issue evidence changed or could not be
+// read, or the goal check gave no answer (HOME-1793). No revision round
+// clears it and no person needs to act, so it starts no round and is not a
+// human gate. The reviewer strips the marker's prefix from anything the PR or
+// its agent wrote, so only the reviewer service can set it.
+const reviewRetryMarker = "<!-- factory-review:review-retry -->"
+
 // maxCheckFeedback bounds a failed check's summary in a revision prompt. The
 // reviewer's summary is at most 60,000 characters and lists its blocking
 // findings after its overview, so a tighter clip could drop them.
@@ -1429,7 +1437,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 		return false, nil
 	}
 	var cands []candidate
-	if reviewerHumanHold(p, d.HeadSHA, checks) {
+	if reviewerHold(p, d.HeadSHA, checks) {
 		if d.Mergeable != "CONFLICTING" {
 			return false, nil
 		}
@@ -2072,7 +2080,7 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		return nil
 	}
 	if last.Trigger == "review" {
-		if b.Review.DeferAtReviewCap && wi.ReviewRounds >= b.Review.roundCap(wi) && b.Review.held(d.Labels) == "" && !reviewerHumanHold(&b.Review, d.HeadSHA, checks) {
+		if b.Review.DeferAtReviewCap && wi.ReviewRounds >= b.Review.roundCap(wi) && b.Review.held(d.Labels) == "" && !reviewerHold(&b.Review, d.HeadSHA, checks) {
 			repeated, err := idleReviewRepeated(ctx, e.st.DB, wi.ID, pr.ID, d.HeadSHA)
 			if err != nil {
 				return err
@@ -2177,7 +2185,7 @@ func (e *Engine) retryIdleRound(ctx context.Context, wi *store.WorkItem, b *Bind
 	d *github.PullRequestDetail, checks []github.CheckRun, last *store.Round,
 ) (bool, error) {
 	p := &b.Review
-	if !p.IdleRetry || p.held(d.Labels) != "" || reviewerHumanHold(p, d.HeadSHA, checks) {
+	if !p.IdleRetry || p.held(d.Labels) != "" || reviewerHold(p, d.HeadSHA, checks) {
 		return false, nil
 	}
 	if followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID); err != nil || followup {
@@ -2270,7 +2278,7 @@ func (e *Engine) followUpIdleReview(ctx context.Context, wi *store.WorkItem, b *
 	d *github.PullRequestDetail, checks []github.CheckRun, last *store.Round,
 ) error {
 	count, bound := wi.ReviewRounds, b.Review.roundCap(wi)
-	if b.Review.held(d.Labels) != "" || reviewerHumanHold(&b.Review, d.HeadSHA, checks) {
+	if b.Review.held(d.Labels) != "" || reviewerHold(&b.Review, d.HeadSHA, checks) {
 		return nil
 	}
 	reason, err := e.deliveryIssueStopped(ctx, wi, b, pr, "idle-review", d.HeadSHA)
@@ -2584,6 +2592,9 @@ func currentReviewWait(p *ReviewPolicy, d *github.PullRequestDetail, checks []gi
 			if strings.Contains(latest.Summary, humanHoldMarker) {
 				return "human_gate"
 			}
+			if strings.Contains(latest.Summary, reviewRetryMarker) {
+				return "awaiting_review"
+			}
 			return "review_failing"
 		}
 		if latest.Conclusion == "success" {
@@ -2805,7 +2816,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 			if err != nil {
 				return err
 			}
-			held = reviewerHumanHold(&b.Review, d.HeadSHA, checks)
+			held = reviewerHold(&b.Review, d.HeadSHA, checks)
 		}
 	}
 	// Evidence reads may take time. Refresh both the issue and PR stops
@@ -3009,14 +3020,26 @@ func reviewerGoal(p *ReviewPolicy, c github.CheckRun, key string) bool {
 	return r != nil && r.AppID != 0 && c.Name == r.Name && c.AppID == r.AppID && goalFinding(c.Summary, key)
 }
 
+// reviewerHumanHold reports the reviewer's human-gate hold on the head: the
+// head waits for a person. Only this hold makes a human gate ready.
 func reviewerHumanHold(p *ReviewPolicy, head string, checks []github.CheckRun) bool {
+	return reviewerMarked(p, head, checks, humanHoldMarker)
+}
+
+// reviewerHold reports a reviewer hold that no revision round can clear: the
+// human gate, or the reviewer's own retry of the same head.
+func reviewerHold(p *ReviewPolicy, head string, checks []github.CheckRun) bool {
+	return reviewerHumanHold(p, head, checks) || reviewerMarked(p, head, checks, reviewRetryMarker)
+}
+
+func reviewerMarked(p *ReviewPolicy, head string, checks []github.CheckRun, marker string) bool {
 	r := p.ReviewerCheck
 	if r == nil || r.AppID == 0 {
 		return false
 	}
 	for _, c := range checks {
 		if c.HeadSHA == head && c.Name == r.Name && c.AppID == r.AppID && c.Status == "completed" &&
-			failedConclusion(c.Conclusion) && strings.Contains(c.Summary, humanHoldMarker) {
+			failedConclusion(c.Conclusion) && strings.Contains(c.Summary, marker) {
 			return true
 		}
 	}

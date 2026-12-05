@@ -562,9 +562,9 @@ func issuesPending(run *github.CheckRun) bool {
 
 // holdIssues revokes obsolete evidence before scheduling another review. Keep
 // findings and human holds; neither an evidence edit nor recovery clears them.
-// pending lists the failed reads, if any. The summary carries the gate-only
-// marker, as the duplicate-head hold does: no revision round can clear the
-// wait, so the connector starts none.
+// pending lists the failed reads, if any. The summary carries the review-retry
+// marker: no revision round can clear the wait, so the connector starts none,
+// and no person needs to act, so it is not a human gate.
 func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, st State, pending []Finding) *github.CheckRun {
 	st.IssuesPending = true
 	// The hold replaces the summary that holds a legacy report's task
@@ -585,7 +585,7 @@ func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullReque
 	}
 	o := Outcome{Conclusion: ConclusionFailure, Output: github.CheckRunOutput{
 		Title:   "Waiting for current issue evidence",
-		Summary: why + "\n\nThis head cannot pass on its earlier evidence. The service reads the evidence again on every poll and runs a fresh review on the same head when it can; no push is required.\n\n" + gateOnlyMarker,
+		Summary: why + "\n\nThis head cannot pass on its earlier evidence. The service reads the evidence again on every poll and runs a fresh review on the same head when it can; no push is required.\n\n" + reviewRetryMarker,
 		Text:    encodeState(st),
 	}, Comment: &CommentUpdate{
 		Verdict: VerdictHold, Headline: "Waiting for current issue evidence", Gate: st.Gate,
