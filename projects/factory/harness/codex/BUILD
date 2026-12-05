@@ -1,6 +1,6 @@
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
 load("@aspect_bazel_lib//lib:tar.bzl", "tar")
-load("@rules_go//go:def.bzl", "go_binary")
+load("@rules_go//go:def.bzl", "go_binary", "go_test")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
@@ -19,6 +19,14 @@ go_binary(
     name = "relay",
     srcs = ["relay.go"],
     pure = "on",
+)
+
+go_test(
+    name = "relay_test",
+    srcs = [
+        "relay.go",
+        "relay_test.go",
+    ],
 )
 
 genrule(
