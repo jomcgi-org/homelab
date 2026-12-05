@@ -1263,11 +1263,13 @@ func TestReconcilePriorRoleFailure(t *testing.T) {
 			r := &Report{}
 			digest := unavailableRolePolicy
 			if roles != nil {
-				digest = "read-policy"
+				digest = strings.Repeat("a", 64)
 			}
 			applyGoal(r, prior, "HOME", key, &GoalCheck{RolePolicyDigest: digest, Counted: 1, Criteria: []GoalVerdict{{1, goalMet}}, Overall: goalMet, RoleVerdicts: roles})
 			want := StatusOpen
-			if verdict, configured := roles["CODER-1"]; (!configured && digest != unavailableRolePolicy) || verdict == goalMet {
+			if verdict, configured := roles["CODER-1"]; !configured && digest != unavailableRolePolicy {
+				want = StatusJustified
+			} else if verdict == goalMet {
 				want = StatusFixed
 			}
 			if len(r.Previous) != 1 || r.Previous[0].Status != want {
@@ -1325,14 +1327,33 @@ func TestRolePolicyDigest(t *testing.T) {
 	}
 }
 
-func TestMissingPolicyWithdrawsOnlyRoleFailure(t *testing.T) {
-	_, digest := acceptance.LoadWithDigest(fstest.MapFS{}, "coder", slog.Default())
-	r := &Report{}
+func TestRolePolicyRetirement(t *testing.T) {
+	files := fstest.MapFS{}
 	prior := []Finding{{ID: "HOME-58:goal:role-CODER-1", Severity: SeverityMedium}}
-	for _, reconcile := range []func(*Report, []Finding, string, string, *GoalCheck){applyGoal, replayGoal} {
-		reconcile(r, prior, "HOME", "HOME-58", &GoalCheck{RolePolicyDigest: digest, Overall: goalMet})
-		if len(r.Previous) != 1 || r.Previous[0].Status != StatusJustified || Assess(r, prior).Conclusion != ConclusionSuccess {
-			t.Fatal(r)
+	for _, present := range []bool{false, true} {
+		if present {
+			files["coder.acceptance.txt"] = &fstest.MapFile{}
+		}
+		_, digest := acceptance.LoadWithDigest(files, "coder", slog.Default())
+		g := &GoalCheck{RolePolicyDigest: digest, Overall: goalMet}
+		for _, live := range []bool{false, true} {
+			reconcile := replayGoal
+			if live {
+				reconcile = applyGoal
+			}
+			r := &Report{}
+			reconcile(r, nil, "HOME", "HOME-58", g)
+			if Assess(r, nil).Conclusion != ConclusionSuccess {
+				t.Fatal("policy added a blocker")
+			}
+			reconcile(r, prior, "HOME", "HOME-58", g)
+			want := ConclusionFailure
+			if live && present {
+				want = ConclusionSuccess
+			}
+			if got := Assess(r, prior).Conclusion; got != want {
+				t.Fatalf("present=%v live=%v: got %s want %s", present, live, got, want)
+			}
 		}
 	}
 }
