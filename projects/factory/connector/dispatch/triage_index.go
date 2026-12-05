@@ -103,23 +103,36 @@ func (e *Engine) rejectionReason(ctx context.Context, project *itsaplan.Project,
 			}
 			return journal.begin(ctx, "decision_comments", fmt.Sprintf("%s/page/%d", i.Identifier, page))
 		}
-		c, readErr := e.its.FindCommentPaged(ctx, i.ID, before, func(c itsaplan.FeedItem) bool {
-			if !maintainers[c.ActorUserID] {
-				return false
-			}
+		find := e.its.FindCommentPaged
+		if status == "Backlog" && !i.StatusSince.IsZero() {
+			find = e.its.FindFeedItemPaged
+		}
+		isDecision := func(c itsaplan.FeedItem) bool {
+			return c.Kind == "comment" && c.OriginalComment() && maintainers[c.ActorUserID] && len(planner.DispositionLines(c.Body, status)) != 0
+		}
+		var decision bool
+		c, readErr := find(ctx, i.ID, before, func(c itsaplan.FeedItem) bool {
 			if !i.StatusSince.IsZero() {
 				at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
-				if err != nil || at.Before(i.StatusSince) {
+				if err != nil {
 					return false
 				}
+				if at.Before(i.StatusSince) {
+					// The first earlier event ends the search. An intervening
+					// column change or comment separates an older disposition
+					// from this move, even within the ten-minute window.
+					decision = status == "Backlog" && i.StatusSince.Sub(at) <= 10*time.Minute && isDecision(c)
+					return true
+				}
 			}
-			return len(planner.DispositionLines(c.Body, status)) != 0
+			decision = isDecision(c)
+			return decision
 		})
 		err = journal.finish(ctx, readErr)
 		if err != nil {
 			return rejection{}, err
 		}
-		if c != nil {
+		if c != nil && decision {
 			if status == "Backlog" && i.StatusSince.IsZero() {
 				return rejection{summary: "Deferral comment (current transition date unavailable): " + c.Body}, nil
 			}

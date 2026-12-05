@@ -63,7 +63,7 @@ func (f *fakeQuota) count() int {
 	return f.reads
 }
 
-func (f *fakeItsaplan) FindCommentPaged(_ context.Context, id int64, before func(int) error, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+func (f *fakeItsaplan) FindFeedItemPaged(_ context.Context, id int64, before func(int) error, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
 	if err := before(0); err != nil {
 		return nil, err
 	}
@@ -73,6 +73,12 @@ func (f *fakeItsaplan) FindCommentPaged(_ context.Context, id int64, before func
 		}
 	}
 	return nil, nil
+}
+
+func (f *fakeItsaplan) FindCommentPaged(ctx context.Context, id int64, before func(int) error, matches func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error) {
+	return f.FindFeedItemPaged(ctx, id, before, func(c itsaplan.FeedItem) bool {
+		return c.Kind == "comment" && matches(c)
+	})
 }
 
 // fakeItsaplan models the v1.10.0 runner semantics the connector relies on:

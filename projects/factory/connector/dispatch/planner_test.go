@@ -254,6 +254,7 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		accepted                             bool
 	}{
 		{"backlog wait for release", "", "", "", false},
+		{"intervening activity", "", "", "", true},
 		{"no override", "", "", "", false},
 		{"condition still unmet", "Cancel until documentation ships.", "The documentation is still unpublished at https://example.org/doc", "", false},
 		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
@@ -265,6 +266,7 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		{"equivalent URL", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://EXAMPLE.ORG/doc", false},
 		{"unconfirmed citation", "Cancel until documentation ships.", "Documentation is now published at https://example.org/doc", "", false},
 		{"stale confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
+		{"edited confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
 		{"non-maintainer confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
 		{"new evidence", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", true},
 	} {
@@ -280,17 +282,21 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
-			if tc.name == "backlog wait for release" {
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
+			if tc.name == "backlog wait for release" || tc.name == "intervening activity" {
 				v.its.issues[17].ColumnID = 5
+				v.its.issues[17].StatusSince = time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
 				v.its.decisionComments[0].Body = "Wait for upstream release"
+			}
+			if tc.name == "intervening activity" {
+				v.its.decisionComments = append([]itsaplan.FeedItem{{Kind: "activity", IssueID: 17, Action: "column", CreatedAt: "2026-01-01T00:00:15Z"}}, v.its.decisionComments...)
 			}
 			if tc.name == "unrelated cited change" {
 				if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'https://example.org/doc','https://example.org/routing') WHERE run_id='r'`); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if tc.accepted || tc.name == "stale confirmation" || tc.name == "non-maintainer confirmation" {
+			if tc.name == "new evidence" || tc.name == "edited confirmation" || tc.name == "stale confirmation" || tc.name == "non-maintainer confirmation" {
 				author, at := "joe-id", "2026-02-01T00:00:00Z"
 				if tc.name == "stale confirmation" {
 					at = "2025-12-01T00:00:00Z"
@@ -298,7 +304,10 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 				if tc.name == "non-maintainer confirmation" {
 					author = "someone-else"
 				}
-				v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{IssueID: 17, ActorUserID: author, CreatedAt: at, Body: "Confirm override homelab:docs:file:missing: " + tc.answer})
+				v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: author, CreatedAt: at, Body: "Confirm override homelab:docs:file:missing: " + tc.answer})
+			}
+			if tc.name == "edited confirmation" {
+				v.its.decisionComments[1].EditedAt = []byte(`"2026-02-02T00:00:00Z"`)
 			}
 			if tc.answer != "" {
 				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
@@ -337,7 +346,7 @@ func TestRenamedArchivedRejection(t *testing.T) {
 		t.Run(tc.title, func(t *testing.T) {
 			v := plannerFixture(t)
 			v.its.archived = []itsaplan.Issue{{ID: 17, Identifier: "HOME-17", Title: "Rebase downstream forks", ColumnID: 4}}
-			v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 17, ActorUserID: "joe-id", Body: "Cancel old plan."}}
+			v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 17, ActorUserID: "joe-id", Body: "Cancel old plan."}}
 			_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'excerpt',$1) WHERE run_id='r'`, tc.title)
 			if err != nil {
 				t.Fatal(err)

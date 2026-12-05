@@ -215,3 +215,12 @@ func TestIssueTextAuthorsStaleEpochStopsSecondPage(t *testing.T) {
 		t.Fatalf("authors %v, error %v, requests %d", authors, err, requests)
 	}
 }
+
+func TestFindFeedItemPagedIncludesInterveningActivity(t *testing.T) {
+	var got seen
+	c := server(t, 200, `{"items":[{"id":9,"issueId":95,"kind":"activity","action":"column"},{"id":8,"issueId":95,"kind":"comment"}]}`, &got)
+	item, err := c.FindFeedItemPaged(context.Background(), 95, nil, func(FeedItem) bool { return true })
+	if err != nil || item == nil || item.ID != 9 || got.query != "limit=100&order=desc" {
+		t.Fatalf("first event = %v, query %q: %v", item, got.query, err)
+	}
+}

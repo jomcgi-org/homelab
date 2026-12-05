@@ -245,7 +245,7 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 				want := "Confirm override " + p.Fingerprint + ": " + p.Override.Reason
 				comment, readErr := e.its.FindCommentPaged(ctx, is.ID, admission.pages(ctx, "override_confirmation", is.Identifier), func(c itsaplan.FeedItem) bool {
 					at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
-					return members[c.ActorUserID] && c.Body == want && err == nil && !reason.decidedAt.IsZero() && at.After(reason.decidedAt)
+					return c.OriginalComment() && members[c.ActorUserID] && c.Body == want && err == nil && !reason.decidedAt.IsZero() && at.After(reason.decidedAt)
 				})
 				if err := admission.finish(ctx, readErr); err != nil {
 					return nil, err

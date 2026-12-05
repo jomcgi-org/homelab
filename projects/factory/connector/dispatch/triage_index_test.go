@@ -45,12 +45,12 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words='Storage migration pending.' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Unix(1, 0)}
+	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)}
 	v.its.extraAssignees = append(v.its.extraAssignees, itsaplan.Assignee{Kind: "member", Username: "joesessions", UserID: "sessions-id"})
-	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nWait for upstream release."}}
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nWait for upstream release."}}
 	// The feed is newest first. Both accounts represent the same maintainer.
 	currentComments := append([]itsaplan.FeedItem(nil), v.its.decisionComments...)
-	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})
+	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})
 	v.its.issues[386] = &itsaplan.Issue{ID: 386, Identifier: "HOME-386", Title: "Triage", ColumnID: 2, Priority: priority("medium")}
 	v.cron(900, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
@@ -335,8 +335,8 @@ func TestHistoricalBacklogDeferral(t *testing.T) {
 	if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),applied_at=now(),field_written_at='2026-01-01',joe_words=rationale WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Wait until upstream ships."}}
-	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-03-01T00:00:00Z", Body: "Example:\n```text\nWait until the upstream release\n```"})
+	v.its.decisionComments = []itsaplan.FeedItem{{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-01-01T00:00:00Z", Body: "Wait until upstream ships."}}
+	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{Kind: "comment", EditedAt: []byte("null"), IssueID: 19, ActorUserID: "joe-id", CreatedAt: "2026-03-01T00:00:00Z", Body: "Example:\n```text\nWait until the upstream release\n```"})
 	for n, since := range []time.Time{{}, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)} {
 		issue.StatusSince = since
 		if _, err := v.e.TriageSnapshot(v.ctx, fmt.Sprintf("historical-%d", n), 25); err != nil {
