@@ -103,6 +103,8 @@ export default defineConfig({
         engineering: "engineering.html",
         hikes: "hikes.html",
         stars: "stars.html",
+        grimoire: "grimoire.html",
+        "grimoire-chat": "grimoire/chat.html",
       }),
       onwarn(warning, warn) {
         if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning);
