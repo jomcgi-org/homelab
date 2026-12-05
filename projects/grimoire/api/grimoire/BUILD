@@ -10,6 +10,7 @@ py_library(
             "*_test.py",
             "sqlite_fixture.py",
             "audience_matrix.py",
+            "postgres_fixture.py",
         ],
     ),
     imports = [".."],
@@ -191,3 +192,30 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+# The Postgres tests load one plugin that starts PostgreSQL with pgvector.
+[
+    py_test(
+        name = name,
+        size = "medium",
+        srcs = [
+            name + ".py",
+            "postgres_fixture.py",
+        ],
+        data = ["@postgres_test//:postgres"],
+        env = {"PYTEST_ADDOPTS": "-p grimoire.postgres_fixture"},
+        target_compatible_with = [
+            "@platforms//cpu:x86_64",
+            "@platforms//os:linux",
+        ],
+        deps = [
+            ":grimoire",
+            "@pip//httpx",
+            "@pip//pytest",
+        ],
+    )
+    for name in [
+        "aliases_postgres_test",
+        "postgres_fixture_test",
+    ]
+]

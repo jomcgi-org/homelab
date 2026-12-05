@@ -69,6 +69,8 @@ The same package holds the campaign services these routes call: dice, initiative
 
 The `auth` package beside it under `api/` verifies identity for those routes. It validates an OIDC token against its issuer and audience, and it accepts a bearer token or a Cloudflare Access assertion. `grimoire/access.py` adds the friends cookie lane, which refuses a write from another origin, and `grimoire/accounts.py` maps a verified identity to its `app_user` row. The platform account tables and their routes are not ported, so `PLATFORM_AUTH_ENFORCEMENT_ENABLED` stays off.
 
+Alias review (`aliases.py`) is in the package too, without its routes. `postgres_fixture.py` is a pytest plugin for the `*_postgres_test.py` files: it starts PostgreSQL 16 with pgvector from `@postgres_test` and creates the tables from the SQLModel metadata.
+
 ```text
 GET /alias-candidates
 POST /alias-candidates/scan
