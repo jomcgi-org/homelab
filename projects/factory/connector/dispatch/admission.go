@@ -494,12 +494,18 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	}
 	sort.Slice(releases, func(i, j int) bool { return releases[i].blocker < releases[j].blocker })
 	releaseNotices := activationNotices(r, releases)
+	// Grant parity is checked when ResolveWorkItem links the run. Other
+	// cleared holds must count as runnable even while all slots are busy.
+	keepGrantHold := r.WorkItemID == 0 && r.HoldReason == store.ErrCoderGrantParity.Error()
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 		for _, n := range releaseNotices {
 			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, n.key, r.ID, "",
 				commentPayload{IssueID: n.issueID, Body: n.body, Once: true}); err != nil {
 				return err
 			}
+		}
+		if keepGrantHold {
+			return nil
 		}
 		return e.st.SetAdmissionHold(ctx, tx, r.ID, "", e.cfg.Now())
 	}); err != nil {
@@ -510,7 +516,9 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 			"run", r.ID, "issue", r.IssueKey, "blocker", rel.blocker, "activation", rel.activation)
 		e.m.ActivationReleases.WithLabelValues(rel.blocker, rel.activation).Inc()
 	}
-	r.HoldReason = ""
+	if !keepGrantHold {
+		r.HoldReason = ""
+	}
 	r.AdmissionIssue = current
 	return true, nil
 }

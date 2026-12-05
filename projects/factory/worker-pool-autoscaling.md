@@ -295,3 +295,23 @@ After the change that sets `minReplicas: 0`, watch in this order:
 
 `timeout` or `unknown` means the gate did not hold; the warning alert
 `FactoryWorkerWaitNotHolding` fires on either in 15 min.
+
+### Homelab coder routing and rollback
+
+Keep the current deployment values until the pinned chart supports
+`repositories[].drainPools` and the connector includes the grant parity check.
+Before switching, compare open grant_block rows for
+`kagent:factory-r-homelab/homelab-codex` and
+`kagent:factory-r-homelab/factory-agents`. In either routing direction, compare each arm with the same
+arm on the destination. Every open source block must have an
+open destination block of the same class and reason. The connector checks the selected arm before
+creating each work item on the new binding. Other bindings continue dispatch.
+
+In the homelab repository entry of deploy/values.yaml and its packaged
+values-homelab.yaml copy, set `pool: factory-agents` and
+`drainPools: [homelab-codex]` together. For a routing rollback, verify parity toward homelab-codex, keep the
+drain-capable chart pin and swap these values to `pool: homelab-codex` and
+`drainPools: [factory-agents]`. Keep this pin until every session on factory-agents has finished. The
+drain-capable reaper publishes the spare and demand series its HPA needs.
+Only then restore single-pool values with the older pin and remove the
+retained factory-agents objects.
