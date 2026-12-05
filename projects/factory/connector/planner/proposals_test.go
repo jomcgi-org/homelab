@@ -347,3 +347,10 @@ func TestRenamedForkRebase(t *testing.T) {
 		t.Fatal("renamed fork synchronization bypassed rejection")
 	}
 }
+
+func TestDownstreamPolicyUpdateIsSeparateWork(t *testing.T) {
+	p := Proposal{Title: "Update downstream repositories to require signed commits"}
+	if p.SharesRejectedWork("Rebase downstream forks", "") {
+		t.Fatal("signing policy matched a fork rebase")
+	}
+}
