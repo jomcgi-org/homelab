@@ -5845,8 +5845,10 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 // that reuses its identity, and treats a broken binding as a gap.
 func TestRecoveryRestoresServiceModelBlocker(t *testing.T) {
 	id := "projects/factory/connector/specs/work_item_writer.tla:check-work_item_writer"
-	stored := []Finding{{ID: id, Path: "projects/factory/connector/specs/work_item_writer.tla", Severity: SeverityHigh, Title: "Model counterexample",
-		Detail: "Replay: factory-model " + shaA + " check --config work_item_writer.cfg. Verified JSON trace SHA-256 00. Run the replay command to reproduce the trace."}}
+	stored := []Finding{{
+		ID: id, Path: "projects/factory/connector/specs/work_item_writer.tla", Severity: SeverityHigh, Title: "Model counterexample",
+		Detail: "Replay: factory-model " + shaA + " check --config work_item_writer.cfg. Verified JSON trace SHA-256 00. Run the replay command to reproduce the trace.",
+	}}
 	for name, digest := range map[string]string{"bound": modelFindingsDigest(stored), "tampered": modelFindingsDigest(nil)} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
