@@ -491,3 +491,8 @@ exports_files(
     ["templates/semgrep-sync.yaml"],
     visibility = ["//projects/home-cluster/platform/onepassword:__pkg__"],
 )
+
+exports_files(
+    ["files/leaderboard.sql"],
+    visibility = ["//projects/factory/tests/itsaplan:__pkg__"],
+)

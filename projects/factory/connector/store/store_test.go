@@ -576,14 +576,16 @@ func TestResolveWorkItemRecordsComplexity(t *testing.T) {
 	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 7, AgentKey: "coder", IssueID: 707, IssueKey: "HL-707", Attempt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	w, _, err := st.ResolveWorkItem(ctx, 7, store.NewWorkItem{Binding: b, IssueID: 707, IssueKey: "HL-707", AgentKey: "coder", FirstArm: "sol-high", ComplexityRating: 2, ComplexityMapVersion: "v1"})
+	stepDown := true
+	w, _, err := st.ResolveWorkItem(ctx, 7, store.NewWorkItem{Binding: b, IssueID: 707, IssueKey: "HL-707", AgentKey: "coder", FirstArm: "sol-high", ComplexityRating: 2, ComplexityStepDown: &stepDown, ComplexityMapVersion: "v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	var storedStepDown bool
 	var rating int
 	var source, version string
-	err = st.DB.QueryRowContext(ctx, `SELECT complexity_rating, complexity_source, complexity_map_version FROM work_item WHERE id=$1`, w.ID).Scan(&rating, &source, &version)
-	if err != nil || rating != 2 || source != "label" || version != "v1" {
+	err = st.DB.QueryRowContext(ctx, `SELECT complexity_rating, complexity_source, complexity_map_version, complexity_step_down FROM work_item WHERE id=$1`, w.ID).Scan(&rating, &source, &version, &storedStepDown)
+	if err != nil || rating != 2 || source != "label" || version != "v1" || !storedStepDown {
 		t.Fatalf("stored %d %q %q: %v", rating, source, version, err)
 	}
 }

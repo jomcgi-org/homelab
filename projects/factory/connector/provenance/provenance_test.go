@@ -78,9 +78,9 @@ func TestComplexityAssignment(t *testing.T) {
 		cheaper := 0
 		for n := 0; n < 1000; n++ {
 			key := "HOME-" + strconv.Itoa(n)
-			arm, rating := m.Select(key, arms, labels)
-			again, _ := m.Select(key, arms, labels)
-			if rating != i+1 || arm != again {
+			arm, rating, step := m.Select(key, arms, labels)
+			again, _, _ := m.Select(key, arms, labels)
+			if rating != i+1 || arm != again || step == nil || *step != (arm == route.Cheaper) {
 				t.Fatalf("unstable or wrong rating for %s: %s %d", key, arm, rating)
 			}
 			switch arm {
@@ -99,8 +99,8 @@ func TestComplexityAssignment(t *testing.T) {
 		key := "HOME-" + strconv.Itoa(n)
 		for _, labels := range [][]string{nil, {"complexity:6"}, {"complexity:x"}, {"complexity:1"}} {
 			// Only the two weighted arms exist here. The rating-1 base is absent.
-			got, _ := m.Select(key, arms[:2], labels)
-			if want := SelectArm(key, arms[:2]); got != want {
+			got, _, step := m.Select(key, arms[:2], labels)
+			if want := SelectArm(key, arms[:2]); got != want || step != nil {
 				t.Fatalf("%s %v: got %s want %s", key, labels, got, want)
 			}
 		}
@@ -121,7 +121,7 @@ func TestComplexityRollback(t *testing.T) {
 	if m.CanRoute(key, arms) {
 		t.Fatal("rollback should skip label lookup")
 	}
-	if arm, rating := m.Select(key, arms, []string{"complexity:1"}); arm != "control" || rating != 0 {
+	if arm, rating, step := m.Select(key, arms, []string{"complexity:1"}); arm != "control" || rating != 0 || step != nil {
 		t.Fatalf("rollback assigned %s, rating %d", arm, rating)
 	}
 }

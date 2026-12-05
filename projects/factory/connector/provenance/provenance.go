@@ -65,7 +65,7 @@ type ComplexityMap struct {
 	Routes  []ComplexityRoute `yaml:"routes"`
 }
 
-func (m ComplexityMap) Select(key string, arms []Arm, labels []string) (string, int) {
+func (m ComplexityMap) Select(key string, arms []Arm, labels []string) (string, int, *bool) {
 	fallback := SelectArm(key, arms)
 	rating := 0
 	for _, label := range labels {
@@ -74,17 +74,18 @@ func (m ComplexityMap) Select(key string, arms []Arm, labels []string) (string, 
 			continue
 		}
 		if rating != 0 || len(suffix) != 1 || suffix[0] < '1' || suffix[0] > '5' {
-			return fallback, 0
+			return fallback, 0, nil
 		}
 		rating = int(suffix[0] - '0')
 	}
 	if rating == 0 || m.Version == "" || rating > len(m.Routes) {
-		return fallback, 0
+		return fallback, 0, nil
 	}
 	if arm, ok := m.Routes[rating-1].selectArm(key, arms); ok {
-		return arm, rating
+		steppedDown := arm != m.Routes[rating-1].Arm
+		return arm, rating, &steppedDown
 	}
-	return fallback, rating
+	return fallback, rating, nil
 }
 
 func (m ComplexityMap) CanRoute(key string, arms []Arm) bool {

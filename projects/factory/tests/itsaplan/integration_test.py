@@ -246,6 +246,29 @@ def test_upstream_factory_contracts(tmp_path):
                     )
                 migration_args.extend(["-f", migration])
             fixtures = Path(__file__).parent
+            leaderboard = (connector.parent / "chart/files/leaderboard.sql").read_text()
+            migration_args.extend(
+                [
+                    "-c",
+                    "SAVEPOINT rated_outcomes",
+                    "-f",
+                    fixtures / "rated-outcomes-fixture.sql",
+                    "-c",
+                    "CREATE TEMP TABLE leaderboard_fixture(result) AS " + leaderboard,
+                    "-c",
+                    """DO $$ BEGIN
+                        IF (SELECT result::jsonb FROM leaderboard_fixture) IS DISTINCT FROM
+                            '[{"arm":"candidate","n":1,"merges":1,"reverts":0,
+                               "median_rounds":7,"median_minutes":null},
+                              {"arm":"control","n":6,"merges":4,"reverts":1,
+                               "median_rounds":3.5,"median_minutes":null}]'::jsonb THEN
+                            RAISE EXCEPTION 'unexpected public leaderboard';
+                        END IF;
+                    END $$""",
+                    "-c",
+                    "ROLLBACK TO SAVEPOINT rated_outcomes",
+                ]
+            )
             first = fixtures / "HOME-801_fixture.sql"
             second = fixtures / "HOME-802_fixture.sql"
             for order in ((first, second), (second, first)):
