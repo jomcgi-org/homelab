@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -148,6 +149,7 @@ type app struct {
 	warnings      *store.WarningsStore
 	hills         *store.HillStore
 	summits       *store.SummitStore
+	access        *store.AccessStore
 	roadworks     *store.RoadworksStore
 	draining      *atomic.Bool
 }
@@ -214,6 +216,13 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		warningsStore = store.NewWarnings(bucket, cfg.warningsKey, 60*time.Second, client, log)
 		svc.WarningsData = warningsStore
 	}
+	bucket, key := env("HIKES_BUCKET", "hikes"), "public-transport.json"
+	if cfg.hikesManifest != "" {
+		bucket = cfg.hikesBucket
+		key = path.Join(path.Dir(cfg.hikesManifest), key)
+	}
+	access := store.NewAccess(bucket, key, cfg.refreshInterval, client, log)
+	svc.AccessData = access.Current
 	var rs *store.RoadworksStore
 	if cfg.roadworksEnabled {
 		rs = store.NewRoadworks(env("ROADWORKS_BUCKET", cfg.bucket), cfg.roadworksKey, cfg.refreshInterval, client, log)
@@ -263,7 +272,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 		_ = json.NewEncoder(w).Encode(body)
 	})
 	admin.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, roadworks: rs, summits: ss, draining: draining}, nil
+	return &app{public: public, admin: admin, store: st, walks: ws, aurora: as, warnings: warningsStore, hills: hs, access: access, roadworks: rs, summits: ss, draining: draining}, nil
 }
 
 // loadUntilReady retries the first load with backoff, then polls forever.
@@ -327,6 +336,9 @@ func run(log *slog.Logger) error {
 	}
 	if a.summits != nil {
 		go a.summits.Run(ctx)
+	}
+	if a.access != nil {
+		go a.access.Run(ctx)
 	}
 	if a.roadworks != nil {
 		go a.roadworks.Run(ctx)
