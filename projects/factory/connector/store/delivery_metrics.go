@@ -70,10 +70,11 @@ type TokenStats struct {
 
 // OpenWork is the work in progress at capture time.
 type OpenWork struct {
-	Count      int       `json:"count"`
-	AtCapCount int       `json:"at_cap_count"`
-	Oldest     []ItemRow `json:"oldest"`
-	AtCap      []ItemRow `json:"at_cap"`
+	ByWait     map[string]int `json:"by_wait"`
+	Count      int            `json:"count"`
+	AtCapCount int            `json:"at_cap_count"`
+	Oldest     []ItemRow      `json:"oldest"`
+	AtCap      []ItemRow      `json:"at_cap"`
 }
 
 // Outliers rank the PRs merged in last_7d.
@@ -88,6 +89,7 @@ type Outliers struct {
 // ItemRow names one work item by issue key and PR number, so the planner
 // can read it on GitHub. Hours is start to merge, or the age of open work.
 type ItemRow struct {
+	Wait         string  `json:"wait,omitempty"`
 	Issue        string  `json:"issue"`
 	PR           int     `json:"pr,omitempty"`
 	State        string  `json:"state,omitempty"`
@@ -254,17 +256,68 @@ func (s *Store) mergedItems(ctx context.Context, project string, from, to time.T
 	return items, rows.Err()
 }
 
+var waitClasses = []string{"stopped", "human_gate", "at_review_cap", "at_rebase_bound", "conflict", "idle_round", "ci_failing", "review_failing", "awaiting_review", "awaiting_ci", "in_queue", "running", "no_pr"}
+
+func waitCounts() map[string]int {
+	counts := make(map[string]int, len(waitClasses))
+	for _, wait := range waitClasses {
+		counts[wait] = 0
+	}
+	return counts
+}
+
+const classifiedWork = `SELECT w.id, w.issue_key, coalesce(p.number,0) AS pr, w.state, w.created_at, w.review_rounds, w.rebase_rounds,
+ w.state = 'review' AND (w.review_rounds + w.idle_unused_rounds >= $2 + w.granted_rounds OR w.rebase_rounds >= $3) AS capped,
+ CASE
+ WHEN w.state = 'stopped' THEN 'stopped'
+ WHEN p.held_since IS NOT NULL OR p.review_wait='human_gate' OR (p.review_wait IS NULL AND v.conclusion='failure' AND strpos(v.summary,'<!-- factory-review:human-gate-only -->') > 0) THEN 'human_gate'
+ WHEN w.state='review' AND w.review_rounds + w.idle_unused_rounds >= $2 + w.granted_rounds THEN 'at_review_cap'
+ WHEN w.state='review' AND w.rebase_rounds >= $3 THEN 'at_rebase_bound'
+ WHEN w.state <> 'active' AND p.mergeable='CONFLICTING' THEN 'conflict'
+ WHEN w.state='review' AND p.polled_wait='idle_round' AND latest.state='closed' AND latest.round_head_sha=p.head_sha THEN 'idle_round'
+ WHEN w.state IN ('review','blocked') AND p.state='open' AND p.ci_failing THEN 'ci_failing'
+ WHEN w.state IN ('review','blocked') AND p.state='open' AND (p.review_wait='review_failing' OR (p.review_wait IS NULL AND v.conclusion='failure')) THEN 'review_failing'
+ WHEN w.state IN ('review','blocked') AND p.state='open' AND coalesce(p.merge_queue_state,'') IN ('','dequeued','ejected') AND (p.review_wait='awaiting_review' OR (p.review_wait IS NULL AND v.conclusion IS NULL) OR p.polled_wait='awaiting_review') THEN 'awaiting_review'
+ WHEN w.state IN ('review','blocked') AND p.state='open' AND coalesce(p.merge_queue_state,'') IN ('','dequeued','ejected') THEN 'awaiting_ci'
+ WHEN w.state='merging' OR coalesce(p.merge_queue_state,'') NOT IN ('','dequeued','ejected','merged') THEN 'in_queue'
+ WHEN (w.state='active' AND p.id IS NOT NULL) OR EXISTS (SELECT 1 FROM run r WHERE r.work_item_id=w.id AND r.state='dispatched') THEN 'running'
+ ELSE 'no_pr' END AS wait
+ FROM work_item w JOIN repo_binding b ON b.name=w.binding_name
+ LEFT JOIN pull_request p ON p.work_item_id=w.id
+ LEFT JOIN review_verdict v ON v.pull_request_id=p.id AND v.number=p.number AND v.head_sha=p.head_sha
+ LEFT JOIN LATERAL (SELECT state,round_head_sha FROM run WHERE work_item_id=w.id AND origin='connector'
+ AND trigger IN ('review','rebase','split') ORDER BY created_at DESC,id ASC LIMIT 1) latest ON true
+ WHERE w.state IN ('active','review','merging','blocked','stopped') AND `
+
+func (s *Store) BindingWaitCounts(ctx context.Context, binding string, q DeliveryMetricsQuery) (map[string]int, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT wait,count(*) FROM (`+classifiedWork+`b.name=$1) items GROUP BY wait`, binding, q.MaxReviewRounds, q.MaxRebaseRounds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := waitCounts()
+	for rows.Next() {
+		var wait string
+		var n int
+		if err := rows.Scan(&wait, &n); err != nil {
+			return nil, err
+		}
+		counts[wait] = n
+	}
+	return counts, rows.Err()
+}
+
 func (s *Store) openWork(ctx context.Context, q DeliveryMetricsQuery, now time.Time) (OpenWork, error) {
-	var o OpenWork
-	rows, err := s.DB.QueryContext(ctx, `SELECT w.issue_key, coalesce(p.number, 0), w.state, w.created_at,
- w.review_rounds, w.rebase_rounds,
- w.state = 'review' AND (w.review_rounds + w.idle_unused_rounds >= $2 + w.granted_rounds OR w.rebase_rounds >= $3),
- count(*) OVER ()
- FROM work_item w
- JOIN repo_binding b ON b.name = w.binding_name
- LEFT JOIN pull_request p ON p.work_item_id = w.id
- WHERE b.itsaplan_project = $1 AND w.state IN ('active', 'blocked', 'review', 'merging')
- ORDER BY w.created_at, w.id LIMIT $4`, q.Project, q.MaxReviewRounds, q.MaxRebaseRounds, metricsScan)
+	o := OpenWork{ByWait: waitCounts()}
+	rows, err := s.DB.QueryContext(ctx, `WITH items AS (`+classifiedWork+`b.itsaplan_project=$1),
+ ranked AS (SELECT *, count(*) OVER (PARTITION BY wait) AS n,
+ row_number() OVER (PARTITION BY wait ORDER BY created_at,id) AS class_rank,
+ row_number() OVER (PARTITION BY capped ORDER BY created_at,id) AS cap_rank,
+ count(*) OVER (PARTITION BY capped) AS cap_total,
+ row_number() OVER (ORDER BY created_at,id) AS age_rank FROM items)
+ SELECT issue_key,pr,state,created_at,review_rounds,rebase_rounds,capped,wait,n,cap_total,age_rank
+ FROM ranked WHERE age_rank <= $4 OR (capped AND cap_rank <= $4) OR class_rank=1 ORDER BY age_rank`,
+		q.Project, q.MaxReviewRounds, q.MaxRebaseRounds, metricsRows)
 	if err != nil {
 		return o, fmt.Errorf("delivery metrics: open: %w", err)
 	}
@@ -273,19 +326,24 @@ func (s *Store) openWork(ctx context.Context, q DeliveryMetricsQuery, now time.T
 		var r ItemRow
 		var created time.Time
 		var capped bool
-		if err := rows.Scan(&r.Issue, &r.PR, &r.State, &created, &r.ReviewRounds, &r.RebaseRounds, &capped, &o.Count); err != nil {
+		var n, capTotal, ageRank int
+		if err := rows.Scan(&r.Issue, &r.PR, &r.State, &created, &r.ReviewRounds, &r.RebaseRounds, &capped, &r.Wait, &n, &capTotal, &ageRank); err != nil {
 			return o, err
 		}
 		r.Hours = round(now.Sub(created).Hours(), 1)
-		if len(o.Oldest) < metricsRows {
+		o.ByWait[r.Wait] = n
+		if ageRank <= metricsRows {
 			o.Oldest = append(o.Oldest, r)
 		}
 		if capped {
-			o.AtCapCount++
+			o.AtCapCount = capTotal
 			if len(o.AtCap) < metricsRows {
 				o.AtCap = append(o.AtCap, r)
 			}
 		}
+	}
+	for _, n := range o.ByWait {
+		o.Count += n
 	}
 	return o, rows.Err()
 }

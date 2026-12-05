@@ -934,10 +934,7 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 				if b == nil || b.ItsaplanProject != "HOME" {
 					return "", errors.New("missing HOME binding for delivery metrics")
 				}
-				m, err := e.st.DeliveryMetrics(ctx, store.DeliveryMetricsQuery{
-					Project: b.ItsaplanProject, Now: e.cfg.Now(),
-					MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds,
-				})
+				m, err := e.st.DeliveryMetrics(ctx, b.deliveryMetricsQuery(e.cfg.Now()))
 				if err != nil {
 					return "", err
 				}
@@ -1262,4 +1259,8 @@ func readTriage[T any](ctx context.Context, j *triageRead, op, target string, re
 	}
 	value, err := read()
 	return value, j.finish(ctx, err)
+}
+
+func (b *Binding) deliveryMetricsQuery(now time.Time) store.DeliveryMetricsQuery {
+	return store.DeliveryMetricsQuery{Project: b.ItsaplanProject, Now: now, MaxReviewRounds: b.Review.MaxReviewRounds, MaxRebaseRounds: b.Review.MaxRebaseRounds}
 }

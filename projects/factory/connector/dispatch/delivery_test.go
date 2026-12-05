@@ -1252,6 +1252,8 @@ func TestRecordVerdictTrustsOnlyTheReviewerCheck(t *testing.T) {
 		wants bool
 	}{
 		{"trusted", func(*github.CheckRun) {}, true},
+		{"timed out", func(c *github.CheckRun) { c.Conclusion = "timed_out" }, false},
+		{"action required", func(c *github.CheckRun) { c.Conclusion = "action_required" }, false},
 		{"wrong App ID", func(c *github.CheckRun) { c.AppID = 999 }, false},
 		{"other check name", func(c *github.CheckRun) { c.Name = "test" }, false},
 		{"stale head", func(c *github.CheckRun) { c.HeadSHA = "sha-0" }, false},
@@ -2967,6 +2969,22 @@ func (v *env) idleRound() {
 	v.tick(v.e)
 }
 
+func (v *env) assertPolledIdle(want bool) {
+	v.t.Helper()
+	var got bool
+	if err := v.st.DB.QueryRow("SELECT coalesce(polled_wait='idle_round',false) FROM pull_request WHERE head_sha='sha-1'").Scan(&got); err != nil || got != want {
+		v.t.Fatalf("polled idle_round = %v, want %v, error %v", got, want, err)
+	}
+}
+
+func TestParkedRoundReportsIdleWait(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.idleRound()
+	v.gh.green("sha-1")
+	v.poll()
+	v.assertPolledIdle(true)
+}
+
 func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.cfg.Bindings[0].Review.IdleRetry = true
@@ -2978,12 +2996,14 @@ func TestRoundWithoutANewCommitIsReportedOnceChecksFinish(t *testing.T) {
 	v.idleRound()
 	session := v.work(101).SessionID
 	v.poll()
+	v.assertPolledIdle(false)
 	if idle := v.idleComments(); len(idle) != 0 {
 		t.Fatalf("idle-round comments = %q while a check still runs on the head", idle)
 	}
 	v.gh.green("sha-1")
 	v.poll()
 	v.poll()
+	v.assertPolledIdle(false) // The fresh follow-up round is active.
 	idle := v.idleComments()
 	if len(idle) != 1 {
 		t.Fatalf("idle-round comments = %q, want exactly one", idle)
@@ -3831,6 +3851,26 @@ func TestHoldLabelKeepsAPassingHeadOutOfTheQueue(t *testing.T) {
 	v.poll()
 	if q := v.gh.Enqueues(); len(q) != 1 || q[0] != "sha-1" {
 		t.Fatalf("enqueues = %v, want the head once the hold is gone", q)
+	}
+}
+
+func TestQueuedReviewerHoldRefreshesWait(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.green("sha-1")
+	v.poll()
+	for _, tc := range []struct{ conclusion, summary, wait string }{
+		{"failure", humanHold, "human_gate"},
+		{"success", "", "in_queue"},
+	} {
+		v.gh.check("sha-1", "semgrep-review", 200, tc.conclusion)
+		v.gh.summarize("sha-1", "semgrep-review", tc.summary)
+		v.poll()
+		w := v.work(101)
+		counts, err := v.st.BindingWaitCounts(context.Background(), w.BindingName, store.DeliveryMetricsQuery{})
+		if err != nil || counts[tc.wait] != 1 || !v.gh.queued(1) {
+			t.Fatalf("queued wait %s: counts=%v err=%v", tc.wait, counts, err)
+		}
 	}
 }
 

@@ -665,6 +665,16 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 		snapshot.DispatchedRuns.WithLabelValues(agent.Key).Set(float64(dispatched))
 		total += runnable
 	}
+	snapshot.OpenWorkItems.Reset()
+	for _, b := range e.cfg.Bindings {
+		counts, err := e.st.BindingWaitCounts(ctx, b.Name, b.deliveryMetricsQuery(e.cfg.Now()))
+		if err != nil {
+			return err
+		}
+		for wait, n := range counts {
+			snapshot.OpenWorkItems.WithLabelValues(wait).Add(float64(n))
+		}
+	}
 	snapshot.RunnableRuns.Set(float64(total))
 	// Stopped items use this column to schedule reconciliation.
 	var count int
