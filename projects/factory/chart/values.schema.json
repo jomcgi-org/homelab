@@ -1038,6 +1038,7 @@
                 "type": "string",
                 "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
               },
+              "initialDecay": { "type": "boolean" },
               "reproGate": {
                 "description": "Each proposal carries a verdict, and a confirmed bug its failing test and commit (HOME-1459).",
                 "type": "boolean"

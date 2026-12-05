@@ -34,6 +34,7 @@ _NAMESPACES = [
 _SCHEDULES = [
     {
         "name": "smoke",
+        "initialDecay": True,
         "namespace": "homelab:smoke",
         "ceiling": "backlog",
         "minInterval": "1h",
@@ -321,6 +322,7 @@ def test_connector_config_carries_the_planner_contract(on: list[dict]) -> None:
         "runTimeout": "30m",
     }
     smoke, drift = config["plannerSchedules"]
+    assert smoke["initialDecay"] is True
     assert smoke["cron"] == "0 6 * * *"
     assert smoke["prompt"].startswith("Read docs/agents/scheduled-agents.md")
     assert "cron" not in drift and "prompt" not in drift

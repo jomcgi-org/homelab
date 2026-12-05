@@ -50,6 +50,8 @@ type Schedule struct {
 	// move and its cause. The connector then records the fix's baseline
 	// and its verdict after rollout (HOME-1522, ParseMetric).
 	FixVerdicts bool `yaml:"fixVerdicts,omitempty"`
+	// InitialDecay enables rolling breaker decay when sync creates the schedule.
+	InitialDecay bool `yaml:"initialDecay,omitempty"`
 }
 
 // InputDeliveryMetrics is the delivery-metrics snapshot from the connector
