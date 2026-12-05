@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -771,5 +772,152 @@ work_item worker_deletion worker_fence worker_pool_capacity writer`
 	}
 	if !found {
 		t.Error("planner_run missing from readable relations")
+	}
+}
+
+func TestOutboxLinkVisibility(t *testing.T) {
+	dsn := pgtest.NewDB(t)
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	if _, err := st.DB.Exec(`INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project, kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+ VALUES ('home', 'org', 'home', 'main', 'HOME', 'factory-r-home', 'coder', 'factory/', 2);
+INSERT INTO work_item (id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, session_id)
+ SELECT i, 'home', i, 'HOME-' || i, 'factory/' || i, 'coder', 'factory-r-home', 'coder', 's' || i
+ FROM generate_series(1,2) AS i;
+INSERT INTO session_merge (binding_name, number, issue_key, pr_url, seen_at)
+ VALUES ('home', 10, '', 'https://example.org/pull/10', now()),
+        ('home', 10, 'HOME-2', 'https://example.org/pull/10', now()),
+        ('home', 11, 'HOME-2', 'https://example.org/pull/11', now());
+INSERT INTO session_merge (binding_name, number, issue_key, pr_url, seen_at)
+ VALUES ('home', 11, '', 'https://example.org/pull/11', now());
+INSERT INTO factory_private.session_merge_links (binding_name, number, linked_issue_keys)
+ VALUES ('home', 10, ARRAY['HOME-2','OTHER-3']), ('home', 11, ARRAY['HOME-2']);
+INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
+ VALUES ('HOME-1', 1, true), ('HOME-2', 2, false), ('OTHER-3', 3, true);
+INSERT INTO run (id, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt, attempt, state)
+ SELECT id, agent_key, id, issue_id, issue_key, 'initial', 'prompt', '', 1, 'closed' FROM work_item`); err != nil {
+		t.Fatal(err)
+	}
+	kinds := []string{
+		store.OutboxActivation, store.OutboxIssueReviewing, store.OutboxIssueDone, store.OutboxIssueTags,
+		store.OutboxComment, store.OutboxDeferredStart, "manual_goal_feedback", store.OutboxSessionMerge,
+	}
+	for _, kind := range kinds {
+		for id, key := range map[int64]string{1: "HOME-1", 2: "HOME-2"} {
+			for _, field := range []string{"run_id", "workId", "issueId", "issueKey"} {
+				var runID int64
+				payload := map[string]any{}
+				switch field {
+				case "run_id":
+					runID = id
+				case "issueKey":
+					payload[field] = key
+				default:
+					payload[field] = id
+				}
+				if _, err := st.EnqueueOnce(context.Background(), st.DB, kind, fmt.Sprintf("fixture/%d/%s/%s", id, kind, field), runID, "", payload); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	for _, fixture := range []struct {
+		kind, dedupe string
+		payload      any
+	}{
+		{"comment", "assessment-result/1/parent", map[string]any{"issueId": 2}},
+		{"comment", "assessment-result/2/parent", map[string]any{"body": "HOME-1"}},
+		{"deferred_start", "deferred/1/date", map[string]any{"IssueID": 2}},
+		{"deferred_start", "deferred/2/date", map[string]any{"IssueID": 1}},
+		{"session_merge", "session-merge/home/10/HOME-2", map[string]any{"issueKey": "HOME-2", "binding": "home", "number": 10, "prUrl": "https://example.org/pull/10"}},
+		{"session_merge", "fixture/2/visible-pr", map[string]any{"issueKey": "HOME-2", "binding": "home", "number": 11, "prUrl": "https://example.org/pull/11"}},
+		{"activation", "activation-done/2/1", map[string]any{"issueId": 2}},
+		{"activation", "observe-hidden", map[string]any{"issueId": 2, "followupId": 1}},
+		{"activation", "complete-hidden", map[string]any{"complete": map[string]int{"issueId": 2, "activationChild": 1}}},
+		{"manual_goal_feedback", "manual-hidden", map[string]any{"proof": map[string]any{"request": map[string]string{"issue": "HOME-1"}}}},
+		{"retain", "retain-hidden", map[string]any{"items": []any{map[string]any{"tags": []string{"issue:HOME-1"}}}}},
+	} {
+		if _, err := st.EnqueueOnce(context.Background(), st.DB, fixture.kind, fixture.dedupe, 0, "", fixture.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, prefix := range []string{"session-merge", "session-merge-activated", "session-merge-activation-issue", "session-merge-followup"} {
+		for _, number := range []int{10, 11, 12} {
+			key := fmt.Sprintf("comment/%s/home/%d/HOME-2", prefix, number)
+			payload := map[string]any{"issueId": 2, "body": fmt.Sprintf("https://example.org/pull/%d", number)}
+			if _, err := st.EnqueueOnce(context.Background(), st.DB, store.OutboxComment, key, 0, "", payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var abandonedID int64
+	if err := st.DB.QueryRow(`INSERT INTO outbox (kind, dedupe_key, payload)
+ VALUES ('activation','abandoned-visible-parent','{"issueId":2}') RETURNING id`).Scan(&abandonedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.OutboxAbandon(context.Background(), st.DB, abandonedID, "open follow-up HOME-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, login := range []string{"bosun_reader", "bosun_gloves_reader"} {
+		db, err := sql.Open("postgres", strings.Replace(dsn, "user=factory_connector", "user="+login, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var exposed bool
+		if err := db.QueryRow(`SELECT EXISTS (SELECT FROM public.session_merge m
+			WHERE strpos(to_jsonb(m)::text, 'OTHER-3') > 0)`).Scan(&exposed); err != nil || exposed {
+			t.Fatalf("%s direct session_merge read: exposed=%t, err=%v", login, exposed, err)
+		}
+		err = db.QueryRow(`SELECT 'OTHER-3' = ANY(linked_issue_keys)
+			FROM factory_private.session_merge_links WHERE binding_name = 'home' AND number = 10`).Scan(&exposed)
+		var pgErr interface{ SQLState() string }
+		if !errors.As(err, &pgErr) || pgErr.SQLState() != "42501" {
+			t.Fatalf("%s private scan read: want insufficient_privilege, got %v", login, err)
+		}
+
+		// The owner can consult the relation inventory. Evaluate privileges for
+		// the reader explicitly, including column-only access. A view over
+		// outbox would need its own row tests because it can run as its owner.
+		rows, err := st.DB.Query(`WITH RECURSIVE outbox_views(oid) AS (
+ SELECT 'public.outbox'::regclass::oid
+ UNION
+ SELECT rw.ev_class FROM outbox_views v JOIN pg_depend d
+ ON d.refclassid = 'pg_class'::regclass AND d.refobjid = v.oid
+ JOIN pg_rewrite rw ON d.classid = 'pg_rewrite'::regclass AND rw.oid = d.objid
+ )
+ SELECT n.nspname, c.relname FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ LEFT JOIN public.factory_reader_relations() l ON n.nspname = 'public' AND l.relname = c.relname
+ WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+ AND has_schema_privilege($1::name,n.oid,'USAGE') AND CASE
+ WHEN c.relkind = 'S' THEN has_sequence_privilege($1::name,c.oid,'SELECT,USAGE')
+ WHEN c.relkind IN ('r','p','v','m','f') THEN has_table_privilege($1::name,c.oid,'SELECT')
+ OR has_any_column_privilege($1::name,c.oid,'SELECT') ELSE false END
+ AND (l.relname IS NULL OR (c.oid IN (SELECT oid FROM outbox_views)
+ AND c.oid <> 'public.outbox'::regclass))`, login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var schema, name string
+			if err := rows.Scan(&schema, &name); err != nil {
+				t.Fatal(err)
+			}
+			t.Errorf("%s reads unclassified relation or untested outbox view %s.%s", login, schema, name)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		var hidden, visible int
+		err = db.QueryRow(`SELECT count(*) FILTER (WHERE dedupe_key NOT LIKE 'fixture/2/%' AND dedupe_key NOT LIKE 'comment/%/home/11/HOME-2'),
+ count(*) FILTER (WHERE dedupe_key LIKE 'fixture/2/%' OR dedupe_key LIKE 'comment/%/home/11/HOME-2') FROM outbox`).Scan(&hidden, &visible)
+		if err != nil || hidden != 0 || visible != 4*len(kinds)+5 {
+			t.Errorf("%s reads %d withheld and %d visible rows, err = %v", login, hidden, visible, err)
+		}
 	}
 }

@@ -341,7 +341,8 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, pr.HeadSHA)
 		switch {
 		case errors.Is(err, github.ErrTooMany):
-			// Over GitHub's listing cap: the PR body alone decides.
+			// The body still decides delivery, but cannot establish every PR link.
+			bodyOnly = true
 		case err != nil:
 			return nil, err
 		}
@@ -350,6 +351,12 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		}
 	}
 	closes, related := ClosingKeys(texts...)
+	if !bodyOnly {
+		// PR links expose the title, body and commits, including prose and code blocks.
+		keys := closingKey.FindAllString(strings.ToUpper(strings.Join(texts, "\n")), -1)
+		slices.Sort(keys)
+		scanned.LinkedIssueKeys = slices.Compact(keys)
+	}
 	// Every text that can close an issue can also name its step.
 	pending := SessionActivation(texts...)
 	var own []string
@@ -386,6 +393,7 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		if _, err := e.st.RecordSessionMerge(ctx, tx, scanned); err != nil {
 			return err
 		}
+		scanned.LinkedIssueKeys = nil // Only the scan marker carries the PR-wide list.
 		for _, k := range own {
 			row := scanned
 			row.IssueKey, row.Outcome, row.Reason, row.Activation = k, store.SessionMergePending, "", activation
