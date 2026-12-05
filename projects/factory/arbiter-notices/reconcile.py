@@ -135,6 +135,13 @@ def journal(path):
          issue INTEGER, notified INTEGER DEFAULT 0, closed INTEGER DEFAULT 0,
          overturned INTEGER DEFAULT 0, revert_sent INTEGER DEFAULT 0, revert_pr INTEGER)"""
     )
+    # Older journals also closed decisions on temporary PR closure.
+    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        with db:
+            db.execute(
+                "UPDATE decisions SET closed=0 WHERE closed=1 AND revert_pr IS NULL"
+            )
+            db.execute("PRAGMA user_version=1")
     return db
 
 
@@ -162,7 +169,9 @@ def suspended(db):
     )
 
 
-def deliver(db, row, services, now, pr, matches, merged, overturned, blocked):
+def deliver(
+    db, row, services, now, pr, matches, merged, overturned, blocked, defer_notice
+):
     def update(fields, *args):
         with db:
             db.execute(
@@ -174,7 +183,7 @@ def deliver(db, row, services, now, pr, matches, merged, overturned, blocked):
         decision = "suspended"
     message = f"Arbiter {decision} on https://github.com/{REPO}/pull/{row['pr']} at {row['head']}"
     actionable = matches and (
-        pr["state"] == "open" or (merged is not None and now < merged + 86400)
+        not pr["merged_at"] or (merged is not None and now < merged + 86400)
     )
     description = "Reply with exactly /veto within 24 hours after this head merges to open a revert PR."
     if not actionable:
@@ -182,37 +191,41 @@ def deliver(db, row, services, now, pr, matches, merged, overturned, blocked):
         message += ". " + description
     issue = row["issue"]
     if not issue:
+        if defer_notice:
+            return
         issue = services.ticket(row["key"], message, description)
         update("issue=?", issue)
-    if not row["notified"]:
-        services.notice(message)
-        update("notified=1")
-    if matches and pr["state"] != "closed":
-        return
-    if merged is None:
-        update("closed=1")
-        return
-    if overturned:
+    if not row["closed"] and overturned:
         if row["revert_sent"]:
             number = services.recover_revert(pr)
         else:
             update("revert_sent=1")
             number = services.revert(pr)
         update("closed=1,revert_pr=?", number)
-    elif now >= merged + 86400:
+    elif pr["merged_at"] and (not matches or now >= merged + 86400):
         update("closed=1")
+    if not row["notified"] and not defer_notice:
+        services.notice(message)
+        update("notified=1")
 
 
 def poll(db, services, now, publish):
     ready = []
     incomplete = False
-    for row in db.execute("SELECT * FROM decisions WHERE closed=0").fetchall():
+    for row in db.execute(
+        "SELECT * FROM decisions WHERE closed=0 OR notified=0"
+    ).fetchall():
         try:
             pr = services.pull(row["pr"])
             matches = pr["head"]["sha"] == row["head"]
             merged = timestamp(pr["merged_at"]) if matches and pr["merged_at"] else None
             overturned = row["overturned"]
-            if not overturned and row["issue"] and merged is not None:
+            if (
+                not row["closed"]
+                and not overturned
+                and row["issue"]
+                and merged is not None
+            ):
                 overturned = services.veto(row["issue"], merged)
                 if overturned:
                     with db:
@@ -231,15 +244,22 @@ def poll(db, services, now, publish):
         publish(blocked)
     failed = incomplete
     for row, pr, matches, merged, overturned in ready:
-        if (
-            incomplete
-            and not blocked
-            and row["outcome"] == "allow_weakening"
-            and not row["notified"]
-        ):
-            continue
+        defer_notice = (
+            incomplete and not blocked and row["outcome"] == "allow_weakening"
+        )
         try:
-            deliver(db, row, services, now, pr, matches, merged, overturned, blocked)
+            deliver(
+                db,
+                row,
+                services,
+                now,
+                pr,
+                matches,
+                merged,
+                overturned,
+                blocked,
+                defer_notice,
+            )
         except Exception as exc:
             print(f"arbiter PR {row['pr']} delivery failed ({type(exc).__name__})")
             failed = True

@@ -87,7 +87,7 @@ def test_merge_and_veto(monkeypatch, offset, author, reverts, outcome, blocked):
 
     if blocked:
         db.executemany(
-            "INSERT INTO decisions(key,created,overturned,closed,outcome) VALUES(?,0,1,1,'allow_weakening')",
+            "INSERT INTO decisions(key,created,overturned,closed,notified,outcome) VALUES(?,0,1,1,1,'allow_weakening')",
             [("prior1",), ("prior2",)],
         )
 
@@ -249,3 +249,32 @@ def test_approval_before_pending_veto():
     assert published is True
     assert title == alert
     assert title.startswith("Arbiter suspended on ")
+
+
+def test_reopen_and_veto_during_discord_outage():
+    db = worker.journal(":memory:")
+    db.execute(
+        "INSERT INTO decisions(key,pr,head,outcome) VALUES('k',1,'abc','uphold')"
+    )
+    services = Mock()
+    services.ticket.return_value = 12
+    services.notice.side_effect = RuntimeError("offline")
+    services.revert.return_value = 9
+    services.veto.return_value = True
+    pr = {"head": {"sha": "abc"}, "state": "open", "merged_at": None}
+    services.pull.return_value = pr
+    for state in ("open", "closed", "open"):
+        pr["state"] = state
+        assert worker.poll(db, services, 0, Mock()) == 1
+        assert db.execute("SELECT closed FROM decisions").fetchone()[0] == 0
+    pr.update(state="closed", merged_at="2026-01-01T00:00:00Z")
+    now = worker.timestamp(pr["merged_at"]) + 1
+    assert worker.poll(db, services, now, Mock()) == 1
+    assert tuple(
+        db.execute("SELECT revert_pr, overturned FROM decisions").fetchone()
+    ) == (9, 1)
+    services.notice.side_effect = None
+    assert worker.poll(db, services, now, Mock()) == 0
+    services.ticket.assert_called_once()
+    services.revert.assert_called_once_with(pr)
+    assert db.execute("SELECT notified FROM decisions").fetchone()[0] == 1
