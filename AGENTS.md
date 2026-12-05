@@ -121,7 +121,8 @@ durable lessons. Factory prompts choose the work and its sequence.
 
 Docs, PRs, commits, comments, tickets and chat replies follow about 80% of
 ASD-STE100 Simplified Technical English (`docs/writing.md`). Draw a flow,
-state machine or boundary as a diagram instead of paragraphs. Change a doc
+state machine or boundary as a diagram instead of paragraphs. Follow
+`docs/visuals.md` for charts, diagrams and data graphics. Change a doc
 by replacing text, and add text only for a new fact.
 
 ## Commands and gotchas
