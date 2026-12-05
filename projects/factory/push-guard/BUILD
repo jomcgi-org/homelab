@@ -30,8 +30,5 @@ py_test(
         "release-discovery",
         "//projects/factory/chart:files/discovery_candidate.py",
     ],
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pytest"],
 )
