@@ -364,3 +364,6 @@ def test_discovery_promotion_cannot_supply_replacement_key(tmp_path, monkeypatch
     key.write_text("replacement key")
     git("commit", "-qam", "replace")
     assert ratchet.discovery_key_problem("HEAD~2", "HEAD")
+    (files / "push-discovery.json").write_text('{"baseline":"original"}')
+    git("commit", "-qam", "restore baseline")
+    assert ratchet.discovery_key_problem("HEAD~1", "HEAD")

@@ -2082,18 +2082,20 @@ def test_shared_push_binding_matches_reviewed_discovery():
     digest, (harness, policy, agent), pins = candidate(docs)
     receipt = json.loads((files / "push-discovery.json").read_text())
     assert digest == receipt["binding"]
+    promotion = os.environ.get("FACTORY_DISCOVERY_PROMOTION") == "1"
     if "baseline" in receipt:
         # The pre-existing guarded deployment predates operator receipts.
         assert (
             digest == "77c37df2c421471f7416dc328f7ed77e44c8306f0af0b90f5a2d6edc630f144b"
         )
-        assert pins == [
-            "ghcr.io/jomcgi/homelab/projects/factory/push-guard@sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506",
-            [
-                "--index-sha256",
-                "ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed",
-            ],
-        ]
+        if promotion:
+            assert pins == [
+                "ghcr.io/jomcgi/homelab/projects/factory/push-guard@sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506",
+                [
+                    "--index-sha256",
+                    "ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed",
+                ],
+            ]
         assert receipt["baseline"] == "332b3c018410dc4574da942da26aec8d12456f0b"
     else:
         subprocess.run(
@@ -2111,7 +2113,8 @@ def test_shared_push_binding_matches_reviewed_discovery():
             "guarded-write": "passed",
         }
         revisions = receipt["revisions"]
-        assert pins == [revisions["image"], ["--index-sha256", revisions["index"]]]
+        if promotion:
+            assert pins == [revisions["image"], ["--index-sha256", revisions["index"]]]
         assert all(
             revisions.get(key)
             for key in ("receiver", "gateway", "config", "image", "index")

@@ -105,7 +105,9 @@ def test_release_requires_both_candidate_revisions(
             snapshot(args)
 
 
-@pytest.mark.parametrize("failed", ["discovery", "write", "rollout", None])
+@pytest.mark.parametrize(
+    "failed", ["initial-spec", "final-spec", "discovery", "write", "rollout", None]
+)
 def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, tmp_path, failed):
     import runpy
     import sys
@@ -136,10 +138,14 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, tmp_path, 
             "coder",
         ],
     )
+    live_specs = iter(
+        [
+            {"drift": True} if failed == "initial-spec" else {},
+            {"drift": True} if failed == "final-spec" else {},
+        ]
+    )
     monkeypatch.setattr(
-        subprocess,
-        "check_output",
-        lambda cmd: '{"spec":{}}',
+        subprocess, "check_output", lambda cmd: json.dumps({"spec": next(live_specs)})
     )
     states = iter([{"gateway": "1"}, {"gateway": "2" if failed == "rollout" else "1"}])
     monkeypatch.setitem(main.__globals__, "snapshot", lambda args: next(states))
@@ -155,7 +161,12 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, tmp_path, 
     monkeypatch.setattr(subprocess, "run", run)
     if failed:
         with pytest.raises(
-            SystemExit if failed == "rollout" else subprocess.CalledProcessError
+            SystemExit
+            if failed in ("rollout", "initial-spec", "final-spec")
+            else subprocess.CalledProcessError,
+            match="Live candidate differs from render"
+            if failed in ("initial-spec", "final-spec")
+            else None,
         ):
             main()
         assert capsys.readouterr().out == ""
@@ -168,7 +179,9 @@ def test_promotion_evidence_requires_both_probes(monkeypatch, capsys, tmp_path, 
     expected = [
         ["coder", "projects/factory/push-guard/check-discovery", receiver, "digest"]
     ]
-    if failed != "discovery":
+    if failed == "initial-spec":
+        expected = []
+    elif failed != "discovery":
         expected.append(
             [
                 "coder",
