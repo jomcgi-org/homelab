@@ -260,15 +260,11 @@ without waiting for checks to finish. `UNKNOWN` waits for the next poll.
 The prompt asks the agent to rebase on the binding's `origin/<base>`, resolve
 the conflicts, rerun affected tests and push. If checks or reviews also ask
 for changes on that poll, their feedback goes into that same round. A
-synthetic conflict event records the head and base commit pair once,
-atomically with the round and its issue announcement; repeated polls and
-connector restarts cannot start another rebase for that pair. When main
-moves and the head still conflicts, the new pair starts one more rebase
-round, also after an idle rebase round parked the PR
-([HOME-1817](https://factory-plan.jomcgi.dev/factory/issue/HOME-1817)).
-`maxRebaseRounds` bounds all pairs, so a conflict that the agent cannot
-solve stops at the bound. Holds and stopped work items block it like any
-other revision trigger.
+synthetic conflict event records each head and base pair once, with the
+round and its issue announcement, so polls and restarts cannot repeat it.
+When main moves and the head still conflicts, the new pair starts one more
+round ([HOME-1817](https://factory-plan.jomcgi.dev/factory/issue/HOME-1817)),
+within `maxRebaseRounds`. Holds and stopped work items block it too.
 Once that conflict event is consumed, independently new check failures or
 trusted review feedback can still start a review round within `maxReviewRounds`.
 Its prompt includes the remaining conflict, but the rebase count does not
