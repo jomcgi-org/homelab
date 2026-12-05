@@ -1258,7 +1258,7 @@ func TestNoCountableListFindings(t *testing.T) {
 }
 
 func TestZeroCountUsesOverallVerdict(t *testing.T) {
-	for i, description := range []string{"", "Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```"} {
+	for i, description := range []string{"", "Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```", "> Requirements\n> - Verify retries", "Requirements\n1. Verify retries"} {
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
 		reply := goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
 		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || len(a.Criteria) != 0 {

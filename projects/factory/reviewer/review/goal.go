@@ -63,7 +63,7 @@ type goalAnswer struct {
 }
 
 // Bump when a verdict policy change requires a fresh goal assessment.
-const goalPolicy = "prose-overall-v5"
+const goalPolicy = "prose-overall-v6"
 
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
@@ -567,11 +567,19 @@ func trustedWithoutCriteria(in *IssueContext) bool {
 
 // Counting can fail before Parse reaches a heading. Require affirmative
 // evidence of plain prose before retiring a historical criterion.
-var possibleChecklist = regexp.MustCompile(`(?im)^\s*(?:[-*+]|[0-9]+[.)])(?:\s|$)|\[[ x]\]|done\W+when|acceptance\W+criteria`)
+var (
+	proseLine    = regexp.MustCompile(`^(?:#{1,6} +)?[\p{L}\p{N}][\p{L}\p{N} ,.!?;:'"()/–—-]*$`)
+	numberedItem = regexp.MustCompile(`^[0-9]+[.)](?:\s|$)`)
+)
 
 func checklistAbsent(description string) bool {
-	return !criteria.ContainsHTML(description) && !strings.Contains(description, "```") &&
-		!strings.Contains(description, "~~~") && !possibleChecklist.MatchString(strings.ReplaceAll(description, "\r", "\n"))
+	for _, raw := range strings.FieldsFunc(description, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		line := strings.TrimSpace(raw)
+		if line != "" && (!proseLine.MatchString(line) || numberedItem.MatchString(line)) {
+			return false
+		}
+	}
+	return true
 }
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
