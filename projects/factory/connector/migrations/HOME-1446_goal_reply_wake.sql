@@ -3,6 +3,7 @@ CREATE TABLE goal_reply_wake (
     pr integer NOT NULL,
     PRIMARY KEY (repository, pr),
     delivery_id bigint NOT NULL,
+    discover_after timestamptz NOT NULL,
     posted boolean NOT NULL DEFAULT false
 );
 GRANT SELECT ON goal_reply_wake TO factory_reviewer;

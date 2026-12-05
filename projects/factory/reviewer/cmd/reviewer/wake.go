@@ -228,13 +228,9 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		}
 		return target
 	}
-	// Each row survives a missed notification or process restart. versions
-	// keeps the delivery ID of each row this process has woken for, so a row
-	// that stays (an overdue late reply, or one whose check does not yet name
-	// its revision) wakes once, not on every poll. A new delivery ID wakes
-	// again. Until the connector confirms delivery, a negative ID retries
-	// on each poll outside reply discovery, including after a lost POST response.
-	pollReplies := func(retryPending bool) []replyTarget {
+	// An accepted send is ready immediately. An ambiguous send becomes
+	// visible once its POST deadline passes. Either transition wakes once.
+	pollReplies := func() []replyTarget {
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		rows, err := st.pendingReplies(qctx)
@@ -249,7 +245,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		}
 		var changed []replyTarget
 		for pr, id := range rows {
-			if versions[pr] != id || (retryPending && id < 0) {
+			if versions[pr] != id {
 				versions[pr] = id
 				changed = append(changed, pr)
 			}
@@ -285,16 +281,12 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 					if !reply {
 						return ok
 					}
-					if !ok {
-						delete(versions, pending[len(pending)-1])
-					}
-					// Keep the row's delivery ID in versions: the connector clears
-					// the row only on exact revision evidence, and a repeat wake
-					// would cancel every running scan on each poll.
+					// A completed attempt consumes this delivery. Full reconciliation
+					// retries incomplete discovery without preempting another pass.
 					pending = pending[:len(pending)-1]
 					break wait
 				case <-replyPoll:
-					next := pollReplies(!reply)
+					next := pollReplies()
 					if len(next) == 0 {
 						continue
 					}
@@ -496,7 +488,7 @@ func consume(ctx context.Context, eng waker, st factStore, wake <-chan *pq.Notif
 		case <-factWake:
 			drain()
 		case <-replyPoll:
-			run(nil, pollReplies(true))
+			run(nil, pollReplies())
 		case <-reconcile:
 			reconcileNow()
 			drain()
@@ -554,7 +546,8 @@ func (p pgFacts) facts(ctx context.Context, after int64, limit int) ([]fact, err
 }
 
 func (p pgFacts) pendingReplies(ctx context.Context) (map[replyTarget]int64, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT repository, pr, CASE WHEN posted THEN delivery_id ELSE -delivery_id END FROM goal_reply_wake`)
+	rows, err := p.db.QueryContext(ctx, `SELECT repository, pr, CASE WHEN posted THEN delivery_id ELSE -delivery_id END FROM goal_reply_wake
+		WHERE posted OR discover_after <= clock_timestamp()`)
 	if err != nil {
 		return nil, err
 	}

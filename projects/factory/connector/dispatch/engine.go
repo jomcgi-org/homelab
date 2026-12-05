@@ -3431,11 +3431,16 @@ func (e *Engine) refused(ctx context.Context, it *store.OutboxItem, err error) b
 	return true
 }
 
+// Bound a goal POST so a poll after its send window can discover a comment
+// even if the connector lost the response or stopped before acknowledging it.
+const goalPostWindow = 15 * time.Second
+
 func recordGoalWake(ctx context.Context, tx *sql.Tx, id int64, repo string, pr int, posted bool) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id, posted, repository) VALUES ($1, $2, $3, $4)
-        ON CONFLICT (repository, pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id, posted = EXCLUDED.posted
+	_, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id, posted, repository, discover_after)
+        VALUES ($1, $2, $3, $4, clock_timestamp() + $5 * interval '1 second')
+        ON CONFLICT (repository, pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id, posted = EXCLUDED.posted, discover_after = EXCLUDED.discover_after
         WHERE EXCLUDED.delivery_id > goal_reply_wake.delivery_id
-           OR (EXCLUDED.delivery_id = goal_reply_wake.delivery_id AND EXCLUDED.posted AND NOT goal_reply_wake.posted)`, pr, id, posted, repo)
+           OR (EXCLUDED.delivery_id = goal_reply_wake.delivery_id AND EXCLUDED.posted AND NOT goal_reply_wake.posted)`, pr, id, posted, repo, goalPostWindow.Seconds())
 	return err
 }
 
@@ -3477,6 +3482,7 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 		// Only an Arbiter ruling's own comment may carry its marker.
 		body = holdruling.Neutralize(body)
 	}
+	sendCtx := ctx
 	if p.Once {
 		if it.SendStarted {
 			if p.GoalReplyPR > 0 {
@@ -3498,6 +3504,9 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 				"an earlier send's outcome is unknown; not resent, so the comment posts at most once")
 		}
 		if p.GoalReplyPR > 0 {
+			var cancel context.CancelFunc
+			sendCtx, cancel = context.WithTimeout(ctx, goalPostWindow)
+			defer cancel()
 			// Commit the replay record before the external post. Its delivery
 			// transaction may roll back after the ticket already has the reply.
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
@@ -3516,7 +3525,7 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			return err
 		}
 	}
-	err := e.its.Comment(ctx, p.IssueID, body)
+	err := e.its.Comment(sendCtx, p.IssueID, body)
 	switch {
 	case err == nil:
 		if p.GoalReplyPR > 0 {
