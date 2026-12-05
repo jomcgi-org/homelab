@@ -716,6 +716,32 @@ func (e *Engine) stoppedPR(ctx context.Context, wi *store.WorkItem, b *Binding, 
 	return e.st.MarkDequeued(ctx, pr)
 }
 
+func mergeCommitLink(b *Binding, merge string) string {
+	mergeLink := short(merge)
+	if merge != "" {
+		mergeLink = mdLink(short(merge), "https://github.com/"+b.repo()+"/commit/"+merge)
+	}
+	return mergeLink
+}
+
+func (e *Engine) enqueueStoppedMergeNotice(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, pr *store.PullRequest, mergeLink string) error {
+	return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/merged-stopped/%d", wi.ID), 0, "",
+		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
+			"PR #%d (%s) merged as %s although delivery of %s was stopped (%s). "+
+				"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
+}
+
+func (e *Engine) recordStoppedMerge(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+	at := d.MergedAt
+	if at.IsZero() {
+		at = e.cfg.Now()
+	}
+	if err := store.RecordObservedMerge(ctx, tx, pr.ID, d.MergeCommitSHA, at); err != nil {
+		return err
+	}
+	return e.enqueueStoppedMergeNotice(ctx, tx, wi, pr, mergeCommitLink(b, d.MergeCommitSHA))
+}
+
 func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
 	return e.st.Tx(ctx, func(tx *sql.Tx) error {
 		var stops int
@@ -742,7 +768,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			}
 			state := fresh.State
 			if fresh.Merged {
-				return false, store.RecordObservedMerge(ctx, tx, pr.ID, fresh.MergeCommitSHA, fresh.MergedAt)
+				return false, e.recordStoppedMerge(ctx, tx, wi, b, pr, fresh)
 			}
 			if state == "closed" {
 				return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Mergeable, fresh.Title, false, e.cfg.Now())
@@ -1416,7 +1442,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				return err
 			}
 			if d.Merged {
-				return store.RecordObservedMerge(ctx, tx, pr.ID, d.MergeCommitSHA, d.MergedAt)
+				return e.recordStoppedMerge(ctx, tx, wi, b, pr, d)
 			}
 			return nil
 		})
@@ -3662,10 +3688,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	runID := e.lastItsaplanRun(ctx, wi.ID)
 	span.SetAttributes(attribute.Int64("run.id", runID))
 	merge := d.MergeCommitSHA
-	mergeLink := short(merge)
-	if merge != "" {
-		mergeLink = mdLink(short(merge), "https://github.com/"+b.repo()+"/commit/"+merge)
-	}
+	mergeLink := mergeCommitLink(b, merge)
 	body := fmt.Sprintf("Merged: %s is done.\n\n- Issue: %s\n- Run: %s\n- Session: %s\n- Pull request: %s\n- Merge: %s\n",
 		wi.IssueKey,
 		mdLink(wi.IssueKey, e.expand(e.cfg.Links.Issue, wi, 0, "")),
@@ -3704,10 +3727,7 @@ func (e *Engine) merged(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		}
 		if !done {
 			// Delivery was stopped: the person's decision on the issue stands.
-			return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/merged-stopped/%d", wi.ID), 0, "",
-				commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-					"PR #%d (%s) merged as %s although delivery of %s was stopped (%s). "+
-						"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
+			return e.enqueueStoppedMergeNotice(ctx, tx, wi, pr, mergeLink)
 		}
 		if err := e.st.Enqueue(ctx, tx, store.OutboxComment, commentKey, 0, "",
 			commentPayload{IssueID: wi.IssueID, Body: body}); err != nil {

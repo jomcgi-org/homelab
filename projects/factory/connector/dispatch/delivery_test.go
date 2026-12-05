@@ -1128,51 +1128,53 @@ func TestStoppedPRGraceRevalidatesBeforeSend(t *testing.T) {
 
 func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
 	for _, state := range []string{"closed", "merged"} {
-		t.Run(state, func(t *testing.T) {
-			v := newDeliveryEnv(t)
-			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
-			v.e.Release()
-			v.e = v.engine("connector-a")
-			v.delivered()
-			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
-				t.Fatal(err)
-			}
-			v.clk.Advance(72 * time.Hour)
-			reads := 0
-			v.gh.onRead = func(kind, key string) {
-				if kind == "detail" && key == "1" {
-					reads++
-					if reads == 2 {
-						p := v.gh.byNumber(1)
-						p.pr.State = "closed"
-						p.pr.Merged = state == "merged"
-						p.moreLabels = true
-						p.mergeSHA = "observed-merge"
-						p.mergedAt = v.cfg.Now().Add(-time.Minute)
+		for _, terminalRead := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/read-%d", state, terminalRead), func(t *testing.T) {
+				v := newDeliveryEnv(t)
+				v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+				v.e.Release()
+				v.e = v.engine("connector-a")
+				v.delivered()
+				if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+					t.Fatal(err)
+				}
+				v.clk.Advance(72 * time.Hour)
+				reads := 0
+				v.gh.onRead = func(kind, key string) {
+					if kind == "detail" && key == "1" {
+						reads++
+						if reads == terminalRead {
+							p := v.gh.byNumber(1)
+							p.pr.State = "closed"
+							p.pr.Merged = state == "merged"
+							p.moreLabels = true
+							p.mergeSHA = "observed-merge"
+							p.mergedAt = v.cfg.Now().Add(-time.Minute)
+						}
 					}
 				}
-			}
-			v.poll()
-			pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
-			if err != nil || pr == nil || pr.State != state || v.gh.stopCommentCount != 0 {
-				t.Fatalf("recorded %+v, comments %d, error %v", pr, v.gh.stopCommentCount, err)
-			}
-			if state == "merged" {
-				var notices int
-				key := fmt.Sprintf("comment/merged-stopped/%d", v.work(101).ID)
-				if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 0 {
-					t.Fatalf("stopped merge notices = %d, error %v", notices, err)
+				v.poll()
+				pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+				if err != nil || pr == nil || pr.State != state || v.gh.stopCommentCount != 0 {
+					t.Fatalf("recorded %+v, comments %d, error %v", pr, v.gh.stopCommentCount, err)
 				}
-				var at time.Time
-				err := v.st.DB.QueryRowContext(v.ctx, `SELECT merged_at FROM pull_request WHERE id=$1`, pr.ID).Scan(&at)
-				if err != nil || !at.Equal(v.gh.byNumber(1).mergedAt) || pr.MergeCommitSHA != "observed-merge" {
-					t.Fatalf("merge metadata: %s %v, error %v", pr.MergeCommitSHA, at, err)
+				if state == "merged" {
+					var notices int
+					key := fmt.Sprintf("comment/merged-stopped/%d", v.work(101).ID)
+					if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 1 {
+						t.Fatalf("stopped merge notices = %d, error %v", notices, err)
+					}
+					var at time.Time
+					err := v.st.DB.QueryRowContext(v.ctx, `SELECT merged_at FROM pull_request WHERE id=$1`, pr.ID).Scan(&at)
+					if err != nil || !at.Equal(v.gh.byNumber(1).mergedAt) || pr.MergeCommitSHA != "observed-merge" {
+						t.Fatalf("merge metadata: %s %v, error %v", pr.MergeCommitSHA, at, err)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
 
