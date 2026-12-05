@@ -106,3 +106,17 @@ new evidence or existing runtime trigger can make progress possible.
 Inspired by [Fences, not Sandboxes](https://yegge.ai/essays/fences-not-sandboxes/):
 keep decisions durable, evaluate changes to the factory, and retire rules that
 no longer help the goals.
+
+### Human step-ins per merged work item
+
+The delivery-metrics planner reports `step_ins_per_merged_item` as a north-star
+measure. Each seven-day window counts recorded interventions during the window,
+including interventions on still-open issues, divided by distinct connector
+work items merged in that window. A window without merges reports null.
+
+The connector's private `step_in` view counts Joe's GitHub approval reviews
+matching a recorded human-gate head and applied Joe decisions that reverted
+triage overrides. A triage decision can precede a PR. Approvals on superseded
+gate heads or missing webhook facts can be absent. Session merge records omit
+who used an admin override. Break-glass actions and tracker reopens lack an
+attributed event history in factory-db. These three kinds are coverage gaps.

@@ -32,27 +32,28 @@ type DeliveryMetrics struct {
 
 // MetricsWindow holds the PRs merged in [From, To).
 type MetricsWindow struct {
-	Sent              *float64           `json:"sent_attempt_slot_hours"`
-	OverCapacity      *float64           `json:"over_capacity_slot_hours"`
-	Busy              *float64           `json:"busy_slot_hours"`
-	Held              map[string]float64 `json:"held_slot_hours_by_reason"`
-	Idle              *float64           `json:"idle_slot_hours"`
-	Name              string             `json:"name"`
-	From              time.Time          `json:"from"`
-	To                time.Time          `json:"to"`
-	Merged            int                `json:"merged"`
-	StartToMergeHours Quantiles          `json:"start_to_merge_hours"`
-	ReviewsPerPR      map[string]int     `json:"reviews_per_pr"`
-	ReviewsPerPRMean  *float64           `json:"reviews_per_pr_mean"`
-	FirstPassRate     *float64           `json:"first_pass_rate"`
-	RebaseRoundsMean  *float64           `json:"rebase_rounds_mean"`
-	CIFixRoundsMean   *float64           `json:"ci_fix_rounds_mean"`
-	Recuts            int                `json:"recuts"`
-	Stopped           int                `json:"stopped"`
-	Reverted          int                `json:"reverted"`
-	ChangeFailureRate *float64           `json:"change_failure_rate"`
-	CoderTokens       TokenStats         `json:"coder_tokens"`
-	ReviewerTokens    TokenStats         `json:"reviewer_tokens"`
+	StepInsPerMergedItem *float64           `json:"step_ins_per_merged_item"`
+	Sent                 *float64           `json:"sent_attempt_slot_hours"`
+	OverCapacity         *float64           `json:"over_capacity_slot_hours"`
+	Busy                 *float64           `json:"busy_slot_hours"`
+	Held                 map[string]float64 `json:"held_slot_hours_by_reason"`
+	Idle                 *float64           `json:"idle_slot_hours"`
+	Name                 string             `json:"name"`
+	From                 time.Time          `json:"from"`
+	To                   time.Time          `json:"to"`
+	Merged               int                `json:"merged"`
+	StartToMergeHours    Quantiles          `json:"start_to_merge_hours"`
+	ReviewsPerPR         map[string]int     `json:"reviews_per_pr"`
+	ReviewsPerPRMean     *float64           `json:"reviews_per_pr_mean"`
+	FirstPassRate        *float64           `json:"first_pass_rate"`
+	RebaseRoundsMean     *float64           `json:"rebase_rounds_mean"`
+	CIFixRoundsMean      *float64           `json:"ci_fix_rounds_mean"`
+	Recuts               int                `json:"recuts"`
+	Stopped              int                `json:"stopped"`
+	Reverted             int                `json:"reverted"`
+	ChangeFailureRate    *float64           `json:"change_failure_rate"`
+	CoderTokens          TokenStats         `json:"coder_tokens"`
+	ReviewerTokens       TokenStats         `json:"reviewer_tokens"`
 	// RoundCauses says why the window's PRs needed extra rounds (HOME-1519).
 	RoundCauses *RoundCauses `json:"round_causes"`
 }
@@ -216,6 +217,20 @@ func (s *Store) DeliveryMetrics(ctx context.Context, q DeliveryMetricsQuery) (*D
 		window("prior_7d", from, split, prior, stoppedPrior),
 	}
 	m.Windows[0].RoundCauses, m.Windows[1].RoundCauses = causes[0], causes[1]
+	for i := range m.Windows {
+		w := &m.Windows[i]
+		err := s.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*)::float8 FROM factory_private.step_in
+  WHERE project = $1 AND occurred_at >= $2 AND occurred_at < $3)
+ / nullif(count(DISTINCT p.work_item_id), 0)
+ FROM pull_request p JOIN work_item wi ON wi.id = p.work_item_id
+ JOIN repo_binding b ON b.name = wi.binding_name
+ WHERE b.itsaplan_project = $1 AND p.merged_at >= $2 AND p.merged_at < $3`,
+			q.Project, w.From, w.To).Scan(&w.StepInsPerMergedItem)
+		if err != nil {
+			return nil, fmt.Errorf("delivery metrics: step-ins: %w", err)
+		}
+	}
 	m.Outliers = outliers(current)
 	m.Outliers.ByLate = lateOutliers(current)
 	if m.Open, err = s.openWork(ctx, q, now); err != nil {

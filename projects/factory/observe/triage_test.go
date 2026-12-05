@@ -112,6 +112,10 @@ func TestTriageShowsJoesDecisionsAndAgreement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var reversals int
+	if err := owner.QueryRow(`SELECT count(*) FROM factory_private.step_in WHERE kind='triage_revert' AND issue_key='HOME-1' AND pr IS NULL`).Scan(&reversals); err != nil || reversals != 1 {
+		t.Fatalf("triage reversals = %d, err = %v", reversals, err)
+	}
 	for _, login := range []string{"bosun_reader", "bosun_gloves_reader"} {
 		reader := pgtest.AsRole(t, owner, login)
 		var outcome string
