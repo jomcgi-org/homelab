@@ -32,6 +32,7 @@ case "$*" in
         printf '%s\n' "${DISPATCH_DIFF:-}" ;;
     'diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http') exit "${HTTP_INPUTS_CHANGED:-0}" ;;
     'fetch origin main --quiet' | 'fetch --quiet origin refs/heads/release') ;;
+    'rev-parse HEAD') echo fixture-head ;;
     'rev-parse FETCH_HEAD') echo release-base ;;
     'merge-base origin/main HEAD')
         [[ "${MISSING_BASE:-0}" == 0 ]] || exit 8
@@ -87,6 +88,27 @@ if [[ "$1" == run ]]; then
     echo invariants >>"$LOG"
     exit "${INVARIANT_STATUS:-0}"
 fi
+if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $* " == *' --test_arg=-test.count=200 '* ]]; then
+    target=projects/factory/connector/dispatch/dispatch_test
+    log="$target/shard_1_of_6/test.log"
+    for arg in "$@"; do
+        case "$arg" in
+            --test_sharding_strategy=disabled) log="$target/test.log" ;;
+            --remote_download_regex=*) download=${arg#*=} ;;
+        esac
+    done
+    if [[ -n "${download:-}" && "$log" =~ $download ]]; then
+        mkdir -p "bazel-testlogs/${log%/*}"
+        {
+            for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+                count=200
+                if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
+                for ((i=0; i<count; i++)); do echo "--- PASS: $name (0.01s)"; done
+            done
+        } >"bazel-testlogs/$log"
+    fi
+    exit 0
+fi
 case "$*" in
     'test --config=ci --nocache_test_results --test_arg=-test.v --test_output=all --build_event_json_file='*' //projects/factory/connector/dispatch:dispatch_test')
         echo dispatch-test >>"$LOG"; exit "${DISPATCH_STATUS:-0}" ;;
@@ -124,6 +146,13 @@ run 0
 expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
+GIT_BRANCH=factory/HOME-1278 run 0
+for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
+done
+short=TestLegacyPlaceholderWaitsForIssueBeforeRetry
+GIT_BRANCH=factory/HOME-1278 SHORT_TEST="$short" run 1
+grep -qxF "fixture-head $short: 199/200 passed" "$tmp/out"
 BROWSER_INPUTS_CHANGED=1 run 0
 grep -qxF browser-test "$LOG"
 BROWSER_INPUTS_CHANGED=1 BROWSER_STATUS=3 run 3
