@@ -466,7 +466,7 @@ when its row applies.
 
 | When | Read |
 |------|------|
-| Working under `projects/jomcgi-site/web/` or `projects/factory-landing/web/` | that directory's `AGENTS.md` |
+| Working under `projects/jomcgi-site/web/`, `projects/factory-landing/web/` or `projects/grimoire/web/friends/` | that directory's `AGENTS.md` |
 | Factory: connector, broker, reviewer, agents, chart | [factory architecture](../../projects/factory/ARCHITECTURE.md); `projects/factory/REVIEW.md` for its review rules |
 | Factory home cluster request path, authentication and storage | [Platform §1, Clusters](../../projects/home-cluster/platform/ARCHITECTURE.md#1-clusters) · [Factory cluster architecture](../../projects/home-cluster/ARCHITECTURE.md) |
 | Factory home cluster bootstrap and recovery | [Operator steps](../../projects/home-cluster/README.md) |
