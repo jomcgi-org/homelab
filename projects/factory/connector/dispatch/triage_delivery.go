@@ -88,8 +88,10 @@ func (e *Engine) applyTriageDelivery(ctx context.Context) error {
 const queuedDelegation = `run.state IN ('claimed','waiting') AND run.stopped_reason IS NULL
  AND (run.work_item_id=work_item.id OR (run.work_item_id IS NULL AND run.issue_id=work_item.issue_id))`
 
+const eligibleQueuedDelegation = queuedDelegation + ` AND NOT ` + store.SupersededRunSQL
+
 const heldGrantCandidate = `state='blocked' AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap')
- AND EXISTS(SELECT FROM run WHERE ` + queuedDelegation + `)`
+ AND EXISTS(SELECT FROM run WHERE ` + eligibleQueuedDelegation + `)`
 
 // applyDelivery returns the action's result and a fixed precondition name.
 func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, string, error) {

@@ -1171,6 +1171,14 @@ func (e *Engine) step(ctx context.Context, r *store.Run) (result error) {
 				if superseded, err := e.st.Superseded(ctx, e.st.DB, r.ID); err != nil {
 					return err
 				} else if superseded {
+					// Hold release uses the queued run to distinguish superseded
+					// work from an empty queue that needs a new connector round.
+					var held bool
+					err := e.st.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM work_item WHERE issue_id=$1 AND state='blocked'
+ AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap'))`, r.IssueID).Scan(&held)
+					if err != nil || held {
+						return err
+					}
 					return e.failRun(ctx, e.st.DB, r, store.ErrSuperseded.Error())
 				}
 			}

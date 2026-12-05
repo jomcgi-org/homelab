@@ -14,13 +14,15 @@ var ErrAdmissionStopped = errors.New("delivery stopped after this run was claime
 // are superseded by ResolveWorkItem's reassignment instead.
 var ErrSuperseded = errors.New("superseded: the issue was delegated to another agent")
 
+// SupersededRunSQL checks the outer run row for a later delegation to another agent.
+const SupersededRunSQL = `EXISTS (
+ SELECT FROM run newer WHERE newer.issue_id=run.issue_id AND newer.id>run.id
+ AND newer.agent_key<>run.agent_key AND newer.origin='itsaplan')`
+
 // Superseded reports a newer itsaplan run of r's issue for another agent.
 func (s *Store) Superseded(ctx context.Context, q Querier, runID int64) (bool, error) {
 	var superseded bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM run o JOIN run r ON r.id = $1
-		WHERE o.issue_id = r.issue_id AND o.id > r.id AND o.agent_key <> r.agent_key
-			AND o.origin = 'itsaplan')`, runID).Scan(&superseded)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM run WHERE id=$1 AND `+SupersededRunSQL+`)`, runID).Scan(&superseded)
 	return superseded, err
 }
 
