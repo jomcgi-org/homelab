@@ -518,7 +518,7 @@ func TestPullRequestDetailIncludesOlderReviews(t *testing.T) {
 	}))
 	defer gh.Close()
 	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
-	d, err := c.PullRequestDetailWithReviews(context.Background(), "example-org/homelab", 5, []string{"old", "dismissed"}, func() error { return nil })
+	d, err := c.PullRequestDetailWithReviews(context.Background(), "example-org/homelab", 5, []string{"old", "dismissed"}, true, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +529,35 @@ func TestPullRequestDetailIncludesOlderReviews(t *testing.T) {
 
 func TestLimitedReviewCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
-		_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, []string{"old"}, before)
+		_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, []string{"old"}, true, before)
+		return err
+	})
+}
+
+func TestOrdinaryPollReturnsForbiddenAfterOneSend(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+	_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, nil, false, func() error { return nil })
+	if err == nil || calls != 1 {
+		t.Fatalf("calls=%d, error=%v", calls, err)
+	}
+}
+
+func TestStopReviewListingCredentialRetry(t *testing.T) {
+	checkCredentialRetry(t, func(c *Client, before func() error) error {
+		_, err := c.PullRequestReviewsBeforeSend(context.Background(), "org/repo", 1, before)
+		return err
+	})
+}
+
+func TestGraceDetailCredentialRetry(t *testing.T) {
+	checkCredentialRetry(t, func(c *Client, before func() error) error {
+		_, err := c.PullRequestDetailWithReviews(context.Background(), "org/repo", 1, nil, true, before)
 		return err
 	})
 }

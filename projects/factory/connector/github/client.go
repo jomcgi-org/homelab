@@ -147,6 +147,8 @@ type ReviewComment struct {
 
 // PullRequestDetail is a PR's state, reviews and threads.
 type PullRequestDetail struct {
+	LabelsComplete bool
+	ReopenCount    *int
 	PullRequest
 	// HeadMessage is the full message of headRefOid, including git trailers.
 	HeadMessage string
@@ -679,6 +681,14 @@ func (c *Client) UpdatePullRequest(ctx context.Context, repo string, number int,
 	return out.pr(), nil
 }
 
+// CloseStoppedPullRequest rechecks eligibility and writer ownership before
+// each PATCH, including a retry after credential refresh.
+func (c *Client) CloseStoppedPullRequest(ctx context.Context, repo string, number int, before func() error) error {
+	closed := "closed"
+	return c.send(ctx, repo, http.MethodPatch, repoPath(repo)+"/pulls/"+strconv.Itoa(number),
+		PullRequestUpdate{State: &closed}, nil, false, sendPolicy{before: before})
+}
+
 // Compare reports how far head is ahead of base. A missing branch is
 // ErrNotFound.
 func (c *Client) Compare(ctx context.Context, repo, base, head string) (*Comparison, error) {
@@ -832,11 +842,12 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
     pullRequest(number: $number) {
       id number url state merged mergedAt isDraft title body headRefOid headRefName headRepository { nameWithOwner } baseRefName baseRefOid mergeable
       author { __typename login }
+      reopenEvents: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { totalCount }
       mergeCommit { oid }
       potentialMergeCommit { oid parents(first: 2) { nodes { oid } } }
       commits(last: 1) { nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
       mergeQueueEntry { state headCommit { oid } }
-      labels(first: 100) { nodes { name } }
+      labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
       reviews(last: 100) {
         nodes { id state body submittedAt author { login } commit { oid } }
       }
@@ -862,11 +873,11 @@ type oid struct {
 // PullRequestDetail reads a PR's state, merge queue entry, labels, reviews
 // and review threads with GraphQL.
 func (c *Client) PullRequestDetail(ctx context.Context, repo string, number int) (*PullRequestDetail, error) {
-	return c.PullRequestDetailWithReviews(ctx, repo, number, nil, nil)
+	return c.PullRequestDetailWithReviews(ctx, repo, number, nil, false, nil)
 }
 
-func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, before func() error) (*PullRequestDetail, error) {
-	if len(limited) > 0 && before == nil {
+func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, retryForbidden bool, before func() error) (*PullRequestDetail, error) {
+	if (len(limited) > 0 || retryForbidden) && before == nil {
 		return nil, errors.New("targeted review read requires an attempt callback")
 	}
 	owner, name, _ := strings.Cut(repo, "/")
@@ -908,6 +919,9 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 					OID     string
 					Parents struct{ Nodes []oid }
 				}
+				ReopenEvents struct {
+					TotalCount *int `json:"totalCount"`
+				} `json:"reopenEvents"`
 				MergeCommit     *oid `json:"mergeCommit"`
 				MergeQueueEntry *struct {
 					State      string `json:"state"`
@@ -926,6 +940,9 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 					} `json:"nodes"`
 				} `json:"commits"`
 				Labels struct {
+					PageInfo struct {
+						HasNextPage *bool `json:"hasNextPage"`
+					} `json:"pageInfo"`
 					Nodes []struct {
 						Name string `json:"name"`
 					} `json:"nodes"`
@@ -954,7 +971,7 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 			} `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	if err := c.graphqlWithPolicy(ctx, repo, pullRequestQuery, map[string]any{"owner": owner, "name": name, "number": number, "limited": limited}, &out, sendPolicy{before: before, retryForbidden: len(limited) > 0}); err != nil {
+	if err := c.graphqlWithPolicy(ctx, repo, pullRequestQuery, map[string]any{"owner": owner, "name": name, "number": number, "limited": limited}, &out, sendPolicy{before: before, retryForbidden: retryForbidden}); err != nil {
 		return nil, err
 	}
 	p := out.Repository.PullRequest
@@ -965,6 +982,8 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 		Number: p.Number, NodeID: p.ID, URL: p.URL, State: strings.ToLower(p.State), Merged: p.Merged,
 		HeadRepo: p.HeadRepository.NameWithOwner, Draft: p.IsDraft, Title: p.Title, Body: p.Body, HeadSHA: p.HeadRefOid, HeadRef: p.HeadRefName, BaseRef: p.BaseRefName, BaseSHA: p.BaseRefOid,
 	}}
+	d.LabelsComplete = p.Labels.PageInfo.HasNextPage != nil && !*p.Labels.PageInfo.HasNextPage
+	d.ReopenCount = p.ReopenEvents.TotalCount
 	d.Mergeable = p.Mergeable
 	if p.Author != nil {
 		d.Author = p.Author.Login

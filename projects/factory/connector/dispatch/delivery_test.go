@@ -55,24 +55,28 @@ type fakeGitHub struct {
 	detailErr       error // fails every PR detail read while set
 	// loseCreate opens the next PR but loses the response; findErr fails
 	// the next lookups.
-	delayed          *github.NewPullRequest
-	delayCreate      bool
-	rejectCreate     error
-	stopComment      string
-	rejectComment    bool
-	delayComment     bool
-	delayedComment   string
-	stopCommentCount int
-	failClose        bool
-	loseCreate       bool
-	findErr          []error
-	checkErr         []error
-	statusErr        []error
-	dequeues         []string
-	baseFiles        map[string]string
-	baseReads        []string
-	baseErr          error
-	branchErr        map[string]error
+	delayed            *github.NewPullRequest
+	delayCreate        bool
+	rejectCreate       error
+	stopComment        string
+	rejectComment      bool
+	delayComment       bool
+	delayedComment     string
+	stopCommentCount   int
+	failClose          bool
+	cancelClose        context.CancelFunc
+	rejectClose        error
+	beforeGuardedClose func(*fakePR)
+	onClose            func() error
+	loseCreate         bool
+	findErr            []error
+	checkErr           []error
+	statusErr          []error
+	dequeues           []string
+	baseFiles          map[string]string
+	baseReads          []string
+	baseErr            error
+	branchErr          map[string]error
 	// removals are the latest merge queue removal of each PR (HOME-1513).
 	removals map[int]*github.MergeQueueRemoval
 	// onEnqueue runs as an enqueue is accepted.
@@ -115,18 +119,20 @@ type fakeBranch struct {
 }
 
 type fakePR struct {
-	tree       string
-	pr         github.PullRequest
-	body       string
-	reviews    []github.Review
-	threads    []github.ReviewThread
-	queue      string
-	previewSHA string
-	groupSHA   string
-	mergeable  string
-	mergeSHA   string
-	mergedAt   time.Time
-	lagSHA     string // merged on the read after next
+	moreLabels  bool
+	reopenCount int
+	tree        string
+	pr          github.PullRequest
+	body        string
+	reviews     []github.Review
+	threads     []github.ReviewThread
+	queue       string
+	previewSHA  string
+	groupSHA    string
+	mergeable   string
+	mergeSHA    string
+	mergedAt    time.Time
+	lagSHA      string // merged on the read after next
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -375,7 +381,10 @@ func (g *fakeGitHub) IssueComments(context.Context, string, int) ([]github.Comme
 	return nil, true, nil
 }
 
-func (g *fakeGitHub) PullRequestReviews(context.Context, string, int) ([]github.PullRequestReview, error) {
+func (g *fakeGitHub) PullRequestReviewsBeforeSend(_ context.Context, _ string, _ int, before func() error) ([]github.PullRequestReview, error) {
+	if err := before(); err != nil {
+		return nil, err
+	}
 	if g.delayedComment == "" {
 		return nil, nil
 	}
@@ -386,7 +395,10 @@ func (g *fakeGitHub) PullRequestReviews(context.Context, string, int) ([]github.
 	return []github.PullRequestReview{{ID: 42, Author: "jomcgi-factory[bot]", State: state, Body: g.delayedComment}}, nil
 }
 
-func (g *fakeGitHub) DraftStopReview(_ context.Context, _ string, _ int, body string) (int64, error) {
+func (g *fakeGitHub) DraftStopReview(_ context.Context, _ string, _ int, body string, before func() error) (int64, error) {
+	if err := before(); err != nil {
+		return 0, err
+	}
 	if g.delayedComment != "" {
 		return 0, &github.HTTPError{Status: 422}
 	}
@@ -394,7 +406,10 @@ func (g *fakeGitHub) DraftStopReview(_ context.Context, _ string, _ int, body st
 	return 42, nil
 }
 
-func (g *fakeGitHub) PublishStopReview(_ context.Context, _ string, _ int, id int64, body string) error {
+func (g *fakeGitHub) PublishStopReview(_ context.Context, _ string, _ int, id int64, body string, before func() error) error {
+	if err := before(); err != nil {
+		return err
+	}
 	if id != 42 || g.stopComment != "" {
 		return &github.HTTPError{Status: 422}
 	}
@@ -414,6 +429,22 @@ func (g *fakeGitHub) PublishStopReview(_ context.Context, _ string, _ int, id in
 func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, u github.PullRequestUpdate) (*github.PullRequest, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.updateLocked(number, u)
+}
+
+func (g *fakeGitHub) CloseStoppedPullRequest(ctx context.Context, repo string, number int, before func() error) error {
+	if g.beforeGuardedClose != nil {
+		g.beforeGuardedClose(g.byNumber(number))
+	}
+	if err := before(); err != nil {
+		return err
+	}
+	closed := "closed"
+	_, err := g.UpdatePullRequest(ctx, repo, number, github.PullRequestUpdate{State: &closed})
+	return err
+}
+
+func (g *fakeGitHub) updateLocked(number int, u github.PullRequestUpdate) (*github.PullRequest, error) {
 	g.calls++
 	p := g.byNumber(number)
 	if p == nil {
@@ -423,11 +454,20 @@ func (g *fakeGitHub) UpdatePullRequest(_ context.Context, _ string, number int, 
 		p.body = *u.Body
 	}
 	if u.State != nil && !p.pr.Merged {
+		if g.cancelClose != nil {
+			g.cancelClose()
+		}
+		if g.rejectClose != nil {
+			return nil, g.rejectClose
+		}
 		if g.failClose {
 			g.failClose = false
 			return nil, context.DeadlineExceeded
 		}
 		p.pr.State = *u.State
+		if g.onClose != nil {
+			return nil, g.onClose()
+		}
 	}
 	g.sync(p)
 	c := p.pr
@@ -461,10 +501,10 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
-	return g.PullRequestDetailWithReviews(ctx, repo, number, nil, nil)
+	return g.PullRequestDetailWithReviews(ctx, repo, number, nil, false, nil)
 }
 
-func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, number int, limited []string, before func() error) (*github.PullRequestDetail, error) {
+func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, number int, limited []string, retryForbidden bool, before func() error) (*github.PullRequestDetail, error) {
 	if before != nil {
 		if err := before(); err != nil {
 			return nil, err
@@ -506,8 +546,10 @@ func (g *fakeGitHub) PullRequestDetailWithReviews(_ context.Context, _ string, n
 			}
 		}
 	}
+	reopens := p.reopenCount
 	return &github.PullRequestDetail{
 		HeadTree: tree, HeadMessage: g.branches[p.pr.HeadRef].message,
+		LabelsComplete: !p.moreLabels, ReopenCount: &reopens,
 		PullRequest: withBody(p.pr, p.body), MergedAt: p.mergedAt, MergeCommitSHA: p.mergeSHA, MergeQueueState: p.queue,
 		PreviewSHA: p.previewSHA, MergeGroupSHA: p.groupSHA, Mergeable: p.mergeable,
 		Reviews: append([]github.Review(nil), reviews...), Threads: append([]github.ReviewThread(nil), p.threads...),
@@ -941,6 +983,251 @@ func TestStrandedReviewWithoutPRStops(t *testing.T) {
 	v.tick(v.e)
 	if w := v.work(101); w.State != store.WorkStopped || !strings.Contains(w.StoppedReason, "without a pull request") {
 		t.Fatalf("work item = %s (%q), want the stranded item stopped", w.State, w.StoppedReason)
+	}
+}
+
+func TestStoppedPRGraceRetriesRejectedClose(t *testing.T) {
+	for name, rejection := range map[string]error{
+		"unknown":   context.DeadlineExceeded,
+		"pending":   context.DeadlineExceeded,
+		"remote":    &github.HTTPError{Status: 429},
+		"preflight": &github.RequestNotSentError{Cause: errors.New("installation rate limited")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = $1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			v.gh.rejectClose = rejection
+			if name == "preflight" {
+				ctx, cancel := context.WithCancel(v.ctx)
+				v.gh.cancelClose = cancel
+				v.clk.Advance(61 * time.Second)
+				_ = v.e.Tick(ctx)
+				cancel()
+				v.gh.cancelClose = nil
+			} else {
+				v.poll()
+			}
+			check := func(wantAttempts int, wantOutcome, wantState string) {
+				t.Helper()
+				var attempts int
+				var outcome string
+				if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts, close_outcome FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts, &outcome); err != nil {
+					t.Fatal(err)
+				}
+				if attempts != wantAttempts || outcome != wantOutcome || v.gh.byNumber(1).pr.State != wantState || v.gh.stopCommentCount != 1 {
+					t.Fatalf("attempts %d, outcome %q, state %q, comments %d", attempts, outcome, v.gh.byNumber(1).pr.State, v.gh.stopCommentCount)
+				}
+			}
+			if name == "unknown" || name == "pending" {
+				check(1, "unknown", "open")
+				if name == "pending" {
+					// Restore the durable state left by a writer exiting before PATCH.
+					if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE stopped_pr_attempt SET close_outcome = 'pending' WHERE close_outcome = 'unknown'`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				v.e.Release()
+				v.e = v.engine("connector-b")
+			} else {
+				check(1, "rejected", "open")
+			}
+			v.gh.rejectClose = nil
+			v.poll()
+			check(2, "closed", "closed")
+		})
+	}
+}
+
+func TestStoppedPRGraceRechecksReservation(t *testing.T) {
+	for _, change := range []string{"head", "hold", "queue", "more labels"} {
+		t.Run(change, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			changed := false
+			v.gh.onRead = func(kind, key string) {
+				if kind != "detail" || key != "1" || changed {
+					return
+				}
+				var reserved bool
+				if err := v.st.DB.QueryRowContext(v.ctx, `SELECT EXISTS(SELECT 1 FROM stopped_pr_attempt WHERE close_outcome='pending')`).Scan(&reserved); err != nil {
+					t.Fatal(err)
+				}
+				if !reserved {
+					return
+				}
+				changed = true
+				switch change {
+				case "more labels":
+					v.gh.byNumber(1).moreLabels = true
+				case "head":
+					v.gh.push("factory/HL-7", "sha-2", "fix: changed")
+				case "hold":
+					v.gh.label(1, "human")
+				case "queue":
+					v.gh.byNumber(1).queue = "QUEUED"
+				}
+			}
+			v.poll()
+			if !changed || v.gh.byNumber(1).pr.State != "open" {
+				t.Fatalf("reservation observed %v, PR state %s", changed, v.gh.byNumber(1).pr.State)
+			}
+		})
+	}
+}
+
+func TestStoppedPRGraceRevalidatesBeforeSend(t *testing.T) {
+	for name, mutate := range map[string]func(*fakeGitHub, *fakePR){
+		"retarget": func(_ *fakeGitHub, p *fakePR) { p.pr.BaseRef = "release" },
+		"head":     func(g *fakeGitHub, p *fakePR) { g.push(p.pr.HeadRef, "replacement", "replacement") },
+		"hold":     func(_ *fakeGitHub, p *fakePR) { p.pr.Labels = []string{"human"} },
+		"queue":    func(_ *fakeGitHub, p *fakePR) { p.queue = "QUEUED" },
+		"reopen":   func(_ *fakeGitHub, p *fakePR) { p.reopenCount++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+			v.e.Release()
+			v.e = v.engine("connector-a")
+			v.delivered()
+			if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			v.clk.Advance(72 * time.Hour)
+			attempted := false
+			v.gh.beforeGuardedClose = func(p *fakePR) { attempted = true; mutate(v.gh, p) }
+			v.poll()
+			if !attempted || v.gh.byNumber(1).pr.State != "open" {
+				t.Fatalf("attempted %v, state %s", attempted, v.gh.byNumber(1).pr.State)
+			}
+		})
+	}
+}
+
+func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
+	for _, state := range []string{"closed", "merged"} {
+		for _, terminalRead := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/read-%d", state, terminalRead), func(t *testing.T) {
+				v := newDeliveryEnv(t)
+				v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+				v.e.Release()
+				v.e = v.engine("connector-a")
+				v.delivered()
+				if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+					t.Fatal(err)
+				}
+				v.clk.Advance(72 * time.Hour)
+				reads := 0
+				v.gh.onRead = func(kind, key string) {
+					if kind == "detail" && key == "1" {
+						reads++
+						if reads == terminalRead {
+							p := v.gh.byNumber(1)
+							p.pr.State = "closed"
+							p.pr.Merged = state == "merged"
+							p.moreLabels = true
+							p.mergeSHA = "observed-merge"
+							p.mergedAt = v.cfg.Now().Add(-time.Minute)
+						}
+					}
+				}
+				v.poll()
+				pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+				if err != nil || pr == nil || pr.State != state || v.gh.stopCommentCount != 0 {
+					t.Fatalf("recorded %+v, comments %d, error %v", pr, v.gh.stopCommentCount, err)
+				}
+				if state == "merged" {
+					var notices int
+					key := fmt.Sprintf("comment/merged-stopped/%d", v.work(101).ID)
+					if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 1 {
+						t.Fatalf("stopped merge notices = %d, error %v", notices, err)
+					}
+					var at time.Time
+					err := v.st.DB.QueryRowContext(v.ctx, `SELECT merged_at FROM pull_request WHERE id=$1`, pr.ID).Scan(&at)
+					if err != nil || !at.Equal(v.gh.byNumber(1).mergedAt) || pr.MergeCommitSHA != "observed-merge" {
+						t.Fatalf("merge metadata: %s %v, error %v", pr.MergeCommitSHA, at, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestStoppedPRGraceSurvivesWriterTakeover(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	// A rolled-back connector stopped this PR after the migration ran.
+	if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	var since time.Time
+	if err := v.st.DB.QueryRowContext(v.ctx, `SELECT stopped_grace_since FROM pull_request`).Scan(&since); err != nil || !since.Equal(v.cfg.Now()) {
+		t.Fatalf("recovered grace start %v, want %v: %v", since, v.cfg.Now(), err)
+	}
+	v.clk.Advance(72 * time.Hour)
+	v.gh.push("factory/HL-7", "sha-2", "fix: updated head")
+	v.poll()
+	v.clk.Advance(72 * time.Hour)
+	v.gh.label(1, "human")
+	v.poll()
+	if v.gh.stopCommentCount != 0 || v.gh.byNumber(1).pr.State != "open" {
+		t.Fatal("closed or commented during deferral")
+	}
+	v.gh.label(1)
+	v.gh.onClose = func() error {
+		var attempts int
+		if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts); err != nil || attempts != 1 {
+			t.Fatalf("at close: attempts %d, error %v", attempts, err)
+		}
+		return context.DeadlineExceeded
+	}
+	v.poll()
+	// An operator reopens the PR before the replacement writer observes it.
+	v.gh.byNumber(1).pr.State = "open"
+	v.gh.byNumber(1).reopenCount++
+
+	v.e.Release()
+	v.e = v.engine("connector-b")
+	v.poll()
+	var attempts int
+	if err := v.st.DB.QueryRowContext(v.ctx, `SELECT attempts FROM stopped_pr_attempt WHERE message_id LIKE 'stopped-grace/%/close'`).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := v.st.PullRequestFor(v.ctx, v.work(101).ID)
+	if err != nil || pr == nil || pr.State != "open" || attempts != 1 || v.gh.stopCommentCount != 1 {
+		t.Fatalf("attempts %d, comments %d, PR %+v, error %v", attempts, v.gh.stopCommentCount, pr, err)
 	}
 }
 
