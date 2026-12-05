@@ -83,8 +83,23 @@ def public_issue(issue, projects=PUBLIC_PROJECTS):
 
 
 def redact(text, user_ids):
-    # A backtick bounds the local part, and can introduce a bare @scope.
-    text = re.sub(r"(?:[\w.!#$%&'*+/=?^_{|}~-]+|(?<=`))@[\w.-]+", "[redacted]", text)
+    # Redact code contents and prose independently. Only paired delimiter
+    # runs bound a span; an unmatched backtick can belong to an address.
+    local = r"[\w.!#$%&'*+/=?^_`{|}~-]"
+    email = rf"{local}+@[\w.-]+"
+    # A run inside the next address cannot close a span.
+    span = rf"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)*?)(?<!`)\1(?!`|{local}*@)"
+    parts = []
+    end = 0
+    for match in re.finditer(span, text, re.DOTALL):
+        ticks, content = match.groups()
+        parts.append(re.sub(email, "[redacted]", text[end : match.start()]))
+        content = re.sub(email, "[redacted]", content)
+        content = re.sub(r"^@[\w.-]+", "[redacted]", content)
+        parts.extend((ticks, content, ticks))
+        end = match.end()
+    parts.append(re.sub(email, "[redacted]", text[end:]))
+    text = "".join(parts)
     for identifier in sorted(set(user_ids), key=len, reverse=True):
         if identifier:
             text = re.sub(rf"(?<!\w){re.escape(identifier)}(?!\w)", "[redacted]", text)

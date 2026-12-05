@@ -238,3 +238,14 @@ def test_mention_redaction_preserves_markdown():
         "[[redacted]](https://example.org)",
         "**`[redacted]`** replied",
     ]
+
+
+def test_backtick_in_email_local_part():
+    for source, expected in [
+        ("alice`ops@example.org", "[redacted]"),
+        ("alice`ops@example.org and bob`ops@example.org", "[redacted] and [redacted]"),
+        ("see``alice`ops@example.org``", "see``[redacted]``"),
+    ]:
+        assert public_texts([source], [], lambda _: set()) == [expected]
+        turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
+        assert public_turns([turn], [], lambda _: set())[0]["text"] == expected
