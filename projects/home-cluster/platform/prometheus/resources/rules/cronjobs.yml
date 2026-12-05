@@ -57,23 +57,29 @@ groups:
               max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
               unless
               max by (namespace, cronjob) (cronjob:latest_job_unfinished == 0)
+              # At startup a serialized run may have lost both its Job and
+              # event. Use CronJob status only while its outcome is unknown.
+              unless (
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                  >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+                and on (namespace, cronjob) kube_cronjob_info{concurrency_policy="Forbid"}
+              )
               or
               max by (namespace, cronjob) (cronjob:latest_job_unfinished == 1)
             )
             unless (
               max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
               and
-              (
-                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-                  < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
-                # During sustained overlap, each replacement can already have
-                # a predecessor's success when Prometheus observes it.
-                or (
-                  max by (namespace, cronjob) (changes(kube_cronjob_status_last_schedule_time[2m])) > 0
-                  and
-                  max by (namespace, cronjob) (kube_cronjob_status_last_successful_time offset 1m)
-                    > max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time offset 1m)
-                )
+              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+                < max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+              # At replacement the last success may be several minutes old.
+              # Compare against the replaced schedule, regardless of cadence.
+              or (
+                max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
+                  != max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time offset 1m)
+                and
+                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time offset 1m)
+                  > max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time offset 1m)
               )
             )
             # Progress reported for a predecessor must not reset the timer on

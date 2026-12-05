@@ -279,3 +279,85 @@ tests:
       - eval_time: 210m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
+
+  # Rule starts after the Job and event expired, before the next Forbid run.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="sparse"}'
+        values: "0x125"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="sparse"}'
+        values: "10x125"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="sparse"}'
+        values: "0x125"
+      - series: 'kube_cronjob_info{namespace="apps",cronjob="sparse",concurrency_policy="Forbid"}'
+        values: "1x125"
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
+  # A new Job every five minutes, with each predecessor completing at age seven.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="five"}'
+        values: "0x4 300x4 600x4 900x4 1200x4 1500x4 1800x4 2100x4 2400x4 2700x4 3000x4 3300x4 3600x4 3900x4 4200x4 4500x4 4800x4 5100x4 5400x4 5700x4 6000x4 6300x4 6600x4 6900x4 7200x4 7500x4 7800x4"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="five"}'
+        values: "_x7 420x4 720x4 1020x4 1320x4 1620x4 1920x4 2220x4 2520x4 2820x4 3120x4 3420x4 3720x4 4020x4 4320x4 4620x4 4920x4 5220x4 5520x4 5820x4 6120x4 6420x4 6720x4 7020x4 7320x4 7620x4 7920x4"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="five"}'
+        values: "0x130"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-0",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-5",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x5 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-10",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x10 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-15",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x15 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-20",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x20 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-25",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x25 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-30",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x30 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-35",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x35 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-40",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x40 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-45",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x45 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-50",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x50 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-55",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x55 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-60",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x60 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-65",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x65 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-70",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x70 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-75",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x75 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-80",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x80 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-85",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x85 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-90",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x90 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-95",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x95 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-100",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x100 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-105",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x105 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-110",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x110 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-115",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x115 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-120",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x120 1x7 stale"
+      - series: 'kube_job_owner{namespace="apps",job_name="five-125",owner_kind="CronJob",owner_is_controller="true",owner_name="five"}'
+        values: "_x125 1x7 stale"
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
