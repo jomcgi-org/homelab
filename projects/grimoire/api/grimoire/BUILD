@@ -28,6 +28,7 @@ py_library(
         "@pip//psycopg",
         "@pip//psycopg_binary",
         "@pip//pydantic",
+        "@pip//python_multipart",
         "@pip//sqlalchemy",
         "@pip//sqlmodel",
     ],
@@ -56,6 +57,7 @@ py_test(
         ":grimoire",
         "//projects/grimoire/api/auth",
         "@pip//cryptography",
+        "@pip//fastapi",
         "@pip//httpx",
         "@pip//pyjwt",
         "@pip//pytest",
@@ -423,5 +425,30 @@ exports_files(
     for name in [
         "audience_postgres_test",
         "play_embedding_predicate_postgres_test",
+    ]
+]
+
+# The campaign router tests: one SQLite file per test, no shared fixture.
+[
+    py_test(
+        name = name,
+        size = "medium",
+        srcs = [name + ".py"],
+        data = ["//projects/grimoire:ARCHITECTURE.md"],
+        deps = [
+            ":grimoire",
+            "//projects/grimoire/api/auth",
+            "//projects/grimoire/api/grimoire/testing",
+            "@pip//fastapi",
+            "@pip//httpx",
+            "@pip//pytest",
+            "@pip//sqlalchemy",
+            "@pip//sqlmodel",
+        ],
+    )
+    for name in [
+        "acl_test",
+        "route_inventory_test",
+        "router_test",
     ]
 ]
