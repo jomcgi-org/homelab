@@ -3444,6 +3444,21 @@ func (e *Engine) finishGoalReply(ctx context.Context, id int64, pr int) error {
 	})
 }
 
+// retireUnpostedGoal clears only this delivery's wake. An ambiguous POST
+// or failed feed lookup can still correspond to a posted reply.
+func (e *Engine) retireUnpostedGoal(ctx context.Context, id int64, pr int, abandon string) error {
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM goal_reply_wake WHERE pr=$1 AND delivery_id=$2", pr, id); err != nil {
+			return err
+		}
+		if abandon != "" {
+			return e.st.OutboxAbandon(ctx, tx, id, abandon)
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE outbox SET send_started_at=NULL WHERE id=$1", id)
+		return err
+	})
+}
+
 func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commentPayload) error {
 	body := p.Body
 	if !strings.HasPrefix(it.DedupeKey, holdRulingCommentKey) {
@@ -3465,6 +3480,7 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 				if found {
 					return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
 				}
+				return e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, "marked goal reply absent after earlier send; not resent")
 			}
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID,
 				"an earlier send's outcome is unknown; not resent, so the comment posts at most once")
@@ -3500,10 +3516,19 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			return errors.Join(err, clearErr)
 		}
 	case e.refused(ctx, it, err):
+		if p.GoalReplyPR > 0 {
+			return e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, clip(err.Error(), maxErrorText))
+		}
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, clip(err.Error(), maxErrorText))
 	case p.Once && notCreated(err):
 		// Retry under the usual bounds, including the credential-refusal
 		// policy above; nothing was posted, so a resend is safe.
+		if p.GoalReplyPR > 0 {
+			if cerr := e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, ""); cerr != nil {
+				return cerr
+			}
+			return err
+		}
 		if cerr := e.st.OutboxSendCleared(ctx, it.ID); cerr != nil {
 			return cerr
 		}

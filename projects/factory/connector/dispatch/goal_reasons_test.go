@@ -539,3 +539,17 @@ func TestPostedReplyStartsFocusWithinThirtySecondsAfterDeliveryRollback(t *testi
 		t.Fatalf("focused pass after ticket post: %v: %s", err, out)
 	}
 }
+
+func TestRejectedGoalReplyRetiresWake(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.commentErr = itsaplan.ErrConflict
+	const key = "comment/goal-reply/1/1/head/42"
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1}); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var abandoned, pending bool
+	if err := v.st.DB.QueryRow(`SELECT abandoned_at IS NOT NULL, EXISTS(SELECT FROM goal_reply_wake WHERE pr=1) FROM outbox WHERE dedupe_key=$1`, key).Scan(&abandoned, &pending); err != nil || !abandoned || pending {
+		t.Fatalf("rejected reply: abandoned=%v pending=%v err=%v", abandoned, pending, err)
+	}
+}
