@@ -1251,15 +1251,17 @@ func TestRoleAcceptance(t *testing.T) {
 
 func TestReconcilePriorRoleFailure(t *testing.T) {
 	prior := []Finding{{ID: "HOME-58:goal:role-CODER-1", Severity: SeverityMedium}}
-	for _, roles := range []map[string]string{nil, {"CODER-2": goalMet}, {"CODER-1": goalMet}} {
-		r := &Report{}
-		applyGoal(r, prior, "HOME", "HOME-58", &GoalCheck{Overall: goalMet, RoleVerdicts: roles})
-		want := StatusOpen
-		if roles["CODER-1"] == goalMet {
-			want = StatusFixed
-		}
-		if len(r.Previous) != 1 || r.Previous[0].Status != want {
-			t.Fatalf("roles %v: %+v", roles, r.Previous)
+	for _, key := range []string{"HOME-58", "HOME-59"} {
+		for _, roles := range []map[string]string{nil, {"CODER-2": goalMet}, {"CODER-1": goalMet}} {
+			r := &Report{}
+			applyGoal(r, prior, "HOME", key, &GoalCheck{Counted: 1, Criteria: []GoalVerdict{{1, goalMet}}, Overall: goalMet, RoleVerdicts: roles})
+			want := StatusOpen
+			if roles["CODER-1"] == goalMet {
+				want = StatusFixed
+			}
+			if len(r.Previous) != 1 || r.Previous[0].Status != want {
+				t.Fatalf("%s roles %v: %+v", key, roles, r.Previous)
+			}
 		}
 	}
 }

@@ -462,16 +462,19 @@ func applyGoalWith(r *Report, prior []Finding, project, key string, g *GoalCheck
 	}
 }
 
-// goalResolved says how a valid answer resolves an earlier goal finding that
-// it does not report again, or "" when nothing does. Only a verdict on the
-// same issue resolves it: an answer that omits a criterion, or a goal check
-// of another issue the PR names now, is no evidence that the failure was
-// fixed.
+// Role criteria follow the reviewed change across issue moves. Issue criteria
+// can only be resolved by a verdict for the original issue.
 func goalResolved(id, key string, g *GoalCheck) string {
 	if g == nil || key == "" {
 		return ""
 	}
 	issue, rest, _ := strings.Cut(id, ":goal")
+	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
+		if g.RoleVerdicts[roleID] == goalMet {
+			return "The goal check found role criterion " + roleID + " met."
+		}
+		return ""
+	}
 	if issue != key {
 		return ""
 	}
@@ -480,12 +483,6 @@ func goalResolved(id, key string, g *GoalCheck) string {
 			return ""
 		}
 		return "The goal check found that the PR addresses the stated problem."
-	}
-	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
-		if g.RoleVerdicts[roleID] == goalMet {
-			return "The goal check found role criterion " + roleID + " met."
-		}
-		return ""
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(rest, ":criterion-"))
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil {
@@ -509,7 +506,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 // service's.
 func goalWithdrawn(id, key string, g *GoalCheck) string {
 	issue, rest, _ := strings.Cut(id, ":goal")
-	if key == "" {
+	if key == "" || strings.HasPrefix(rest, ":role-") {
 		return ""
 	}
 	if issue != key {
