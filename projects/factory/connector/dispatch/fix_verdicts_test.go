@@ -277,6 +277,27 @@ func TestFixVerdictRevertInWindowRejects(t *testing.T) {
 	}
 }
 
+func TestFixVerdictSettlesWithFiledPeerMissingMergeSHA(t *testing.T) {
+	f := newFixEnv(t)
+	node, rollout := f.rolledOut()
+	end := rollout.Add(72 * time.Hour)
+	f.traffic(rollout, 12)
+	f.exec(`UPDATE delivery_outcome SET checked_until=$2 WHERE node_id=$1`, node, end)
+	f.file("HOME-8", "homelab:metrics:cache:cold", rollout.Add(time.Hour))
+	peer := f.mergePR("HOME-8", rollout.Add(2*time.Hour), 0, "peer")
+	f.exec(`UPDATE pull_request SET merge_commit_sha=NULL WHERE node_id=$1`, peer)
+	f.exec(`UPDATE fix_verdict SET checked_at=$1 WHERE issue_key='HOME-8'`, end.Add(24*time.Hour))
+
+	f.clk.Advance(end.Add(time.Hour).Sub(f.clk.Now()))
+	f.step()
+	if s, _, _, _ := f.state("HOME-8"); s != "filed" {
+		t.Fatalf("peer without merge SHA is %s", s)
+	}
+	if s, _, _, _ := f.state("HOME-7"); s != "decided" {
+		t.Fatalf("settled fix is %s", s)
+	}
+}
+
 func TestFixVerdictWaitsForAPeerRolloutThenIsInconclusive(t *testing.T) {
 	f := newFixEnv(t)
 	node, rollout := f.rolledOut()
