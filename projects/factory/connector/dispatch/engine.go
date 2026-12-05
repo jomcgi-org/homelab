@@ -1403,6 +1403,9 @@ func (e *Engine) dispatch(ctx context.Context, r *store.Run) error {
 		}
 		wi, reassigned, err = e.st.ResolveWorkItem(ctx, r.ID, n)
 	}
+	if errors.Is(err, store.ErrCoderGrantParity) {
+		return e.holdAdmission(ctx, r, err.Error(), nil)
+	}
 	if errors.Is(err, store.ErrAdmissionStopped) {
 		if current, readErr := e.st.GetRun(ctx, r.ID); readErr != nil {
 			return readErr
@@ -1418,6 +1421,7 @@ func (e *Engine) dispatch(ctx context.Context, r *store.Run) error {
 		return err
 	}
 	r.WorkItemID = wi.ID
+	r.HoldReason = ""
 	if wi.State == store.WorkStopped {
 		return e.stopRun(ctx, r, wi.StoppedReason)
 	}

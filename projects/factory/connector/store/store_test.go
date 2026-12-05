@@ -773,3 +773,134 @@ work_item worker_deletion worker_fence worker_pool_capacity writer`
 		t.Error("planner_run missing from readable relations")
 	}
 }
+
+func TestCoderPoolCutoverRequiresMatchingOpenGrantBlock(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	old := "kagent:factory-r-homelab/homelab-codex"
+	active := "kagent:factory-r-homelab/factory-agents"
+	check := func(wantAllowed bool) {
+		t.Helper()
+		err := st.CheckCoderPoolCutover(ctx, st.DB, "factory-agents")
+		if (err == nil) != wantAllowed {
+			t.Fatalf("cutover allowed = %t, want %t (err %v)", err == nil, wantAllowed, err)
+		}
+	}
+	exec := func(query, scope string) {
+		t.Helper()
+		if _, err := st.DB.Exec(query, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const block = "INSERT INTO grant_block(scope, class, reason) VALUES ($1, 'credential', 'expired')"
+	check(true)
+	exec(block, old)
+	if blocked, _, err := st.GrantBlocked(ctx, active); err != nil || !blocked {
+		t.Fatalf("new Agent failed to inherit drain block: blocked=%t err=%v", blocked, err)
+	}
+	b := store.Binding{Name: "repo", Owner: "org", Repo: "repo", BaseBranch: "main", ItsaplanProject: "HL", KagentNamespace: "factory-r-homelab", KagentAgent: "factory-agents"}
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 7, AgentKey: "coder", IssueID: 707, IssueKey: "HL-707", Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	item := store.NewWorkItem{Binding: b, IssueID: 707, IssueKey: "HL-707", AgentKey: "coder"}
+	if _, _, err := st.ResolveWorkItem(ctx, 7, item); err == nil {
+		t.Fatal("admitted a new item before grant parity")
+	}
+
+	check(false)
+	exec(block, active)
+	if _, _, err := st.ResolveWorkItem(ctx, 7, item); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	exec("UPDATE grant_block SET class = 'quota' WHERE scope = $1", active)
+	check(false)
+	exec("UPDATE grant_block SET class = 'credential', reason = 'different' WHERE scope = $1", active)
+	check(false)
+	exec("UPDATE grant_block SET reason = 'expired', cleared_at = now() WHERE scope = $1", active)
+	check(false)
+	exec("UPDATE grant_block SET cleared_at = now() WHERE scope = $1", old)
+	check(true)
+	for _, destination := range []string{"factory-agents", "homelab-codex"} {
+		source, target := old, active
+		if destination == "homelab-codex" {
+			source, target = active, old
+		}
+		source += "-sol-medium"
+		target += "-sol-medium"
+		exec("UPDATE work_item SET kagent_agent = $1 WHERE issue_id = 707", destination+"-sol-medium")
+		if _, err := st.DB.Exec("UPDATE run SET state = 'waiting' WHERE id = 7"); err != nil {
+			t.Fatal(err)
+		}
+		checkCounts := func(want int) {
+			t.Helper()
+			_, runnable, _, err := st.DispatchCounts(ctx, "coder")
+			if err != nil || runnable != want {
+				t.Fatalf("%s runnable = %d, want %d: %v", destination, runnable, want, err)
+			}
+			count, err := st.CountActiveRuns(ctx, "coder")
+			if err != nil || count != want {
+				t.Fatalf("%s active = %d, want %d: %v", destination, count, want, err)
+			}
+		}
+		checkCounts(1)
+		exec(block, source)
+		checkCounts(0)
+		if err := st.CheckCoderPoolCutover(ctx, st.DB, destination); err != nil {
+			t.Fatalf("control arm held by sol-medium pause: %v", err)
+		}
+		if err := st.CheckCoderPoolCutover(ctx, st.DB, destination+"-sol-medium"); err == nil {
+			t.Fatalf("admitted %s with unmatched arm block", destination)
+		}
+		if blocked, _, err := st.GrantBlocked(ctx, target); err != nil || !blocked {
+			t.Fatalf("arm %s did not inherit pause: blocked=%t err=%v", target, blocked, err)
+		}
+		exec(block, target)
+		if err := st.CheckCoderPoolCutover(ctx, st.DB, destination+"-sol-medium"); err != nil {
+			t.Fatal(err)
+		}
+		exec("DELETE FROM grant_block WHERE scope = $1", source)
+		exec("DELETE FROM grant_block WHERE scope = $1", target)
+	}
+}
+
+func TestDrainingArmWritesPairedGrantBlocks(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	b := store.Binding{Name: "repo", Owner: "org", Repo: "repo", BaseBranch: "main", ItsaplanProject: "HL", KagentNamespace: "factory-r-homelab", KagentAgent: "homelab-codex"}
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 7, AgentKey: "coder", IssueID: 707, IssueKey: "HL-707", Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := st.ResolveWorkItem(ctx, 7, store.NewWorkItem{Binding: b, IssueID: 707, IssueKey: "HL-707", AgentKey: "coder", FirstArm: "sol-medium"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range []string{"quota", "credential"} {
+		err := st.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := st.Block(ctx, tx, w, class, class+" failure")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pool := range []string{"homelab-codex", "factory-agents"} {
+			var gotClass, reason string
+			err := st.DB.QueryRow("SELECT class, reason FROM grant_block WHERE scope=$1 AND cleared_at IS NULL", store.GrantScope(b.KagentNamespace, pool+"-sol-medium")).Scan(&gotClass, &reason)
+			if err != nil || gotClass != class || reason != class+" failure" {
+				t.Fatalf("%s block = %q %q: %v", pool, gotClass, reason, err)
+			}
+		}
+	}
+	if cleared, err := st.ClearGrantBlock(ctx, store.GrantScope(b.KagentNamespace, "factory-agents-sol-medium")); !cleared || err != nil {
+		t.Fatalf("clear mirrored block: %v, %v", cleared, err)
+	}
+	if blocked, _, err := st.GrantBlocked(ctx, store.GrantScope(b.KagentNamespace, w.KagentAgent)); err != nil || blocked {
+		t.Fatalf("draining arm still paused: %v, %v", blocked, err)
+	}
+}

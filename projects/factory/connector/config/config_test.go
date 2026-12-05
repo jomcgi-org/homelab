@@ -56,6 +56,16 @@ func TestLoadRequiresTheControllersAuthority(t *testing.T) {
 	if err != nil || c.KagentAuthority != "kept-controller" {
 		t.Fatalf("authority = %+v, %v", c, err)
 	}
+	if c.FileChanged() {
+		t.Fatal("loaded configuration reported as changed")
+	}
+	cutover := strings.Replace(sample, "kagentAgent: coder", "kagentAgent: factory-agents", 1)
+	if err := os.WriteFile(path, []byte(cutover), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !c.FileChanged() {
+		t.Fatal("missed the mounted pool routing change")
+	}
 }
 
 func TestParseAppliesDefaults(t *testing.T) {

@@ -7,8 +7,13 @@
 {{- $ := .root }}
 {{- $a := index $.Values.agents $r.agent }}
 {{- $ns := $r.namespace }}
-{{- $agent := include "factory.bindingAgentName" $r }}
-{{- $worker := printf "%s-worker" $agent }}
+{{- $active := include "factory.bindingAgentName" $r }}
+{{- $pools := list $active }}
+{{- if .coder }}
+{{- if has $active ($r.drainPools | default list) }}{{ fail "active pool cannot also be a drain pool" }}{{ end }}
+{{- $pools = concat $pools ($r.drainPools | default list) }}
+{{- end }}
+{{- $ctx := . }}
 {{- $toolchain := eq ($r.toolchain | default "") "homelab" }}
 {{- $guard := and .coder $r.guardedPush }}
 {{- /* The Workers AI item and policy (HOME-926) render for the homelab coding
@@ -82,18 +87,24 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" $ | nindent 4 }}
+{{- range $agent := $pools }}
+{{- $retain := and $r.drainPools (ne $agent (printf "%s-%s" $r.name $r.agent)) }}
 ---
 # Worker pods run as this account, with no API token.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $worker }}
+  name: {{ $agent }}-worker
   namespace: {{ $ns }}
   labels:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
+    {{- if $retain }}
+    argocd.argoproj.io/sync-options: Prune=false
+    {{- end }}
     argocd.argoproj.io/sync-wave: "-2"
 automountServiceAccountToken: false
+{{- end }}
 {{- if $.Values.substrate.credentialProvider.secretReaderBinding }}
 {{- $reader := ternary "factory-binding-secret-reader" "substrate-credential-provider" $cutover }}
 {{- if $cutover }}
@@ -137,6 +148,8 @@ subjects:
     name: {{ $.Values.substrate.credentialProvider.serviceAccount }}
     namespace: {{ $.Values.substrate.namespace }}
 {{- end }}
+{{- range $agent := $pools }}
+{{- $retain := and $r.drainPools (ne $agent (printf "%s-%s" $r.name $r.agent)) }}
 ---
 # One worker per concurrent actor. The placement labels keep this Agent's
 # actors on this pool (kagent matches them; Substrate copies pool labels to
@@ -151,6 +164,9 @@ metadata:
     kagent.dev/worker-pool-name: {{ $agent }}
     kagent.dev/worker-pool-namespace: {{ $ns }}
   annotations:
+    {{- if $retain }}
+    argocd.argoproj.io/sync-options: Prune=false
+    {{- end }}
     {{- if and $.Values.workers.drainBeforeScaleDown (eq (toString ($a.autoscaling | default dict).enabled) "true") }}
     factory.jomcgi.dev/drain-before-scale-down: "true"
     {{- end }}
@@ -163,23 +179,26 @@ spec:
       configRef:
         name: {{ $.Values.workers.sandboxConfig }}
   template:
-    serviceAccountName: {{ $worker }}
+    serviceAccountName: {{ $agent }}-worker
     {{- with include "factory.bindingNodeAffinity" (dict "root" $ "agent" $a) }}
     nodeAffinity:
       {{- . | nindent 6 }}
     {{- end }}
     resources:
       {{- toYaml $a.worker.resources | nindent 6 }}
-{{- include "factory.workerPoolAutoscaler" (dict "root" $ "agent" $a "key" $r.agent "binding" $r.name "namespace" $ns "pool" $agent) }}
+{{- include "factory.workerPoolAutoscaler" (dict "root" $ "agent" $a "key" $r.agent "binding" $r.name "namespace" $ns "pool" $agent "retain" $retain) }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Harness
 metadata:
-  name: {{ $a.harness }}
+  name: {{ include "factory.poolHarness" (dict "pool" $agent "binding" $r "harness" $a.harness) }}
   namespace: {{ $ns }}
   labels:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
+    {{- if $retain }}
+    argocd.argoproj.io/sync-options: Prune=false
+    {{- end }}
     argocd.argoproj.io/sync-wave: "2"
 spec:
   {{ $a.harness }}: {}
@@ -196,7 +215,7 @@ spec:
     image: {{ . | quote }}
   {{- end }}
   env:
-    {{- if and .coder $.Values.coderExplorer.enabled }}
+    {{- if and $ctx.coder $.Values.coderExplorer.enabled }}
     - name: FACTORY_EXPLORER_URL
       value: {{ required "coderExplorer.url is required when enabled" $.Values.coderExplorer.url | quote }}
     {{- end }}
@@ -230,6 +249,7 @@ spec:
       name: {{ $agent }}
     snapshotPolicy:
       location: {{ printf "%s%s/" $.Values.workers.snapshotLocationPrefix $ns | quote }}
+{{- end }}
 {{- if has "github-git" $a.egress }}
 ---
 # git over HTTPS to GitHub, authenticated with the binding's installation
@@ -318,7 +338,6 @@ spec:
         key: token
   {{- end }}
 {{- end }}
-{{- $ctx := . }}
 {{- $arms := list (dict "name" "control" "model" $a.model) }}
 {{- if .coder }}
 {{- with (index ($.Values.connector.bindings | default dict) $r.name) }}
@@ -379,6 +398,8 @@ spec:
   actorJwt:
     audiences: [factory-broker]
 {{- end }}
+{{- range $agent := $pools }}
+{{- $retain := and $r.drainPools (ne $agent (printf "%s-%s" $r.name $r.agent)) }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -392,6 +413,8 @@ metadata:
     argocd.argoproj.io/sync-wave: "2"
     {{- if $suffix }}
     {{- include "factory.keep" $ | nindent 4 }}
+    {{- else if $retain }}
+    argocd.argoproj.io/sync-options: Prune=false
     {{- end }}
 spec:
   template:
@@ -411,7 +434,7 @@ spec:
         {{- end }}
       {{- end }}
   harnessRef:
-    name: {{ $a.harness }}
+    name: {{ include "factory.poolHarness" (dict "pool" $agent "binding" $r "harness" $a.harness) }}
   {{- if or $a.egress $toolchain }}
   egressPolicyRefs:
     {{- range $a.egress }}
@@ -421,6 +444,7 @@ spec:
     - name: homelab-tools
     {{- end }}
   {{- end }}
+{{- end }}
 {{- end }}
 {{- if $.Values.networkPolicy.cilium }}
 ---
