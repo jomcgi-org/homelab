@@ -163,6 +163,30 @@ def test_gate_config_matches_the_gated_record():
         )
 
 
+def test_update_rejects_divergent_git_gate(tmp_path):
+    overlay = tmp_path / "git-values.yaml"
+    values = yaml.safe_load(_GIT_VALUES.read_text())
+    values["reviewer"]["checkName"] = "divergent-review-check"
+    overlay.write_text(yaml.safe_dump(values))
+    record = tmp_path / "gate_config.json"
+
+    result = subprocess.run(
+        [sys.executable, __file__, "--update"],
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(sys.path),
+            "GIT_VALUES": str(overlay),
+            "GATE_CONFIG": str(record),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert json.loads(record.read_text()) == json.loads(_GOLDEN.read_text())
+    assert result.returncode != 0
+    assert f"The human gate config rendered from {overlay} changed" in result.stderr
+
+
 if __name__ == "__main__" and sys.argv[1:] == ["--update"]:
     _GOLDEN.write_text(_text(gate_config()))
     test_gate_config_matches_the_gated_record()
