@@ -330,6 +330,10 @@ type Run struct {
 
 	CreatedAt time.Time // claim time; admission order uses it as wait age
 
+	// HoldRebase marks a rebase-only round on a work item that waits for a
+	// person. It may send while the item stays blocked (HOME-1817).
+	HoldRebase bool
+
 	// Historical runs remain unknown; new runs snapshot their first dispatch.
 	Provenance         provenance.Record
 	ProvenanceRequired bool
@@ -350,7 +354,7 @@ const runCols = `id, agent_key, coalesce(work_item_id, 0), coalesce(issue_id, 0)
 	trigger, prompt, system_prompt, attempt, state, coalesce(event_attempt, 0), event_offset,
 	coalesce(event_task_id, ''), event_task_base, coalesce(last_heartbeat_at, 'epoch'::timestamptz), seen_visible, coalesce(closed_reason, ''),
 	origin, stopped_reason IS NOT NULL, coalesce(stopped_reason, ''), hold_reason, admission_stops, coalesce(model, ''), coalesce(reasoning_effort, ''),
-	coalesce(arm, ''), coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), provenance_required, created_at`
+	coalesce(arm, ''), coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), provenance_required, created_at, hold_rebase`
 
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	r := &Run{}
@@ -358,7 +362,7 @@ func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 		&r.Prompt, &r.SystemPrompt, &r.Attempt, &r.State, &r.EventAttempt, &r.EventOffset,
 		&r.EventTaskID, &r.EventTaskBase, &r.LastHeartbeatAt, &r.SeenVisible, &r.ClosedReason, &r.Origin,
 		&r.StopRequested, &r.StoppedReason, &r.HoldReason, &r.AdmissionStops,
-		&r.Provenance.Model, &r.Provenance.ReasoningEffort, &r.Provenance.Arm, &r.Provenance.BaseSHA, &r.Provenance.PromptHash, &r.Provenance.TaskClass, &r.ProvenanceRequired, &r.CreatedAt)
+		&r.Provenance.Model, &r.Provenance.ReasoningEffort, &r.Provenance.Arm, &r.Provenance.BaseSHA, &r.Provenance.PromptHash, &r.Provenance.TaskClass, &r.ProvenanceRequired, &r.CreatedAt, &r.HoldRebase)
 	return r, err
 }
 
@@ -863,10 +867,12 @@ func (s *Store) LockStop(ctx context.Context, tx *sql.Tx, workID, runID int64) (
 // already blocked, so the block is announced once. A credential failure
 // turns a standing quota block into a credential block and starts it: the
 // grant then needs a person, and a usable quota reading must not clear it.
+// A work item that waits for a person keeps that hold: the grant block
+// alone pauses its rebase-only round (HOME-1817).
 func (s *Store) Block(ctx context.Context, q Querier, w *WorkItem, class, reason string) (started bool, err error) {
 	if _, err := q.ExecContext(ctx, `
 		UPDATE work_item SET state = 'blocked', blocked_class = $2, blocked_reason = $3, updated_at = now()
-		WHERE id = $1`, w.ID, class, reason); err != nil {
+		WHERE id = $1 AND NOT (`+HeldForPerson+`)`, w.ID, class, reason); err != nil {
 		return false, err
 	}
 	res, err := q.ExecContext(ctx, `
@@ -1258,6 +1264,11 @@ func (s *Store) SupersededGrantFailure(ctx context.Context, tx *sql.Tx, r *Run, 
 // unattached send. Cancellation reaches that state only after non-acceptance
 // or operator-attested fencing; an uncertain cancellation keeps its send open.
 // Accepted tasks and open sends (including ambiguous ones) still fence it.
+// heldRebaseSend lets only a rebase-only round (run r) send and finish while
+// its work item (w) waits for a person (HOME-1817). Every other blocked or
+// stopped work item stays fenced.
+const heldRebaseSend = `(r.hold_rebase AND w.state = 'blocked' AND (w.coder_hold_at IS NOT NULL OR coalesce(w.blocked_class, '') = 'round-cap'))`
+
 func (s *Store) AttemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt, fn func(*sql.Tx) error) error {
 	return s.attemptTx(ctx, writer, r, wi, a, false, fn)
 }
@@ -1276,7 +1287,7 @@ func (s *Store) attemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkI
 				AND r.stopped_reason IS NULL
 				AND w.epoch = $6 AND a.work_item_epoch = w.epoch
 				AND w.session_generation = $7 AND coalesce(w.session_id, '') = $8
-				AND w.state = $9 AND w.state NOT IN ('stopped', 'blocked')
+				AND w.state = $9 AND (w.state NOT IN ('stopped', 'blocked') OR `+heldRebaseSend+`)
 				AND w.review_rounds = $10 AND w.engineering_retries = $11
 				AND coalesce(w.turn_attempt_id, 0) = $12
 				AND a.state = $13 AND coalesce(a.task_id, '') = $14 AND coalesce(a.context_id, '') = $15
@@ -1359,7 +1370,7 @@ func (s *Store) MarkIssued(ctx context.Context, w *Writer, a *Attempt, expectedR
 				AND r.state = 'dispatched' AND a.work_item_epoch = w.epoch AND r.attempt = $3
 				AND r.stopped_reason IS NULL
 				AND a.id = (SELECT max(id) FROM delivery_attempt WHERE run_id = r.id)
-				AND w.state NOT IN ('stopped', 'blocked')
+				AND (w.state NOT IN ('stopped', 'blocked') OR `+heldRebaseSend+`)
 				AND NOT EXISTS (SELECT 1 FROM cancellation c JOIN run cr ON cr.id = c.run_id
 					WHERE cr.work_item_id = w.id AND c.state = 'pending')`, a.ID, at, expectedRunAttempt)
 		if err != nil {

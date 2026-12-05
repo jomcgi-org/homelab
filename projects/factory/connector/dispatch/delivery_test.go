@@ -6261,3 +6261,200 @@ func TestStaleBasePROnlyFailureUsesReview(t *testing.T) {
 		})
 	}
 }
+
+// holdForPerson parks issue 101's delivered work item as Joe's: a coder hold
+// or the review-round cap with a queued delegation. It returns the hold time.
+func (v *env) holdForPerson(class string) time.Time {
+	v.t.Helper()
+	at := v.clk.Now()
+	v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+	if class == "round-cap" {
+		if _, err := v.st.DB.Exec(`UPDATE work_item SET state='blocked', blocked_class='round-cap', review_rounds=2, coder_hold_polled_at=$1, updated_at=$1 WHERE issue_id=101`, at); err != nil {
+			v.t.Fatal(err)
+		}
+		v.its.add(2, "coder", 101, "HL-7", "Continue working.")
+		v.tick(v.e)
+		if r := v.run(2); r.WorkItemID != v.work(101).ID || r.State != store.RunWaiting {
+			v.t.Fatalf("queued delegation = %+v", r)
+		}
+		return at
+	}
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET state='blocked', blocked_class=$2, blocked_reason='Which API should this use?', coder_hold_at=$1, coder_history_id=0, updated_at=$1 WHERE issue_id=101`, at, class); err != nil {
+		v.t.Fatal(err)
+	}
+	return at
+}
+
+// assertHeld checks that the work item still waits for a person with the
+// same hold and an unspent review budget.
+func (v *env) assertHeld(class string, at time.Time, reviewRounds int) {
+	v.t.Helper()
+	w := v.work(101)
+	var holdAt sql.NullTime
+	if err := v.st.DB.QueryRow(`SELECT coder_hold_at FROM work_item WHERE id=$1`, w.ID).Scan(&holdAt); err != nil {
+		v.t.Fatal(err)
+	}
+	if w.State != store.WorkBlocked || w.BlockedClass != class || w.ReviewRounds != reviewRounds {
+		v.t.Fatalf("held work = %+v", w)
+	}
+	if class == "round-cap" && holdAt.Valid || class != "round-cap" && (!holdAt.Valid || !holdAt.Time.Equal(at)) {
+		v.t.Fatalf("coder_hold_at = %v, want %v", holdAt, at)
+	}
+}
+
+// A work item that waits for a person keeps its PR mergeable: a conflict
+// with a new (head, base) pair starts a rebase-only round, and the item
+// stays blocked with its hold and review budget (HOME-1817).
+func TestHeldConflictRebasesAndStaysHeld(t *testing.T) {
+	for _, class := range []string{"decision", "round-cap"} {
+		t.Run(class, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			reviewRounds := 0
+			if class == "round-cap" {
+				reviewRounds = 2
+			}
+			at := v.holdForPerson(class)
+			v.gh.mainMoves(1, "main-1")
+			v.gh.conflict(1)
+			v.poll()
+			rounds := v.rounds()
+			if n := v.rebaseRounds(); n != 1 || len(rounds) != 1 || !rounds[0].HoldRebase || v.work(101).RebaseRounds != 1 {
+				t.Fatalf("rebase rounds = %d, rounds = %+v", n, rounds)
+			}
+			v.assertHeld(class, at, reviewRounds)
+			sends := v.kg.Sends()
+			prompt := sends[len(sends)-1].msg.Parts[0].Text
+			if !strings.Contains(prompt, "Rebase round 1 for HL-7") || !strings.Contains(prompt, "rebase on origin/main") ||
+				!strings.Contains(prompt, "Do not resume other work") || strings.Contains(prompt, "Which API") ||
+				strings.Contains(prompt, "Fix the flaky test") || strings.Contains(prompt, "### Feedback") {
+				t.Fatalf("held rebase prompt = %s", prompt)
+			}
+			announced := false
+			for _, c := range v.its.Comments() {
+				announced = announced || strings.Contains(c.body, "started rebase round 1 of 3") && strings.Contains(c.body, "still waits for a person")
+			}
+			if !announced {
+				t.Fatalf("comments = %+v", v.its.Comments())
+			}
+			// The round pushes a rebased head. The pushed head is not the held
+			// round's push, so the hold stays.
+			v.gh.push("factory/HL-7", "sha-2", "fix: rebase on main")
+			v.gh.mergeability(1, "MERGEABLE")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rebased and pushed sha-2.", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			v.poll()
+			v.poll()
+			v.assertHeld(class, at, reviewRounds)
+			if rounds := v.rounds(); len(rounds) != 1 || rounds[0].State != store.RunClosed {
+				t.Fatalf("rounds after the rebase = %+v", rounds)
+			}
+			if len(v.gh.Enqueues()) != 0 {
+				t.Fatalf("held head enqueued: %v", v.gh.Enqueues())
+			}
+			if class == "round-cap" {
+				if r := v.run(2); r.State != store.RunWaiting || r.StopRequested {
+					t.Fatalf("queued delegation after the rebase = %+v", r)
+				}
+			}
+			// The same pair does not act again; a new base does.
+			v.gh.conflict(1)
+			v.poll()
+			if n := v.rebaseRounds(); n != 2 || v.work(101).RebaseRounds != 2 {
+				t.Fatalf("rebase rounds = %d after the rebased head conflicts", n)
+			}
+			v.poll()
+			if n := v.rebaseRounds(); n != 2 {
+				t.Fatalf("an open hold rebase started %d rounds", n)
+			}
+			v.assertHeld(class, at, reviewRounds)
+		})
+	}
+}
+
+// A coder answer that the rebase round itself is blocked keeps the original
+// hold: the round never replaces the question Joe must answer.
+func TestHeldRebaseBlockedAnswerKeepsHold(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	at := v.holdForPerson("decision")
+	v.gh.mainMoves(1, "main-1")
+	v.gh.conflict(1)
+	v.poll()
+	if n := v.rebaseRounds(); n != 1 {
+		t.Fatalf("rebase rounds = %d", n)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Cannot rebase.\nFactory-blocked: outside-state", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.poll()
+	v.assertHeld("decision", at, 0)
+	for _, c := range v.its.Comments() {
+		if strings.Contains(c.body, "Factory-blocked: outside-state") {
+			t.Fatalf("second hold announced: %q", c.body)
+		}
+	}
+}
+
+// A hold label stops the rebase of a held item, and the conflict event stays
+// unconsumed until the label goes.
+func TestHeldConflictRespectsHoldLabels(t *testing.T) {
+	for _, label := range []string{"human", "needs-human"} {
+		t.Run(label, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			at := v.holdForPerson("decision")
+			v.gh.label(1, label)
+			v.gh.mainMoves(1, "main-1")
+			v.gh.conflict(1)
+			v.poll()
+			v.poll()
+			if n := v.rebaseRounds(); n != 0 || len(v.events()) != 0 || v.work(101).RebaseRounds != 0 {
+				t.Fatalf("hold label allowed a rebase: rounds = %d, events = %+v", n, v.events())
+			}
+			v.assertHeld("decision", at, 0)
+			v.gh.label(1)
+			v.poll()
+			if n := v.rebaseRounds(); n != 1 {
+				t.Fatalf("rebase rounds = %d after the label went", n)
+			}
+			v.assertHeld("decision", at, 0)
+		})
+	}
+}
+
+// Rebase rounds of a held item stop at maxRebaseRounds while main keeps
+// moving, and the item stays held.
+func TestHeldConflictStopsAtRebaseBound(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].Review.MaxRebaseRounds = 2
+	v.delivered()
+	at := v.holdForPerson("decision")
+	v.gh.conflict(1)
+	for i := 1; i <= 4; i++ {
+		v.gh.mainMoves(1, fmt.Sprintf("main-%d", i))
+		before := v.rebaseRounds()
+		v.poll()
+		if v.rebaseRounds() > before {
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No change.", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+		}
+		v.poll()
+	}
+	if n, w := v.rebaseRounds(), v.work(101); n != 2 || w.RebaseRounds != 2 {
+		t.Fatalf("rebase rounds = %d, work item = %+v", n, w)
+	}
+	v.assertHeld("decision", at, 0)
+	notices := 0
+	for _, c := range v.its.Comments() {
+		if strings.Contains(c.body, "reached its bound of 2 rebase rounds") {
+			notices++
+		}
+	}
+	evs := v.events()
+	if notices != 1 || evs[len(evs)-1].Disposition != store.EventRoundLimit {
+		t.Fatalf("limit notices = %d, events = %+v", notices, evs)
+	}
+}
