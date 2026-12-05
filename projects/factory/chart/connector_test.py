@@ -655,6 +655,7 @@ def test_bindings_derive_from_repositories() -> None:
             "owner": "jomcgi-org",
             "repo": "homelab",
             "baseBranch": "main",
+            "liveObserveReads": True,
             "kagentNamespace": "factory-r-homelab",
             "kagentAgent": "homelab-codex",
             "arms": [

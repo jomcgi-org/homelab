@@ -312,6 +312,7 @@ const DefaultPlannerRunTimeout = 30 * time.Minute
 
 // Binding is one repository binding.
 type Binding struct {
+	LiveObserveReads      bool     `yaml:"liveObserveReads"`
 	Name                  string   `yaml:"name"`
 	Owner                 string   `yaml:"owner"`
 	Repo                  string   `yaml:"repo"`

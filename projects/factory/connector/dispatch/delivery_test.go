@@ -1414,20 +1414,56 @@ func TestStaleHeadAndUntrustedEventsAreIgnored(t *testing.T) {
 }
 
 func TestReplacementSessionReadsStructuredIssue(t *testing.T) {
-	v := newDeliveryEnv(t)
-	old := v.delivered()
-	v.its.issues[101].Checklists = []itsaplan.Checklist{{Title: "Done when", Items: []itsaplan.ChecklistItem{{Content: "Verify replacement context"}}}}
-	v.its.attachments = map[int64][]itsaplan.Attachment{101: {{Filename: "replacement.log"}}}
-	v.kg.expire(old)
-	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Handle the timeout.")
-	v.poll()
-	v.attestLifecycleRecovery(1)
-	sends := v.kg.Sends()
-	text := sends[len(sends)-1].msg.Parts[0].Text
-	for _, want := range []string{"## Replacement session", "- [ ] Verify replacement context", "- replacement.log"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("replacement text lacks %q:\n%s", want, text)
-		}
+	for _, live := range []bool{true, false} {
+		t.Run(fmt.Sprintf("live=%t", live), func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].LiveObserveReads = live
+			old := v.delivered()
+			first := v.kg.Sends()[0].msg.Parts[0].Text
+			if !strings.Contains(first, "## Before your final message") || strings.Contains(first, dispatch.ActivationVerdictBrief) {
+				t.Fatal("ordinary issue did not receive the coding brief")
+			}
+			if err := v.st.RecordActivationFollowup(context.Background(), v.st.DB, v.work(101).ID, 101, "HL-7"); err != nil {
+				t.Fatal(err)
+			}
+			v.its.issues[101].Checklists = []itsaplan.Checklist{{Title: "Done when", Items: []itsaplan.ChecklistItem{{Content: "Verify replacement context"}}}}
+			v.its.attachments = map[int64][]itsaplan.Attachment{101: {{Filename: "replacement.log"}}}
+			v.kg.expire(old)
+			v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Handle the timeout.")
+			v.poll()
+			v.attestLifecycleRecovery(1)
+			sends := v.kg.Sends()
+			text := sends[len(sends)-1].msg.Parts[0].Text
+			if strings.Contains(text, "## Before your final message") || strings.Contains(text, dispatch.ActivationVerdictBrief) != live {
+				t.Fatal("replacement asked for unavailable tools or a coding self-check")
+			}
+			if strings.Contains(text, "verifier with factory-observe access") == live {
+				t.Fatal("wrong verifier handoff")
+			}
+			for _, want := range []string{"Verdict: not activated", "## Replacement session", "- [ ] Verify replacement context", "- replacement.log"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("replacement text lacks %q:\n%s", want, text)
+				}
+			}
+			if !live {
+				const need = "Delivery owner: route the rollout_status check for software-factory to a verifier."
+				v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, need+"\n"+strings.Repeat("x", 3000)+"\nVerdict: not activated", nil)
+				v.poll()
+				v.poll()
+				count := 0
+				for _, comment := range v.its.Comments() {
+					if strings.Contains(comment.body, need) {
+						count++
+						if comment.issueID != 101 || len(comment.body) > 2100 {
+							t.Fatalf("unexpected handoff destination or length: %d, %d", comment.issueID, len(comment.body))
+						}
+					}
+				}
+				if count != 1 {
+					t.Fatalf("got %d verifier handoffs, want one", count)
+				}
+			}
+		})
 	}
 }
 

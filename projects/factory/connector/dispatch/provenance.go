@@ -70,8 +70,17 @@ func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.
 	if lookupErr != nil {
 		return "", lookupErr
 	}
-	if followup && !strings.Contains(text, activationVerdictBrief) {
-		text += "\n\n" + activationVerdictBrief
+	if followup {
+		brief := b.activationInstructions()
+		// A retry can reuse context recorded before the tool grant changed.
+		if brief != activationBrief {
+			text = strings.ReplaceAll(text, activationBrief, brief)
+		} else {
+			text = strings.ReplaceAll(text, activationHandoffBrief, brief)
+		}
+		if !strings.Contains(text, brief) {
+			text += "\n\n" + brief
+		}
 	}
 	// Runtime is mandatory in production. The store checks run eligibility
 	// separately when it records the attempt.

@@ -4610,6 +4610,22 @@ def test_observe_trace_secret_and_egress():
         )
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_activation_brief_uses_repository_tool_grant(enabled: bool) -> None:
+    docs = _render_deploy([] if enabled else ["observe.repositoryReads.homelab=false"])
+    cm = _in(docs, "ConfigMap", "factory", "factory-connector")
+    bindings = yaml.safe_load(cm["data"]["config.yaml"])["bindings"]
+    binding = next(b for b in bindings if b["name"] == "homelab")
+    agent = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")
+    tools = agent["spec"]["template"]["inline"]["tools"]
+    live = any(
+        "rollout_status" in t["mcp"]["tools"]
+        for t in tools
+        if t.get("mcp", {}).get("server", {}).get("name") == "observe"
+    )
+    assert binding.get("liveObserveReads", False) == live == enabled
+
+
 @pytest.mark.parametrize("discord_tools", [True, False])
 def test_repository_observe_reads(discord_tools: bool) -> None:
     settings = ["observe.repositoryReads.homelab=true"]

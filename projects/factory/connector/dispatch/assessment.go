@@ -222,7 +222,7 @@ func (e *Engine) deliverAssessment(ctx context.Context, it *store.OutboxItem) er
 // The public trailer names the original issue. Its private description and
 // checklists supply the measurement, regardless of their labels or wording.
 func assessmentSpecification(original *itsaplan.Issue) string {
-	return renderIssueBrief(false, "Original issue specification", original.Identifier, &itsaplan.Issue{
+	return renderIssueBrief(selfCheckBrief, "Original issue specification", original.Identifier, &itsaplan.Issue{
 		Title: original.Title, Description: original.Description, Checklists: original.Checklists,
 	}, nil)
 }
