@@ -1207,7 +1207,7 @@ flowchart TD
   `escalate` leaves the hold for Joe. Joe's edit or PR comment still
   releases any hold first.
 - **Hard limits, in code.** These escalate with no session: a
-  `ci-unreadable` hold, a hold with no PR head, a `human` or `needs-human`
+  `ci-unreadable` hold, a `human` or `needs-human`
   issue label, a changed `REVIEW.md`, `.github/CODEOWNERS`, `AGENTS.md`,
   `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a human gate, a blocking or
   review-cap-deferred security, exposure, boundary, invariant or Semgrep
@@ -1216,6 +1216,14 @@ flowchart TD
   stops the hold poll. A review still running is no limit: the hold gets no
   row until the review completes. The connector checks the limits again
   before it records a relax or narrow.
+- **Holds with no PR.** A coder can hold before it opens a PR. On
+  2026-12-05, 22 of 52 rulings were such holds, and each went to Joe
+  unread. The connector now keeps the coder's explanation in
+  `work_item.blocked_reason` and quotes it to the Arbiter. With no PR there
+  is no open criterion, so a relax fails the answer check and escalates.
+  Only `narrow` (an instruction that settles the question inside the
+  issue's goal) or `escalate` applies. A narrow carries no authority to the
+  reviewer: the PR it leads to gets the full review.
 - **Scope of a relax.** The connector reads the open set from the
   reviewer's persisted state of the held head (`factory-review:state`), never
   from the summary's prose: only blocking findings whose ID is exactly
