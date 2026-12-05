@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -249,8 +250,23 @@ func acceptsDecision(f Finding, body string) bool {
 	if strings.ContainsAny(body, "\r\n") {
 		return false
 	}
-	// Rollout evidence and its follow-up need a review of the comment itself.
-	return !f.LiveOnly && f.Severity == SeverityMedium && strings.TrimSpace(f.DecisionOption) != "" &&
+	if f.LiveOnly {
+		if (f.Severity != SeverityMedium && f.Severity != SeverityHigh) || strings.TrimSpace(f.RolloutEvidence) == "" || strings.TrimSpace(f.RolloutCheck) == "" {
+			return false
+		}
+		prefix := "Decision: `" + f.ID + "` depends only on live rollout state. I accept " + f.RolloutEvidence + " at "
+		stamp, ok := strings.CutPrefix(body, prefix)
+		if !ok {
+			return false
+		}
+		stamp, ok = strings.CutSuffix(stamp, ". After rollout, check "+f.RolloutCheck+".")
+		if !ok {
+			return false
+		}
+		_, err := time.Parse(time.RFC3339, stamp)
+		return err == nil
+	}
+	return f.Severity == SeverityMedium && strings.TrimSpace(f.DecisionOption) != "" &&
 		body == "Decision: for `"+f.ID+"`, I choose: "+f.DecisionOption
 }
 

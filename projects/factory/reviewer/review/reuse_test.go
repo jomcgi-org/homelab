@@ -522,3 +522,27 @@ func TestReviewedBehaviourDecision(t *testing.T) {
 		t.Fatal("behaviour choice cleared high finding")
 	}
 }
+
+func TestReviewedRolloutDecisionAppliesOnReusedHead(t *testing.T) {
+	h, _ := reuseHarness(t)
+	e, ctx, _ := h.start()
+	reviewOne(t, h, e, shaA, report(t, map[string]any{"summary": "s", "findings": []any{
+		map[string]any{"id": "a.yaml:retention", "severity": "high", "path": "a.yaml", "title": "Choose retention behaviour", "live_only": true, "rollout_evidence": "retention replay passed", "rollout_check": "retention replay"},
+	}}))
+	if c := h.gh.check(shaA); c.Conclusion != ConclusionFailure {
+		t.Fatalf("first check = %s", c.Conclusion)
+	}
+	h.gh.withLock(func() {
+		h.gh.prs[7].Comments = append(h.gh.prs[7].Comments, github.Comment{ID: 42, UpdatedAt: "2026-11-25T10:00:00Z", Author: "jomcgi", Body: "Decision: `a.yaml:retention` depends only on live rollout state. I accept retention replay passed at 2026-11-25T09:00:00Z. After rollout, check retention replay."})
+	})
+	pushHead(h, shaB, "tree-1", "base-1", "chore: empty commit")
+	e.Tick(ctx)
+	eventually(t, "the decision check", func() bool { c := h.gh.check(shaB); return c != nil && c.Status == "completed" })
+	e.Wait()
+	if got := reviewTasks(h); got != 1 {
+		t.Fatalf("decision head started %d additional tasks", got-1)
+	}
+	if c := h.gh.check(shaB); c.Conclusion != ConclusionSuccess {
+		t.Fatalf("the decision did not clear the finding: %s %s", c.Conclusion, c.Title)
+	}
+}
