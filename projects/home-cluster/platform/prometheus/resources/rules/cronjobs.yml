@@ -42,7 +42,14 @@ groups:
               max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
                 >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
             )
-            unless on (namespace, cronjob) kube_cronjob_status_last_successful_time offset 1m
+            unless on (namespace, cronjob) (
+              kube_cronjob_status_last_successful_time offset 1m
+              unless (
+                kube_cronjob_status_last_successful_time
+                  == kube_cronjob_status_last_successful_time offset 1m
+                unless on (namespace, cronjob) present_over_time(cronjob:latest_scheduled_job[7d] offset 1m)
+              )
+            )
             unless on (namespace, job_name) kube_job_owner
           )
           # Forbid can catch up late. Accept a success after the last sighting

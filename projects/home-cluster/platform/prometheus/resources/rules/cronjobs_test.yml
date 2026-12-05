@@ -312,6 +312,22 @@ tests:
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
 
+  # Rule starts after the Job and event expired, with success status already in Prometheus history.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="sparse"}'
+        values: "_x5 0x125"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="sparse"}'
+        values: "10x125"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="sparse"}'
+        values: "0x125"
+      - series: 'kube_cronjob_info{namespace="apps",cronjob="sparse",concurrency_policy="Allow"}'
+        values: "1x125"
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts: []
+
   # A new Job every five minutes, with each predecessor completing at age seven.
   - interval: 1m
     input_series:
