@@ -574,7 +574,10 @@ func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullReque
 	if unauditedGoal(st) {
 		why = "The goal check's verdict names no audit record, so its reasons cannot reach the next revision round."
 	}
-	if len(pending) > 0 {
+	if len(pending) == 1 && pending[0].ID == goalRetryFinding("").ID {
+		why = "The goal check gave no valid answer. The service reviews this head again, up to " +
+			strconv.Itoa(maxGoalRetries) + " times, before it reports the goal check as unavailable."
+	} else if len(pending) > 0 {
 		why = "Issue evidence could not be read:"
 		for _, f := range pending {
 			why += "\n- `" + f.ID + "`: " + f.Detail

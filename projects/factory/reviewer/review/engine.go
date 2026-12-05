@@ -340,6 +340,9 @@ type Engine struct {
 	// commitRefs (under mu) is the issue key each PR head's commit messages
 	// name, "" for none.
 	commitRefs map[string]string
+	// goalRetries (under mu) counts the holds retryGoal granted each head.
+	// A restart forgets them, which allows at most maxGoalRetries more.
+	goalRetries map[headKey]int
 
 	// Only the polling goroutine uses these.
 	groups       map[string]string    // merge group commit: the conclusion of its review check
@@ -2450,6 +2453,15 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 					return
 				}
 				continue
+			}
+			if key := goalKey(in.issues); key != "" && in.goal == nil && res.a != nil && onlyGoalUnavailable(res.a, key) &&
+				e.retryGoal(b, currentPR.HeadSHA) {
+				// No code change answers a goal check that gave no answer, so
+				// hold this head and review it again instead of failing it into
+				// a revision round (HOME-1793).
+				st, _ := LoadState(res.o.Output.Text)
+				e.holdIssues(ctx, b, currentPR, run, st, []Finding{goalRetryFinding(key)})
+				return
 			}
 			if b.ItsaplanProject != "" {
 				fresh := e.issueContext(ctx, b, currentPR, in.files)

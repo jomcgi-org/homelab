@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -256,7 +257,8 @@ func TestGoalAuditFailureKeepsSessionAndCannotPass(t *testing.T) {
 		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
 		e.Wait()
 		c := h.gh.check(shaA)
-		if c.Conclusion != ConclusionFailure || !strings.Contains(c.Summary, "goal check unavailable") || len(cleaner.deletions()) != 0 {
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || !slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:unavailable" }) || len(cleaner.deletions()) != 0 {
 			t.Fatal("missing audit must keep the session and hold the goal check")
 		}
 		if strings.Contains(published(t, h)+h.log.String(), "PRIVATE") {

@@ -136,7 +136,11 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   labels, commits and branch names never set it. The overall goal finding,
   an unavailable goal check, the code review and the human gate block on
   every head (`TestGoalClassFromPathsAndTrustedTitle`,
-  `TestGoalClassDecidesTheCheckAndItsWording`).
+  `TestGoalClassDecidesTheCheckAndItsWording`). When an unavailable goal
+  check and human gates are a head's only blockers, the service holds the
+  head and reviews it again, up to three times, and starts no revision
+  round. Then the unavailable finding blocks as before
+  (`TestUnavailableGoalHoldsAndRetriesTheHead`, HOME-1793).
 - **Homelab repository reads.** This proposed exception requires Joe’s approval of the
   exact PR head. With the compatible chart and connector image, the reviewed
   homelab opt-in binds the coder and reviewer to `/repository/mcp`. Verify each actor JWT
