@@ -2137,9 +2137,9 @@ fable:
 arbiter:
   enabled: false
   model: claude-opus-5-5
-  # Claude Code's effort level (CLAUDE_CODE_EFFORT_LEVEL): max is its
-  # highest.
-  effort: max
+  # Claude Code's effort level (CLAUDE_CODE_EFFORT_LEVEL). xhigh, one below
+  # max: Joe chose it on 2026-12-05 for every Arbiter ruling.
+  effort: xhigh
   # As fable.harnessImage.
   harnessImage: ""
   # As fable.workersAI.

@@ -1144,7 +1144,7 @@ fable:
   harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The Arbiter (HOME-1445, chart templates/arbiter.yaml): a Claude Code Agent
-# in factory-arbiter on Opus 5.5 at effort max (the chart defaults). The
+# in factory-arbiter on Opus 5.5 at effort xhigh (the chart defaults). The
 # reviewer service starts its sessions (reviewer.arbiter above). It holds no
 # GitHub or itsaplan token and no merge, approval or write authority, and it
 # reads the public repository. The image is Fable's. Workers AI is on for
