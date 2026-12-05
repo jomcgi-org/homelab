@@ -14,6 +14,7 @@ py_library(
     ),
     imports = [".."],
     deps = [
+        "//projects/grimoire/api/auth",
         "@pip//fastapi",
         "@pip//httpx",
         "@pip//pgvector",
@@ -34,6 +35,22 @@ py_test(
     deps = [
         ":grimoire",
         "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "browser_lane_test",
+    srcs = [
+        "browser_lane_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "//projects/grimoire/api/auth",
+        "@pip//cryptography",
+        "@pip//httpx",
+        "@pip//pyjwt",
         "@pip//pytest",
     ],
 )
