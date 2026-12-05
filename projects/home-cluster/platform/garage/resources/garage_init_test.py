@@ -1279,7 +1279,24 @@ def test_owner_policy_denies_claim(monkeypatch, bucket, access):
         ]
     )
     monkeypatch.setattr(INIT, "k8s", lambda *args: next(pages))
+    permissions = {"read": True, "write": True, "owner": False}
+
+    def garage(method, endpoint, body=None, query=None):
+        if endpoint == "ListKeys":
+            return [{"id": "existing", "name": "factory-public/mirror-s3"}]
+        if endpoint == "GetKeyInfo":
+            assert query == {"id": "existing"}
+            return {"buckets": [{"id": "previous-bucket"}]}
+        assert (method, endpoint) == ("POST", "DenyBucketKey")
+        assert body["bucketId"] == "previous-bucket"
+        assert body["accessKeyId"] == "existing"
+        for permission, revoke in body["permissions"].items():
+            if revoke:
+                permissions[permission] = False
+
+    monkeypatch.setattr(INIT, "garage", garage)
     grants = INIT.discover_grants()
     assert next(grants) == ("factory-public", "factory-public", "mirror-s3", "read")
     with pytest.raises(ValueError, match="owner policy denies"):
         next(grants)
+    assert not any(permissions.values())
