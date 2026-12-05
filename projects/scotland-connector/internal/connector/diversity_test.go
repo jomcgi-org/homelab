@@ -115,8 +115,8 @@ func TestThirdWalkIncludesSubstantialClimbPeer(t *testing.T) {
 }
 
 func TestAccessServiceDateAndStartWindow(t *testing.T) {
-	w := walks.Walk{ID: "walk", DurationH: 4}
-	snapshot := &walks.AccessSnapshot{Walks: map[string]walks.BusStop{"walk": {ID: "s1", Distance: 1000, Days: map[string]walks.BusDay{"2026-10-20": {Arrival: "09:00:00", Departure: "15:00:00", Routes: []string{"12"}}}}}}
+	w := walks.Walk{ID: "walk", DurationH: 7}
+	snapshot := &walks.AccessSnapshot{Walks: map[string]walks.BusStop{"walk": {ID: "s1", Distance: 1000, Days: map[string]walks.BusDay{"2026-10-20": {Arrival: "09:00:00", Departure: "18:00:00", Routes: []string{"12"}}}}}}
 	tuesday := time.Date(2026, 10, 20, 8, 0, 0, 0, lightLondon)
 	for _, offset := range []int{-2, -1, 0} {
 		start := tuesday.AddDate(0, 0, offset)
@@ -129,6 +129,15 @@ func TestAccessServiceDateAndStartWindow(t *testing.T) {
 		}
 		if a == nil || from.In(lightLondon).Format("15:04") != "09:16" || by.In(lightLondon).Format("15:04") != "10:44" {
 			t.Fatal(a, from, by)
+		}
+	}
+	for _, day := range []walks.BusDay{
+		{Arrival: "09:00:00", Departure: "17:59:59", Routes: []string{"12"}},
+		{Arrival: "12:00:00", Departure: "22:00:00", Routes: []string{"12"}},
+	} {
+		snapshot.Walks["walk"].Days["2026-10-20"] = day
+		if a, _, _ := accessFor(snapshot, &w, tuesday, tuesday.Add(7*time.Hour)); a != nil {
+			t.Fatal("unexpected access", day)
 		}
 	}
 }

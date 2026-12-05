@@ -87,12 +87,21 @@ func (w *Walk) Verdict(d Day) verdict.Verdict { return w.outcome(d).verdict() }
 
 // Assess turns one assessed day into a verdict. hourlyUntil is the dataset's
 // forecast horizon, quoted when the day cannot be decided.
-func (w *Walk) Assess(d Day, hourlyUntil time.Time) (a Assessment) {
+func (w *Walk) Assess(d Day, hourlyUntil time.Time) Assessment {
+	return w.AssessWithin(d, hourlyUntil, time.Time{}, time.Time{})
+}
+
+// AssessWithin limits start advice to the supplied feasible window when present.
+func (w *Walk) AssessWithin(d Day, hourlyUntil, from, by time.Time) (a Assessment) {
 	hourlyUntil = w.Horizon(hourlyUntil)
 	o := w.outcome(d)
 	a = Assessment{Verdict: o.verdict()}
 	defer func() {
 		if d.Best != nil && d.Decided {
+			if !from.IsZero() && !a.StartFrom.IsZero() {
+				a.StartFrom = from
+				a.StartBy = by
+			}
 			a.Why += w.cloudAdvice(d, a)
 		}
 	}()
