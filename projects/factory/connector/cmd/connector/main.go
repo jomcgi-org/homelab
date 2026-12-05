@@ -341,6 +341,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			log.Warn("binding has no reviewer check or trusted reviewers; its PRs are never enqueued", "binding", b.Name)
 		}
 		bindings = append(bindings, dispatch.Binding{
+			StoppedPRGrace: time.Duration(b.StoppedPRGrace),
 			Binding: store.Binding{
 				Name: b.Name, Owner: b.Owner, Repo: b.Repo, BaseBranch: b.BaseBranch,
 				ItsaplanProject: b.ItsaplanProject, KagentNamespace: b.KagentNamespace,

@@ -1250,10 +1250,24 @@ func TestActivationRunConfirmationPaginatesAndRetriesCredentialErrors(t *testing
 }
 
 func TestDeferredMergeFollowups(t *testing.T) {
-	for _, count := range []int{0, 2} {
-		t.Run(fmt.Sprint(count), func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		count   int
+		stopped bool
+	}{
+		{"empty", 0, false},
+		{"merged", 2, false},
+		{"merged after stop", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count := tc.count
 			v := newDeliveryEnv(t)
 			v.delivered()
+			if tc.stopped {
+				if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			v.gh.green("sha-1")
 			findings := []github.DeferredFinding{{ID: "F1", Title: "First", Detail: "first detail"}, {ID: "F2", Title: "Second", Detail: "second detail"}}[:count]
 			data, _ := json.Marshal(map[string]any{"deferred": findings})
