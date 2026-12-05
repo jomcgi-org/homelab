@@ -1179,7 +1179,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	if d.Merged {
 		state = "merged"
 	}
-	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
+	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Mergeable, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
 		return err
 	}
 	if pr.HeadSHA != d.HeadSHA {
@@ -1215,7 +1215,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	case wi.State == store.WorkMerging && d.MergeQueueState != "":
 		// A hold placed after the enqueue is the factory-reviewer's: it fails
 		// the merge group's required check, and the queue ejects the PR.
-		return nil
+		return e.refreshQueuedWait(ctx, b, pr, d)
 	case wi.State == store.WorkMerging:
 		// The queue entry can go before the merge shows; look again before
 		// calling it an ejection.
@@ -1236,12 +1236,15 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		case again.State != "open":
 			return e.stopWork(ctx, wi, fmt.Sprintf("PR #%d (%s) was closed without merging", pr.Number, pr.URL))
 		case again.MergeQueueState != "":
-			return nil
+			return e.refreshQueuedWait(ctx, b, pr, again)
 		}
 		return e.ejected(ctx, wi, b, pr, again)
 	case d.MergeQueueState != "":
 		// Queued although the enqueue's answer was lost.
-		return e.reconcileEnqueue(ctx, wi, b, pr, d)
+		if err := e.reconcileEnqueue(ctx, wi, b, pr, d); err != nil {
+			return err
+		}
+		return e.refreshQueuedWait(ctx, b, pr, d)
 	}
 	if err := e.markReviewCap(ctx, wi, b, pr, d); err != nil {
 		return err
@@ -1276,9 +1279,15 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return err
 	}
 	e.recordCI(ctx, b, pr, d, checks, statuses)
-	wait, late, err := e.ticketFeedback(ctx, wi, b, pr, checks)
-	if err != nil || (wait && !late && d.Mergeable != "CONFLICTING") {
+	if err := e.refreshHeadWait(ctx, b, pr, d, checks, statuses); err != nil {
 		return err
+	}
+	wait, late, err := e.ticketFeedback(ctx, wi, b, pr, checks)
+	if err != nil {
+		return err
+	}
+	if wait && !late && d.Mergeable != "CONFLICTING" {
+		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
 	started, err := e.reviewEvents(ctx, wi, b, pr, d, checks, statuses)
 	if errors.Is(err, store.ErrNotReview) {
@@ -1302,10 +1311,14 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return e.idleRound(ctx, wi, b, pr, d, checks, statuses, settled(&b.Review, d.HeadSHA, checks, statuses))
 	}
 	if wait {
-		return nil
+		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
-	if wait, err := e.ownershipFeedback(ctx, wi, b, pr, d.HeadSHA, checks); err != nil || wait {
-		return err // A failed ownership read waits for the next poll.
+	wait, err = e.ownershipFeedback(ctx, wi, b, pr, d.HeadSHA, checks)
+	if err != nil {
+		return err
+	}
+	if wait {
+		return e.recordPolledWait(ctx, pr, "awaiting_review")
 	}
 	if err := e.guard(ctx); err != nil {
 		return err
@@ -1322,6 +1335,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		e.log.InfoContext(ctx, "PR enqueued", "work_item", wi.ID, "pr", pr.Number, "head", d.HeadSHA)
 	}
 	return e.enqueued(ctx, wi, b, pr, d, qs)
+}
+
+func (e *Engine) recordPolledWait(ctx context.Context, pr *store.PullRequest, wait string) error {
+	_, err := e.st.DB.ExecContext(ctx, `UPDATE pull_request SET polled_wait=$4 WHERE id=$1 AND head_sha=$2 AND node_id=$3`, pr.ID, pr.HeadSHA, pr.NodeID, wait)
+	return err
 }
 
 // enqueued records a queued PR. When delivery stopped after the gate was
@@ -2086,6 +2104,9 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		}
 		return err
 	}
+	if err := e.recordPolledWait(ctx, pr, "idle_round"); err != nil {
+		return err
+	}
 	kind, count, bound := "Review", wi.ReviewRounds, b.Review.roundCap(wi)
 	switch last.Trigger {
 	case "rebase":
@@ -2310,6 +2331,33 @@ func (e *Engine) followUpIdleReview(ctx context.Context, wi *store.WorkItem, b *
 	return nil
 }
 
+func requiredCIFailing(p *ReviewPolicy, head string, checks []github.CheckRun, statuses []github.Status) bool {
+	for _, c := range p.RequiredChecks {
+		if c.AppID != 0 {
+			var latest *github.CheckRun
+			for i := range checks {
+				r := &checks[i]
+				if r.Name == c.Name && r.AppID == c.AppID && r.HeadSHA == head && (latest == nil || r.ID > latest.ID) {
+					latest = r
+				}
+			}
+			if latest != nil && latest.Status == "completed" && failedConclusion(latest.Conclusion) {
+				return true
+			}
+			continue
+		}
+		for _, s := range statuses { // newest first
+			if s.Context == c.Name && s.SHA == head && strings.EqualFold(s.Creator, c.StatusCreator) {
+				if s.State == "error" || s.State == "failure" {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
 // settled reports that every required check and the reviewer check has a
 // finished result on head from its trusted source: a closed gate is then not
 // waiting on CI or a review that is still running or not yet posted.
@@ -2475,6 +2523,10 @@ func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.Pul
 	if p.ReviewerCheck != nil && !succeeded(*p.ReviewerCheck, d.HeadSHA, checks, statuses) {
 		return false
 	}
+	return humanReviewWait(p, d) == ""
+}
+
+func humanReviewWait(p *ReviewPolicy, d *github.PullRequestDetail) string {
 	latest := map[string]github.Review{}
 	for _, rv := range d.Reviews { // oldest first
 		if !p.trustedReviewer(rv.Author) {
@@ -2489,12 +2541,158 @@ func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.Pul
 	for _, rv := range latest {
 		switch {
 		case rv.State == "CHANGES_REQUESTED":
-			return false
+			return "review_failing"
 		case rv.State == "APPROVED" && rv.CommitSHA == d.HeadSHA:
 			approved = true
 		}
 	}
-	return p.ReviewerCheck != nil || approved
+	if p.ReviewerCheck == nil && !approved {
+		return "awaiting_review"
+	}
+	return ""
+}
+
+func currentReviewWait(p *ReviewPolicy, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) string {
+	human := humanReviewWait(p, d)
+	want := p.ReviewerCheck
+	if want == nil {
+		return human
+	}
+	if want.StatusCreator != "" {
+		for _, status := range statuses { // newest first
+			if status.Context != want.Name || status.SHA != d.HeadSHA || !strings.EqualFold(status.Creator, want.StatusCreator) {
+				continue
+			}
+			switch status.State {
+			case "error", "failure":
+				return "review_failing"
+			case "success":
+				return human
+			}
+			break
+		}
+	}
+	var latest *github.CheckRun
+	for i := range checks {
+		c := &checks[i]
+		if want.AppID != 0 && c.AppID == want.AppID && c.Name == want.Name && c.HeadSHA == d.HeadSHA && (latest == nil || c.ID > latest.ID) {
+			latest = c
+		}
+	}
+	if latest != nil && latest.Status == "completed" {
+		if failedConclusion(latest.Conclusion) {
+			if strings.Contains(latest.Summary, humanHoldMarker) {
+				return "human_gate"
+			}
+			return "review_failing"
+		}
+		if latest.Conclusion == "success" {
+			return human
+		}
+	}
+	if human == "review_failing" {
+		return human
+	}
+	return "awaiting_review"
+}
+
+func (e *Engine) waitReadError(ctx context.Context, err error) error {
+	if fatal(err) || ctx.Err() != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	e.log.WarnContext(ctx, "could not refresh wait observation", "error", err)
+	return e.guard(ctx)
+}
+
+// waitChecks reads the complete history for each configured app check.
+// The wait classifiers select the newest matching run on the requested SHA.
+func (e *Engine) waitChecks(ctx context.Context, b *Binding, pr *store.PullRequest, sha string, policy []Check) ([]github.CheckRun, error) {
+	var runs []github.CheckRun
+	for _, c := range policy {
+		if c.AppID == 0 {
+			continue
+		}
+		filter := github.CheckRunFilter{Name: c.Name, AppID: c.AppID, All: true}
+		found, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), sha, filter, func(page int) error {
+			return e.BeginStatusRead(ctx, fmt.Sprintf("wait-check/%s/%d/%s/%d/%s/%d", b.repo(), pr.Number, sha, c.AppID, c.Name, page))
+		})
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, found...)
+	}
+	return runs, nil
+}
+
+func (e *Engine) refreshHeadWait(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) error {
+	// A full default page can omit a configured check.
+	if len(checks) >= 100 {
+		complete, err := e.waitChecks(ctx, b, pr, d.HeadSHA, b.Review.checks())
+		if err != nil {
+			return e.waitReadError(ctx, err)
+		}
+		checks = complete
+	}
+	waitStatuses := statuses
+	for _, check := range b.Review.checks() {
+		if check.StatusCreator == "" || slices.ContainsFunc(statuses, func(s github.Status) bool {
+			return s.Context == check.Name && strings.EqualFold(s.Creator, check.StatusCreator)
+		}) {
+			continue
+		}
+		state, err := e.gh.StatusFrom(ctx, b.repo(), d.HeadSHA, check.Name, check.StatusCreator, func(page int) error {
+			return e.BeginStatusRead(ctx, fmt.Sprintf("wait-status/%s/%d/%s/%s/%s/%d", b.repo(), pr.Number, d.HeadSHA, check.Name, check.StatusCreator, page))
+		})
+		if err != nil {
+			return e.waitReadError(ctx, err)
+		}
+		waitStatuses = append(waitStatuses, github.Status{Context: check.Name, Creator: check.StatusCreator, SHA: d.HeadSHA, State: state})
+	}
+	_, err := e.st.DB.ExecContext(ctx, `UPDATE pull_request SET ci_failing=$3, review_wait=$5 WHERE id=$1 AND head_sha=$2 AND node_id=$4`,
+		pr.ID, d.HeadSHA, requiredCIFailing(&b.Review, d.HeadSHA, checks, waitStatuses), pr.NodeID, currentReviewWait(&b.Review, d, checks, waitStatuses))
+	return err
+}
+
+func (e *Engine) refreshQueuedWait(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+	read := func(sha string, policy []Check) ([]github.CheckRun, []github.Status, error) {
+		journal := func(kind string) func(int) error {
+			return func(page int) error {
+				return e.BeginStatusRead(ctx, fmt.Sprintf("queued-wait/%s/%d/%s/%s/%d", b.repo(), pr.Number, sha, kind, page))
+			}
+		}
+		checks, err := e.waitChecks(ctx, b, pr, sha, policy)
+		if err != nil {
+			return nil, nil, err
+		}
+		var statuses []github.Status
+		for _, c := range policy {
+			if c.StatusCreator == "" {
+				continue
+			}
+			state, err := e.gh.StatusFrom(ctx, b.repo(), sha, c.Name, c.StatusCreator, journal("status/"+c.Name+"/"+c.StatusCreator))
+			if err != nil {
+				return nil, nil, err
+			}
+			statuses = append(statuses, github.Status{Context: c.Name, SHA: sha, Creator: c.StatusCreator, State: state})
+		}
+		return checks, statuses, nil
+	}
+	checks, statuses, err := read(d.HeadSHA, b.Review.checks())
+	if err != nil {
+		return e.waitReadError(ctx, err)
+	}
+	review := currentReviewWait(&b.Review, d, checks, statuses)
+	failing := requiredCIFailing(&b.Review, d.HeadSHA, checks, statuses)
+	if sha := d.MergeGroupSHA; !failing && sha != "" && sha != d.HeadSHA {
+		checks, statuses, err = read(sha, b.Review.RequiredChecks)
+		if err != nil {
+			return e.waitReadError(ctx, err)
+		}
+		failing = requiredCIFailing(&b.Review, sha, checks, statuses)
+	}
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE pull_request SET review_wait=$3, ci_failing=$5 WHERE id=$1 AND head_sha=$2 AND node_id=$4`,
+		pr.ID, d.HeadSHA, review, pr.NodeID, failing)
+	return err
 }
 
 // recordVerdict keeps the trusted reviewer check's completed verdict on the

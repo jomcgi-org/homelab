@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -236,6 +237,10 @@ func TestFailedOwnershipReadRetriesBeforeEnqueue(t *testing.T) {
 	if len(v.gh.Enqueues()) != 0 || goal.calls() != 1 {
 		t.Fatalf("enqueues = %d, reads = %d after a failed read", len(v.gh.Enqueues()), goal.calls())
 	}
+	var wait string
+	if err := v.st.DB.QueryRow("SELECT polled_wait FROM pull_request WHERE head_sha='sha-1'").Scan(&wait); err != nil || wait != "awaiting_review" {
+		t.Fatalf("waiting for ownership feedback: wait=%q, err=%v", wait, err)
+	}
 	goal.mu.Lock()
 	goal.err = nil
 	goal.mu.Unlock()
@@ -321,6 +326,30 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	v.poll()
 	if v.gh.queued(1) {
 		t.Fatal("PR queued before the reviewer read the ticket reply")
+	}
+	// Outbox delivery uses the database clock. Anchor the delivered reply
+	// to the fixture clock before crossing the late-reply threshold.
+	var replyID int64
+	if err := v.st.DB.QueryRow(`UPDATE outbox SET delivered_at=$1
+		WHERE dedupe_key LIKE 'comment/goal-reply/%' AND delivered_at IS NOT NULL RETURNING id`, v.clk.Now()).Scan(&replyID); err != nil {
+		t.Fatal(err)
+	}
+	v.clk.Advance(21 * time.Minute)
+	v.gh.mu.Lock()
+	v.gh.byNumber(1).pr.Draft = true
+	v.gh.mu.Unlock()
+	v.poll()
+	var ticketWait bool
+	if err := v.st.DB.QueryRow("SELECT coalesce(polled_wait='awaiting_review', false) FROM pull_request WHERE head_sha=$1", head).Scan(&ticketWait); err != nil || ticketWait {
+		t.Fatalf("closed gate with late ticket reply: ticketWait=%v, err=%v", ticketWait, err)
+	}
+	v.gh.mu.Lock()
+	v.gh.byNumber(1).pr.Draft = false
+	v.gh.mu.Unlock()
+	v.poll()
+	var polledWait string
+	if err := v.st.DB.QueryRow("SELECT polled_wait FROM pull_request WHERE head_sha=$1", head).Scan(&polledWait); err != nil || polledWait != "awaiting_review" {
+		t.Fatalf("green head waiting for ticket feedback: polled_wait=%q, err=%v", polledWait, err)
 	}
 	var posted int
 	for _, c := range v.its.Comments() {

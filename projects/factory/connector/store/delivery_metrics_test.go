@@ -264,3 +264,97 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 		t.Fatalf("uncovered window = %+v", w)
 	}
 }
+
+func TestOpenWaitClasses(t *testing.T) {
+	for _, tc := range []struct{ wait, state, setup string }{
+		{"stopped", "stopped", ""},
+		{"human_gate", "review", "UPDATE pull_request SET held_since=now()"},
+		{"at_review_cap", "review", "UPDATE work_item SET review_rounds=6,rebase_rounds=6"},
+		{"at_review_cap", "review", "UPDATE work_item SET review_rounds=4,idle_unused_rounds=2"},
+		{"at_rebase_bound", "review", "UPDATE work_item SET rebase_rounds=6; UPDATE pull_request SET mergeable='CONFLICTING'"},
+		{"awaiting_review", "review", "UPDATE work_item SET rebase_rounds=6; UPDATE pull_request SET mergeable='MERGEABLE'"},
+		{"conflict", "review", "UPDATE pull_request SET mergeable='CONFLICTING'"},
+		{"awaiting_review", "review", "UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc'"},
+		{"awaiting_review", "review", `UPDATE pull_request SET polled_wait='awaiting_review';
+			UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc';
+			INSERT INTO review_verdict SELECT id,head_sha,number,'success','','',now() FROM pull_request`},
+		{"idle_round", "review", "UPDATE pull_request SET polled_wait='idle_round'; UPDATE run SET state='closed',origin='connector',trigger='review',round_head_sha='abc'"},
+		{"ci_failing", "review", "UPDATE pull_request SET ci_failing=true"},
+		{"in_queue", "merging", `INSERT INTO review_event(pull_request_id,github_node_id,commit_sha,author,kind,disposition,source) SELECT id,'ev','abc','ci','status_failed','acted','ci' FROM pull_request`},
+		{"review_failing", "review", `INSERT INTO review_verdict SELECT id,head_sha,number,'failure','','',now() FROM pull_request`},
+		{"awaiting_review", "review", `UPDATE pull_request SET review_wait='awaiting_review';
+            INSERT INTO review_verdict SELECT id,head_sha,number,'failure','','',now() FROM pull_request`},
+		{"awaiting_ci", "review", `UPDATE pull_request SET review_wait='';
+            INSERT INTO review_event(pull_request_id,github_node_id,commit_sha,author,kind,disposition,source) SELECT id,'ev',head_sha,'reviewer','changes_requested','acted','reviewer' FROM pull_request`},
+		{"awaiting_review", "review", ""},
+		{"awaiting_ci", "review", `INSERT INTO review_verdict SELECT id,head_sha,number,'success','','',now() FROM pull_request`},
+		{"in_queue", "merging", ""},
+		{"awaiting_review", "merging", "UPDATE pull_request SET review_wait='awaiting_review',merge_queue_state='queued'"},
+		{"ci_failing", "merging", "UPDATE pull_request SET ci_failing=true,review_wait='review_failing',merge_queue_state='queued'"},
+		{"review_failing", "merging", "UPDATE pull_request SET review_wait='review_failing',merge_queue_state='queued'"},
+		{"running", "active", "UPDATE run SET state='dispatched',origin='connector',trigger='rebase'; UPDATE pull_request SET mergeable='CONFLICTING'"},
+		{"running", "active", "UPDATE run SET state='dispatched'; UPDATE pull_request SET ci_failing=true"},
+		{"running", "active", "UPDATE run SET state='dispatched'; UPDATE pull_request SET review_wait='review_failing'"},
+		{"no_pr", "active", "DELETE FROM pull_request"},
+	} {
+		t.Run(tc.wait, func(t *testing.T) {
+			st := open(t)
+			now := time.Now()
+			seedMetrics(t, st, now, []metricsItem{{project: "HOME", key: "HOME-1", state: tc.state}})
+			if tc.setup != "" {
+				if _, err := st.DB.Exec(tc.setup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			q := store.DeliveryMetricsQuery{Project: "HOME", Now: now, MaxReviewRounds: 6, MaxRebaseRounds: 6}
+			m, err := st.DeliveryMetrics(context.Background(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts, err := st.BindingWaitCounts(context.Background(), "home", q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wait == "awaiting_review" && (m.Open.AtCapCount != 0 || len(m.Open.AtCap) != 0) {
+				t.Fatalf("review wait included in cap list: %+v", m.Open)
+			}
+			for wait, count := range m.Open.ByWait {
+				want := 0
+				if wait == tc.wait {
+					want = 1
+				}
+				gauge, ok := counts[wait]
+				if !ok || gauge != want || count != want {
+					t.Errorf("wait %s: planner=%d gauge=%d present=%t want=%d", wait, count, gauge, ok, want)
+				}
+			}
+			if m.Open.Count != 1 || len(counts) != 13 || len(m.Open.ByWait) != 13 || m.Open.ByWait[tc.wait] != 1 || len(m.Open.Oldest) != 1 || m.Open.Oldest[0].Wait != tc.wait {
+				t.Fatalf("open=%+v gauge=%v", m.Open, counts)
+			}
+		})
+	}
+}
+
+func TestOpenWaitCountsBeyondOldestList(t *testing.T) {
+	st := open(t)
+	now := time.Now()
+	var items []metricsItem
+	for i := 0; i < 12; i++ {
+		items = append(items, metricsItem{project: "HOME", key: fmt.Sprintf("HOME-%d", i+1), state: "review", age: time.Hour})
+	}
+	items = append(items, metricsItem{project: "HOME", key: "HOME-13", state: "stopped"})
+	seedMetrics(t, st, now, items)
+	q := store.DeliveryMetricsQuery{Project: "HOME", Now: now, MaxReviewRounds: 6, MaxRebaseRounds: 6}
+	m, err := st.DeliveryMetrics(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Open.Count != 13 || len(m.Open.Oldest) != 10 || m.Open.ByWait["awaiting_review"] != 12 || m.Open.ByWait["stopped"] != 1 {
+		t.Fatalf("bounded open backlog = %+v", m.Open)
+	}
+	for _, row := range m.Open.Oldest {
+		if row.Wait != "awaiting_review" {
+			t.Errorf("listed %s with wait %q", row.Issue, row.Wait)
+		}
+	}
+}
