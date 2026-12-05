@@ -40,8 +40,6 @@ def web(path: str):
     site_key = escape(os.environ.get("TURNSTILE_SITE_KEY", ""), quote=True)
     shell = (Path(root) / "index.html").read_text()
     return HTMLResponse(
-        shell.replace(
-            SITE_KEY_SLOT, f'name="turnstile-site-key" content="{site_key}"'
-        ),
+        shell.replace(SITE_KEY_SLOT, f'name="turnstile-site-key" content="{site_key}"'),
         status_code=200 if VIEWS.fullmatch(path) else 404,
     )
