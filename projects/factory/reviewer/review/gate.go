@@ -408,11 +408,12 @@ func ParseMechanisms(file string, data []byte, paths map[string]bool) error {
 }
 
 // weakened returns the invariant files a head removes or weakens. Adding an
-// invariant, or naming the test of an unproven one and moving it to live,
-// gets normal review; any
+// invariant, naming the test of an unproven one and moving it to live,
+// changing the test of one that stays unproven, adding a mechanism, or
+// moving a mechanism with a file the PR renames gets normal review; any
 // other change to an invariant that exists at base, a removed or renamed
 // file, or a head file that does not parse, needs Joe (REVIEW.md "Joe
-// decides", HOME-755). Each file is compared with its copy at the PR's merge
+// decides", HOME-755, HOME-1769). Each file is compared with its copy at the PR's merge
 // base, so invariants main added after the PR branched do not count.
 // invariantReader reads the trees, files and merge base the gate compares.
 type invariantReader interface {
@@ -424,6 +425,12 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 	var out []string
 	var headTree *github.Tree
 	mergeBase := ""
+	renamed := map[string]string{}
+	for _, f := range files {
+		if f.Status == "renamed" && f.PreviousPath != "" {
+			renamed[path.Clean(f.PreviousPath)] = path.Clean(f.Path)
+		}
+	}
 	for _, f := range files {
 		for _, name := range []string{f.Path, f.PreviousPath} {
 			if name == "" || path.Base(name) != invariantFile || slices.Contains(out, name) {
@@ -478,7 +485,7 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 				next = data
 			}
 			present := name == f.Path && f.Status != "removed"
-			if weakensInvariants(name, old, next, present) || (present && (f.Status == "renamed" || f.Status == "copied")) {
+			if weakensInvariants(name, old, next, present, renamed) || (present && (f.Status == "renamed" || f.Status == "copied")) {
 				out = append(out, name)
 			}
 		}
@@ -486,7 +493,9 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 	return out, nil
 }
 
-func weakensInvariants(name string, base, head []byte, present bool) bool {
+// weakensInvariants reports whether head removes or weakens an invariant of
+// base. renamed maps each path the PR renames to its new path.
+func weakensInvariants(name string, base, head []byte, present bool, renamed map[string]string) bool {
 	if !present {
 		return base != nil
 	}
@@ -506,14 +515,28 @@ func weakensInvariants(name string, base, head []byte, present bool) bool {
 		if !ok {
 			return true
 		}
-		if old["state"] == "unproven" && cur["state"] == "live" {
+		old = maps.Clone(old)
+		switch {
+		case old["state"] == "unproven" && cur["state"] == "live":
 			// Proving an invariant means naming its test, so the move to
 			// live may add or change test; review checks that the test
 			// proves the statement (HOME-755).
-			old = maps.Clone(old)
 			old["state"] = "live"
 			if t, ok := cur["test"]; ok {
 				old["test"] = t
+			}
+		case old["state"] != "live" && old["state"] == cur["state"]:
+			// An invariant that is not live claims no proof, so its test
+			// may change freely (HOME-1769).
+			setTest(old, cur)
+		}
+		if keepsMechanisms(old["mechanism"], cur["mechanism"], renamed) {
+			// Adding a mechanism, or following a file the PR renames,
+			// removes no protection (HOME-1769).
+			if m, ok := cur["mechanism"]; ok {
+				old["mechanism"] = m
+			} else {
+				delete(old, "mechanism")
 			}
 		}
 		if !jsonEqual(old, cur) {
@@ -521,6 +544,62 @@ func weakensInvariants(name string, base, head []byte, present bool) bool {
 		}
 	}
 	return false
+}
+
+// setTest gives want the test of got, or no test when got has none.
+func setTest(want, got map[string]any) {
+	if t, ok := got["test"]; ok {
+		want["test"] = t
+	} else {
+		delete(want, "test")
+	}
+}
+
+// keepsMechanisms reports whether every base mechanism is still in head,
+// at its own path or at the path the PR renames it to. Head may add more.
+func keepsMechanisms(base, head any, renamed map[string]string) bool {
+	before, ok := mechanismPaths(base)
+	if !ok {
+		return false
+	}
+	after, ok := mechanismPaths(head)
+	if !ok {
+		return false
+	}
+	kept := map[string]bool{}
+	for _, p := range after {
+		kept[p] = true
+	}
+	for _, p := range before {
+		if to, ok := renamed[p]; ok {
+			p = to
+		}
+		if !kept[p] {
+			return false
+		}
+	}
+	return true
+}
+
+// mechanismPaths returns a mechanism list as clean paths. A missing list is
+// empty; anything but a list of strings is not a mechanism list.
+func mechanismPaths(v any) ([]string, bool) {
+	if v == nil {
+		return nil, true
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		p, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, path.Clean(strings.TrimSuffix(p, "/")))
+	}
+	return out, true
 }
 
 // invariantsByID indexes a file's invariants. An entry without a unique
