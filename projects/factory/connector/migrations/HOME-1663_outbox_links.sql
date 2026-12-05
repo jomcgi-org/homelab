@@ -44,6 +44,11 @@ CREATE FUNCTION factory_private.outbox_session_merge_visible(binding text, pr_nu
           AND (factory_private.factory_reader_key_hidden(m.issue_key)
                OR factory_private.factory_reader_key_hidden(m.followup_key)
                OR (m.followup_id IS NOT NULL AND NOT factory_private.outbox_issue_visible(m.followup_id::text))))
+        AND NOT EXISTS (
+            SELECT FROM public.pull_request p JOIN public.work_item w ON w.id = p.work_item_id
+            WHERE w.binding_name = $1 AND p.number = $2::integer
+              AND (NOT public.factory_reader_work_item_visible(w.id)
+                   OR public.factory_reader_text_hidden(p.title)))
         ELSE false END $$;
 
 -- RLS also covers direct reads under the existing table grants.
@@ -57,12 +62,8 @@ CREATE FUNCTION factory_private.outbox_feedback_pr_visible(repository text, pr_n
     AS $$ SELECT EXISTS (SELECT FROM public.repo_binding b WHERE b.owner || '/' || b.repo = $1)
         AND NOT EXISTS (
           SELECT FROM public.repo_binding b
-          WHERE b.owner || '/' || b.repo = $1 AND NOT (
-            factory_private.outbox_session_merge_visible(b.name, $2)
-            AND NOT EXISTS (SELECT FROM public.pull_request p JOIN public.work_item w ON w.id = p.work_item_id
-                            WHERE w.binding_name = b.name AND p.number::text = $2
-                              AND (NOT public.factory_reader_work_item_visible(w.id)
-                                   OR public.factory_reader_text_hidden(p.title))))) $$;
+          WHERE b.owner || '/' || b.repo = $1
+            AND NOT factory_private.outbox_session_merge_visible(b.name, $2)) $$;
 
 CREATE POLICY outbox_links ON public.outbox AS RESTRICTIVE FOR SELECT
     USING (session_user NOT IN ('factory_reader', 'bosun_reader', 'bosun_gloves_reader')
