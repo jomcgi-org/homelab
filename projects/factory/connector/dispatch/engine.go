@@ -2203,7 +2203,7 @@ type commentPayload struct {
 // as a 401 or 403 while a coordinator key rotates. A 5xx or a lost response
 // proves neither.
 func notCreated(err error) bool {
-	if errors.Is(err, itsaplan.ErrBackoff) {
+	if errors.Is(err, itsaplan.ErrBeforeSend) || errors.Is(err, itsaplan.ErrBackoff) {
 		return true
 	}
 	var op *net.OpError
