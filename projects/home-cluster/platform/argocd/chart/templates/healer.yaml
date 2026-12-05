@@ -1,0 +1,92 @@
+{{- if .Values.healerImage }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: sync-healer
+spec:
+  selector:
+    app: sync-healer
+  ports:
+    - port: 9091
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sync-healer
+spec:
+  serviceName: sync-healer
+  replicas: 1
+  selector:
+    matchLabels: { app: sync-healer }
+  template:
+    metadata:
+      labels: { app: sync-healer }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: healer
+          image: {{ .Values.healerImage | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - name: ARGO_TOKEN
+              valueFrom:
+                secretKeyRef: { name: sync-healer, key: token }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: state, mountPath: /state }
+  volumeClaimTemplates:
+    - metadata: { name: state }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 32Mi }
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sync-healer
+spec:
+  endpointSelector:
+    matchLabels: { app: sync-healer }
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports: [{ port: "9091", protocol: TCP }]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports: [{ port: "9090", protocol: TCP }]
+    - toEndpoints:
+        - matchLabels: { app.kubernetes.io/name: argocd-server }
+      toPorts:
+        - ports: [{ port: "8080", protocol: TCP }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sync-healer-server-ingress
+spec:
+  endpointSelector:
+    matchLabels: { app.kubernetes.io/name: argocd-server }
+  ingress:
+    - fromEndpoints:
+        - matchLabels: { app: sync-healer }
+      toPorts:
+        - ports: [{ port: "8080", protocol: TCP }]
+{{- end }}

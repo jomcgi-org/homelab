@@ -140,3 +140,37 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
               summary: "Prometheus has 0 Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
+
+  # Before activation, while polling, and after rollback.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="test",phase="Running"}'
+        values: "1x65"
+      - series: 'up{job="sync-healer"}'
+        values: "0x60 1 0"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "_x61 3660 3660"
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
+        eval_time: 60m
+        exp_samples: [{ labels: "{}", value: 1 }]
+      - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
+        eval_time: 61m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: 'count(ALERTS{alertname="ArgoCDHealFailed"}) or vector(0)'
+        eval_time: 62m
+        exp_samples: [{ labels: "{}", value: 1 }]
+
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_gave_up{name="grafana",job="sync-healer"}'
+        values: "0 1 0"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing",name="grafana",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
+        eval_time: 2m
+        exp_samples: []

@@ -2,6 +2,8 @@
 
 A decision tree for diagnosing ArgoCD apps that are OutOfSync, stuck mid-sync, or Degraded when nothing looks wrong. These are the failure modes that have actually shown up in this cluster, in the order to check them.
 
+The healer acts first when ArgoCDAppStuck fires after one hour. It hard-refreshes the app, then terminates any wedged operation and requests a sync without pruning. It reserves at most three attempts per revision. When ArgoCDHealFailed fires, check the healer's availability and read the last sync result before intervening.
+
 ## Step 0: is the app actually progressing?
 
 Always start here:
@@ -146,3 +148,32 @@ git push
 ```
 
 **Docker Hub anonymous-pull 429s:** CI handles this with an authenticated `docker login` using BuildBuddy secrets. If you see a 429 locally instead, authenticate your own Docker Hub session rather than treating it as a CI bug.
+
+## Healer activation and rollback
+
+Keep the healer disabled until release CI has passed the patched endpoint tests and published both server and worker digests. Pin `argo-cd.server.image.repository` to `ghcr.io/jomcgi-org/homelab/argocd-factory` and its tag to the published digest-qualified tag. Wait until all server pods run that digest. Verify the argocd-sync-healer admission policy and Deny binding, the get and sync grants for default/grafana and default/sync-healer-test, and the worker network policies. Then set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"`. After the account reconciles, provision an API token for `sync-healer`
+in the `argocd` namespace Secret `sync-healer`, key `token`. Set the factory
+overlay's `healerImage` to the published healer image pinned by digest. Check
+`up{job="sync-healer"}` and `argocd_healer_last_poll_seconds` before planting a
+stuck sync in the disposable default-project Application named `sync-healer-test` with a branch-tracking source and an apply-strategy sync (hook-capable operations escalate). Record its revision, the attempt
+counter before and after restarting the worker, the recovered outcome, and its final sync and health status.
+
+Before reverting the server image, clear `healerImage`, disable the account and verify its token is rejected. A firing stuck alert then pages
+through ArgoCDHealFailed. The StatefulSet retains its budget PVC across
+reinstalls. Revoke the account token and remove the separately provisioned
+Secret when retiring the healer.
+
+For automated Applications the server resolves the configured target. The
+admission policy accepts a healer operation only if the resolved revisions
+match the checked Application status and its resource version still matches
+the snapshot used for manifest inspection. A concurrent edit or branch
+advance can therefore consume an attempt without starting a sync.
+
+The factory enrolls `default/grafana` and `default/sync-healer-test` by exact
+name. Other stuck Applications escalate through ArgoCDHealFailed. Multi-source
+recovery stops before render or termination on Argo CD v3.3.18.
+
+The factory Argo CD server checks the authenticated local account before each
+termination write, including a retry after an update conflict. For the healer
+it requires the same Running sync to be at least an hour old. Operators retain
+the normal Argo CD Terminate action during a recent rollout.

@@ -126,6 +126,12 @@ def test_alert_links_open_grafana_explore(tmp_path):
 
 
 def assert_inhibitions_and_quota_route(config):
+    assert config["route"]["receiver"] == "relay"
+    assert [
+        route["receiver"]
+        for route in config["route"]["routes"]
+        if 'alertname="ArgoCDAppStuck"' in route["matchers"]
+    ] == ["sync-healer"]
     assert config["inhibit_rules"] == [
         {
             "source_matchers": ['alertname="FactoryCodexQuotaExhausted"'],

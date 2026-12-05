@@ -117,3 +117,19 @@ def test_cloudflared_dns_covers_only_api_and_tunnel_discovery():
         "region1.v2.argotunnel.com",
         "region2.v2.argotunnel.com",
     }
+
+
+def test_namespace_wide_argocd_policy_excludes_healer():
+    policy = next(
+        yaml.safe_load_all(
+            (PLATFORM / "network-policy/resources/argocd.yaml").read_text()
+        )
+    )["spec"]
+    excluded = {
+        "matchExpressions": [
+            {"key": "app", "operator": "NotIn", "values": ["sync-healer"]}
+        ]
+    }
+    assert policy["endpointSelector"] == excluded
+    assert policy["ingress"][0]["fromEndpoints"] == [excluded]
+    assert policy["egress"][0]["toEndpoints"] == [excluded]

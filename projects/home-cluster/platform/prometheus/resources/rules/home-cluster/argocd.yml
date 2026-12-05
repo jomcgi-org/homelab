@@ -53,3 +53,16 @@ groups:
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
           summary: "Prometheus has {{ $value }} Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
+      - alert: ArgoCDHealFailed
+        expr: |
+          max by (name) (argocd_healer_gave_up == 1)
+          or (max by (name) (ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"})
+              unless on () ((up{job="sync-healer"} == 1) and (time() - argocd_healer_last_poll_seconds < 300)))
+        labels:
+          severity: warning
+        annotations:
+          graph: 'argocd_healer_attempts_total{name={{ printf "%q" $labels.name }}}'
+          threshold: "3"
+          summary: "Argo CD healer exhausted its budget or is unavailable for {{ $labels.name }}"
+          action: "Inspect the last sync result and the healer metrics before intervening."
+          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
