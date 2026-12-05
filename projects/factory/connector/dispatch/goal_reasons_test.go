@@ -528,7 +528,7 @@ func testPostedReplyFocus(t *testing.T, loseResponse bool) {
 	}
 	v.its.loseComment = loseResponse
 	// A newer confirmed delivery in another repository has the same PR number.
-	if _, err := v.st.DB.Exec(`INSERT INTO goal_reply_wake(repository, pr, delivery_id, posted) VALUES ('other/repo', 1, 900000, true)`); err != nil {
+	if _, err := v.st.DB.Exec(`INSERT INTO goal_reply_wake(repository, pr, delivery_id, posted, discover_after) VALUES ('other/repo', 1, 900000, true, now())`); err != nil {
 		t.Fatal(err)
 	}
 	// The previous connector queued this reply before the upgrade.

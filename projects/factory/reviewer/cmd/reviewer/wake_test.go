@@ -555,7 +555,9 @@ func (e *stuckReconcile) cancels() int {
 // once. Later polls must not cancel the full reconcile again.
 func TestStuckReplyRowDoesNotRepeatTheWake(t *testing.T) {
 	eng := &stuckReconcile{fakeEngine: newFakeEngine(), started: make(chan struct{}, 4), release: make(chan struct{})}
-	st := &memStore{replies: map[replyTarget]int64{{"org/repo", 7}: 42}}
+	// An abandoned ambiguous send remains eligible for one last attempt.
+	eng.incomplete = true
+	st := &memStore{replies: map[replyTarget]int64{{"org/repo", 7}: -42}}
 	r := start(t, eng, st)
 	waitStart := func(what string) {
 		t.Helper()
@@ -590,8 +592,24 @@ func TestStuckReplyRowDoesNotRepeatTheWake(t *testing.T) {
 	close(eng.release)
 }
 
-// The dispatch test starts this peer after the ticket accepts the reply.
-// Its notification channel is disconnected and the ordinary reconcile blocks.
+// The peer polls during the POST. Another repository's reply scan remains
+// blocked until the target delivery becomes discoverable and interrupts it.
+type busyReplyPeer struct {
+	*blockedReconcile
+	t *testing.T
+}
+
+func (e *busyReplyPeer) TickFocus(ctx context.Context, f review.Focus) bool {
+	if f.Repository == "other/repo" {
+		if err := os.WriteFile(os.Getenv("GOAL_REPLY_TEST_POLLED"), nil, 0o600); err != nil {
+			e.t.Error(err)
+		}
+		<-ctx.Done()
+		return false
+	}
+	return e.fakeEngine.TickFocus(ctx, f)
+}
+
 func TestPostedReplyWakePeer(t *testing.T) {
 	dsn := os.Getenv("GOAL_REPLY_TEST_DSN")
 	if dsn == "" {
@@ -604,17 +622,12 @@ func TestPostedReplyWakePeer(t *testing.T) {
 	defer db.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	eng := &blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}
+	eng := &busyReplyPeer{&blockedReconcile{newFakeEngine(), make(chan struct{}), make(chan struct{})}, t}
 	seen := false
-	first := true
 	eng.onTick = func(f review.Focus) {
 		if f.Repository == "jomcgi-org/homelab" && f.PRs[1] {
-			if first {
-				first = false
-				if err := os.WriteFile(os.Getenv("GOAL_REPLY_TEST_POLLED"), nil, 0o600); err != nil {
-					t.Error(err)
-				}
-				return
+			if _, err := os.Stat(os.Getenv("GOAL_REPLY_TEST_POLLED")); err != nil {
+				t.Error("target focused before competing discovery")
 			}
 			seen = true
 			cancel()
