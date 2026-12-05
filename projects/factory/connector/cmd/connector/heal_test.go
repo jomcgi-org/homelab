@@ -173,3 +173,72 @@ func TestWedgedClaimQueryLooksBackHealAfter(t *testing.T) {
 		t.Fatalf("query = %s", q)
 	}
 }
+
+// A suspend that failed before Substrate took the actor lease leaves the
+// actor RUNNING under the claim. The healer hands it to the runbook action
+// once per backoff step. A busy journal slot spends no try.
+func TestHealerEscalatesARunningWedgedSession(t *testing.T) {
+	clock := time.Unix(0, 0)
+	claims := []string{"run", "suspending", "other"}
+	actors := map[string][]byte{
+		"run":        healActor("factory-r-homelab-review", 2),
+		"suspending": healActor("factory-r-homelab-review", 3),
+		"other":      healActor("factory-r-homelab", 2), // another creator's session
+	}
+	s := &healSessions{creator: "reviewer"}
+	h := newTestHealer(t, &claims, actors, s, &clock)
+	var escalated []string
+	busy := true
+	h.escalate = func(_ context.Context, id string) error {
+		if busy {
+			return errRecoveryBusy
+		}
+		escalated = append(escalated, id)
+		return nil
+	}
+	step := func(d time.Duration) {
+		clock = clock.Add(d)
+		if err := h.pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(0)
+	step(time.Minute)
+	if len(escalated) != 0 || h.state["run"].tries != 0 {
+		t.Fatalf("busy slot spent a try: escalated %v, tries %d", escalated, h.state["run"].tries)
+	}
+	busy = false
+	step(time.Minute)
+	step(time.Minute) // inside the 5 min backoff
+	if len(escalated) != 1 || escalated[0] != "run" {
+		t.Fatalf("escalated = %v, want [run] once", escalated)
+	}
+	if len(s.reverts) != 0 {
+		t.Fatalf("reverted a running session directly: %v", s.reverts)
+	}
+	if got := testutil.ToFloat64(h.outcomes.WithLabelValues("escalated")); got != 1 {
+		t.Fatalf("escalated = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(h.outcomes.WithLabelValues("skipped")); got != 1 {
+		t.Fatalf("skipped = %v, want 1 (the suspending actor)", got)
+	}
+	// The runbook action deleted the worker: the actor is CRASHED and the
+	// healer's own revert path takes over at the next try.
+	actors["run"] = healActor("factory-r-homelab-review", 5)
+	step(5 * time.Minute)
+	if len(s.reverts) != 1 || s.reverts[0] != "run" {
+		t.Fatalf("reverts = %v, want [run]", s.reverts)
+	}
+}
+
+func TestHealerWithoutEscalationSkipsARunningSession(t *testing.T) {
+	clock := time.Unix(0, 0)
+	claims := []string{"run"}
+	actors := map[string][]byte{"run": healActor("factory-r-homelab-review", 2)}
+	s := &healSessions{creator: "reviewer"}
+	h := newTestHealer(t, &claims, actors, s, &clock)
+	_ = h.pass(context.Background())
+	if len(s.reverts) != 0 || testutil.ToFloat64(h.outcomes.WithLabelValues("skipped")) != 1 {
+		t.Fatalf("reverts = %v, skipped = %v", s.reverts, testutil.ToFloat64(h.outcomes.WithLabelValues("skipped")))
+	}
+}
