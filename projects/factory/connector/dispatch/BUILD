@@ -99,6 +99,7 @@ go_test(
         "liveness_test.go",
         "manual_goal_feedback_test.go",
         "planner_fable_test.go",
+        "planner_goal_test.go",
         "planner_runs_test.go",
         "planner_test.go",
         "provenance_test.go",
