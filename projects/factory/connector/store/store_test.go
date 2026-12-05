@@ -764,7 +764,7 @@ renovate_major repo_binding review_event review_verdict run schema_migrations
 scoped_worker_fence session_deletion session_merge session_merge_scan status_read
 stopped_pr_attempt storyboard_delivery storyboard_messages storyboard_prose_messages
 storyboard_pull_requests storyboard_reviews task_metadata_read task_transcript triage_action
-triage_digest triage_index triage_override triage_read triage_run unassigned_worker_loss
+triage_card triage_digest triage_index triage_override triage_read triage_report triage_run unassigned_worker_loss
 work_item worker_deletion worker_fence worker_pool_capacity writer`
 	if strings.Join(seenPublic, " ") != strings.Join(strings.Fields(publicRelations), " ") {
 		t.Errorf("readable public relations = %v, want %s", seenPublic, publicRelations)

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +74,21 @@ func NotificationHandler(channels map[string]string, credential func() (string, 
 			}
 			bot = me.ID
 		}
-		posted, err := postedToday(r.Context(), rest, channel, bot, ref, time.Now().UTC().Truncate(24*time.Hour))
+		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
+		if n.Text.Triage != nil {
+			parts := strings.Split(n.Text.Key, "/")
+			if len(parts) != 3 || parts[0] != "factory" {
+				w.WriteHeader(400)
+				return
+			}
+			runDay, err := time.Parse(time.DateOnly, parts[1])
+			if err != nil || runDay.After(dayStart) {
+				w.WriteHeader(400)
+				return
+			}
+			dayStart = runDay
+		}
+		posted, err := postedToday(r.Context(), rest, channel, bot, ref, dayStart)
 		if err != nil {
 			w.WriteHeader(502)
 			return

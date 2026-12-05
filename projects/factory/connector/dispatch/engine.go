@@ -239,6 +239,8 @@ type Engine struct {
 
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
+	NotifyTriageRun          func(context.Context, TriageRunDigest) error
+
 	// NotifyTriageDigest sends the day's applied triage priority changes
 	// to the notify sink and the alert Discord webhook (HOME-386).
 	NotifyTriageDigest func(ctx context.Context, d TriageDigest) error
@@ -581,6 +583,7 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
 		{"fix_verdicts", e.stepFixVerdicts},
+		{"triage_report", e.reportTriage},
 		{"bosun_requests", e.stepBosunRequests},
 		{"joe_decisions", e.stepJoeDecisions},
 		{"outbox", e.flushOutbox},

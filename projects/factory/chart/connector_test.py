@@ -200,7 +200,7 @@ def test_deploy_values_turn_the_connector_on() -> None:
     # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
     # agent and the Fable job (HOME-1442) may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
-        "triage": "backlog",
+        "triage": "delegate",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
