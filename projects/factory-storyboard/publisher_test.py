@@ -260,11 +260,37 @@ def test_backtick_in_email_local_part():
         ("see`reader@example.org replied`", "[redacted]`[redacted] replied`"),
         ("See `reader@example.org`@.", "See `[redacted]`@."),
         ("See `@scope/core`@.", "See `[redacted]/core`@."),
-        ("alice`ops@example.org (see `code`)", "[redacted] (see `code`)"),
+        ("alice`ops@example.org (see `code`)", "[redacted]`[redacted] (see `code`)"),
         ("alice`ops@example.org", "[redacted]"),
-        ("alice`ops@example.org and bob`ops@example.org", "[redacted] and [redacted]"),
+        (
+            "alice`ops@example.org and bob`ops@example.org",
+            "[redacted]`[redacted] and [redacted]`[redacted]",
+        ),
         ("see``alice`ops@example.org``", "[redacted]``[redacted]``"),
     ]:
         assert public_texts([source], [], lambda _: set()) == [expected]
         turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
         assert public_turns([turn], [], lambda _: set())[0]["text"] == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "see`reader@example.org example` (`note`)",
+            "[redacted]`[redacted] example` (`note`)",
+        ),
+        (
+            "see`alice@example.org and `bob@example.org",
+            "[redacted]`[redacted] and `[redacted]",
+        ),
+        (
+            "```\n``\n````\nsee``@scope/core``@example.org",
+            "```\n``\n````\n[redacted]``[redacted][redacted]``[redacted]",
+        ),
+    ],
+)
+def test_code_spans_near_other_delimiters(source, expected):
+    assert public_texts([source], [], lambda _: set()) == [expected]
+    turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
+    assert public_turns([turn], [], lambda _: set())[0]["text"] == expected

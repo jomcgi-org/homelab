@@ -91,25 +91,30 @@ def redact(text, user_ids):
         r"(?<![\\`])(?:\\\\)*(`+)(?!`)((?:(?!\n[ \t]*\n).)*?)(?<!`)\1(?!`)", re.DOTALL
     )
     delimiters = {}
-    cursor = 0
-    while match := span.search(text, cursor):
-        opening, closing = match.start(1), match.end(2)
-        # Two literal ticks in separate tokens can look like a span. If the
-        # first splits an address, prefer the address when the second starts
-        # another token and the content extends past the first address.
-        suffix = address.match(text, match.end(1))
-        cursor = match.end()
-        if (
-            opening > 0
-            and re.fullmatch(local, text[opening - 1])
-            and suffix
-            and suffix.end() < closing
-            and (address.match(text, match.end()) or span.match(text, closing))
-        ):
-            cursor = match.end(1)
-            continue
-        delimiters[opening] = "open"
-        delimiters[closing] = "close"
+    # A fence ends an inline parsing region. Its closer may be longer than
+    # its opener, and backticks in the fenced body are literal.
+    fence = re.compile(r"^ {0,3}(?P<run>`{3,}|~{3,})(?P<info>[^\n]*)$", re.MULTILINE)
+    prose_start = 0
+    fence_run = ""
+
+    def record_spans(end):
+        for match in span.finditer(text, prose_start, end):
+            delimiters[match.start(1)] = "open"
+            delimiters[match.end(2)] = "close"
+
+    for line in fence.finditer(text):
+        run, info = line.group("run", "info")
+        if fence_run:
+            if run.startswith(fence_run) and not info.strip():
+                delimiters[line.start("run")] = "close"
+                fence_run = ""
+                prose_start = line.end()
+        elif run.startswith("~") or "`" not in info:
+            record_spans(line.start())
+            delimiters[line.start("run")] = "open"
+            fence_run = run
+    if not fence_run:
+        record_spans(len(text))
 
     def replace_address(match):
         parts = []
