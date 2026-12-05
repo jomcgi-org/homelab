@@ -20,7 +20,7 @@ groups:
           or (last_over_time(cronjob:latest_job_seen_at[7d]) and cronjob:latest_scheduled_job)
       # Store 0 for a completed schedule and 1 for an observed unfinished Job.
       # Restore the last outcome within the server's seven-day TSDB retention.
-      - record: cronjob:latest_job_unfinished
+      - record: cronjob:scheduled_job_unfinished
         expr: |
           (
             cronjob:latest_scheduled_job
@@ -28,29 +28,11 @@ groups:
           )
           or (
             0 * cronjob:latest_scheduled_job
-            and on (namespace, job_name) kube_job_status_completion_time
+            and on (namespace, job_name) max_over_time(kube_job_status_completion_time[7d])
           )
           or (
             0 * cronjob:latest_scheduled_job
-            and on (namespace, cronjob, job_name) cronjob_completed_job
-          )
-          # On a cold start the Job and Event may already be gone. Seed
-          # the outcome from durable CronJob status for any concurrency policy.
-          or (
-            0 * cronjob:latest_scheduled_job
-            and on (namespace, cronjob) (
-              max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-                >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
-            )
-            unless on (namespace, cronjob) (
-              kube_cronjob_status_last_successful_time offset 1m
-              unless (
-                kube_cronjob_status_last_successful_time
-                  == kube_cronjob_status_last_successful_time offset 1m
-                unless on (namespace, cronjob) present_over_time(cronjob:latest_scheduled_job[7d] offset 1m)
-              )
-            )
-            unless on (namespace, job_name) kube_job_owner
+            and on (namespace, cronjob, job_name) max_over_time(cronjob_completed_job[7d])
           )
           # Forbid can catch up late. Accept a success after the last sighting
           # of this Job once its owner series disappears.
@@ -64,7 +46,7 @@ groups:
             )
           )
           or (
-            last_over_time(cronjob:latest_job_unfinished[7d])
+            last_over_time(cronjob:scheduled_job_unfinished[7d])
             and cronjob:latest_scheduled_job
           )
           or (
@@ -78,16 +60,7 @@ groups:
             (
               max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
               unless
-              max by (namespace, cronjob) (cronjob:latest_job_unfinished == 0)
-              # At startup a serialized run may have lost both its Job and
-              # event. Use CronJob status only while its outcome is unknown.
-              unless (
-                max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
-                  >= max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time)
-                and on (namespace, cronjob) kube_cronjob_info{concurrency_policy="Forbid"}
-              )
-              or
-              max by (namespace, cronjob) (cronjob:latest_job_unfinished == 1)
+              max by (namespace, cronjob) (cronjob:scheduled_job_unfinished == 0)
             )
             unless (
               max by (namespace, cronjob) (changes(kube_cronjob_status_last_successful_time[2m])) > 0
@@ -107,8 +80,8 @@ groups:
             # Progress reported for a predecessor must not reset the timer on
             # the same unfinished Job. Match the schedule before dropping Job identity.
             or max by (namespace, cronjob) (
-              (cronjob:latest_job_unfinished == 1)
-              and (cronjob:latest_job_unfinished offset 1m == 1)
+              (cronjob:scheduled_job_unfinished == 1)
+              and (cronjob:scheduled_job_unfinished offset 1m == 1)
             )
           )
           and

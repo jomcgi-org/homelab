@@ -284,9 +284,9 @@ tests:
   - interval: 1m
     input_series:
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="sparse"}'
-        values: "0x125"
+        values: "600x125"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="sparse"}'
-        values: "10x125"
+        values: "660x125"
       - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="sparse"}'
         values: "0x125"
       - series: 'kube_cronjob_info{namespace="apps",cronjob="sparse",concurrency_policy="Forbid"}'
@@ -294,25 +294,19 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: sparse
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/sparse has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # Rule starts after the Job and event expired, before the next Allow run.
-  - interval: 1m
-    input_series:
-      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="sparse"}'
-        values: "0x125"
-      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="sparse"}'
-        values: "10x125"
-      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="sparse"}'
-        values: "0x125"
-      - series: 'kube_cronjob_info{namespace="apps",cronjob="sparse",concurrency_policy="Allow"}'
-        values: "1x125"
-    alert_rule_test:
-      - eval_time: 125m
-        alertname: CronJobLatestRunUnsuccessful
-        exp_alerts: []
-
-  # Rule starts after the Job and event expired, with success status already in Prometheus history.
   - interval: 1m
     input_series:
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="sparse"}'
@@ -323,10 +317,38 @@ tests:
         values: "0x125"
       - series: 'kube_cronjob_info{namespace="apps",cronjob="sparse",concurrency_policy="Allow"}'
         values: "1x125"
+      - series: 'kube_job_status_completion_time{namespace="apps",job_name="sparse-0"}'
+        values: "10 stale"
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
+
+  # Rule starts after the Job and event expired, with success status already in Prometheus history.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="sparse"}'
+        values: "_x5 600x125"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="sparse"}'
+        values: "660x125"
+      - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="sparse"}'
+        values: "0x125"
+      - series: 'kube_cronjob_info{namespace="apps",cronjob="sparse",concurrency_policy="Allow"}'
+        values: "1x125"
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: CronJobLatestRunUnsuccessful
+        exp_alerts:
+          - exp_labels:
+              namespace: apps
+              cronjob: sparse
+              severity: warning
+            exp_annotations:
+              summary: "CronJob apps/sparse has had a scheduled run outstanding for 2h"
+              action: "Inspect the latest Job and its pod logs."
+              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
   # A new Job every five minutes, with each predecessor completing at age seven.
   - interval: 1m
