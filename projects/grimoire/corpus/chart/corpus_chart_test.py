@@ -204,6 +204,11 @@ def test_the_pod_is_the_api_identity_with_the_read_only_login():
         "capabilities": {"drop": ["ALL"]},
     }
     assert "command" not in container and "args" not in container
+    # Room for a few concurrent image renders of about 190 MiB each.
+    assert container["resources"] == {
+        "requests": {"cpu": "50m", "memory": "192Mi"},
+        "limits": {"memory": "1Gi"},
+    }
     env = {item["name"]: item for item in container["env"]}
     assert env["DATABASE_URL"]["value"] == (
         "postgresql+psycopg://grimoire_corpus:$(DATABASE_PASSWORD)"

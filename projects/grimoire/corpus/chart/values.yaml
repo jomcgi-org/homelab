@@ -80,12 +80,16 @@ workloads:
     ports:
       - name: http
         containerPort: 8080
+    # The request is the app at rest. The limit leaves room for image
+    # renders: each concurrent first request of an image (PR #9656) can hold
+    # one original of up to 32 MiB and one decoded image of up to about
+    # 160 MiB at the 40-megapixel cap. 1Gi covers about four at once.
     resources:
       requests:
         cpu: 50m
         memory: 192Mi
       limits:
-        memory: 512Mi
+        memory: 1Gi
     writablePaths:
       - name: tmp
         mountPath: /tmp
