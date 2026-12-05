@@ -75,11 +75,8 @@ def _helm_args(
     args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
     watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
     if not enabled:
-        # Off, the deploy values' watch and model entry go too, and so does
-        # the connector's hold ruling, which needs the Agent.
+        # Off, the deploy values' watch and model entry go too.
         args += [
-            "--set",
-            "connector.holdArbiter.enabled=false",
             "--set-json",
             f"kagent.rbac.namespaces={json.dumps(watched)}",
             "--set-json",
@@ -214,9 +211,9 @@ def test_the_arbiter_has_no_credential_and_no_write_path():
     assert "github-git" not in json.dumps(ours)
     sa = _one(docs, "ServiceAccount", "arbiter-worker", _NS)
     assert sa["automountServiceAccountToken"] is False
-    # Outside its namespace, only kagent's watch and the broker's relay config
-    # name it: no broker binding mints it a token, and the reviewer, the
-    # connector and the review broker do not know it.
+    # Outside its namespace, only kagent's watch, the broker's relay config
+    # and the connector's hold ruling caller name it: no broker binding mints
+    # it a token, and the reviewer and the review broker do not know it.
     named = sorted(
         (d["kind"], d["metadata"]["name"])
         for d in docs
@@ -226,8 +223,13 @@ def test_the_arbiter_has_no_credential_and_no_write_path():
     )
     assert named == [
         ("ConfigMap", "factory-broker"),
+        ("ConfigMap", "factory-connector"),
         ("ConfigMap", "kagent-controller"),
     ], named
+    connector = _connector_config(docs)
+    assert sorted(k for k, v in _walk(connector) if v == _NS) == [
+        "holdArbiter.kagentNamespace"
+    ]
     broker = _one(docs, "ConfigMap", "factory-broker", "factory")
     config = yaml.safe_load(broker["data"]["config.yaml"])
     assert sorted(k for k, v in _walk(config) if v == _NS) == [
@@ -566,9 +568,9 @@ def test_hold_arbiter_is_off_in_the_chart_and_on_in_the_deploy_values():
     assert "holdRulings" not in _reviewer_config(off)
 
 
-def test_hold_arbiter_needs_the_arbiter_agent():
-    _fails(
-        "connector.holdArbiter.enabled=true",
-        enabled=False,
-        match="connector.holdArbiter.enabled needs arbiter.enabled",
-    )
+def test_hold_arbiter_stays_off_without_the_arbiter_agent():
+    # With no Agent to ask, holds wait for Joe and the goal check trusts no
+    # ruling.
+    docs = _render("connector.holdArbiter.enabled=true", enabled=False)
+    assert "holdArbiter" not in _connector_config(docs)
+    assert "holdRulings" not in _reviewer_config(docs)
