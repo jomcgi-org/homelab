@@ -598,6 +598,7 @@ func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
 func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	e.keepRoot(ctx)
 	e.pruneArbiter()
+	e.sweepArbiter(ctx)
 	now := e.cfg.Now()
 	// A root that its check state records waits for that check instead
 	// (endSuperseded).

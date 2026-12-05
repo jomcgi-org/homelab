@@ -28,13 +28,21 @@ type fakeCleaner struct {
 	deleted   []string
 	forced    []string
 	deleteErr map[string]error
+	// refuseErr fails only the deletes without force, as kagent does
+	// during a turn.
+	refuseErr map[string]error
 	names     map[string]string
+	// arbiter is the one page of the Arbiter Agent's sessions.
+	arbiter []*kagent.Session
 }
 
 func (c *fakeCleaner) ListSessions(_ context.Context, agent kagent.AgentRef, token string) ([]*kagent.Session, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lists++
+	if agent == arbiterAgent {
+		return c.arbiter, "", nil
+	}
 	if agent != testAgent {
 		return nil, "", fmt.Errorf("unexpected agent %v", agent)
 	}
@@ -62,6 +70,9 @@ func (c *fakeCleaner) DeleteSession(_ context.Context, id string) (*kagent.Sessi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deleted = append(c.deleted, id)
+	if err := c.refuseErr[id]; err != nil {
+		return nil, err
+	}
 	if err := c.deleteErr[id]; err != nil {
 		return nil, err
 	}

@@ -2158,6 +2158,11 @@ arbiter:
   # As fable.workersAI.
   workersAI: false
   worker:
+    # Workers in the pool; each runs one session. Three hold the reviewer's
+    # one session and the connector's holdArbiter.maxInFlight (2) at once,
+    # so one stuck session never stops the other rulings, and a golden
+    # snapshot build waits only for one session to end.
+    replicas: 3
     resources:
       requests:
         cpu: 100m

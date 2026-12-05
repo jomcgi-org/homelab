@@ -292,7 +292,13 @@ the Fable model, or when `arbiter.model` equals `fable.model`. The broker
 admits an atespace only while its agent is enabled. The Arbiter holds no
 GitHub or itsaplan token, so the chart gives it no merge, approval or write
 authority. `fable.workersAI` and `arbiter.workersAI` add the
-[Workers AI](#workers-ai) route to that Agent. [Fable](chart/templates/fable.yaml),
+[Workers AI](#workers-ai) route to that Agent. Each worker runs one
+session. Fable's WorkerPool has one worker. The Arbiter's pool has three
+(`arbiter.worker.replicas`): one for the reviewer's session and two for the
+connector's rulings in flight. On 2026-12-05, one stuck reviewer session
+held the Arbiter's only worker for 11.5 hours. No hold ruling got a task,
+and the Agent's golden snapshot build waited for a free worker.
+[Fable](chart/templates/fable.yaml),
 [Arbiter](chart/templates/arbiter.yaml) and their
 [shared template](chart/templates/_invariant-agent.tpl).
 
@@ -1105,7 +1111,7 @@ flowchart TD
   session -->|valid JSON answer| decided["record uphold or allow_weakening"]
   session -->|"another shape, or allow with no evidence"| invalid["record invalid"]
   session -->|"timeout, refused or failed send"| unavailable["unavailable, retry after 30 min"]
-  session -->|newer head| cancel["cancel the task, no record"]
+  session -->|newer head| cancel["cancel the task, delete the session, no record"]
   decided --> audit["private audit store: reply, reason, evidence_ref"]
   decided --> comment["PR comment on the next poll: decision and evidence_kind"]
 ```
@@ -1137,6 +1143,15 @@ flowchart TD
 - **Failures.** A refused send is `unavailable` at once. kagent's client
   reports a transport error and a 4xx or 5xx answer alike, so those get 3
   sends. An unavailable head is not asked about again for 30 minutes.
+- **Sessions.** When the service gives up on a task (timeout, newer head,
+  failed task lookup), it cancels the task and deletes its session. When
+  kagent refuses that delete because the turn still runs, it deletes with
+  force. At the first poll and every 10 minutes, a sweep deletes with force
+  each of the service's Arbiter sessions older than twice the timeout plus
+  15 minutes, except the session it waits on. The sweep retries a failed
+  delete, and it also removes a session that a restart left (a restart that
+  asks again finds the same task within one more timeout). kagent lists
+  only the caller's sessions, so the sweep never sees the connector's.
 - **Known limits.** The retry time, the session count and the unavailable
   outcome are in memory: a restart resets them, and the service forgets a PR
   that is no longer listed. After the 30 minutes, only a new review of the
@@ -1218,6 +1233,13 @@ flowchart TD
   hold over the bound makes no row, so it keeps its one ruling for a later
   poll. When Joe or a pushed head releases a hold while its ruling runs,
   the row records `abandoned` and the connector cancels the task.
+- **Sessions.** A decided or abandoned ruling deletes its session without
+  force, which kagent refuses while a cancelled turn still runs. The
+  connector's session sweep (every 10 minutes) deletes with force each of
+  its Arbiter sessions that is older than `timeout` and that no pending
+  ruling records. This also retries a failed delete and removes the session
+  of an ambiguous send whose ruling timed out
+  ([sweepArbiterSessions](connector/dispatch/sessions.go)).
 - **Fail closed.** An answer in another shape, a refused send, 3 ambiguous
   sends, a task that ends without an answer and no answer within
   `timeout` (15 min) each escalate.
