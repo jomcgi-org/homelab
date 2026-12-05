@@ -71,9 +71,13 @@
   },
   "configKeys": {
     "factory-broker": ["config.yaml"],
-    "factory-connector": ["config.yaml"],
+    "factory-connector": [
+      "config.yaml",
+      "planner.acceptance.txt",
+      "triage.acceptance.txt"
+    ],
     "factory-review-broker": ["config.yaml"],
-    "factory-reviewer": ["config.yaml"]
+    "factory-reviewer": ["coder.acceptance.txt", "config.yaml"]
   },
   "connector": {
     "bindings": [
