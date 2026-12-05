@@ -1,8 +1,13 @@
+// invariant: FACT-633
+// invariant: HOME-175-1
 package review
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -374,6 +379,760 @@ func validID(id string) bool {
 	return id != "" && utf8.ValidString(id) && id == storeText(id, len(id))
 }
 
+// Blocked is a finding that blocks the check, or a justified medium that no
+// longer does.
+type Blocked struct {
+	Finding
+	// Carried marks a previous round's finding the agent did not report
+	// again; Repeated one it reported again.
+	Carried  bool
+	Repeated bool
+	// Note is the agent's note on a previous finding.
+	Note string
+	// Decision is Joe's comment that justified an accepted finding.
+	Decision *DecisionStamp
+	// Reason says why a previous finding still blocks.
+	Reason string
+}
+
+// Assessment is the service's deterministic reading of a report against the
+// previous round's blocking findings.
+type Assessment struct {
+	Conclusion string
+	// Incomplete carries missing prior history independently of the model's
+	// account of the findings that could be recovered.
+	Incomplete bool
+	// Overflow carries an earlier review's overflowed checkpoint: its own
+	// findings were dropped, so no approval may end Incomplete until a
+	// replay restores them.
+	Overflow bool
+	// TaskID retains the original report for bounded history recovery.
+	TaskID string
+	// IssueDigest binds the assessment to the service's evidence snapshot.
+	IssueDigest string
+	// Goal keeps the validated goal answer in the same bounded state.
+	Goal *GoalCheck
+	// GoalKey identifies the issue even when its goal answer is unavailable.
+	GoalKey string
+	// Gated are the agent's human-gate findings, at any severity; they block
+	// or clear with the head's human gate and never count as low.
+	Gated    []Finding
+	Blocking []Blocked
+	Accepted []Blocked
+	Fixed    []Finding
+	// Withdrawn are previous findings the agent withdrew as mistaken.
+	Withdrawn []Blocked
+	// Approved are human-gate findings Approver cleared on this head.
+	Approved []Finding
+	Approver string
+	Optional []Finding
+	// Advisories are the reviewer's "yes" answers to the HOME-349 invariant
+	// scope question. They are notices, not findings, so they never count
+	// against MaxLow or the conclusion, and each one is listed.
+	Advisories []InvariantScopeAnswer
+	// Deferred are low findings worth a follow-up, including those Scope
+	// lowered, which MaxLow never drops.
+	Deferred []Finding
+	// DroppedLow counts low findings past MaxLow.
+	DroppedLow int
+	ExtraLow   []Finding
+	// Earlier is what earlier heads' reviews cleared; the State carries it
+	// on with this review's (clearedOf).
+	Earlier []Cleared
+	// Carried are the previous head's decisions that still hold.
+	Carried []DecisionStamp
+	// EarlierPartial carries an incomplete cleared record forward.
+	EarlierPartial bool
+	// Later marks a review of a later head of the PR, whose new blocking
+	// findings each name the change that caused them (REVIEW.md "Later
+	// heads").
+	Later bool
+}
+
+// withdrawn reports a note withdrawing a previous finding.
+func withdrawn(note string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(note)), "withdrawn")
+}
+
+// Decisions are Joe's comments on one PR: the trusted comments by a
+// `humanApprovers` login, which are Joe's accounts (REVIEW.md "Joe
+// decides"). Only they can justify a high finding, or a medium one whose
+// note starts "decision:" (REVIEW.md "Clearing a finding without a fix").
+type Decisions struct {
+	Repo     string
+	Number   int
+	Comments []github.Comment
+	// Carried are the decisions the previous head's pass relied on
+	// (State.Decisions). Each stays while its comment is unchanged; a
+	// changed one restores its finding (AssessDecided).
+	Carried []DecisionStamp
+}
+
+// DecisionStamp is Joe's comment that justified finding Finding, with a
+// hash of its text then: an edit or a deletion revokes it. Severity is the
+// finding's severity then; a stamp without one is high.
+type DecisionStamp struct {
+	UpdatedAt string `json:"updated_at,omitempty"`
+	Finding   string `json:"finding,omitempty"`
+	ID        int64  `json:"id"`
+	Hash      string `json:"hash"`
+	Severity  string `json:"severity,omitempty"`
+}
+
+// severity is the severity a revoked decision restores its finding at.
+func (st DecisionStamp) severity() string {
+	if st.Severity == SeverityMedium {
+		return SeverityMedium
+	}
+	return SeverityHigh
+}
+
+// decisionNote reports a note that claims Joe's decision.
+func decisionNote(note string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(note)), "decision:")
+}
+
+func bodyHash(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
+}
+
+// citedIDs reads same-PR conversation links independently of whether the
+// comments still exist. Replay also uses them to identify revoked stamps.
+func (d Decisions) citedIDs(note string) []int64 {
+	if d.Repo == "" || d.Number <= 0 || !decisionNote(note) {
+		return nil
+	}
+	link := regexp.MustCompile(`(?i)https://github\.com/` + regexp.QuoteMeta(d.Repo) + `/(?:pull|issues)/` +
+		strconv.Itoa(d.Number) + `#issuecomment-([1-9][0-9]*)\b`)
+	var ids []int64
+	for _, m := range link.FindAllStringSubmatch(note, -1) {
+		if cid, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			ids = append(ids, cid)
+		}
+	}
+	return ids
+}
+
+// decided is Joe's comment that note cites to justify finding id at
+// severity, or nil. The note starts "decision:" and links the comment on
+// this PR (https://github.com/<repo>/pull/<n>#issuecomment-<id>, or
+// /issues/), and the comment's text names id. The agent's note alone grants
+// nothing.
+func (d Decisions) decided(note, id, severity string) *DecisionStamp {
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	for _, cid := range d.citedIDs(note) {
+		for _, c := range d.Comments {
+			if c.UpdatedAt != "" && c.ID == cid && namesID(c.Body, id) {
+				return &DecisionStamp{Finding: id, ID: cid, UpdatedAt: c.UpdatedAt, Hash: bodyHash(c.Body), Severity: severity}
+			}
+		}
+	}
+	return nil
+}
+
+// verified upgrades a hash-only checkpoint when GitHub still reports the
+// comment's creation version. A matching body alone could be an edit-and-restore.
+func (d Decisions) verified(st DecisionStamp) (DecisionStamp, bool) {
+	for _, c := range d.Comments {
+		if st.ID <= 0 || c.ID != st.ID || c.UpdatedAt == "" || bodyHash(c.Body) != st.Hash {
+			continue
+		}
+		if st.UpdatedAt == c.UpdatedAt || (st.UpdatedAt == "" && c.CreatedAt == c.UpdatedAt) {
+			st.UpdatedAt = c.UpdatedAt
+			return st, true
+		}
+	}
+	return st, false
+}
+
+func (d Decisions) holds(st DecisionStamp) bool {
+	_, ok := d.verified(st)
+	return ok
+}
+
+// Hold reports that every decision a review relied on still holds.
+func (d Decisions) Hold(stamps []DecisionStamp) bool {
+	for _, st := range stamps {
+		if !d.holds(st) {
+			return false
+		}
+	}
+	return true
+}
+
+// Revalidate keeps each cleared finding's decision only while Joe's comment
+// is unchanged: an edited or deleted comment grants nothing.
+func (d Decisions) Revalidate(cleared []Cleared) []Cleared {
+	out := slices.Clone(cleared)
+	for i := range out {
+		if out[i].Decision != nil {
+			st, ok := d.verified(*out[i].Decision)
+			if ok {
+				out[i].Decision = &st
+			} else {
+				out[i].Decision = nil
+			}
+		}
+	}
+	return out
+}
+
+// namesID reports text that names the finding id as a whole word: the
+// characters around it cannot continue an ID, so `a.go:x` does not name
+// `a.go:x-y`. A full stop after it ends a sentence.
+func namesID(text, id string) bool {
+	text, id = strings.ToLower(text), strings.ToLower(strings.TrimSpace(id))
+	idChar := func(r byte) bool {
+		return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.IndexByte("-_:#/", r) >= 0
+	}
+	for from := 0; from <= len(text)-len(id); {
+		i := strings.Index(text[from:], id)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(id)
+		before := start == 0 || !(idChar(text[start-1]) || text[start-1] == '.')
+		after := end == len(text) || !idChar(text[end]) && (text[end] != '.' || end+1 == len(text) || !idChar(text[end+1]))
+		if before && after {
+			return true
+		}
+		from = start + 1
+	}
+	return false
+}
+
+// decisions are Joe's comments that this head's pass relies on, once each:
+// those its accepted findings cite, those that keep earlier heads' findings
+// cleared (Earlier, already revalidated), and the previous head's that still
+// hold (Carried), which the bounded cleared record may have lost.
+func (a Assessment) decisions() []DecisionStamp {
+	var out []DecisionStamp
+	add := func(d *DecisionStamp) {
+		if d != nil && !slices.Contains(out, *d) {
+			out = append(out, *d)
+		}
+	}
+	for _, b := range a.Accepted {
+		add(b.Decision)
+	}
+	for _, c := range a.Earlier {
+		if slices.ContainsFunc(a.Fixed, func(f Finding) bool { return f.ID == c.ID }) {
+			continue
+		}
+		add(c.Decision)
+	}
+	for i := range a.Carried {
+		add(&a.Carried[i])
+	}
+	return out
+}
+
+// MaxLow is how many low findings a check run lists.
+const MaxLow = 5
+
+// Assess decides a review: success only when no critical, high or medium
+// finding blocks. Human-gate findings are set apart first, whatever their
+// severity. A previous blocking finding is resolved when the agent reports
+// it fixed, or marks it justified with a note starting "withdrawn" (any
+// severity: the finding was wrong). One whose severity on this head is
+// medium is also accepted when justified with any note, and one whose
+// severity is high when the note cites Joe's comment that names it
+// (Decisions.decided). A medium one whose note starts "decision:" needs
+// such a comment too, so that an edit or a deletion of it revokes the
+// decision. Anything else (open, unaccounted for, a justified critical, a
+// justified high or a "decision:" medium without such a comment, a
+// justification without a note) still blocks. A previous
+// finding reported again keeps the higher of its two severities unless it
+// is marked fixed or withdrawn, or the service renders it as an advisory
+// criterion finding of a docs, test or spike head (HOME-1127). A previous human-gate finding that is not
+// fixed or withdrawn is a human-gate finding of this head too: only a
+// person's approval of this head clears it.
+func Assess(r *Report, prior []Finding) Assessment {
+	return AssessDecided(r, prior, Decisions{})
+}
+
+// AssessDecided is Assess with Joe's comments on the PR, which can justify a
+// high or a medium finding.
+func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
+	var a Assessment
+	status := map[string]Previous{}
+	for _, p := range r.Previous {
+		if _, ok := status[p.ID]; !ok && p.ID != "" {
+			status[p.ID] = p
+		}
+	}
+	priorByID := map[string]Finding{}
+	for _, p := range prior {
+		priorByID[p.ID] = p
+	}
+	reauthorizeAfter := map[string]int64{}
+	unverifiable := map[string]bool{}
+	for _, p := range prior {
+		reauthorizeAfter[p.ID] = p.ReauthorizeAfter
+		unverifiable[p.ID] = p.ReauthorizeAfter > 0
+	}
+	// A carried decision whose comment changed cannot clear its finding
+	// again: hash-only and versioned stamps alike need a newer comment.
+	for _, st := range d.Carried {
+		if !d.holds(st) {
+			reauthorizeAfter[st.Finding] = max(reauthorizeAfter[st.Finding], st.ID)
+			unverifiable[st.Finding] = unverifiable[st.Finding] || st.UpdatedAt == ""
+		}
+	}
+	// justified judges a justification by the finding's severity on this
+	// head, so a medium one raised to high needs Joe's decision. A note
+	// that claims Joe's decision is checked and stamped at any severity.
+	justified := func(id, severity string) (string, *DecisionStamp, bool) {
+		p, wasPrior := priorByID[id]
+		s, ok := status[id]
+		note := strings.TrimSpace(s.Note)
+		if !wasPrior || !ok || s.Status != StatusJustified || note == "" || isGate(p) ||
+			(severity != SeverityMedium && severity != SeverityHigh) {
+			return note, nil, false
+		}
+		if severity == SeverityMedium && !decisionNote(note) && reauthorizeAfter[id] == 0 {
+			return note, nil, !exposureFinding(p)
+		}
+		st := d.decided(note, id, severity)
+		return note, st, st != nil && st.ID > reauthorizeAfter[id]
+	}
+	cleared := func(id string) bool {
+		s, ok := status[id]
+		return ok && (s.Status == StatusFixed || (s.Status == StatusJustified && withdrawn(s.Note)))
+	}
+	reason := map[string]string{}
+	repeated := func(f Finding) Blocked {
+		_, was := priorByID[f.ID]
+		return Blocked{Finding: f, Repeated: was, Note: strings.TrimSpace(status[f.ID].Note), Reason: reason[f.ID]}
+	}
+	// The previous head's decisions: one that holds stays relied on, even
+	// when the bounded cleared record lost its finding. One whose comment
+	// changed is revoked, and its finding blocks again at the highest
+	// severity it was decided at.
+	revoked := map[string]string{}
+	for _, st := range d.Carried {
+		verified, holds := d.verified(st)
+		switch {
+		case status[st.Finding].Status == StatusFixed && !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.ID == st.Finding }):
+			if _, was := priorByID[st.Finding]; !was {
+				a.Fixed = append(a.Fixed, Finding{ID: st.Finding, Severity: st.severity()})
+			}
+		case holds:
+			a.Carried = append(a.Carried, verified)
+		case st.Finding != "":
+			if cur, ok := revoked[st.Finding]; !ok || rank(st.severity()) < rank(cur) {
+				revoked[st.Finding] = st.severity()
+			}
+		}
+	}
+	current := map[string]bool{}
+	low := 0
+	for _, f := range r.Findings {
+		if p, was := priorByID[f.ID]; was && f.Verdict != goalLive && f.Verdict != goalOwned && !f.Advisory && !cleared(f.ID) && rank(p.Severity) < rank(f.Severity) {
+			reason[f.ID] = fmt.Sprintf("reported again as %s; it keeps its earlier severity", f.Severity)
+			f.Severity = p.Severity
+		}
+		if isGate(f) {
+			current[f.ID] = true
+			a.Gated = append(a.Gated, f)
+			continue
+		}
+		current[f.ID] = true
+		if sev, ok := revoked[f.ID]; ok && rank(f.Severity) > rank(sev) {
+			reason[f.ID] = fmt.Sprintf("reported again as %s after %s; it stays %s", f.Severity, blockDecisionChanged, sev)
+			f.Severity, f.Lowered = sev, ""
+		}
+		switch {
+		case exposureFinding(f) && r.acknowledged[f.ID] == f.Title && f.Title != "":
+			a.Accepted = append(a.Accepted, Blocked{Finding: f, Repeated: priorByID[f.ID].ID != "", Note: "Trusted issue evidence acknowledges this exposure."})
+		case f.Severity == SeverityLow && (f.Lowered != "" || f.Verdict == goalOwned):
+			a.Deferred = append(a.Deferred, f)
+		case f.Severity == SeverityLow:
+			if low++; low > MaxLow {
+				a.DroppedLow++
+				a.ExtraLow = append(a.ExtraLow, f)
+			} else if f.Defer {
+				a.Deferred = append(a.Deferred, f)
+			} else {
+				a.Optional = append(a.Optional, f)
+			}
+		case f.Severity == SeverityMedium || f.Severity == SeverityHigh:
+			if note, cid, ok := justified(f.ID, f.Severity); ok {
+				a.Accepted = append(a.Accepted, Blocked{Finding: f, Repeated: true, Note: note, Decision: cid})
+			} else {
+				a.Blocking = append(a.Blocking, repeated(f))
+			}
+		default:
+			a.Blocking = append(a.Blocking, repeated(f))
+		}
+	}
+	for _, p := range prior {
+		s, ok := status[p.ID]
+		note := strings.TrimSpace(s.Note)
+		if isGate(p) {
+			switch {
+			case current[p.ID]:
+				// Reported again and set apart above.
+			case ok && s.Status == StatusFixed:
+				a.Fixed = append(a.Fixed, p)
+			case ok && s.Status == StatusJustified && withdrawn(note):
+				a.Withdrawn = append(a.Withdrawn, Blocked{Finding: p, Carried: true, Note: note})
+			default:
+				a.Gated = append(a.Gated, p)
+			}
+			continue
+		}
+		if current[p.ID] {
+			// Reported again and judged above; a withdrawal is still recorded.
+			if ok && s.Status == StatusJustified && withdrawn(note) {
+				a.Withdrawn = append(a.Withdrawn, Blocked{Finding: p, Note: note})
+			}
+			continue
+		}
+		if ok && s.Status == StatusJustified && withdrawn(note) {
+			a.Withdrawn = append(a.Withdrawn, Blocked{Finding: p, Carried: true, Note: note})
+			continue
+		}
+		if _, cid, accepted := justified(p.ID, p.Severity); accepted {
+			a.Accepted = append(a.Accepted, Blocked{Finding: p, Carried: true, Note: note, Decision: cid})
+			continue
+		}
+		b := Blocked{Finding: p, Carried: true, Note: note}
+		switch {
+		case !ok:
+			b.Reason = blockUnaccounted
+		case s.Status == StatusFixed:
+			a.Fixed = append(a.Fixed, p)
+			continue
+		case s.Status == StatusJustified && p.Severity == SeverityHigh:
+			b.Reason = "justified, but a high finding needs a note starting \"decision:\" that links Joe's comment naming it"
+		case s.Status == StatusJustified && p.Severity != SeverityMedium:
+			b.Reason = "justified, but only a medium or a decided high finding can be justified"
+		case s.Status == StatusJustified && decisionNote(note):
+			b.Reason = "justified as Joe's decision, but the note does not link Joe's comment on this PR naming it"
+		case s.Status == StatusJustified:
+			b.Reason = "justified without a note"
+		default:
+			b.Reason = "still open"
+		}
+		a.Blocking = append(a.Blocking, b)
+	}
+	// A revoked decision restores its finding as blocking, unless this
+	// review reports it (at the decided severity at least, above) or
+	// accounts for it.
+	for _, st := range d.Carried {
+		sev := revoked[st.Finding]
+		if sev == "" || current[st.Finding] {
+			continue
+		}
+		if _, was := priorByID[st.Finding]; was {
+			continue
+		}
+		revoked[st.Finding] = "" // Once, for several stamps of one finding.
+		a.Blocking = append(a.Blocking, Blocked{
+			Finding: Finding{
+				ID: st.Finding, Severity: sev, Title: "Joe's decision on this finding was edited or deleted",
+				Detail: "An earlier head passed on Joe's decision for this finding. Its comment has changed, so the finding blocks until it is fixed or decided again.",
+			},
+			Carried: true, Reason: blockDecisionChanged,
+		})
+	}
+	for i := range a.Blocking {
+		if cutoff := reauthorizeAfter[a.Blocking[i].ID]; cutoff > 0 {
+			a.Blocking[i].ReauthorizeAfter = cutoff
+			if unverifiable[a.Blocking[i].ID] {
+				a.Blocking[i].Reason = "the original comment version cannot be verified; fix the finding or link a new decision comment from Joe"
+			}
+		}
+	}
+	sortBlocked(a.Blocking)
+	a.Conclusion = ConclusionSuccess
+	if len(a.Blocking) > 0 {
+		a.Conclusion = ConclusionFailure
+	}
+	for _, answer := range r.InvariantScopes {
+		if answer.Uncovered {
+			a.Advisories = append(a.Advisories, answer)
+		}
+	}
+	return a
+}
+
+// Reasons that keep a previous finding blocking at the review-round cap: the
+// report did not account for it, or Joe's decision on it changed.
+const (
+	blockUnaccounted     = "not accounted for"
+	blockDecisionChanged = "Joe's decision changed"
+)
+
+// AtCap defers the open medium findings of a factory PR at the connector's
+// review-round cap to follow-ups, so they no longer block ([Joe's decision],
+// HOME-756). Critical and high findings, the human gate, a previous finding
+// the report did not account for, and a finding whose decision Joe changed
+// keep blocking. stateOf keeps the deferred findings (State.Capped), so the
+// next head must still account for them, and the merge files them.
+//
+// invariant: HOME-756-2
+//
+// [Joe's decision]: https://factory-plan.jomcgi.dev/factory/issue/HOME-756#comment-10150
+func (a *Assessment) AtCap() {
+	var keep []Blocked
+	for _, b := range a.Blocking {
+		if isGate(b.Finding) || b.Severity != SeverityMedium || b.Reason == blockUnaccounted || strings.Contains(b.Reason, blockDecisionChanged) {
+			keep = append(keep, b)
+			continue
+		}
+		f := b.Finding
+		f.Capped = f.Severity
+		a.Deferred = append(a.Deferred, f)
+	}
+	a.Blocking = keep
+	a.Conclusion = ConclusionSuccess
+	if len(a.Blocking) > 0 {
+		a.Conclusion = ConclusionFailure
+	}
+}
+
+// Scope is what a later head changed since the previous reviewed head. A new
+// finding on code that review covered and this head left alone is high,
+// critical or low with defer (REVIEW.md "Later heads"); Scope enforces that
+// for the medium findings it can place, down to the changed hunks.
+type Scope struct {
+	paths map[string]bool
+	// hunks are the head-side line ranges each changed file's patch
+	// touches, with its context lines. A changed file without an entry has
+	// no usable patch (binary, too large, renamed from, or rebased), so
+	// every line of it counts as changed.
+	hunks map[string][]lineRange
+	// Rebased marks a scope read from the PR's own diff before and after a
+	// rebase (RebasedScope): the base moved too, so a cause need not name a
+	// path the PR changed.
+	Rebased bool
+}
+
+// lineRange is a head-side line range [from, to].
+type lineRange struct{ from, to int }
+
+var hunkHeader = regexp.MustCompile(`(?m)^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,([0-9]+))? @@`)
+
+// patchHunks reads the head-side line ranges of a unified diff's hunks, or
+// nil when the patch is empty or has no hunk header.
+func patchHunks(patch string) []lineRange {
+	var out []lineRange
+	for _, m := range hunkHeader.FindAllStringSubmatch(patch, -1) {
+		from, err := strconv.Atoi(m[1])
+		if err != nil {
+			return nil
+		}
+		n := 1
+		if m[2] != "" {
+			if n, err = strconv.Atoi(m[2]); err != nil {
+				return nil
+			}
+		}
+		// A pure deletion (n == 0) changes the lines around where it was.
+		out = append(out, lineRange{from: max(from, 1), to: max(from+n-1, from)})
+	}
+	return out
+}
+
+// invariant: FACT-REVIEW-1
+
+// LaterScope is the scope of a head reviewed after since, or nil when there
+// is none to enforce: a first review, or an interdiff that is missing,
+// truncated or spans a rebase (RebasedScope covers a rebase).
+func LaterScope(since string, d *github.CommitComparison) *Scope {
+	// An answer with no file list at all, unlike an empty one, shows nothing.
+	if since == "" || d == nil || d.Status != "ahead" || d.Truncated || d.Files == nil {
+		return nil
+	}
+	s := &Scope{paths: map[string]bool{}, hunks: map[string][]lineRange{}}
+	for _, f := range d.Files {
+		if f.Path == "" || f.Status == "" || (f.Status == "renamed" && f.PreviousPath == "") {
+			return nil
+		}
+		s.add(f.Path, patchHunks(f.Patch))
+		if f.PreviousPath != "" {
+			s.add(f.PreviousPath, nil)
+		}
+	}
+	return s
+}
+
+// RebasedScope is the scope of a head reviewed after since when the PR was
+// rebased in between: the files whose own diff against the base differs
+// between before (since's diff against the base) and after (the head's),
+// each changed throughout. It is nil when either list is missing or
+// truncated, so the whole change is reviewed again.
+func RebasedScope(since string, before, after []github.PullRequestFile, complete bool) *Scope {
+	if since == "" || !complete || before == nil || after == nil {
+		return nil
+	}
+	old := map[string]github.PullRequestFile{}
+	for _, f := range before {
+		old[f.Path] = f
+	}
+	s := &Scope{paths: map[string]bool{}, hunks: map[string][]lineRange{}, Rebased: true}
+	for _, f := range after {
+		o, ok := old[f.Path]
+		delete(old, f.Path)
+		if ok && f.Patch != "" && o.Status == f.Status && o.PreviousPath == f.PreviousPath && samePatch(o.Patch, f.Patch) {
+			continue
+		}
+		s.add(f.Path, nil)
+		if f.PreviousPath != "" {
+			s.add(f.PreviousPath, nil)
+		}
+	}
+	for p := range old { // A file the PR no longer changes.
+		s.add(p, nil)
+	}
+	return s
+}
+
+// samePatch reports two diffs of one file that make the same change, though
+// a rebase may have moved their hunks' line numbers.
+func samePatch(a, b string) bool {
+	strip := func(p string) string { return hunkHeader.ReplaceAllString(p, "@@") }
+	return strip(a) == strip(b)
+}
+
+func (s *Scope) add(p string, hunks []lineRange) {
+	if p = cleanPath(p); p == "" {
+		return
+	}
+	if s.paths[p] {
+		delete(s.hunks, p) // Two entries for one path: count it changed throughout.
+		return
+	}
+	s.paths[p] = true
+	if hunks != nil {
+		s.hunks[p] = hunks
+	}
+}
+
+// Paths are the changed paths, sorted.
+func (s *Scope) Paths() []string {
+	if s == nil {
+		return nil
+	}
+	out := make([]string, 0, len(s.paths))
+	for p := range s.paths {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// touched reports a finding's place that a change since the previous head
+// touched: a line inside a changed hunk of its file, or any place in a
+// changed file the service cannot narrow (no line, or no usable patch).
+func (s *Scope) touched(p string, line int) bool {
+	p = cleanPath(p)
+	if p == "" || !s.paths[p] {
+		return false
+	}
+	hunks, ok := s.hunks[p]
+	if !ok || line <= 0 {
+		return true
+	}
+	return slices.ContainsFunc(hunks, func(h lineRange) bool { return line >= h.from && line <= h.to })
+}
+
+// explains reports a cause that names a path changed since the previous
+// head, as a whole word, so the claim points at a change the service can
+// see. After a rebase the base moved too, so any stated cause counts.
+func (s *Scope) explains(cause string) bool {
+	cause = strings.TrimSpace(cause)
+	if cause == "" {
+		return false
+	}
+	if s.Rebased {
+		return true
+	}
+	for p := range s.paths {
+		if namesPath(cause, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesPath reports text that names path p, or its file name when that is
+// unique enough to point at it (it has an extension), as a whole word.
+func namesPath(text, p string) bool {
+	if namesID(text, p) {
+		return true
+	}
+	base := p[strings.LastIndex(p, "/")+1:]
+	return strings.Contains(base, ".") && namesID(text, base)
+}
+
+// Lower returns r with each new medium finding lowered to a deferred low
+// one when it sits on code an earlier review covered and this head left
+// alone: outside every changed hunk, or in an unchanged file. Such a
+// finding keeps its severity only when its cause names a change since the
+// previous head that introduced or exposed it, such as a caller broken by
+// a changed function, and the agent does not mark it earlier. High and
+// critical findings, human-gate findings, the previous round's IDs, IDs an
+// earlier review recorded as fixed (a regression), findings without a path or positive line number
+// and findings under any rule but lowerableRules keep their severity, so
+// neither a missing cause nor a regression missed on an intervening head
+// lowers a serious one. A nil Scope lowers nothing.
+func (s *Scope) Lower(r *Report, prior []Finding, cleared []Cleared) *Report {
+	if s == nil {
+		return r
+	}
+	known := map[string]bool{}
+	for _, p := range prior {
+		known[p.ID] = true
+	}
+	for _, c := range cleared {
+		if c.Status == StatusFixed {
+			known[c.ID] = true
+		}
+	}
+	out := *r
+	out.Findings = slices.Clone(r.Findings)
+	for i := range out.Findings {
+		f := &out.Findings[i]
+		if f.Severity != SeverityMedium || isGate(*f) || known[f.ID] ||
+			f.Line <= 0 || strings.TrimSpace(f.Path) == "" || !lowerable(*f) || s.touched(f.Path, f.Line) {
+			continue
+		}
+		if !f.Earlier && s.explains(f.Cause) {
+			continue
+		}
+		f.Lowered, f.Severity, f.Defer = f.Severity, SeverityLow, true
+	}
+	return &out
+}
+
+// lowerableRules are the root contract rules whose late findings Lower may
+// lower. Any other rule keeps its severity: a scoped rule sets its own, and
+// unverified, unreviewed, review-injection, gate and human-gate findings are
+// about the review or its gate, not a place in earlier-reviewed code.
+var lowerableRules = []string{"correctness", "security", "boundary", "reachability", "validation", "rollout", "goal"}
+
+// lowerable reports a finding whose rule, the first segment after its path,
+// is in lowerableRules.
+func lowerable(f Finding) bool {
+	segs := ruleSegments(f.ID)
+	return len(segs) > 0 && slices.Contains(lowerableRules, ruleName(segs[0]))
+}
+
+func sortBlocked(bs []Blocked) {
+	// Stable insertion sort by severity keeps the agent's order within one.
+	for i := 1; i < len(bs); i++ {
+		for j := i; j > 0 && rank(bs[j].Severity) < rank(bs[j-1].Severity); j-- {
+			bs[j], bs[j-1] = bs[j-1], bs[j]
+		}
+	}
+}
+
 // Outcome is how a review's check run completes, and what the PR comment
 // shows for it; a nil Comment leaves the comment as it is.
 type Outcome struct {
@@ -444,7 +1203,6 @@ type State struct {
 	Semgrep            *SemgrepStamp                `json:"semgrep,omitempty"`
 	Activation         *github.ActivationAssessment `json:"activation,omitempty"`
 	Blocking           []Finding                    `json:"blocking"`
-	// invariant: HOME-756-2
 	// Capped are the medium findings AtCap deferred on this head. They stay
 	// unresolved: the next head accounts for them as for Blocking.
 	Capped []Finding `json:"capped,omitempty"`
@@ -1390,4 +2148,179 @@ func optionalReviewIDs(prior []string, r *Report, a Assessment) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+type modelRun struct {
+	Head, Mode, Config, Input, Status, Trace, Invariant string
+}
+
+var (
+	modelConfig = regexp.MustCompile(`^(work_item_writer|reaper_lease|pool_sweep)(_[a-z0-9_]+)?\.cfg$`)
+	modelTrace  = regexp.MustCompile(`^[a-zA-Z0-9_-]+\.jsonl?$`)
+)
+
+// Each model declares these expected invariants in its specs/BUILD.
+var expectedModelViolation = map[string]string{
+	"reaper_lease_witness.cfg":                     "NoLeaseAfterRelease",
+	"reaper_lease_bug_bare_close.cfg":              "IdleConnHoldsNoLock",
+	"reaper_lease_bug_bare_close_stacked.cfg":      "LockDepthAtMostOne",
+	"reaper_lease_bug_bare_close_unacquirable.cfg": "LeaseAcquirableWhenUnowned",
+	"pool_sweep_witness.cfg":                       "NoOldChildDoomed",
+	"pool_sweep_bug_prune_without_grace.cfg":       "NoLostChild",
+	"pool_sweep_bug_prune_without_grace_swept.cfg": "NoFreshChildDoomed",
+	"pool_sweep_bug_short_grace.cfg":               "NoLostChild",
+	"work_item_writer_bug_close_on_timeout.cfg":    "ClosedMeansStopped",
+	"work_item_writer_bug_expiry_without_scan.cfg": "ClosedMeansStopped",
+	"work_item_writer_bug_no_cancel_fence.cfg":     "OneActiveWriter",
+	"work_item_writer_bug_rerender_retry.cfg":      "RetransmitSameBytes",
+	"work_item_writer_bug_late_send.cfg":           "OneActiveWriter",
+	"work_item_writer_witness.cfg":                 "NoReassignedTurnAfterTakeover",
+}
+
+func modelKey(run modelRun) string {
+	return run.Mode + "/" + run.Config + "/" + run.Input
+}
+
+// requiredModelRuns lists the runs a diff needs: check and simulate of each
+// touched model's main configuration, check of each touched configuration,
+// and conform of the main configuration with each touched trace. The service
+// runs each one itself; nothing depends on the agent naming them.
+func requiredModelRuns(head string, files []github.PullRequestFile) []modelRun {
+	var runs []modelRun
+	seen := map[string]bool{}
+	add := func(run modelRun) {
+		run.Head = head
+		if !seen[modelKey(run)] {
+			seen[modelKey(run)] = true
+			runs = append(runs, run)
+		}
+	}
+	for _, m := range reviewModels {
+		if !m.touched(files) {
+			continue
+		}
+		cfg := m.name + ".cfg"
+		add(modelRun{Mode: "check", Config: cfg})
+		add(modelRun{Mode: "simulate", Config: cfg})
+		for _, f := range files {
+			name, ok := strings.CutPrefix(f.Path, m.dir)
+			if !ok || f.Status == "removed" {
+				continue
+			}
+			if m.config(name) {
+				add(modelRun{Mode: "check", Config: name})
+			}
+			if modelTrace.MatchString(name) {
+				add(modelRun{Mode: "conform", Config: cfg, Input: name})
+			}
+		}
+	}
+	return runs
+}
+
+// serviceModelRuns keeps each run the agent reported as a cross-check and
+// adds each required run it did not report, with no claimed result.
+func serviceModelRuns(head string, files []github.PullRequestFile, reported []modelRun) []modelRun {
+	have := map[string]bool{}
+	for _, run := range reported {
+		have[modelKey(run)] = true
+	}
+	runs := slices.Clone(reported)
+	for _, run := range requiredModelRuns(head, files) {
+		if !have[modelKey(run)] {
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
+// modelFindingsDigest binds the counterexample findings a state keeps.
+// The prefix tells recovery the findings, not the reply, are the evidence.
+func modelFindingsDigest(fs []Finding) string {
+	if len(fs) == 0 {
+		fs = nil // A stored empty list decodes as nil.
+	}
+	data, _ := json.Marshal(fs)
+	return fmt.Sprintf("v2:%x", sha256.Sum256(data))
+}
+
+func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
+	required := map[string]bool{}
+	for _, run := range requiredModelRuns(head, files) {
+		required[modelKey(run)] = true
+	}
+	var violated bool
+	seen := map[string]bool{}
+	for _, run := range r.ModelRuns {
+		if !validModelRun(head, run) {
+			return errors.New("invalid or stale model evidence")
+		}
+		key := modelKey(run)
+		if seen[key] {
+			return errors.New("duplicate model evidence")
+		}
+		seen[key] = true
+		delete(required, key)
+		expected := expectedModelViolation[run.Config]
+		if run.Status == "violation" {
+			trace, err := base64.StdEncoding.DecodeString(run.Trace)
+			if err != nil || len(trace) == 0 || len(trace) > 32768 || !json.Valid(trace) {
+				return errors.New("incomplete model counterexample")
+			}
+			if expected != "" && run.Invariant == expected && run.Mode == "check" {
+				continue
+			}
+			replay := fmt.Sprintf("factory-model %s %s --config %s", head, run.Mode, run.Config)
+			if run.Input != "" {
+				replay += " --trace=" + run.Input
+			}
+			m := modelForConfig(run.Config)
+			path := m.dir + m.name + ".tla"
+			id := path + ":" + run.Mode + "-" + strings.TrimSuffix(run.Config, ".cfg")
+			if run.Input != "" {
+				id += "-" + run.Input
+			}
+			compact := fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Run the replay command to reproduce the trace.", replay, sha256.Sum256(trace))
+			detail := "Replay: " + replay + ". JSON trace (base64): " + run.Trace
+			if len(detail) > maxDetail {
+				var zipped bytes.Buffer
+				writer := gzip.NewWriter(&zipped)
+				_, _ = writer.Write(trace)
+				_ = writer.Close()
+				detail = "Replay: " + replay + ". JSON trace (gzip+base64): " + base64.StdEncoding.EncodeToString(zipped.Bytes())
+				if len(detail) > maxDetail {
+					detail = compact
+				}
+			}
+			f := Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail}
+			r.Findings = append(r.Findings, f)
+			f.Detail = compact
+			r.modelFindings = append(r.modelFindings, f)
+			violated = true
+		} else if run.Status != "complete" || (expected != "" && run.Mode == "check") {
+			return errors.New("incomplete model run")
+		}
+	}
+	if !violated && (len(required) != 0 || r.SimulationHead != head) {
+		return errors.New("missing completed head-bound model or simulation evidence")
+	}
+	return nil
+}
+
+// validModelRun checks a receipt's run identity before anything reads or
+// runs it.
+func validModelRun(head string, run modelRun) bool {
+	return run.Head == head && modelConfig.MatchString(run.Config) &&
+		(run.Mode == "check" || run.Mode == "simulate" || run.Mode == "conform") &&
+		(run.Mode == "conform") == modelTrace.MatchString(run.Input) &&
+		(run.Mode == "conform" || run.Input == "")
+}
+
+func modelForConfig(config string) reviewModel {
+	for _, m := range reviewModels {
+		if m.config(config) {
+			return m
+		}
+	}
+	return reviewModel{}
 }
