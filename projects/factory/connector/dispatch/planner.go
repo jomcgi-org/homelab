@@ -237,6 +237,21 @@ func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner
 			} else if reason.summary != "" {
 				if !reason.current || !p.AnswersRejection(is.Identifier, reason.summary, is.Description) {
 					covered[p.Fingerprint] = true
+					continue
+				}
+				// The URL and the claim come from the same proposal. Only Joe
+				// can confirm that the citation answers this issue's decision.
+				members := maintainerIDs(project)
+				want := "Confirm override " + p.Fingerprint + ": " + p.Override.Reason
+				comment, readErr := e.its.FindCommentPaged(ctx, is.ID, admission.pages(ctx, "override_confirmation", is.Identifier), func(c itsaplan.FeedItem) bool {
+					at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
+					return members[c.ActorUserID] && c.Body == want && err == nil && !reason.decidedAt.IsZero() && at.After(reason.decidedAt)
+				})
+				if err := admission.finish(ctx, readErr); err != nil {
+					return nil, err
+				}
+				if comment == nil {
+					covered[p.Fingerprint] = true
 				}
 			}
 		}

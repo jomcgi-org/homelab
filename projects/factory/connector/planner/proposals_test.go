@@ -313,7 +313,7 @@ func TestRejectionCitationNeedsWorkIdentity(t *testing.T) {
 	if !p.AnswersRejection("HOME-12", p.Override.Rationale, "") {
 		t.Fatal("fresh release announcement did not answer the shipping condition")
 	}
-	for _, rationale := range []string{"Reviewed the plan.\nLet's wait until upstream ships.", "I’m putting this on hold until the upstream release."} {
+	for _, rationale := range []string{"Reviewed the plan.\nLet's wait until upstream ships.", "I’m putting this on hold until the upstream release.", "Wait for upstream release"} {
 		p.Override.Rationale = rationale
 		if !p.AnswersRejection("HOME-12", rationale, "") || p.AnswersRejection("HOME-12", "Wait until upstream ships.", "") {
 			t.Fatal("release override must answer the directive and bind the whole comment")

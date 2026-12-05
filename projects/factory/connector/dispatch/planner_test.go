@@ -253,6 +253,7 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		name, rationale, answer, description string
 		accepted                             bool
 	}{
+		{"backlog wait for release", "", "", "", false},
 		{"no override", "", "", "", false},
 		{"condition still unmet", "Cancel until documentation ships.", "The documentation is still unpublished at https://example.org/doc", "", false},
 		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
@@ -262,6 +263,9 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 		{"historical decision", "Last applied cancellation decision (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
 		{"unknown transition", "Historical cancellation comment (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
 		{"equivalent URL", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://EXAMPLE.ORG/doc", false},
+		{"unconfirmed citation", "Cancel until documentation ships.", "Documentation is now published at https://example.org/doc", "", false},
+		{"stale confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
+		{"non-maintainer confirmation", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", false},
 		{"new evidence", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,10 +281,24 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 				}
 			}
 			v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
+			if tc.name == "backlog wait for release" {
+				v.its.issues[17].ColumnID = 5
+				v.its.decisionComments[0].Body = "Wait for upstream release"
+			}
 			if tc.name == "unrelated cited change" {
 				if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'https://example.org/doc','https://example.org/routing') WHERE run_id='r'`); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.accepted || tc.name == "stale confirmation" || tc.name == "non-maintainer confirmation" {
+				author, at := "joe-id", "2026-02-01T00:00:00Z"
+				if tc.name == "stale confirmation" {
+					at = "2025-12-01T00:00:00Z"
+				}
+				if tc.name == "non-maintainer confirmation" {
+					author = "someone-else"
+				}
+				v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{IssueID: 17, ActorUserID: author, CreatedAt: at, Body: "Confirm override homelab:docs:file:missing: " + tc.answer})
 			}
 			if tc.answer != "" {
 				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
@@ -298,7 +316,7 @@ func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
 			}
 
 			var n int
-			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND operation='decision_comments' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
 				t.Fatalf("journal count %d: %v", n, err)
 			}
 		})

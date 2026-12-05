@@ -47,7 +47,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	v.its.issues[19] = &itsaplan.Issue{ID: 19, Identifier: "HOME-19", Title: "Later work", ColumnID: 5, StatusSince: time.Unix(1, 0)}
 	v.its.extraAssignees = append(v.its.extraAssignees, itsaplan.Assignee{Kind: "member", Username: "joesessions", UserID: "sessions-id"})
-	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nI’m putting this on hold until the upstream release."}}
+	v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 18, ActorUserID: joe, Body: "Cancel until storage supports this."}, {CreatedAt: "2026-01-01T00:00:00Z", IssueID: 19, ActorUserID: "sessions-id", Body: "Reviewed the release plan.\nWait for upstream release."}}
 	// The feed is newest first. Both accounts represent the same maintainer.
 	currentComments := append([]itsaplan.FeedItem(nil), v.its.decisionComments...)
 	v.its.decisionComments = append(v.its.decisionComments, itsaplan.FeedItem{CreatedAt: "2025-12-01T00:00:00Z", IssueID: 19, ActorUserID: joe, Body: "Wait until testing finishes."})
@@ -59,14 +59,18 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		t.Fatalf("sends = %d", len(sends))
 	}
 	var historical string
-	if err := v.st.DB.QueryRow("SELECT summary FROM triage_index WHERE issue_id=20 AND rejected").Scan(&historical); err != nil || historical != "Last applied cancellation decision (current transition date unavailable): Storage migration pending." {
+	if err := v.st.DB.QueryRow("SELECT rejection_reason FROM triage_index WHERE issue_id=20 AND rejected").Scan(&historical); err != nil || historical != "Last applied cancellation decision (current transition date unavailable): Storage migration pending." {
 		t.Fatalf("historical reason %q: %v", historical, err)
 	}
 	for _, c := range currentComments {
 		var reason string
-		if err := v.st.DB.QueryRow("SELECT summary FROM triage_index WHERE issue_id=$1 AND rejected", c.IssueID).Scan(&reason); err != nil || reason != c.Body {
+		if err := v.st.DB.QueryRow("SELECT rejection_reason FROM triage_index WHERE issue_id=$1 AND rejected", c.IssueID).Scan(&reason); err != nil || reason != c.Body {
 			t.Fatalf("issue %d reason %q, err %v", c.IssueID, reason, err)
 		}
+	}
+	var legacyText string
+	if err := v.st.DB.QueryRow("SELECT coalesce(summary,title) FROM triage_index WHERE issue_id=19").Scan(&legacyText); err != nil || legacyText != "Later work" {
+		t.Fatalf("rollback digest text %q: %v", legacyText, err)
 	}
 	prompt := sends[0].msg.Parts[0].Text
 	// The index lists open issues only, with open blockers, and the title
@@ -181,7 +185,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 
 	// A day without changes still sends the ranking, with no comment.
 	comments := len(v.its.Comments())
-	if _, err := v.st.DB.Exec(`UPDATE triage_index SET status='Backlog',rejected=true,summary='Private deferral rationale' WHERE issue_key='HOME-2'`); err != nil {
+	if _, err := v.st.DB.Exec(`UPDATE triage_index SET status='Backlog',rejected=true,rejection_reason='Private deferral rationale' WHERE issue_key='HOME-2'`); err != nil {
 		t.Fatal(err)
 	}
 	v.clk.Advance(24 * time.Hour)
@@ -340,7 +344,7 @@ func TestHistoricalBacklogDeferral(t *testing.T) {
 		}
 		var rejected bool
 		var reason string
-		if err := v.st.DB.QueryRow("SELECT rejected, coalesce(summary,'') FROM triage_index WHERE issue_key='HOME-19'").Scan(&rejected, &reason); err != nil || rejected != since.IsZero() || (rejected && !strings.Contains(reason, "Wait until upstream ships.")) {
+		if err := v.st.DB.QueryRow("SELECT rejected, coalesce(rejection_reason,'') FROM triage_index WHERE issue_key='HOME-19'").Scan(&rejected, &reason); err != nil || rejected != since.IsZero() || (rejected && !strings.Contains(reason, "Wait until upstream ships.")) {
 			t.Fatalf("since %v rejected %v: %v", since, rejected, err)
 		}
 	}

@@ -282,13 +282,13 @@ func TestPlannerReadsRejectedReasons(t *testing.T) {
 	f, owner, db := factoryAgentSQL(t)
 	const plannerSpace = "factory-planner"
 	f.FactoryAtespaces = []string{plannerSpace}
-	if _, err := owner.Exec(`INSERT INTO triage_index(issue_key, issue_id, title, status, description_sha256, rejected, summary)
+	if _, err := owner.Exec(`INSERT INTO triage_index(issue_key, issue_id, title, status, description_sha256, rejected, rejection_reason)
  VALUES ('HOME-301',301,'Fork rebase','Canceled','x',true,'Already maintained upstream'),
  ('HOME-302',302,'Update mirror','Backlog','x',true,'Wait for upstream release'),
  ('HOME-303',303,'Hidden work','Canceled','x',true,'Depends on INTSEC-7')`); err != nil {
 		t.Fatal(err)
 	}
-	got := titles(t, f, plannerSpace, db, `SELECT summary FROM triage_index WHERE rejected ORDER BY issue_key`)
+	got := titles(t, f, plannerSpace, db, `SELECT rejection_reason FROM triage_index WHERE rejected ORDER BY issue_key`)
 	if len(got) != 2 || got[0] != "Already maintained upstream" || got[1] != "Wait for upstream release" {
 		t.Fatalf("planner-visible reasons = %v", got)
 	}

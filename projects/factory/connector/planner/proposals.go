@@ -38,7 +38,7 @@ type Proposal struct {
 // conditions stay held until the maintainer changes the tracker decision.
 var (
 	docShipping            = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until (?:the )?(?:documentation|docs|manual) ships[.!]?$`)
-	upstreamShipping       = regexp.MustCompile(`(?i)^(?:wait|cancel|defer|hold) until (?:upstream ships|(?:the )?upstream release)[.!]?$`)
+	upstreamShipping       = regexp.MustCompile(`(?i)^(?:(?:wait|cancel|defer|hold) until (?:upstream ships|(?:the )?upstream release)|wait for (?:the )?upstream release)[.!]?$`)
 	documentationPublished = regexp.MustCompile(`(?i)^(?:the )?(?:upstream )?(?:documentation|docs|manual) (?:is |are |has been |have been )(?:now )?published(?: at)?$`)
 	upstreamReleased       = regexp.MustCompile(`(?i)^(?:version [0-9]+(?:\.[0-9]+)*|upstream) (?:is (?:now )?generally available|has (?:now )?shipped|has been released|was released)(?: at)?$`)
 )
@@ -146,7 +146,7 @@ func (p Proposal) SharesRejectedWork(title, description string) bool {
 func DispositionLines(body, status string) []string {
 	body = strings.ReplaceAll(strings.ToLower(body), "’", "'")
 	var lines []string
-	prefixes := []string{"defer ", "deferred ", "deferred:", "deferring ", "backlog:", "wait until ", "hold until ", "revisit after ", "not now:", "joe's decision (defer):"}
+	prefixes := []string{"defer ", "deferred ", "deferred:", "deferring ", "backlog:", "wait until ", "wait for ", "hold until ", "revisit after ", "not now:", "joe's decision (defer):"}
 	if status == "Canceled" {
 		prefixes = nil
 	}
