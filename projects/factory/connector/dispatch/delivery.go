@@ -286,6 +286,12 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 			return e.stopWork(ctx, wi, reason)
 		}
 	}
+	if since.Valid && pr != nil && head != "" {
+		released, err := e.releasePushedHold(ctx, wi, pr, since.Time, head)
+		if err != nil || released {
+			return err
+		}
+	}
 	if since.Valid {
 		release, err := e.coderReleaseSignal(ctx, b, wi, pr, since.Time, watermark)
 		if err != nil || !release {
@@ -341,6 +347,49 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 		_, err = e.st.StartRound(ctx, tx, wi, prompt, head, tree)
 		return err
 	})
+}
+
+// releasePushedHold returns a coder hold to review when the held round
+// pushed: the PR head is no longer the head the round started on. The new
+// head goes through CI and review like any other, and a failing review
+// starts a normal round with its findings. On 2026-12-05, 39 of 64 open PRs
+// were parked by Factory-blocked answers, and 23 of those rounds had pushed.
+// A hold whose round pushed nothing, or with a queued delegation, keeps the
+// trusted-edit release.
+func (e *Engine) releasePushedHold(ctx context.Context, wi *store.WorkItem, pr *store.PullRequest, since time.Time, head string) (bool, error) {
+	var start sql.NullString
+	// No round starts while the item is blocked, so its latest run is the
+	// held one. A later queued delegation has no start head and keeps the hold.
+	err := e.st.DB.QueryRowContext(ctx, `SELECT round_head_sha FROM run WHERE work_item_id=$1
+ ORDER BY created_at DESC, id DESC LIMIT 1`, wi.ID).Scan(&start)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!start.Valid || start.String == "" || start.String == head) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	released := false
+	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE work_item SET state=$3,blocked_class=NULL,coder_hold_at=NULL,coder_history_id=NULL,coder_hold_polled_at=NULL,updated_at=$4
+ WHERE id=$1 AND state='blocked' AND coder_hold_at=$2
+ AND NOT EXISTS(SELECT FROM run WHERE `+queuedDelegation+`)`, wi.ID, since, store.WorkReview, e.cfg.Now())
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		released = true
+		_, err = e.st.EnqueueOnce(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/hold-pushed/%d/%s", wi.ID, head), 0, "",
+			commentPayload{IssueID: wi.IssueID, Once: true, Body: fmt.Sprintf(
+				"The held round for %s pushed %s to PR #%d (%s), so delivery reviews that head instead of waiting for a person.",
+				wi.IssueKey, short(head), pr.Number, pr.URL)})
+		return err
+	})
+	if released {
+		e.log.InfoContext(ctx, "released a coder hold whose round pushed", "work_item", wi.ID, "pr", pr.Number, "head", head)
+	}
+	return released, err
 }
 
 func (e *Engine) coderReleaseSignal(ctx context.Context, b *Binding, wi *store.WorkItem, pr *store.PullRequest, since time.Time, watermark int64) (bool, error) {

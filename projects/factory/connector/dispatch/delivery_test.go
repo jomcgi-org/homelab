@@ -5984,3 +5984,32 @@ func TestActivationFeedbackPreservesFirstCIRetry(t *testing.T) {
 		t.Fatalf("expected the first required CI failure to act: %v", rounds)
 	}
 }
+
+// A held round that pushed goes back to review without a person: the new head
+// gets CI and review. A round that pushed nothing stays held (2026-12-05: 23
+// of 39 parked PRs had pushed in the held round).
+func TestPushedHoldReturnsToReview(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	wid := v.work(101).ID
+	if _, err := v.st.DB.Exec(`UPDATE run SET round_head_sha='sha-1' WHERE work_item_id=$1`, wid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET state='blocked', blocked_class='outside-state', coder_hold_at=$1, coder_history_id=0, updated_at=$1 WHERE id=$2`, v.clk.Now(), wid); err != nil {
+		t.Fatal(err)
+	}
+	v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+	v.poll()
+	if w := v.work(101); w.State != store.WorkBlocked || w.BlockedClass != "outside-state" {
+		t.Fatalf("unchanged head released the hold: %+v", w)
+	}
+	v.gh.push("factory/HL-7", "sha-2", "fix(test): stop the flake")
+	v.poll()
+	if w := v.work(101); w.State != store.WorkReview || w.BlockedClass != "" || w.ReviewRounds != 0 {
+		t.Fatalf("pushed hold = %+v, want review with no round spent", w)
+	}
+	var n int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE dedupe_key=$1`, fmt.Sprintf("comment/hold-pushed/%d/sha-2", wid)).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("hold-pushed comments = %d, %v", n, err)
+	}
+}
