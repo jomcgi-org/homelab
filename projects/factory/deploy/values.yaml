@@ -771,7 +771,7 @@ connector:
       # The factory-reviewer's check is the review: the connector enqueues a
       # head only once `factory review` from the reviewer App passes on it,
       # and its findings start a revision round (a human-gate-only hold waits
-      # for Joe instead). jomcgi stays trusted, so Joe's "request changes"
+      # for Joe instead, and a review-retry hold waits for the reviewer). jomcgi stays trusted, so Joe's "request changes"
       # still blocks and starts a round (#7817 decision 6882698416).
       trustedReviewers: [jomcgi]
       # Six revision and six rebase rounds, up from the default three: on
