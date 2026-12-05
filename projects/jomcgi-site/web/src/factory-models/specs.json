@@ -1,1 +1,4135 @@
-[{"id":"GitHubPR","k":1,"g":"pack","path":"bazel/tla/packs/GitHubPR.tla","vars":11,"lines":185,"invs":["ApprovalNamesItsHead","HoldBlocksMerge","MergedHeadGated","NoMergeAfterPush","PassNamesItsHead","PrTypeOK"],"nb":4,"W":[{"w":"GitHubPR_witness","inv":"NoMergeAfterPush","goal":"a merge of a head pushed after the first","steps":[{"a":"Init","n":11},{"a":"PrCheckStart","d":[["running","{}","{1}"]]},{"a":"PrCheckPass","d":[["checked","{}","{1}"],["running","{1}","{}"],["passRec","{}","{1}"]]},{"a":"PrReviewStart","d":[["reviewing","{}","{1}"]]},{"a":"PrPush","d":[["head","1","2"]]},{"a":"PrCheckStart","d":[["running","{}","{2}"]]},{"a":"PrApprove","d":[["approveRec","{}","{1}"],["reviewed","{}","{1}"],["reviewing","{1}","{}"]]},{"a":"PrCheckPass","d":[["checked","{1}","{1, 2}"],["running","{2}","{}"],["passRec","{1}","{1, 2}"]]},{"a":"PrReviewStart","d":[["reviewing","{}","{2}"]]},{"a":"PrApprove","d":[["approveRec","{1}","{1, 2}"],["reviewed","{1}","{1, 2}"],["reviewing","{2}","{}"]]},{"a":"PrEnqueue","d":[["queued","0","2"]]},{"a":"PrMerge","d":[["merged","0","2"]]}]}],"T":[{"bug":"approval_binds_latest","inv":"ApprovalNamesItsHead","desc":"An approval lands on the head at submit time.","div":3,"dr":1,"steps":[{"a":"Init","n":11},{"a":"PrReviewStart","d":[["reviewing","{}","{1}"]]},{"a":"PrPush","d":[["head","1","2"]]},{"a":"PrApprove","d":[["approveRec","{}","{2}"],["reviewed","{}","{1}"],["reviewing","{1}","{}"]]}]},{"bug":"check_binds_latest","inv":"PassNamesItsHead","desc":"A check result lands on the head at completion time.","div":3,"dr":1,"steps":[{"a":"Init","n":11},{"a":"PrCheckStart","d":[["running","{}","{1}"]]},{"a":"PrPush","d":[["head","1","2"]]},{"a":"PrCheckPass","d":[["checked","{}","{1}"],["running","{1}","{}"],["passRec","{}","{2}"]]}]},{"bug":"push_clears_hold","inv":"HoldBlocksMerge","desc":"A push resets the hold.","div":2,"dr":1,"steps":[{"a":"Init","n":11},{"a":"PrHold","d":[["holdSeen","FALSE","TRUE"],["holdWanted","FALSE","TRUE"]]},{"a":"PrPush","d":[["holdSeen","TRUE","FALSE"],["head","1","2"]]},{"a":"PrCheckStart","d":[["running","{}","{2}"]]},{"a":"PrCheckPass","d":[["checked","{}","{2}"],["running","{2}","{}"],["passRec","{}","{2}"]]},{"a":"PrReviewStart","d":[["reviewing","{}","{2}"]]},{"a":"PrApprove","d":[["approveRec","{}","{2}"],["reviewed","{}","{2}"],["reviewing","{2}","{}"]]},{"a":"PrEnqueue","d":[["queued","0","2"]]},{"a":"PrMerge","d":[["merged","0","2"]]}]},{"bug":"stale_queue_entry","inv":"MergedHeadGated","desc":"A push leaves the PR in the merge queue.","div":6,"dr":1,"steps":[{"a":"Init","n":11},{"a":"PrCheckStart","d":[["running","{}","{1}"]]},{"a":"PrCheckPass","d":[["checked","{}","{1}"],["running","{1}","{}"],["passRec","{}","{1}"]]},{"a":"PrReviewStart","d":[["reviewing","{}","{1}"]]},{"a":"PrApprove","d":[["approveRec","{}","{1}"],["reviewed","{}","{1}"],["reviewing","{1}","{}"]]},{"a":"PrEnqueue","d":[["queued","0","1"]]},{"a":"PrPush","d":[["head","1","2"]]},{"a":"PrMerge","d":[["merged","0","2"]]}]}]},{"id":"GoSqlAdvisoryLock","k":1,"g":"pack","path":"bazel/tla/packs/GoSqlAdvisoryLock.tla","vars":4,"lines":130,"invs":["IdleConnHoldsNoLock","LeaseAcquirableWhenUnowned","LockDepthAtMostOne","LockHeldByLeaseHolder","LockTypeOK","NoLeaseBesideIdleSession","OneLeaseHolder"],"nb":3,"W":[{"w":"GoSqlAdvisoryLock_witness","inv":"NoLeaseBesideIdleSession","goal":"a lease held beside an idle session","steps":[{"a":"Init","n":4},{"a":"LockCheckout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"LockTry","d":[["holdsLease[o1]","FALSE","TRUE"],["lockDepth[s1]","0","1"]]},{"a":"LockCheckout","d":[["connState[s2]","\"closed\"","\"out\""],["connOwner[s2]","NoOwner","o2"]]},{"a":"LockClose","d":[["connState[s2]","\"out\"","\"idle\""],["connOwner[s2]","o2","NoOwner"]]}]}],"T":[{"bug":"bare_close","inv":"IdleConnHoldsNoLock","desc":"Close returns a locked session to the idle pool.","div":3,"dr":1,"steps":[{"a":"Init","n":4},{"a":"LockCheckout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"LockTry","d":[["holdsLease[o1]","FALSE","TRUE"],["lockDepth[s1]","0","1"]]},{"a":"LockClose","d":[["connState[s1]","\"out\"","\"idle\""],["holdsLease[o1]","TRUE","FALSE"],["connOwner[s1]","o1","NoOwner"]]}]},{"bug":"bare_close_stacked","inv":"LockDepthAtMostOne","desc":"A new owner stacks the lock on the leaked session.","div":3,"dr":1,"steps":[{"a":"Init","n":4},{"a":"LockCheckout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"LockTry","d":[["holdsLease[o1]","FALSE","TRUE"],["lockDepth[s1]","0","1"]]},{"a":"LockClose","d":[["connState[s1]","\"out\"","\"idle\""],["holdsLease[o1]","TRUE","FALSE"],["connOwner[s1]","o1","NoOwner"]]},{"a":"LockCheckout","d":[["connState[s1]","\"idle\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"LockTry","d":[["holdsLease[o1]","FALSE","TRUE"],["lockDepth[s1]","1","2"]]}]},{"bug":"bare_close_unacquirable","inv":"LeaseAcquirableWhenUnowned","desc":"No owner holds the lease and the lock stays taken.","div":3,"dr":1,"steps":[{"a":"Init","n":4},{"a":"LockCheckout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"LockTry","d":[["holdsLease[o1]","FALSE","TRUE"],["lockDepth[s1]","0","1"]]},{"a":"LockClose","d":[["connState[s1]","\"out\"","\"idle\""],["holdsLease[o1]","TRUE","FALSE"],["connOwner[s1]","o1","NoOwner"]]}]}]},{"id":"K8sController","k":1,"g":"pack","path":"bazel/tla/packs/K8sController.tla","vars":9,"lines":151,"invs":["AdoptedIsCurrent","CtlTypeOK","NoSecondGenerationReady","StatusConsistent"],"nb":3,"W":[{"w":"K8sController_witness","inv":"NoSecondGenerationReady","goal":"a ready second generation","steps":[{"a":"Init","n":9},{"a":"CtlCreate","d":[["adopted[n1]","0","1"],["objGen[n1]","0","1"],["nextUid","1","2"],["obj[n1]","0","1"]]},{"a":"CtlSync","d":[["cache[n1]","0","1"],["cacheGen[n1]","0","1"]]},{"a":"CtlStatus","d":[["ready","FALSE","TRUE"]]},{"a":"CtlBumpGen","d":[["gen","1","2"],["adopted[n1]","1","0"]]},{"a":"CtlDeleteOld","d":[["objGen[n1]","1","0"],["obj[n1]","1","0"]]},{"a":"CtlCreate","d":[["adopted[n1]","0","2"],["objGen[n1]","0","2"],["nextUid","2","3"],["obj[n1]","0","2"]]}]}],"T":[{"bug":"alias_already_exists","inv":"AdoptedIsCurrent","desc":"AlreadyExists counts as a successful create.","div":4,"dr":1,"steps":[{"a":"Init","n":9},{"a":"CtlCreate","d":[["adopted[n1]","0","1"],["objGen[n1]","0","1"],["nextUid","1","2"],["obj[n1]","0","1"]]},{"a":"CtlStatus","d":[["ready","FALSE","TRUE"]]},{"a":"CtlBumpGen","d":[["gen","1","2"],["adopted[n1]","1","0"]]},{"a":"CtlCreate","d":[["adopted[n1]","0","1"]]}]},{"bug":"delete_without_uid","inv":"AdoptedIsCurrent","desc":"A delete from a stale cache has no UID precondition.","div":7,"dr":1,"steps":[{"a":"Init","n":9},{"a":"CtlCreate","d":[["adopted[n1]","0","1"],["objGen[n1]","0","1"],["nextUid","1","2"],["obj[n1]","0","1"]]},{"a":"CtlSync","d":[["cache[n1]","0","1"],["cacheGen[n1]","0","1"]]},{"a":"CtlStatus","d":[["ready","FALSE","TRUE"]]},{"a":"CtlBumpGen","d":[["gen","1","2"],["adopted[n1]","1","0"]]},{"a":"CtlDeleteOld","d":[["objGen[n1]","1","0"],["obj[n1]","1","0"]]},{"a":"CtlCreate","d":[["adopted[n1]","0","2"],["objGen[n1]","0","2"],["nextUid","2","3"],["obj[n1]","0","2"]]},{"a":"CtlDeleteOld","d":[["objGen[n1]","2","0"],["obj[n1]","2","0"]]}]},{"bug":"partial_status","inv":"StatusConsistent","desc":"Ready and Degraded change in separate writes.","div":1,"dr":1,"steps":[{"a":"Init","n":9},{"a":"CtlStatusDegradedOnly","d":[["degraded","FALSE","TRUE"]]},{"a":"CtlCreate","d":[["adopted[n1]","0","1"],["objGen[n1]","0","1"],["nextUid","1","2"],["obj[n1]","0","1"]]},{"a":"CtlStatusReadyOnly","d":[["ready","FALSE","TRUE"]]}]}]},{"id":"PostgresTx","k":1,"g":"pack","path":"bazel/tla/packs/PostgresTx.tla","vars":9,"lines":161,"invs":["CommittedHasJournal","DeliveredMeansApplied","EffectAtMostOnce","EffectImpliesCommitted","NoDeduplicatedRetry","TxTypeOK"],"nb":3,"W":[{"w":"PostgresTx_witness","inv":"NoDeduplicatedRetry","goal":"a delivered op that was sent twice and applied once","steps":[{"a":"Init","n":9},{"a":"TxCommit","d":[["journal[a]","\"none\"","\"queued\""],["dbState[a]","\"pending\"","\"done\""]]},{"a":"TxSend","d":[["wire","{}","{[op |-> a, key |-> <<a, 0>>]}"],["sends[a]","0","1"]]},{"a":"TxSend","d":[["sends[a]","1","2"]]},{"a":"TxNext","d":[["wire","{[op |-> a, key |-> <<a, 0>>]}","{}"],["effects[a]","0","1"],["acks","{}","{a}"],["seenKeys","{}","{<<a, 0>>}"]]},{"a":"TxAck","d":[["journal[a]","\"queued\"","\"delivered\""],["acks","{a}","{}"]]}]}],"T":[{"bug":"fresh_key_retry","inv":"EffectAtMostOnce","desc":"Each retry carries a new idempotency key.","div":3,"dr":1,"steps":[{"a":"Init","n":9},{"a":"TxCommit","d":[["journal[a]","\"none\"","\"queued\""],["dbState[a]","\"pending\"","\"done\""]]},{"a":"TxSend","d":[["wire","{}","{[op |-> a, key |-> <<a, 0>>]}"],["sends[a]","0","1"]]},{"a":"TxSend","d":[["wire","{[op |-> a, key |-> <<a, 0>>]}","{[op |-> a, key |-> <<a, 0>>], [op |-…"],["sends[a]","1","2"]]},{"a":"TxNext","d":[["wire","{[op |-> a, key |-> <<a, 0>>], [op |-…","{[op |-> a, key |-> <<a, 1>>]}"],["effects[a]","0","1"],["acks","{}","{a}"],["seenKeys","{}","{<<a, 0>>}"]]},{"a":"TxNext","d":[["wire","{[op |-> a, key |-> <<a, 1>>]}","{}"],["effects[a]","1","2"],["seenKeys","{<<a, 0>>}","{<<a, 0>>, <<a, 1>>}"]]}]},{"bug":"rpc_before_commit","inv":"EffectImpliesCommitted","desc":"The RPC leaves before the commit.","div":1,"dr":1,"steps":[{"a":"Init","n":9},{"a":"TxSend","d":[["wire","{}","{[op |-> a, key |-> <<a, 0>>]}"],["sends[a]","0","1"]]},{"a":"TxNext","d":[["wire","{[op |-> a, key |-> <<a, 0>>]}","{}"],["effects[a]","0","1"],["acks","{}","{a}"],["seenKeys","{}","{<<a, 0>>}"]]}]},{"bug":"split_commit","inv":"CommittedHasJournal","desc":"A crash between the state commit and the journal commit loses the effect.","div":1,"dr":1,"steps":[{"a":"Init","n":9},{"a":"TxCommit","d":[["dbState[a]","\"pending\"","\"done\""],["intent[a]","FALSE","TRUE"]]},{"a":"TxCrash","d":[["crashes","0","1"],["intent[a]","TRUE","FALSE"]]}]}]},{"id":"SubstratePool","k":1,"g":"pack","path":"bazel/tla/packs/SubstratePool.tla","vars":6,"lines":113,"invs":["CapacityRespected","NoGoneChildPruned","NoLostChild","PoolTypeOK"],"nb":3,"W":[{"w":"SubstratePool_witness","inv":"NoGoneChildPruned","goal":"a prune that drops a child that is gone","steps":[{"a":"Init","n":6},{"a":"PoolCreate","d":[["exists","{}","{c1}"],["used","{}","{c1}"],["tracked","{}","{c1}"],["young","{}","{c1}"]]},{"a":"PoolChildGone","d":[["exists","{c1}","{}"]]},{"a":"PoolGraceElapse","d":[["young","{c1}","{}"]]},{"a":"PoolList","d":[["listed","FALSE","TRUE"]]},{"a":"PoolPrune","d":[["listed","TRUE","FALSE"],["tracked","{c1}","{}"]]},{"a":"PoolCreate","d":[["exists","{}","{c2}"],["used","{c1}","{c1, c2}"],["tracked","{}","{c2}"],["young","{}","{c2}"]]}]}],"T":[{"bug":"prune_without_grace","inv":"NoLostChild","desc":"A stale List snapshot prunes a child created after it.","div":3,"dr":1,"steps":[{"a":"Init","n":6},{"a":"PoolList","d":[["listed","FALSE","TRUE"]]},{"a":"PoolCreate","d":[["exists","{}","{c1}"],["used","{}","{c1}"],["tracked","{}","{c1}"],["young","{}","{c1}"]]},{"a":"PoolPrune","d":[["listed","TRUE","FALSE"],["tracked","{c1}","{}"],["young","{c1}","{}"]]}]},{"bug":"short_grace","inv":"NoLostChild","desc":"The grace window ends before the stale snapshot is used.","div":3,"dr":1,"steps":[{"a":"Init","n":6},{"a":"PoolList","d":[["listed","FALSE","TRUE"]]},{"a":"PoolCreate","d":[["exists","{}","{c1}"],["used","{}","{c1}"],["tracked","{}","{c1}"],["young","{}","{c1}"]]},{"a":"PoolGraceElapse","d":[["young","{c1}","{}"]]},{"a":"PoolPrune","d":[["listed","TRUE","FALSE"],["tracked","{c1}","{}"]]}]}]},{"id":"reaper_lease","k":0,"g":"con","path":"projects/factory/connector/internal/reaper/specs/reaper_lease.tla","vars":3,"lines":125,"invs":["CurrentEpochHoldsLock","IdleConnHoldsNoLock","LeaseAcquirableWhenUnowned","LockDepthAtMostOne","LockHeldByLeaseHolder","NoLeaseAfterRelease","OneLeaseHolder","TypeOK"],"nb":3,"W":[{"w":"reaper_lease_witness","inv":"NoLeaseAfterRelease","goal":"a second lease on another session after a full release","steps":[{"a":"Init","n":7},{"a":"Checkout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"Acquire","d":[["tried[o1]","FALSE","TRUE"],["leaseEpoch[o1]","0","1"],["epoch","0","1"],["holdsLease[o1]","FALSE","TRUE"]],"m":1},{"a":"Unlock","d":[["leaseEpoch[o1]","1","0"],["holdsLease[o1]","TRUE","FALSE"],["lockDepth[s1]","1","0"]]},{"a":"Close","d":[["tried[o1]","TRUE","FALSE"],["connState[s1]","\"out\"","\"idle\""],["connOwner[s1]","o1","NoOwner"]]},{"a":"Checkout","d":[["connState[s2]","\"closed\"","\"out\""],["connOwner[s2]","NoOwner","o1"]]},{"a":"Acquire","d":[["tried[o1]","FALSE","TRUE"],["leaseEpoch[o1]","0","2"],["epoch","1","2"],["holdsLease[o1]","FALSE","TRUE"]],"m":1}]}],"T":[{"bug":"bare_close","inv":"IdleConnHoldsNoLock","desc":"Close returns a locked session to the idle pool.","div":3,"dr":1,"steps":[{"a":"Init","n":7},{"a":"Checkout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"Acquire","d":[["tried[o1]","FALSE","TRUE"],["leaseEpoch[o1]","0","1"],["epoch","0","1"],["holdsLease[o1]","FALSE","TRUE"]],"m":1},{"a":"Close","d":[["tried[o1]","TRUE","FALSE"],["leaseEpoch[o1]","1","0"],["connState[s1]","\"out\"","\"idle\""],["holdsLease[o1]","TRUE","FALSE"]],"m":1}]},{"bug":"bare_close_stacked","inv":"LockDepthAtMostOne","desc":"The next TryLease stacks the lock on the leaked session.","div":3,"dr":1,"steps":[{"a":"Init","n":7},{"a":"Checkout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"Acquire","d":[["tried[o1]","FALSE","TRUE"],["leaseEpoch[o1]","0","1"],["epoch","0","1"],["holdsLease[o1]","FALSE","TRUE"]],"m":1},{"a":"Close","d":[["tried[o1]","TRUE","FALSE"],["leaseEpoch[o1]","1","0"],["connState[s1]","\"out\"","\"idle\""],["holdsLease[o1]","TRUE","FALSE"]],"m":1},{"a":"Checkout","d":[["connState[s1]","\"idle\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"Acquire","d":[["tried[o1]","FALSE","TRUE"],["leaseEpoch[o1]","0","2"],["epoch","1","2"],["holdsLease[o1]","FALSE","TRUE"]],"m":1}]},{"bug":"bare_close_unacquirable","inv":"LeaseAcquirableWhenUnowned","desc":"No owner holds a Lease and the lock stays taken.","div":3,"dr":1,"steps":[{"a":"Init","n":7},{"a":"Checkout","d":[["connState[s1]","\"closed\"","\"out\""],["connOwner[s1]","NoOwner","o1"]]},{"a":"Acquire","d":[["tried[o1]","FALSE","TRUE"],["leaseEpoch[o1]","0","1"],["epoch","0","1"],["holdsLease[o1]","FALSE","TRUE"]],"m":1},{"a":"Close","d":[["tried[o1]","TRUE","FALSE"],["leaseEpoch[o1]","1","0"],["connState[s1]","\"out\"","\"idle\""],["holdsLease[o1]","TRUE","FALSE"]],"m":1}]}]},{"id":"admission","k":0,"g":"con","path":"projects/factory/connector/specs/admission/admission.tla","vars":10,"lines":188,"invs":["BlockerUnchanged","NoEarlyStart","NoUnsafeStart","StartResolves","TypeOK"],"nb":3,"W":[{"w":"admission_witness","inv":"NoEarlyStart","goal":"a run that started while a blocker's Activate follow-up was still open","steps":[{"a":"Init","n":10},{"a":"Merge","d":[["col[b1]","\"started\"","\"completed\""],["pr[b1]","\"open\"","\"merged\""]]},{"a":"Merge","d":[["follow[b2]","\"none\"","\"open\""],["pr[b2]","\"open\"","\"merged\""]]},{"a":"Pass","d":[["dep","\"held\"","\"started\""],["early","FALSE","TRUE"]]}]}],"T":[{"bug":"ignore_human","inv":"NoUnsafeStart","desc":"A human or needs-human label does not hold the run.","div":3,"dr":1,"steps":[{"a":"Init","n":10},{"a":"Merge","d":[["col[b1]","\"started\"","\"completed\""],["pr[b1]","\"open\"","\"merged\""]]},{"a":"Merge","d":[["follow[b2]","\"none\"","\"open\""],["pr[b2]","\"open\"","\"merged\""]]},{"a":"Pass","d":[["dep","\"held\"","\"started\""],["early","FALSE","TRUE"],["unsafe","FALSE","TRUE"]]}]},{"bug":"ignore_open_pr","inv":"NoUnsafeStart","desc":"An open follow-up releases the run even when a new PR for the blocker is open.","div":4,"dr":1,"steps":[{"a":"Init","n":10},{"a":"Merge","d":[["col[b1]","\"started\"","\"completed\""],["pr[b1]","\"open\"","\"merged\""]]},{"a":"Merge","d":[["follow[b2]","\"none\"","\"open\""],["pr[b2]","\"open\"","\"merged\""]]},{"a":"OpenPR","d":[["flips[b2]","0","1"],["pr[b2]","\"merged\"","\"open\""]]},{"a":"Pass","d":[["dep","\"held\"","\"started\""],["early","FALSE","TRUE"],["unsafe","FALSE","TRUE"]]}]},{"bug":"wait_activation","inv":"StartResolves","desc":"The behaviour before HOME-1741. The run waits until each blocker is Done, so a merged blocker whose activation nobody completes holds it forever.","div":3,"dr":1,"steps":[{"a":"Init","n":10},{"a":"Merge","d":[["col[b1]","\"started\"","\"completed\""],["pr[b1]","\"open\"","\"merged\""]]},{"a":"Merge","d":[["follow[b2]","\"none\"","\"open\""],["pr[b2]","\"open\"","\"merged\""]]},{"a":"Pass","d":[["stall","0","1"]]},{"a":"Pass","d":[["stall","1","2"]]}]}]},{"id":"escaped_defects","k":0,"g":"con","path":"projects/factory/connector/specs/escaped_defects/escaped_defects.tla","vars":15,"lines":305,"invs":["AtMostOneCase","CompleteMatchesMain","LapseOnlyShown","NoCaseInRatedWeek","NoCaseWithoutConfirmed","OneRowPerDefect","OnlyFixesConfirmed","RateOnlyWhenComplete","TypeOK"],"nb":9,"W":[{"w":"escaped_defects_witness","inv":"NoCaseInRatedWeek","goal":"a rated week whose defect has a case","steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Begin","d":[["bound[o1]","-1","2"],["upto[o1]","0","2"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","0","1"],["rule[<<o1, k1>>]","\"none\"","\"candidate\""],["rowDay[<<o1, k1>>]","0","1"]]},{"a":"Report","d":[["snap","[rate |-> -1, listed |-> {}]","[rate |-> -1, listed |-> {<<o1, k1>>}]"],["shown","{}","{<<o1, k1>>}"]]},{"a":"Advance","d":[["bound[o1]","2","-1"],["checked[o1]","0","2"],["inflight[o1]","\"recorded\"","\"idle\""]]},{"a":"Begin","d":[["bound[o2]","-1","2"],["upto[o2]","0","2"],["inflight[o2]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o2]","\"begun\"","\"recorded\""]]},{"a":"Advance","d":[["bound[o2]","2","-1"],["checked[o2]","0","2"],["inflight[o2]","\"recorded\"","\"idle\""]]},{"a":"Propose","d":[["judged[<<o1, k1>>]","\"pending\"","\"proposed\""]]},{"a":"Report","d":[["snap","[rate |-> -1, listed |-> {<<o1, k1>>}]","[rate |-> 1, listed |-> {}]"]]},{"a":"AddCase","d":[["cases[<<o1, k1>>]","0","1"]]}]}],"T":[{"bug":"advance_first","inv":"CompleteMatchesMain","desc":"The cursor moves before the record, so a crash loses fixes.","div":7,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Begin","d":[["bound[o1]","-1","2"],["upto[o1]","0","2"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Advance","d":[["bound[o1]","2","-1"],["checked[o1]","0","2"],["inflight[o1]","\"begun\"","\"advanced\""]]},{"a":"Begin","d":[["bound[o2]","-1","2"],["upto[o2]","0","2"],["inflight[o2]","\"idle\"","\"begun\""]]},{"a":"Advance","d":[["bound[o2]","2","-1"],["checked[o2]","0","2"],["inflight[o2]","\"begun\"","\"advanced\""]]}]},{"bug":"case_twice","inv":"AtMostOneCase","desc":"A coder adds a case when one exists.","div":8,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Begin","d":[["bound[o1]","-1","1"],["upto[o1]","0","1"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","0","1"],["rule[<<o1, k1>>]","\"none\"","\"candidate\""],["rowDay[<<o1, k1>>]","0","1"]]},{"a":"Report","d":[["snap","[rate |-> -1, listed |-> {}]","[rate |-> -1, listed |-> {<<o1, k1>>}]"],["shown","{}","{<<o1, k1>>}"]]},{"a":"Propose","d":[["judged[<<o1, k1>>]","\"pending\"","\"proposed\""]]},{"a":"AddCase","d":[["cases[<<o1, k1>>]","0","1"]]},{"a":"AddCase","d":[["cases[<<o1, k1>>]","1","2"]]}]},{"bug":"case_unconfirmed","inv":"NoCaseWithoutConfirmed","desc":"A coder adds a case for a listed defect without a proposal.","div":6,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Begin","d":[["bound[o1]","-1","1"],["upto[o1]","0","1"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","0","1"],["rule[<<o1, k1>>]","\"none\"","\"candidate\""],["rowDay[<<o1, k1>>]","0","1"]]},{"a":"Report","d":[["snap","[rate |-> -1, listed |-> {}]","[rate |-> -1, listed |-> {<<o1, k1>>}]"],["shown","{}","{<<o1, k1>>}"]]},{"a":"AddCase","d":[["cases[<<o1, k1>>]","0","1"]]}]},{"bug":"lapse_unshown","inv":"LapseOnlyShown","desc":"A candidate lapses before a snapshot shows it, so it leaves the rate unseen.","div":5,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Begin","d":[["bound[o1]","-1","1"],["upto[o1]","0","1"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","0","1"],["rule[<<o1, k1>>]","\"none\"","\"candidate\""],["rowDay[<<o1, k1>>]","0","1"]]},{"a":"Lapse","d":[["judged[<<o1, k1>>]","\"pending\"","\"lapsed\""]]}]},{"bug":"no_lag","inv":"CompleteMatchesMain","desc":"The scan reads up to the clock, so a fix that reaches main late is lost.","div":8,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Begin","d":[["bound[o1]","-1","2"],["upto[o1]","0","2"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""]]},{"a":"Advance","d":[["bound[o1]","2","-1"],["checked[o1]","0","2"],["inflight[o1]","\"recorded\"","\"idle\""]]},{"a":"Begin","d":[["bound[o2]","-1","2"],["upto[o2]","0","2"],["inflight[o2]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o2]","\"begun\"","\"recorded\""]]},{"a":"Advance","d":[["bound[o2]","2","-1"],["checked[o2]","0","2"],["inflight[o2]","\"recorded\"","\"idle\""]]}]},{"bug":"no_unique_key","inv":"OneRowPerDefect","desc":"A replayed scan inserts a second row for one defect.","div":7,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Begin","d":[["bound[o1]","-1","1"],["upto[o1]","0","1"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","0","1"],["rule[<<o1, k1>>]","\"none\"","\"revert\""],["rowDay[<<o1, k1>>]","0","1"]]},{"a":"Crash","d":[["inflight[o1]","\"recorded\"","\"idle\""]]},{"a":"Begin","d":[["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","1","2"]]}]},{"bug":"page_to_bound","inv":"CompleteMatchesMain","desc":"After a page that ended below the bound, the cursor moves to the bound, so the fixes after the page are never read.","div":9,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Begin","d":[["bound[o1]","-1","2"],["upto[o1]","0","1"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""]]},{"a":"Advance","d":[["bound[o1]","2","-1"],["checked[o1]","0","2"],["inflight[o1]","\"recorded\"","\"idle\""]]},{"a":"Begin","d":[["bound[o2]","-1","2"],["upto[o2]","0","1"],["inflight[o2]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o2]","\"begun\"","\"recorded\""]]},{"a":"Advance","d":[["bound[o2]","2","-1"],["checked[o2]","0","2"],["inflight[o2]","\"recorded\"","\"idle\""]]}]},{"bug":"revert_counted","inv":"OnlyFixesConfirmed","desc":"A revert is stored as a candidate, so change failure counts twice.","div":6,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Begin","d":[["bound[o1]","-1","1"],["upto[o1]","0","1"],["inflight[o1]","\"idle\"","\"begun\""]]},{"a":"Record","d":[["inflight[o1]","\"begun\"","\"recorded\""],["rows[<<o1, k1>>]","0","1"],["rule[<<o1, k1>>]","\"none\"","\"candidate\""],["rowDay[<<o1, k1>>]","0","1"]]},{"a":"Report","d":[["snap","[rate |-> -1, listed |-> {}]","[rate |-> -1, listed |-> {<<o1, k1>>}]"],["shown","{}","{<<o1, k1>>}"]]},{"a":"Propose","d":[["judged[<<o1, k1>>]","\"pending\"","\"proposed\""]]}]},{"bug":"zero_open","inv":"RateOnlyWhenComplete","desc":"An open window reports a rate, often zero.","div":1,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Report","d":[["snap","[rate |-> -1, listed |-> {}]","[rate |-> 0, listed |-> {}]"]]}]}]},{"id":"fix_verdict","k":0,"g":"con","path":"projects/factory/connector/specs/fix_verdict/fix_verdict.tla","vars":18,"lines":352,"invs":["LowSampleInconclusive","NoAcceptedVerdict","NoEarlyVerdict","NoRefileWhilePending","OneVerdictWrite","RejectedNeedsNewCause","RevertedIsRejected","SupersededIsInconclusive","TypeOK","VerdictFinal","VerdictNeedsRollout","WindowFromRollout"],"nb":11,"W":[{"w":"fix_verdict_witness","inv":"NoAcceptedVerdict","goal":"an accepted fix","steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Traffic","d":[["sample[a]","0","1"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"accepted\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","4"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"accepted\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4}]}],"T":[{"bug":"blind_write","inv":"OneVerdictWrite","desc":"The verdict update has no verdict IS NULL condition.","div":13,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Revert","d":[["revertedAt[a]","-1","2"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"rejected\", we |-> …"]]},{"a":"Compute","d":[["poll[p2]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"rejected\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","4"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"rejected\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4},{"a":"Write","d":[["seq","2","3"],["writes[a]","1","2"],["poll[p2]","[fix |-> a, v |-> \"rejected\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"],["decidedSeq[a]","1","2"]]}]},{"bug":"early_verdict","inv":"NoEarlyVerdict","desc":"A poll decides before the window ends and settles.","div":8,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Revert","d":[["revertedAt[a]","-1","1"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"rejected\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","1"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"rejected\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4}]},{"bug":"ignore_revert","inv":"RevertedIsRejected","desc":"Classification ignores a revert in the window.","div":11,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Revert","d":[["revertedAt[a]","-1","2"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"inconclusive\", we …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","4"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"inconclusive\", we …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4}]},{"bug":"ignore_supersede","inv":"SupersededIsInconclusive","desc":"Classification ignores another fix that rolled out in the window.","div":16,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Tick","d":[["now","0","1"]]},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","1"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","2"]]},{"a":"Verify","d":[["windowEnd[a]","-1","4"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","2"]]},{"a":"Traffic","d":[["sample[a]","0","1"]]},{"a":"File","d":[["seq","1","2"],["cause[c]","\"-\"","c1"],["filedAt[c]","-1","2"],["filedSeq[c]","-1","1"]],"m":1},{"a":"Merge","d":[["st[c]","\"filed\"","\"merged\""],["mergedAt[c]","-1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Deploy","d":[["deployedAt[c]","-1","3"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Tick","d":[["now","4","5"]]},{"a":"Verify","d":[["windowEnd[c]","-1","5"],["st[c]","\"merged\"","\"observing\""],["rolloutAt[c]","-1","3"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"accepted\", we |-> …"]]},{"a":"Write","d":[["seq","2","3"],["decidedAt[a]","-1","5"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"accepted\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4}]},{"bug":"merge_start","inv":"WindowFromRollout","desc":"The window starts at the merge.","div":6,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Tick","d":[["now","0","1"]]},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","1"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","2"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]}]},{"bug":"no_cause_check","inv":"RejectedNeedsNewCause","desc":"Filing ignores the causes of rejected verdicts.","div":12,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Revert","d":[["revertedAt[a]","-1","2"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"rejected\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","4"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"rejected\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4},{"a":"File","d":[["seq","2","3"],["cause[b]","\"-\"","c1"],["filedAt[b]","-1","4"],["filedSeq[b]","-1","2"]],"m":1}]},{"bug":"no_pending_check","inv":"NoRefileWhilePending","desc":"Filing ignores a pending verdict of the fingerprint.","div":3,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Tick","d":[["now","0","1"]]},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","1"],["filedSeq[a]","-1","0"]],"m":1},{"a":"File","d":[["seq","1","2"],["cause[b]","\"-\"","c1"],["filedAt[b]","-1","1"],["filedSeq[b]","-1","1"]],"m":1}]},{"bug":"no_sample_check","inv":"LowSampleInconclusive","desc":"Classification measures a window with too few merged PRs.","div":12,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Tick","d":[["now","4","5"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Extend","d":[["windowEnd[a]","3","4"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"accepted\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","5"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"accepted\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4}]},{"bug":"reopen","inv":"VerdictFinal","desc":"A later poll decides a decided fix again and overwrites its verdict.","div":13,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Deploy","d":[["deployedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Verify","d":[["windowEnd[a]","-1","3"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","1"]]},{"a":"Traffic","d":[["sample[a]","0","1"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Tick","d":[["now","3","4"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"accepted\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","4"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"accepted\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"rejected\", we |-> …"]]},{"a":"Write","d":[["seq","2","3"],["writes[a]","1","2"],["poll[p1]","[fix |-> a, v |-> \"rejected\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"],["decidedSeq[a]","1","2"]],"m":1}]},{"bug":"skip_rollout","inv":"VerdictNeedsRollout","desc":"The step starts the window without a deployment of the fix.","div":9,"dr":0,"steps":[{"a":"Init","n":18},{"a":"File","d":[["seq","0","1"],["cause[a]","\"-\"","c1"],["filedAt[a]","-1","0"],["filedSeq[a]","-1","0"]],"m":1},{"a":"Merge","d":[["st[a]","\"filed\"","\"merged\""],["mergedAt[a]","-1","0"]]},{"a":"Verify","d":[["windowEnd[a]","-1","2"],["st[a]","\"merged\"","\"observing\""],["rolloutAt[a]","-1","0"]]},{"a":"Tick","d":[["now","0","1"]]},{"a":"Tick","d":[["now","1","2"]]},{"a":"Revert","d":[["revertedAt[a]","-1","1"]]},{"a":"Tick","d":[["now","2","3"]]},{"a":"Compute","d":[["poll[p1]","[fix |-> \"none\", v |-> \"\", we |-> -1]","[fix |-> a, v |-> \"rejected\", we |-> …"]]},{"a":"Write","d":[["seq","1","2"],["decidedAt[a]","-1","3"],["writes[a]","0","1"],["poll[p1]","[fix |-> a, v |-> \"rejected\", we |-> …","[fix |-> \"none\", v |-> \"\", we |-> -1]"]],"m":4}]}]},{"id":"merge_queue","k":0,"g":"con","path":"projects/factory/connector/specs/merge_queue/merge_queue.tla","vars":16,"lines":312,"invs":["GreenHeadProgress","NoMergeAfterRequeue","NoSilentPark","NoStuckStalePR","QueuedHeadGreen","RequeueBounded","StoppedNeverEnqueued","TypeOK"],"nb":1,"W":[{"w":"merge_queue_witness","inv":"NoMergeAfterRequeue","goal":"a merge of a head that the connector re-queued","steps":[{"a":"Init","n":16},{"a":"CIDone","d":[["ci","\"pending\"","\"green\""]]},{"a":"ReviewDone","d":[["rv","\"pending\"","\"green\""]]},{"a":"Enqueue","d":[["queue","\"out\"","\"in\""]]},{"a":"QueueRemove","d":[["removal","\"none\"","\"infra\""],["queue","\"in\"","\"out\""]]},{"a":"Requeue","d":[["requeues","0","1"],["removal","\"infra\"","\"none\""],["queue","\"out\"","\"in\""]]},{"a":"QueueMerge","d":[["merged","FALSE","TRUE"],["queue","\"in\"","\"out\""]]}]}],"T":[{"bug":"bar_head","inv":"NoSilentPark","desc":"A removed head is barred, and a round that pushes nothing parks the PR with no alert.","div":6,"dr":0,"steps":[{"a":"Init","n":16},{"a":"CIDone","d":[["ci","\"pending\"","\"green\""]]},{"a":"ReviewDone","d":[["rv","\"pending\"","\"green\""]]},{"a":"Enqueue","d":[["queue","\"out\"","\"in\""]]},{"a":"QueueRemove","d":[["removal","\"none\"","\"ci\""],["queue","\"in\"","\"out\""]]},{"a":"Eject","d":[["removal","\"ci\"","\"none\""],["acted","FALSE","TRUE"],["barred","FALSE","TRUE"],["round","\"none\"","\"review\""]],"m":1},{"a":"CoderIdle","d":[["round","\"review\"","\"none\""]]}]}]},{"id":"recovery_hold","k":0,"g":"con","path":"projects/factory/connector/specs/recovery_hold.tla","vars":7,"lines":232,"invs":["FencedResolves","NoAutoRelease","NoUnfencedRelease","TypeOK"],"nb":3,"W":[{"w":"recovery_hold_witness","inv":"NoAutoRelease","goal":"a hold the connector released","steps":[{"a":"Init","n":7},{"a":"Elapse","d":[["elapsed[h2]","FALSE","TRUE"]]},{"a":"AutoAttest","d":[["state[h2]","\"pending\"","\"released\""],["released","FALSE","TRUE"]]}]}],"T":[{"bug":"attest_idle","inv":"NoUnfencedRelease","desc":"An idle-looking lifecycle session releases the hold, as the first draft of HOME-1557 did. A crashed actor hidden by a revert still runs.","div":2,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Elapse","d":[["elapsed[h2]","FALSE","TRUE"]]},{"a":"AutoAttest","d":[["state[h2]","\"pending\"","\"released\""],["released","FALSE","TRUE"]]}]},{"bug":"no_auto_attest","inv":"FencedResolves","desc":"Only an operator releases a hold, as before HOME-1557. A fenced hold then waits without bound.","div":4,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Elapse","d":[["elapsed[h2]","FALSE","TRUE"]]},{"a":"AutoAttest","d":[["stall[h2]","0","1"]]},{"a":"AutoAttest","d":[["stall[h2]","1","2"]]},{"a":"AutoAttest","d":[["stall[h2]","2","3"]]}]}]},{"id":"review_round","k":0,"g":"con","path":"projects/factory/connector/specs/review_round.tla","vars":15,"lines":55,"invs":["INVARIANT","NoRetryPush","ParkedPR","TreeBudget"],"nb":0,"W":[{"w":"review_round_witness","inv":"NoRetryPush","goal":"a retry push","steps":[{"a":"Init","n":7},{"a":"Round","d":[["state","\"waiting\"","\"running\""],["acted","{}","{0}"],["rounds","0","1"]]},{"a":"NoEffect","d":[["state","\"running\"","\"parked\""],["remaining","1","0"]]},{"a":"Retry","d":[["state","\"parked\"","\"running\""],["rounds","1","2"],["retries","0","1"]]},{"a":"Push","d":[["state","\"running\"","\"same_tree\""],["head","0","1"]]}]}],"T":[]},{"id":"session_merge","k":0,"g":"con","path":"projects/factory/connector/specs/session_merge/session_merge.tla","vars":18,"lines":280,"invs":["HumanUnchanged","MergedResolves","MovedOnce","NoDoneWhilePending","NoPeriodicHeal","RelatedUnchanged","SessionWorkCloses","TypeOK"],"nb":7,"W":[{"w":"session_merge_witness","inv":"NoPeriodicHeal","goal":"a merge that only a periodic scan heals","steps":[{"a":"Init","n":18},{"a":"Pass","d":[["started","FALSE","TRUE"]]},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["healed","FALSE","TRUE"],["moves[i1]","0","1"],["row[i1]","\"none\"","\"done\""],["st[i1]","\"open\"","\"done\""]],"m":1}]}],"T":[{"bug":"ignore_activation","inv":"NoDoneWhilePending","desc":"Done over an open activation step.","div":2,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["bad","{}","{\"pending\"}"],["moves[i1]","0","1"],["row[i1]","\"none\"","\"done\""],["st[i1]","\"open\"","\"done\""]],"m":2}]},{"bug":"ignore_human","inv":"HumanUnchanged","desc":"No ownership guard.","div":2,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["bad","{}","{\"human\"}"],["moves[i1]","0","1"],["row[i1]","\"none\"","\"done\""],["st[i1]","\"open\"","\"done\""]],"m":2}]},{"bug":"joe_any_author","inv":"HumanUnchanged","desc":"Joe's assignment is session work whoever wrote the PR.","div":2,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["bad","{}","{\"human\"}"],["moves[i1]","0","1"],["row[i1]","\"none\"","\"done\""],["st[i1]","\"open\"","\"done\""]],"m":2}]},{"bug":"joe_protected","inv":"SessionWorkCloses","desc":"Joe's assignment protects the issue even on his own PR, as before HOME-1706.","div":2,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["bad","{}","{\"wrongskip\"}"],["row[i1]","\"none\"","\"skipped\""],["via[i1]","\"none\"","\"start\""],["started","FALSE","TRUE"]]}]},{"bug":"no_dedupe","inv":"MovedOnce","desc":"A repeated event queues a settled pair again.","div":4,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["moves[i1]","0","1"],["row[i1]","\"none\"","\"done\""],["st[i1]","\"open\"","\"done\""],["via[i1]","\"none\"","\"start\""]],"m":1},{"a":"Reopen","d":[["reopens[i1]","0","1"],["st[i1]","\"done\"","\"open\""]]},{"a":"Pass","d":[["bad","{}","{\"twice\"}"],["healed","FALSE","TRUE"],["moves[i1]","1","2"],["st[i1]","\"open\"","\"done\""]],"m":1}]},{"bug":"no_scan","inv":"MergedResolves","desc":"The connector scans at start and on merged-PR facts only. A lost webhook strands the issue.","div":4,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Pass","d":[["started","FALSE","TRUE"]]},{"a":"Merge","d":[["merged[i1]","FALSE","TRUE"]]},{"a":"Pass","d":[["stall[i1]","0","1"],["timer","0","1"]]},{"a":"Pass","d":[["stall[i1]","1","2"]]}]}]},{"id":"session_slots","k":0,"g":"con","path":"projects/factory/connector/specs/session_slots.tla","vars":18,"lines":374,"invs":["NoFreshSession","NoHealedSession","NoSendToFenced","SlotProgresses","SlotsWithinCap","TypeOK","WedgeResolves"],"nb":4,"W":[{"w":"session_slots_heal_witness","inv":"NoHealedSession","goal":"a session the healer reverted","steps":[{"a":"Init","n":18},{"a":"Crash","d":[["wedges","0","1"],["claim[<<r1, 0>>]","FALSE","TRUE"],["ks[<<r1, 0>>]","\"ready\"","\"crashed\""]]},{"a":"HealPass","d":[["healed","FALSE","TRUE"],["claim[<<r1, 0>>]","TRUE","FALSE"],["ks[<<r1, 0>>]","\"crashed\"","\"ready\""]]}]},{"w":"session_slots_witness","inv":"NoFreshSession","goal":"a fresh session","steps":[{"a":"Init","n":18},{"a":"step","d":[["rs[r1]","\"waiting\"","\"busy\""]]},{"a":"step","d":[["turn[r1]","\"none\"","\"running\""]]},{"a":"step","d":[["turn[r1]","\"running\"","\"stuck\""]]},{"a":"step","d":[["sess[r1]","<<r1, 0>>","<<r1, 1>>"],["retries[r1]","0","1"],["gen[r1]","0","1"],["turn[r1]","\"stuck\"","\"none\""]],"m":2}]}],"T":[{"bug":"no_healer","inv":"WedgeResolves","desc":"No runbook owner reverts a wedged session, as before HOME-1536. A scale-down during a suspend then wedges a session that nobody reverts or pages.","div":4,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Crash","d":[["wedges","0","1"],["claim[<<r1, 0>>]","FALSE","TRUE"],["ks[<<r1, 0>>]","\"ready\"","\"crashed\""]]},{"a":"HealPass","d":[["passes[<<r1, 0>>]","0","1"]]},{"a":"HealPass","d":[["passes[<<r1, 0>>]","1","2"]]},{"a":"HealPass","d":[["passes[<<r1, 0>>]","2","3"]]}]},{"bug":"pool_only_atelet","inv":"SlotProgresses","desc":"First sessions may sit on a node with no atelet, as after the agent pool change. The force delete of a stuck turn there fails forever.","div":8,"dr":0,"steps":[{"a":"Init","n":18},{"a":"step","d":[["atelet[<<r1, 0>>]","TRUE","FALSE"]]},{"a":"step","d":[["rs[r1]","\"waiting\"","\"busy\""]]},{"a":"step","d":[["turn[r1]","\"none\"","\"running\""]]},{"a":"step","d":[["turn[r1]","\"running\"","\"stuck\""]]},{"a":"step","d":[["stall[r1]","0","1"],["ks[<<r1, 0>>]","\"ready\"","\"deleting\""]]},{"a":"step","d":[["stall[r1]","1","2"]]},{"a":"step","d":[["stall[r1]","2","3"]]},{"a":"step","d":[["stall[r1]","3","4"]]}]},{"bug":"same_session_retry","inv":"SlotProgresses","desc":"The engineering retry after a refused budget goes to the same session, as before HOME-1516.","div":6,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Crash","d":[["wedges","0","1"],["claim[<<r1, 0>>]","FALSE","TRUE"],["ks[<<r1, 0>>]","\"ready\"","\"lost\""]]},{"a":"step","d":[["rs[r1]","\"waiting\"","\"busy\""]]},{"a":"step","d":[["stall[r1]","0","1"],["refused[r1]","0","1"]]},{"a":"step","d":[["claim[<<r1, 0>>]","TRUE","FALSE"],["stall[r1]","1","2"],["reverted[r1]","FALSE","TRUE"],["refused[r1]","1","0"]]},{"a":"step","d":[["stall[r1]","2","3"],["refused[r1]","0","1"]]},{"a":"step","d":[["retries[r1]","0","1"],["stall[r1]","3","4"],["reverted[r1]","TRUE","FALSE"],["refused[r1]","1","0"]]}]},{"bug":"send_after_fence","inv":"NoSendToFenced","desc":"After an attested hold the retry goes to the fenced session.","div":7,"dr":0,"steps":[{"a":"Init","n":18},{"a":"Crash","d":[["wedges","0","1"],["claim[<<r1, 0>>]","FALSE","TRUE"],["ks[<<r1, 0>>]","\"ready\"","\"lost\""]]},{"a":"HealPass","d":[["healed","FALSE","TRUE"],["claim[<<r1, 0>>]","TRUE","FALSE"]]},{"a":"step","d":[["ks[<<r1, 0>>]","\"lost\"","\"deleting\""]]},{"a":"step","d":[["rs[r1]","\"waiting\"","\"busy\""]]},{"a":"step","d":[["stall[r1]","0","1"],["held[r1]","FALSE","TRUE"]]},{"a":"step","d":[["fenced","{}","{<<r1, 0>>}"],["retries[r1]","0","1"],["stall[r1]","1","0"],["held[r1]","TRUE","FALSE"]],"m":1},{"a":"step","d":[["turn[r1]","\"none\"","\"running\""],["toFenced","FALSE","TRUE"]]}]}]},{"id":"work_item_writer","k":0,"g":"con","path":"projects/factory/connector/specs/work_item_writer.tla","vars":15,"lines":429,"invs":["ClosedMeansStopped","NoReassignedTurnAfterTakeover","OneActiveWriter","RetransmitSameBytes","SendJournaled","TypeOK"],"nb":5,"W":[{"w":"work_item_writer_witness","inv":"NoReassignedTurnAfterTakeover","goal":"a reassigned turn after takeover","steps":[{"a":"Init","n":15},{"a":"Claim","d":[["runState[r1]","\"idle\"","\"dispatched\""]]},{"a":"RecordNext","d":[["att[<<r1, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 1, ses…"]]},{"a":"Issue","d":[["att[<<r1, 1>>]","[ state |-> \"sending\", wep |-> 1, ses…","[ state |-> \"ambiguous\", wep |-> 1, s…"],["sendQ","<<{}, {}>>","<<{<<r1, 1>>}, {}>>"]]},{"a":"Claim","d":[["runState[r1]","\"dispatched\"","\"canceling\""],["runState[r2]","\"idle\"","\"waiting\""],["wiEpoch","1","2"]]},{"a":"Wire","d":[["sentLog","{}","{<<<<r1, 1>>, 1>>}"],["net","{}","{ [ sess |-> NoSession, bytes |-> 1, …"],["sendQ","<<{<<r1, 1>>}, {}>>","<<{}, {}>>"]]},{"a":"Deliver","d":[["net","{ [ sess |-> NoSession, bytes |-> 1, …","{}"],["replies","{}","{[sess |-> s1, id |-> <<r1, 1>>, to |…"],["turnLog","{}","{[id |-> <<r1, 1>>, ep |-> 1, afterCl…"],["task[<<r1, 1>>]","\"none\"","\"working\""]],"m":1},{"a":"Reconcile","d":[["att[<<r1, 1>>]","[ state |-> \"ambiguous\", wep |-> 1, s…","[ state |-> \"accepted\", wep |-> 1, se…"]]},{"a":"Finish","d":[["task[<<r1, 1>>]","\"working\"","\"done\""]]},{"a":"ConfirmCancel","d":[["att[<<r1, 1>>]","[ state |-> \"accepted\", wep |-> 1, se…","[ state |-> \"closed\", wep |-> 1, sess…"],["runState[r1]","\"canceling\"","\"closed\""]]},{"a":"Resume","d":[["runState[r2]","\"waiting\"","\"dispatched\""]]},{"a":"RecordNext","d":[["att[<<r2, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 2, ses…"]]},{"a":"Takeover","d":[["epoch","1","2"],["alive","<<TRUE, FALSE>>","<<TRUE, TRUE>>"]]},{"a":"Issue","d":[["att[<<r2, 1>>]","[ state |-> \"sending\", wep |-> 2, ses…","[ state |-> \"ambiguous\", wep |-> 2, s…"],["sendQ","<<{}, {}>>","<<{}, {<<r2, 1>>}>>"]]},{"a":"Wire","d":[["sentLog","{<<<<r1, 1>>, 1>>}","{<<<<r1, 1>>, 1>>, <<<<r2, 1>>, 1>>}"],["net","{}","{ [ sess |-> NoSession, bytes |-> 1, …"],["sendQ","<<{}, {<<r2, 1>>}>>","<<{}, {}>>"]]},{"a":"Deliver","d":[["net","{ [ sess |-> NoSession, bytes |-> 1, …","{}"],["replies","{[sess |-> s1, id |-> <<r1, 1>>, to |…","{ [sess |-> s1, id |-> <<r1, 1>>, to …"],["turnLog","{[id |-> <<r1, 1>>, ep |-> 1, afterCl…","{ [id |-> <<r1, 1>>, ep |-> 1, afterC…"],["task[<<r2, 1>>]","\"none\"","\"working\""]],"m":1}]}],"T":[{"bug":"close_on_timeout","inv":"ClosedMeansStopped","desc":"A lost or timed-out reply closes the attempt and permits a replacement.","div":4,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Claim","d":[["runState[r1]","\"idle\"","\"dispatched\""]]},{"a":"RecordNext","d":[["att[<<r1, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 1, ses…"]]},{"a":"Issue","d":[["att[<<r1, 1>>]","[ state |-> \"sending\", wep |-> 1, ses…","[ state |-> \"ambiguous\", wep |-> 1, s…"],["sendQ","<<{}, {}>>","<<{<<r1, 1>>}, {}>>"]]},{"a":"CloseAttempt","d":[["att[<<r1, 1>>]","[ state |-> \"ambiguous\", wep |-> 1, s…","[ state |-> \"closed\", wep |-> 1, sess…"]]}]},{"bug":"expiry_without_scan","inv":"ClosedMeansStopped","desc":"The dispatch window closes an ambiguous attempt without the task scan.","div":7,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Claim","d":[["runState[r1]","\"idle\"","\"dispatched\""]]},{"a":"RecordNext","d":[["att[<<r1, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 1, ses…"]]},{"a":"Issue","d":[["att[<<r1, 1>>]","[ state |-> \"sending\", wep |-> 1, ses…","[ state |-> \"ambiguous\", wep |-> 1, s…"],["sendQ","<<{}, {}>>","<<{<<r1, 1>>}, {}>>"]]},{"a":"Wire","d":[["sentLog","{}","{<<<<r1, 1>>, 1>>}"],["net","{}","{ [ sess |-> NoSession, bytes |-> 1, …"],["sendQ","<<{<<r1, 1>>}, {}>>","<<{}, {}>>"]]},{"a":"Deliver","d":[["net","{ [ sess |-> NoSession, bytes |-> 1, …","{}"],["replies","{}","{[sess |-> s1, id |-> <<r1, 1>>, to |…"],["turnLog","{}","{[id |-> <<r1, 1>>, ep |-> 1, afterCl…"],["task[<<r1, 1>>]","\"none\"","\"working\""]],"m":1},{"a":"WindowElapse","d":[["windowOver[<<r1, 1>>]","FALSE","TRUE"]]},{"a":"CloseAttempt","d":[["att[<<r1, 1>>]","[ state |-> \"ambiguous\", wep |-> 1, s…","[ state |-> \"closed\", wep |-> 1, sess…"]]}]},{"bug":"no_cancel_fence","inv":"OneActiveWriter","desc":"A reassigned run dispatches and sends while the cancellation is pending.","div":10,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Claim","d":[["runState[r1]","\"idle\"","\"dispatched\""]]},{"a":"RecordNext","d":[["att[<<r1, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 1, ses…"]]},{"a":"Issue","d":[["att[<<r1, 1>>]","[ state |-> \"sending\", wep |-> 1, ses…","[ state |-> \"ambiguous\", wep |-> 1, s…"],["sendQ","<<{}, {}>>","<<{<<r1, 1>>}, {}>>"]]},{"a":"Claim","d":[["runState[r1]","\"dispatched\"","\"canceling\""],["runState[r2]","\"idle\"","\"dispatched\""],["wiEpoch","1","2"]]},{"a":"RecordNext","d":[["att[<<r2, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 2, ses…"]]},{"a":"Wire","d":[["sentLog","{}","{<<<<r1, 1>>, 1>>}"],["net","{}","{ [ sess |-> NoSession, bytes |-> 1, …"],["sendQ","<<{<<r1, 1>>}, {}>>","<<{}, {}>>"]]},{"a":"Issue","d":[["att[<<r2, 1>>]","[ state |-> \"sending\", wep |-> 2, ses…","[ state |-> \"ambiguous\", wep |-> 2, s…"],["sendQ","<<{}, {}>>","<<{<<r2, 1>>}, {}>>"]]},{"a":"Wire","d":[["sentLog","{<<<<r1, 1>>, 1>>}","{<<<<r1, 1>>, 1>>, <<<<r2, 1>>, 1>>}"],["net","{ [ sess |-> NoSession, bytes |-> 1, …","{ [ sess |-> NoSession, bytes |-> 1, …"],["sendQ","<<{<<r2, 1>>}, {}>>","<<{}, {}>>"]]},{"a":"Deliver","d":[["net","{ [ sess |-> NoSession, bytes |-> 1, …","{ [ sess |-> NoSession, bytes |-> 1, …"],["replies","{}","{[sess |-> s1, id |-> <<r2, 1>>, to |…"],["turnLog","{}","{[id |-> <<r2, 1>>, ep |-> 1, afterCl…"],["task[<<r2, 1>>]","\"none\"","\"working\""]],"m":1},{"a":"Deliver","d":[["net","{ [ sess |-> NoSession, bytes |-> 1, …","{}"],["replies","{[sess |-> s1, id |-> <<r2, 1>>, to |…","{ [sess |-> s1, id |-> <<r2, 1>>, to …"],["turnLog","{[id |-> <<r2, 1>>, ep |-> 1, afterCl…","{ [id |-> <<r1, 1>>, ep |-> 1, afterC…"],["task[<<r1, 1>>]","\"none\"","\"working\""]],"m":1}]},{"bug":"rerender_retry","inv":"RetransmitSameBytes","desc":"A retransmission after a refusal renders the current issue text.","div":9,"dr":0,"steps":[{"a":"Init","n":15},{"a":"Claim","d":[["runState[r1]","\"idle\"","\"dispatched\""]]},{"a":"RecordNext","d":[["att[<<r1, 1>>]","[ state |-> \"none\", wep |-> 0, sess |…","[ state |-> \"sending\", wep |-> 1, ses…"]]},{"a":"Issue","d":[["att[<<r1, 1>>]","[ state |-> \"sending\", wep |-> 1, ses…","[ state |-> \"ambiguous\", wep |-> 1, s…"],["sendQ","<<{}, {}>>","<<{<<r1, 1>>}, {}>>"]]},{"a":"Wire","d":[["sentLog","{}","{<<<<r1, 1>>, 1>>}"],["net","{}","{ [ sess |-> NoSession, bytes |-> 1, …"],["sendQ","<<{<<r1, 1>>}, {}>>","<<{}, {}>>"]]},{"a":"Deliver","d":[["net","{ [ sess |-> NoSession, bytes |-> 1, …","{}"],["replies","{}","{[sess |-> NoSession, id |-> <<r1, 1>…"]]},{"a":"HandleReply","d":[["att[<<r1, 1>>]","[ state |-> \"ambiguous\", wep |-> 1, s…","[ state |-> \"sending\", wep |-> 1, ses…"],["replies","{[sess |-> NoSession, id |-> <<r1, 1>…","{}"]]},{"a":"Issue","d":[["att[<<r1, 1>>]","[ state |-> \"sending\", wep |-> 1, ses…","[ state |-> \"ambiguous\", wep |-> 1, s…"],["sendQ","<<{}, {}>>","<<{<<r1, 1>>}, {}>>"]]},{"a":"EditIssue","d":[["text","1","2"]]},{"a":"Wire","d":[["sentLog","{<<<<r1, 1>>, 1>>}","{<<<<r1, 1>>, 1>>, <<<<r1, 1>>, 2>>}"],["net","{}","{ [ sess |-> NoSession, bytes |-> 2, …"],["sendQ","<<{<<r1, 1>>}, {}>>","<<{}, {}>>"]]}]}]},{"id":"review_rounds","k":0,"g":"rev","path":"projects/factory/reviewer/specs/review_rounds.tla","vars":7,"lines":247,"invs":["FlakeSameTree","LateSound","NoDoubleCount","NoFlakeMeasured","NoLateRecorded","OneClass","TypeOK","UnknownOutsideRates"],"nb":6,"W":[{"w":"review_rounds_witness_flake","inv":"NoFlakeMeasured","goal":"a flake in a snapshot under the correct protocol","steps":[{"a":"Init","n":7},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<1, 0, 0>>"]]},{"a":"CIFail","d":[["ci","<< [fail |-> FALSE, pass |-> FALSE], …","<< [fail |-> TRUE, pass |-> FALSE], […"]]},{"a":"CIPass","d":[["ci","<< [fail |-> TRUE, pass |-> FALSE], […","<< [fail |-> TRUE, pass |-> TRUE], [f…"]]},{"a":"Measure","d":[["snapshot","[taken |-> FALSE, denom |-> {}, count…","[taken |-> TRUE, denom |-> {}, counte…"]]}]},{"w":"review_rounds_witness_late","inv":"NoLateRecorded","goal":"a late class under the correct protocol","steps":[{"a":"Init","n":7},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<1, 0, 0>>"]]},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 0, 0>>","<<1, 1, 0>>"],["blocked","<<{}, {}, {}>>","<<{}, {f1}, {}>>"],["ledger","{}","{[head |-> 2, id |-> f1, class |-> {\"…"]]}]}],"T":[{"bug":"flake_any_tree","inv":"FlakeSameTree","desc":"A pass on any tree after a failure counts as a flake.","div":5,"dr":0,"steps":[{"a":"Init","n":7},{"a":"CIFail","d":[["ci","<< [fail |-> FALSE, pass |-> FALSE], …","<< [fail |-> TRUE, pass |-> FALSE], […"]]},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<0, 1, 0>>"]]},{"a":"CIPass","d":[["ci","<< [fail |-> TRUE, pass |-> FALSE], […","<< [fail |-> TRUE, pass |-> FALSE], […"]]},{"a":"Measure","d":[["snapshot","[taken |-> FALSE, denom |-> {}, count…","[taken |-> TRUE, denom |-> {}, counte…"]]}]},{"bug":"late_on_rebase","inv":"LateSound","desc":"Late checks anchors but not a rebase, so a rebase head gets late findings.","div":3,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<1, 0, 0>>"]]},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 0, 0>>","<<1, 1, 0>>"],["blocked","<<{}, {}, {}>>","<<{}, {f1}, {}>>"],["ledger","{}","{[head |-> 2, id |-> f1, class |-> {\"…"]]}]},{"bug":"late_since_previous","inv":"LateSound","desc":"Late checks only the diff since the previous head, so a finding whose anchor an intermediate head changed reads as late.","div":5,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<1, 0, 0>>"]]},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 0, 0>>","<<1, 1, 0>>"]]},{"a":"Push","d":[["heads","<< [tree |-> 1, rebase |-> FALSE, cha…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 1, 0>>","<<1, 1, 1>>"],["blocked","<<{}, {}, {}>>","<<{}, {}, {f1}>>"],["ledger","{}","{[head |-> 3, id |-> f1, class |-> {\"…"]]}]},{"bug":"no_missed","inv":"OneClass","desc":"No class covers a finding whose anchor changed after H1 but not since the previous head.","div":5,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<1, 0, 0>>"]]},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 0, 0>>","<<1, 1, 0>>"]]},{"a":"Push","d":[["heads","<< [tree |-> 1, rebase |-> FALSE, cha…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 1, 0>>","<<1, 1, 1>>"],["blocked","<<{}, {}, {}>>","<<{}, {}, {f1}>>"],["ledger","{}","{[head |-> 3, id |-> f1, class |-> {}…"]]}]},{"bug":"rereview_append","inv":"NoDoubleCount","desc":"A re-review of one head adds a second record of each finding.","div":5,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<0, 1, 0>>"]]},{"a":"Push","d":[["heads","<< [tree |-> 1, rebase |-> FALSE, cha…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<0, 1, 0>>","<<0, 1, 1>>"],["blocked","<<{}, {}, {}>>","<<{}, {}, {f1}>>"],["ledger","{}","{[head |-> 3, id |-> f1, class |-> {\"…"]]},{"a":"Review","d":[["reviews","<<0, 1, 1>>","<<0, 1, 2>>"],["ledger","{[head |-> 3, id |-> f1, class |-> {\"…","{ [head |-> 3, id |-> f1, class |-> {…"]]}]},{"bug":"unknown_in_rate","inv":"UnknownOutsideRates","desc":"Heads with an unknown class stay in the rate denominator.","div":5,"dr":0,"steps":[{"a":"Init","n":7},{"a":"Review","d":[["reviews","<<0, 0, 0>>","<<1, 0, 0>>"]]},{"a":"Push","d":[["heads","<<[tree |-> 1, rebase |-> FALSE, chan…","<< [tree |-> 1, rebase |-> FALSE, cha…"]]},{"a":"Review","d":[["reviews","<<1, 0, 0>>","<<1, 1, 0>>"],["blocked","<<{}, {}, {}>>","<<{}, {f1}, {}>>"],["ledger","{}","{[head |-> 2, id |-> f1, class |-> {\"…"]]},{"a":"CIPass","d":[["ci","<< [fail |-> FALSE, pass |-> FALSE], …","<< [fail |-> FALSE, pass |-> FALSE], …"]]},{"a":"Measure","d":[["snapshot","[taken |-> FALSE, denom |-> {}, count…","[ taken |-> TRUE, denom |-> {2}, coun…"]]}]}]},{"id":"review_start","k":0,"g":"rev","path":"projects/factory/reviewer/specs/review_start.tla","vars":11,"lines":103,"invs":["NoPromotion","StarvedBounded","StarvedPrefix","TypeOK"],"nb":1,"W":[{"w":"review_start_witness","inv":"NoPromotion","goal":"a low head started ahead of a high one","steps":[{"a":"Init","n":5},{"a":"Age","d":[["starved","{}","{l1}"]]},{"a":"Start","d":[["run","\"none\"","l1"],["starved","{l1}","{}"],["q","<<l1, l2, h1, h2>>","<<l2, h1, h2>>"],["promoted","FALSE","TRUE"]]}]}],"T":[{"bug":"no_aging","inv":"StarvedBounded","desc":"Priority order only, as before HOME-1728. A starved low head is passed for ever.","div":8,"dr":0,"steps":[{"a":"Init","n":5},{"a":"Age","d":[["starved","{}","{l1}"]]},{"a":"Start","d":[["run","\"none\"","h1"],["q","<<l1, l2, h1, h2>>","<<l1, l2, h2>>"],["over[l1]","0","1"]]},{"a":"Finish","d":[["run","h1","\"none\""],["q","<<l1, l2, h2>>","<<l1, l2, h2, h1>>"]]},{"a":"Start","d":[["run","\"none\"","h2"],["q","<<l1, l2, h2, h1>>","<<l1, l2, h1>>"],["over[l1]","1","2"]]},{"a":"Finish","d":[["run","h2","\"none\""],["q","<<l1, l2, h1>>","<<l1, l2, h1, h2>>"]]},{"a":"Start","d":[["run","\"none\"","h1"],["q","<<l1, l2, h1, h2>>","<<l1, l2, h2>>"],["over[l1]","2","3"]]},{"a":"Finish","d":[["run","h1","\"none\""],["q","<<l1, l2, h2>>","<<l1, l2, h2, h1>>"]]},{"a":"Start","d":[["run","\"none\"","h2"],["q","<<l1, l2, h2, h1>>","<<l1, l2, h1>>"],["over[l1]","3","4"]]}]}]},{"id":"pool_sweep","k":0,"g":"sub","path":"projects/home-cluster/platform/substrate/egress-scan/gate/specs/pool_sweep.tla","vars":3,"lines":103,"invs":["NoFreshChildDoomed","NoLostChild","NoOldChildDoomed","TypeOK"],"nb":3,"W":[{"w":"pool_sweep_witness","inv":"NoOldChildDoomed","goal":"a delete of a child that outlived its grace window","steps":[{"a":"Init","n":9},{"a":"Handout","d":[["exists","{}","{c1}"],["used","{}","{c1}"],["fresh","{}","{c1}"],["tracked","{}","{c1}"]],"m":1},{"a":"GraceElapse","d":[["fresh","{c1}","{}"],["young","{c1}","{}"]]},{"a":"List","d":[["listed","FALSE","TRUE"],["snapshot","{}","{c1}"]]},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["snapshot","{c1}","{}"],["orphans","{}","{c1}"]]},{"a":"List","d":[["listed","FALSE","TRUE"],["snapshot","{}","{c1}"]]},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["doomed","{}","{c1}"],["snapshot","{c1}","{}"],["orphans","{c1}","{}"]]}]}],"T":[{"bug":"prune_without_grace","inv":"NoLostChild","desc":"A stale List drops a served entry.","div":4,"dr":0,"steps":[{"a":"Init","n":9},{"a":"Handout","d":[["exists","{}","{c1}"],["used","{}","{c1}"],["fresh","{}","{c1}"],["tracked","{}","{c1}"]],"m":1},{"a":"List","d":[["listed","FALSE","TRUE"],["snapshot","{}","{c1}"]]},{"a":"Handout","d":[["exists","{c1}","{c1, c2}"],["used","{c1}","{c1, c2}"],["fresh","{c1}","{c1, c2}"],["tracked","{c1}","{c1, c2}"]],"m":1},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["snapshot","{c1}","{}"],["tracked","{c1, c2}","{c1}"],["young","{c1, c2}","{c1}"]]}]},{"bug":"prune_without_grace_swept","inv":"NoFreshChildDoomed","desc":"The sweep then deletes the child inside its grace window. NoLostChild is left out: it fails first, on a shorter trace.","div":7,"dr":0,"steps":[{"a":"Init","n":9},{"a":"List","d":[["listed","FALSE","TRUE"]]},{"a":"Handout","d":[["exists","{}","{c2}"],["used","{}","{c2}"],["fresh","{}","{c2}"],["tracked","{}","{c2}"]],"m":1},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["tracked","{c2}","{}"],["young","{c2}","{}"]]},{"a":"List","d":[["listed","FALSE","TRUE"],["snapshot","{}","{c2}"]]},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["snapshot","{c2}","{}"],["orphans","{}","{c2}"]]},{"a":"List","d":[["listed","FALSE","TRUE"],["snapshot","{}","{c2}"]]},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["doomed","{}","{c2}"],["snapshot","{c2}","{}"],["orphans","{c2}","{}"]]}]},{"bug":"short_grace","inv":"NoLostChild","desc":"SweepGrace ends while a stale List response is in hand.","div":4,"dr":0,"steps":[{"a":"Init","n":9},{"a":"List","d":[["listed","FALSE","TRUE"]]},{"a":"Handout","d":[["exists","{}","{c1}"],["used","{}","{c1}"],["fresh","{}","{c1}"],["tracked","{}","{c1}"]],"m":1},{"a":"GraceElapse","d":[["fresh","{c1}","{}"],["young","{c1}","{}"]]},{"a":"Sweep","d":[["listed","TRUE","FALSE"],["tracked","{c1}","{}"]]}]}]}]
+[
+  {
+    "id": "GitHubPR",
+    "k": 1,
+    "g": "pack",
+    "path": "bazel/tla/packs/GitHubPR.tla",
+    "vars": 11,
+    "lines": 185,
+    "invs": [
+      "ApprovalNamesItsHead",
+      "HoldBlocksMerge",
+      "MergedHeadGated",
+      "NoMergeAfterPush",
+      "PassNamesItsHead",
+      "PrTypeOK"
+    ],
+    "nb": 4,
+    "W": [
+      {
+        "w": "GitHubPR_witness",
+        "inv": "NoMergeAfterPush",
+        "goal": "a merge of a head pushed after the first",
+        "steps": [
+          { "a": "Init", "n": 11 },
+          { "a": "PrCheckStart", "d": [["running", "{}", "{1}"]] },
+          {
+            "a": "PrCheckPass",
+            "d": [
+              ["checked", "{}", "{1}"],
+              ["running", "{1}", "{}"],
+              ["passRec", "{}", "{1}"]
+            ]
+          },
+          { "a": "PrReviewStart", "d": [["reviewing", "{}", "{1}"]] },
+          { "a": "PrPush", "d": [["head", "1", "2"]] },
+          { "a": "PrCheckStart", "d": [["running", "{}", "{2}"]] },
+          {
+            "a": "PrApprove",
+            "d": [
+              ["approveRec", "{}", "{1}"],
+              ["reviewed", "{}", "{1}"],
+              ["reviewing", "{1}", "{}"]
+            ]
+          },
+          {
+            "a": "PrCheckPass",
+            "d": [
+              ["checked", "{1}", "{1, 2}"],
+              ["running", "{2}", "{}"],
+              ["passRec", "{1}", "{1, 2}"]
+            ]
+          },
+          { "a": "PrReviewStart", "d": [["reviewing", "{}", "{2}"]] },
+          {
+            "a": "PrApprove",
+            "d": [
+              ["approveRec", "{1}", "{1, 2}"],
+              ["reviewed", "{1}", "{1, 2}"],
+              ["reviewing", "{2}", "{}"]
+            ]
+          },
+          { "a": "PrEnqueue", "d": [["queued", "0", "2"]] },
+          { "a": "PrMerge", "d": [["merged", "0", "2"]] }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "approval_binds_latest",
+        "inv": "ApprovalNamesItsHead",
+        "desc": "An approval lands on the head at submit time.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 11 },
+          { "a": "PrReviewStart", "d": [["reviewing", "{}", "{1}"]] },
+          { "a": "PrPush", "d": [["head", "1", "2"]] },
+          {
+            "a": "PrApprove",
+            "d": [
+              ["approveRec", "{}", "{2}"],
+              ["reviewed", "{}", "{1}"],
+              ["reviewing", "{1}", "{}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "check_binds_latest",
+        "inv": "PassNamesItsHead",
+        "desc": "A check result lands on the head at completion time.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 11 },
+          { "a": "PrCheckStart", "d": [["running", "{}", "{1}"]] },
+          { "a": "PrPush", "d": [["head", "1", "2"]] },
+          {
+            "a": "PrCheckPass",
+            "d": [
+              ["checked", "{}", "{1}"],
+              ["running", "{1}", "{}"],
+              ["passRec", "{}", "{2}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "push_clears_hold",
+        "inv": "HoldBlocksMerge",
+        "desc": "A push resets the hold.",
+        "div": 2,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 11 },
+          {
+            "a": "PrHold",
+            "d": [
+              ["holdSeen", "FALSE", "TRUE"],
+              ["holdWanted", "FALSE", "TRUE"]
+            ]
+          },
+          {
+            "a": "PrPush",
+            "d": [
+              ["holdSeen", "TRUE", "FALSE"],
+              ["head", "1", "2"]
+            ]
+          },
+          { "a": "PrCheckStart", "d": [["running", "{}", "{2}"]] },
+          {
+            "a": "PrCheckPass",
+            "d": [
+              ["checked", "{}", "{2}"],
+              ["running", "{2}", "{}"],
+              ["passRec", "{}", "{2}"]
+            ]
+          },
+          { "a": "PrReviewStart", "d": [["reviewing", "{}", "{2}"]] },
+          {
+            "a": "PrApprove",
+            "d": [
+              ["approveRec", "{}", "{2}"],
+              ["reviewed", "{}", "{2}"],
+              ["reviewing", "{2}", "{}"]
+            ]
+          },
+          { "a": "PrEnqueue", "d": [["queued", "0", "2"]] },
+          { "a": "PrMerge", "d": [["merged", "0", "2"]] }
+        ]
+      },
+      {
+        "bug": "stale_queue_entry",
+        "inv": "MergedHeadGated",
+        "desc": "A push leaves the PR in the merge queue.",
+        "div": 6,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 11 },
+          { "a": "PrCheckStart", "d": [["running", "{}", "{1}"]] },
+          {
+            "a": "PrCheckPass",
+            "d": [
+              ["checked", "{}", "{1}"],
+              ["running", "{1}", "{}"],
+              ["passRec", "{}", "{1}"]
+            ]
+          },
+          { "a": "PrReviewStart", "d": [["reviewing", "{}", "{1}"]] },
+          {
+            "a": "PrApprove",
+            "d": [
+              ["approveRec", "{}", "{1}"],
+              ["reviewed", "{}", "{1}"],
+              ["reviewing", "{1}", "{}"]
+            ]
+          },
+          { "a": "PrEnqueue", "d": [["queued", "0", "1"]] },
+          { "a": "PrPush", "d": [["head", "1", "2"]] },
+          { "a": "PrMerge", "d": [["merged", "0", "2"]] }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GoSqlAdvisoryLock",
+    "k": 1,
+    "g": "pack",
+    "path": "bazel/tla/packs/GoSqlAdvisoryLock.tla",
+    "vars": 4,
+    "lines": 130,
+    "invs": [
+      "IdleConnHoldsNoLock",
+      "LeaseAcquirableWhenUnowned",
+      "LockDepthAtMostOne",
+      "LockHeldByLeaseHolder",
+      "LockTypeOK",
+      "NoLeaseBesideIdleSession",
+      "OneLeaseHolder"
+    ],
+    "nb": 3,
+    "W": [
+      {
+        "w": "GoSqlAdvisoryLock_witness",
+        "inv": "NoLeaseBesideIdleSession",
+        "goal": "a lease held beside an idle session",
+        "steps": [
+          { "a": "Init", "n": 4 },
+          {
+            "a": "LockCheckout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "LockTry",
+            "d": [
+              ["holdsLease[o1]", "FALSE", "TRUE"],
+              ["lockDepth[s1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "LockCheckout",
+            "d": [
+              ["connState[s2]", "\"closed\"", "\"out\""],
+              ["connOwner[s2]", "NoOwner", "o2"]
+            ]
+          },
+          {
+            "a": "LockClose",
+            "d": [
+              ["connState[s2]", "\"out\"", "\"idle\""],
+              ["connOwner[s2]", "o2", "NoOwner"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "bare_close",
+        "inv": "IdleConnHoldsNoLock",
+        "desc": "Close returns a locked session to the idle pool.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 4 },
+          {
+            "a": "LockCheckout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "LockTry",
+            "d": [
+              ["holdsLease[o1]", "FALSE", "TRUE"],
+              ["lockDepth[s1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "LockClose",
+            "d": [
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["holdsLease[o1]", "TRUE", "FALSE"],
+              ["connOwner[s1]", "o1", "NoOwner"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "bare_close_stacked",
+        "inv": "LockDepthAtMostOne",
+        "desc": "A new owner stacks the lock on the leaked session.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 4 },
+          {
+            "a": "LockCheckout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "LockTry",
+            "d": [
+              ["holdsLease[o1]", "FALSE", "TRUE"],
+              ["lockDepth[s1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "LockClose",
+            "d": [
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["holdsLease[o1]", "TRUE", "FALSE"],
+              ["connOwner[s1]", "o1", "NoOwner"]
+            ]
+          },
+          {
+            "a": "LockCheckout",
+            "d": [
+              ["connState[s1]", "\"idle\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "LockTry",
+            "d": [
+              ["holdsLease[o1]", "FALSE", "TRUE"],
+              ["lockDepth[s1]", "1", "2"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "bare_close_unacquirable",
+        "inv": "LeaseAcquirableWhenUnowned",
+        "desc": "No owner holds the lease and the lock stays taken.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 4 },
+          {
+            "a": "LockCheckout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "LockTry",
+            "d": [
+              ["holdsLease[o1]", "FALSE", "TRUE"],
+              ["lockDepth[s1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "LockClose",
+            "d": [
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["holdsLease[o1]", "TRUE", "FALSE"],
+              ["connOwner[s1]", "o1", "NoOwner"]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "K8sController",
+    "k": 1,
+    "g": "pack",
+    "path": "bazel/tla/packs/K8sController.tla",
+    "vars": 9,
+    "lines": 151,
+    "invs": [
+      "AdoptedIsCurrent",
+      "CtlTypeOK",
+      "NoSecondGenerationReady",
+      "StatusConsistent"
+    ],
+    "nb": 3,
+    "W": [
+      {
+        "w": "K8sController_witness",
+        "inv": "NoSecondGenerationReady",
+        "goal": "a ready second generation",
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "CtlCreate",
+            "d": [
+              ["adopted[n1]", "0", "1"],
+              ["objGen[n1]", "0", "1"],
+              ["nextUid", "1", "2"],
+              ["obj[n1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "CtlSync",
+            "d": [
+              ["cache[n1]", "0", "1"],
+              ["cacheGen[n1]", "0", "1"]
+            ]
+          },
+          { "a": "CtlStatus", "d": [["ready", "FALSE", "TRUE"]] },
+          {
+            "a": "CtlBumpGen",
+            "d": [
+              ["gen", "1", "2"],
+              ["adopted[n1]", "1", "0"]
+            ]
+          },
+          {
+            "a": "CtlDeleteOld",
+            "d": [
+              ["objGen[n1]", "1", "0"],
+              ["obj[n1]", "1", "0"]
+            ]
+          },
+          {
+            "a": "CtlCreate",
+            "d": [
+              ["adopted[n1]", "0", "2"],
+              ["objGen[n1]", "0", "2"],
+              ["nextUid", "2", "3"],
+              ["obj[n1]", "0", "2"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "alias_already_exists",
+        "inv": "AdoptedIsCurrent",
+        "desc": "AlreadyExists counts as a successful create.",
+        "div": 4,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "CtlCreate",
+            "d": [
+              ["adopted[n1]", "0", "1"],
+              ["objGen[n1]", "0", "1"],
+              ["nextUid", "1", "2"],
+              ["obj[n1]", "0", "1"]
+            ]
+          },
+          { "a": "CtlStatus", "d": [["ready", "FALSE", "TRUE"]] },
+          {
+            "a": "CtlBumpGen",
+            "d": [
+              ["gen", "1", "2"],
+              ["adopted[n1]", "1", "0"]
+            ]
+          },
+          { "a": "CtlCreate", "d": [["adopted[n1]", "0", "1"]] }
+        ]
+      },
+      {
+        "bug": "delete_without_uid",
+        "inv": "AdoptedIsCurrent",
+        "desc": "A delete from a stale cache has no UID precondition.",
+        "div": 7,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "CtlCreate",
+            "d": [
+              ["adopted[n1]", "0", "1"],
+              ["objGen[n1]", "0", "1"],
+              ["nextUid", "1", "2"],
+              ["obj[n1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "CtlSync",
+            "d": [
+              ["cache[n1]", "0", "1"],
+              ["cacheGen[n1]", "0", "1"]
+            ]
+          },
+          { "a": "CtlStatus", "d": [["ready", "FALSE", "TRUE"]] },
+          {
+            "a": "CtlBumpGen",
+            "d": [
+              ["gen", "1", "2"],
+              ["adopted[n1]", "1", "0"]
+            ]
+          },
+          {
+            "a": "CtlDeleteOld",
+            "d": [
+              ["objGen[n1]", "1", "0"],
+              ["obj[n1]", "1", "0"]
+            ]
+          },
+          {
+            "a": "CtlCreate",
+            "d": [
+              ["adopted[n1]", "0", "2"],
+              ["objGen[n1]", "0", "2"],
+              ["nextUid", "2", "3"],
+              ["obj[n1]", "0", "2"]
+            ]
+          },
+          {
+            "a": "CtlDeleteOld",
+            "d": [
+              ["objGen[n1]", "2", "0"],
+              ["obj[n1]", "2", "0"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "partial_status",
+        "inv": "StatusConsistent",
+        "desc": "Ready and Degraded change in separate writes.",
+        "div": 1,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "CtlStatusDegradedOnly",
+            "d": [["degraded", "FALSE", "TRUE"]]
+          },
+          {
+            "a": "CtlCreate",
+            "d": [
+              ["adopted[n1]", "0", "1"],
+              ["objGen[n1]", "0", "1"],
+              ["nextUid", "1", "2"],
+              ["obj[n1]", "0", "1"]
+            ]
+          },
+          { "a": "CtlStatusReadyOnly", "d": [["ready", "FALSE", "TRUE"]] }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "PostgresTx",
+    "k": 1,
+    "g": "pack",
+    "path": "bazel/tla/packs/PostgresTx.tla",
+    "vars": 9,
+    "lines": 161,
+    "invs": [
+      "CommittedHasJournal",
+      "DeliveredMeansApplied",
+      "EffectAtMostOnce",
+      "EffectImpliesCommitted",
+      "NoDeduplicatedRetry",
+      "TxTypeOK"
+    ],
+    "nb": 3,
+    "W": [
+      {
+        "w": "PostgresTx_witness",
+        "inv": "NoDeduplicatedRetry",
+        "goal": "a delivered op that was sent twice and applied once",
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "TxCommit",
+            "d": [
+              ["journal[a]", "\"none\"", "\"queued\""],
+              ["dbState[a]", "\"pending\"", "\"done\""]
+            ]
+          },
+          {
+            "a": "TxSend",
+            "d": [
+              ["wire", "{}", "{[op |-> a, key |-> <<a, 0>>]}"],
+              ["sends[a]", "0", "1"]
+            ]
+          },
+          { "a": "TxSend", "d": [["sends[a]", "1", "2"]] },
+          {
+            "a": "TxNext",
+            "d": [
+              ["wire", "{[op |-> a, key |-> <<a, 0>>]}", "{}"],
+              ["effects[a]", "0", "1"],
+              ["acks", "{}", "{a}"],
+              ["seenKeys", "{}", "{<<a, 0>>}"]
+            ]
+          },
+          {
+            "a": "TxAck",
+            "d": [
+              ["journal[a]", "\"queued\"", "\"delivered\""],
+              ["acks", "{a}", "{}"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "fresh_key_retry",
+        "inv": "EffectAtMostOnce",
+        "desc": "Each retry carries a new idempotency key.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "TxCommit",
+            "d": [
+              ["journal[a]", "\"none\"", "\"queued\""],
+              ["dbState[a]", "\"pending\"", "\"done\""]
+            ]
+          },
+          {
+            "a": "TxSend",
+            "d": [
+              ["wire", "{}", "{[op |-> a, key |-> <<a, 0>>]}"],
+              ["sends[a]", "0", "1"]
+            ]
+          },
+          {
+            "a": "TxSend",
+            "d": [
+              [
+                "wire",
+                "{[op |-> a, key |-> <<a, 0>>]}",
+                "{[op |-> a, key |-> <<a, 0>>], [op |-…"
+              ],
+              ["sends[a]", "1", "2"]
+            ]
+          },
+          {
+            "a": "TxNext",
+            "d": [
+              [
+                "wire",
+                "{[op |-> a, key |-> <<a, 0>>], [op |-…",
+                "{[op |-> a, key |-> <<a, 1>>]}"
+              ],
+              ["effects[a]", "0", "1"],
+              ["acks", "{}", "{a}"],
+              ["seenKeys", "{}", "{<<a, 0>>}"]
+            ]
+          },
+          {
+            "a": "TxNext",
+            "d": [
+              ["wire", "{[op |-> a, key |-> <<a, 1>>]}", "{}"],
+              ["effects[a]", "1", "2"],
+              ["seenKeys", "{<<a, 0>>}", "{<<a, 0>>, <<a, 1>>}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "rpc_before_commit",
+        "inv": "EffectImpliesCommitted",
+        "desc": "The RPC leaves before the commit.",
+        "div": 1,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "TxSend",
+            "d": [
+              ["wire", "{}", "{[op |-> a, key |-> <<a, 0>>]}"],
+              ["sends[a]", "0", "1"]
+            ]
+          },
+          {
+            "a": "TxNext",
+            "d": [
+              ["wire", "{[op |-> a, key |-> <<a, 0>>]}", "{}"],
+              ["effects[a]", "0", "1"],
+              ["acks", "{}", "{a}"],
+              ["seenKeys", "{}", "{<<a, 0>>}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "split_commit",
+        "inv": "CommittedHasJournal",
+        "desc": "A crash between the state commit and the journal commit loses the effect.",
+        "div": 1,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "TxCommit",
+            "d": [
+              ["dbState[a]", "\"pending\"", "\"done\""],
+              ["intent[a]", "FALSE", "TRUE"]
+            ]
+          },
+          {
+            "a": "TxCrash",
+            "d": [
+              ["crashes", "0", "1"],
+              ["intent[a]", "TRUE", "FALSE"]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "SubstratePool",
+    "k": 1,
+    "g": "pack",
+    "path": "bazel/tla/packs/SubstratePool.tla",
+    "vars": 6,
+    "lines": 113,
+    "invs": [
+      "CapacityRespected",
+      "NoGoneChildPruned",
+      "NoLostChild",
+      "PoolTypeOK"
+    ],
+    "nb": 3,
+    "W": [
+      {
+        "w": "SubstratePool_witness",
+        "inv": "NoGoneChildPruned",
+        "goal": "a prune that drops a child that is gone",
+        "steps": [
+          { "a": "Init", "n": 6 },
+          {
+            "a": "PoolCreate",
+            "d": [
+              ["exists", "{}", "{c1}"],
+              ["used", "{}", "{c1}"],
+              ["tracked", "{}", "{c1}"],
+              ["young", "{}", "{c1}"]
+            ]
+          },
+          { "a": "PoolChildGone", "d": [["exists", "{c1}", "{}"]] },
+          { "a": "PoolGraceElapse", "d": [["young", "{c1}", "{}"]] },
+          { "a": "PoolList", "d": [["listed", "FALSE", "TRUE"]] },
+          {
+            "a": "PoolPrune",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["tracked", "{c1}", "{}"]
+            ]
+          },
+          {
+            "a": "PoolCreate",
+            "d": [
+              ["exists", "{}", "{c2}"],
+              ["used", "{c1}", "{c1, c2}"],
+              ["tracked", "{}", "{c2}"],
+              ["young", "{}", "{c2}"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "prune_without_grace",
+        "inv": "NoLostChild",
+        "desc": "A stale List snapshot prunes a child created after it.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 6 },
+          { "a": "PoolList", "d": [["listed", "FALSE", "TRUE"]] },
+          {
+            "a": "PoolCreate",
+            "d": [
+              ["exists", "{}", "{c1}"],
+              ["used", "{}", "{c1}"],
+              ["tracked", "{}", "{c1}"],
+              ["young", "{}", "{c1}"]
+            ]
+          },
+          {
+            "a": "PoolPrune",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["tracked", "{c1}", "{}"],
+              ["young", "{c1}", "{}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "short_grace",
+        "inv": "NoLostChild",
+        "desc": "The grace window ends before the stale snapshot is used.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 6 },
+          { "a": "PoolList", "d": [["listed", "FALSE", "TRUE"]] },
+          {
+            "a": "PoolCreate",
+            "d": [
+              ["exists", "{}", "{c1}"],
+              ["used", "{}", "{c1}"],
+              ["tracked", "{}", "{c1}"],
+              ["young", "{}", "{c1}"]
+            ]
+          },
+          { "a": "PoolGraceElapse", "d": [["young", "{c1}", "{}"]] },
+          {
+            "a": "PoolPrune",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["tracked", "{c1}", "{}"]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "reaper_lease",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/internal/reaper/specs/reaper_lease.tla",
+    "vars": 3,
+    "lines": 125,
+    "invs": [
+      "CurrentEpochHoldsLock",
+      "IdleConnHoldsNoLock",
+      "LeaseAcquirableWhenUnowned",
+      "LockDepthAtMostOne",
+      "LockHeldByLeaseHolder",
+      "NoLeaseAfterRelease",
+      "OneLeaseHolder",
+      "TypeOK"
+    ],
+    "nb": 3,
+    "W": [
+      {
+        "w": "reaper_lease_witness",
+        "inv": "NoLeaseAfterRelease",
+        "goal": "a second lease on another session after a full release",
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "Checkout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "Acquire",
+            "d": [
+              ["tried[o1]", "FALSE", "TRUE"],
+              ["leaseEpoch[o1]", "0", "1"],
+              ["epoch", "0", "1"],
+              ["holdsLease[o1]", "FALSE", "TRUE"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Unlock",
+            "d": [
+              ["leaseEpoch[o1]", "1", "0"],
+              ["holdsLease[o1]", "TRUE", "FALSE"],
+              ["lockDepth[s1]", "1", "0"]
+            ]
+          },
+          {
+            "a": "Close",
+            "d": [
+              ["tried[o1]", "TRUE", "FALSE"],
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["connOwner[s1]", "o1", "NoOwner"]
+            ]
+          },
+          {
+            "a": "Checkout",
+            "d": [
+              ["connState[s2]", "\"closed\"", "\"out\""],
+              ["connOwner[s2]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "Acquire",
+            "d": [
+              ["tried[o1]", "FALSE", "TRUE"],
+              ["leaseEpoch[o1]", "0", "2"],
+              ["epoch", "1", "2"],
+              ["holdsLease[o1]", "FALSE", "TRUE"]
+            ],
+            "m": 1
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "bare_close",
+        "inv": "IdleConnHoldsNoLock",
+        "desc": "Close returns a locked session to the idle pool.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "Checkout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "Acquire",
+            "d": [
+              ["tried[o1]", "FALSE", "TRUE"],
+              ["leaseEpoch[o1]", "0", "1"],
+              ["epoch", "0", "1"],
+              ["holdsLease[o1]", "FALSE", "TRUE"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Close",
+            "d": [
+              ["tried[o1]", "TRUE", "FALSE"],
+              ["leaseEpoch[o1]", "1", "0"],
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["holdsLease[o1]", "TRUE", "FALSE"]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "bare_close_stacked",
+        "inv": "LockDepthAtMostOne",
+        "desc": "The next TryLease stacks the lock on the leaked session.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "Checkout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "Acquire",
+            "d": [
+              ["tried[o1]", "FALSE", "TRUE"],
+              ["leaseEpoch[o1]", "0", "1"],
+              ["epoch", "0", "1"],
+              ["holdsLease[o1]", "FALSE", "TRUE"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Close",
+            "d": [
+              ["tried[o1]", "TRUE", "FALSE"],
+              ["leaseEpoch[o1]", "1", "0"],
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["holdsLease[o1]", "TRUE", "FALSE"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Checkout",
+            "d": [
+              ["connState[s1]", "\"idle\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "Acquire",
+            "d": [
+              ["tried[o1]", "FALSE", "TRUE"],
+              ["leaseEpoch[o1]", "0", "2"],
+              ["epoch", "1", "2"],
+              ["holdsLease[o1]", "FALSE", "TRUE"]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "bare_close_unacquirable",
+        "inv": "LeaseAcquirableWhenUnowned",
+        "desc": "No owner holds a Lease and the lock stays taken.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "Checkout",
+            "d": [
+              ["connState[s1]", "\"closed\"", "\"out\""],
+              ["connOwner[s1]", "NoOwner", "o1"]
+            ]
+          },
+          {
+            "a": "Acquire",
+            "d": [
+              ["tried[o1]", "FALSE", "TRUE"],
+              ["leaseEpoch[o1]", "0", "1"],
+              ["epoch", "0", "1"],
+              ["holdsLease[o1]", "FALSE", "TRUE"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Close",
+            "d": [
+              ["tried[o1]", "TRUE", "FALSE"],
+              ["leaseEpoch[o1]", "1", "0"],
+              ["connState[s1]", "\"out\"", "\"idle\""],
+              ["holdsLease[o1]", "TRUE", "FALSE"]
+            ],
+            "m": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "admission",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/admission/admission.tla",
+    "vars": 10,
+    "lines": 188,
+    "invs": [
+      "BlockerUnchanged",
+      "NoEarlyStart",
+      "NoUnsafeStart",
+      "StartResolves",
+      "TypeOK"
+    ],
+    "nb": 3,
+    "W": [
+      {
+        "w": "admission_witness",
+        "inv": "NoEarlyStart",
+        "goal": "a run that started while a blocker's Activate follow-up was still open",
+        "steps": [
+          { "a": "Init", "n": 10 },
+          {
+            "a": "Merge",
+            "d": [
+              ["col[b1]", "\"started\"", "\"completed\""],
+              ["pr[b1]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["follow[b2]", "\"none\"", "\"open\""],
+              ["pr[b2]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "Pass",
+            "d": [
+              ["dep", "\"held\"", "\"started\""],
+              ["early", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "ignore_human",
+        "inv": "NoUnsafeStart",
+        "desc": "A human or needs-human label does not hold the run.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 10 },
+          {
+            "a": "Merge",
+            "d": [
+              ["col[b1]", "\"started\"", "\"completed\""],
+              ["pr[b1]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["follow[b2]", "\"none\"", "\"open\""],
+              ["pr[b2]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "Pass",
+            "d": [
+              ["dep", "\"held\"", "\"started\""],
+              ["early", "FALSE", "TRUE"],
+              ["unsafe", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "ignore_open_pr",
+        "inv": "NoUnsafeStart",
+        "desc": "An open follow-up releases the run even when a new PR for the blocker is open.",
+        "div": 4,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 10 },
+          {
+            "a": "Merge",
+            "d": [
+              ["col[b1]", "\"started\"", "\"completed\""],
+              ["pr[b1]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["follow[b2]", "\"none\"", "\"open\""],
+              ["pr[b2]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "OpenPR",
+            "d": [
+              ["flips[b2]", "0", "1"],
+              ["pr[b2]", "\"merged\"", "\"open\""]
+            ]
+          },
+          {
+            "a": "Pass",
+            "d": [
+              ["dep", "\"held\"", "\"started\""],
+              ["early", "FALSE", "TRUE"],
+              ["unsafe", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "wait_activation",
+        "inv": "StartResolves",
+        "desc": "The behaviour before HOME-1741. The run waits until each blocker is Done, so a merged blocker whose activation nobody completes holds it forever.",
+        "div": 3,
+        "dr": 1,
+        "steps": [
+          { "a": "Init", "n": 10 },
+          {
+            "a": "Merge",
+            "d": [
+              ["col[b1]", "\"started\"", "\"completed\""],
+              ["pr[b1]", "\"open\"", "\"merged\""]
+            ]
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["follow[b2]", "\"none\"", "\"open\""],
+              ["pr[b2]", "\"open\"", "\"merged\""]
+            ]
+          },
+          { "a": "Pass", "d": [["stall", "0", "1"]] },
+          { "a": "Pass", "d": [["stall", "1", "2"]] }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "escaped_defects",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/escaped_defects/escaped_defects.tla",
+    "vars": 15,
+    "lines": 305,
+    "invs": [
+      "AtMostOneCase",
+      "CompleteMatchesMain",
+      "LapseOnlyShown",
+      "NoCaseInRatedWeek",
+      "NoCaseWithoutConfirmed",
+      "OneRowPerDefect",
+      "OnlyFixesConfirmed",
+      "RateOnlyWhenComplete",
+      "TypeOK"
+    ],
+    "nb": 9,
+    "W": [
+      {
+        "w": "escaped_defects_witness",
+        "inv": "NoCaseInRatedWeek",
+        "goal": "a rated week whose defect has a case",
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "2"],
+              ["upto[o1]", "0", "2"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "0", "1"],
+              ["rule[<<o1, k1>>]", "\"none\"", "\"candidate\""],
+              ["rowDay[<<o1, k1>>]", "0", "1"]
+            ]
+          },
+          {
+            "a": "Report",
+            "d": [
+              [
+                "snap",
+                "[rate |-> -1, listed |-> {}]",
+                "[rate |-> -1, listed |-> {<<o1, k1>>}]"
+              ],
+              ["shown", "{}", "{<<o1, k1>>}"]
+            ]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o1]", "2", "-1"],
+              ["checked[o1]", "0", "2"],
+              ["inflight[o1]", "\"recorded\"", "\"idle\""]
+            ]
+          },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o2]", "-1", "2"],
+              ["upto[o2]", "0", "2"],
+              ["inflight[o2]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [["inflight[o2]", "\"begun\"", "\"recorded\""]]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o2]", "2", "-1"],
+              ["checked[o2]", "0", "2"],
+              ["inflight[o2]", "\"recorded\"", "\"idle\""]
+            ]
+          },
+          {
+            "a": "Propose",
+            "d": [["judged[<<o1, k1>>]", "\"pending\"", "\"proposed\""]]
+          },
+          {
+            "a": "Report",
+            "d": [
+              [
+                "snap",
+                "[rate |-> -1, listed |-> {<<o1, k1>>}]",
+                "[rate |-> 1, listed |-> {}]"
+              ]
+            ]
+          },
+          { "a": "AddCase", "d": [["cases[<<o1, k1>>]", "0", "1"]] }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "advance_first",
+        "inv": "CompleteMatchesMain",
+        "desc": "The cursor moves before the record, so a crash loses fixes.",
+        "div": 7,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "2"],
+              ["upto[o1]", "0", "2"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o1]", "2", "-1"],
+              ["checked[o1]", "0", "2"],
+              ["inflight[o1]", "\"begun\"", "\"advanced\""]
+            ]
+          },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o2]", "-1", "2"],
+              ["upto[o2]", "0", "2"],
+              ["inflight[o2]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o2]", "2", "-1"],
+              ["checked[o2]", "0", "2"],
+              ["inflight[o2]", "\"begun\"", "\"advanced\""]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "case_twice",
+        "inv": "AtMostOneCase",
+        "desc": "A coder adds a case when one exists.",
+        "div": 8,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "1"],
+              ["upto[o1]", "0", "1"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "0", "1"],
+              ["rule[<<o1, k1>>]", "\"none\"", "\"candidate\""],
+              ["rowDay[<<o1, k1>>]", "0", "1"]
+            ]
+          },
+          {
+            "a": "Report",
+            "d": [
+              [
+                "snap",
+                "[rate |-> -1, listed |-> {}]",
+                "[rate |-> -1, listed |-> {<<o1, k1>>}]"
+              ],
+              ["shown", "{}", "{<<o1, k1>>}"]
+            ]
+          },
+          {
+            "a": "Propose",
+            "d": [["judged[<<o1, k1>>]", "\"pending\"", "\"proposed\""]]
+          },
+          { "a": "AddCase", "d": [["cases[<<o1, k1>>]", "0", "1"]] },
+          { "a": "AddCase", "d": [["cases[<<o1, k1>>]", "1", "2"]] }
+        ]
+      },
+      {
+        "bug": "case_unconfirmed",
+        "inv": "NoCaseWithoutConfirmed",
+        "desc": "A coder adds a case for a listed defect without a proposal.",
+        "div": 6,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "1"],
+              ["upto[o1]", "0", "1"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "0", "1"],
+              ["rule[<<o1, k1>>]", "\"none\"", "\"candidate\""],
+              ["rowDay[<<o1, k1>>]", "0", "1"]
+            ]
+          },
+          {
+            "a": "Report",
+            "d": [
+              [
+                "snap",
+                "[rate |-> -1, listed |-> {}]",
+                "[rate |-> -1, listed |-> {<<o1, k1>>}]"
+              ],
+              ["shown", "{}", "{<<o1, k1>>}"]
+            ]
+          },
+          { "a": "AddCase", "d": [["cases[<<o1, k1>>]", "0", "1"]] }
+        ]
+      },
+      {
+        "bug": "lapse_unshown",
+        "inv": "LapseOnlyShown",
+        "desc": "A candidate lapses before a snapshot shows it, so it leaves the rate unseen.",
+        "div": 5,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "1"],
+              ["upto[o1]", "0", "1"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "0", "1"],
+              ["rule[<<o1, k1>>]", "\"none\"", "\"candidate\""],
+              ["rowDay[<<o1, k1>>]", "0", "1"]
+            ]
+          },
+          {
+            "a": "Lapse",
+            "d": [["judged[<<o1, k1>>]", "\"pending\"", "\"lapsed\""]]
+          }
+        ]
+      },
+      {
+        "bug": "no_lag",
+        "inv": "CompleteMatchesMain",
+        "desc": "The scan reads up to the clock, so a fix that reaches main late is lost.",
+        "div": 8,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "2"],
+              ["upto[o1]", "0", "2"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [["inflight[o1]", "\"begun\"", "\"recorded\""]]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o1]", "2", "-1"],
+              ["checked[o1]", "0", "2"],
+              ["inflight[o1]", "\"recorded\"", "\"idle\""]
+            ]
+          },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o2]", "-1", "2"],
+              ["upto[o2]", "0", "2"],
+              ["inflight[o2]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [["inflight[o2]", "\"begun\"", "\"recorded\""]]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o2]", "2", "-1"],
+              ["checked[o2]", "0", "2"],
+              ["inflight[o2]", "\"recorded\"", "\"idle\""]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "no_unique_key",
+        "inv": "OneRowPerDefect",
+        "desc": "A replayed scan inserts a second row for one defect.",
+        "div": 7,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "1"],
+              ["upto[o1]", "0", "1"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "0", "1"],
+              ["rule[<<o1, k1>>]", "\"none\"", "\"revert\""],
+              ["rowDay[<<o1, k1>>]", "0", "1"]
+            ]
+          },
+          { "a": "Crash", "d": [["inflight[o1]", "\"recorded\"", "\"idle\""]] },
+          { "a": "Begin", "d": [["inflight[o1]", "\"idle\"", "\"begun\""]] },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "1", "2"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "page_to_bound",
+        "inv": "CompleteMatchesMain",
+        "desc": "After a page that ended below the bound, the cursor moves to the bound, so the fixes after the page are never read.",
+        "div": 9,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "2"],
+              ["upto[o1]", "0", "1"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [["inflight[o1]", "\"begun\"", "\"recorded\""]]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o1]", "2", "-1"],
+              ["checked[o1]", "0", "2"],
+              ["inflight[o1]", "\"recorded\"", "\"idle\""]
+            ]
+          },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o2]", "-1", "2"],
+              ["upto[o2]", "0", "1"],
+              ["inflight[o2]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [["inflight[o2]", "\"begun\"", "\"recorded\""]]
+          },
+          {
+            "a": "Advance",
+            "d": [
+              ["bound[o2]", "2", "-1"],
+              ["checked[o2]", "0", "2"],
+              ["inflight[o2]", "\"recorded\"", "\"idle\""]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "revert_counted",
+        "inv": "OnlyFixesConfirmed",
+        "desc": "A revert is stored as a candidate, so change failure counts twice.",
+        "div": 6,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Begin",
+            "d": [
+              ["bound[o1]", "-1", "1"],
+              ["upto[o1]", "0", "1"],
+              ["inflight[o1]", "\"idle\"", "\"begun\""]
+            ]
+          },
+          {
+            "a": "Record",
+            "d": [
+              ["inflight[o1]", "\"begun\"", "\"recorded\""],
+              ["rows[<<o1, k1>>]", "0", "1"],
+              ["rule[<<o1, k1>>]", "\"none\"", "\"candidate\""],
+              ["rowDay[<<o1, k1>>]", "0", "1"]
+            ]
+          },
+          {
+            "a": "Report",
+            "d": [
+              [
+                "snap",
+                "[rate |-> -1, listed |-> {}]",
+                "[rate |-> -1, listed |-> {<<o1, k1>>}]"
+              ],
+              ["shown", "{}", "{<<o1, k1>>}"]
+            ]
+          },
+          {
+            "a": "Propose",
+            "d": [["judged[<<o1, k1>>]", "\"pending\"", "\"proposed\""]]
+          }
+        ]
+      },
+      {
+        "bug": "zero_open",
+        "inv": "RateOnlyWhenComplete",
+        "desc": "An open window reports a rate, often zero.",
+        "div": 1,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          {
+            "a": "Report",
+            "d": [
+              [
+                "snap",
+                "[rate |-> -1, listed |-> {}]",
+                "[rate |-> 0, listed |-> {}]"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fix_verdict",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/fix_verdict/fix_verdict.tla",
+    "vars": 18,
+    "lines": 352,
+    "invs": [
+      "LowSampleInconclusive",
+      "NoAcceptedVerdict",
+      "NoEarlyVerdict",
+      "NoRefileWhilePending",
+      "OneVerdictWrite",
+      "RejectedNeedsNewCause",
+      "RevertedIsRejected",
+      "SupersededIsInconclusive",
+      "TypeOK",
+      "VerdictFinal",
+      "VerdictNeedsRollout",
+      "WindowFromRollout"
+    ],
+    "nb": 11,
+    "W": [
+      {
+        "w": "fix_verdict_witness",
+        "inv": "NoAcceptedVerdict",
+        "goal": "an accepted fix",
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Traffic", "d": [["sample[a]", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "4"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "blind_write",
+        "inv": "OneVerdictWrite",
+        "desc": "The verdict update has no verdict IS NULL condition.",
+        "div": 13,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Revert", "d": [["revertedAt[a]", "-1", "2"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p2]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "4"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "2", "3"],
+              ["writes[a]", "1", "2"],
+              [
+                "poll[p2]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ],
+              ["decidedSeq[a]", "1", "2"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "early_verdict",
+        "inv": "NoEarlyVerdict",
+        "desc": "A poll decides before the window ends and settles.",
+        "div": 8,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Revert", "d": [["revertedAt[a]", "-1", "1"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "1"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          }
+        ]
+      },
+      {
+        "bug": "ignore_revert",
+        "inv": "RevertedIsRejected",
+        "desc": "Classification ignores a revert in the window.",
+        "div": 11,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Revert", "d": [["revertedAt[a]", "-1", "2"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"inconclusive\", we …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "4"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"inconclusive\", we …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          }
+        ]
+      },
+      {
+        "bug": "ignore_supersede",
+        "inv": "SupersededIsInconclusive",
+        "desc": "Classification ignores another fix that rolled out in the window.",
+        "div": 16,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "1"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "2"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "4"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "2"]
+            ]
+          },
+          { "a": "Traffic", "d": [["sample[a]", "0", "1"]] },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "1", "2"],
+              ["cause[c]", "\"-\"", "c1"],
+              ["filedAt[c]", "-1", "2"],
+              ["filedSeq[c]", "-1", "1"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[c]", "\"filed\"", "\"merged\""],
+              ["mergedAt[c]", "-1", "2"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          { "a": "Deploy", "d": [["deployedAt[c]", "-1", "3"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          { "a": "Tick", "d": [["now", "4", "5"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[c]", "-1", "5"],
+              ["st[c]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[c]", "-1", "3"]
+            ]
+          },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "2", "3"],
+              ["decidedAt[a]", "-1", "5"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          }
+        ]
+      },
+      {
+        "bug": "merge_start",
+        "inv": "WindowFromRollout",
+        "desc": "The window starts at the merge.",
+        "div": 6,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "1"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "2"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "no_cause_check",
+        "inv": "RejectedNeedsNewCause",
+        "desc": "Filing ignores the causes of rejected verdicts.",
+        "div": 12,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Revert", "d": [["revertedAt[a]", "-1", "2"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "4"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "2", "3"],
+              ["cause[b]", "\"-\"", "c1"],
+              ["filedAt[b]", "-1", "4"],
+              ["filedSeq[b]", "-1", "2"]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "no_pending_check",
+        "inv": "NoRefileWhilePending",
+        "desc": "Filing ignores a pending verdict of the fingerprint.",
+        "div": 3,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "1"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "1", "2"],
+              ["cause[b]", "\"-\"", "c1"],
+              ["filedAt[b]", "-1", "1"],
+              ["filedSeq[b]", "-1", "1"]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "no_sample_check",
+        "inv": "LowSampleInconclusive",
+        "desc": "Classification measures a window with too few merged PRs.",
+        "div": 12,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          { "a": "Tick", "d": [["now", "4", "5"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Extend", "d": [["windowEnd[a]", "3", "4"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "5"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          }
+        ]
+      },
+      {
+        "bug": "reopen",
+        "inv": "VerdictFinal",
+        "desc": "A later poll decides a decided fix again and overwrites its verdict.",
+        "div": 13,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Deploy", "d": [["deployedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "3"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "1"]
+            ]
+          },
+          { "a": "Traffic", "d": [["sample[a]", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          { "a": "Tick", "d": [["now", "3", "4"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "4"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"accepted\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "2", "3"],
+              ["writes[a]", "1", "2"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ],
+              ["decidedSeq[a]", "1", "2"]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "skip_rollout",
+        "inv": "VerdictNeedsRollout",
+        "desc": "The step starts the window without a deployment of the fix.",
+        "div": 9,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "File",
+            "d": [
+              ["seq", "0", "1"],
+              ["cause[a]", "\"-\"", "c1"],
+              ["filedAt[a]", "-1", "0"],
+              ["filedSeq[a]", "-1", "0"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Merge",
+            "d": [
+              ["st[a]", "\"filed\"", "\"merged\""],
+              ["mergedAt[a]", "-1", "0"]
+            ]
+          },
+          {
+            "a": "Verify",
+            "d": [
+              ["windowEnd[a]", "-1", "2"],
+              ["st[a]", "\"merged\"", "\"observing\""],
+              ["rolloutAt[a]", "-1", "0"]
+            ]
+          },
+          { "a": "Tick", "d": [["now", "0", "1"]] },
+          { "a": "Tick", "d": [["now", "1", "2"]] },
+          { "a": "Revert", "d": [["revertedAt[a]", "-1", "1"]] },
+          { "a": "Tick", "d": [["now", "2", "3"]] },
+          {
+            "a": "Compute",
+            "d": [
+              [
+                "poll[p1]",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …"
+              ]
+            ]
+          },
+          {
+            "a": "Write",
+            "d": [
+              ["seq", "1", "2"],
+              ["decidedAt[a]", "-1", "3"],
+              ["writes[a]", "0", "1"],
+              [
+                "poll[p1]",
+                "[fix |-> a, v |-> \"rejected\", we |-> …",
+                "[fix |-> \"none\", v |-> \"\", we |-> -1]"
+              ]
+            ],
+            "m": 4
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "merge_queue",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/merge_queue/merge_queue.tla",
+    "vars": 16,
+    "lines": 312,
+    "invs": [
+      "GreenHeadProgress",
+      "NoMergeAfterRequeue",
+      "NoSilentPark",
+      "NoStuckStalePR",
+      "QueuedHeadGreen",
+      "RequeueBounded",
+      "StoppedNeverEnqueued",
+      "TypeOK"
+    ],
+    "nb": 1,
+    "W": [
+      {
+        "w": "merge_queue_witness",
+        "inv": "NoMergeAfterRequeue",
+        "goal": "a merge of a head that the connector re-queued",
+        "steps": [
+          { "a": "Init", "n": 16 },
+          { "a": "CIDone", "d": [["ci", "\"pending\"", "\"green\""]] },
+          { "a": "ReviewDone", "d": [["rv", "\"pending\"", "\"green\""]] },
+          { "a": "Enqueue", "d": [["queue", "\"out\"", "\"in\""]] },
+          {
+            "a": "QueueRemove",
+            "d": [
+              ["removal", "\"none\"", "\"infra\""],
+              ["queue", "\"in\"", "\"out\""]
+            ]
+          },
+          {
+            "a": "Requeue",
+            "d": [
+              ["requeues", "0", "1"],
+              ["removal", "\"infra\"", "\"none\""],
+              ["queue", "\"out\"", "\"in\""]
+            ]
+          },
+          {
+            "a": "QueueMerge",
+            "d": [
+              ["merged", "FALSE", "TRUE"],
+              ["queue", "\"in\"", "\"out\""]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "bar_head",
+        "inv": "NoSilentPark",
+        "desc": "A removed head is barred, and a round that pushes nothing parks the PR with no alert.",
+        "div": 6,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 16 },
+          { "a": "CIDone", "d": [["ci", "\"pending\"", "\"green\""]] },
+          { "a": "ReviewDone", "d": [["rv", "\"pending\"", "\"green\""]] },
+          { "a": "Enqueue", "d": [["queue", "\"out\"", "\"in\""]] },
+          {
+            "a": "QueueRemove",
+            "d": [
+              ["removal", "\"none\"", "\"ci\""],
+              ["queue", "\"in\"", "\"out\""]
+            ]
+          },
+          {
+            "a": "Eject",
+            "d": [
+              ["removal", "\"ci\"", "\"none\""],
+              ["acted", "FALSE", "TRUE"],
+              ["barred", "FALSE", "TRUE"],
+              ["round", "\"none\"", "\"review\""]
+            ],
+            "m": 1
+          },
+          { "a": "CoderIdle", "d": [["round", "\"review\"", "\"none\""]] }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "recovery_hold",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/recovery_hold.tla",
+    "vars": 7,
+    "lines": 232,
+    "invs": ["FencedResolves", "NoAutoRelease", "NoUnfencedRelease", "TypeOK"],
+    "nb": 3,
+    "W": [
+      {
+        "w": "recovery_hold_witness",
+        "inv": "NoAutoRelease",
+        "goal": "a hold the connector released",
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Elapse", "d": [["elapsed[h2]", "FALSE", "TRUE"]] },
+          {
+            "a": "AutoAttest",
+            "d": [
+              ["state[h2]", "\"pending\"", "\"released\""],
+              ["released", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "attest_idle",
+        "inv": "NoUnfencedRelease",
+        "desc": "An idle-looking lifecycle session releases the hold, as the first draft of HOME-1557 did. A crashed actor hidden by a revert still runs.",
+        "div": 2,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Elapse", "d": [["elapsed[h2]", "FALSE", "TRUE"]] },
+          {
+            "a": "AutoAttest",
+            "d": [
+              ["state[h2]", "\"pending\"", "\"released\""],
+              ["released", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "no_auto_attest",
+        "inv": "FencedResolves",
+        "desc": "Only an operator releases a hold, as before HOME-1557. A fenced hold then waits without bound.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Elapse", "d": [["elapsed[h2]", "FALSE", "TRUE"]] },
+          { "a": "AutoAttest", "d": [["stall[h2]", "0", "1"]] },
+          { "a": "AutoAttest", "d": [["stall[h2]", "1", "2"]] },
+          { "a": "AutoAttest", "d": [["stall[h2]", "2", "3"]] }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "review_round",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/review_round.tla",
+    "vars": 15,
+    "lines": 55,
+    "invs": ["INVARIANT", "NoRetryPush", "ParkedPR", "TreeBudget"],
+    "nb": 0,
+    "W": [
+      {
+        "w": "review_round_witness",
+        "inv": "NoRetryPush",
+        "goal": "a retry push",
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "Round",
+            "d": [
+              ["state", "\"waiting\"", "\"running\""],
+              ["acted", "{}", "{0}"],
+              ["rounds", "0", "1"]
+            ]
+          },
+          {
+            "a": "NoEffect",
+            "d": [
+              ["state", "\"running\"", "\"parked\""],
+              ["remaining", "1", "0"]
+            ]
+          },
+          {
+            "a": "Retry",
+            "d": [
+              ["state", "\"parked\"", "\"running\""],
+              ["rounds", "1", "2"],
+              ["retries", "0", "1"]
+            ]
+          },
+          {
+            "a": "Push",
+            "d": [
+              ["state", "\"running\"", "\"same_tree\""],
+              ["head", "0", "1"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": []
+  },
+  {
+    "id": "session_merge",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/session_merge/session_merge.tla",
+    "vars": 18,
+    "lines": 280,
+    "invs": [
+      "HumanUnchanged",
+      "MergedResolves",
+      "MovedOnce",
+      "NoDoneWhilePending",
+      "NoPeriodicHeal",
+      "RelatedUnchanged",
+      "SessionWorkCloses",
+      "TypeOK"
+    ],
+    "nb": 7,
+    "W": [
+      {
+        "w": "session_merge_witness",
+        "inv": "NoPeriodicHeal",
+        "goal": "a merge that only a periodic scan heals",
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Pass", "d": [["started", "FALSE", "TRUE"]] },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["healed", "FALSE", "TRUE"],
+              ["moves[i1]", "0", "1"],
+              ["row[i1]", "\"none\"", "\"done\""],
+              ["st[i1]", "\"open\"", "\"done\""]
+            ],
+            "m": 1
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "ignore_activation",
+        "inv": "NoDoneWhilePending",
+        "desc": "Done over an open activation step.",
+        "div": 2,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["bad", "{}", "{\"pending\"}"],
+              ["moves[i1]", "0", "1"],
+              ["row[i1]", "\"none\"", "\"done\""],
+              ["st[i1]", "\"open\"", "\"done\""]
+            ],
+            "m": 2
+          }
+        ]
+      },
+      {
+        "bug": "ignore_human",
+        "inv": "HumanUnchanged",
+        "desc": "No ownership guard.",
+        "div": 2,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["bad", "{}", "{\"human\"}"],
+              ["moves[i1]", "0", "1"],
+              ["row[i1]", "\"none\"", "\"done\""],
+              ["st[i1]", "\"open\"", "\"done\""]
+            ],
+            "m": 2
+          }
+        ]
+      },
+      {
+        "bug": "joe_any_author",
+        "inv": "HumanUnchanged",
+        "desc": "Joe's assignment is session work whoever wrote the PR.",
+        "div": 2,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["bad", "{}", "{\"human\"}"],
+              ["moves[i1]", "0", "1"],
+              ["row[i1]", "\"none\"", "\"done\""],
+              ["st[i1]", "\"open\"", "\"done\""]
+            ],
+            "m": 2
+          }
+        ]
+      },
+      {
+        "bug": "joe_protected",
+        "inv": "SessionWorkCloses",
+        "desc": "Joe's assignment protects the issue even on his own PR, as before HOME-1706.",
+        "div": 2,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["bad", "{}", "{\"wrongskip\"}"],
+              ["row[i1]", "\"none\"", "\"skipped\""],
+              ["via[i1]", "\"none\"", "\"start\""],
+              ["started", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "no_dedupe",
+        "inv": "MovedOnce",
+        "desc": "A repeated event queues a settled pair again.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["moves[i1]", "0", "1"],
+              ["row[i1]", "\"none\"", "\"done\""],
+              ["st[i1]", "\"open\"", "\"done\""],
+              ["via[i1]", "\"none\"", "\"start\""]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Reopen",
+            "d": [
+              ["reopens[i1]", "0", "1"],
+              ["st[i1]", "\"done\"", "\"open\""]
+            ]
+          },
+          {
+            "a": "Pass",
+            "d": [
+              ["bad", "{}", "{\"twice\"}"],
+              ["healed", "FALSE", "TRUE"],
+              ["moves[i1]", "1", "2"],
+              ["st[i1]", "\"open\"", "\"done\""]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "no_scan",
+        "inv": "MergedResolves",
+        "desc": "The connector scans at start and on merged-PR facts only. A lost webhook strands the issue.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "Pass", "d": [["started", "FALSE", "TRUE"]] },
+          { "a": "Merge", "d": [["merged[i1]", "FALSE", "TRUE"]] },
+          {
+            "a": "Pass",
+            "d": [
+              ["stall[i1]", "0", "1"],
+              ["timer", "0", "1"]
+            ]
+          },
+          { "a": "Pass", "d": [["stall[i1]", "1", "2"]] }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "session_slots",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/session_slots.tla",
+    "vars": 18,
+    "lines": 374,
+    "invs": [
+      "NoFreshSession",
+      "NoHealedSession",
+      "NoSendToFenced",
+      "SlotProgresses",
+      "SlotsWithinCap",
+      "TypeOK",
+      "WedgeResolves"
+    ],
+    "nb": 4,
+    "W": [
+      {
+        "w": "session_slots_heal_witness",
+        "inv": "NoHealedSession",
+        "goal": "a session the healer reverted",
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "Crash",
+            "d": [
+              ["wedges", "0", "1"],
+              ["claim[<<r1, 0>>]", "FALSE", "TRUE"],
+              ["ks[<<r1, 0>>]", "\"ready\"", "\"crashed\""]
+            ]
+          },
+          {
+            "a": "HealPass",
+            "d": [
+              ["healed", "FALSE", "TRUE"],
+              ["claim[<<r1, 0>>]", "TRUE", "FALSE"],
+              ["ks[<<r1, 0>>]", "\"crashed\"", "\"ready\""]
+            ]
+          }
+        ]
+      },
+      {
+        "w": "session_slots_witness",
+        "inv": "NoFreshSession",
+        "goal": "a fresh session",
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "step", "d": [["rs[r1]", "\"waiting\"", "\"busy\""]] },
+          { "a": "step", "d": [["turn[r1]", "\"none\"", "\"running\""]] },
+          { "a": "step", "d": [["turn[r1]", "\"running\"", "\"stuck\""]] },
+          {
+            "a": "step",
+            "d": [
+              ["sess[r1]", "<<r1, 0>>", "<<r1, 1>>"],
+              ["retries[r1]", "0", "1"],
+              ["gen[r1]", "0", "1"],
+              ["turn[r1]", "\"stuck\"", "\"none\""]
+            ],
+            "m": 2
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "no_healer",
+        "inv": "WedgeResolves",
+        "desc": "No runbook owner reverts a wedged session, as before HOME-1536. A scale-down during a suspend then wedges a session that nobody reverts or pages.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "Crash",
+            "d": [
+              ["wedges", "0", "1"],
+              ["claim[<<r1, 0>>]", "FALSE", "TRUE"],
+              ["ks[<<r1, 0>>]", "\"ready\"", "\"crashed\""]
+            ]
+          },
+          { "a": "HealPass", "d": [["passes[<<r1, 0>>]", "0", "1"]] },
+          { "a": "HealPass", "d": [["passes[<<r1, 0>>]", "1", "2"]] },
+          { "a": "HealPass", "d": [["passes[<<r1, 0>>]", "2", "3"]] }
+        ]
+      },
+      {
+        "bug": "pool_only_atelet",
+        "inv": "SlotProgresses",
+        "desc": "First sessions may sit on a node with no atelet, as after the agent pool change. The force delete of a stuck turn there fails forever.",
+        "div": 8,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          { "a": "step", "d": [["atelet[<<r1, 0>>]", "TRUE", "FALSE"]] },
+          { "a": "step", "d": [["rs[r1]", "\"waiting\"", "\"busy\""]] },
+          { "a": "step", "d": [["turn[r1]", "\"none\"", "\"running\""]] },
+          { "a": "step", "d": [["turn[r1]", "\"running\"", "\"stuck\""]] },
+          {
+            "a": "step",
+            "d": [
+              ["stall[r1]", "0", "1"],
+              ["ks[<<r1, 0>>]", "\"ready\"", "\"deleting\""]
+            ]
+          },
+          { "a": "step", "d": [["stall[r1]", "1", "2"]] },
+          { "a": "step", "d": [["stall[r1]", "2", "3"]] },
+          { "a": "step", "d": [["stall[r1]", "3", "4"]] }
+        ]
+      },
+      {
+        "bug": "same_session_retry",
+        "inv": "SlotProgresses",
+        "desc": "The engineering retry after a refused budget goes to the same session, as before HOME-1516.",
+        "div": 6,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "Crash",
+            "d": [
+              ["wedges", "0", "1"],
+              ["claim[<<r1, 0>>]", "FALSE", "TRUE"],
+              ["ks[<<r1, 0>>]", "\"ready\"", "\"lost\""]
+            ]
+          },
+          { "a": "step", "d": [["rs[r1]", "\"waiting\"", "\"busy\""]] },
+          {
+            "a": "step",
+            "d": [
+              ["stall[r1]", "0", "1"],
+              ["refused[r1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "step",
+            "d": [
+              ["claim[<<r1, 0>>]", "TRUE", "FALSE"],
+              ["stall[r1]", "1", "2"],
+              ["reverted[r1]", "FALSE", "TRUE"],
+              ["refused[r1]", "1", "0"]
+            ]
+          },
+          {
+            "a": "step",
+            "d": [
+              ["stall[r1]", "2", "3"],
+              ["refused[r1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "step",
+            "d": [
+              ["retries[r1]", "0", "1"],
+              ["stall[r1]", "3", "4"],
+              ["reverted[r1]", "TRUE", "FALSE"],
+              ["refused[r1]", "1", "0"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "send_after_fence",
+        "inv": "NoSendToFenced",
+        "desc": "After an attested hold the retry goes to the fenced session.",
+        "div": 7,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 18 },
+          {
+            "a": "Crash",
+            "d": [
+              ["wedges", "0", "1"],
+              ["claim[<<r1, 0>>]", "FALSE", "TRUE"],
+              ["ks[<<r1, 0>>]", "\"ready\"", "\"lost\""]
+            ]
+          },
+          {
+            "a": "HealPass",
+            "d": [
+              ["healed", "FALSE", "TRUE"],
+              ["claim[<<r1, 0>>]", "TRUE", "FALSE"]
+            ]
+          },
+          { "a": "step", "d": [["ks[<<r1, 0>>]", "\"lost\"", "\"deleting\""]] },
+          { "a": "step", "d": [["rs[r1]", "\"waiting\"", "\"busy\""]] },
+          {
+            "a": "step",
+            "d": [
+              ["stall[r1]", "0", "1"],
+              ["held[r1]", "FALSE", "TRUE"]
+            ]
+          },
+          {
+            "a": "step",
+            "d": [
+              ["fenced", "{}", "{<<r1, 0>>}"],
+              ["retries[r1]", "0", "1"],
+              ["stall[r1]", "1", "0"],
+              ["held[r1]", "TRUE", "FALSE"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "step",
+            "d": [
+              ["turn[r1]", "\"none\"", "\"running\""],
+              ["toFenced", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "work_item_writer",
+    "k": 0,
+    "g": "con",
+    "path": "projects/factory/connector/specs/work_item_writer.tla",
+    "vars": 15,
+    "lines": 429,
+    "invs": [
+      "ClosedMeansStopped",
+      "NoReassignedTurnAfterTakeover",
+      "OneActiveWriter",
+      "RetransmitSameBytes",
+      "SendJournaled",
+      "TypeOK"
+    ],
+    "nb": 5,
+    "W": [
+      {
+        "w": "work_item_writer_witness",
+        "inv": "NoReassignedTurnAfterTakeover",
+        "goal": "a reassigned turn after takeover",
+        "steps": [
+          { "a": "Init", "n": 15 },
+          {
+            "a": "Claim",
+            "d": [["runState[r1]", "\"idle\"", "\"dispatched\""]]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 1, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"sending\", wep |-> 1, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r1, 1>>}, {}>>"]
+            ]
+          },
+          {
+            "a": "Claim",
+            "d": [
+              ["runState[r1]", "\"dispatched\"", "\"canceling\""],
+              ["runState[r2]", "\"idle\"", "\"waiting\""],
+              ["wiEpoch", "1", "2"]
+            ]
+          },
+          {
+            "a": "Wire",
+            "d": [
+              ["sentLog", "{}", "{<<<<r1, 1>>, 1>>}"],
+              ["net", "{}", "{ [ sess |-> NoSession, bytes |-> 1, …"],
+              ["sendQ", "<<{<<r1, 1>>}, {}>>", "<<{}, {}>>"]
+            ]
+          },
+          {
+            "a": "Deliver",
+            "d": [
+              ["net", "{ [ sess |-> NoSession, bytes |-> 1, …", "{}"],
+              ["replies", "{}", "{[sess |-> s1, id |-> <<r1, 1>>, to |…"],
+              ["turnLog", "{}", "{[id |-> <<r1, 1>>, ep |-> 1, afterCl…"],
+              ["task[<<r1, 1>>]", "\"none\"", "\"working\""]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Reconcile",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…",
+                "[ state |-> \"accepted\", wep |-> 1, se…"
+              ]
+            ]
+          },
+          {
+            "a": "Finish",
+            "d": [["task[<<r1, 1>>]", "\"working\"", "\"done\""]]
+          },
+          {
+            "a": "ConfirmCancel",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"accepted\", wep |-> 1, se…",
+                "[ state |-> \"closed\", wep |-> 1, sess…"
+              ],
+              ["runState[r1]", "\"canceling\"", "\"closed\""]
+            ]
+          },
+          {
+            "a": "Resume",
+            "d": [["runState[r2]", "\"waiting\"", "\"dispatched\""]]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r2, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 2, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Takeover",
+            "d": [
+              ["epoch", "1", "2"],
+              ["alive", "<<TRUE, FALSE>>", "<<TRUE, TRUE>>"]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r2, 1>>]",
+                "[ state |-> \"sending\", wep |-> 2, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 2, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{}, {<<r2, 1>>}>>"]
+            ]
+          },
+          {
+            "a": "Wire",
+            "d": [
+              [
+                "sentLog",
+                "{<<<<r1, 1>>, 1>>}",
+                "{<<<<r1, 1>>, 1>>, <<<<r2, 1>>, 1>>}"
+              ],
+              ["net", "{}", "{ [ sess |-> NoSession, bytes |-> 1, …"],
+              ["sendQ", "<<{}, {<<r2, 1>>}>>", "<<{}, {}>>"]
+            ]
+          },
+          {
+            "a": "Deliver",
+            "d": [
+              ["net", "{ [ sess |-> NoSession, bytes |-> 1, …", "{}"],
+              [
+                "replies",
+                "{[sess |-> s1, id |-> <<r1, 1>>, to |…",
+                "{ [sess |-> s1, id |-> <<r1, 1>>, to …"
+              ],
+              [
+                "turnLog",
+                "{[id |-> <<r1, 1>>, ep |-> 1, afterCl…",
+                "{ [id |-> <<r1, 1>>, ep |-> 1, afterC…"
+              ],
+              ["task[<<r2, 1>>]", "\"none\"", "\"working\""]
+            ],
+            "m": 1
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "close_on_timeout",
+        "inv": "ClosedMeansStopped",
+        "desc": "A lost or timed-out reply closes the attempt and permits a replacement.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          {
+            "a": "Claim",
+            "d": [["runState[r1]", "\"idle\"", "\"dispatched\""]]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 1, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"sending\", wep |-> 1, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r1, 1>>}, {}>>"]
+            ]
+          },
+          {
+            "a": "CloseAttempt",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…",
+                "[ state |-> \"closed\", wep |-> 1, sess…"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "expiry_without_scan",
+        "inv": "ClosedMeansStopped",
+        "desc": "The dispatch window closes an ambiguous attempt without the task scan.",
+        "div": 7,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          {
+            "a": "Claim",
+            "d": [["runState[r1]", "\"idle\"", "\"dispatched\""]]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 1, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"sending\", wep |-> 1, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r1, 1>>}, {}>>"]
+            ]
+          },
+          {
+            "a": "Wire",
+            "d": [
+              ["sentLog", "{}", "{<<<<r1, 1>>, 1>>}"],
+              ["net", "{}", "{ [ sess |-> NoSession, bytes |-> 1, …"],
+              ["sendQ", "<<{<<r1, 1>>}, {}>>", "<<{}, {}>>"]
+            ]
+          },
+          {
+            "a": "Deliver",
+            "d": [
+              ["net", "{ [ sess |-> NoSession, bytes |-> 1, …", "{}"],
+              ["replies", "{}", "{[sess |-> s1, id |-> <<r1, 1>>, to |…"],
+              ["turnLog", "{}", "{[id |-> <<r1, 1>>, ep |-> 1, afterCl…"],
+              ["task[<<r1, 1>>]", "\"none\"", "\"working\""]
+            ],
+            "m": 1
+          },
+          {
+            "a": "WindowElapse",
+            "d": [["windowOver[<<r1, 1>>]", "FALSE", "TRUE"]]
+          },
+          {
+            "a": "CloseAttempt",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…",
+                "[ state |-> \"closed\", wep |-> 1, sess…"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "no_cancel_fence",
+        "inv": "OneActiveWriter",
+        "desc": "A reassigned run dispatches and sends while the cancellation is pending.",
+        "div": 10,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          {
+            "a": "Claim",
+            "d": [["runState[r1]", "\"idle\"", "\"dispatched\""]]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 1, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"sending\", wep |-> 1, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r1, 1>>}, {}>>"]
+            ]
+          },
+          {
+            "a": "Claim",
+            "d": [
+              ["runState[r1]", "\"dispatched\"", "\"canceling\""],
+              ["runState[r2]", "\"idle\"", "\"dispatched\""],
+              ["wiEpoch", "1", "2"]
+            ]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r2, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 2, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Wire",
+            "d": [
+              ["sentLog", "{}", "{<<<<r1, 1>>, 1>>}"],
+              ["net", "{}", "{ [ sess |-> NoSession, bytes |-> 1, …"],
+              ["sendQ", "<<{<<r1, 1>>}, {}>>", "<<{}, {}>>"]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r2, 1>>]",
+                "[ state |-> \"sending\", wep |-> 2, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 2, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r2, 1>>}, {}>>"]
+            ]
+          },
+          {
+            "a": "Wire",
+            "d": [
+              [
+                "sentLog",
+                "{<<<<r1, 1>>, 1>>}",
+                "{<<<<r1, 1>>, 1>>, <<<<r2, 1>>, 1>>}"
+              ],
+              [
+                "net",
+                "{ [ sess |-> NoSession, bytes |-> 1, …",
+                "{ [ sess |-> NoSession, bytes |-> 1, …"
+              ],
+              ["sendQ", "<<{<<r2, 1>>}, {}>>", "<<{}, {}>>"]
+            ]
+          },
+          {
+            "a": "Deliver",
+            "d": [
+              [
+                "net",
+                "{ [ sess |-> NoSession, bytes |-> 1, …",
+                "{ [ sess |-> NoSession, bytes |-> 1, …"
+              ],
+              ["replies", "{}", "{[sess |-> s1, id |-> <<r2, 1>>, to |…"],
+              ["turnLog", "{}", "{[id |-> <<r2, 1>>, ep |-> 1, afterCl…"],
+              ["task[<<r2, 1>>]", "\"none\"", "\"working\""]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Deliver",
+            "d": [
+              ["net", "{ [ sess |-> NoSession, bytes |-> 1, …", "{}"],
+              [
+                "replies",
+                "{[sess |-> s1, id |-> <<r2, 1>>, to |…",
+                "{ [sess |-> s1, id |-> <<r2, 1>>, to …"
+              ],
+              [
+                "turnLog",
+                "{[id |-> <<r2, 1>>, ep |-> 1, afterCl…",
+                "{ [id |-> <<r1, 1>>, ep |-> 1, afterC…"
+              ],
+              ["task[<<r1, 1>>]", "\"none\"", "\"working\""]
+            ],
+            "m": 1
+          }
+        ]
+      },
+      {
+        "bug": "rerender_retry",
+        "inv": "RetransmitSameBytes",
+        "desc": "A retransmission after a refusal renders the current issue text.",
+        "div": 9,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 15 },
+          {
+            "a": "Claim",
+            "d": [["runState[r1]", "\"idle\"", "\"dispatched\""]]
+          },
+          {
+            "a": "RecordNext",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"none\", wep |-> 0, sess |…",
+                "[ state |-> \"sending\", wep |-> 1, ses…"
+              ]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"sending\", wep |-> 1, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r1, 1>>}, {}>>"]
+            ]
+          },
+          {
+            "a": "Wire",
+            "d": [
+              ["sentLog", "{}", "{<<<<r1, 1>>, 1>>}"],
+              ["net", "{}", "{ [ sess |-> NoSession, bytes |-> 1, …"],
+              ["sendQ", "<<{<<r1, 1>>}, {}>>", "<<{}, {}>>"]
+            ]
+          },
+          {
+            "a": "Deliver",
+            "d": [
+              ["net", "{ [ sess |-> NoSession, bytes |-> 1, …", "{}"],
+              ["replies", "{}", "{[sess |-> NoSession, id |-> <<r1, 1>…"]
+            ]
+          },
+          {
+            "a": "HandleReply",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…",
+                "[ state |-> \"sending\", wep |-> 1, ses…"
+              ],
+              ["replies", "{[sess |-> NoSession, id |-> <<r1, 1>…", "{}"]
+            ]
+          },
+          {
+            "a": "Issue",
+            "d": [
+              [
+                "att[<<r1, 1>>]",
+                "[ state |-> \"sending\", wep |-> 1, ses…",
+                "[ state |-> \"ambiguous\", wep |-> 1, s…"
+              ],
+              ["sendQ", "<<{}, {}>>", "<<{<<r1, 1>>}, {}>>"]
+            ]
+          },
+          { "a": "EditIssue", "d": [["text", "1", "2"]] },
+          {
+            "a": "Wire",
+            "d": [
+              [
+                "sentLog",
+                "{<<<<r1, 1>>, 1>>}",
+                "{<<<<r1, 1>>, 1>>, <<<<r1, 1>>, 2>>}"
+              ],
+              ["net", "{}", "{ [ sess |-> NoSession, bytes |-> 2, …"],
+              ["sendQ", "<<{<<r1, 1>>}, {}>>", "<<{}, {}>>"]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "review_rounds",
+    "k": 0,
+    "g": "rev",
+    "path": "projects/factory/reviewer/specs/review_rounds.tla",
+    "vars": 7,
+    "lines": 247,
+    "invs": [
+      "FlakeSameTree",
+      "LateSound",
+      "NoDoubleCount",
+      "NoFlakeMeasured",
+      "NoLateRecorded",
+      "OneClass",
+      "TypeOK",
+      "UnknownOutsideRates"
+    ],
+    "nb": 6,
+    "W": [
+      {
+        "w": "review_rounds_witness_flake",
+        "inv": "NoFlakeMeasured",
+        "goal": "a flake in a snapshot under the correct protocol",
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<1, 0, 0>>"]] },
+          {
+            "a": "CIFail",
+            "d": [
+              [
+                "ci",
+                "<< [fail |-> FALSE, pass |-> FALSE], …",
+                "<< [fail |-> TRUE, pass |-> FALSE], […"
+              ]
+            ]
+          },
+          {
+            "a": "CIPass",
+            "d": [
+              [
+                "ci",
+                "<< [fail |-> TRUE, pass |-> FALSE], […",
+                "<< [fail |-> TRUE, pass |-> TRUE], [f…"
+              ]
+            ]
+          },
+          {
+            "a": "Measure",
+            "d": [
+              [
+                "snapshot",
+                "[taken |-> FALSE, denom |-> {}, count…",
+                "[taken |-> TRUE, denom |-> {}, counte…"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "w": "review_rounds_witness_late",
+        "inv": "NoLateRecorded",
+        "goal": "a late class under the correct protocol",
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<1, 0, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<1, 0, 0>>", "<<1, 1, 0>>"],
+              ["blocked", "<<{}, {}, {}>>", "<<{}, {f1}, {}>>"],
+              ["ledger", "{}", "{[head |-> 2, id |-> f1, class |-> {\"…"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "flake_any_tree",
+        "inv": "FlakeSameTree",
+        "desc": "A pass on any tree after a failure counts as a flake.",
+        "div": 5,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "CIFail",
+            "d": [
+              [
+                "ci",
+                "<< [fail |-> FALSE, pass |-> FALSE], …",
+                "<< [fail |-> TRUE, pass |-> FALSE], […"
+              ]
+            ]
+          },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<0, 1, 0>>"]] },
+          {
+            "a": "CIPass",
+            "d": [
+              [
+                "ci",
+                "<< [fail |-> TRUE, pass |-> FALSE], […",
+                "<< [fail |-> TRUE, pass |-> FALSE], […"
+              ]
+            ]
+          },
+          {
+            "a": "Measure",
+            "d": [
+              [
+                "snapshot",
+                "[taken |-> FALSE, denom |-> {}, count…",
+                "[taken |-> TRUE, denom |-> {}, counte…"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "late_on_rebase",
+        "inv": "LateSound",
+        "desc": "Late checks anchors but not a rebase, so a rebase head gets late findings.",
+        "div": 3,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<1, 0, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<1, 0, 0>>", "<<1, 1, 0>>"],
+              ["blocked", "<<{}, {}, {}>>", "<<{}, {f1}, {}>>"],
+              ["ledger", "{}", "{[head |-> 2, id |-> f1, class |-> {\"…"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "late_since_previous",
+        "inv": "LateSound",
+        "desc": "Late checks only the diff since the previous head, so a finding whose anchor an intermediate head changed reads as late.",
+        "div": 5,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<1, 0, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          { "a": "Review", "d": [["reviews", "<<1, 0, 0>>", "<<1, 1, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<1, 1, 0>>", "<<1, 1, 1>>"],
+              ["blocked", "<<{}, {}, {}>>", "<<{}, {}, {f1}>>"],
+              ["ledger", "{}", "{[head |-> 3, id |-> f1, class |-> {\"…"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "no_missed",
+        "inv": "OneClass",
+        "desc": "No class covers a finding whose anchor changed after H1 but not since the previous head.",
+        "div": 5,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<1, 0, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          { "a": "Review", "d": [["reviews", "<<1, 0, 0>>", "<<1, 1, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<1, 1, 0>>", "<<1, 1, 1>>"],
+              ["blocked", "<<{}, {}, {}>>", "<<{}, {}, {f1}>>"],
+              ["ledger", "{}", "{[head |-> 3, id |-> f1, class |-> {}…"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "rereview_append",
+        "inv": "NoDoubleCount",
+        "desc": "A re-review of one head adds a second record of each finding.",
+        "div": 5,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<0, 1, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<0, 1, 0>>", "<<0, 1, 1>>"],
+              ["blocked", "<<{}, {}, {}>>", "<<{}, {}, {f1}>>"],
+              ["ledger", "{}", "{[head |-> 3, id |-> f1, class |-> {\"…"]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<0, 1, 1>>", "<<0, 1, 2>>"],
+              [
+                "ledger",
+                "{[head |-> 3, id |-> f1, class |-> {\"…",
+                "{ [head |-> 3, id |-> f1, class |-> {…"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "unknown_in_rate",
+        "inv": "UnknownOutsideRates",
+        "desc": "Heads with an unknown class stay in the rate denominator.",
+        "div": 5,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 7 },
+          { "a": "Review", "d": [["reviews", "<<0, 0, 0>>", "<<1, 0, 0>>"]] },
+          {
+            "a": "Push",
+            "d": [
+              [
+                "heads",
+                "<<[tree |-> 1, rebase |-> FALSE, chan…",
+                "<< [tree |-> 1, rebase |-> FALSE, cha…"
+              ]
+            ]
+          },
+          {
+            "a": "Review",
+            "d": [
+              ["reviews", "<<1, 0, 0>>", "<<1, 1, 0>>"],
+              ["blocked", "<<{}, {}, {}>>", "<<{}, {f1}, {}>>"],
+              ["ledger", "{}", "{[head |-> 2, id |-> f1, class |-> {\"…"]
+            ]
+          },
+          {
+            "a": "CIPass",
+            "d": [
+              [
+                "ci",
+                "<< [fail |-> FALSE, pass |-> FALSE], …",
+                "<< [fail |-> FALSE, pass |-> FALSE], …"
+              ]
+            ]
+          },
+          {
+            "a": "Measure",
+            "d": [
+              [
+                "snapshot",
+                "[taken |-> FALSE, denom |-> {}, count…",
+                "[ taken |-> TRUE, denom |-> {2}, coun…"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "review_start",
+    "k": 0,
+    "g": "rev",
+    "path": "projects/factory/reviewer/specs/review_start.tla",
+    "vars": 11,
+    "lines": 103,
+    "invs": ["NoPromotion", "StarvedBounded", "StarvedPrefix", "TypeOK"],
+    "nb": 1,
+    "W": [
+      {
+        "w": "review_start_witness",
+        "inv": "NoPromotion",
+        "goal": "a low head started ahead of a high one",
+        "steps": [
+          { "a": "Init", "n": 5 },
+          { "a": "Age", "d": [["starved", "{}", "{l1}"]] },
+          {
+            "a": "Start",
+            "d": [
+              ["run", "\"none\"", "l1"],
+              ["starved", "{l1}", "{}"],
+              ["q", "<<l1, l2, h1, h2>>", "<<l2, h1, h2>>"],
+              ["promoted", "FALSE", "TRUE"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "no_aging",
+        "inv": "StarvedBounded",
+        "desc": "Priority order only, as before HOME-1728. A starved low head is passed for ever.",
+        "div": 8,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 5 },
+          { "a": "Age", "d": [["starved", "{}", "{l1}"]] },
+          {
+            "a": "Start",
+            "d": [
+              ["run", "\"none\"", "h1"],
+              ["q", "<<l1, l2, h1, h2>>", "<<l1, l2, h2>>"],
+              ["over[l1]", "0", "1"]
+            ]
+          },
+          {
+            "a": "Finish",
+            "d": [
+              ["run", "h1", "\"none\""],
+              ["q", "<<l1, l2, h2>>", "<<l1, l2, h2, h1>>"]
+            ]
+          },
+          {
+            "a": "Start",
+            "d": [
+              ["run", "\"none\"", "h2"],
+              ["q", "<<l1, l2, h2, h1>>", "<<l1, l2, h1>>"],
+              ["over[l1]", "1", "2"]
+            ]
+          },
+          {
+            "a": "Finish",
+            "d": [
+              ["run", "h2", "\"none\""],
+              ["q", "<<l1, l2, h1>>", "<<l1, l2, h1, h2>>"]
+            ]
+          },
+          {
+            "a": "Start",
+            "d": [
+              ["run", "\"none\"", "h1"],
+              ["q", "<<l1, l2, h1, h2>>", "<<l1, l2, h2>>"],
+              ["over[l1]", "2", "3"]
+            ]
+          },
+          {
+            "a": "Finish",
+            "d": [
+              ["run", "h1", "\"none\""],
+              ["q", "<<l1, l2, h2>>", "<<l1, l2, h2, h1>>"]
+            ]
+          },
+          {
+            "a": "Start",
+            "d": [
+              ["run", "\"none\"", "h2"],
+              ["q", "<<l1, l2, h2, h1>>", "<<l1, l2, h1>>"],
+              ["over[l1]", "3", "4"]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "pool_sweep",
+    "k": 0,
+    "g": "sub",
+    "path": "projects/home-cluster/platform/substrate/egress-scan/gate/specs/pool_sweep.tla",
+    "vars": 3,
+    "lines": 103,
+    "invs": ["NoFreshChildDoomed", "NoLostChild", "NoOldChildDoomed", "TypeOK"],
+    "nb": 3,
+    "W": [
+      {
+        "w": "pool_sweep_witness",
+        "inv": "NoOldChildDoomed",
+        "goal": "a delete of a child that outlived its grace window",
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "Handout",
+            "d": [
+              ["exists", "{}", "{c1}"],
+              ["used", "{}", "{c1}"],
+              ["fresh", "{}", "{c1}"],
+              ["tracked", "{}", "{c1}"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "GraceElapse",
+            "d": [
+              ["fresh", "{c1}", "{}"],
+              ["young", "{c1}", "{}"]
+            ]
+          },
+          {
+            "a": "List",
+            "d": [
+              ["listed", "FALSE", "TRUE"],
+              ["snapshot", "{}", "{c1}"]
+            ]
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["snapshot", "{c1}", "{}"],
+              ["orphans", "{}", "{c1}"]
+            ]
+          },
+          {
+            "a": "List",
+            "d": [
+              ["listed", "FALSE", "TRUE"],
+              ["snapshot", "{}", "{c1}"]
+            ]
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["doomed", "{}", "{c1}"],
+              ["snapshot", "{c1}", "{}"],
+              ["orphans", "{c1}", "{}"]
+            ]
+          }
+        ]
+      }
+    ],
+    "T": [
+      {
+        "bug": "prune_without_grace",
+        "inv": "NoLostChild",
+        "desc": "A stale List drops a served entry.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          {
+            "a": "Handout",
+            "d": [
+              ["exists", "{}", "{c1}"],
+              ["used", "{}", "{c1}"],
+              ["fresh", "{}", "{c1}"],
+              ["tracked", "{}", "{c1}"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "List",
+            "d": [
+              ["listed", "FALSE", "TRUE"],
+              ["snapshot", "{}", "{c1}"]
+            ]
+          },
+          {
+            "a": "Handout",
+            "d": [
+              ["exists", "{c1}", "{c1, c2}"],
+              ["used", "{c1}", "{c1, c2}"],
+              ["fresh", "{c1}", "{c1, c2}"],
+              ["tracked", "{c1}", "{c1, c2}"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["snapshot", "{c1}", "{}"],
+              ["tracked", "{c1, c2}", "{c1}"],
+              ["young", "{c1, c2}", "{c1}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "prune_without_grace_swept",
+        "inv": "NoFreshChildDoomed",
+        "desc": "The sweep then deletes the child inside its grace window. NoLostChild is left out: it fails first, on a shorter trace.",
+        "div": 7,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          { "a": "List", "d": [["listed", "FALSE", "TRUE"]] },
+          {
+            "a": "Handout",
+            "d": [
+              ["exists", "{}", "{c2}"],
+              ["used", "{}", "{c2}"],
+              ["fresh", "{}", "{c2}"],
+              ["tracked", "{}", "{c2}"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["tracked", "{c2}", "{}"],
+              ["young", "{c2}", "{}"]
+            ]
+          },
+          {
+            "a": "List",
+            "d": [
+              ["listed", "FALSE", "TRUE"],
+              ["snapshot", "{}", "{c2}"]
+            ]
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["snapshot", "{c2}", "{}"],
+              ["orphans", "{}", "{c2}"]
+            ]
+          },
+          {
+            "a": "List",
+            "d": [
+              ["listed", "FALSE", "TRUE"],
+              ["snapshot", "{}", "{c2}"]
+            ]
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["doomed", "{}", "{c2}"],
+              ["snapshot", "{c2}", "{}"],
+              ["orphans", "{c2}", "{}"]
+            ]
+          }
+        ]
+      },
+      {
+        "bug": "short_grace",
+        "inv": "NoLostChild",
+        "desc": "SweepGrace ends while a stale List response is in hand.",
+        "div": 4,
+        "dr": 0,
+        "steps": [
+          { "a": "Init", "n": 9 },
+          { "a": "List", "d": [["listed", "FALSE", "TRUE"]] },
+          {
+            "a": "Handout",
+            "d": [
+              ["exists", "{}", "{c1}"],
+              ["used", "{}", "{c1}"],
+              ["fresh", "{}", "{c1}"],
+              ["tracked", "{}", "{c1}"]
+            ],
+            "m": 1
+          },
+          {
+            "a": "GraceElapse",
+            "d": [
+              ["fresh", "{c1}", "{}"],
+              ["young", "{c1}", "{}"]
+            ]
+          },
+          {
+            "a": "Sweep",
+            "d": [
+              ["listed", "TRUE", "FALSE"],
+              ["tracked", "{c1}", "{}"]
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]
