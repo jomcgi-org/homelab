@@ -566,7 +566,7 @@ type joeDecisionRow struct {
 // field, newest first. Cancel closes the issue, so it never shows.
 func (e *Engine) latestJoeDecisions(ctx context.Context) ([]joeDecisionRow, error) {
 	rows, err := e.st.DB.QueryContext(ctx, `SELECT id,issue_key,field,new_value,coalesce(joe_words,''),applied_at FROM (
- SELECT DISTINCT ON (d.issue_key,d.field) d.* FROM joe_decision d JOIN triage_index i ON i.issue_key=d.issue_key
+ SELECT DISTINCT ON (d.issue_key,d.field) d.* FROM joe_decision d JOIN triage_index i ON i.issue_key=d.issue_key AND i.status<>'Canceled'
  WHERE d.state='done' AND d.field<>'cancel' ORDER BY d.issue_key,d.field,d.id DESC) l ORDER BY id DESC LIMIT $1`, joeDecisionLatest)
 	if err != nil {
 		return nil, err
@@ -601,7 +601,7 @@ type rankPin struct {
 // ranking just stored, with an answer to Joe's rationale.
 func applyPins(ctx context.Context, tx *sql.Tx, skip map[int64]bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ON (d.issue_key) d.id,d.issue_key,d.new_value FROM joe_decision d
- JOIN triage_index i ON i.issue_key=d.issue_key WHERE d.state='done' AND d.field='rank' ORDER BY d.issue_key,d.id DESC`)
+ JOIN triage_index i ON i.issue_key=d.issue_key AND i.status<>'Canceled' WHERE d.state='done' AND d.field='rank' ORDER BY d.issue_key,d.id DESC`)
 	if err != nil {
 		return err
 	}

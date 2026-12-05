@@ -70,15 +70,16 @@ func TestPlannerScheduleRunsOnItsOwnAgent(t *testing.T) {
 		t.Fatalf("itsaplan result = %+v", got)
 	}
 	// A schedule that names no agent still runs on the planner Agent, with
-	// the task it had before the gate existed.
+	// its normal proposal format and the shared rejection check.
 	v.cron(901, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
 	sends = v.kg.Sends()
 	if len(sends) != 2 || sends[1].agent != (kagent.AgentRef{Namespace: "factory-planner", Name: "planner"}) {
 		t.Fatalf("sends = %+v", sends)
 	}
+	const rejectionCheck = "\nBefore proposing to create, reopen or delegate an issue, query triage_index with factory_sql for rejected rows. Compare the work with their titles and reasons (summary). Skip a match unless fresh evidence answers Joe's reason. For a proposal include override with issue (the rejected key), rationale (the exact current summary) and reason (explain what changed and include a new evidence URL from the evidence array)."
 	const want = "Check the fixture evidence.\n\nReturn only a JSON array of at most 2 proposals. " +
-		`Every fingerprint must start with "homelab:docs:". An empty array means nothing to report.`
+		`Every fingerprint must start with "homelab:docs:". An empty array means nothing to report.` + rejectionCheck
 	if text := sends[1].msg.Parts[0].Text; text != want {
 		t.Fatalf("default planner message = %q", text)
 	}

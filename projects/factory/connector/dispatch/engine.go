@@ -36,6 +36,7 @@ import (
 
 // Itsaplan is the subset of the itsaplan client dispatch uses.
 type Itsaplan interface {
+	FindCommentPaged(context.Context, int64, func(int) error, func(itsaplan.FeedItem) bool) (*itsaplan.FeedItem, error)
 	IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error)
 	HistorySince(context.Context, int64, int64, func(itsaplan.FeedItem) bool) (int64, bool, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)

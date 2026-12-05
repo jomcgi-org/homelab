@@ -247,3 +247,73 @@ func TestTriageFilesFaultOnlyOnce(t *testing.T) {
 		t.Fatalf("duplicates=%d creates=%d err=%v", repeats, v.its.activationCreates, err)
 	}
 }
+
+func TestPlannerRequiresCanceledIssueOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name, rationale, answer, description string
+		accepted                             bool
+	}{
+		{"no override", "", "", "", false},
+		{"unrelated assertion", "Cancel until documentation ships.", "please reconsider", "", false},
+		{"unrelated cited change", "Cancel until documentation ships.", "The network now supports routing at https://example.org/routing", "", false},
+		{"different decision", "A different decision", "Documentation is published at https://example.org/doc", "", false},
+		{"previous evidence", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://example.org/doc", false},
+		{"historical decision", "Last applied cancellation decision (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"unknown transition", "Historical cancellation comment (current transition date unavailable): Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "", false},
+		{"equivalent URL", "Cancel until documentation ships.", "Documentation is published at https://example.org/doc", "See https://EXAMPLE.ORG/doc", false},
+		{"new evidence", "Cancel until documentation ships.", "The upstream manual is now published at https://example.org/doc", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := plannerFixture(t)
+			v.its.issues[17] = &itsaplan.Issue{ID: 17, Identifier: "HOME-17", StatusSince: time.Unix(1, 0), Title: "excerpt", ColumnID: 4, Description: tc.description}
+			if tc.name == "unknown transition" || tc.name == "historical decision" {
+				v.its.issues[17].StatusSince = time.Time{}
+			}
+			if tc.name == "historical decision" {
+				id := v.joeDecides(nil, 17, "HOME-17", "cancel", "canceled", "Cancel until documentation ships.")
+				if _, err := v.st.DB.Exec(`UPDATE joe_decision SET state='done',verified_at=now(),confirmed_at=now(),field_written_at=now(),applied_at=now(),joe_words=rationale WHERE id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.its.decisionComments = []itsaplan.FeedItem{{CreatedAt: "2026-01-01T00:00:00Z", IssueID: 17, ActorUserID: "joe-id", Body: "Cancel until documentation ships."}}
+			if tc.name == "unrelated cited change" {
+				if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'https://example.org/doc','https://example.org/routing') WHERE run_id='r'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.answer != "" {
+				_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=jsonb_set(final_message::jsonb,'{0,override}',jsonb_build_object('issue','HOME-17','rationale',$1::text,'reason',$2::text))::text WHERE run_id='r'`, tc.rationale, tc.answer)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			v.tick(v.e)
+			if (v.its.activationCreates == 1) != tc.accepted {
+				t.Fatalf("creates %d", v.its.activationCreates)
+			}
+			wantPages := 1
+			if tc.name == "historical decision" {
+				wantPages = 0
+			}
+
+			var n int
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_read WHERE message_id='admission/r' AND target='HOME-17/page/0' AND writer_epoch>0").Scan(&n); err != nil || n != wantPages {
+				t.Fatalf("journal count %d: %v", n, err)
+			}
+		})
+	}
+}
+
+func TestRenamedArchivedRejection(t *testing.T) {
+	v := plannerFixture(t)
+	v.its.archived = []itsaplan.Issue{{ID: 17, Identifier: "HOME-17", Title: "Rebase documentation forks", ColumnID: 4}}
+	v.its.decisionComments = []itsaplan.FeedItem{{IssueID: 17, ActorUserID: "joe-id", Body: "Cancel old plan."}}
+	_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'excerpt','Refresh forks with a documentation rebase') WHERE run_id='r'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	if v.its.activationCreates != 0 {
+		t.Fatal("renamed archived cancellation was refiled")
+	}
+}

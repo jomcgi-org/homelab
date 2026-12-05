@@ -14,7 +14,12 @@ import (
 )
 
 type Proposal struct {
-	MemoryIDs   map[string][]string `json:"memoryIds,omitempty"`
+	MemoryIDs map[string][]string `json:"memoryIds,omitempty"`
+	Override  *struct {
+		Issue     string
+		Rationale string
+		Reason    string
+	} `json:"override,omitempty"`
 	Title       string
 	Body        string
 	Evidence    []string
@@ -27,6 +32,132 @@ type Proposal struct {
 	// Metric and Cause are set only for a schedule with fixVerdicts.
 	Metric string `json:",omitempty"`
 	Cause  string `json:",omitempty"`
+}
+
+var releaseAnnouncement = regexp.MustCompile(`(?i)\b(is (now )?generally available|has (now )?shipped|has been released|was released)\b`)
+
+var sourceURL = regexp.MustCompile(`(?i)https://[^[:space:]<>"'\[\]\\]+`)
+
+// sourceIdentity compares the resource, preserving path case and query values.
+func sourceIdentity(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	u.Fragment = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String()
+}
+
+func citedSources(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, raw := range sourceURL.FindAllString(text, -1) {
+		depth := 0
+		for pos, r := range raw {
+			if r == '(' {
+				depth++
+			}
+			if r == ')' {
+				if depth == 0 {
+					raw = raw[:pos]
+					break
+				}
+				depth--
+			}
+		}
+		if id := sourceIdentity(strings.TrimRight(raw, ".,;:!?")); id != "" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func subjectWords(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(word) < 3 || strings.Contains(" the and for with from into this that update fix add support implement until cancel canceled decision defer because there this changed evidence reason after before ", " "+word+" ") {
+			continue
+		}
+		// Use the same subject for common tracker vocabulary and its paraphrases.
+		switch word {
+		case "docs", "documentation", "manual", "manuals", "handbook", "guide", "guides":
+			word = "documentation"
+		}
+		out[strings.TrimSuffix(word, "s")] = true
+	}
+	return out
+}
+
+// SharesRejectedWork also checks source citations and distinctive title terms
+// in the proposed title and body when the rejected key and marker are absent.
+func (p Proposal) SharesRejectedWork(title, description string) bool {
+	old, next := subjectWords(title), subjectWords(sourceURL.ReplaceAllString(p.Title+" "+p.Body, ""))
+	shared := 0
+	for w := range old {
+		if next[w] {
+			shared++
+		}
+	}
+	if shared >= 2 && shared*3 >= len(old)*2 {
+		return true
+	}
+	// Corroborate a shorter renamed title with the same source and terms
+	// from the earlier work description, excluding the citation text itself.
+	detail := subjectWords(sourceURL.ReplaceAllString(description, ""))
+	detailMatches := 0
+	for word := range next {
+		if detail[word] && !old[word] {
+			detailMatches++
+		}
+	}
+	if !(shared >= 2 && shared*2 >= len(old) || shared == 1 && detailMatches >= 1) {
+		return false
+	}
+	sources := citedSources(description)
+	for _, link := range p.Evidence {
+		if sources[sourceIdentity(link)] {
+			return true
+		}
+	}
+	return false
+}
+
+// AnswersRejection binds an override to the current decision and a cited
+// source absent from the rejected issue and its rationale.
+func (p Proposal) AnswersRejection(key, rationale, description string) bool {
+	o := p.Override
+	if o == nil || o.Issue != key || o.Rationale != rationale {
+		return false
+	}
+	// Bind the explanation to the selected decision by its exact rationale.
+	// Allow it to describe the changed condition in the planner's own words.
+	explanation := strings.TrimSpace(strings.ReplaceAll(sourceURL.ReplaceAllString(o.Reason, ""), rationale, ""))
+	// Ground the change in the disputed subject. Citation text and an echoed
+	// rationale cannot contribute terms to this comparison.
+	grounds := subjectWords(sourceURL.ReplaceAllString(rationale, ""))
+	answered := grounds["upstream"] && grounds["ship"] && len(grounds) == 2 && releaseAnnouncement.MatchString(explanation)
+	for word := range subjectWords(explanation) {
+		if grounds[word] {
+			answered = true
+			break
+		}
+	}
+	if !answered || len(strings.Fields(explanation)) < 4 {
+		return false
+	}
+	previous := citedSources(description + " " + rationale)
+	cited := citedSources(o.Reason)
+	for _, link := range p.Evidence {
+		id := sourceIdentity(link)
+		if cited[id] && !previous[id] {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -142,6 +273,7 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 	var p Proposal
 	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
+	fields["override"] = &p.Override
 	gated := mode == parseGated
 	if gated {
 		fields["verdict"], fields["repro"] = &p.Verdict, &repro
@@ -162,8 +294,12 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 		}
 		delete(fields, k)
 	}
-	// Only repro is optional, and only until the verdict is known.
+	// Overrides are optional. A gated verdict determines whether repro is required.
 	delete(fields, "repro")
+	delete(fields, "override")
+	if p.Override != nil && (strings.TrimSpace(p.Override.Reason) == "" || len(p.Override.Reason) > 1000 || strings.TrimSpace(p.Override.Issue) == "") {
+		return p, false
+	}
 	if gated && !p.gate(repro) {
 		return p, false
 	}
