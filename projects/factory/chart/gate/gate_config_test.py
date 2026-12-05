@@ -21,7 +21,8 @@ import yaml
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[3]
-_CHART = Path(os.environ.get("FACTORY_CHART", _HERE.parent / "Chart.yaml")).parent
+# Bazel passes the packaged chart; a local run renders the chart directory.
+_CHART = Path(os.environ.get("FACTORY_CHART", _HERE.parent))
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _ROOT / "projects/factory/deploy/values.yaml"))
 _GOLDEN = Path(os.environ.get("GATE_CONFIG", _HERE / "gate_config.json"))
 _HELM = os.environ.get("HELM_BIN", "helm")
