@@ -194,11 +194,19 @@ filegroup(
 py_test(
     name = "vendored_crds_test",
     srcs = ["vendored_crds_test.py"],
+    args = ["$(rootpath vendored_crds_test.py)"],
     data = glob(["home-cluster/platform/cloudnative-pg/resources/**/*.yaml"]) + [
+        "cloudnative-pg.inventory",
+        "external-secrets.inventory",
         "//projects/home-cluster/platform/external-secrets:vendored_resources",
+        "//projects/home-cluster/platform/external-secrets/chart",
+        "@multitool//tools/helm",
         "@multitool//tools/kustomize",
     ],
-    env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
+    env = {
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)",
+    },
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

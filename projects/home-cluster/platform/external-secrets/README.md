@@ -196,6 +196,10 @@ the rollout owner.
 
 ## Preview automated pruning
 
+Run `bazel test //projects:vendored_crds_test` from the repository root.
+Record new object identities in the inventory and keep previous entries.
+For an intentional removal, list the exact identity in the test allowlist.
+
 From an authenticated Argo CD CLI, set `revision` to the full Git SHA
 intended for deployment. Refresh the Application and preview the sync.
 
@@ -207,6 +211,7 @@ argocd app sync external-secrets --dry-run --prune \
 ```
 
 Record the SHA and every proposed deletion (kind, namespace and name), or
-explicitly record an empty list. Resolve unexpected entries and repeat the
-preview after any revision change. Merge the GitOps change enabling automated
-pruning only after both deletion inventories have been reviewed.
+explicitly record an empty list after a successful dry run. Keep pruning off
+if the preview fails or any proposed deletion is unexplained. Repeat the
+preview if the revision or live resource inventory changes. Merge the GitOps
+change enabling automated pruning only after both deletion inventories have been reviewed.
