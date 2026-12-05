@@ -162,6 +162,19 @@ def test_push_then_rerun_is_a_no_op(server, tmp_path):
     assert mirror.main(["check", "--source", str(path)]) == 0
 
 
+def test_archive_out_writes_only_the_verified_archive(server, tmp_path):
+    data = archive()
+    path, _ = write_lock(tmp_path, server, data)
+    output = tmp_path / "cilium.tgz"
+    args = ["digest", "--archive-out", str(output), str(path)]
+    assert mirror.main(args) == 0
+    assert output.read_bytes() == data
+    output.unlink()
+    Fake.files["/demo-1.0.0.tgz"] = data + b"changed"
+    assert mirror.main(args) == 1
+    assert not output.exists()
+
+
 def test_changed_upstream_archive_fails_before_any_push(server, tmp_path):
     path, _ = write_lock(tmp_path, server, archive())
     Fake.files["/demo-1.0.0.tgz"] = archive("1.0.0") + b"\0"

@@ -23,10 +23,10 @@ py_test(
     data = [
         "application.yaml",
         "chart-mirror.json",
-        "//projects/home-cluster:bootstrap-gitops.sh",
         "check-images.sh",
         "images.lock",
         "//bazel/helm:mirror-cilium-images.sh",
+        "//projects/home-cluster:bootstrap-gitops.sh",
     ],
     deps = ["@pip//pyyaml"],
 )
