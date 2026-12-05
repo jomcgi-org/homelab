@@ -790,9 +790,9 @@ reviewer:
   # (HOME-1384) from its own image: Python, everystate and the
   # Landlock-confined model scripts, built at db64f93d4 (tag
   # 2026.12.04.19.13.24-db64f93d4).
-  # Off again 2026-12-05 ~04:20Z: with python3 in the harness, reviews of
-  # model-touching PRs still end without accepted model evidence (HOME-1384).
-  modelChecks: false
+  # On 2026-12-05 (HOME-1384): the service derives the required runs and
+  # verifies them in the sidecar (#9605). false is the revert lever.
+  modelChecks: true
   modelVerifierImage: ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:78092f432ab5d9bfb426cf05a275ac9127a0b35be5a361ad6b45bafaf083ee77 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # Wake on GitHub webhook facts in factory-db and reread only the PRs they
   # name; intervals.poll stays the full reconcile (HOME-1096, Joe
