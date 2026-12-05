@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
 
 // modelSidecar stands in for model-server: one check at a time, 503 when
@@ -158,5 +161,105 @@ func TestValidModelRunRejectsInputOutsideConform(t *testing.T) {
 	}
 	if !validModelRun(shaA, modelRun{Head: shaA, Mode: "check", Config: "work_item_writer.cfg"}) {
 		t.Error("check run without input is invalid")
+	}
+}
+
+// modelHarness is PR 7 changing the writer model, with a fake sidecar.
+func modelHarness(t *testing.T, reply func(modelRun) (int, modelRun)) (*harness, *sync.Map) {
+	t.Helper()
+	var asked sync.Map
+	url, _ := modelSidecar(t, 0, func(r modelRun) (int, modelRun) {
+		asked.Store(modelKey(r), true)
+		return reply(r)
+	})
+	h := newHarness(t)
+	h.cfg.ModelChecks = true
+	h.cfg.modelVerifierURL = url
+	h.gh.headFiles = map[string]string{
+		shaA + ":projects/factory/connector/specs/work_item_writer.tla": "---- MODULE work_item_writer ----\n====\n",
+		shaA + ":projects/factory/connector/specs/work_item_writer.cfg": "INIT Init\n",
+	}
+	h.gh.addPR(&fakePR{Number: 7, Head: shaA, Title: "Change writer", Files: []github.PullRequestFile{
+		{Path: "projects/factory/connector/specs/work_item_writer.tla", Status: "modified"},
+	}})
+	return h, &asked
+}
+
+// modelRound answers every review attempt on shaA with r until the check
+// completes; an incomplete verification starts another attempt.
+func modelRound(t *testing.T, h *harness, r Report) *fakeCheck {
+	t.Helper()
+	e, ctx, stop := h.start()
+	defer stop()
+	reply := report(t, r)
+	runReview(t, h, e, ctx, 7, shaA)
+	eventually(t, "completed review", func() bool {
+		h.k.finishOpen(kagent.StateCompleted, reply)
+		return h.gh.check(shaA).Status == "completed"
+	})
+	e.Wait()
+	return h.gh.check(shaA)
+}
+
+// The service derives the required runs from the diff. A report without
+// model_runs still gets sidecar receipts and a verified counterexample.
+func TestServiceRunsModelChecksTheAgentDidNotReport(t *testing.T) {
+	h, asked := modelHarness(t, violation)
+	c := modelRound(t, h, Report{Summary: "Looks fine", Findings: []Finding{}})
+	for _, key := range []string{"check/work_item_writer.cfg/", "simulate/work_item_writer.cfg/"} {
+		if _, ok := asked.Load(key); !ok {
+			t.Errorf("the sidecar did not run %s", key)
+		}
+	}
+	st, ok := LoadState(c.Text)
+	id := "projects/factory/connector/specs/work_item_writer.tla:check-work_item_writer"
+	if !ok || c.Conclusion != ConclusionFailure || !hasID(st.Previous(), id) ||
+		!strings.Contains(c.Summary, "Replay: factory-model "+shaA+" check --config work_item_writer.cfg") {
+		t.Fatalf("conclusion %s, summary:\n%s", c.Conclusion, c.Summary)
+	}
+	if len(st.ModelFindings) != 2 || st.ModelDigest != modelFindingsDigest(st.ModelFindings) || strings.Contains(st.ModelFindings[0].Detail, verifiedTrace) {
+		t.Fatalf("stored model findings %+v, digest %s", st.ModelFindings, st.ModelDigest)
+	}
+}
+
+// An agent receipt the sidecar contradicts still fails the review.
+func TestContradictedAgentReceiptStillFails(t *testing.T) {
+	h, _ := modelHarness(t, violation)
+	lie := modelRun{Head: shaA, Mode: "check", Config: "work_item_writer.cfg", Status: "complete"}
+	c := modelRound(t, h, Report{Summary: "Checked", Findings: []Finding{}, ModelRuns: []modelRun{lie}})
+	if c.Conclusion == ConclusionSuccess || !strings.Contains(c.Summary, "independent model verification") {
+		t.Fatalf("conclusion %s, summary:\n%s", c.Conclusion, c.Summary)
+	}
+}
+
+// A sidecar failure on a service-derived run is never a pass.
+func TestServiceModelRunFailureIsNeverAPass(t *testing.T) {
+	for name, reply := range map[string]func(modelRun) (int, modelRun){
+		"out of memory": func(r modelRun) (int, modelRun) { return http.StatusUnprocessableEntity, r },
+		"no status":     func(r modelRun) (int, modelRun) { return http.StatusOK, r },
+		"truncated":     func(r modelRun) (int, modelRun) { r.Status = "incomplete"; return http.StatusOK, r },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := modelHarness(t, reply)
+			h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+			c := modelRound(t, h, Report{Summary: "Looks fine", Findings: []Finding{}})
+			if c.Conclusion == ConclusionSuccess {
+				t.Fatalf("passed:\n%s", c.Summary)
+			}
+		})
+	}
+}
+
+// Complete service-derived runs pass only with green exact-head PR CI.
+func TestServiceModelRunsPassWithGreenCI(t *testing.T) {
+	complete := func(r modelRun) (int, modelRun) { r.Status = "complete"; return http.StatusOK, r }
+	h, _ := modelHarness(t, complete)
+	if c := modelRound(t, h, Report{Summary: "Looks fine", Findings: []Finding{}}); c.Conclusion == ConclusionSuccess {
+		t.Fatalf("passed without PR CI:\n%s", c.Summary)
+	}
+	h, _ = modelHarness(t, complete)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	if c := modelRound(t, h, Report{Summary: "Looks fine", Findings: []Finding{}}); c.Conclusion != ConclusionSuccess {
+		t.Fatalf("conclusion %s:\n%s", c.Conclusion, c.Summary)
 	}
 }

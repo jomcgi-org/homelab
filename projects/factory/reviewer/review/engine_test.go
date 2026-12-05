@@ -5840,6 +5840,43 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	}
 }
 
+// Service-derived runs are not in the agent's reply. Recovery restores the
+// verified counterexample from the bound state, ignores an agent finding
+// that reuses its identity, and treats a broken binding as a gap.
+func TestRecoveryRestoresServiceModelBlocker(t *testing.T) {
+	id := "projects/factory/connector/specs/work_item_writer.tla:check-work_item_writer"
+	stored := []Finding{{ID: id, Path: "projects/factory/connector/specs/work_item_writer.tla", Severity: SeverityHigh, Title: "Model counterexample",
+		Detail: "Replay: factory-model " + shaA + " check --config work_item_writer.cfg. Verified JSON trace SHA-256 00. Run the replay command to reproduce the trace."}}
+	for name, digest := range map[string]string{"bound": modelFindingsDigest(stored), "tampered": modelFindingsDigest(nil)} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			addPR7(h)
+			e := h.engine()
+			b := &e.cfg.Bindings[0]
+			task, err := h.k.Send(context.Background(), b.Agent, kagent.Message{MessageID: "model/" + shaA, Parts: []kagent.Part{{Text: "fixture"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.k.finish(task.ID, kagent.StateCompleted, report(t, Report{Summary: "No model runs", Findings: []Finding{finding(id, SeverityLow)}}))
+			seedCheck(h, shaA, ConclusionFailure, encodeState(State{Overflow: true, Incomplete: true, TaskID: task.ID, ModelFindings: stored, ModelDigest: digest}))
+			second := reviewRound(t, h, sha40('b'), Report{Summary: "No new findings", Findings: []Finding{}})
+			state, ok := LoadState(second.Text)
+			if !ok || second.Conclusion != ConclusionFailure {
+				t.Fatal(second.Summary)
+			}
+			if name == "tampered" {
+				if !state.Incomplete {
+					t.Fatal("a broken model binding recovered")
+				}
+				return
+			}
+			if state.Incomplete || !slices.ContainsFunc(state.Previous(), func(f Finding) bool { return f.ID == id && f.Severity == SeverityHigh }) {
+				t.Fatal(second.Summary)
+			}
+		})
+	}
+}
+
 func TestRecoveryRestoresVerifiedModelBlocker(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
