@@ -3,5 +3,5 @@
   "check": "time() - ALERTS_FOR_STATE{alertname=\"CronJobLatestRunUnsuccessful\",namespace=~@namespace,cronjob=~@cronjob}",
   "condition": "lt",
   "limit": 7200,
-  "steps": "Inspect the latest Job owned by the named CronJob and its pod logs. The exporter uses controller completion events to identify Jobs after cleanup. Query cronjob:latest_run_outcome_unknown by namespace and cronjob to find schedules with an unattributed success timestamp. After two hours the alert reports that success could not be verified. Verify the run in its logs. The alert stays firing for 15 minutes after recovery. A separate alert covers factory-semgrep-sync."
+  "steps": "Inspect the latest Job owned by the named CronJob and its pod logs. Prometheus retains observed Job outcomes across cleanup. When no Job evidence survives and CronJob status reports success at or after the latest schedule, cronjob:latest_run_outcome_unknown identifies the ambiguous run. Check its logs if attribution is needed. The alert stays firing for 15 minutes after recovery. A separate alert covers factory-semgrep-sync."
 }

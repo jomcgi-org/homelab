@@ -14,7 +14,6 @@ resources:
   - scrape-ingress.yaml
   - kube-state-metrics.yaml
   - ate-exporter.yaml
-  - cronjob-exporter.yaml
   - health-exporter.yaml
   - cloudflare-exporter.yaml
   - pushgateway.yaml
@@ -32,9 +31,6 @@ configMapGenerator:
     namespace: prometheus
     files:
       - argocd.yaml=kube-state-metrics-argocd.yaml
-  - name: cronjob-exporter
-    namespace: prometheus
-    files: [cronjob_exporter.py]
   - name: health-exporter
     namespace: prometheus
     files:

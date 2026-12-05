@@ -4,7 +4,6 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # health_exporter.py and cloudflare_exporter.py ship in ConfigMaps, not as
 # Bazel binaries. The factory-public chart test checks its copy of
 # cloudflare_exporter.py against this one.
-# gazelle:exclude cronjob_exporter.py
 # gazelle:exclude health_exporter.py
 # gazelle:exclude ate_exporter.py
 # gazelle:exclude cloudflare_exporter.py
@@ -85,7 +84,6 @@ py_test(
         "alertmanager.yaml",
         "ate-exporter.yaml",
         "cloudflare-exporter.yaml",
-        "cronjob-exporter.yaml",
         "health-exporter.yaml",
         "kube-state-metrics.yaml",
         "kustomization.yaml",
@@ -114,7 +112,6 @@ filegroup(
     ) + [
         "ate_exporter.py",
         "cloudflare_exporter.py",
-        "cronjob_exporter.py",
         "health_exporter.py",
     ],
     visibility = [

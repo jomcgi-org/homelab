@@ -7,8 +7,6 @@ tests:
   # Catch-up Job first appears after its predecessor succeeded.
   - interval: 30s
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x21 600x240"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -68,7 +66,7 @@ tests:
               threshold: "7200"
               runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
 
-  # A delayed predecessor event arrives with the latest success at 11m. Its event has no completion timestamp.
+  # Only CronJob status survives the successful run at 11m.
   - interval: 30s
     input_series:
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
@@ -77,25 +75,13 @@ tests:
         values: "0x21 660x240"
       - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
         values: "0x262"
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "_x22 1 stale"
     alert_rule_test:
       - eval_time: 129m30s
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
       - eval_time: 130m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts:
-          - exp_labels:
-              namespace: apps
-              cronjob: backup
-              severity: warning
-            exp_annotations:
-              summary: "CronJob apps/backup has no verifiable success for its latest run after 2h"
-              action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
-              threshold: "7200"
-              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
+        exp_alerts: []
     promql_expr_test:
       - expr: cronjob:latest_run_outcome_unknown
         eval_time: 130m
@@ -104,7 +90,7 @@ tests:
             value: 1
 
   # Hourly Jobs complete and are deleted before the first scrape after each
-  # schedule. Each completion event outlives its Job.
+  # schedule. Only CronJob status is visible.
   - interval: 30s
     input_series:
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="audit"}'
@@ -113,12 +99,6 @@ tests:
         values: "5x119 3605x119 7205x119"
       - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="audit"}'
         values: "0x359"
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="audit",job_name="audit-0"}'
-        values: "1 stale"
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="audit",job_name="audit-60"}'
-        values: "_x120 1 stale"
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="audit",job_name="audit-120"}'
-        values: "_x240 1 stale"
     alert_rule_test:
       - eval_time: 179m
         alertname: CronJobLatestRunUnsuccessful
@@ -133,25 +113,13 @@ tests:
         values: "0x19 600x242"
       - series: 'kube_cronjob_spec_suspend{namespace="apps",cronjob="backup"}'
         values: "0x262"
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "_x20 1 stale"
     alert_rule_test:
       - eval_time: 129m30s
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
       - eval_time: 130m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts:
-          - exp_labels:
-              namespace: apps
-              cronjob: backup
-              severity: warning
-            exp_annotations:
-              summary: "CronJob apps/backup has no verifiable success for its latest run after 2h"
-              action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="backup"}'
-              threshold: "7200"
-              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
+        exp_alerts: []
     promql_expr_test:
       - expr: cronjob:latest_run_outcome_unknown
         eval_time: 130m
@@ -174,11 +142,9 @@ tests:
         alertname: CronJobLatestRunUnsuccessful
         exp_alerts: []
 
-  # Failed catch-up Job is deleted between scrapes. Only its event is observed.
+  # A terminal failure is scraped once before catch-up Job cleanup.
   - interval: 30s
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x21 600x240"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -187,7 +153,7 @@ tests:
         values: "0x262"
       - series: 'kube_cronjob_info{namespace="apps",cronjob="backup",concurrency_policy="Forbid"}'
         values: "1x262"
-      - series: 'cronjob_failed_job{namespace="apps",cronjob="backup",job_name="backup-10"}'
+      - series: 'kube_job_failed{namespace="apps",condition="true",job_name="backup-10"}'
         values: "_x22 1 stale"
     alert_rule_test:
       - eval_time: 130m30s

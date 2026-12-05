@@ -24,15 +24,11 @@ groups:
         expr: |
           (
             cronjob:latest_scheduled_job
-            and on (namespace, cronjob, job_name) max_over_time(cronjob_failed_job[7d])
+            and on (namespace, job_name) (max_over_time(kube_job_failed{condition="true"}[7d]) == 1)
           )
           or (
             0 * cronjob:latest_scheduled_job
             and on (namespace, job_name) max_over_time(kube_job_status_completion_time[7d])
-          )
-          or (
-            0 * cronjob:latest_scheduled_job
-            and on (namespace, cronjob, job_name) max_over_time(cronjob_completed_job[7d])
           )
           # Forbid can catch up late. Accept a success after the last sighting
           # of this Job once its owner series disappears.
@@ -86,10 +82,8 @@ groups:
         expr: |
           (
             (
-              # Negative values select the missing-evidence annotation.
-              # Both outcomes share the same labels and pending timer.
-              (-1 * cronjob:latest_run_outcome_unknown)
-              or max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
+              max by (namespace, cronjob) (kube_cronjob_status_last_schedule_time{cronjob!="factory-semgrep-sync"})
+              unless cronjob:latest_run_outcome_unknown
               unless
               max by (namespace, cronjob) (cronjob:scheduled_job_unfinished == 0)
             )
@@ -122,7 +116,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} {{ if lt $value 0.0 }}has no verifiable success for its latest run after 2h{{ else }}has had a scheduled run outstanding for 2h{{ end }}'
+          summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has had a scheduled run outstanding for 2h'
           action: "Inspect the latest Job and its pod logs."
           graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}}'
           threshold: "7200"

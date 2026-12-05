@@ -84,8 +84,6 @@ tests:
   # An older Job completes after the latest Job was scheduled.
   - interval: 1m
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x59 3600x150"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -122,8 +120,6 @@ tests:
   # A delayed update reports an earlier completion one minute before the deadline.
   - interval: 1m
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x59 3600x150"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -160,8 +156,6 @@ tests:
   # The failed Job is deleted before the deadline. The next schedule succeeds.
   - interval: 1m
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x59 3600x124 11100x25"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -198,8 +192,6 @@ tests:
   # Drop the schedule input to interrupt recording after cleanup for ten minutes.
   - interval: 1m
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x59 3600x40 stale _x9 3600x120 13920x25"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -237,8 +229,6 @@ tests:
   # reports the previous success, even after the completed Job is removed.
   - interval: 1m
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x59 3600x150"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -260,8 +250,6 @@ tests:
   # Forbid serializes runs. Only the CronJob reports success after Job cleanup.
   - interval: 1m
     input_series:
-      - series: 'cronjob_completed_job{namespace="apps",cronjob="backup",job_name="backup-0"}'
-        values: "1 stale"
       - series: 'kube_cronjob_status_last_schedule_time{namespace="apps",cronjob="backup"}'
         values: "0x59 3600x150"
       - series: 'kube_cronjob_status_last_successful_time{namespace="apps",cronjob="backup"}'
@@ -294,17 +282,7 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts:
-          - exp_labels:
-              namespace: apps
-              cronjob: sparse
-              severity: warning
-            exp_annotations:
-              summary: "CronJob apps/sparse has no verifiable success for its latest run after 2h"
-              action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
-              threshold: "7200"
-              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
+        exp_alerts: []
     promql_expr_test:
       - expr: cronjob:latest_run_outcome_unknown
         eval_time: 125m
@@ -344,17 +322,7 @@ tests:
     alert_rule_test:
       - eval_time: 125m
         alertname: CronJobLatestRunUnsuccessful
-        exp_alerts:
-          - exp_labels:
-              namespace: apps
-              cronjob: sparse
-              severity: warning
-            exp_annotations:
-              summary: "CronJob apps/sparse has no verifiable success for its latest run after 2h"
-              action: "Inspect the latest Job and its pod logs."
-              graph: 'time() - ALERTS_FOR_STATE{alertname="CronJobLatestRunUnsuccessful",namespace="apps",cronjob="sparse"}'
-              threshold: "7200"
-              runbook: "https://factory-runbooks.jomcgi.dev/CronJobLatestRunUnsuccessful"
+        exp_alerts: []
     promql_expr_test:
       - expr: cronjob:latest_run_outcome_unknown
         eval_time: 125m

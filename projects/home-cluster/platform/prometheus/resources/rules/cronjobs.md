@@ -2,4 +2,4 @@
 
 | Alert | Fires when |
 | --- | --- |
-| `CronJobLatestRunUnsuccessful` | An active CronJob has scheduled work without a verifiable success for two hours |
+| `CronJobLatestRunUnsuccessful` | An active CronJob has scheduled work without a success for two hours |

@@ -99,10 +99,6 @@ scrape_configs:
     static_configs:
       - targets: [capacity-forecast.capacity-forecast.svc:8080]
 
-  - job_name: cronjob-completions
-    static_configs:
-      - targets: [cronjob-exporter:8080]
-
   # The public factory health file (HOME-415): health-exporter reads
   # https://factory-data.jomcgi.dev/health.json on each scrape.
   - job_name: factory-health
