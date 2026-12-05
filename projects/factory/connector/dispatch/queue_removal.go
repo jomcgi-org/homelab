@@ -162,6 +162,10 @@ func (e *Engine) requeueAfterRemoval(ctx context.Context, wi *store.WorkItem, b 
 	}
 	ctx, _, finish := e.startQueueAction(ctx, wi, pr, d, "requeue")
 	defer func() { finish(result) }()
+	queue, err := e.reviewedQueue()
+	if err != nil {
+		return true, err
+	}
 	// The key counts the re-queue before the call, so a lost answer or a
 	// crash spends the attempt and never exceeds the cap.
 	if _, err := e.st.EnqueueOnce(ctx, e.st.DB, store.OutboxComment, requeueKey(pr, n+1), 0, "",
@@ -171,7 +175,7 @@ func (e *Engine) requeueAfterRemoval(ctx context.Context, wi *store.WorkItem, b 
 			pr.Number, pr.URL, short(d.HeadSHA), removalReasonLabel(removal.reason()), n+1, queueRequeueCap)}); err != nil {
 		return true, err
 	}
-	qs, err := e.gh.EnqueuePullRequest(ctx, b.repo(), pr.NodeID, d.HeadSHA)
+	qs, err := queue.EnqueueReviewedPullRequest(ctx, b.repo(), pr.NodeID, d.HeadSHA, b.BaseBranch)
 	if err != nil {
 		e.m.MergeQueue.WithLabelValues("enqueue_error").Inc()
 		return true, fmt.Errorf("re-queue PR %d at %s: %w", pr.Number, d.HeadSHA, err)
