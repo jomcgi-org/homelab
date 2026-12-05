@@ -587,3 +587,40 @@ func TestResolveWorkItemRecordsComplexity(t *testing.T) {
 		t.Fatalf("stored %d %q %q: %v", rating, source, version, err)
 	}
 }
+
+// A caller's deadline that ends mid-statement must not cost the writer its
+// session. lib/pq closes a connection whose query context ends, which dropped
+// the advisory lock and exited the connector ("connection is already
+// closed") about 37 times a day before the writer session ignored
+// cancellation.
+func TestWriterKeepsLockWhenCallerContextEndsMidStatement(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	if err := migrations.Apply(ctx, st.DB); err != nil {
+		t.Fatal(err)
+	}
+	w, err := st.TryAcquireWriter(ctx, "test")
+	if err != nil || w == nil {
+		t.Fatalf("acquire: %v %v", w, err)
+	}
+	defer w.Release()
+
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	err = w.Tx(short, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(short, `SELECT pg_sleep(0.5)`)
+		return err
+	})
+	if errors.Is(err, store.ErrNotWriter) {
+		t.Fatalf("a caller deadline lost the writer: %v", err)
+	}
+	if err := w.Check(ctx); err != nil {
+		t.Fatalf("writer lost its session: %v", err)
+	}
+	var timeout string
+	if err := w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SHOW statement_timeout`).Scan(&timeout)
+	}); err != nil || timeout != "5min" {
+		t.Fatalf("statement_timeout = %q, %v", timeout, err)
+	}
+}

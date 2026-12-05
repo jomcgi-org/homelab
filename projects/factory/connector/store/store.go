@@ -20,7 +20,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
-	_ "github.com/lib/pq" // registers the postgres driver
+	"github.com/lib/pq"
 )
 
 // ErrNotWriter means this process no longer holds the writer lock at its
@@ -32,7 +32,11 @@ const writerLockKey = 0x666163746f7279 // "factory"
 
 // Store wraps the connector database.
 type Store struct {
-	DB           *sql.DB
+	DB *sql.DB
+	// writerDB opens the writer lock's session. Its driver calls ignore
+	// context cancellation: lib/pq closes a connection whose query context
+	// ends, and that drops the advisory lock (see detachedConn). Nil uses DB.
+	writerDB     *sql.DB
 	CurrentCrash func(context.Context, string, string, string, int64) (bool, error)
 	// Now stamps the one column the dispatch loop compares with its own
 	// clock, an outbox item's first due time. Nil is time.Now. A database
@@ -54,8 +58,63 @@ func Open(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{DB: db}, nil
+	c, err := pq.NewConnector(dsn)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{DB: db, writerDB: sql.OpenDB(detachedConnector{c})}, nil
 }
+
+// writerStatementTimeout bounds one statement on the writer session. The
+// session ignores caller cancellation, so this server-side limit is what ends
+// a stuck statement; PostgreSQL then fails only that statement and the
+// session, with its lock, stays.
+const writerStatementTimeout = "5min"
+
+// detachedConnector makes connections whose driver calls never see the
+// caller's cancellation. When a query context ends, lib/pq sends a cancel
+// request and then closes the connection. On the writer session that
+// released the advisory lock, and the next check exited the connector
+// ("connection is already closed"). A statement then runs to completion even
+// after its caller gives up; writerStatementTimeout bounds it.
+type detachedConnector struct{ driver.Connector }
+
+func (c detachedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return detachedConn{conn}, nil
+}
+
+type detachedConn struct{ driver.Conn }
+
+func (c detachedConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.Conn.(driver.QueryerContext).QueryContext(context.WithoutCancel(ctx), q, args)
+}
+
+func (c detachedConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	return c.Conn.(driver.ExecerContext).ExecContext(context.WithoutCancel(ctx), q, args)
+}
+
+func (c detachedConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	return c.Conn.(driver.ConnPrepareContext).PrepareContext(context.WithoutCancel(ctx), q)
+}
+
+func (c detachedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	return c.Conn.(driver.ConnBeginTx).BeginTx(context.WithoutCancel(ctx), opts)
+}
+
+func (c detachedConn) CheckNamedValue(nv *driver.NamedValue) error {
+	return c.Conn.(driver.NamedValueChecker).CheckNamedValue(nv)
+}
+
+func (c detachedConn) ResetSession(ctx context.Context) error {
+	return c.Conn.(driver.SessionResetter).ResetSession(ctx)
+}
+
+func (c detachedConn) IsValid() bool { return c.Conn.(driver.Validator).IsValid() }
 
 // Writer is a held writer lock. The lock lives on conn's session, so the
 // epoch check runs there: a lost connection fails the check.
@@ -69,8 +128,16 @@ type Writer struct {
 // it, increments the writer epoch. It returns nil when another process holds
 // the lock.
 func (s *Store) TryAcquireWriter(ctx context.Context, holder string) (*Writer, error) {
-	conn, err := s.DB.Conn(ctx)
+	db := s.writerDB
+	if db == nil {
+		db = s.DB
+	}
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT set_config('statement_timeout', $1, false)`, writerStatementTimeout); err != nil {
+		conn.Close()
 		return nil, err
 	}
 	var ok bool
@@ -136,7 +203,11 @@ func (w *Writer) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		}
 		return fmt.Errorf("%w: %v", ErrNotWriter, err)
 	}
-	tx, err := w.conn.BeginTx(ctx, nil)
+	// A transaction bound to ctx is rolled back from another goroutine when
+	// ctx ends, while a statement may still run on the session. Begin it
+	// detached: fn's own statements still see ctx and fail once it ends, and
+	// the deferred Rollback then runs in order on this goroutine.
+	tx, err := w.conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return lost(err)
 	}

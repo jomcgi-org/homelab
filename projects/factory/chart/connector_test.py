@@ -152,6 +152,11 @@ def _env(docs: list[dict[str, Any]]) -> dict[str, Any]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in c["env"]}
 
 
+def test_exit_reason_is_kept_in_pod_status() -> None:
+    # main logs "connector stopped" last before os.Exit(1).
+    assert _container(_render())["terminationMessagePolicy"] == "FallbackToLogsOnError"
+
+
 def test_memory_token_is_optional() -> None:
     assert _env(_render())["FACTORY_MEMORY_KEY"]["secretKeyRef"] == {
         "name": "hindsight-connector",
