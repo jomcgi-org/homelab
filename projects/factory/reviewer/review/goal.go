@@ -481,6 +481,12 @@ func goalResolved(id, key string, g *GoalCheck) string {
 		}
 		return "The goal check found that the PR addresses the stated problem."
 	}
+	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
+		if g.RoleVerdicts[roleID] == goalMet {
+			return "The goal check found role criterion " + roleID + " met."
+		}
+		return ""
+	}
 	n, err := strconv.Atoi(strings.TrimPrefix(rest, ":criterion-"))
 	if !strings.HasPrefix(rest, ":criterion-") || err != nil {
 		return "The goal check answered."

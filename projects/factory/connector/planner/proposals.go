@@ -361,25 +361,32 @@ func validOverrides(op string, raw json.RawMessage) bool {
 	return true
 }
 
+type TriageDrops struct {
+	Total   int
+	Actions int
+}
+
 // Observe validates all three lists but only returns audit candidates.
-func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, int) {
+func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, TriageDrops) {
 	var actions, proposals, cards []json.RawMessage
 	if len(raw) > MaxMessageBytes || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
-		return nil, 1
+		// An unreadable envelope cannot establish that its actions passed.
+		return nil, TriageDrops{Total: 1, Actions: 1}
 	}
 	var accepted []Action
-	dropped := 0
+	var dropped TriageDrops
 	for _, item := range actions {
 		var a Action
 		if !exactObject(item, map[string]any{"op": &a.Op, "target": &a.Target, "reason": &a.Reason, "args": &a.Args}) || !slices.Contains(allowed, a.Op) || targets[a.Target] == nil || !validArgs(a) || strings.TrimSpace(a.Reason) == "" || strings.ContainsRune(a.Reason, 0) {
-			dropped++
+			dropped.Actions++
+			dropped.Total++
 			continue
 		}
 		accepted = append(accepted, a)
 	}
 	for _, item := range proposals {
 		if _, ok := parseItem(item, namespace); !ok {
-			dropped++
+			dropped.Total++
 		}
 	}
 	for _, item := range cards {
@@ -387,7 +394,7 @@ func Observe(raw []byte, namespace string, allowed []string, targets map[string]
 		var findings []string
 		var recommendation string
 		if !exactObject(item, map[string]any{"pr": &pr, "findings": &findings, "recommendation": &recommendation}) || !prs[pr] || len(findings) == 0 || slices.ContainsFunc(findings, func(id string) bool { return strings.TrimSpace(id) == "" }) || strings.TrimSpace(recommendation) == "" {
-			dropped++
+			dropped.Total++
 		}
 	}
 	return accepted, dropped

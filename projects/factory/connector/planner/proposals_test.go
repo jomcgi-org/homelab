@@ -153,8 +153,8 @@ func TestObserveRequiresReviewedOpsAndSnapshotTargets(t *testing.T) {
 	raw := []byte(`{"actions":[` + strings.Join(actions, ",") + `],"proposals":[{}],"cards":[{"pr":2,"findings":["x"],"recommendation":"review"}]}`)
 	for _, allow := range [][]string{nil, {"delegate"}} {
 		got, dropped := Observe(raw, "homelab:factory", allow, map[string]json.RawMessage{"HOME-1": []byte("{}")}, map[int]bool{1: true})
-		if len(got) != len(allow) || dropped != 7-len(allow) {
-			t.Fatalf("allow %v: accepted %v, dropped %d", allow, got, dropped)
+		if len(got) != len(allow) || dropped.Total != 7-len(allow) {
+			t.Fatalf("allow %v: accepted %v, dropped %d", allow, got, dropped.Total)
 		}
 	}
 }
@@ -223,8 +223,8 @@ func TestObserveIndexAndRankArgs(t *testing.T) {
 		`{"op":"rank","target":"HOME","reason":"r","args":{"order":[]}}`:                                                 false,
 	} {
 		got, dropped := Observe([]byte(`{"actions":[`+args+`],"proposals":[],"cards":[]}`), "homelab:factory", allow, targets, nil)
-		if (len(got) == 1) != ok || (dropped == 0) != ok {
-			t.Fatalf("%s: accepted %v, dropped %d", args, got, dropped)
+		if (len(got) == 1) != ok || (dropped.Total == 0) != ok {
+			t.Fatalf("%s: accepted %v, dropped %d", args, got, dropped.Total)
 		}
 	}
 }
@@ -253,11 +253,21 @@ func TestActionFormatMatchesObserve(t *testing.T) {
 	} {
 		raw := []byte(`{"actions":[` + action + `],"proposals":[],"cards":[]}`)
 		got, dropped := Observe(raw, "homelab:factory", allow, targets, nil)
-		if (len(got) == 1) != want || (dropped == 0) != want {
-			t.Fatalf("%s: accepted %d, dropped %d, want accepted %v", action, len(got), dropped, want)
+		if (len(got) == 1) != want || (dropped.Total == 0) != want {
+			t.Fatalf("%s: accepted %d, dropped %d, want accepted %v", action, len(got), dropped.Total, want)
 		}
 	}
-	if _, dropped := Observe([]byte(`{"actions":[],"proposals":[],"cards":[]}`+strings.Repeat(" ", MaxMessageBytes)), "homelab:factory", allow, targets, nil); dropped != 1 {
+	if _, dropped := Observe([]byte(`{"actions":[],"proposals":[],"cards":[]}`+strings.Repeat(" ", MaxMessageBytes)), "homelab:factory", allow, targets, nil); dropped.Total != 1 {
 		t.Fatal("message over MaxMessageBytes passed")
+	}
+}
+
+func TestNonActionDropsDoNotFailTriageActions(t *testing.T) {
+	raw := []byte(`{"actions":[{"op":"delegate","args":{},"target":"HOME-1","reason":"ready"}],"proposals":[{}],"cards":[{"pr":7,"findings":["x"],"recommendation":"review"}]}`)
+	for _, allowed := range [][]string{nil, {"delegate"}} {
+		_, drops := Observe(raw, "homelab:factory", allowed, map[string]json.RawMessage{"HOME-1": []byte("{}")}, nil)
+		if drops.Actions != 1-len(allowed) || drops.Total != drops.Actions+2 {
+			t.Fatal(drops)
+		}
 	}
 }

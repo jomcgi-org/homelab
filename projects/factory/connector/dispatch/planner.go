@@ -101,13 +101,13 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				prs[pr.Number] = true
 			}
 			targets := triageTargets(data)
-			actions, dropped := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
+			actions, rejected := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
 			more, err := recordTriageActions(ctx, tx, run, actions, data, targets, e.cfg.Now())
 			if err != nil {
 				return err
 			}
-			dropped += more
-			reason := scheduledGoalReason(checks, "TRIAGE-1", dropped)
+			dropped := rejected.Total + more
+			reason := scheduledGoalReason(checks, "TRIAGE-1", rejected.Actions+more)
 			ops := map[string]int{}
 			for _, a := range actions {
 				ops[a.Op]++
