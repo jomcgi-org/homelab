@@ -232,8 +232,8 @@ def test_mention_redaction_preserves_markdown():
         "**`reader@example.org`** replied",
     ]
     assert public_texts(texts, ["@reader"], lambda _: set()) == [
-        "see`[redacted]` replied",
-        "see`[redacted]/core` package",
+        "[redacted]`[redacted]` replied",
+        "[redacted]`[redacted]/core` package",
         "```text\n[redacted]\n```",
         "[[redacted]](https://example.org)",
         "**`[redacted]`** replied",
@@ -245,6 +245,15 @@ def test_backtick_in_email_local_part():
         (
             "Contact alice`ops@example.org` for access",
             "Contact [redacted]`[redacted]` for access",
+        ),
+        (
+            "Contact alice`@mail` for access",
+            "Contact [redacted]`[redacted]` for access",
+        ),
+        ("See `reader@example.org example`here", "See `[redacted] example`here"),
+        (
+            r"\` then `@scope/core`@example.org",
+            r"\` then `[redacted][redacted]`[redacted]",
         ),
         ("See `example alice`ops@example.org", "See `example [redacted]`[redacted]"),
         ("See `alice`@example.org", "See `[redacted]`[redacted]"),

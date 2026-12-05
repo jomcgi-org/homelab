@@ -85,20 +85,28 @@ def public_issue(issue, projects=PUBLIC_PROJECTS):
 def redact(text, user_ids):
     # Find addresses in the original text so neither delimiter can hide part
     # of a local name. Keep paired Markdown delimiters within each replacement.
-    address = re.compile(r"[\w.!#$%&'*+/=?^_`{|}~-]+@[\w.-]+")
-    span = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)*?)(?<!`)\1(?!`)", re.DOTALL)
+    local = r"[\w.!#$%&'*+/=?^_`{|}~-]"
+    address = re.compile(rf"{local}+@[\w.-]+")
+    span = re.compile(
+        r"(?<![\\`])(?:\\\\)*(`+)(?!`)((?:(?!\n[ \t]*\n).)*?)(?<!`)\1(?!`)", re.DOTALL
+    )
     delimiters = {}
-    for match in span.finditer(text):
-        opening, closing = match.start(), match.end(2)
+    cursor = 0
+    while match := span.search(text, cursor):
+        opening, closing = match.start(1), match.end(2)
         # Two literal ticks in separate tokens can look like a span. If the
         # first splits an address, prefer the address when the second starts
         # another token and the content extends past the first address.
         suffix = address.match(text, match.end(1))
+        cursor = match.end()
         if (
-            suffix
+            opening > 0
+            and re.fullmatch(local, text[opening - 1])
+            and suffix
             and suffix.end() < closing
-            and re.match(r"\w", text[match.end() : match.end() + 1])
+            and (address.match(text, match.end()) or span.match(text, closing))
         ):
+            cursor = match.end(1)
             continue
         delimiters[opening] = "open"
         delimiters[closing] = "close"
@@ -113,16 +121,12 @@ def redact(text, user_ids):
             prefix = text[pos:start]
             after = text[start + len(run.group()) : match.end()]
             if prefix:
-                # Preserve emphasis and prose adjoining a bare code mention.
-                bare_mention = delimiters[start] == "open" and re.fullmatch(
-                    r"@[\w-]+", after
-                )
                 punctuation = delimiters[start] == "close" and re.fullmatch(
                     r"@[.]+", after
                 )
                 parts.append(
                     prefix
-                    if bare_mention or punctuation or re.fullmatch(r"\*+", prefix)
+                    if punctuation or re.fullmatch(r"\*+", prefix)
                     else "[redacted]"
                 )
             parts.append(run.group())
