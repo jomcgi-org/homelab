@@ -322,7 +322,7 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 		t.Helper()
 		select {
 		case n := <-listener.Notify:
-			if n == nil || n.Extra != "1" {
+			if n == nil || n.Extra != "jomcgi-org/homelab#1" {
 				t.Fatalf("unexpected goal reply notification: %+v", n)
 			}
 		case <-time.After(5 * time.Second):
@@ -497,6 +497,15 @@ func TestCappedRecutGoalReasons(t *testing.T) {
 }
 
 func TestPostedReplyStartsFocusWithinThirtySecondsAfterDeliveryRollback(t *testing.T) {
+	testPostedReplyFocus(t, false)
+}
+
+func TestPostedReplyStartsFocusDespiteLostResponse(t *testing.T) {
+	testPostedReplyFocus(t, true)
+}
+
+func testPostedReplyFocus(t *testing.T, loseResponse bool) {
+	t.Helper()
 	peer := os.Getenv("WAKE_PEER")
 	if peer == "" {
 		t.Skip("requires the Bazel reviewer peer")
@@ -509,8 +518,13 @@ func TestPostedReplyStartsFocusWithinThirtySecondsAfterDeliveryRollback(t *testi
  EXECUTE FUNCTION reject_goal_delivery()`); err != nil {
 		t.Fatal(err)
 	}
+	v.its.loseComment = loseResponse
+	// A newer confirmed delivery in another repository has the same PR number.
+	if _, err := v.st.DB.Exec(`INSERT INTO goal_reply_wake(repository, pr, delivery_id, posted) VALUES ('other/repo', 1, 900000, true)`); err != nil {
+		t.Fatal(err)
+	}
 	// The previous connector queued this reply before the upgrade.
-	const body = "posted reply"
+	const body = "<!-- factory-goal-reply v1 jomcgi-org/homelab#1@head 42 -->\nposted reply"
 	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", "comment/goal-reply/17/1/head/42", 0, "", map[string]any{"issueId": 101, "body": body, "once": true}); err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +561,7 @@ func TestPostedReplyStartsFocusWithinThirtySecondsAfterDeliveryRollback(t *testi
 		t.Fatal("ticket did not receive the reply")
 	}
 	var pending bool
-	if err := v.st.DB.QueryRow(`SELECT EXISTS (SELECT FROM goal_reply_wake w JOIN outbox o ON o.id=w.delivery_id WHERE o.delivered_at IS NULL AND w.pr=1)`).Scan(&pending); err != nil || !pending {
+	if err := v.st.DB.QueryRow(`SELECT EXISTS (SELECT FROM goal_reply_wake w JOIN outbox o ON o.id=w.delivery_id WHERE o.delivered_at IS NULL AND w.pr=1 AND w.repository='jomcgi-org/homelab' AND w.posted=$1)`, !loseResponse).Scan(&pending); err != nil || !pending {
 		t.Fatalf("wake after rollback = %v, err = %v", pending, err)
 	}
 	if err := cmd.Wait(); err != nil {
@@ -559,7 +573,7 @@ func TestRejectedGoalReplyRetiresWake(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.commentErr = itsaplan.ErrConflict
 	const key = "comment/goal-reply/1/1/head/42"
-	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1}); err != nil {
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1, "goalReplyRepo": "jomcgi-org/homelab"}); err != nil {
 		t.Fatal(err)
 	}
 	v.tick(v.e)
@@ -573,7 +587,7 @@ func TestBeforeSendGoalReplyClearsWakeForRetry(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.commentErr = itsaplan.ErrBeforeSend
 	const key = "comment/goal-reply/1/1/head/42"
-	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1}); err != nil {
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1, "goalReplyRepo": "jomcgi-org/homelab"}); err != nil {
 		t.Fatal(err)
 	}
 	v.tick(v.e)

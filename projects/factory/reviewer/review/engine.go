@@ -581,8 +581,9 @@ func (e *Engine) Wait() {
 
 // Focus names the PRs that a wakeup re-examines: PR numbers and head SHAs.
 type Focus struct {
-	PRs   map[int]bool
-	Heads map[string]bool
+	Repository string
+	PRs        map[int]bool
+	Heads      map[string]bool
 }
 
 func (f *Focus) covers(pr github.PullRequest) bool {
@@ -663,6 +664,9 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
 			return false
+		}
+		if focus != nil && focus.Repository != "" && focus.Repository != e.cfg.Bindings[i].repo() {
+			continue
 		}
 		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
 	}
