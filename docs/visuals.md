@@ -4,9 +4,9 @@
 
 This guide sets what a chart, diagram or data graphic must achieve on screen so it spends the reader's attention wisely. It does not choose libraries or components.
 
-Each surface owns its tokens, layout components and renderer rules. Follow this guide for storytelling, data integrity, diagram restraint and perceptual gates, and follow the owning surface guide for tokens and delivery mechanics:
+One house language applies to every page and artifact; see Colour. Each surface keeps its token file, components and renderer rules, which implement that language. Follow this guide for storytelling, data integrity, diagram restraint, colour and perceptual gates, and follow the owning surface guide for delivery mechanics:
 
-| Surface | Owning guide | Surface rules that win |
+| Surface | Owning guide | Surface mechanics |
 | --- | --- | --- |
 | Repo docs and PRs | `docs/writing.md`, `docs/agents/pull-requests.md` | GitHub Mermaid syntax and `(new)` labels on PR diffs. |
 | `jomcgi.dev` web UI | `projects/jomcgi-site/web/DESIGN.md` | Astryx components, `projects/jomcgi-site/web/src/palette.css` tokens, CI contrast checks. |
@@ -44,10 +44,10 @@ Apply the same restraint to flows, architecture, state transitions and ownership
 - **Relevant path only.** Show only the path that answers the question, usually 12 nodes or fewer. Cut unrelated services, layers and boilerplate boxes.
 - **Nouns in boxes, verbs on edges.** Use exact service, repository or symbol names in nodes. Label every edge with an action, protocol or condition; never leave an arrow unlabelled.
 - **One reading direction.** Flow left-to-right or top-to-bottom. Avoid crossing edges and tangled loops.
-- **Highlight the change.** Draw existing, unchanged components in neutral Ink. Use one Accent colour for the new, changed or failing path, node or boundary.
+- **Highlight the change.** Draw existing, unchanged components in neutral Ink. Use the Focal colour for the new, changed or failing path, node or boundary.
 - **Real boundaries only.** Group nodes in a container only for an actual trust, network, deployment or ownership boundary. Erase decorative wrapper boxes.
 - **Match current state.** Reflect the live code or system. Mark proposed or future state explicitly with dashed lines or a short label.
-- **Mermaid vs HTML/SVG.** Use Mermaid for quick, editable inline PR or doc diagrams; host themes limit colour control, so rely on `<= 12` nodes, verbs on edges, stroke weight and at most one fixed accent. Use self-contained HTML/SVG when full dual-ground contrast hierarchy and screen-tuned palette control matter.
+- **Mermaid vs HTML/SVG.** Use Mermaid for quick, editable inline PR or doc diagrams; host themes limit colour control, so rely on `<= 12` nodes, verbs on edges, and stroke weight. Use self-contained HTML/SVG when contrast hierarchy on both grounds and colourway control matter.
 
 ## Ink
 
@@ -63,94 +63,105 @@ Every mark and word must carry meaning or help read it; erase anything else. Tuf
 
 ## Colour
 
-Grey is the default; add colour only to do a named job. Screen visuals must work in both light and dark mode.
+Every page and artifact uses one house language. The neutral layer is fixed. The interface is ink. Colour appears only in data, from a listed colourway. Joe set these rules on 2026-12-05 ([record](https://github.com/jomcgi-org/homelab/pull/9632)).
 
-**House tokens first.** When a surface has a token system (`projects/jomcgi-site/web/src/palette.css`, `projects/factory/discord/libs/house/house-2.css`, `projects/factory/discord/render/theme/`), use its tokens and never write bare colour literals; CI tests and the artifact linter enforce that boundary. Use the vetted Wada palettes below for standalone graphics outside a house theme, and as the target palette when migrating or adding project data graphics.
+### House layer
+
+These values are the same on every surface. Each token sets its light and dark value together.
+
+| Role | Light | Dark |
+| --- | --- | --- |
+| Ground | `#fbfbfa` | `#101012` |
+| Raised surface | `#ffffff` | `#17171a` |
+| Primary ink | `#16161a` (17.4:1) | `#ededf0` (16.3:1) |
+| Muted ink (ticks, footer) | `#63636b` (5.7:1) | `#a3a3ab` (7.6:1) |
+| Target / context line | `#86868c` (3.5:1) | `#7c7c84` (4.6:1) |
+| Axis / edge | `#c2c1bf` (1.7:1) | `#525359` (2.5:1) |
+| Hairline / gridline | `#e4e4e0` (1.2:1) | `#2a2a2f` (1.3:1) |
+| Good | `#24613e` | `#8dd5a6` |
+| Bad | `#ad2424` | `#ff9999` |
+| Warning | `#904218` | `#efb68f` |
+
+- **Type.** Inter for text, the system monospace stack for code.
+- **Shape.** Hairlines separate content. Corners are 6 px on controls and 10 px on containers. Shadows are off.
+- **Status.** Good, bad and warning mean state and never carry a data series. A status mark always has an icon or a word, because a hot focal colour sits near Bad on the dark ground.
+
+### Ink interface
+
+Buttons, links, picks, the current step and key words are ink. Weight, position and an underline give emphasis. A colourway hue never colours a control or body text.
+
+### Colour roles
 
 | Role | Job | Rule |
 | --- | --- | --- |
-| Ink | Text, axes, gridlines, context series, targets, unchanged nodes | Neutral grey to near-black on light, neutral grey to near-white on dark. |
-| Accent | The one series, point or diagram path the claim is about | One saturated accent from the house tokens or Wada combination. Everything else stays ink. |
-| Categories | Two to four series that must be told apart | Only colours that pass every gate below on each ground used. |
-| Tint (optional) | A value band (target zone or uncertainty range) | Faint wash (6–10%) only when highlighting a value range. Omit behind time events when hairlines suffice; never use a gradient or encode a value. |
+| Ink | Text, axes, gridlines, context series, targets, unchanged nodes | The house ladder above. |
+| Focal | The one series, point or diagram path the claim is about | The hot hue of the colourway. Everything else stays ink. |
+| Comparison | The series the focal is measured against | The colourway's comparison hue. |
+| Third | One more named series | The colourway's third hue, always with a direct label. |
+| Tint (optional) | A value band (target zone or uncertainty range) | Faint wash (6–10%) of ink or the focal hue. Never a gradient, and never an encoded value. |
 
-Accent plus ink is the normal case. Reach for categories only when the claim compares named series.
+Focal plus ink is the normal case. Add Comparison and Third only when the claim compares named series.
 
-**Light and dark mode.** Design screen visuals to read cleanly on both grounds without breaking contrast hierarchy.
+### Colourways
 
-- **Theme-switching visuals (HTML/SVG, default):** Use the surface's `light-dark()` tokens, or the **Screen-tuned** Light and Dark rows from one Wada combination (`No. 85`, `No. 103`, or `No. 172` for 2–3 categories). Both themes keep the exact same Wada hues while hitting `>= 4.6:1` contrast (clearing `4.5:1` for coloured direct labels).
-- **Static visuals (PNG/SVG without theme switching, or Mermaid):** `#ffffff` vs `#161616` has `18.1:1` total contrast, capping any single fixed hex at `4.25:1` on both grounds. Use a **Fixed dual-ground** hex (`No. 85` or a dual-ground accent) with structural Ink strictly below it, or declare an explicit opaque ground (as the Discord renderer does with `#FFFFFF`). Never export a transparent graphic tuned for only one ground.
-- **Bind text to coloured marks.** Set titles, axis labels and annotations in high-contrast neutral Ink (`>= 4.5:1`). Keep axis lines and ticks muted below focal data. Direct series labels may use a screen-tuned series hue (`>= 4.5:1`) or neutral Ink paired with an inline colour dash or dot.
+A colourway is one hot focal hue and two cool companions, taken from a Sanzo Wada combination and tuned for an emissive screen. Wada supplies the hue relationship; lightness and chroma are set for the house grounds, so the values differ from the printed ones.
 
-**Gates.** A colour that carries focal data must pass all of these. Structural and context Ink stay below focal contrast even when below `3:1`, relying on stroke weight, dash style and direct labels.
+| Colourway | Wada No. | Focal (light / dark) | Comparison (light / dark) | Third (light / dark) |
+| --- | --- | --- | --- | --- |
+| Jasper (default) | 155 | `#f85d2e` / `#f99073` | Indigo `#3767cb` / `#5a89e6` | Sea green `#2f938a` / `#39b7ac` |
+| Peach | 274 | `#f85c31` / `#f99175` | Blue `#2c82e1` / `#62a4f4` | Mauve `#9148ac` / `#af6cc9` |
+| Russet | 345 | `#f75c43` / `#f98f7c` | Blue violet `#7355c3` / `#9078de` | Venice green `#2d938d` / `#3ab7af` |
+| Eosine | 314 | `#f7577d` / `#f98b9e` | Blue `#3269cd` / `#568ae6` | Madder violet `#b759b3` / `#d47dcf` |
 
-1. **Contrast.** At least `3:1` against the ground; `4.5:1` if it colours text.
-2. **Separation.** Every categorical pair (or diverging ramp pole pair) stays at least `0.10` apart in OKLab under normal vision and under Machado (2009) simulated protanopia, deuteranopia and tritanopia at full severity.
-3. **Accent clarity.** An Accent stays at least `0.10` apart in OKLab from primary text ink (normal and simulated CVD) and keeps OKLCH chroma at least `0.08` so it reads as colour rather than white, grey or black. Never use a pale Tint colour as a dark-mode Accent.
+- **One colourway per project.** A project names its colourway in its token file or design doc. A page that spans projects uses Jasper.
+- **Fills, not text.** Every hue has at least `3:1` contrast on its ground. The focal hues are below `4.5:1` on the light ground, so labels are ink beside a colour swatch.
+- **Measured separation.** Focal and Comparison are at least `0.14` apart in OKLab in every colourway, on both grounds, under normal vision and Machado (2009) protanopia, deuteranopia and tritanopia. The Third hue is `0.04` to `0.10` from its nearest neighbour, which is why it needs a direct label.
+
+**To add a colourway.** Joe decides each addition. Take a Wada combination and keep its hues. Use one hot hue (OKLCH `345°` to `62°`) and two cool hues (`150°` to `335°`), at least `40°` apart. Do not use a yellow-family hue (`62°` to `150°`) as a fill: at `3:1` on the light ground it turns olive. Set the focal hue to the lightest value that keeps `3:1` on the light ground at about 90% of the sRGB chroma limit, and step each companion `0.07` darker in OKLCH lightness. On the dark ground start the focal at lightness `0.76`. Then run the gates.
+
+### Light and dark
+
+- **Theme-switching visuals (HTML/SVG, default).** Use the light and dark value of each role together. One entity keeps one role in both themes.
+- **Static visuals (PNG, or SVG without theme switching).** Declare an opaque ground and use the values for that ground. Never export a transparent graphic tuned for one ground.
+- **Mermaid on GitHub.** The host theme controls colour. Rely on node count, edge verbs and stroke weight.
+
+### Gates
+
+A colour that carries data must pass all of these. Structural and context Ink stay below focal contrast and rely on stroke weight, dash style and direct labels.
+
+1. **Contrast.** At least `3:1` against the ground for a fill, line or point. Text is ink.
+2. **Separation.** Focal and Comparison stay at least `0.10` apart in OKLab under normal vision and under Machado (2009) simulated protanopia, deuteranopia and tritanopia at full severity. The Third hue may be closer when its series has a direct label.
+3. **Focal clarity.** The Focal hue stays at least `0.10` apart in OKLab from primary ink and keeps OKLCH chroma at least `0.08`, so it reads as colour.
 4. **Hierarchy.** Focal data has higher contrast against the ground than any target line, context series or gridline.
 5. **Redundancy.** Colour is never the only carrier. A direct label, position, stroke weight, dash style or shape says the same thing.
 6. **Constancy.** One entity keeps one hue across both themes and across every graphic in the story.
-7. **Cap.** Two categories for a single fixed dual-ground palette; three categories with theme-switched screen-tuned `No. 172`; four on a declared dark ground (`No. 333`). Beyond that, use small multiples, or grey with one accent.
-8. **Source.** Use the surface's theme tokens or vetted hex values from Palettes (or OKLCH ramps derived from those pole hues), never colours picked from memory. Any new combination must pass gates 1–3.
+7. **Cap.** Three hues. Beyond that, use small multiples, or ink with one focal hue.
+8. **Source.** Use the house layer and one listed colourway, never colours picked from memory.
 
-**Order comes from lightness, not hue.** Hues have no natural order while shades of grey do. For sequential quantities, derive an OKLCH lightness ramp from one palette hue in one direction: light to dark on a light ground, inverted dark to light on a dark ground so larger values keep higher contrast. For values around a midpoint, use two palette hues and a neutral centre mapped symmetrically around the midpoint (so equal magnitudes share lightness), inverting lightness direction on dark mode. Gates 2 and 3 apply to the pole hues, rather than adjacent near-midpoint ramp steps.
+**Order comes from lightness, not hue.** Hues have no natural order while shades of grey do. For sequential quantities, derive an OKLCH lightness ramp from the Focal hue in one direction: light to dark on the light ground, and dark to light on the dark ground, so larger values keep higher contrast. For values around a midpoint, use the Focal and Comparison hues with a neutral ink centre, mapped symmetrically so equal magnitudes share lightness.
 
-## Palettes
+### Carry forward
 
-Vetted Sanzo Wada Vol. 1 combinations and Crameri/Tol-style OKLCH ramps for standalone graphics and future palette migrations. Within `jomcgi.dev` and Bosun artifacts, keep using the surface token files until a project migrates its tokens.
+- **New work.** A new page, artifact or renderer uses the house layer, the ink interface and one listed colourway.
+- **Changed work.** A change to the colours, type or shape of a surface listed under Drift moves that surface toward this guide. It does not add a further variant.
+- **New values.** A new palette, hue, font or corner radius needs Joe's decision before it merges.
 
-### Screen-tuned (default for theme-switching HTML/SVG)
+**Drift.** These surfaces differ from this guide today. No migration is scheduled; each converges when it is next changed.
 
-Same Wada OKLCH hues adapted for emissive light (`#ffffff`) and dark (`#161616`) screens. Every colour below hits `>= 4.6:1` on its ground (passing `4.5:1` for coloured direct labels) and passes CVD separation (`>= 0.12`).
+| Surface | Difference |
+| --- | --- |
+| Bosun artifacts (`projects/factory/discord/libs/house/house-2.css`, `projects/factory/discord/artifacts/brief.md`) | Blue interface accent; eight series colours (`--s1` to `--s8`). |
+| `jomcgi.dev` (`projects/jomcgi-site/web/src/palette.css`) | Blue focus and in-review state; data palettes (`--lb-provider-*`, `--color-stars-*`) outside the colourways. |
+| Bosun notes viewer (`projects/factory/discord/notesview/static/notes.css`) | Hand-copied neutrals and a separate blue. |
+| Bosun inline Discord images (`projects/factory/discord/render/theme/`) | Slate ink and a separate series palette. |
+| Factory landing page (`projects/factory-landing/web/src/palette.css`) | Serif headings, square corners, navy and amber accent. |
 
-| No. | Theme | Colours (exact Wada hues) | Solo accents |
-| --- | --- | --- | --- |
-| 85 | Light / Dark | Light: `#be5200`, `#007190` · Dark: `#f18246`, `#35b0da` | All (`#be5200`/`#f18246`, `#007190`/`#35b0da`) |
-| 103 | Light / Dark | Light: `#b85906`, `#642362` · Dark: `#f69557`, `#b563b0` | All |
-| 172 | Light / Dark | Light: `#b85800`, `#007190`, `#5b206e` · Dark: `#f69557`, `#51c7f1`, `#ab64c3` | All (keeps 3 hues constant across themes) |
-| 135 | Dark only | `#e4d27f`, `#5a9f58`, `#89b4ed` | `#5a9f58`, `#89b4ed` |
-| 333 | Dark only | `#da6b34`, `#f5eb46`, `#87d5a3`, `#3691df` | `#da6b34`, `#87d5a3`, `#3691df` |
+**Exceptions.** These differences are deliberate and stay.
 
-### Fixed as-printed (for static visuals without theme switching)
-
-Original Wada Vol. 1 hexes. For static graphics that may appear on either ground without switching, pick from **Dual-ground accents** or `No. 85`.
-
-| No. | Categories ground | Colours | Dual-ground accents |
-| --- | --- | --- | --- |
-| 85 | Light and dark | Vinaceous Tawny `#c56127`, Antwarp Blue `#007190` | `#c56127`, `#007190` |
-| 103 | Light | Cinnamon Rufous `#c27544`, Dusky Madder Violet `#4e1d4c` | `#c27544` |
-| 172 | Light | Cinnamon Rufous `#c27544`, Antwarp Blue `#007190`, Red Violet `#59256a` | `#c27544`, `#007190` |
-| 135 | Dark | Sulpher Yellow `#f5ecc2`, Cossack Green `#437742`, Salvia Blue `#97acc8` | `#437742` |
-| 333 | Dark | Burnt Sienna `#ae5224`, Lemon Yellow `#f8ed43`, Cobalt Green `#96d1aa`, Blue `#006eb8` | `#ae5224`, `#006eb8` |
-
-Pale yellows (`#f5ecc2`, `#e4d27f`, `#f8ed43`, `#f5eb46`) and muted blues (`#97acc8`) belong only in their dark-ground category combinations, never as solo accents.
-
-### Ordered scales (sequential and diverging)
-
-Paired Light/Dark 5-step ramps derived from Wada 85 hues (`47.2°` warm, `225.3°` cool) with uniform OKLCH lightness steps, inverted on dark mode so larger magnitudes always carry higher contrast. Use **Sequential** for low-to-high quantities (heatmaps, density, counts) and **Diverging** for values around a midpoint (gains vs regressions, deltas).
-
-| Scale | Theme | 5 stops (low to high, or negative through neutral to positive) |
-| --- | --- | --- |
-| Sequential warm | Light (`#ffffff`) | `#f6dbce`, `#e9aa8c`, `#d57a4a`, `#ba5000`, `#863800` |
-| Sequential warm | Dark (`#161616`) | `#43291c`, `#793d1c`, `#b4551c`, `#e7793c`, `#ffa97e` |
-| Sequential cool | Light (`#ffffff`) | `#d1e5ee`, `#8dc4da`, `#4ba1c1`, `#0081a3`, `#005b75` |
-| Sequential cool | Dark (`#161616`) | `#183540`, `#12586f`, `#0780a3`, `#2caad3`, `#6ecff4` |
-| Diverging | Light (`#ffffff`) | `#006884`, `#59a3c0`, `#dbdbdb`, `#d28158`, `#974000` |
-| Diverging | Dark (`#161616`) | `#51c0e8`, `#23809e`, `#333333`, `#ac5b30`, `#fd9057` |
-
-For diverging bars where near-zero marks need `>= 3:1` against the ground (rather than shaded heatmap cells), anchor near-zero marks at the Neutral Ink target/context stop (`#8f8f8f` light / `#666666` dark) and ramp outward to the extreme poles (`#006884`/`#974000` light, `#51c0e8`/`#fd9057` dark).
-
-### Starter Neutral Ink ladder
-
-Verified on `#ffffff` and `#161616` to keep text `>= 4.5:1` and context/structure strictly below focal accents.
-
-| Role | Light (`#ffffff`) | Dark (`#161616`) |
-| --- | --- | --- |
-| Primary text | `#1a1a1a` (17.4:1) | `#f0f0f0` (15.9:1) |
-| Muted text (ticks, footer) | `#595959` (7.0:1) | `#9e9e9e` (6.8:1) |
-| Target / context line | `#8f8f8f` (3.2:1) | `#666666` (3.2:1) |
-| Axis / hairline | `#c4c4c4` (1.7:1) | `#404040` (1.8:1) |
-| Gridline | `#ebebeb` (1.2:1) | `#282828` (1.2:1) |
+- Discord inline images keep an opaque `#FFFFFF` ground, because Discord shows one image on its light and dark themes.
+- Blog figures keep the Haynes workshop-manual register (`docs/posts/README.md`).
+- The `jomcgi.dev` home page draws a hardware unit with its own `--home-*` tokens.
+- A map follows its map style.
 
 ## Check
 
@@ -163,6 +174,6 @@ A visual ships only when every answer is yes.
 5. **Ink.** Are decorations, gradients, legends, unnecessary tints and duplicate chrome gone, while key points still carry their exact values?
 6. **Labels & fit.** Is every series, node or cause named in 1–4 words directly at its mark (or small-multiple header), with text `>= 12 px` (`>= 14 px` in chat rasters), no dead space, and no clipping down to `360–390 px`?
 7. **Hierarchy.** Does the focal data or changed path have higher contrast than targets, context and gridlines in both light and dark mode?
-8. **Gates.** Do colours come from the surface's house tokens or vetted Palettes and pass contrast, separation and accent clarity on every ground used?
+8. **Gates.** Do colours come from the house layer and one listed colourway, with ink for the interface, and pass contrast, separation and focal clarity on every ground used?
 9. **Grey.** Does the claim still read in greyscale?
 10. **Visual check.** For rendered HTML/SVG or web UI changes, did you inspect screenshots with real data at phone (`390 px`) and desktop widths in both light and dark mode?
