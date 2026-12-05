@@ -1,7 +1,10 @@
 """Check that the Cilium pins agree: GHCR mirror lock, Application, bootstrap."""
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -24,6 +27,17 @@ def test_application_and_bootstrap_use_the_locked_version():
     assert CHART["repoURL"] == LOCK["repository"]
     assert CHART["chart"] == LOCK["chart"]
     assert CHART["targetRevision"] == LOCK["version"]
+    command = (
+        BOOTSTRAP.replace("\\\n", " ")
+        .split("helm template cilium ", 1)[1]
+        .split("| apply", 1)[0]
+    )
+    assert re.findall(
+        r'-f "\$\{ROOT\}/projects/home-cluster/platform/cilium/([^"]+)"', command
+    ) == [
+        "values.yaml",
+        "images-active.yaml",
+    ]
     pin = re.search(r'^CILIUM_VERSION="([^"]+)"', BOOTSTRAP, re.M)
     assert pin and pin.group(1) == LOCK["version"]
 
@@ -38,5 +52,58 @@ def test_cni_safety_settings_stay():
     assert policy["retry"]["limit"] == -1
     assert CHART["helm"]["releaseName"] == "cilium"
     assert CHART["helm"]["valueFiles"] == [
-        "$values/projects/home-cluster/platform/cilium/values.yaml"
+        "$values/projects/home-cluster/platform/cilium/values.yaml",
+        "$values/projects/home-cluster/platform/cilium/images-active.yaml",
     ]
+
+
+def test_ci_rejects_wrong_published_digest(tmp_path, monkeypatch):
+    """Exercise the main publication path with a registry that returns a stale tag."""
+    project = tmp_path / "projects/home-cluster/platform/cilium"
+    project.mkdir(parents=True)
+    for name in ("chart-mirror.json", "images.lock", "check-images.sh"):
+        shutil.copy(HERE / name, project)
+    tools = tmp_path / "bazel-bin/external"
+    tools.mkdir(parents=True)
+
+    def executable(name, body):
+        path = tools / name
+        path.write_text("#!/bin/sh\nset -eu\n" + body)
+        path.chmod(0o755)
+
+    executable("bazel", "exit 0")
+    executable(
+        "helm",
+        """sed 's|^quay.io/|image: ghcr.io/jomcgi/homelab/upstream-images/|' projects/home-cluster/platform/cilium/images.lock""",
+    )
+    executable(
+        "crane",
+        """echo "$1" >> calls
+if [ "$1" = digest ]; then echo sha256:stale; fi""",
+    )
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    script = HERE.parents[3] / "bazel/helm/mirror-cilium-images.sh"
+    result = subprocess.run(["bash", script.resolve(), "true", "HEAD"], cwd=tmp_path)
+    assert result.returncode != 0
+    assert (tmp_path / "calls").read_text().splitlines() == ["digest", "copy", "digest"]
+
+
+def test_render_gate_rejects_an_extra_upstream_image(tmp_path):
+    helm = tmp_path / "helm"
+    helm.write_text('#!/bin/sh\ncat "$3"')
+    helm.chmod(0o755)
+    render = tmp_path / "render"
+    images = (
+        (HERE / "images.lock")
+        .read_text()
+        .replace("quay.io/", "image: ghcr.io/jomcgi/homelab/upstream-images/")
+    )
+    render.write_text(images)
+    check = [HERE / "check-images.sh", render, helm]
+    subprocess.run(check, check=True)
+    for bad_image in (
+        "quay.io/cilium/unlocked:latest",
+        "ghcr.io/jomcgi/homelab/unpinned:latest",
+    ):
+        render.write_text(images + f"image: {bad_image}\n")
+        assert subprocess.run(check).returncode != 0

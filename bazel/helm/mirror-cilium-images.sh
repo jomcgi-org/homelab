@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+on_main=$1
+base_ref=$2
+cilium_dir=projects/home-cluster/platform/cilium
+bazel build @multitool//tools/{crane,helm} --config=ci
+# The build above updates bazel-bin. A separate bazel info tries to resolve
+# the unavailable buildbuddy_toolchain on workflow runners.
+tools_dir=bazel-bin/external
+crane=$(find -L "$tools_dir" -name crane -type f -perm /111 -print -quit)
+helm=$(find -L "$tools_dir" -name helm -type f -perm /111 -print -quit)
+lock="$cilium_dir/chart-mirror.json"
+if [[ "$on_main" == false ]] && ! git diff --quiet "$base_ref" HEAD -- "$lock"; then
+	archive=$(mktemp -d)
+	trap 'rm -rf "$archive"' EXIT
+	python3 bazel/helm/mirror-chart.py digest --archive-out "$archive/cilium.tgz" "$lock"
+	# Preserve feature selection but let the new chart select every image.
+	bazel run --config=ci @multitool//tools/yq -- 'del(.image, .operator.image, .envoy.image, .certgen.image, .hubble.relay.image)' "$PWD/$cilium_dir/values.yaml" >"$archive/upstream-values.yaml"
+	"$helm" template cilium "$archive/cilium.tgz" -n kube-system -f "$archive/upstream-values.yaml" >"$archive/upstream.yaml"
+	awk '$1 == "image:" {gsub(/"/, "", $2); print $2}' "$archive/upstream.yaml" | sort -u >"$archive/images"
+	diff -u <(sort "$cilium_dir/images.lock") "$archive/images"
+	"$cilium_dir/check-images.sh" "$archive/cilium.tgz" "$helm"
+else
+	chart_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$cilium_dir/chart-mirror.json")
+	"$cilium_dir/check-images.sh" "oci://ghcr.io/jomcgi/homelab/upstream-charts/cilium" "$helm" "$chart_version"
+fi
+while IFS= read -r source; do
+	[[ "$source" =~ ^quay\.io/cilium/[a-z0-9-]+:[^@]+@sha256:[a-f0-9]{64}$ ]] || exit 1
+	digest=${source##*@}
+	mirror="ghcr.io/jomcgi/homelab/upstream-images/${source#quay.io/}"
+	tag=${mirror%@*}
+	if [ "$on_main" = true ]; then
+		if [ "$("$crane" digest "$tag" 2>/dev/null)" != "$digest" ]; then
+			"$crane" copy "$source" "$tag"
+		fi
+		test "$("$crane" digest "$tag")" = "$digest"
+	elif ! git diff --quiet "$base_ref" HEAD -- "$cilium_dir/images.lock"; then
+		test "$("$crane" digest "${source%@*}")" = "$digest"
+	else
+		test "$("$crane" digest "$tag")" = "$digest"
+	fi
+done <"$cilium_dir/images.lock"

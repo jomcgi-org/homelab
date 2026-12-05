@@ -935,6 +935,7 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	mkdir -p "$workflow_root/projects/service/chart" "$workflow_root/projects/service/deploy"
 	printf 'version: 1.0.0\n' >"$workflow_root/projects/service/chart/Chart.yaml"
 	printf 'targetRevision: 1.0.0\n' >"$workflow_root/projects/service/deploy/application.yaml"
+	touch "$workflow_root/projects/service/chart-mirror.json"
 	printf 'source\n' >"$workflow_root/source.py"
 	# The destination must be new for Git's default rename detection to hide
 	# source.py behind the allowed destination. This case catches that regression.
@@ -979,7 +980,7 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	fi
 	# Relative workflow tools record their invocation without running build or
 	# publish code. No network, credentials or real snapshot cleanup is used.
-	for tool in bazel/images/generate-push-all.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/images/validate-generate-scripts.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/home-cluster/platform/authentik/chart/runtime/check.sh; do
+	for tool in bazel/helm/mirror-cilium-images.sh bazel/images/generate-push-all.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/images/validate-generate-scripts.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/home-cluster/platform/authentik/chart/runtime/check.sh; do
 		mkdir -p "$workflow_root/${tool%/*}"
 		printf '#!/usr/bin/env bash\nprintf "tool %%s\\n" "$0" >> "$TRACE"\n' >"$workflow_root/$tool"
 		chmod +x "$workflow_root/$tool"
@@ -1120,6 +1121,7 @@ EOF
 		esac
 		case "$scenario" in
 		ordinary | handmade | formatter)
+			awk '/write-back-versions.sh/ {published=1} /mirror-chart.py push/ {charts=published} /mirror-cilium-images.sh/ {checked=charts} END {exit !checked}' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium validation must follow publication'
 			grep -q 'write-back-versions.sh' "$TRACE" || fail "workflow_${scenario}_publish" 'normal main publication was skipped'
 			;;
 		*)
@@ -1128,6 +1130,9 @@ EOF
 			fi
 			;;
 		esac
+		if [[ "$scenario" == pr-main || "$scenario" == queue ]]; then
+			grep -q 'tool .*mirror-cilium-images.sh' "$TRACE" || fail "workflow_${scenario}_mirror" 'Cilium mirror validation was skipped'
+		fi
 		case "$scenario" in
 		qualifying | chart-only | app-only | multi-project)
 			if ! grep -q '^bazel test\|push_all\|push-changed.sh\|write-back-versions.sh\|gazelle_python_manifest' "$TRACE"; then

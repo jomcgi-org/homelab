@@ -1,0 +1,16 @@
+# Keep using upstream until the nodes can pull all locked mirrors.
+image:
+  repository: quay.io/cilium/cilium
+operator:
+  image:
+    repository: quay.io/cilium/operator
+envoy:
+  image:
+    repository: quay.io/cilium/cilium-envoy
+certgen:
+  image:
+    repository: quay.io/cilium/certgen
+hubble:
+  relay:
+    image:
+      repository: quay.io/cilium/hubble-relay

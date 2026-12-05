@@ -15,6 +15,7 @@ load(":generation_contract_test.bzl", "helm_admissibility_consumers_test")
 exports_files([
     "chart-admissibility-test.sh",
     "mirror-chart.py",
+    "mirror-cilium-images.sh",
     "chart-version.sh",
     "check-missed-bump.sh",
     "helm-template-test.sh",

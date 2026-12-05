@@ -310,6 +310,7 @@ actions:
             if [ "${#chart_mirrors[@]}" -gt 0 ]; then
               python3 ./bazel/helm/mirror-chart.py push "${chart_mirrors[@]}"
             fi
+            ./bazel/helm/mirror-cilium-images.sh true "$base_ref"
           elif [ "$ON_MAIN" = false ]; then
             # A changed lock is rebuilt from upstream; GHCR tags must match their locks.
             if [ "${#chart_mirrors[@]}" -gt 0 ]; then
@@ -319,6 +320,8 @@ actions:
               fi
               python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
             fi
+
+            ./bazel/helm/mirror-cilium-images.sh false "$base_ref"
 
             # PR and queue prove image builds without publishing.
             bazel build //bazel/images:push_all --config=ci

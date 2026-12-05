@@ -26,6 +26,7 @@ spec:
         releaseName: cilium
         valueFiles:
           - $values/projects/home-cluster/platform/cilium/values.yaml
+          - $values/projects/home-cluster/platform/cilium/images-active.yaml
     - repoURL: https://github.com/jomcgi-org/homelab.git
       targetRevision: HEAD
       ref: values
