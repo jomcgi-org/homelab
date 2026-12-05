@@ -128,6 +128,15 @@ BaseMoves ==
     /\ UNCHANGED <<head, ci, rv, queue, removal, barred, requeues, round,
                    reviewRounds, rebaseRounds, acted, surfaced, stopped, merged, enqStopped>>
 
+\* main moves again while the head still conflicts. The conflict event is
+\* keyed on the head and base pair (conflictEvent, HOME-1817), so the new
+\* pair can start one more rebase round, within RebaseCap.
+BaseMovesPastConflict ==
+    /\ ~merged /\ defect = "conflict" /\ round = "none" /\ acted
+    /\ acted' = FALSE
+    /\ UNCHANGED <<head, ci, rv, defect, queue, removal, barred, requeues, round,
+                   reviewRounds, rebaseRounds, surfaced, stopped, merged, enqStopped>>
+
 QueueMerge ==
     /\ queue = "in" /\ defect = "none"
     /\ queue' = "out" /\ merged' = TRUE
@@ -247,7 +256,7 @@ Eject ==
     /\ UNCHANGED <<head, ci, rv, defect, queue, requeues, stopped, merged, enqStopped>>
 
 \* reviewEvents: a red check or a conflict on a head outside the queue
-\* starts one round per head.
+\* starts one round per head, and a conflict one per head and base.
 HeadEvent ==
     /\ Live
     /\ queue = "out" /\ removal = "none" /\ round = "none" /\ ~acted
@@ -261,7 +270,7 @@ HeadEvent ==
 Connector == Enqueue \/ Dequeue \/ DropRemoval \/ Requeue \/ Eject \/ HeadEvent
 
 Next ==
-    \/ CIDone \/ ReviewDone \/ BaseMoves \/ QueueMerge \/ QueueRemove
+    \/ CIDone \/ ReviewDone \/ BaseMoves \/ BaseMovesPastConflict \/ QueueMerge \/ QueueRemove
     \/ HumanPush \/ Stop \/ CoderPush \/ CoderIdle
     \/ Connector
 

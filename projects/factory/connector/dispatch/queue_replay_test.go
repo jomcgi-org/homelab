@@ -142,7 +142,9 @@ var (
 	})
 	queueMerge = step("QueueMerge", func(v *env) { v.gh.merge(1, "merge-"+v.gh.headOf(1)) })
 	baseMoves  = step("BaseMoves", func(v *env) { v.gh.conflict(1) })
-	coderIdle  = step("CoderIdle", func(v *env) {
+	// The head still conflicts after main moves again (HOME-1817).
+	baseMovesPastConflict = step("BaseMovesPastConflict", func(v *env) { v.gh.mainMoves(1, "main-2") })
+	coderIdle             = step("CoderIdle", func(v *env) {
 		v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "No change.", nil)
 	})
 	stop = step("Stop", func(v *env) {
@@ -224,6 +226,18 @@ func TestMergeQueueModelReplay(t *testing.T) {
 		{"merge_conflict", seq(start, baseMoves, queueRemove("merge_conflict"), connector, enqueues(1),
 			lastRound("rebase", "--force-with-lease"), removals("merge_conflict", "rebase_round", 1),
 			expect("one rebase round", func(v *env) bool { return v.work(101).RebaseRounds == 1 && len(v.rounds()) == 1 }))},
+		// The rebase round pushes nothing and the PR parks. main moves past
+		// the parked head, so the new head and base pair starts one more
+		// rebase round (HOME-1817).
+		{"conflict_after_base_moves", seq(start, baseMoves, queueRemove("merge_conflict"), connector, coderIdle, connector,
+			expect("parked", func(v *env) bool { return testutil.ToFloat64(v.m.QueueParks) == 1 && len(v.rounds()) == 1 }),
+			connector, expect("same pair parked", func(v *env) bool { return len(v.rounds()) == 1 }),
+			baseMovesPastConflict, connector,
+			expect("second rebase round", func(v *env) bool {
+				r := v.rounds()
+				return v.work(101).RebaseRounds == 2 && len(r) == 2 && r[0].Trigger == "rebase" && r[1].Trigger == "rebase" &&
+					(strings.Contains(r[0].Prompt, "Rebase round 2") || strings.Contains(r[1].Prompt, "Rebase round 2"))
+			}))},
 		// A real CI failure in the merge group goes back to the coder.
 		{"real_ci_failure", seq(start, groupCI, queueRemove("failed_checks"), connector, enqueues(1),
 			lastRound("review", `Check "test": completed / failure`), removals("failed_checks", "review_round", 1))},
