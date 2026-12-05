@@ -97,3 +97,21 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+py_test(
+    name = "kagent_identity_guard_test",
+    srcs = ["kagent_identity_guard_test.py"],
+    data = [
+        "kagent-identity-guard.yaml",
+        "kustomization.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+exports_files(
+    ["kagent-identity-guard.yaml"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources/admission:__pkg__"],
+)
