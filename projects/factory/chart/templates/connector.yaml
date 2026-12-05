@@ -264,13 +264,11 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 data:
-  {{- with .Files.Get "planner.acceptance.txt" }}
-  planner.acceptance.txt: |
-    {{- . | nindent 4 }}
+  {{- with .Files.Glob "planner.acceptance.txt" }}
+    {{- .AsConfig | nindent 2 }}
   {{- end }}
-  {{- with .Files.Get "triage.acceptance.txt" }}
-  triage.acceptance.txt: |
-    {{- . | nindent 4 }}
+  {{- with .Files.Glob "triage.acceptance.txt" }}
+    {{- .AsConfig | nindent 2 }}
   {{- end }}
   config.yaml: |
     {{- $configYAML | nindent 4 }}

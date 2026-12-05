@@ -2023,9 +2023,29 @@ def test_role_criteria_ship_with_the_consuming_service() -> None:
         for role in roles:
             key = f"{role}.acceptance.txt"
             lines = config[key].strip().splitlines()
-            assert 1 <= len(lines) <= 10
+            assert len(lines) <= 10
             ids = [line.split()[0] for line in lines]
             assert len(set(ids)) == len(ids)
             assert all(
                 re.fullmatch(rf"{role.upper()}-[0-9]+ .+", line) for line in lines
             )
+
+
+def test_empty_role_policy_keeps_configmap_key(tmp_path: Path) -> None:
+    chart = tmp_path / "chart"
+    shutil.copytree(_CHART, chart)
+    for role in ("coder", "planner", "triage"):
+        (chart / f"{role}.acceptance.txt").write_bytes(b"")
+    docs = render_chart(_helm_args(chart=chart))
+    for role, service in (
+        ("coder", "reviewer"),
+        ("planner", "connector"),
+        ("triage", "connector"),
+    ):
+        config = next(
+            d["data"]
+            for d in docs
+            if d["kind"] == "ConfigMap"
+            and d["metadata"]["name"] == f"factory-{service}"
+        )
+        assert config[f"{role}.acceptance.txt"] == ""
