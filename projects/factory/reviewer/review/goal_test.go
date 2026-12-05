@@ -1258,7 +1258,21 @@ func TestNoCountableListFindings(t *testing.T) {
 }
 
 func TestZeroCountUsesOverallVerdict(t *testing.T) {
-	for i, description := range []string{"", "Requirements\nRequired behavior.", "<h2>Done when</h2>\n- Required behavior", "Done when\n- Required behavior\n```mermaid\nexample\n```", "> Requirements\n> - Verify retries", "Requirements\n1. Verify retries"} {
+	for _, tc := range []struct {
+		description string
+		withdraw    bool
+	}{
+		{"", true},
+		{"Requirements\nRequired behavior.", true},
+		{"Verify retries in retry_test.go.", true},
+		{"Run `go test ./...` to verify retries.", true},
+		{"<h2>Done when</h2>\n- Required behavior", false},
+		{"Done when\n- Required behavior\n```mermaid\nexample\n```", false},
+		{"> Requirements\n> - Verify retries", false},
+		{"Requirements\n1. Verify retries", false},
+		{"Done when\n1.Verify retries", false},
+	} {
+		description := tc.description
 		in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: description}}
 		reply := goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"}],"overall":"met"}`)
 		if a, err := parseIssueGoal(reply, in); err != nil || a.Overall != goalMet || len(a.Criteria) != 0 {
@@ -1268,7 +1282,7 @@ func TestZeroCountUsesOverallVerdict(t *testing.T) {
 		prior := Finding{ID: "HOME-1:goal:criterion-1", Severity: SeverityMedium}
 		var report Report
 		applyGoal(&report, []Finding{prior}, "HOME", "HOME-1", g)
-		if i >= 2 {
+		if !tc.withdraw {
 			if len(report.Previous) != 1 || report.Previous[0].Status != StatusOpen {
 				t.Errorf("ambiguous checklist %q lost blocker: %+v", description, report)
 			}
