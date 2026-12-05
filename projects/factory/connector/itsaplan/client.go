@@ -256,8 +256,13 @@ func (c *Client) do(ctx context.Context, agent, method, path string, body, out a
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := BeforeSend(ctx); err != nil {
-		return err
+	// Session merges and comment reconciliation read remote state before they
+	// can write. Only an admitted write starts the delivery latency sample.
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		if err := BeforeSend(ctx); err != nil {
+			return err
+		}
 	}
 	sent = true
 	resp, err := hc.Do(req)
