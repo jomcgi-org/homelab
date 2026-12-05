@@ -154,21 +154,31 @@ The shared account calls remain live under `/api/auth/platform`. Preserve GET on
 
 ## Transfer and cutover
 
-Rehearse a custom-format pg_dump and pg_restore into an isolated factory database. Inventory shared identity tables, foreign keys, sequences, extensions and job checkpoints before selecting tables. Copy only required rows from shared tables, retaining primary keys and membership mappings. Copy source books, chunk images, handouts and derivatives by object key to private storage. Compare object counts, sizes and checksums against a manifest. Verify row counts, references, sequence heads, representative vector searches and reader links.
+The hub is retired ([HOME-262](https://factory-plan.jomcgi.dev/factory/issue/HOME-262)) and serves no Grimoire traffic. The transfer source is the export run `20261121T173132Z` in the private R2 bucket `grimoire`. No newer hub state exists, so the cutover has no freeze, no final delta and no reconcile back to the hub.
 
-At the start of the maintenance window, close Grimoire admission on the hub. Return a maintenance response at the Grimoire handlers on both Monolith profiles, including internal chat and invitation callbacks, so direct callers cannot bypass the freeze. Suspend Grimoire ingestion and embedding schedules and drain in-flight requests, uploads and jobs. Verify there are no active Grimoire writers. Keep shared account services running and reconcile any identity changes against stable subject IDs before enabling factory writes.
+```mermaid
+flowchart LR
+  run[R2 run under migration/] -->|restore Job| db[(grimoire)]
+  run -->|object copy, HOME-1827| private[grimoire-private]
+  db --> proof[backup restores]
+  proof --> corpus[corpus service on, route off]
+  private --> corpus
+  corpus -->|in-cluster smoke test| route[route on]
+  route --> redirects[legacy path redirects]
+```
 
-Take the final consistent dump and copy the object delta, including deletions. Restore and repeat the rehearsal checks. With factory writes still closed, switch only the Grimoire paths and callbacks, smoke-test gated reads and check an unrelated route on each shared Monolith profile. Enable factory writers and schedules once. Keep the old handlers closed and retain the hub database, PVCs, source objects and backups. The shared deployments continue serving other applications until their own cutovers under HOME-128.
+1. Restore the dump with the [runbook](deploy/README.md#restore-a-dump). The Job compares foreign keys, pgvector indexes and the source inventory.
+   Done on 2026-12-05 (Job `grimoire-restore-20261205213500`): 33 tables, 57 valid foreign keys and no pgvector index, as in the source. The inventory matched except the pgvector version line: 0.8.1 on the hub, 0.8.6 here.
+2. Copy the run's objects to `grimoire-private` and compare each with `SHA256SUMS` ([HOME-1827](https://factory-plan.jomcgi.dev/factory/issue/HOME-1827)).
+3. Restore a factory backup of the restored database and compare its inventory ([runbook](deploy/README.md#restore-a-backup)).
+4. Turn a service on with its route off. Check representative vector searches, reader links and images in the cluster.
+5. Turn its route on. Confirm the access boundaries on the production host, then add the legacy path redirects.
 
-Before the first factory write, rollback by restoring the scoped routes and callbacks, reopening the hub handlers and resuming their schedules. After writes begin, first freeze and drain factory, reconcile changed rows and objects back to the hub and verify integrity before redirecting traffic and reopening hub writes.
+Each service takes steps 4 and 5 on its own: the corpus first, then the campaign, operator and account tools. Enable writers and schedules once, after the campaign routes pass.
 
-### Hub retirement with state retained (HOME-128)
+Rollback is the route value: turn it off, and the data stays. For a bad restore, restore the run again into a new database. The retained hub Postgres volumes and object store are the last resort; restoring them needs the hub brought back under [HOME-128](https://factory-plan.jomcgi.dev/factory/issue/HOME-128).
 
-The Grimoire route switch can finish while unrelated hub routes still have traffic. Once the last shared Monolith consumer has cut over, HOME-128 scales the hub application deployments to **zero replicas** and leaves their schedules suspended. Record the previous replica counts, release revision, database backup reference and private object manifest before scaling down. Keep the source Postgres cluster and its PVCs, the private object store and the verified dump independently of the application release. Removing Grimoire code must not cascade to those resources.
-
-Prove the cold-source case during rehearsal: restore the dump and object copies with the source application offline, then exercise factory reader images, private campaign writes and retrieval. At hub retirement repeat those probes with zero ready hub application pods. Record the checksums and restore evidence with HOME-128. If rollback needs the hub after scale-down, restore its recorded release and replicas behind closed routes before applying the reconciliation procedure above.
-
-Treat every dump, object manifest, private object copy and restore log as restricted migration material. Scope the transfer identity to private storage. Copyrighted text, scans and book-derived entities, adventures, summaries and embeddings stay outside the public sink throughout rehearsal, cutover and retention.
+Treat every dump, object manifest, private object copy and restore log as restricted migration material. Scope the transfer identity to private storage. Copyrighted text, scans and book-derived entities, adventures, summaries and embeddings stay outside the public sink throughout.
 
 ## Follow-up HOME issues
 
@@ -202,10 +212,10 @@ Tracked in [HOME-397](https://factory-plan.jomcgi.dev/factory/issue/HOME-397).
 1. Reviewed original assets and an approved transcript reach public R2 through HOME-137. Audit the complete artifact manifest for restricted material.
 2. Playback loads on intent and completes with the live API offline. Legacy public chat writes and shared snapshot links are retired.
 
-### Cut over and remove hub code
+### Cut over
 
-Tracked in [HOME-398](https://factory-plan.jomcgi.dev/factory/issue/HOME-398).
+Tracked in [HOME-398](https://factory-plan.jomcgi.dev/factory/issue/HOME-398). The hub code left main with `projects/monolith`.
 
-1. Complete the frozen final transfer, verify integrity and exercise rollback before moving traffic. Confirm legacy deep links and access boundaries on production hosts.
-2. Verify factory ingestion, campaign writes and static playback with zero active hub Grimoire jobs and no traffic reaching its retired handlers. Verify unrelated hub routes still serve traffic. Retain hub state and backups through rollback acceptance.
-3. After acceptance remove hub-only Grimoire registrations, pages, workers, routes and imgproxy dependencies while preserving shared consumers and the retained state. Record path ownership for HOME-261.
+1. The restored database and the copied objects pass their checks, and a factory backup restores.
+2. Legacy deep links and access boundaries hold on the production hosts.
+3. Factory ingestion, campaign writes and static playback work. Record path ownership for HOME-261.

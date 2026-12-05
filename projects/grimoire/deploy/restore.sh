@@ -73,7 +73,11 @@ echo "restored with $keys valid foreign keys and $indexes valid pgvector indexes
 if [[ -n ${SOURCE_INVENTORY:-} ]]; then
 	: "${INVENTORY_SQL:?}"
 	psql -XqAt -v ON_ERROR_STOP=1 -f "$INVENTORY_SQL" >"$tmp/inventory"
-	if ! diff "$SOURCE_INVENTORY" "$tmp/inventory" >&2; then
+	# The inventory holds the pgvector version on its own line. The check
+	# above accepts a later patch, so compare the two files without it.
+	sed "s/^${source_version//./\\.}\$/pgvector/" "$SOURCE_INVENTORY" >"$tmp/source-inventory"
+	sed -i "s/^${target_version//./\\.}\$/pgvector/" "$tmp/inventory"
+	if ! diff "$tmp/source-inventory" "$tmp/inventory" >&2; then
 		echo "the restored database differs from the source inventory (lines above)" >&2
 		exit 1
 	fi
