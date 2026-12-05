@@ -52,6 +52,7 @@ PEERS = {
     "grimoire-worker": {DATABASE, GARAGE},
     "grimoire-restore": {DATABASE, RECOVERED, R2},
     "grimoire-migration-check": {R2},
+    "grimoire-object-copy": {R2, GARAGE},
     "grimoire-db-setup": {("kube-apiserver", "6443")},
 }
 # (Secret, bucket, access)
@@ -60,6 +61,7 @@ CLAIMS = {
     ("grimoire-recovery-s3", "grimoire-backups", "read"),
     ("grimoire-api-s3", "grimoire-private", "read"),
     ("grimoire-worker-s3", "grimoire-private", "readwrite"),
+    ("grimoire-object-copy-s3", "grimoire-private", "readwrite"),
 }
 
 
@@ -150,7 +152,7 @@ def test_no_policy_reaches_inference_or_the_world():
     specs = yaml.safe_dump([doc["spec"] for doc in resources("policy.yaml")])
     for word in ("inference", "world", "toCIDR", "0.0.0.0"):
         assert word not in specs
-    # The R2 endpoint is the only host outside the cluster, for two identities.
+    # The R2 endpoint is the only host outside the cluster, for three identities.
     outside = {
         name: {
             reached
@@ -162,6 +164,7 @@ def test_no_policy_reaches_inference_or_the_world():
     assert {name for name, hosts in outside.items() if hosts} == {
         "grimoire-restore",
         "grimoire-migration-check",
+        "grimoire-object-copy",
     }
     assert set().union(*outside.values()) == {R2}
 
@@ -180,6 +183,7 @@ def test_runtime_and_restore_pods_select_their_policies(rendered):
         "grimoire-worker",
         "grimoire-restore",
         "grimoire-migration-check",
+        "grimoire-object-copy",
     }
     for account in accounts.values():
         assert account["automountServiceAccountToken"] is False
@@ -284,6 +288,68 @@ def test_the_migration_check_reads_r2_and_nothing_else(rendered):
     )
 
 
+COPY_SECRET = "grimoire-object-copy-s3"
+
+
+def test_the_object_copy_reads_r2_and_writes_the_private_bucket(rendered):
+    pod = on_demand_pod(rendered, "grimoire-object-copy")
+    assert "initContainers" not in pod
+    (copy,) = pod["containers"]
+    assert copy["command"] == ["/bin/sh", "/scripts/migration.sh", "copy"]
+    reads_r2(copy)
+    env = env_of(copy)
+    assert env["GARAGE_BUCKET"]["value"] == "grimoire-private"
+    assert env["RCLONE_CONFIG_GARAGE_ENDPOINT"]["value"] == (
+        "http://garage.garage.svc:3900"
+    )
+    # The scoped key cannot create a bucket.
+    assert env["RCLONE_CONFIG_GARAGE_NO_CHECK_BUCKET"]["value"] == "true"
+    for name, key in (
+        ("RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"),
+        ("RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"),
+    ):
+        assert env[name]["valueFrom"]["secretKeyRef"] == {
+            "name": COPY_SECRET,
+            "key": key,
+        }
+    # Its own Garage key and the read-only R2 key: no worker key, no database.
+    assert secrets_of(copy) == {R2_SECRET, COPY_SECRET}
+    assert not any(name.startswith("PG") for name in env)
+    assert copy["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
+    assert volumes["scripts"]["configMap"]["name"].startswith(
+        "grimoire-restore-script-"
+    )
+    # No other workload names the copy's Garage key.
+    holders = {
+        doc["metadata"]["name"]
+        for doc in rendered
+        if doc["kind"] in {"CronJob", "Job", "Deployment", "StatefulSet", "Cluster"}
+        and COPY_SECRET in yaml.safe_dump(doc)
+    }
+    assert holders == {"grimoire-object-copy"}
+
+
+def test_the_copy_keeps_original_keys_and_checks_each_object():
+    script = (REPO / DEPLOY / "migration.sh").read_text()
+    copy = script.split("\ncopy)\n", 1)[1].split("\n\t;;\n", 1)[0]
+    # The source is the run's objects/ prefix and the target is the bucket
+    # root, so each object keeps the key it had on the hub.
+    assert 'run copy --checksum "$root$id/objects" "$target"' in copy
+    assert 'target="GARAGE:$GARAGE_BUCKET"' in copy
+    # Each copy is read back and compared with the run's SHA256SUMS.
+    assert "run checksum sha256 --download" in copy
+    assert copy.index("run copy ") < copy.index("run checksum ")
+    # The copy never deletes or lists the target's other objects.
+    for word in ("sync", "delete", "purge", "move"):
+        assert word not in copy
+
+
 def test_the_r2_key_comes_from_its_1password_item(rendered):
     item = by_kind(rendered, "OnePasswordItem")[R2_SECRET]
     assert item["metadata"]["namespace"] == "grimoire"
@@ -296,7 +362,11 @@ def test_the_r2_key_comes_from_its_1password_item(rendered):
         if doc["kind"] in {"CronJob", "Job", "Deployment", "StatefulSet"}:
             if R2_SECRET in yaml.safe_dump(doc):
                 readers.add(doc["metadata"]["name"])
-    assert readers == {"grimoire-restore", "grimoire-migration-check"}
+    assert readers == {
+        "grimoire-restore",
+        "grimoire-migration-check",
+        "grimoire-object-copy",
+    }
 
 
 def test_database_admits_only_grimoire_identities():
@@ -346,6 +416,7 @@ def test_garage_admits_grimoire_runtime_and_databases_only():
     expected = [
         {"io.cilium.k8s.policy.serviceaccount": "grimoire-api"},
         {"io.cilium.k8s.policy.serviceaccount": "grimoire-worker"},
+        {"io.cilium.k8s.policy.serviceaccount": "grimoire-object-copy"},
         {"cnpg.io/cluster": "grimoire"},
         {"cnpg.io/cluster": "grimoire-recovered"},
     ]
