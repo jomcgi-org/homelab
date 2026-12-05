@@ -507,7 +507,7 @@ func (f *FactorySQL) Schema(ctx context.Context, atespace string, a SchemaArgs) 
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
  AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'
- AND ($1 = '' OR n.nspname = $1) AND has_table_privilege(c.oid, 'SELECT')
+ AND ($1 = '' OR n.nspname = $1) AND has_schema_privilege(n.oid, 'USAGE') AND has_any_column_privilege(c.oid, 'SELECT')
  ORDER BY 1, 2 LIMIT $2`, a.Schema, maxSchemaRows)
 			if err != nil {
 				return err
@@ -531,7 +531,7 @@ func (f *FactorySQL) Schema(ctx context.Context, atespace string, a SchemaArgs) 
  coalesce(col_description(c.oid, a.attnum), '')
  FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
- AND has_table_privilege(c.oid, 'SELECT') ORDER BY a.attnum`, schema, a.Table)
+ AND has_schema_privilege(n.oid, 'USAGE') AND has_column_privilege(c.oid, a.attnum, 'SELECT') ORDER BY a.attnum`, schema, a.Table)
 		if err != nil {
 			return err
 		}

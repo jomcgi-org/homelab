@@ -623,6 +623,9 @@ INSERT INTO outbox (kind, dedupe_key, payload)
  FROM work_item`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := migrations.GrantReaders(context.Background(), owner); err != nil {
+		t.Fatal(err)
+	}
 	for _, login := range []string{"bosun_reader", "bosun_gloves_reader"} {
 		if got := names(t, open(login), `SELECT dedupe_key FROM outbox ORDER BY dedupe_key`); strings.Join(got, ",") != "review/2" {
 			t.Errorf("%s reads follow-ups %v, want only review/2", login, got)
