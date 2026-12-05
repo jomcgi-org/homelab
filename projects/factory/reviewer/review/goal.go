@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -65,6 +68,8 @@ type goalAnswer struct {
 // GoalCheck is a validated answer for one head and evidence digest. It holds
 // public finding IDs and titles alongside criterion numbers and verdicts.
 type GoalCheck struct {
+	roleReasons  map[string]string // Private explanations carried between the two goal calls.
+	RoleVerdicts map[string]string `json:"roleVerdicts,omitempty"`
 	Acknowledged map[string]string `json:"acknowledged,omitempty"`
 	// AuditID names the private reply this check used (auditID). It is a
 	// hash, so the public State can keep it.
@@ -218,6 +223,49 @@ var errGoalAnswer = errors.New("the goal check's answer is not valid")
 
 func goalVerdict(v string) bool {
 	return v == goalMet || v == goalNotMet || v == goalUnclear || v == goalLive
+}
+
+func roleVerdicts(checks []acceptance.Criterion, reply string) (map[string]string, bool) {
+	lines := strings.Split(replyReasons(reply), "\n")
+	return acceptance.Judge(checks, func(c acceptance.Criterion) string {
+		verdict := ""
+		for _, line := range lines {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[0] != c.ID {
+				continue
+			}
+			if verdict != "" || (fields[1] == goalNotMet && len(fields) < 3) {
+				return ""
+			}
+			verdict = fields[1]
+		}
+		return verdict
+	})
+}
+
+func privateRoleReasons(roles map[string]string, reply string) map[string]string {
+	var reasons map[string]string
+	lines := strings.Split(replyReasons(reply), "\n")
+	for id, verdict := range roles {
+		if verdict == goalMet {
+			continue
+		}
+		if reasons == nil {
+			reasons = make(map[string]string)
+		}
+		if verdict == goalUnclear {
+			reasons[id] = id + " unclear: The goal reply omitted a valid, unique verdict for this role criterion."
+			continue
+		}
+		for _, line := range lines {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[0] == id && fields[1] == goalNotMet {
+				reasons[id] = strings.TrimSpace(line)
+				break
+			}
+		}
+	}
+	return reasons
 }
 
 // ParseGoal reads the last fenced block of a goal check's reply. Any other
@@ -402,6 +450,9 @@ func goalFindings(key string, g *GoalCheck) []Finding {
 		}
 		add(key+":goal:criterion-"+n, key+" criterion "+n+": ", "criterion "+n+" of "+key, c.Verdict, advisoryClass(g.Class))
 	}
+	for _, id := range slices.Sorted(maps.Keys(g.RoleVerdicts)) {
+		add(key+":goal:role-"+id, key+" "+id+": ", "role criterion "+id, g.RoleVerdicts[id], false)
+	}
 	return out
 }
 
@@ -448,16 +499,22 @@ func applyGoalWith(r *Report, prior []Finding, project, key string, g *GoalCheck
 	}
 }
 
-// goalResolved says how a valid answer resolves an earlier goal finding that
-// it does not report again, or "" when nothing does. Only a verdict on the
-// same issue resolves it: an answer that omits a criterion, or a goal check
-// of another issue the PR names now, is no evidence that the failure was
-// fixed.
+// Role criteria follow the reviewed change across issue moves. Issue criteria
+// can only be resolved by a verdict for the original issue.
 func goalResolved(id, key string, g *GoalCheck) string {
 	if g == nil || key == "" {
 		return ""
 	}
 	issue, rest, _ := strings.Cut(id, ":goal")
+	if roleID, ok := strings.CutPrefix(rest, ":role-"); ok {
+		if _, configured := g.RoleVerdicts[roleID]; !configured {
+			return "The current role checks do not include " + roleID + "."
+		}
+		if g.RoleVerdicts[roleID] == goalMet {
+			return "The goal check found role criterion " + roleID + " met."
+		}
+		return ""
+	}
 	if issue != key {
 		return ""
 	}
@@ -489,7 +546,7 @@ func goalResolved(id, key string, g *GoalCheck) string {
 // service's.
 func goalWithdrawn(id, key string, g *GoalCheck) string {
 	issue, rest, _ := strings.Cut(id, ":goal")
-	if key == "" {
+	if key == "" || strings.HasPrefix(rest, ":role-") {
 		return ""
 	}
 	if issue != key {
@@ -622,6 +679,10 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		break
 	}
 	text := GoalPrompt(b.repo(), pr, in.files, in.issues, history)
+	in.roleChecks = acceptance.Load(os.DirFS("/etc/factory-reviewer"), "coder", l)
+	for _, c := range in.roleChecks {
+		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check + " Before the JSON, write one separate line beginning with " + c.ID + " met or " + c.ID + " not_met followed by the reason. Give a specific reason on each failed role line. Judge the issue overall independently. Keep issue numbering unchanged."
+	}
 	g := e.goalCall(ctx, b, pr, in, text, nil, l, candidates...)
 	if g != nil && (g.Overall == goalNotMet || slices.ContainsFunc(g.Criteria, func(c GoalVerdict) bool { return c.Verdict == goalNotMet })) &&
 		codeReviewClear(r, in.prior.Previous(), b.ItsaplanProject) {
@@ -634,6 +695,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 		g = e.goalCall(ctx, b, pr, in, text, g, l, candidates...)
 	}
 	if g != nil {
+		g.roleReasons = nil
 		g.unclearEvidence = ""
 		g.followUps = nil // Only the private audit retains ownership keys.
 		g.Activation = activationDigest(activation)
@@ -663,6 +725,14 @@ func confirmOnly(initial, confirmed *GoalCheck) *GoalCheck {
 		return nil
 	}
 	out := *confirmed
+	out.RoleVerdicts = maps.Clone(confirmed.RoleVerdicts)
+	out.roleReasons = maps.Clone(confirmed.roleReasons)
+	for id, verdict := range initial.RoleVerdicts {
+		if verdict == goalNotMet && out.RoleVerdicts[id] == goalUnclear {
+			out.RoleVerdicts[id] = goalNotMet
+			out.roleReasons[id] = initial.roleReasons[id]
+		}
+	}
 	out.Criteria = slices.Clone(confirmed.Criteria)
 	out.followUps = maps.Clone(confirmed.followUps)
 	if out.followUps == nil {
@@ -993,12 +1063,14 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		recordUsage(ctx, t)
 		reply := ReplyText(t)
 		a, parseErr := ParseGoal(reply)
+		roles, _ := roleVerdicts(in.roleChecks, reply)
 		valid := parseErr == nil && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
 		var g *GoalCheck
 		var ownership, inheritedEvidence string
+		var roleReasons map[string]string
 		if valid {
 			a.verifyOwnership(in.issues)
-			g = &GoalCheck{Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
+			g = &GoalCheck{roleReasons: privateRoleReasons(roles, reply), RoleVerdicts: roles, Acknowledged: acknowledgedExposures(in.issues, candidates, a.Acknowledged), followUps: a.followUps, Head: pr.HeadSHA, Digest: issueDigest(in.issues), Criteria: a.Criteria, Overall: a.Overall, Counted: issueCriteria(in.issues), ReplyRevision: goalReplyRevision(in.issues)}
 			evidenceReply := reply
 			if initial != nil {
 				// Only initial not_met verdicts are replaced by confirmation.
@@ -1011,6 +1083,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 			}
 			if g != nil {
 				ownership = g.ownershipFeedback()
+				roleReasons = g.roleReasons
 			}
 		}
 		// Persist the entire reply, including prose and malformed answers,
@@ -1019,7 +1092,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 			Repository: b.repo(), PullRequest: pr.Number, Head: pr.HeadSHA,
 			Issue: goalKey(in.issues), Digest: issueDigest(in.issues), ReplyRevision: goalReplyRevision(in.issues),
 			MessageID: msg.MessageID, TaskID: t.ID, SessionID: t.ContextID,
-			Initial: initial, InheritedEvidence: inheritedEvidence, Ownership: ownership, Phase: phase, CreatedAt: e.cfg.Now().UTC(), State: t.Status.State, Reply: reply,
+			RoleReasons: roleReasons, Initial: initial, InheritedEvidence: inheritedEvidence, Ownership: ownership, Phase: phase, CreatedAt: e.cfg.Now().UTC(), State: t.Status.State, Reply: reply,
 		}); err != nil {
 			why = "audit"
 			break

@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -236,6 +238,7 @@ func (e *Engine) activePlannerRuns(ctx context.Context) ([]plannerRun, error) {
  r.started_at, r.started_at <= (CASE WHEN r.conversation THEN $2::timestamptz ELSE now() END) - make_interval(secs => $1), r.input_tokens, r.output_tokens, r.conversation, r.reply_deadline, r.continuation
  FROM planner_run r JOIN planner_schedule s ON s.name = r.schedule
  WHERE r.itsaplan_run_id IS NOT NULL
+ AND (r.report_status IS NULL OR r.processed OR r.final_message IS NULL)
  AND (r.reported_at IS NULL OR (r.context_id IS NOT NULL AND r.session_deleted_at IS NULL AND r.report_status IS NOT NULL))
  ORDER BY r.started_at, r.run_id`, e.cfg.Planner.RunTimeout.Seconds(), e.cfg.Now())
 	if err != nil {
@@ -446,6 +449,13 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 	}
 	if r.Conversation && !r.Continuation.Valid {
 		prompt += "\nReturn an opening plan as one JSON string containing a nonempty summary. Return the scheduled result on the next turn."
+	}
+	role := "planner"
+	if len(e.scheduleActions(r.Schedule)) > 0 {
+		role = "triage"
+	}
+	for _, c := range acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log) {
+		prompt += "\nCheck before returning the scheduled result: " + c.ID + " " + c.Check
 	}
 	if r.ContextID == "" {
 		if err := e.guard(ctx); err != nil {

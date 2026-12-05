@@ -7,14 +7,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
+
+func scheduledGoalReason(checks []acceptance.Criterion, id string, dropped int) string {
+	var unknown string
+	verdicts, valid := acceptance.Judge(checks, func(c acceptance.Criterion) string {
+		if c.ID != id {
+			unknown = c.ID
+			return ""
+		}
+		if dropped > 0 {
+			return "not_met"
+		}
+		return "met"
+	})
+	if !valid {
+		return "No result check for configured criterion " + unknown
+	}
+	if verdicts[id] == "not_met" {
+		return fmt.Sprintf("%s not_met: %d rejected result entries", id, dropped)
+	}
+	return ""
+}
 
 // Consume each final message once in the same transaction as its reservations.
 // Only the schedule supplies the title and instructions. The tracker lookup
@@ -40,6 +63,12 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	var items []planner.Proposal
 	var dropped int
 	isTriage := snapshot != nil || len(e.scheduleActions(schedule)) > 0
+	role := "planner"
+	if isTriage {
+		role = "triage"
+	}
+	checks := acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log)
+	var reason string
 	if isTriage {
 		if snapshot != nil {
 			if err := json.Unmarshal(snapshot, &data); err != nil {
@@ -72,6 +101,9 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 		if parseErr != nil {
 			dropped++
 		}
+	}
+	if !isTriage {
+		reason = scheduledGoalReason(checks, "PLANNER-1", dropped)
 	}
 	covered, err := e.plannerCovered(ctx, run, items)
 	coverageRefusals := 0
@@ -106,6 +138,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 			dropped += more
+			reason = scheduledGoalReason(checks, "TRIAGE-1", triage.DroppedActions+more)
 			ops := map[string]int{}
 			for _, a := range triage.Actions {
 				ops[a.Op]++
@@ -173,7 +206,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated)
+		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,failure=nullif($4,''),report_status=CASE WHEN $4 <> '' THEN 'failed' ELSE report_status END,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated, reason)
 		return err
 	})
 }

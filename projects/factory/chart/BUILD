@@ -255,6 +255,9 @@ py_test(
     data = [
         "Chart.lock",
         "Chart.yaml",
+        "coder.acceptance.txt",
+        "planner.acceptance.txt",
+        "triage.acceptance.txt",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/chart/configcheck",
