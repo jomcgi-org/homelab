@@ -507,8 +507,8 @@ func TestKeyFuncIsAskedPerCall(t *testing.T) {
 			t.Fatalf("key = %q, want %q", got.key, want)
 		}
 	}
-	if _, err := c.Claim(context.Background(), "stranger"); err == nil {
-		t.Fatal("claim without a key succeeded")
+	if _, err := c.Claim(context.Background(), "stranger"); !errors.Is(err, ErrBeforeSend) {
+		t.Fatalf("missing key: got %v, want ErrBeforeSend", err)
 	}
 }
 

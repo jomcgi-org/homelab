@@ -193,6 +193,9 @@ func (c *Client) key(agent string) (string, error) {
 	return k, nil
 }
 
+// ErrBeforeSend identifies a local failure before any HTTP request was sent.
+var ErrBeforeSend = errors.New("itsaplan request not sent")
+
 type beforeSendKey struct{}
 
 // WithBeforeSend attaches an outbox writer check to requests for one item.
@@ -203,7 +206,9 @@ func WithBeforeSend(ctx context.Context, check func(context.Context) error) cont
 // BeforeSend runs after local admission, immediately before a transport attempt.
 func BeforeSend(ctx context.Context) error {
 	if check, ok := ctx.Value(beforeSendKey{}).(func(context.Context) error); ok {
-		return check(ctx)
+		if err := check(ctx); err != nil {
+			return fmt.Errorf("%w: %w", ErrBeforeSend, err)
+		}
 	}
 	return nil
 }
@@ -211,7 +216,7 @@ func BeforeSend(ctx context.Context) error {
 func (c *Client) do(ctx context.Context, agent, method, path string, body, out any) error {
 	key, err := c.key(agent)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrBeforeSend, err)
 	}
 	var rd io.Reader
 	if body != nil {

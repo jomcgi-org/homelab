@@ -401,7 +401,10 @@ func (f *fakeItsaplan) GetRun(_ context.Context, id int64) (*itsaplan.RunStatus,
 	return &itsaplan.RunStatus{ID: id, Status: r.status, Attempts: r.attempts}, nil
 }
 
-func (f *fakeItsaplan) Comment(_ context.Context, issueID int64, body string) error {
+func (f *fakeItsaplan) Comment(ctx context.Context, issueID int64, body string) error {
+	if err := itsaplan.BeforeSend(ctx); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
