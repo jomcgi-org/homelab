@@ -197,7 +197,7 @@ func TestSessionMergeClosesIssueOnce(t *testing.T) {
 func TestSessionMergeCommitRefsVisibility(t *testing.T) {
 	v := sessionEnvForProject(t, "HOME")
 	v.issue(101, "HOME-7", "sessions-id")
-	v.merge(50, "See the investigation on other-9.\nCloses HOME-7", "fix: session work\n\nRefs OTHER-8")
+	v.merge(50, "See https://factory-plan.jomcgi.dev/issue/103 and other-9.\nCloses HOME-7", "fix: session work\n\nRefs OTHER-8")
 	v.ticks(3)
 
 	const countRows = `SELECT count(*) FROM outbox WHERE dedupe_key IN
@@ -208,10 +208,10 @@ func TestSessionMergeCommitRefsVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		for _, key := range []string{"OTHER-8", "OTHER-9"} {
+		for _, key := range []string{"OTHER-8", "OTHER-9", "OTHER-10"} {
 			for _, withheld := range []bool{true, false} {
 				if _, err := v.st.DB.Exec(`INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
-					VALUES ($1, 102, $2) ON CONFLICT (issue_key) DO UPDATE SET withheld = excluded.withheld`, key, withheld); err != nil {
+					VALUES ($1, CASE WHEN $1 = 'OTHER-10' THEN 103 ELSE 102 END, $2) ON CONFLICT (issue_key) DO UPDATE SET withheld = excluded.withheld`, key, withheld); err != nil {
 					t.Fatal(err)
 				}
 				want := 2

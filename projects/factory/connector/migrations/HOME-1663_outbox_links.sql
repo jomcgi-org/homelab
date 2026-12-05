@@ -23,6 +23,7 @@ CREATE TABLE factory_private.session_merge_links (
     number integer NOT NULL,
     issue_key text NOT NULL DEFAULT '' CHECK (issue_key = ''),
     linked_issue_keys text[] NOT NULL,
+    linked_issue_ids text[] NOT NULL DEFAULT '{}',
     PRIMARY KEY (binding_name, number),
     FOREIGN KEY (binding_name, number, issue_key) REFERENCES public.session_merge ON DELETE CASCADE
 );
@@ -33,6 +34,8 @@ CREATE FUNCTION factory_private.outbox_session_merge_visible(binding text, pr_nu
     AS $$ SELECT CASE WHEN pg_input_is_valid($2, 'integer') THEN EXISTS (
         SELECT FROM factory_private.session_merge_links AS scan
         WHERE scan.binding_name = $1 AND scan.number = $2::integer
+          AND NOT EXISTS (SELECT FROM unnest(scan.linked_issue_ids) AS id
+                          WHERE NOT factory_private.outbox_issue_visible(id))
           AND NOT EXISTS (SELECT FROM unnest(scan.linked_issue_keys) AS k
                           WHERE factory_private.factory_reader_key_hidden(k)))
         AND NOT EXISTS (
@@ -55,15 +58,11 @@ CREATE FUNCTION factory_private.outbox_feedback_pr_visible(repository text, pr_n
         AND NOT EXISTS (
           SELECT FROM public.repo_binding b
           WHERE b.owner || '/' || b.repo = $1 AND NOT (
-            CASE WHEN EXISTS (SELECT FROM public.session_merge m WHERE m.binding_name = b.name AND m.number::text = $2
-                                 AND (m.issue_key <> '' OR m.reason IS DISTINCT FROM 'factory work item'))
-                 THEN factory_private.outbox_session_merge_visible(b.name, $2)
-                 ELSE EXISTS (SELECT FROM public.pull_request p JOIN public.work_item w ON w.id = p.work_item_id
-                              WHERE w.binding_name = b.name AND p.number::text = $2)
-            END
+            factory_private.outbox_session_merge_visible(b.name, $2)
             AND NOT EXISTS (SELECT FROM public.pull_request p JOIN public.work_item w ON w.id = p.work_item_id
                             WHERE w.binding_name = b.name AND p.number::text = $2
-                              AND NOT public.factory_reader_work_item_visible(w.id)))) $$;
+                              AND (NOT public.factory_reader_work_item_visible(w.id)
+                                   OR public.factory_reader_text_hidden(p.title))))) $$;
 
 CREATE POLICY outbox_links ON public.outbox AS RESTRICTIVE FOR SELECT
     USING (session_user NOT IN ('factory_reader', 'bosun_reader', 'bosun_gloves_reader')
