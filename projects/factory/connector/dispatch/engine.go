@@ -2208,8 +2208,9 @@ func (e *Engine) watchSession(ctx context.Context, r *store.Run, wi *store.WorkI
 }
 
 type commentPayload struct {
-	IssueID int64  `json:"issueId"`
-	Body    string `json:"body"`
+	GoalReplyPR int    `json:"goalReplyPR,omitempty"`
+	IssueID     int64  `json:"issueId"`
+	Body        string `json:"body"`
 	// Once posts the comment at most once: itsaplan comments have no
 	// idempotency key, so a send whose outcome is unknown is not repeated.
 	Once           bool `json:"once,omitempty"`
@@ -2575,7 +2576,7 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				if b := e.binding(wi.BindingName); b != nil && pr != nil && pr.State == "open" {
 					replyKey = goalReplyKey(wi, pr, head) + strconv.FormatInt(a.ID, 10)
 					reply = commentPayload{
-						IssueID: wi.IssueID, Once: true,
+						IssueID: wi.IssueID, Once: true, GoalReplyPR: pr.Number,
 						Body: itsaplan.GoalReplyMarker(b.repo(), pr.Number, head) + fmt.Sprintf("%d -->\n", a.ID) +
 							fmt.Sprintf("@factory-reviewer The implementer supplied evidence for PR #%d at `%s`.\n\n%s", pr.Number, head, evidence),
 					}
@@ -3429,40 +3430,125 @@ func (e *Engine) refused(ctx context.Context, it *store.OutboxItem, err error) b
 	return true
 }
 
+func recordGoalWake(ctx context.Context, tx *sql.Tx, id int64, pr int, posted bool) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO goal_reply_wake (pr, delivery_id, posted) VALUES ($1, $2, $3)
+        ON CONFLICT (pr) DO UPDATE SET delivery_id = EXCLUDED.delivery_id, posted = EXCLUDED.posted
+        WHERE EXCLUDED.delivery_id > goal_reply_wake.delivery_id
+           OR (EXCLUDED.delivery_id = goal_reply_wake.delivery_id AND EXCLUDED.posted AND NOT goal_reply_wake.posted)`, pr, id, posted)
+	return err
+}
+
+func (e *Engine) finishGoalReply(ctx context.Context, id int64, pr int) error {
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if err := recordGoalWake(ctx, tx, id, pr, true); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "SELECT pg_notify('factory_goal_reply', $1)", strconv.Itoa(pr)); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return e.st.OutboxDelivered(ctx, tx, id)
+	})
+}
+
+// retireUnpostedGoal clears only this delivery's wake. An ambiguous POST
+// or failed feed lookup can still correspond to a posted reply.
+func (e *Engine) retireUnpostedGoal(ctx context.Context, id int64, pr int, abandon string) error {
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM goal_reply_wake WHERE pr=$1 AND delivery_id=$2", pr, id); err != nil {
+			return err
+		}
+		if abandon != "" {
+			return e.st.OutboxAbandon(ctx, tx, id, abandon)
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE outbox SET send_started_at=NULL WHERE id=$1", id)
+		return err
+	})
+}
+
 func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commentPayload) error {
+	body := p.Body
+	if !strings.HasPrefix(it.DedupeKey, holdRulingCommentKey) {
+		// Only an Arbiter ruling's own comment may carry its marker.
+		body = holdruling.Neutralize(body)
+	}
 	if p.Once {
 		if it.SendStarted {
+			if p.GoalReplyPR > 0 {
+				found, err := e.its.HasComment(ctx, p.IssueID, body, func(page int) error {
+					return e.w.RecordStatusRead(ctx, fmt.Sprintf("%s/read/feed/%d", it.DedupeKey, page))
+				})
+				if err != nil {
+					if e.refused(ctx, it, err) {
+						return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, clip(err.Error(), maxErrorText))
+					}
+					return err
+				}
+				if found {
+					return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
+				}
+				return e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, "marked goal reply absent after earlier send; not resent")
+			}
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID,
 				"an earlier send's outcome is unknown; not resent, so the comment posts at most once")
 		}
-		if err := e.st.OutboxSendStarted(ctx, it.ID); err != nil {
+		if p.GoalReplyPR > 0 {
+			// Commit the replay record before the external post. Its delivery
+			// transaction may roll back after the ticket already has the reply.
+			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+				if err := recordGoalWake(ctx, tx, it.ID, p.GoalReplyPR, false); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, "UPDATE outbox SET send_started_at=now() WHERE id=$1", it.ID)
+				return err
+			}); err != nil {
+				return err
+			}
+		} else if err := e.st.OutboxSendStarted(ctx, it.ID); err != nil {
 			return err
 		}
 		if err := e.guard(ctx); err != nil {
 			return err
 		}
 	}
-	body := p.Body
-	if !strings.HasPrefix(it.DedupeKey, holdRulingCommentKey) {
-		// Only an Arbiter ruling's own comment may carry its marker.
-		body = holdruling.Neutralize(body)
-	}
 	err := e.its.Comment(ctx, p.IssueID, body)
 	switch {
 	case err == nil:
+		if p.GoalReplyPR > 0 {
+			return e.finishGoalReply(ctx, it.ID, p.GoalReplyPR)
+		}
 		return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
 	case p.Once && errors.Is(err, itsaplan.ErrBeforeSend):
+		if p.GoalReplyPR > 0 {
+			return errors.Join(err, e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, ""))
+		}
 		if clearErr := e.st.OutboxSendCleared(ctx, it.ID); clearErr != nil {
 			return errors.Join(err, clearErr)
 		}
 	case e.refused(ctx, it, err):
+		if p.GoalReplyPR > 0 {
+			return e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, clip(err.Error(), maxErrorText))
+		}
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, clip(err.Error(), maxErrorText))
 	case p.Once && notCreated(err):
 		// Retry under the usual bounds, including the credential-refusal
 		// policy above; nothing was posted, so a resend is safe.
+		if p.GoalReplyPR > 0 {
+			if cerr := e.retireUnpostedGoal(ctx, it.ID, p.GoalReplyPR, ""); cerr != nil {
+				return cerr
+			}
+			return err
+		}
 		if cerr := e.st.OutboxSendCleared(ctx, it.ID); cerr != nil {
 			return cerr
 		}
+	case p.Once && p.GoalReplyPR > 0:
+		// Reconcile the marked comment on retry after an ambiguous response.
+		return err
 	case p.Once:
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID,
 			clip("send outcome unknown; not resent: "+err.Error(), maxErrorText))
@@ -3499,6 +3585,9 @@ func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {
 		var p commentPayload
 		if err := json.Unmarshal(it.Payload, &p); err != nil {
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, err.Error())
+		}
+		if p.Once && p.GoalReplyPR == 0 {
+			p.GoalReplyPR = legacyGoalReplyPR(it.DedupeKey)
 		}
 		if err := e.guard(ctx); err != nil {
 			return err

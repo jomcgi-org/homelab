@@ -92,8 +92,9 @@ type fakeItsaplan struct {
 	comments    []fakeComment
 	calls       int
 	// commentErr fails every comment while set.
-	commentErr  error
-	loseComment bool
+	beforeComment func()
+	commentErr    error
+	loseComment   bool
 	// resultGone fails the run in itsaplan as its result arrives, as
 	// expireExhaustedRuns can.
 	resultGone      bool
@@ -415,6 +416,9 @@ func (f *fakeItsaplan) Comment(ctx context.Context, issueID int64, body string) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	if f.beforeComment != nil {
+		f.beforeComment()
+	}
 	if f.commentErr != nil {
 		return f.commentErr
 	}

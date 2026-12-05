@@ -5,6 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +17,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/lib/pq"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -308,6 +313,22 @@ func TestPassingReviewWithoutOwnershipReadsNoReasons(t *testing.T) {
 
 func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	v := newDeliveryEnv(t)
+	listener := pq.NewListener(v.dsn, time.Second, time.Second, nil)
+	defer listener.Close()
+	if err := listener.Listen("factory_goal_reply"); err != nil {
+		t.Fatal(err)
+	}
+	wantWake := func() {
+		t.Helper()
+		select {
+		case n := <-listener.Notify:
+			if n == nil || n.Extra != "1" {
+				t.Fatalf("unexpected goal reply notification: %+v", n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("goal reply delivery did not notify the reviewer")
+		}
+	}
 	goal := &fakeGoalReasons{issue: "HL-7", reasons: "Verified criterion 2."}
 	v.cfg.GoalReasons = goal
 	v.e.Release()
@@ -326,6 +347,27 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	v.poll()
 	if v.gh.queued(1) {
 		t.Fatal("PR queued before the reviewer read the ticket reply")
+	}
+	wantWake()
+	// Simulate acknowledgement of the first delivery. Recovery must
+	// recreate the durable wake even with no listener connected.
+	var wakeID int64
+	if err := v.st.DB.QueryRow("DELETE FROM goal_reply_wake WHERE pr=1 RETURNING delivery_id").Scan(&wakeID); err != nil {
+		t.Fatal(err)
+	}
+	// Recover the state left when the post succeeded but its delivery transaction rolled back.
+	if _, err := v.st.DB.Exec(`UPDATE outbox SET delivered_at=NULL, payload=payload - 'goalReplyPR' WHERE dedupe_key LIKE 'comment/goal-reply/%'`); err != nil {
+		t.Fatal(err)
+	}
+	v.poll()
+	wantWake()
+	var recoveredID int64
+	if err := v.st.DB.QueryRow("SELECT delivery_id FROM goal_reply_wake WHERE pr=1").Scan(&recoveredID); err != nil || recoveredID != wakeID {
+		t.Fatalf("recovered wake = %d, want %d, err = %v", recoveredID, wakeID, err)
+	}
+	var delivered bool
+	if err := v.st.DB.QueryRow(`SELECT delivered_at IS NOT NULL FROM outbox WHERE dedupe_key LIKE 'comment/goal-reply/%'`).Scan(&delivered); err != nil || !delivered {
+		t.Fatalf("recovered goal reply delivered = %v, error = %v", delivered, err)
 	}
 	// Outbox delivery uses the database clock. Anchor the delivered reply
 	// to the fixture clock before crossing the late-reply threshold.
@@ -377,6 +419,10 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	if v.gh.queued(1) {
 		t.Fatal("PR queued with a verdict for another reply")
 	}
+	var stillPending bool
+	if err := v.st.DB.QueryRow("SELECT EXISTS(SELECT FROM goal_reply_wake WHERE delivery_id=$1)", wakeID).Scan(&stillPending); err != nil || !stillPending {
+		t.Fatalf("wake for unread revision = %v, err = %v", stillPending, err)
+	}
 	revision := goal.replyRevision
 	v.gh.summarize(head, "semgrep-review", itsaplan.GoalReplyReviewed(revision))
 	goal.err = dispatch.ErrNoGoalReasons
@@ -397,6 +443,9 @@ func TestGoalReplyGoesToTicketAndWaitsForFreshReview(t *testing.T) {
 	v.poll()
 	if v.gh.queued(1) {
 		t.Fatal("failed review reached the merge queue")
+	}
+	if err := v.st.DB.QueryRow("SELECT EXISTS(SELECT FROM goal_reply_wake WHERE delivery_id=$1)", wakeID).Scan(&stillPending); err != nil || stillPending {
+		t.Fatalf("wake after matching assessment = %v, err = %v", stillPending, err)
 	}
 	rounds := v.rounds()
 	if len(rounds) != 2 || !strings.Contains(rounds[1].Prompt, "Verified criterion 2.") {
@@ -444,5 +493,92 @@ func TestCappedRecutGoalReasons(t *testing.T) {
 				t.Fatalf("requested heads = %v, want [%s]", goal.asked, head)
 			}
 		})
+	}
+}
+
+func TestPostedReplyStartsFocusWithinThirtySecondsAfterDeliveryRollback(t *testing.T) {
+	peer := os.Getenv("WAKE_PEER")
+	if peer == "" {
+		t.Skip("requires the Bazel reviewer peer")
+	}
+	v := newDeliveryEnv(t)
+	if _, err := v.st.DB.Exec(`CREATE FUNCTION reject_goal_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'injected delivery rollback'; END $$;
+ CREATE TRIGGER reject_goal_delivery BEFORE UPDATE OF delivered_at ON outbox
+ FOR EACH ROW WHEN (NEW.delivered_at IS NOT NULL AND NEW.dedupe_key LIKE 'comment/goal-reply/%')
+ EXECUTE FUNCTION reject_goal_delivery()`); err != nil {
+		t.Fatal(err)
+	}
+	// The previous connector queued this reply before the upgrade.
+	const body = "posted reply"
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", "comment/goal-reply/17/1/head/42", 0, "", map[string]any{"issueId": 101, "body": body, "once": true}); err != nil {
+		t.Fatal(err)
+	}
+	// Start the deadline before the external post, including peer startup.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), peer), "-test.run=^TestPostedReplyWakePeer$")
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(s string) bool {
+		key, _, _ := strings.Cut(s, "=")
+		return key == "TEST_TOTAL_SHARDS" || key == "TEST_SHARD_INDEX" || key == "TEST_SHARD_STATUS_FILE"
+	}), "GOAL_REPLY_TEST_DSN="+strings.Replace(v.dsn, "user=factory_connector", "user=factory_reviewer", 1))
+	marker := filepath.Join(t.TempDir(), "polled")
+	cmd.Env = append(cmd.Env, "GOAL_REPLY_TEST_POLLED="+marker)
+	v.its.beforeComment = func() {
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for ctx.Err() == nil {
+			if _, err := os.Stat(marker); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("reviewer did not poll before POST")
+	}
+	v.tick(v.e)
+	found := false
+	for _, c := range v.its.Comments() {
+		if c.body == body {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("ticket did not receive the reply")
+	}
+	var pending bool
+	if err := v.st.DB.QueryRow(`SELECT EXISTS (SELECT FROM goal_reply_wake w JOIN outbox o ON o.id=w.delivery_id WHERE o.delivered_at IS NULL AND w.pr=1)`).Scan(&pending); err != nil || !pending {
+		t.Fatalf("wake after rollback = %v, err = %v", pending, err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("focused pass after ticket post: %v", err)
+	}
+}
+
+func TestRejectedGoalReplyRetiresWake(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.commentErr = itsaplan.ErrConflict
+	const key = "comment/goal-reply/1/1/head/42"
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1}); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var abandoned, pending bool
+	if err := v.st.DB.QueryRow(`SELECT abandoned_at IS NOT NULL, EXISTS(SELECT FROM goal_reply_wake WHERE pr=1) FROM outbox WHERE dedupe_key=$1`, key).Scan(&abandoned, &pending); err != nil || !abandoned || pending {
+		t.Fatalf("rejected reply: abandoned=%v pending=%v err=%v", abandoned, pending, err)
+	}
+}
+
+func TestBeforeSendGoalReplyClearsWakeForRetry(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.its.commentErr = itsaplan.ErrBeforeSend
+	const key = "comment/goal-reply/1/1/head/42"
+	if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1}); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var retryable, pending bool
+	if err := v.st.DB.QueryRow(`SELECT abandoned_at IS NULL AND send_started_at IS NULL AND tries > 0, EXISTS(SELECT FROM goal_reply_wake WHERE pr=1) FROM outbox WHERE dedupe_key=$1`, key).Scan(&retryable, &pending); err != nil || !retryable || pending {
+		t.Fatalf("before send: retryable=%v pending=%v err=%v", retryable, pending, err)
 	}
 }
