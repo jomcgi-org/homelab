@@ -199,6 +199,8 @@ def pg(tmp_path_factory):
                 connection.execute(text("CREATE SCHEMA grimoire"))
                 # Empty unless a test imports the platform account models.
                 connection.execute(text("CREATE SCHEMA platform_auth"))
+                # Empty unless a test imports the private chat models.
+                connection.execute(text("CREATE SCHEMA grimoire_chat"))
                 SQLModel.metadata.create_all(connection)
                 for statement in HUB_DDL:
                     connection.execute(text(statement))

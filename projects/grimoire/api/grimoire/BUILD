@@ -385,7 +385,10 @@ py_test(
 
 # The platform account tests under //projects/grimoire/api/auth load the plugin.
 exports_files(
-    ["postgres_fixture.py"],
+    [
+        "postgres_fixture.py",
+        "sqlite_fixture.py",
+    ],
     visibility = ["//projects/grimoire:__subpackages__"],
 )
 
