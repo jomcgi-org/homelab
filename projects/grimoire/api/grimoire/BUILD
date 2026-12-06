@@ -547,3 +547,63 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+# The character, sheet, grant and search route tests (HOME-1832).
+[
+    py_test(
+        name = name,
+        size = "medium",
+        srcs = [name + ".py"],
+        deps = [
+            ":grimoire",
+            "//projects/grimoire/api/auth",
+            "//projects/grimoire/api/grimoire/testing",
+            "@pip//fastapi",
+            "@pip//httpx",
+            "@pip//pytest",
+            "@pip//sqlalchemy",
+            "@pip//sqlmodel",
+        ],
+    )
+    for name in [
+        "aliases_test",
+        "character_assignment_test",
+        "entities_test",
+        "feedback_test",
+        "grant_reveal_test",
+        "knowledge_search_test",
+        "library_private_test",
+        "sheets_test",
+    ]
+]
+
+# The Postgres twins of the character, sheet and feedback routes (HOME-1832).
+[
+    py_test(
+        name = name,
+        size = "medium",
+        srcs = [
+            name + ".py",
+            "postgres_fixture.py",
+        ],
+        data = ["@postgres_test//:postgres"],
+        env = {"PYTEST_ADDOPTS": "-p grimoire.postgres_fixture"},
+        target_compatible_with = [
+            "@platforms//cpu:x86_64",
+            "@platforms//os:linux",
+        ],
+        deps = [
+            ":grimoire",
+            "@pip//fastapi",
+            "@pip//httpx",
+            "@pip//pytest",
+            "@pip//sqlalchemy",
+            "@pip//sqlmodel",
+        ],
+    )
+    for name in [
+        "character_assignment_postgres_test",
+        "feedback_postgres_test",
+        "sheet_transition_postgres_test",
+    ]
+]
