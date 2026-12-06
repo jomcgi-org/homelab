@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func hostHandler(endpoint *url.URL, transport http.RoundTripper) http.Handler {
+func hostHandler(endpoint *url.URL, readHost string, transport http.RoundTripper) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var target url.URL
 		headers := http.Header{}
@@ -27,7 +27,7 @@ func hostHandler(endpoint *url.URL, transport http.RoundTripper) http.Handler {
 			headers.Set("Authorization", "Bearer placeholder")
 		case read && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 			(host == "github.com" || host == "api.github.com" || host == "raw.githubusercontent.com"):
-			target = url.URL{Scheme: "https", Host: host, Path: "/" + path, RawQuery: r.URL.RawQuery}
+			target = url.URL{Scheme: "http", Host: readHost, Path: "/" + host + "/" + path, RawQuery: r.URL.RawQuery}
 		}
 		if target.Host == "" {
 			log.Printf("refused explorer request method=%q host=%q", r.Method, host)
@@ -60,7 +60,7 @@ func main() {
 			log.Fatal("invalid relay endpoint")
 		}
 		endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/chat/completions"
-		handler = hostHandler(endpoint, &http.Transport{})
+		handler = hostHandler(endpoint, os.Getenv("FACTORY_EXPLORER_READ_HOST"), &http.Transport{})
 		listener, err = net.Listen("unix", socket)
 		if err != nil {
 			log.Fatal(err)

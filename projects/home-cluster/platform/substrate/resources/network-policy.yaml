@@ -269,6 +269,14 @@ spec:
         - ports:
             - port: "8083"
               protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app: explorer-reads
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # Private Git writes for the homelab coding binding. Its receiver
     # requires both the gateway's client certificate and the binding token.
     - toEndpoints:

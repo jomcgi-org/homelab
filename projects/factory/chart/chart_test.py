@@ -4603,6 +4603,17 @@ def test_coder_explorer_url_requires_opt_in() -> None:
     assert key not in str(_render())
     url = "https://relay.test/v1"
     docs = _render(["coderExplorer.enabled=true", f"coderExplorer.url={url}"])
+    grant = _one(docs, "EgressPolicy", "explorer-reads")
+    assert grant["spec"]["destinations"] == [
+        {"origin": "http://explorer-reads.factory.svc.cluster.local:8080"}
+    ]
+    policy = _one(docs, "CiliumNetworkPolicy", "explorer-reads")
+    hosts = {"github.com", "api.github.com", "raw.githubusercontent.com"}
+    assert {d["matchName"] for d in policy["spec"]["egress"][1]["toFQDNs"]} == hosts
+    config = _one(docs, "ConfigMap", "explorer-reads")["data"]["nginx.conf"]
+    for host in hosts:
+        assert f"proxy_pass https://{host}/;" in config
+    assert "limit_except GET { deny all; }" in config
     assert any(
         {"name": key, "value": url} in doc.get("spec", {}).get("env", [])
         for doc in docs
