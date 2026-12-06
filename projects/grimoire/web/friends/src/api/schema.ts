@@ -33,9 +33,19 @@ export interface BulkGrantRequest {
   granted_in_session?: string | null;
 }
 
+export interface CampaignAdventureRequest {
+  adventure_id: string | null;
+}
+
+export interface CampaignAdventureView {
+  adventure: PrepAdventure | null;
+  entities: Array<PrepEntity>;
+}
+
 export interface CampaignCreateRequest {
   name: string;
   dm_name?: string | null;
+  adventure_id?: string | null;
 }
 
 export interface CampaignJournalView {
@@ -499,6 +509,29 @@ export interface NotePatchRequest {
   links?: NoteLinks | null;
 }
 
+export interface PrepAdventure {
+  id: string;
+  book_id: string;
+  book_display_name?: string | null;
+  name: string;
+  summary?: string | null;
+  level_range?: string | null;
+}
+
+export interface PrepEntity {
+  id: string;
+  name: string;
+  entity_type: string;
+  category?: string | null;
+  grants: Array<PrepGrant>;
+}
+
+export interface PrepGrant {
+  id: string;
+  player_character_id: string;
+  grant_scope: "full" | "partial" | "name_only";
+}
+
 export interface RoadmapItem {
   id: string;
   state: "new" | "accepted" | "completed" | "rejected";
@@ -638,6 +671,16 @@ export interface Operations {
     query: undefined;
     body: undefined;
     response: CampaignView;
+  };
+  "GET /campaigns/{campaign_id}/adventure": {
+    query: undefined;
+    body: undefined;
+    response: CampaignAdventureView;
+  };
+  "PUT /campaigns/{campaign_id}/adventure": {
+    query: undefined;
+    body: CampaignAdventureRequest;
+    response: CampaignAdventureView;
   };
   "GET /campaigns/{campaign_id}/characters": {
     query: undefined;

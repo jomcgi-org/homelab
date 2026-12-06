@@ -51,7 +51,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, or_, select
 
-from grimoire import aliases, images, library
+from grimoire import aliases, images, library, public
 from grimoire.access import (
     can_create_game,
     get_authenticated_email,
@@ -85,6 +85,7 @@ from grimoire.join_links import router as join_links_router
 from grimoire.journal import Journal, journal, narration_entity_ids, visible_rows
 from grimoire.models import (
     ENTITY_DETAIL_MODELS,
+    Adventure,
     AppUser,
     Campaign,
     CampaignInvitation,
@@ -290,6 +291,8 @@ class CampaignCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     dm_name: str | None = Field(default=None, max_length=120)
+    # A book adventure to start from (HOME-1861). Only the DM sees it.
+    adventure_id: str | None = Field(default=None, max_length=64)
 
 
 class CampaignView(BaseModel):
@@ -376,8 +379,18 @@ def create_campaign(
     email: str = Depends(get_game_creator_email),
     session: Session = Depends(get_session),
 ) -> Campaign:
+    adventure_id = (
+        _adventure_or_404(session, body.adventure_id).id
+        if body.adventure_id is not None
+        else None
+    )
     user = _request_user(session, email) or _get_or_create_user(session, email)
-    campaign = Campaign(name=body.name, dm_name=body.dm_name, owner_app_user_id=user.id)
+    campaign = Campaign(
+        name=body.name,
+        dm_name=body.dm_name,
+        owner_app_user_id=user.id,
+        adventure_id=adventure_id,
+    )
     session.add(campaign)
     session.flush()
     session.add(
@@ -418,6 +431,121 @@ def get_campaign(
 ) -> Campaign:
     _get_member_or_404(session, campaign_id, email)
     return _get_campaign_or_404(session, campaign_id)
+
+
+# --- Campaign from a book adventure (HOME-1861) -----------------------------
+
+
+def _adventure_or_404(session: Session, adventure_id: str) -> Adventure:
+    _validate_reveal_id(adventure_id, "adventure not found")
+    adventure = session.get(Adventure, adventure_id.casefold())
+    if adventure is None:
+        raise HTTPException(status_code=404, detail="adventure not found")
+    return adventure
+
+
+class CampaignAdventureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adventure_id: str | None = Field(max_length=64)
+
+
+class PrepGrant(BaseModel):
+    id: str
+    player_character_id: str
+    grant_scope: GrantScope
+
+
+class PrepEntity(BaseModel):
+    id: str
+    name: str
+    entity_type: str
+    category: str | None = None
+    grants: list[PrepGrant]
+
+
+class PrepAdventure(BaseModel):
+    id: str
+    book_id: str
+    book_display_name: str | None = None
+    name: str
+    summary: str | None = None
+    level_range: str | None = None
+
+
+class CampaignAdventureView(BaseModel):
+    """The DM's prep view: the adventure and who knows each of its entities."""
+
+    adventure: PrepAdventure | None
+    entities: list[PrepEntity]
+
+
+def _adventure_prep(session: Session, campaign: Campaign) -> CampaignAdventureView:
+    if campaign.adventure_id is None:
+        return CampaignAdventureView(adventure=None, entities=[])
+    roster = public.adventure_entities_public(session, campaign.adventure_id)
+    if roster is None:
+        return CampaignAdventureView(adventure=None, entities=[])
+    ids = [entity["id"] for entity in roster["entities"]]
+    grants: dict[str, list[PrepGrant]] = {}
+    if ids:
+        for grant in session.exec(
+            select(KnowledgeGrant)
+            .where(
+                KnowledgeGrant.campaign_id == campaign.id,
+                KnowledgeGrant.entity_id.in_(ids),
+            )
+            .order_by(KnowledgeGrant.created_at)
+        ).all():
+            grants.setdefault(grant.entity_id, []).append(
+                PrepGrant(
+                    id=grant.id,
+                    player_character_id=grant.player_character_id,
+                    grant_scope=grant.grant_scope,
+                )
+            )
+    return CampaignAdventureView(
+        adventure=PrepAdventure(**roster),
+        entities=[
+            PrepEntity(**entity, grants=grants.get(entity["id"], []))
+            for entity in roster["entities"]
+        ],
+    )
+
+
+@router.get("/campaigns/{campaign_id}/adventure", response_model=CampaignAdventureView)
+def get_campaign_adventure(
+    campaign_id: str,
+    email: str = Depends(get_authenticated_email),
+    session: Session = Depends(get_session),
+) -> CampaignAdventureView:
+    """The DM's prep view of the campaign's book adventure."""
+    _require_dm(session, campaign_id, email)
+    return _adventure_prep(session, _get_campaign_or_404(session, campaign_id))
+
+
+@router.put("/campaigns/{campaign_id}/adventure", response_model=CampaignAdventureView)
+def set_campaign_adventure(
+    campaign_id: str,
+    body: CampaignAdventureRequest,
+    email: str = Depends(get_authenticated_email),
+    session: Session = Depends(get_session),
+) -> CampaignAdventureView:
+    """Link the campaign to a book adventure, or unlink it with null.
+
+    Grants already made stay: unlinking hides no knowledge from a player.
+    """
+    _require_dm(session, campaign_id, email)
+    campaign = _get_campaign_or_404(session, campaign_id)
+    campaign.adventure_id = (
+        _adventure_or_404(session, body.adventure_id).id
+        if body.adventure_id is not None
+        else None
+    )
+    session.add(campaign)
+    session.commit()
+    session.refresh(campaign)
+    return _adventure_prep(session, campaign)
 
 
 @router.get(

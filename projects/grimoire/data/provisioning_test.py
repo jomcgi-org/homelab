@@ -633,9 +633,10 @@ def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
         assert word not in sql.upper().replace("UPDATE", ""), word
 
 
-def test_the_schema_step_only_adds_the_feedback_tracker_column(rendered):
-    # HOME-1859: filed feedback stores its itsaplan issue. The grants Job adds
-    # the column after every sync; a table a restore has not made is skipped.
+def test_the_schema_step_only_adds_the_factory_columns(rendered):
+    # HOME-1859: filed feedback stores its itsaplan issue. HOME-1861: a
+    # campaign stores its book adventure. The grants Job adds the columns after
+    # every sync; a table a restore has not made is skipped.
     (script,) = [
         doc
         for doc in rendered
@@ -655,4 +656,13 @@ def test_the_schema_step_only_adds_the_feedback_tracker_column(rendered):
         "END IF;",
         "END",
         "$schema$;",
+        "DO $adventure$",
+        "BEGIN",
+        "IF to_regclass('grimoire.campaign') IS NOT NULL",
+        "AND to_regclass('grimoire.adventure') IS NOT NULL THEN",
+        "ALTER TABLE grimoire.campaign",
+        "ADD COLUMN IF NOT EXISTS adventure_id uuid REFERENCES grimoire.adventure (id);",
+        "END IF;",
+        "END",
+        "$adventure$;",
     ]

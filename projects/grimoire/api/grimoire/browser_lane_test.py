@@ -670,7 +670,7 @@ def test_every_route_refuses_a_request_without_identity(campaign_browser, monkey
                 path,
             )
             audited += 1
-    assert audited == 101  # 13 of them are the corpus explorer reads.
+    assert audited == 103  # 13 corpus explorer reads, 2 campaign adventure routes.
     assert browser.table.exec(select(AppUser)).all() == []
 
 

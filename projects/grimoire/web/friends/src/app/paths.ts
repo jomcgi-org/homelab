@@ -10,6 +10,7 @@ export const paths = {
   notes: (campaignId: string) => `/campaigns/${campaignId}/notes`,
   journal: (campaignId: string) => `/campaigns/${campaignId}/journal`,
   grants: (campaignId: string) => `/campaigns/${campaignId}/grants`,
+  prep: (campaignId: string) => `/campaigns/${campaignId}/prep`,
   joinAccept: "/join/accept",
   platform: "/platform",
   profile: "/platform/profile",

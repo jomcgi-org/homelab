@@ -67,8 +67,16 @@ export const useJoinLinks = (campaignId: string, enabled = true) =>
     retry: false,
   });
 
-export const createCampaign = (name: string) =>
-  api("POST /campaigns", { body: { name } });
+export const createCampaign = (input: {
+  name: string;
+  /** A book adventure to start from; only the DM sees it. */
+  adventureId?: string | null;
+}) =>
+  api("POST /campaigns", {
+    body: input.adventureId
+      ? { name: input.name, adventure_id: input.adventureId }
+      : { name: input.name },
+  });
 
 export const decideInvitation = (input: {
   invitationId: string;
