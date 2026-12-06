@@ -360,7 +360,27 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	return &env, nil
 }
 
-// resultLines finds the one result line and the one check line.
+type lineCountError struct{ results, checks int }
+
+func (e lineCountError) Error() string {
+	return fmt.Sprintf("the answer holds %d result and %d check lines, not one each", e.results, e.checks)
+}
+
+func auditFollowup(answer string) string {
+	answer = strings.TrimSpace(answer)
+	if answer == failedAnswer {
+		return ""
+	}
+	if code, ok := exitStatus(answer); ok && code != 0 {
+		return ""
+	}
+	_, _, err := resultLines(answer)
+	if counts, ok := err.(lineCountError); ok && counts.results <= 1 && counts.checks <= 1 {
+		return "Copy exactly the INTSEC-RESULT and INTSEC-CHECK lines from the completed command, one of each. If unavailable, reply INTSEC-FAILED."
+	}
+	return ""
+}
+
 func resultLines(answer string) (line, check string, err error) {
 	var lines, checks []string
 	for _, l := range strings.Split(answer, "\n") {
@@ -373,7 +393,7 @@ func resultLines(answer string) (line, check string, err error) {
 		}
 	}
 	if len(lines) != 1 || len(checks) != 1 {
-		return "", "", fmt.Errorf("the answer holds %d result and %d check lines, not one each", len(lines), len(checks))
+		return "", "", lineCountError{len(lines), len(checks)}
 	}
 	return lines[0], checks[0], nil
 }

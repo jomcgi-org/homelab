@@ -253,19 +253,20 @@ func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, erro
 func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string, *kagent.Task) {
 	return SessionRun{
 		Sessions: j.Sessions, Tasks: j.Tasks,
-		Agent: kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
-		Kind:  "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
+		Agent:    kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
+		Followup: auditFollowup, Kind: "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
 	}.RunTask(ctx, prompt)
 }
 
-// SessionRun is one message to a fresh kagent session of one Agent, which
-// the job deletes when the turn ends. The daily INTSEC triage (HOME-86)
+// SessionRun sends a prompt and an optional format reminder to a fresh kagent session of one Agent, which
+// the job deletes when the run ends. The daily INTSEC triage (HOME-86)
 // uses it too.
 type SessionRun struct {
 	Sessions Sessions
 	Tasks    Tasks
 	Agent    kagent.AgentRef
 	// Kind names the job in IDs, logs and failure texts ("audit").
+	Followup func(string) string // Returns a fixed format reminder or empty to finish.
 	Kind     string
 	RunID    string
 	Deadline time.Time
@@ -372,6 +373,26 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 		Parts:     []kagent.Part{{Text: prompt}},
 		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
 	}
+	answer, failure, last := s.turn(ctx, msg, false)
+	if failure != "" || s.Followup == nil {
+		return answer, failure, last
+	}
+	reminder := s.Followup(answer)
+	remaining := s.Deadline.Sub(s.Now())
+	if reminder == "" || remaining <= s.Poll || ctx.Err() != nil {
+		return answer, failure, last
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	msg.MessageID += "-format"
+	msg.Parts = []kagent.Part{{Text: reminder}}
+	return s.turn(retryCtx, msg, true)
+}
+
+func (s SessionRun) turn(ctx context.Context, msg kagent.Message, followup bool) (string, string, *kagent.Task) {
+	ref := s.Agent
+	name := "intsec-" + s.Kind
+	var err error
 	sendBy := s.Now().Add(sendWait)
 	if s.Deadline.Before(sendBy) {
 		sendBy = s.Deadline
@@ -381,6 +402,9 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 		task, err = s.Tasks.Send(ctx, ref, msg)
 		if err == nil && task != nil && task.ID != "" {
 			break
+		}
+		if followup {
+			return "", "kagent did not accept the " + s.Kind + " follow-up", nil
 		}
 		// kagent dispatched nothing, so the same message may be sent again.
 		if !errors.Is(err, kagent.ErrNotAccepted) || !s.Now().Before(sendBy) {

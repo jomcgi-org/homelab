@@ -82,7 +82,8 @@ func (f *fakeTracker) Comment(_ context.Context, id int64, body string) error {
 }
 
 type fakeKagent struct {
-	answer string
+	secondAnswer string
+	answer       string
 	// artifacts, when set, replace the status message: the shape of a
 	// Claude harness task.
 	artifacts     []*kagent.Artifact
@@ -125,6 +126,9 @@ func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Messa
 			return nil, k.sendErr
 		}
 		return nil, fmt.Errorf("%w: retry after the session becomes available", kagent.ErrPlacementWait)
+	}
+	if len(k.sends) == 2 && k.secondAnswer != "" {
+		k.answer = k.secondAnswer
 	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
@@ -411,6 +415,9 @@ func TestARejectedRunShowsTheSessionsLastEvents(t *testing.T) {
 		t.Fatalf("posted %q", tr.posted)
 	}
 	body := tr.posted[0]
+	if len(k.sends) != 2 || !strings.Contains(body, "the answer holds 0 result and 0 check lines, not one each") {
+		t.Fatalf("sends %d: %s", len(k.sends), body)
+	}
 	for _, want := range []string{
 		"\n    The command timed out.\n",
 		"last 4 of 4 events",
@@ -521,5 +528,31 @@ func TestCleanupFailureRecordsAttempt(t *testing.T) {
 	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "prompt")
 	if failure != "kagent did not clear earlier sessions" || len(k.sessions) != 1 || len(k.sends) != 0 || strings.Join(k.deleted, ",") != "s1" {
 		t.Fatalf("failure %q, sessions %v, sends %d, deletes %v", failure, k.sessions, len(k.sends), k.deleted)
+	}
+}
+
+func TestFormatReminderRecordsSecondAnswer(t *testing.T) {
+	valid := resultLine(t, record("intsec:a.go:authz", "high"))
+	for _, first := range []string{"missing both", "INTSEC-CHECK incomplete", "INTSEC-RESULT incomplete"} {
+		tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
+		k := &fakeKagent{answer: first, secondAnswer: valid}
+		if err := job(t, tr, k).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(k.sends) != 2 || k.sends[0].MessageID == k.sends[1].MessageID || k.sends[0].ContextID != k.sends[1].ContextID || k.prompt != auditFollowup("") || len(tr.created) != 1 || len(tr.posted) != 1 || !strings.HasPrefix(tr.posted[0], cursorMarker) {
+			t.Fatalf("unexpected sends or result: %v %v", k.sends, tr.posted)
+		}
+	}
+}
+
+func TestFormatReminderDeadline(t *testing.T) {
+	now := stepClock()
+	k := &fakeKagent{answer: "missing"}
+	run := sessionRun(k, now)
+	run.Followup = auditFollowup
+	run.Deadline = now().Add(3 * time.Minute)
+	answer, failure := run.Run(context.Background(), "prompt")
+	if len(k.sends) != 1 || answer != "missing" || failure != "" {
+		t.Fatalf("sends %d, answer %q, failure %q", len(k.sends), answer, failure)
 	}
 }

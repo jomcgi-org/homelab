@@ -178,8 +178,8 @@ func (j *Job) Run(ctx context.Context) error {
 	}
 	answer, failure := intsecaudit.SessionRun{
 		Sessions: j.Sessions, Tasks: j.Tasks,
-		Agent: kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
-		Kind:  "triage", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
+		Agent:    kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
+		Followup: triageFollowup, Kind: "triage", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
 	}.Run(ctx, j.Config.Prompt(batch))
 	var result *Result
 	if failure == "" {

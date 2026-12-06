@@ -396,6 +396,23 @@ type Result struct {
 	Stray int
 }
 
+func triageFollowup(answer string) string {
+	if strings.TrimSpace(answer) != failedAnswer && len(triageLines(answer)) == 0 {
+		return "Reply with the single INTSEC-TRIAGE result line requested in the original prompt, or INTSEC-TRIAGE-FAILED if unavailable."
+	}
+	return ""
+}
+
+func triageLines(answer string) []string {
+	var lines []string
+	for _, l := range strings.Split(answer, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(l), resultPrefix); ok {
+			lines = append(lines, rest)
+		}
+	}
+	return lines
+}
+
 // ParseResult reads the result line from the session's final message. batch
 // is the run's findings by issue ID. A broken line fails the whole run; a
 // bad entry rejects only that issue, which the next run judges again.
@@ -404,12 +421,7 @@ func ParseResult(answer string, batch map[int64]Finding) (*Result, error) {
 	if answer == failedAnswer {
 		return nil, errors.New("the session reported a failed run")
 	}
-	var lines []string
-	for _, l := range strings.Split(answer, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(l), resultPrefix); ok {
-			lines = append(lines, rest)
-		}
-	}
+	lines := triageLines(answer)
 	if len(lines) != 1 {
 		return nil, fmt.Errorf("the answer holds %d result lines, not one", len(lines))
 	}
