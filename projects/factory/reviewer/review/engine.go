@@ -3629,6 +3629,13 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		Comments: comments, DroppedComments: dropped, Cited: cited, Commits: &commits, Gate: in.gate, Attempt: attempt,
 		InvariantScopes: in.invariantScopes, InvariantBase: in.invariantBase, CheckName: e.cfg.CheckName, Semgrep: in.semgrep,
 	}
+	if statuses, err := e.gh.Statuses(ctx, repo, pr.HeadSHA); err == nil {
+		for _, status := range statuses {
+			if status.Context == "pr-checks/regression" && status.SHA == pr.HeadSHA && containsFold(b.TrustedCommenters, status.Creator) {
+				pin.Regression = status.Description + " " + status.URL
+			}
+		}
+	}
 	text, scopeName := Prompt(pin), pin.ReviewScope()
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("review.scope", scopeName))
 	id, contextID := AttemptMessageID(repo, pr.Number, pr.HeadSHA, run.ID, attempt), ""

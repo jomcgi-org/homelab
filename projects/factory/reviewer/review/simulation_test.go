@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
@@ -87,5 +88,17 @@ func TestConnectorReviewPeer(t *testing.T) {
 			t.Fatal(err)
 		}
 		lastHead = poll.Head
+	}
+}
+
+func TestRegressionComparisonReviewTask(t *testing.T) {
+	base := strings.Repeat("a", 40)
+	head := strings.Repeat("b", 40)
+	in := PromptInput{SHA: head, Regression: "base " + base + " pass, head pass: TestRetry https://github.com/o/r/blob/" + head + "/retry_test.go#L10"}
+	task := Prompt(in)
+	for _, evidence := range []string{in.Regression, "TestRetry passed on merge base " + base + " and passed on head " + head, "medium only if the PR names that test", "otherwise low"} {
+		if !strings.Contains(task, evidence) {
+			t.Fatalf("missing regression finding evidence or rule %q", evidence)
+		}
 	}
 }
