@@ -8,6 +8,10 @@ included, uses ``grimoire.access.get_authenticated_identity``. Two routes are
 open by design, because the join-link
 token in the body is the authority: ``POST /join-links/inspect`` and
 ``POST /join-links/enroll``.
+
+The app also serves the friends bundle under ``/grimoire`` when the bundle is
+present (``grimoire.web``). The bundle holds no campaign data, and those
+routes check no identity. Every response of the bundle is private.
 """
 
 from fastapi import FastAPI
@@ -17,12 +21,16 @@ from auth.errors import AuthError
 
 
 def register(app: FastAPI) -> None:
-    """Register the campaign router and the feedback router."""
+    """Register the API routers, then the friends bundle under /grimoire."""
     from grimoire.feedback import router as feedback_router
     from grimoire.router import router
+    from grimoire.web import mount_web
 
     app.include_router(router)
     app.include_router(feedback_router)
+    # The anonymous join landing (HOME-1833) registers here, before the web
+    # app: its catch-all would otherwise answer /grimoire/join.
+    mount_web(app)
 
 
 app = FastAPI(openapi_url=None)
