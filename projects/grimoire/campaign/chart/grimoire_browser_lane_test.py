@@ -218,5 +218,7 @@ def test_the_client_item_is_allowed_in_the_namespace():
         )
         if doc["kind"] == "ConfigMap"
     )
-    assert item["spec"]["itemPath"] == "vaults/k8s-homelab/items/grimoire-oidc"
+    assert item["spec"]["itemPath"] == "/".join(
+        ["vaults", "k8s-homelab", "items", "grimoire-oidc"]
+    )
     assert item["spec"]["itemPath"] in admission["data"]["grimoire"].split()
