@@ -114,3 +114,45 @@ def test_the_discord_groups_are_the_synced_server_groups():
     }
     assert named == discord_groups()
     assert len(named) == 4
+
+
+def provider():
+    (attrs,) = [
+        entry["attrs"]
+        for entry in GRIMOIRE
+        if entry["model"] == "authentik_providers_oauth2.oauth2provider"
+    ]
+    return attrs
+
+
+def test_the_subject_is_the_lower_case_email():
+    # Restored rows hold the lower-case email (grimoire/data/resources/issuer.sql).
+    (mapping,) = [
+        entry
+        for entry in GRIMOIRE
+        if entry["model"] == "authentik_providers_oauth2.scopemapping"
+        and entry.get("id") == "grimoire-email"
+    ]
+    assert mapping["attrs"]["scope_name"] == "email"
+    user = SimpleNamespace(email="Mixed.Case@Example.COM ")
+    scope = {"request": SimpleNamespace(user=user)}
+    expression = mapping["attrs"]["expression"]
+    exec("def evaluate():\n" + indent(expression, "    "), scope)
+    assert scope["evaluate"]() == {
+        "email": "Mixed.Case@Example.COM ",
+        "email_verified": False,
+        "sub": "mixed.case@example.com",
+    }
+    # It replaces the default email mapping, which would also send the claim.
+    mappings = provider()["property_mappings"]
+    assert "grimoire-email" in mappings
+    assert not any("scope-email" in str(m) for m in mappings)
+    assert provider()["sub_mode"] == "user_email"
+
+
+def test_no_group_lets_users_change_their_email():
+    # The tenant default (false) then applies to everyone.
+    for path in BLUEPRINTS.rglob("*.yaml"):
+        lines = path.read_text().splitlines()
+        code = [line for line in lines if not line.strip().startswith("#")]
+        assert not any("can-change-email" in line for line in code), path

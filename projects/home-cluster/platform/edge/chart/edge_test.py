@@ -166,6 +166,10 @@ def test_edge_guards(docs):
         "/api/v3",
         "/if/flow/initial-setup",
         "/api/v3/flows/executor/initial-setup",
+        # A user's email is their Grimoire subject (HOME-1841): the settings
+        # flow, which can write it, is not public.
+        "/if/flow/default-user-settings-flow",
+        "/api/v3/flows/executor/default-user-settings-flow",
     } <= blocked
     assert (
         route["rules"][0]["filters"][0]["extensionRef"]["name"] == "authentik-forbidden"
