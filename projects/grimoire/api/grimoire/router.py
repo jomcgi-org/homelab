@@ -18,6 +18,7 @@ import base64
 import binascii
 import json
 import logging
+import os
 from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -2468,14 +2469,20 @@ def get_entity(
 # thin.
 
 
-@router.get("/books")
+# The hub served the next four reads behind its private gateway alone. No
+# workload may depend on an edge gate here, so each one needs a verified
+# identity. They take no campaign id: any verified human may read the library.
+_VERIFIED_READER = [Depends(get_authenticated_identity)]
+
+
+@router.get("/books", dependencies=_VERIFIED_READER)
 def list_books(session: Session = Depends(get_session)) -> list[dict[str, Any]]:
     """Per-book coverage rows for the Library (counts, extraction progress,
     entity yield, timestamps). See library.list_books."""
     return library.list_books(session)
 
 
-@router.get("/books/{book_id}/sections")
+@router.get("/books/{book_id}/sections", dependencies=_VERIFIED_READER)
 def list_book_sections(
     book_id: str, session: Session = Depends(get_session)
 ) -> list[dict[str, Any]]:
@@ -2483,7 +2490,7 @@ def list_book_sections(
     return library.list_sections(session, book_id)
 
 
-@router.get("/books/{book_id}/read")
+@router.get("/books/{book_id}/read", dependencies=_VERIFIED_READER)
 def read_book(
     book_id: str,
     cursor: str | None = Query(default=None),
@@ -2547,7 +2554,7 @@ def _stream_s3_image(
     )
 
 
-@router.get("/chunks/{chunk_id}/image")
+@router.get("/chunks/{chunk_id}/image", dependencies=_VERIFIED_READER)
 def get_chunk_image(
     chunk_id: str, session: Session = Depends(get_session)
 ) -> StreamingResponse:
@@ -2743,7 +2750,8 @@ def update_game_session(
     if ending:
         from grimoire import fact_extraction
 
-        if fact_extraction.enabled():
+        # Off by default: the queue table exists only after its create job runs.
+        if os.getenv("GRIMOIRE_FACT_EXTRACTION_ENABLED", "") == "true":
             fact_extraction.enqueue_session_facts(session, campaign_id, session_id)
 
     session.add(game_session)

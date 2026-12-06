@@ -9,6 +9,7 @@ campaign app.
 from __future__ import annotations
 
 import json
+import re
 import time
 from contextlib import contextmanager
 
@@ -31,6 +32,7 @@ from grimoire.browser_lane import (
 )
 from grimoire.db import get_session
 from grimoire.models import AppUser, Campaign, CampaignMember
+from grimoire.router import _alias_operator
 from grimoire.sqlite_fixture import sqlite_session
 
 ISSUER = "https://auth.example.test/application/o/grimoire/"
@@ -609,8 +611,73 @@ def test_every_browser_routed_path_enforces_grimoire_identity():
     assert [route for route in routed if not route[2]] == []
 
 
-def test_routes_without_an_identity_check_stay_off_the_browser_lane():
-    """Library reads rely on the private lane's gate, so never route them."""
-    open_paths = {path for path, _methods, guarded in _routes() if not guarded}
-    assert "/api/grimoire/books" in open_paths
+CAPABILITY_ROUTES = {
+    "/api/grimoire/join-links/inspect",
+    "/api/grimoire/join-links/enroll",
+}
+LIBRARY_READS = (
+    "/api/grimoire/books",
+    "/api/grimoire/books/{book_id}/sections",
+    "/api/grimoire/books/{book_id}/read",
+    "/api/grimoire/chunks/{chunk_id}/image",
+)
+
+
+def test_only_the_capability_routes_have_no_identity_check():
+    """The join-link token is the authority there. They stay off the cookie lane."""
+    app = FastAPI()
+    register(app)
+    open_paths = set()
+    for context in iter_route_contexts(app.routes):
+        if not context.path.startswith("/api/"):
+            continue  # FastAPI's own docs routes.
+        dependant = context.original_route.dependant
+        # The alias review routes take a bearer operator, not the cookie lane.
+        if not any(
+            _depends_on(dependant, call)
+            for call in (access.get_authenticated_identity, _alias_operator)
+        ):
+            open_paths.add(context.path)
+    assert open_paths == CAPABILITY_ROUTES
     assert not any(is_browser_path(path) for path in open_paths)
+
+
+def test_library_reads_need_identity_and_stay_off_the_browser_lane():
+    """The hub left these to its private gateway. The app now checks them."""
+    guarded = {path for path, _methods, guarded in _routes() if guarded}
+    assert set(LIBRARY_READS) <= guarded
+    assert not any(is_browser_path(path) for path in LIBRARY_READS)
+
+
+def test_every_route_refuses_a_request_without_identity(campaign_browser, monkeypatch):
+    """No credential is 403 and a bad token is 401, before any handler runs."""
+    browser = campaign_browser
+    # With transcripts off, the eight transcript routes answer 404 to everyone.
+    monkeypatch.setenv("GRIMOIRE_TRANSCRIPT_ENABLED", "true")
+    # A bearer token reaches every route, the alias review routes included.
+    expired = _bearer(browser, exp=1)
+    audited = 0
+    for path, methods, _guarded in _routes():
+        if path in CAPABILITY_ROUTES:
+            continue
+        url = re.sub(r"{[^}]+}", "1", path)
+        for method in methods:
+            anonymous = browser.request(method, url)
+            assert anonymous.status_code == 403, (method, path)
+            assert browser.request(method, url, headers=expired).status_code == 401, (
+                method,
+                path,
+            )
+            audited += 1
+    assert audited == 88
+    assert browser.table.exec(select(AppUser)).all() == []
+
+
+@pytest.mark.parametrize("path", LIBRARY_READS)
+def test_library_reads_admit_a_verified_identity(campaign_browser, path):
+    browser = campaign_browser
+    response = browser.get(
+        re.sub(r"{[^}]+}", "1", path),
+        headers={"x-grimoire-token": browser.token()},
+    )
+    assert response.status_code in (200, 404), response.text
