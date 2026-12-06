@@ -76,7 +76,8 @@ helm_chart(
 # sources would add this directory's tests to that pytest run.
 alias(
     name = "collector_test_chart",
-    actual = ":chart.package",
+    testonly = True,
+    actual = "//projects/factory/tests/chart_package:test_package",
     visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
 )
 
@@ -103,15 +104,15 @@ py_test(
     data = [
         "testdata/activation.rendered.txt",
         ":chart",
-        ":chart.package",
         "//:README.md",
         "//projects/factory/deploy:application.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/factory/tests/chart_package:test_package",
         "@multitool//tools/helm",
     ],
     env = {
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
-        "CHART_PACKAGE": "$(rootpath :chart.package)",
+        "CHART_PACKAGE": "$(rootpath //projects/factory/tests/chart_package:test_package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
