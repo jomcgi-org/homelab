@@ -265,6 +265,7 @@ def test_the_chart_owns_the_pull_secret_its_pods_name():
     # corpus_chart_test checks that the corpus chart renders no such item.
 
 
+@pytest.mark.parametrize("name", sorted(WORKERS))
 def test_each_worker_runs_one_job_as_grimoire_worker(name):
     cronjob = by_kind(render(), "CronJob")[name]
     pod = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
