@@ -4,10 +4,17 @@ exports_files(
         "checks/denied.yaml",
         "resources/kustomization.yaml",
         "resources/upstream/crds.yaml",
-        "resources/upstream/operator.yaml",
         "values.yaml",
     ],
     visibility = ["//projects/home-cluster/platform/external-secrets:__subpackages__"],
+)
+
+exports_files(
+    ["resources/upstream/operator.yaml"],
+    visibility = [
+        "//projects/home-cluster/platform/external-secrets:__subpackages__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
 )
 
 filegroup(

@@ -86,3 +86,30 @@ def test_cilium_rendered_images():
     assert not (missing := [msg for doc in docs if doc for msg in violations(doc)]), (
         missing
     )
+
+
+def test_external_secrets_rendered_images():
+    root = Path(__file__).absolute().parents[1] / "external-secrets"
+    # The upstream Helm render supplies the controllers. The local chart
+    # supplies the namespace and policies alongside those deployments.
+    operator = (root / "resources/upstream/operator.yaml").read_text()
+    local = subprocess.check_output(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "external-secrets",
+            str(root / "chart"),
+            "--namespace",
+            "external-secrets",
+        ],
+        text=True,
+    )
+    docs = [
+        doc for stream in (operator, local) for doc in yaml.safe_load_all(stream) if doc
+    ]
+    assert {
+        "external-secrets",
+        "external-secrets-cert-controller",
+        "external-secrets-webhook",
+    } <= {doc["metadata"]["name"] for doc in docs if doc["kind"] == "Deployment"}
+    assert not (missing := [msg for doc in docs for msg in violations(doc)]), missing

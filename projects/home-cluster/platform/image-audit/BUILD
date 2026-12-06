@@ -70,6 +70,8 @@ py_test(
     data = [
         "//projects/home-cluster/platform/cilium:image_audit_inputs",
         "//projects/home-cluster/platform/cloudnative-pg/resources/upstream:operator.yaml",
+        "//projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml",
+        "//projects/home-cluster/platform/external-secrets/chart",
         "@cilium_audit_chart//file",
         "@multitool//tools/helm",
     ],
