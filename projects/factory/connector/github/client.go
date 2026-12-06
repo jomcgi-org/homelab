@@ -1067,6 +1067,27 @@ const enqueueMutation = `mutation EnqueuePullRequest($id: ID!, $head: GitObjectI
   }
 }`
 
+// EnqueueReviewedPullRequest checks the destination immediately before the
+// head-conditional mutation. GitHub can still retarget the PR between requests.
+func (c *Client) EnqueueReviewedPullRequest(ctx context.Context, repo, nodeID, headSHA, baseBranch string) (string, error) {
+	if baseBranch != "main" {
+		return "", errors.New("github: connector enqueue requires a main binding")
+	}
+	const query = `query EnqueueBase($id: ID!) { node(id: $id) { ... on PullRequest { baseRefName } } }`
+	var out struct {
+		Node struct {
+			BaseRefName string
+		}
+	}
+	if err := c.graphql(ctx, repo, query, map[string]any{"id": nodeID}, &out); err != nil {
+		return "", err
+	}
+	if out.Node.BaseRefName != baseBranch {
+		return "", errors.New("github: pull request no longer targets the reviewed base")
+	}
+	return c.EnqueuePullRequest(ctx, repo, nodeID, headSHA)
+}
+
 // EnqueuePullRequest adds a PR to the merge queue, only while its head is
 // headSHA, and returns the entry's state.
 func (c *Client) EnqueuePullRequest(ctx context.Context, repo, nodeID, headSHA string) (string, error) {

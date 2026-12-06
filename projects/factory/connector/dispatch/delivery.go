@@ -56,8 +56,7 @@ type GitHub interface {
 	PullRequestCommits(ctx context.Context, repo string, number int, head string) ([]github.PullRequestCommit, error)
 }
 
-// reviewedEnqueuer can enforce both preconditions in the queue mutation.
-// GitHub's head-only enqueue cannot implement this interface safely.
+// reviewedEnqueuer rechecks the bound destination before a head-conditional enqueue.
 type reviewedEnqueuer interface {
 	EnqueueReviewedPullRequest(ctx context.Context, repo, nodeID, headSHA, baseBranch string) (string, error)
 }

@@ -598,6 +598,7 @@ func checkCredentialRetry(t *testing.T, read func(*Client, func() error) error) 
 
 func TestPullRequestDetailAndEnqueue(t *testing.T) {
 	var mu sync.Mutex
+	base := "release"
 	var enqueued map[string]any
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -611,6 +612,10 @@ func TestPullRequestDetailAndEnqueue(t *testing.T) {
 			Variables map[string]any `json:"variables"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if strings.Contains(req.Query, "query EnqueueBase") && req.Variables["id"] == "PR_5" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"node": map[string]string{"baseRefName": base}}})
+			return
+		}
 		if strings.Contains(req.Query, "dequeuePullRequest") {
 			enqueued = map[string]any{"dequeued": req.Variables["id"]}
 			_, _ = w.Write([]byte(`{"data":{"dequeuePullRequest":{"mergeQueueEntry":{"state":"QUEUED"}}}}`))
@@ -660,7 +665,16 @@ func TestPullRequestDetailAndEnqueue(t *testing.T) {
 	if len(d.Threads) != 1 || d.Threads[0].Comments[0].Body != "rename" {
 		t.Fatalf("threads = %+v", d.Threads)
 	}
-	state, err := c.EnqueuePullRequest(ctx, "example-org/homelab", "PR_5", "b")
+	if _, err := c.EnqueueReviewedPullRequest(ctx, "example-org/homelab", d.NodeID, d.HeadSHA, d.BaseRef); err == nil {
+		t.Fatal("enqueue accepted the retargeted PR")
+	}
+	mu.Lock()
+	if enqueued != nil {
+		t.Fatal("sent enqueue after base changed")
+	}
+	base = "main"
+	mu.Unlock()
+	state, err := c.EnqueueReviewedPullRequest(ctx, "example-org/homelab", d.NodeID, d.HeadSHA, d.BaseRef)
 	if err != nil || state != "QUEUED" {
 		t.Fatalf("enqueue = %q, %v", state, err)
 	}

@@ -428,14 +428,13 @@ connector recovery confirm-fenced HOLD_ID --fingerprint HASH --action retry \
 ## Merge queue
 
 **Merge.** When the required checks and the trusted reviewer succeed on the
-current head, the connector requires an enqueue conditional on both that head
-and the binding’s base branch. GitHub’s GraphQL mutation only accepts a head
-precondition, so connector enqueue and requeue requests currently fail closed. The reviewer is the binding's reviewer
-check, or without one a trusted reviewer's approval of the head; a trusted
-reviewer's standing change request blocks either way. The head's final trailer
-is `Activation:` ([activation](activation.md)); a pending one also needs its assessment. A PR
-in the queue is never enqueued twice; one against another base never is. On an
-observed merge, the connector comments the issue, run, session, PR and merge
+current head, the connector rereads the PR destination immediately before enqueue or requeue.
+Both the binding and the fresh destination must be `main`. GitHub checks the
+reviewed head in the mutation. A retarget between requests remains possible.
+The reviewer is the binding's reviewer check, or without one a trusted
+reviewer's approval of the head. A trusted reviewer's standing change request blocks either way.
+The head's final trailer is `Activation:` ([activation](activation.md)); a pending one also needs its assessment. A PR
+in the queue is never enqueued twice. On an observed merge, the connector comments the issue, run, session, PR and merge
 links on the issue and moves it to the project's first `completed` column
 (or `doneColumn`), or to started with a blocking follow-up. A refused move, such as
 a hard WIP limit, is reported and retried with backoff. A move the connector
