@@ -143,6 +143,15 @@ workloads:
             key: password
       - name: DATABASE_URL
         value: postgresql+psycopg://grimoire_api:$(DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require
+      # The corpus explorer (grimoire/corpus_friends.py) reads as
+      # grimoire_corpus, which has SELECT only.
+      - name: CORPUS_DATABASE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-corpus-login
+            key: password
+      - name: CORPUS_DATABASE_URL
+        value: postgresql+psycopg://grimoire_corpus:$(CORPUS_DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require
       - name: GRIMOIRE_S3_BUCKET
         value: grimoire-private
     ports:

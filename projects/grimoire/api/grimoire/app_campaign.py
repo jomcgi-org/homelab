@@ -9,6 +9,9 @@ open by design, because the join-link
 token in the body is the authority: ``POST /join-links/inspect`` and
 ``POST /join-links/enroll``.
 
+The corpus explorer of the friends app (``grimoire.corpus_friends``) reads the
+shared corpus under ``/api/grimoire/corpus`` with the same identity check.
+
 The app also serves the friends bundle at the root when the bundle is
 present (``grimoire.web``). The bundle holds no campaign data, and those
 routes check no identity. Every response of the bundle is private.
@@ -32,6 +35,7 @@ from auth.errors import AuthError
 
 def register(app: FastAPI) -> None:
     """Register the API routers, the join landing, then the friends bundle."""
+    from grimoire.corpus_friends import router as corpus_router
     from grimoire.feedback import router as feedback_router
     from grimoire.join_landing import router as join_landing_router
     from grimoire.router import router
@@ -39,6 +43,7 @@ def register(app: FastAPI) -> None:
 
     app.include_router(router)
     app.include_router(feedback_router)
+    app.include_router(corpus_router)
     if os.getenv("GRIMOIRE_CHAT_ENABLED", "") == "true":
         # grimoire_chat imports this package, so the import stays lazy: the
         # chat library is a separate Bazel target with no cycle back here.

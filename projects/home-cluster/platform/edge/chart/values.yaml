@@ -204,6 +204,7 @@ grimoire:
     - /api/grimoire/campaigns
     - /api/grimoire/invitations
     - /api/grimoire/feedback
+    - /api/grimoire/corpus
     # The account pages. Never /api/auth/platform whole: its enrollment
     # routes are capability callbacks with no identity check.
     - /api/auth/platform/commands

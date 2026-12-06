@@ -24,6 +24,7 @@ The private operator sheet at `private.jomcgi.dev/grimoire` moves to a live Acce
 | /, /sheets, /feedback, /roadmap | Lobby, sheets and feedback |
 | /campaigns/:campaignId/session | Session events, dice, initiative, handouts, inventory and transcripts |
 | /campaigns/:campaignId/notes, /campaigns/:campaignId/journal, /campaigns/:campaignId/grants, /campaigns/:campaignId/entities/:entityId | Campaign-scoped reads and writes |
+| /explore, /explore/books, /explore/books/:bookId, /explore/adventures/:adventureId, /explore/entities/:entityId, /explore/chunks/:chunkId | Corpus explorer for signed-in friends, with no book-licence check |
 | /join (GET, POST), /join/accept, /join/accept/confirm (POST), /join/accept/state (GET) | Invitation and enrollment |
 | /platform, /platform/profile | OIDC account and profile |
 | /* | Existing unknown-route screen and asset 404 behavior |
@@ -80,6 +81,8 @@ The same app serves the friends bundle at `projects/grimoire/web/friends` (`grim
 `projects/grimoire/campaign` holds the image and chart of the campaign app and the workers. One image runs both: `serve` starts the API and `serve jobs <command>` runs one job. The chart's defaults keep every workload off: the API Deployment has 0 replicas, each worker CronJob is suspended, and the feature switches are false. The Application `grimoire-campaign` turns on the API (1 replica), the cookie origin `browser.origin` and the worker `grimoire-redact-transcripts` (`workers.resume`). The other workers stay suspended: the play embedder and the chunk loader call the embedder ([HOME-1852](https://factory-plan.jomcgi.dev/factory/issue/HOME-1852)), entity extraction and the verifier call a model ([HOME-1836](https://factory-plan.jomcgi.dev/factory/issue/HOME-1836)), fact extraction stays off, and the hierarchy backfill is manual. Chat and fact extraction stay off. The API runs as `grimoire-api` with the login `grimoire_api`. The workers run as `grimoire-worker` with the login `grimoire_worker`. Each workload has its own network policy. The API reads the issuer's JWKS from `factory-auth.jomcgi.dev` through Cloudflare and the edge; it has no path to the Authentik pods.
 
 The edge chart (`projects/home-cluster/platform/edge/chart`, `grimoire-route.yaml`) routes the friends lane at the root of grimoire.jomcgi.dev, because only the `edge` namespace may hold a SecurityPolicy. Behind the login policy, it has one rule for each `browser_lane.py` prefix, a 404 at the edge for every other `/api` and `/internal` path, and the app at `/`. An anonymous, rate-limited route takes exactly `/join`, and an anonymous route on friends.jomcgi.dev redirects `/grimoire/<path>`. The operator routes are not on that lane, and stay behind Cloudflare Access. Its `grimoire.enabled` withdraws the lane.
+
+The friends app has a corpus explorer ([HOME-1860](https://factory-plan.jomcgi.dev/factory/issue/HOME-1860)). `grimoire/corpus_friends.py` serves its read-only routes under `/api/grimoire/corpus` on the campaign app, on the browser lane. Each route needs the Grimoire identity. The routes read only the shared corpus (`is_global` entities), as the login `grimoire_corpus` (`CORPUS_DATABASE_URL`) in a read-only transaction. They apply no book-licence check: entity prose, mention text, chunk text and scans come back in full, and `text_withheld` does not apply. Scans use the corpus app's image path (`grimoire/images.py`). **Why.** Joe decided that the signed-in friends app is a private page for friends only and needs no licence checks ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1860#comment-29058)). The waiver applies only behind the friends sign-in. The anonymous join landing and the corpus app keep their gates. Corpus data, prose, scans and embeddings still never enter public R2, build output, search indexes or replay assets.
 
 The `auth` package beside it under `api/` verifies identity for those routes. It validates an OIDC token against its issuer and audience, and it accepts a bearer token or a Cloudflare Access assertion. `grimoire/access.py` adds the friends cookie lane, which refuses a write from another origin, and `grimoire/accounts.py` maps a verified identity to its `app_user` row. `PLATFORM_AUTH_ENFORCEMENT_ENABLED` stays off until the `platform_auth` tables exist on the factory database.
 
@@ -149,6 +152,19 @@ GET /campaigns/{campaign_id}/voices
 PUT, DELETE /campaigns/{campaign_id}/voices/{speaker_key}
 GET /chunks/{chunk_id}
 GET /chunks/{chunk_id}/image
+GET /corpus/adventures
+GET /corpus/adventures/{adventure_id}
+GET /corpus/books
+GET /corpus/books/{book_id}
+GET /corpus/chunks/{chunk_id}
+GET /corpus/chunks/{chunk_id}/image
+GET /corpus/entities
+GET /corpus/entities/{entity_id}
+GET /corpus/entities/{entity_id}/mentions
+GET /corpus/entities/{entity_id}/relationships
+GET /corpus/graph
+GET /corpus/graph/ego
+GET /corpus/search
 POST, GET /feedback
 GET /feedback/roadmap
 POST /feedback/{feedback_id}/dismiss

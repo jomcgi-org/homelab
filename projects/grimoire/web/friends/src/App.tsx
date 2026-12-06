@@ -32,6 +32,27 @@ const Entity = lazy(() =>
   import("./screens/entity/Entity").then((m) => ({ default: m.Entity })),
 );
 
+const Explore = lazy(() =>
+  import("./screens/explore/Explore").then((m) => ({ default: m.Explore })),
+);
+const CorpusEntity = lazy(() =>
+  import("./screens/explore/CorpusEntity").then((m) => ({
+    default: m.CorpusEntity,
+  })),
+);
+const Books = lazy(() =>
+  import("./screens/explore/Books").then((m) => ({ default: m.Books })),
+);
+const Book = lazy(() =>
+  import("./screens/explore/Books").then((m) => ({ default: m.Book })),
+);
+const Adventure = lazy(() =>
+  import("./screens/explore/Books").then((m) => ({ default: m.Adventure })),
+);
+const Chunk = lazy(() =>
+  import("./screens/explore/Chunk").then((m) => ({ default: m.Chunk })),
+);
+
 const JoinAccept = lazy(() =>
   import("./screens/join/JoinAccept").then((m) => ({ default: m.JoinAccept })),
 );
@@ -93,6 +114,14 @@ export function App() {
             <Route path="sheets" element={<Sheets />} />
             <Route path="feedback" element={<FeedbackInbox />} />
             <Route path="roadmap" element={<Roadmap />} />
+            <Route path="explore">
+              <Route index element={<Explore />} />
+              <Route path="books" element={<Books />} />
+              <Route path="books/:bookId" element={<Book />} />
+              <Route path="adventures/:adventureId" element={<Adventure />} />
+              <Route path="entities/:entityId" element={<CorpusEntity />} />
+              <Route path="chunks/:chunkId" element={<Chunk />} />
+            </Route>
             <Route path="campaigns/:campaignId">
               <Route path="session" element={<Session />} />
               <Route path="notes" element={<Notes />} />
