@@ -63,6 +63,8 @@ CLAIMS = {
     ("grimoire-derivatives-s3", "grimoire-derivatives", "readwrite"),
     ("grimoire-worker-s3", "grimoire-private", "readwrite"),
     ("grimoire-object-copy-s3", "grimoire-private", "readwrite"),
+    # The campaign API writes DM handout uploads.
+    ("grimoire-campaign-s3", "grimoire-private", "readwrite"),
 }
 
 
@@ -368,6 +370,25 @@ def test_the_r2_key_comes_from_its_1password_item(rendered):
         "grimoire-migration-check",
         "grimoire-object-copy",
     }
+
+
+def test_the_namespace_owns_the_ghcr_pull_secret_once(rendered):
+    # The factory library names this Secret on each pod of a ghcr.io/jomcgi/
+    # image. The Application owns it, so no Grimoire chart has to.
+    items = [
+        doc
+        for doc in rendered
+        if doc["kind"] == "OnePasswordItem"
+        and doc["metadata"]["name"] == "ghcr-imagepull-secret"
+    ]
+    assert len(items) == 1
+    (item,) = items
+    assert item["metadata"]["namespace"] == "grimoire"
+    assert item["type"] == "kubernetes.io/dockerconfigjson"
+    assert item["spec"] == {
+        "itemPath": "vaults/k8s-homelab/items/ghcr-read-permissions"
+    }
+    assert wave(item) <= -2
 
 
 def test_database_admits_only_grimoire_identities():

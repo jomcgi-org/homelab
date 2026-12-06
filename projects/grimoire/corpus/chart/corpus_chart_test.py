@@ -14,8 +14,9 @@ ON = f"enabled=true,image.digest={DIGEST}"
 ROUTED = ON + ",route.enabled=true"
 VAULT = "k8s-homelab"
 # Secret name: 1Password item.
+# The grimoire Application owns ghcr-imagepull-secret, so the chart renders
+# no item for it.
 ITEMS = {
-    "ghcr-imagepull-secret": "ghcr-read-permissions",
     "grimoire-corpus-turnstile": "grimoire-corpus-turnstile",
     "grimoire-corpus-admission": "grimoire-corpus-admission",
 }
@@ -178,7 +179,7 @@ def test_each_secret_item_is_declared_and_allowed_in_the_namespace():
         assert items[name]["metadata"]["namespace"] == "grimoire"
         assert items[name]["spec"] == {"itemPath": path}
         assert path in allowed
-    assert items["ghcr-imagepull-secret"]["type"] == "kubernetes.io/dockerconfigjson"
+    assert "ghcr-imagepull-secret" not in items
 
 
 def test_the_pod_is_the_api_identity_with_the_read_only_login():

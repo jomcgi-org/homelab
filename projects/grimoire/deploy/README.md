@@ -17,7 +17,7 @@ ci test -- //projects/grimoire/data:provisioning_test   # pin peers, keys and lo
 flowchart LR
   api[grimoire-api] -->|5432| db[(grimoire)]
   worker[grimoire-worker] -->|5432| db
-  api -->|3900, read key| private[grimoire-private]
+  api -->|3900, corpus read key, campaign readwrite key| private[grimoire-private]
   api -->|3900, readwrite key| derivatives[grimoire-derivatives]
   worker -->|3900, readwrite key| private
   owner[grimoire-restore] -->|5432| db
@@ -44,6 +44,9 @@ Garage must reconcile both image claims before the API serves images. Import
 with the `envFrom` prefix `DERIVATIVES_`. Removing the derivatives claim leaves
 the protected Secret, Garage key, bucket and cached images in place.
 The image route returns 503 while a setting of either Secret is absent.
+The campaign API imports `grimoire-campaign-s3` in place of `grimoire-api-s3`.
+That key reads and writes `grimoire-private`, because the API writes DM
+handout uploads there.
 
 ## Inputs
 
