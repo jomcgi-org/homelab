@@ -77,3 +77,10 @@ def test_ingress_without_peer_is_rejected():
     spec = {"enableDefaultDeny": {"ingress": True}, "ingress": [{}]}
     with pytest.raises(AssertionError):
         check_ingress(spec)
+
+
+def test_baseline_selecting_only_some_pods_is_rejected():
+    policy = yaml.safe_load((RESOURCES / "baseline.yaml").read_text())
+    policy["spec"]["endpointSelector"] = {"matchLabels": {"app": "example"}}
+    with pytest.raises(AssertionError):
+        check_egress(policy)
