@@ -14,23 +14,14 @@ spec:
       app.kubernetes.io/name: authentik
       app.kubernetes.io/component: server
   ingress:
-    # Through the edge Gateway, and from the Grimoire campaign API, which
-    # reads the signing keys of its issuer in the cluster
-    # (projects/grimoire/campaign/chart, auth.jwksUri).
+    # Only through the edge Gateway. Clients in the cluster, such as the
+    # Grimoire campaign API, go through Cloudflare and the edge too, so the
+    # edge's blocks on the Authentik API and admin pages apply to them.
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: edge
             gateway.envoyproxy.io/owning-gateway-name: edge
             gateway.envoyproxy.io/owning-gateway-namespace: edge
-      toPorts:
-        - ports:
-            - port: "9000"
-              protocol: TCP
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: grimoire
-            app.kubernetes.io/name: grimoire-campaign
-            io.cilium.k8s.policy.serviceaccount: grimoire-api
       toPorts:
         - ports:
             - port: "9000"

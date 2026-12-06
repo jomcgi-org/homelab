@@ -1,4 +1,10 @@
-"""The friends lane serves the client-only UI and only its listed API paths."""
+"""The friends lane serves the client-only UI and only its listed API paths.
+
+The edge chart owns the lane's routes and login policy
+(projects/home-cluster/platform/edge/chart/templates/grimoire-route.yaml),
+because only the edge namespace may hold a SecurityPolicy. This chart sets
+the one browser origin the API accepts the session cookie from.
+"""
 
 import os
 import subprocess
@@ -11,27 +17,26 @@ from grimoire.browser_lane import BROWSER_API_PREFIXES
 
 CHART = Path(__file__).resolve().parent
 REPO = CHART.parents[3]
+EDGE = REPO / "projects/home-cluster/platform/edge/chart"
+APPLICATION = REPO / "projects/grimoire/campaign/deploy/application.yaml"
 DIGEST = "sha256:" + "0" * 64
+HOST = "friends.jomcgi.dev"
 
 # BROWSER_API_PREFIXES in grimoire/browser_lane.py, where
 # grimoire/browser_lane_test.py proves every routed path enforces the Grimoire
-# identity. The chart's route.apiPrefixes must equal it.
+# identity. The edge chart's grimoire.apiPrefixes must equal it.
 API_PREFIXES = list(BROWSER_API_PREFIXES)
 
 
-def render(*settings, lane=True):
+def helm(name, chart, namespace, *settings):
     command = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
-        "grimoire-campaign",
-        str(CHART),
+        name,
+        str(chart),
         "--namespace",
-        "grimoire",
-        "--set",
-        f"image.digest={DIGEST}",
+        namespace,
     ]
-    if lane:
-        command += ["--set", "route.enabled=true"]
     for value in settings:
         command += ["--set", value]
     result = subprocess.run(
@@ -41,12 +46,25 @@ def render(*settings, lane=True):
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
 
 
-def grimoire_route(docs):
-    return next(
-        doc
-        for doc in docs
-        if doc["kind"] == "HTTPRoute" and doc["metadata"]["name"] == "grimoire-campaign"
+def edge(*settings):
+    return helm("edge", EDGE, "edge", *settings)
+
+
+def campaign(*settings):
+    return helm(
+        "grimoire-campaign",
+        CHART,
+        "grimoire",
+        f"image.digest={DIGEST}",
+        *settings,
     )
+
+
+def find(docs, kind, name):
+    (doc,) = [
+        doc for doc in docs if doc["kind"] == kind and doc["metadata"]["name"] == name
+    ]
+    return doc
 
 
 def rules_by_path(route):
@@ -78,36 +96,51 @@ def api_port(docs):
     )
 
 
+BACKEND = {
+    "group": "",
+    "kind": "Service",
+    "name": "grimoire-campaign",
+    "namespace": "grimoire",
+    "port": 8080,
+    "weight": 1,
+}
+
+
 def test_the_values_list_equals_browser_api_prefixes():
-    values = yaml.safe_load((CHART / "values.yaml").read_text())
-    assert values["route"]["apiPrefixes"] == API_PREFIXES
+    values = yaml.safe_load((EDGE / "values.yaml").read_text())
+    assert values["grimoire"]["apiPrefixes"] == API_PREFIXES
 
 
-def test_a_disabled_lane_routes_nothing_and_sets_no_origin():
-    for docs in (render(lane=False), render("route.enabled=false")):
-        assert not [
-            doc
-            for doc in docs
-            if doc["kind"]
-            in (
-                "HTTPRoute",
-                "SecurityPolicy",
-                "BackendTrafficPolicy",
-            )
-        ]
-        # The chart's only item is the GHCR pull Secret.
-        assert [
-            doc["metadata"]["name"] for doc in docs if doc["kind"] == "OnePasswordItem"
-        ] == ["ghcr-imagepull-secret"]
-        assert "GRIMOIRE_BROWSER_ORIGIN" not in backend_env(docs)
+def test_the_backend_is_the_campaign_api_port():
+    assert BACKEND["port"] == api_port(campaign())
+
+
+def test_a_disabled_lane_routes_nothing():
+    docs = edge("grimoire.enabled=false")
+    assert not [doc for doc in docs if "grimoire" in doc["metadata"]["name"]]
+    assert "GRIMOIRE_BROWSER_ORIGIN" not in backend_env(campaign())
+
+
+def test_the_campaign_chart_routes_nothing_itself():
+    docs = campaign(f"browser.origin=https://{HOST}", "api.replicas=1")
+    assert not {
+        "HTTPRoute",
+        "SecurityPolicy",
+        "BackendTrafficPolicy",
+        "OnePasswordItem",
+    } & {
+        doc["kind"]
+        for doc in docs
+        if doc["metadata"]["name"] != "ghcr-imagepull-secret"
+    }
 
 
 def test_the_lane_routes_the_ui_and_exactly_the_listed_api_prefixes():
-    docs = render()
-    rules = rules_by_path(grimoire_route(docs))
+    route = find(edge(), "HTTPRoute", "grimoire-campaign")
+    rules = rules_by_path(route)
     assert sorted(rules) == sorted([*API_PREFIXES, "/grimoire"])
     # One rule for each prefix.
-    assert len(grimoire_route(docs)["spec"]["rules"]) == len(API_PREFIXES) + 1
+    assert len(route["spec"]["rules"]) == len(API_PREFIXES) + 1
     # Never the whole API, and never the unguarded library reads.
     assert "/api/grimoire" not in rules
     # Nor the account API whole: its enrollment routes check no identity.
@@ -116,10 +149,8 @@ def test_the_lane_routes_the_ui_and_exactly_the_listed_api_prefixes():
     assert not any("books" in path or "chunks" in path for path in rules)
     # Nor the operator routes, which stay behind Cloudflare Access.
     assert not any("alias" in path for path in rules)
-    # Everything is served by the API port.
     for path, rule in rules.items():
-        assert [ref["port"] for ref in rule["backendRefs"]] == [api_port(docs)], path
-        assert [ref["name"] for ref in rule["backendRefs"]] == ["grimoire-campaign"]
+        assert rule["backendRefs"] == [BACKEND], path
     for path in API_PREFIXES:
         headers = {
             header["name"]: header["value"]
@@ -132,15 +163,11 @@ def test_the_lane_routes_the_ui_and_exactly_the_listed_api_prefixes():
         }
 
 
-def test_every_rule_stays_behind_the_one_security_policy():
-    docs = render()
-    route = grimoire_route(docs)
-    policy = next(
-        doc
-        for doc in docs
-        if doc["kind"] == "SecurityPolicy"
-        and doc["metadata"]["name"] == "grimoire-campaign"
-    )
+def test_every_rule_stays_behind_the_grimoire_login():
+    docs = edge()
+    route = find(docs, "HTTPRoute", "grimoire-campaign")
+    policy = find(docs, "SecurityPolicy", "grimoire-campaign")
+    assert policy["metadata"]["namespace"] == "edge"
     assert policy["spec"]["targetRefs"] == [
         {
             "group": "gateway.networking.k8s.io",
@@ -148,40 +175,51 @@ def test_every_rule_stays_behind_the_one_security_policy():
             "name": route["metadata"]["name"],
         }
     ]
+    assert policy["spec"]["oidc"]["clientID"] == "grimoire-friends"
+    assert policy["spec"]["oidc"]["redirectURL"] == (
+        f"https://{HOST}/grimoire/oauth2/callback"
+    )
     # No other route on the hostname may answer for the API or the app.
     for doc in docs:
         if doc["kind"] != "HTTPRoute" or doc is route:
             continue
+        if HOST not in doc["spec"].get("hostnames", []):
+            continue
         for rule in doc["spec"].get("rules", []):
             for match in rule.get("matches", []):
                 path = match.get("path", {})
-                value = path.get("value", "")
-                assert not any(value.startswith(prefix) for prefix in API_PREFIXES)
-                if value.startswith("/grimoire"):
-                    # The one anonymous path: the invitation landing, exactly.
-                    assert path == {"type": "Exact", "value": "/grimoire/join"}
+                # The one anonymous path: the invitation landing, exactly.
+                assert path == {"type": "Exact", "value": "/grimoire/join"}
 
 
 def test_only_the_exact_invitation_landing_is_anonymous():
-    docs = render()
-    landing = next(
-        doc
-        for doc in docs
-        if doc["kind"] == "HTTPRoute"
-        and doc["metadata"]["name"] == "grimoire-campaign-invitation"
-    )
+    docs = edge()
+    landing = find(docs, "HTTPRoute", "grimoire-campaign-invitation")
     assert [
-        (match["path"], [ref["port"] for ref in rule["backendRefs"]])
+        (match["path"], rule["backendRefs"])
         for rule in landing["spec"]["rules"]
         for match in rule["matches"]
-    ] == [({"type": "Exact", "value": "/grimoire/join"}, [api_port(docs)])]
-    # No login policy targets it, and it is rate limited.
+    ] == [({"type": "Exact", "value": "/grimoire/join"}, [BACKEND])]
     name = landing["metadata"]["name"]
-    assert not [
+    # Only an allow-all policy replaces the gateway's operator sign-in, and
+    # it targets the landing alone.
+    policies = [
         doc
         for doc in docs
         if doc["kind"] == "SecurityPolicy"
         and any(ref["name"] == name for ref in doc["spec"]["targetRefs"])
+    ]
+    assert [doc["spec"] for doc in policies] == [
+        {
+            "targetRefs": [
+                {
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "HTTPRoute",
+                    "name": name,
+                }
+            ],
+            "authorization": {"defaultAction": "Allow"},
+        }
     ]
     assert [
         doc
@@ -194,40 +232,80 @@ def test_only_the_exact_invitation_landing_is_anonymous():
 
 @pytest.mark.parametrize("name", ["grimoire-campaign", "grimoire-campaign-invitation"])
 def test_both_routes_attach_to_the_edge_gateway_on_the_friends_host(name):
-    route = next(
-        doc
-        for doc in render()
-        if doc["kind"] == "HTTPRoute" and doc["metadata"]["name"] == name
+    route = find(edge(), "HTTPRoute", name)
+    assert route["metadata"]["namespace"] == "edge"
+    assert route["spec"]["parentRefs"] == [
+        {"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "edge"}
+    ]
+    assert route["spec"]["hostnames"] == [HOST]
+
+
+def test_the_edge_reaches_only_the_api_service_and_port():
+    docs = edge()
+    grant = find(docs, "ReferenceGrant", "edge-grimoire-campaign")
+    assert grant["metadata"]["namespace"] == "grimoire"
+    assert grant["spec"] == {
+        "from": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "HTTPRoute",
+                "namespace": "edge",
+            }
+        ],
+        "to": [{"group": "", "kind": "Service", "name": "grimoire-campaign"}],
+    }
+    egress = find(docs, "CiliumNetworkPolicy", "proxy")["spec"]["egress"]
+    grimoire = [
+        rule
+        for rule in egress
+        if any(
+            endpoint.get("matchLabels", {}).get("k8s:io.kubernetes.pod.namespace")
+            == "grimoire"
+            for endpoint in rule.get("toEndpoints", [])
+        )
+    ]
+    assert grimoire == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "grimoire",
+                        "app.kubernetes.io/name": "grimoire-campaign",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_the_client_secret_is_generated_in_the_cluster():
+    docs = edge()
+    secret = find(docs, "Secret", "grimoire-oidc-client")
+    assert secret["metadata"]["namespace"] == "edge"
+    policy = find(docs, "SecurityPolicy", "grimoire-campaign")
+    assert policy["spec"]["oidc"]["clientSecret"] == {"name": "grimoire-oidc-client"}
+    # The edge Application keeps the value authentik-secret-init writes.
+    application = yaml.safe_load(
+        (REPO / "projects/home-cluster/platform/edge/application.yaml").read_text()
     )
-    assert route["spec"]["parentRefs"] == [{"name": "edge", "namespace": "edge"}]
-    assert route["spec"]["hostnames"] == ["friends.jomcgi.dev"]
+    assert {
+        "kind": "Secret",
+        "name": "grimoire-oidc-client",
+        "jsonPointers": ["/data"],
+    } in application["spec"]["ignoreDifferences"]
 
 
 def test_backend_accepts_the_cookie_from_the_friends_origin_only():
-    assert backend_env(render())["GRIMOIRE_BROWSER_ORIGIN"] == (
-        "https://friends.jomcgi.dev"
-    )
+    env = backend_env(campaign(f"browser.origin=https://{HOST}"))
+    assert env["GRIMOIRE_BROWSER_ORIGIN"] == f"https://{HOST}"
 
 
-def test_the_client_item_is_allowed_in_the_namespace():
-    docs = render()
-    # The chart also renders the GHCR pull Secret item; this is the client's.
-    (item,) = [
-        doc
-        for doc in docs
-        if doc["kind"] == "OnePasswordItem"
-        and doc["metadata"]["name"] == "grimoire-oidc-client"
+def test_the_deployed_lane_and_origin_name_the_same_host():
+    values = yaml.safe_load(APPLICATION.read_text())["spec"]["source"]["helm"][
+        "valuesObject"
     ]
-    admission = next(
-        doc
-        for doc in yaml.safe_load_all(
-            (
-                REPO / "projects/home-cluster/platform/onepassword/admission.yaml"
-            ).read_text()
-        )
-        if doc["kind"] == "ConfigMap"
-    )
-    assert item["spec"]["itemPath"] == "/".join(
-        ["vaults", "k8s-homelab", "items", "grimoire-oidc"]
-    )
-    assert item["spec"]["itemPath"] in admission["data"]["grimoire"].split()
+    assert values["browser"]["origin"] == f"https://{HOST}"
+    lane = yaml.safe_load((EDGE / "values.yaml").read_text())["grimoire"]
+    assert lane["enabled"] is True
+    assert lane["hostname"] == HOST

@@ -357,6 +357,13 @@ spec:
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == 'notes.jomcgi.dev')
       message: Only the edge namespace may route notes.jomcgi.dev.
+    # Its routes carry the Grimoire login policy and the one anonymous
+    # landing (edge chart, grimoire-route.yaml).
+    - expression: >-
+        request.namespace == 'edge' ||
+        !has(object.spec.hostnames) ||
+        !object.spec.hostnames.exists(h, h == 'friends.jomcgi.dev')
+      message: Only the edge namespace may route friends.jomcgi.dev.
     - expression: >-
         request.namespace in ['edge', 'factory-landing'] ||
         !has(object.spec.hostnames) ||

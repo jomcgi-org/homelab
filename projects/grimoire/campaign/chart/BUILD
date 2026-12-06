@@ -48,15 +48,32 @@ py_test(
     ],
 )
 
+# The friends lane's routes and login policy are in the edge chart.
+_EDGE_DATA = [
+    "//projects/home-cluster/platform/edge:application.yaml",
+    "//projects/home-cluster/platform/edge/chart",
+]
+
 py_test(
     name = "grimoire_browser_lane_test",
     srcs = ["grimoire_browser_lane_test.py"],
-    data = _CHART_DATA + [
-        "//projects/home-cluster/platform/onepassword:admission.yaml",
+    data = _CHART_DATA + _EDGE_DATA + [
+        "//projects/grimoire/campaign/deploy:application.yaml",
     ],
     env = _CHART_ENV,
     deps = [
         "//projects/grimoire/api/grimoire",
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "grimoire_session_auth_test",
+    srcs = ["grimoire_session_auth_test.py"],
+    data = _CHART_DATA + _EDGE_DATA,
+    env = _CHART_ENV,
+    deps = [
         "@pip//pytest",
         "@pip//pyyaml",
     ],
@@ -76,6 +93,5 @@ py_test(
     for name in [
         "grimoire_join_links_test",
         "grimoire_play_test",
-        "grimoire_session_auth_test",
     ]
 ]

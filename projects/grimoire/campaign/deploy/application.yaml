@@ -1,16 +1,16 @@
-# The campaign API's chart (projects/grimoire/campaign/chart). It deploys with
-# every workload off: the API Deployment at zero replicas, every worker
-# CronJob suspended and no route. The switches go here:
+# The campaign API's chart (projects/grimoire/campaign/chart). The chart's
+# defaults keep every workload off; the switches below turn on the friends
+# lane (HOME-1841):
 #
-#   helm:
-#     valuesObject:
-#       api: {replicas: 1}        # the campaign API pod
-#       workers: {suspend: false} # the worker schedules
-#       route: {enabled: true}    # then the friends lane on friends.jomcgi.dev
+#   api.replicas 1          the campaign API pod
+#   workers.resume          the worker CronJobs that run; every other worker
+#                           stays suspended (projects/grimoire/ARCHITECTURE.md)
+#   browser.origin          the API accepts the session cookie from
+#                           pages on this origin only
 #
-# The route serves after the edge admits it: namespace grimoire in the edge
-# chart's routeNamespaces and an edge proxy egress rule to
-# grimoire-campaign:8080.
+# The edge chart routes friends.jomcgi.dev to the API and owns its login
+# policy (projects/home-cluster/platform/edge/chart, values grimoire). Turn
+# its grimoire.enabled off to withdraw the lane; the data stays.
 #
 # The grimoire Application (projects/grimoire/data) owns the namespace object,
 # the logins, the ServiceAccounts and their policies, so this one creates
@@ -34,6 +34,17 @@ spec:
     targetRevision: 0.1.9
     helm:
       releaseName: grimoire-campaign
+      valuesObject:
+        api:
+          replicas: 1
+        workers:
+          # Transcript retention only reads and writes the database. The
+          # embedder (HOME-1852) and the model credentials (HOME-1836) are
+          # not ready, and fact extraction stays off (HOME-1841).
+          resume:
+            - grimoire-redact-transcripts
+        browser:
+          origin: https://friends.jomcgi.dev
   destination:
     server: https://kubernetes.default.svc
     namespace: grimoire

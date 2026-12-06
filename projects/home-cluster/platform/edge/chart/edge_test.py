@@ -208,6 +208,10 @@ def test_only_kagent_forwards_the_access_token(docs):
         *(f"notes-server-{server}" for server in SERVERS),
         "kube-api-authentik-jwt",
         "github-hooks-public",
+        # The Grimoire login and its anonymous join landing
+        # (projects/grimoire/campaign/chart/grimoire_browser_lane_test.py).
+        "grimoire-campaign",
+        "grimoire-campaign-invitation-public",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
     gateway = policies["edge-authentik-oidc"]["spec"]
@@ -865,6 +869,7 @@ def test_kagent_hostname_is_owned_and_published():
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
+        "friends.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -903,6 +908,7 @@ def test_kagent_hostname_is_owned_and_published():
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
+        "friends.jomcgi.dev",
     } <= set(route["spec"]["hostnames"])
     assert "t3.jomcgi.dev" in route["spec"]["hostnames"]
     assert route["spec"]["rules"] == [

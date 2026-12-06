@@ -46,14 +46,27 @@ GARAGE = peer(
     {"k8s:io.kubernetes.pod.namespace": "garage", "app.kubernetes.io/name": "garage"},
     "3900",
 )
-AUTHENTIK = peer(
-    {
-        "k8s:io.kubernetes.pod.namespace": "authentik",
-        "app.kubernetes.io/name": "authentik",
-        "app.kubernetes.io/component": "server",
-    },
-    "9000",
-)
+# The issuer's public host. The API has no path to the Authentik pods.
+ISSUER_HOST = "factory-auth.jomcgi.dev"
+DNS = {
+    "toEndpoints": [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "kube-system",
+                "k8s:k8s-app": "kube-dns",
+            }
+        }
+    ],
+    "toPorts": [
+        {
+            "ports": [{"port": "53", "protocol": "ANY"}],
+            "rules": {"dns": [{"matchPattern": "*"}]},
+        }
+    ],
+}
+# The switches the Application sets (HOME-1841). Each worker that calls the
+# embedder or a model stays suspended, and so does fact extraction.
+RESUMED = {"grimoire-redact-transcripts"}
 
 
 def helm(*values):
@@ -115,22 +128,49 @@ def test_the_default_render_starts_no_pod_and_routes_nothing():
     assert not {"Secret", "ServiceAccount", "HTTPRoute"} & {doc["kind"] for doc in docs}
 
 
-def test_the_deployed_application_sets_no_switch():
+def test_the_deployed_application_turns_on_the_api_the_lane_and_retention():
     application = yaml.safe_load(
         (REPO / "projects/grimoire/campaign/deploy/application.yaml").read_text()
     )
     source = application["spec"]["source"]
     assert source["chart"] == "grimoire-campaign"
-    assert source["helm"] == {"releaseName": "grimoire-campaign"}
+    assert source["helm"] == {
+        "releaseName": "grimoire-campaign",
+        "valuesObject": {
+            "api": {"replicas": 1},
+            "workers": {"resume": sorted(RESUMED)},
+            "browser": {"origin": "https://friends.jomcgi.dev"},
+        },
+    }
     assert application["spec"]["destination"]["namespace"] == "grimoire"
     # The grimoire Application owns the namespace object.
     policy = application["spec"]["syncPolicy"]
     assert "managedNamespaceMetadata" not in policy
     assert "CreateNamespace=true" not in policy["syncOptions"]
+    # The chart's own defaults stay off.
     values = yaml.safe_load((CHART / "values.yaml").read_text())
     assert values["api"]["replicas"] == 0
     assert values["workers"]["suspend"] is True
-    assert values["route"]["enabled"] is False
+    assert values["workers"]["resume"] == []
+    assert values["browser"]["origin"] == ""
+    docs = render(
+        "api.replicas=1",
+        "browser.origin=https://friends.jomcgi.dev",
+        *(f"workers.resume[{i}]={name}" for i, name in enumerate(sorted(RESUMED))),
+    )
+    assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 1
+    assert {
+        name
+        for name, job in by_kind(docs, "CronJob").items()
+        if not job["spec"]["suspend"]
+    } == RESUMED
+    (container,) = by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"][
+        "containers"
+    ]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    # Joe's decision (HOME-1841): chat and fact extraction stay off.
+    assert env["GRIMOIRE_CHAT_ENABLED"] == "false"
+    assert env["GRIMOIRE_FACT_EXTRACTION_ENABLED"] == "false"
 
 
 def test_the_switches_turn_the_workloads_on():
@@ -139,6 +179,13 @@ def test_the_switches_turn_the_workloads_on():
     assert {
         cronjob["spec"]["suspend"] for cronjob in by_kind(docs, "CronJob").values()
     } == {False}
+
+
+def test_resume_names_only_worker_cronjobs():
+    for name in (API, "grimoire-unknown"):
+        result = helm(f"workers.resume[0]={name}")
+        assert result.returncode != 0
+        assert "not a worker CronJob" in result.stderr
 
 
 def test_suspend_must_be_a_boolean():
@@ -161,11 +208,14 @@ def test_the_feature_switches_are_off():
         "PLATFORM_AUTH_ENFORCEMENT_ENABLED",
     ):
         assert env[name] == "false", name
-    # The open issuer decision keeps the hub's values.
+    # The factory Authentik issues Grimoire tokens (HOME-1841).
     assert env["GRIMOIRE_AUTH_ISSUER"] == (
-        "https://auth.jomcgi.dev/application/o/grimoire/"
+        f"https://{ISSUER_HOST}/application/o/grimoire/"
     )
-    assert env["GRIMOIRE_AUTH_ORIGIN"] == "https://auth.jomcgi.dev"
+    assert env["GRIMOIRE_AUTH_JWKS_URL"] == (
+        f"https://{ISSUER_HOST}/application/o/grimoire/jwks/"
+    )
+    assert env["GRIMOIRE_AUTH_ORIGIN"] == f"https://{ISSUER_HOST}"
 
 
 def test_the_api_runs_as_grimoire_api_with_its_login():
@@ -320,7 +370,16 @@ def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
     }
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert peers(policy["ingress"], "fromEndpoints") == {EDGE}
-    assert peers(policy["egress"], "toEndpoints") == {DATABASE, GARAGE, AUTHENTIK}
+    fqdn = [rule for rule in policy["egress"] if "toFQDNs" in rule]
+    assert fqdn == [
+        {
+            "toFQDNs": [{"matchName": ISSUER_HOST}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+    assert [rule for rule in policy["egress"] if rule == DNS] == [DNS]
+    rest = [rule for rule in policy["egress"] if rule not in (DNS, *fqdn)]
+    assert peers(rest, "toEndpoints") == {DATABASE, GARAGE}
 
 
 @pytest.mark.parametrize("name", sorted(WORKERS))
@@ -337,7 +396,10 @@ def test_each_worker_policy_admits_nothing_and_reaches_only_storage(name):
 def test_no_policy_widens_to_the_world():
     for name, policy in by_kind(render(), "CiliumNetworkPolicy").items():
         assert "annotations" not in policy["metadata"], name
-        text = yaml.safe_dump(policy["spec"])
+        spec = dict(policy["spec"])
+        # The API's one name: the issuer host (checked above).
+        spec["egress"] = [rule for rule in spec["egress"] if "toFQDNs" not in rule]
+        text = yaml.safe_dump(spec)
         for word in ("world", "toCIDR", "toEntities", "toFQDNs", "0.0.0.0"):
             assert word not in text, name
 

@@ -37,6 +37,7 @@ spec:
     - artifact.jomcgi.dev
     - notes.jomcgi.dev
     - github-hooks.jomcgi.dev
+    - friends.jomcgi.dev
   # matches and weight are the schema defaults, stated so ArgoCD's diff owns
   # them.
   rules:

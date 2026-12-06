@@ -53,7 +53,7 @@ def render(enabled, *settings):
     )
 
 
-def test_grimoire_is_off_by_default_and_renders_nothing():
+def test_the_factory_turns_on_sign_in_only():
     values = yaml.safe_load((CHART / "values.yaml").read_text())["grimoire"]
     assert values == {
         "enabled": False,
@@ -61,21 +61,28 @@ def test_grimoire_is_off_by_default_and_renders_nothing():
         "discordSource": False,
         "managementProfile": False,
     }
+    # HOME-1841: the provider and application, and no option.
     factory = yaml.safe_load((CHART / "values-factory.yaml").read_text())
-    assert "grimoire" not in factory
+    assert factory["grimoire"] == {"enabled": True}
+    assert "GRIMOIRE_OIDC_CLIENT_SECRET" in (
+        factory["authentik"]["global"]["podAnnotations"][
+            "factory.jomcgi.dev/generated-secrets"
+        ].split(",")
+    )
     every_option = [
         "grimoire.linkEnrollment=true",
         "grimoire.discordSource=true",
         "grimoire.managementProfile=true",
     ]
-    rendered = render(False, *every_option[1:])
+    rendered = render(False, "grimoire.enabled=false", *every_option[1:])
     assert not any(key.startswith("grimoire") for key in rendered)
     # An option alone renders nothing: each one needs grimoire.enabled.
-    assert render(True, *every_option[1:]) == rendered
+    assert render(True, "grimoire.enabled=false", *every_option[1:]) == rendered
+    assert set(render(False)) - set(rendered) == {"grimoire-auth.yaml"}
 
 
 def test_enabling_grimoire_adds_only_its_blueprints():
-    base = render(False)
+    base = render(False, "grimoire.enabled=false")
     auth = render(False, "grimoire.enabled=true")
     assert set(auth) - set(base) == {"grimoire-auth.yaml"}
     assert all(auth[key] == value for key, value in base.items())
