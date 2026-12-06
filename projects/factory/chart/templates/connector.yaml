@@ -281,7 +281,7 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   # One writer: the advisory lock fences a second process. A rollout starts
   # the new pod beside the old one and stops the old pod only once the new
@@ -544,12 +544,7 @@ spec:
         - name: config
           configMap:
             name: {{ $name }}
-        # Each itsaplan agent's key, from the Secret the itsaplan bootstrap
-        # writes. The bootstrap is a PostSync hook that runs only once this
-        # Deployment is healthy, so on a fresh install or a restore the keys
-        # are optional here: the connector starts, reports ready and waits
-        # for the files, and reads each key per call, so a rotation needs no
-        # restart.
+        # Bootstrap provisions these keys in the preceding sync wave.
         - name: itsaplan-keys
           projected:
             sources:

@@ -560,8 +560,12 @@ def test_caller_authority_tracks_the_controller_in_both_modes() -> None:
 def test_itsaplan_keys_come_from_the_bootstrap_secrets() -> None:
     docs = _render()
     (keys,) = [v for v in _pod(docs)["spec"]["volumes"] if v["name"] == "itsaplan-keys"]
-    # Optional: the PostSync bootstrap writes them only once this Deployment
-    # is healthy, and the connector waits for the files itself.
+    bootstrap = _in(docs, "Job", _NS, "factory-itsaplan-bootstrap")
+    annotations = bootstrap["metadata"]["annotations"]
+    assert annotations["argocd.argoproj.io/hook"] == "Sync"
+    connector = _in(docs, "Deployment", _NS, "factory-connector")
+    wave = "argocd.argoproj.io/sync-wave"
+    assert int(annotations[wave]) < int(connector["metadata"]["annotations"][wave])
     assert all(s["secret"]["optional"] is True for s in keys["projected"]["sources"])
     sources = {
         s["secret"]["name"]: s["secret"]["items"] for s in keys["projected"]["sources"]
