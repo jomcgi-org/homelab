@@ -336,6 +336,13 @@ finding still blocks as before.
   follows a file the PR renames, and edits to mechanism files get normal
   review ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-755#comment-10149),
   [narrowed](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-27743)).
+  Normal review may change or remove an agent-added row for 30 days from
+  the adding PR’s merge. At day 30 the usual gate applies. Trace the permanent
+  ID with `git log --first-parent -S'<id>' -- <path>`, compare the merge
+  with its first parent, and check the associated PR’s author and merge time.
+  The exception covers the factory App and session agents. Joe’s own edits,
+  uncertain provenance, and weakening a security row still require Joe’s
+  approval ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1443#comment-21578)).
 - A change that could weaken the gate itself: the human gate's path, label
   and approver lists and the trusted reviewer lists, wherever they are set
   or rendered; the reviewer's verdict logic (how findings, the human gate

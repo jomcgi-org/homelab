@@ -515,11 +515,11 @@ func TestLiveInvariantTestChangeWeakens(t *testing.T) {
 		"dropped test":     strings.Replace(live, "  test: //a:a_test\n", "", 1),
 		"back to unproven": baseInvariants,
 	} {
-		if !weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(head), true, nil) {
+		if !weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(head), true, nil, nil) {
 			t.Errorf("%s: want weakened", name)
 		}
 	}
-	if weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(live), true, nil) {
+	if weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(live), true, nil, nil) {
 		t.Error("unchanged live invariant: want not weakened")
 	}
 }
@@ -690,7 +690,7 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", tc.files)
+			weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", tc.files, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -721,13 +721,13 @@ func TestInvariantAddedOnBaseAfterBranchIsNotARemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml", Additions: 2}}
-	weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files)
+	weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files, nil)
 	if err != nil || len(weakened) != 0 {
 		t.Fatalf("weakened = %v, err %v; want none", weakened, err)
 	}
 	// Removing an invariant the merge base has is still gated.
 	gh.headFiles["policy/INVARIANTS.yaml"] = "invariants: []\n"
-	if weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files); err != nil || len(weakened) != 1 {
+	if weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files, nil); err != nil || len(weakened) != 1 {
 		t.Fatalf("removal: weakened = %v, err %v", weakened, err)
 	}
 }
@@ -744,11 +744,11 @@ func TestSymlinkOnBaseGatesOnlyThatFile(t *testing.T) {
 		t.Fatalf("a base symlink stalled the policy read: %v", err)
 	}
 	unrelated := []github.PullRequestFile{{Status: "modified", Path: "src/a.go"}}
-	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", unrelated); err != nil || len(w) != 0 {
+	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", unrelated, nil); err != nil || len(w) != 0 {
 		t.Fatalf("unrelated PR: weakened = %v, err %v", w, err)
 	}
 	repair := []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}}
-	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", repair); err != nil || strings.Join(w, ",") != "policy/INVARIANTS.yaml" {
+	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", repair, nil); err != nil || strings.Join(w, ",") != "policy/INVARIANTS.yaml" {
 		t.Fatalf("repair PR: weakened = %v, err %v", w, err)
 	}
 }
@@ -767,7 +767,7 @@ func TestInvariantHeadReadErrorFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}}
-	if _, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files); err == nil {
+	if _, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files, nil); err == nil {
 		t.Fatal("a missing head file gave no error")
 	}
 }
@@ -980,5 +980,63 @@ func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
 	r.Notes = nil
 	if added := len(prompt) - len(Prompt(PromptInput{Rules: r})); added > 256 {
 		t.Fatalf("skipped-include note added %d prompt bytes", added)
+	}
+}
+
+type windowHistory struct {
+	GitHub
+	pr     github.PullRequest
+	threat string
+	email  string
+}
+
+func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]byte, error) {
+	if path == "docs/THREAT-MODEL.md" {
+		return []byte(h.threat), nil
+	}
+	if ref == "parent" {
+		return []byte("invariants: []"), nil
+	}
+	return []byte(windowRow), nil
+}
+
+const windowRow = "invariants:\n- id: ROW-1\n  statement: A request completes.\n  mechanism: [worker.go]\n  state: unproven\n"
+
+func (h windowHistory) LatestPathCommit(context.Context, string, string, string) (*github.PathCommit, error) {
+	step := &github.PathCommit{SHA: "added", Parents: []struct{ SHA string }{{"parent"}}}
+	step.Commit.Author.Email = h.email
+	return step, nil
+}
+
+func (h windowHistory) CommitPullRequests(context.Context, string, string) ([]github.PullRequest, bool, error) {
+	return []github.PullRequest{h.pr}, true, nil
+}
+
+func TestAgentRowWindow(t *testing.T) {
+	merged := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name, author, threat string
+		age                  time.Duration
+		gated                bool
+	}{
+		{"inside", "jomcgi-factory[bot]", "", 30*24*time.Hour - time.Second, false},
+		{"session", "jomcgi", "", time.Hour, false},
+		{"expired", "jomcgi-factory[bot]", "", 30 * 24 * time.Hour, true},
+		{"security", "jomcgi-factory[bot]", "ROW-1", time.Hour, true},
+		{"human", "jomcgi", "", time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "added", BaseRef: "main"}, threat: tc.threat}
+			if tc.name == "session" {
+				h.email = "codex@users.noreply.github.com"
+				h.pr.HeadRepo = "owner/repo"
+			}
+			w := rowWindow{gh: h, b: &Binding{Owner: "owner", Repo: "repo", BaseBranch: "main"}, now: merged.Add(tc.age)}
+			exempt := w.exception(context.Background(), "INVARIANTS.yaml", "base")
+			got := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), []byte("invariants: []"), true, nil, exempt)
+			if got != tc.gated {
+				t.Fatalf("gated = %v, want %v", got, tc.gated)
+			}
+		})
 	}
 }

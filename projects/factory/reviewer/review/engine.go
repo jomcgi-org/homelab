@@ -51,6 +51,7 @@ import (
 
 // GitHub is the part of the GitHub client the reviewer uses.
 type GitHub interface {
+	LatestPathCommit(context.Context, string, string, string) (*github.PathCommit, error)
 	GetPullRequest(ctx context.Context, repo string, number int) (*github.PullRequest, error)
 	PullRequestAppComments(ctx context.Context, repo string, number int, author string, appID int64, limit int) ([]github.AppComment, int, bool, error)
 	ListPullRequests(ctx context.Context, repo, base string) ([]github.PullRequest, bool, error)
@@ -2029,6 +2030,7 @@ type inputs struct {
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
+	windowExpiry    int64
 	issues          *IssueContext
 	goal            *GoalCheck // the head's goal check, or nil
 	semgrep         *SemgrepEvidence
@@ -3826,7 +3828,8 @@ func (e *Engine) notifyGate(ctx context.Context, b *Binding, l *slog.Logger, by 
 
 func gatePathsDigest(paths []string) string {
 	data, _ := json.Marshal(paths) // A slice of strings always marshals.
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	// A rollback must also recheck verdicts issued under the row window.
+	return fmt.Sprintf("row-window-v1-%x", sha256.Sum256(data))
 }
 
 // finish completes the check run, then shows the outcome in the PR comment.

@@ -72,7 +72,7 @@ type PullRequest struct {
 	NodeID   string
 	URL      string
 	State    string    // open | closed
-	MergedAt time.Time // Set by MergedSince for windowed reports.
+	MergedAt time.Time // Merge time reported by GitHub, when available.
 	Merged   bool
 	Draft    bool
 	HeadSHA  string
@@ -615,6 +615,9 @@ func (p restPull) pr() *PullRequest {
 	}
 	if p.Head.Repo != nil {
 		pr.HeadRepo = p.Head.Repo.FullName
+	}
+	if p.MergedAt != nil {
+		pr.MergedAt, _ = time.Parse(time.RFC3339, *p.MergedAt)
 	}
 	if p.MergeSHA != nil && pr.Merged {
 		pr.MergeSHA = *p.MergeSHA

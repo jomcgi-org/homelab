@@ -226,7 +226,8 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
 	}
-	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files)
+	window := &rowWindow{gh: e.gh, b: b, now: e.cfg.Now()}
+	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files, window)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
@@ -239,7 +240,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		gate.inherit(prior.Gate)
 	}
 	return &inputs{
-		invariantScopes: scopes, invariantBase: base, issues: e.issueContext(ctx, b, pr, files),
+		invariantScopes: scopes, invariantBase: base, windowExpiry: window.expiry, issues: e.issueContext(ctx, b, pr, files),
 		files: files, size: size, quotaDiff: quotaDiffDigest(b, pr), gate: gate,
 		prior: prior, priorHead: head, priorUnknown: unknown,
 		// Observe only: the record is made after the gate and feeds no verdict.
@@ -440,6 +441,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.Round = round
 		st.InvariantBase = in.invariantBase
+		st.WindowExpiry = in.windowExpiry
 		st.GatePathsDigest = gatePathsDigest(b.HumanGatePaths)
 		st.Fidelity = in.fidelity.observation()
 		st.Rounds = e.roundRecord(ctx, b, pr, in, &a, l) // Observe only (HOME-1519).
@@ -592,7 +594,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	const policyWait = "Waiting for invariant policy"
 	comparison, err := e.prComparison(ctx, b, pr)
 	digest := gatePathsDigest(b.HumanGatePaths)
-	refresh := err == nil && (st.InvariantBase != comparison.MergeBase || st.GatePathsDigest != digest)
+	refresh := err == nil && (st.InvariantBase != comparison.MergeBase || st.GatePathsDigest != digest || (st.WindowExpiry != 0 && e.cfg.Now().Unix() >= st.WindowExpiry))
 	if refresh {
 		base := comparison.MergeBase
 		var policy invariantPolicy
@@ -601,9 +603,10 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		if err == nil {
 			files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
 		}
+		window := &rowWindow{gh: e.gh, b: b, now: e.cfg.Now()}
 		var weakened []string
 		if err == nil {
-			weakened, err = policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files)
+			weakened, err = policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files, window)
 		}
 		if err == nil {
 			if current := humanGate(b, changedPaths(files), nil, weakened); current != nil {
@@ -614,6 +617,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 				}
 			}
 			st.InvariantBase = base
+			st.WindowExpiry = window.expiry
 			st.GatePathsDigest = digest
 		}
 	}
