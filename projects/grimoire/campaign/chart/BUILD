@@ -37,6 +37,7 @@ py_test(
         "//projects/grimoire/campaign/deploy:application.yaml",
         "//projects/grimoire/data/resources:policy.yaml",
         "//projects/grimoire/data/resources:runtime.yaml",
+        "//projects/grimoire/data/resources:storage.yaml",
     ],
     env = _CHART_ENV,
     deps = [

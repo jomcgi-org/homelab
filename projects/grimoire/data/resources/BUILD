@@ -40,10 +40,13 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
 
-# The corpus chart test checks the Secrets its pod imports against the claims.
+# The chart tests check the Secrets their pods import against the claims.
 exports_files(
     ["storage.yaml"],
-    visibility = ["//projects/grimoire/corpus/chart:__pkg__"],
+    visibility = [
+        "//projects/grimoire/campaign/chart:__pkg__",
+        "//projects/grimoire/corpus/chart:__pkg__",
+    ],
 )
 
 # The campaign chart test checks the ServiceAccounts its pods run as.

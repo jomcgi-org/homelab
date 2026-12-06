@@ -186,12 +186,75 @@ def test_the_api_runs_as_grimoire_api_with_its_login():
     names = list(env)
     assert names.index("DATABASE_PASSWORD") < names.index("DATABASE_URL")
     assert container["envFrom"] == [
-        {"secretRef": {"name": "grimoire-api-s3"}},
+        {"secretRef": {"name": "grimoire-campaign-s3"}},
         {"prefix": "DERIVATIVES_", "secretRef": {"name": "grimoire-derivatives-s3"}},
     ]
     rendered = yaml.safe_dump(deployment)
-    for name in ("grimoire-worker-login", "grimoire-worker-s3"):
+    for name in ("grimoire-worker-login", "grimoire-worker-s3", "grimoire-api-s3"):
         assert name not in rendered
+
+
+def storage():
+    return [
+        doc
+        for doc in yaml.safe_load_all(
+            (REPO / "projects/grimoire/data/resources/storage.yaml").read_text()
+        )
+        if doc
+    ]
+
+
+def test_the_api_key_writes_the_handout_bucket():
+    deployment = by_kind(render(), "Deployment")[API]
+    (container,) = deployment["spec"]["template"]["spec"]["containers"]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    # handouts.handout_bucket() reads GRIMOIRE_S3_BUCKET, and the upload route
+    # writes there with the AWS_* keys of the imported Secret.
+    bucket = env["GRIMOIRE_S3_BUCKET"]
+    (source, _) = container["envFrom"]
+    name = source["secretRef"]["name"]
+    assert "prefix" not in source
+    docs = storage()
+    claims = [
+        doc["data"]
+        for doc in docs
+        if doc["kind"] == "ConfigMap" and doc["data"]["secretName"] == name
+    ]
+    assert claims == [
+        {
+            "namespace": "grimoire",
+            "secretName": name,
+            "bucket": bucket,
+            "access": "readwrite",
+        }
+    ]
+    # The grimoire Application creates the placeholder, and garage-init may
+    # fill it.
+    assert by_kind(docs, "Secret")[name]["metadata"]["namespace"] == "grimoire"
+    (role,) = [doc for doc in docs if doc["kind"] == "Role"]
+    assert name in role["rules"][0]["resourceNames"]
+    # The workers keep their own key.
+    for cronjob in by_kind(render(), "CronJob").values():
+        assert name not in yaml.safe_dump(cronjob)
+
+
+def test_pods_pull_with_the_namespace_pull_secret():
+    docs = render()
+    pods = [by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"]] + [
+        cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        for cronjob in by_kind(docs, "CronJob").values()
+    ]
+    for pod in pods:
+        assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    # The grimoire Application owns the Secret's item. This chart renders none
+    # (test_the_default_render_starts_no_pod_and_routes_nothing).
+    items = [
+        doc
+        for doc in storage()
+        if doc["kind"] == "OnePasswordItem"
+        and doc["metadata"]["name"] == "ghcr-imagepull-secret"
+    ]
+    assert len(items) == 1
 
 
 @pytest.mark.parametrize("name", sorted(WORKERS))

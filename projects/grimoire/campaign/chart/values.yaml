@@ -91,8 +91,10 @@ database:
 # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL, AWS_REGION and
 # BUCKET.
 storage:
-  # Read-only on grimoire-private, for the API.
-  api: grimoire-api-s3
+  # Read and write on grimoire-private, for the API: it writes DM handout
+  # uploads under campaigns/<id>/handouts/ (grimoire/handouts.py). The corpus
+  # API keeps the read-only grimoire-api-s3.
+  api: grimoire-campaign-s3
   # Read and write on grimoire-derivatives, imported by the API with the
   # prefix DERIVATIVES_.
   derivatives: grimoire-derivatives-s3

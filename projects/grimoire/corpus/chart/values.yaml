@@ -3,7 +3,7 @@ image:
   digest: "" # CI supplies the content digest when packaging the chart.
 
 # Off by default: the chart then renders nothing. True renders the Deployment,
-# its Service, its network policy and its three 1Password items.
+# its Service, its network policy and its two 1Password items.
 enabled: false
 
 # The second switch. True also renders the route for the edge Gateway. It
@@ -38,13 +38,13 @@ storage:
   # on the image route until it restarts.
   derivatives: grimoire-derivatives-s3
 
+# The GHCR pull Secret ghcr-imagepull-secret is not here: the grimoire
+# Application owns it for every chart in the namespace
+# (projects/grimoire/data/resources/storage.yaml).
 onePassword:
   vault: k8s-homelab
   # Secret name: the item, and the Secret type when it is not Opaque.
   items:
-    ghcr-imagepull-secret:
-      item: ghcr-read-permissions
-      type: kubernetes.io/dockerconfigjson
     # Field secret-key: the Turnstile widget's secret for siteverify.
     grimoire-corpus-turnstile:
       item: grimoire-corpus-turnstile

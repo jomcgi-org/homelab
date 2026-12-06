@@ -61,6 +61,16 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grimoire-campaign-s3
+  namespace: grimoire
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -78,6 +88,7 @@ rules:
       - grimoire-derivatives-s3
       - grimoire-worker-s3
       - grimoire-object-copy-s3
+      - grimoire-campaign-s3
     verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -206,3 +217,36 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
   itemPath: "vaults/k8s-homelab/items/grimoire-migration-r2"
+---
+# The campaign API writes DM handout uploads under campaigns/<id>/handouts/
+# of grimoire-private and reads them back. Garage scopes a key to a bucket,
+# so this key can write the whole bucket. Only the campaign API imports it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-claim-41e925ea40bdec32e81dea81e0790e0dcc03413a14f8f8cd0303e7c1a280a81c
+  namespace: garage
+  labels:
+    factory.jomcgi.dev/garage-claim: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  namespace: grimoire
+  secretName: grimoire-campaign-s3
+  bucket: grimoire-private
+  access: readwrite
+---
+# The GHCR pull Secret of every pod in the namespace. The factory library
+# names ghcr-imagepull-secret on each pod whose image is in ghcr.io/jomcgi/,
+# so the campaign and corpus charts both need it. The namespace's Application
+# owns it once, and neither chart renders it.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: ghcr-imagepull-secret
+  namespace: grimoire
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/dockerconfigjson
+spec:
+  itemPath: "vaults/k8s-homelab/items/ghcr-read-permissions"
