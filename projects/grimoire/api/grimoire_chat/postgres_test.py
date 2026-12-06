@@ -144,8 +144,9 @@ def test_raw_sql_cannot_store_an_invalid_state(connection, statement, values):
     connection.execute(
         text(SESSION), {"id": session_id, "status": "active", "turns": 0}
     )
-    with connection.begin_nested():
-        with pytest.raises(IntegrityError) as error:
+    with pytest.raises(IntegrityError) as error:
+        # The failed statement rolls back to the savepoint, not the fixture.
+        with connection.begin_nested():
             connection.execute(text(statement), {"id": session_id, **values})
     assert "check constraint" in str(error.value)
 
