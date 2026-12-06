@@ -155,14 +155,11 @@ GET /lobby
 
 ### Internal chat under `/internal/grimoire-chat`
 
-Session, message and transcript move to private live use. Drop share, shared snapshot lookup and fork.
+Session, message and transcript move to private live use. Drop share, shared snapshot lookup and fork. Each route needs a verified identity (401 without a credential) and a live membership in the session's campaign. Retrieval uses that member's grants. The campaign app mounts the routes when `GRIMOIRE_CHAT_ENABLED` is `true`. `python -m grimoire_chat.schema` creates the empty `grimoire_chat` tables.
 
 ```text
-POST /fork
 POST /message
 POST /session
-POST /share
-GET /shared/{snapshot_id}
 GET /transcript
 ```
 

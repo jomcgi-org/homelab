@@ -12,7 +12,13 @@ token in the body is the authority: ``POST /join-links/inspect`` and
 The app also serves the friends bundle under ``/grimoire`` when the bundle is
 present (``grimoire.web``). The bundle holds no campaign data, and those
 routes check no identity. Every response of the bundle is private.
+
+With ``GRIMOIRE_CHAT_ENABLED=true`` the app also mounts the private chat
+routes under ``/internal/grimoire-chat`` (package ``grimoire_chat``). The flag
+is off by default.
 """
+
+import os
 
 from fastapi import FastAPI
 
@@ -28,6 +34,12 @@ def register(app: FastAPI) -> None:
 
     app.include_router(router)
     app.include_router(feedback_router)
+    if os.getenv("GRIMOIRE_CHAT_ENABLED", "") == "true":
+        # grimoire_chat imports this package, so the import stays lazy: the
+        # chat library is a separate Bazel target with no cycle back here.
+        import grimoire_chat
+
+        grimoire_chat.register(app)
     # The anonymous join landing (HOME-1833) registers here, before the web
     # app: its catch-all would otherwise answer /grimoire/join.
     mount_web(app)
