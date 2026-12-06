@@ -1,0 +1,150 @@
+{{- /*
+The friends lane, behind route.enabled (off by default). The service is the
+campaign API's (templates/campaign.yaml), which has no ready pod until
+api.replicas is above 0.
+*/}}
+{{- if .Values.route.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grimoire-campaign
+spec:
+  parentRefs:
+    - name: {{ .Values.route.gateway.name }}
+      namespace: {{ .Values.route.gateway.namespace }}
+  hostnames:
+    - {{ required "route.hostname is required" .Values.route.hostname | quote }}
+  rules:
+    # The friends UI is a client-only app (projects/grimoire/web/friends):
+    # static files served by the API port, whose browser code calls the API
+    # directly. Every rule sits on THIS route so the SecurityPolicy below gates
+    # every byte: the OIDC filter decrypts the session cookie and the JWT check
+    # verifies it before anything is forwarded.
+    #
+    # The API is routed by an explicit list, never as /api/grimoire wholesale.
+    # Library reads such as /api/grimoire/books and the alias review routes are
+    # operator routes: they stay behind Cloudflare Access and never reach this
+    # lane. The list is pinned to grimoire/browser_lane.py by
+    # chart/grimoire_browser_lane_test.py, and grimoire/browser_lane_test.py
+    # proves every listed route enforces a verified identity.
+    {{- range .Values.route.apiPrefixes }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ . | quote }}
+      filters:
+        # Campaign data is per viewer. No cache, shared or private, may keep it.
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Cloudflare-CDN-Cache-Control
+                value: no-store
+              - name: Cache-Control
+                value: private, no-store
+      backendRefs:
+        - name: grimoire-campaign
+          port: 8080
+    {{- end }}
+    # The app shell, its hashed assets, and the signed-in half of the
+    # invitation flow (/grimoire/join/accept). The API port sets cache and
+    # security headers itself (grimoire/web.py).
+    #
+    # The OAuth callback and logout paths fall inside this prefix. Envoy serves
+    # them itself, but the request has to select this route first.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /grimoire
+      backendRefs:
+        - name: grimoire-campaign
+          port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: grimoire-campaign
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-campaign
+  oidc:
+    provider:
+      issuer: {{ .Values.auth.issuer | quote }}
+    clientID: {{ .Values.auth.clientID | quote }}
+    clientSecret:
+      name: {{ .Values.route.clientSecretName | quote }}
+    redirectURL: {{ printf "https://%s/grimoire/oauth2/callback" .Values.route.hostname | quote }}
+    logoutPath: /grimoire/oauth2/logout
+    cookieDomain: {{ .Values.route.hostname | quote }}
+    cookieNames:
+      accessToken: grimoire-access-token
+      idToken: grimoire-id-token
+    # offline_access is the only scope authentik issues a refresh token for.
+    # Envoy then renews expired tokens in place, so a session outlives the
+    # one-hour access token without a login redirect.
+    scopes: [email, profile, offline_access]
+    refreshToken: true
+    # A fetch that cannot be renewed gets a 401 instead of a cross-origin
+    # redirect to authentik, which the browser can only report as a network
+    # error. Page navigations send "navigate" and still go to the login page.
+    denyRedirect:
+      headers:
+        # type is the CRD default, spelled out so the live object never drifts.
+        - name: sec-fetch-mode
+          type: Exact
+          value: cors
+  jwt:
+    providers:
+      - name: grimoire
+        issuer: {{ .Values.auth.issuer | quote }}
+        audiences: [{{ .Values.auth.clientID | quote }}]
+        remoteJWKS:
+          uri: {{ .Values.auth.jwksUri | quote }}
+        extractFrom:
+          cookies: [grimoire-id-token]
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ .Values.route.clientSecretName | quote }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  itemPath: {{ printf "vaults/%s/items/%s" .Values.route.onePassword.vault .Values.route.onePassword.item | quote }}
+---
+# Only this self-contained capability landing is anonymous. The token is in a
+# URL fragment, then an HttpOnly cookie; the API and /join/accept remain gated.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grimoire-campaign-invitation
+spec:
+  parentRefs:
+    - name: {{ .Values.route.gateway.name }}
+      namespace: {{ .Values.route.gateway.namespace }}
+  hostnames: [{{ .Values.route.hostname | quote }}]
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /grimoire/join
+      backendRefs:
+        - name: grimoire-campaign
+          port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: grimoire-campaign-invitation
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-campaign-invitation
+  rateLimit:
+    local:
+      rules:
+        - limit:
+            requests: 30
+            unit: Minute
+{{- end }}

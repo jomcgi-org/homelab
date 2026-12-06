@@ -1,0 +1,244 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/grimoire/campaign
+  digest: "" # CI supplies the content digest when packaging the chart.
+
+# The API Deployment and the worker CronJobs always render, with every
+# workload off: zero replicas and suspended schedules. Activation (HOME-396)
+# changes these values only.
+api:
+  replicas: 0
+workers:
+  suspend: true
+
+# The friends lane: the HTTPRoute, its login policy and the anonymous join
+# landing. Off by default, so a merge changes no route. It needs the API on,
+# and the chart refuses to render the route alone. The edge must also admit
+# the route (namespace grimoire in the edge chart's routeNamespaces).
+route:
+  enabled: false
+  hostname: friends.jomcgi.dev
+  gateway:
+    name: edge
+    namespace: edge
+  # API path prefixes the friends UI calls from the browser. Must equal
+  # BROWSER_API_PREFIXES in grimoire/browser_lane.py. Never add a prefix
+  # whose routes do not all enforce a verified identity. The operator routes
+  # (alias review, library reads) are never on this lane: they stay behind
+  # Cloudflare Access.
+  apiPrefixes:
+    - /api/grimoire/lobby
+    - /api/grimoire/campaigns
+    - /api/grimoire/invitations
+    - /api/grimoire/feedback
+    # The account pages. Never /api/auth/platform whole: its enrollment
+    # routes are capability callbacks with no identity check.
+    - /api/auth/platform/commands
+    - /api/auth/platform/invitations
+    - /api/auth/platform/management
+    - /api/auth/platform/self
+  # The OIDC client of the route's login policy.
+  clientSecretName: grimoire-oidc-client
+  onePassword:
+    vault: k8s-homelab
+    item: grimoire-oidc
+
+# The Grimoire identity provider, with the hub's values. Which Authentik
+# issues tokens for restored accounts is an open decision, so these stay
+# as on the hub until it is made.
+auth:
+  issuer: https://auth.jomcgi.dev/application/o/grimoire/
+  # GRIMOIRE_AUTH_ORIGIN: the Authentik origin of the invitation provider.
+  origin: https://auth.jomcgi.dev
+  clientID: grimoire-friends
+  # In-cluster JWKS. The issuer stays the public string, because the token's
+  # iss claim is compared with it.
+  jwksUri: http://authentik-server.authentik.svc/application/o/grimoire/jwks/
+
+# Feature switches of the campaign app. Every one is off.
+grimoire:
+  chat:
+    # Private chat (grimoire_chat).
+    enabled: false
+  factExtraction:
+    # Session end queues fact extraction. Set it after the queue table exists.
+    enabled: false
+  transcript:
+    # Off until the capture surface is ready.
+    enabled: false
+  campaignCreation:
+    # Staged only. Enable and select verified creator mailboxes separately.
+    restrictionEnabled: false
+    # Empty denies all creation when restrictionEnabled is true.
+    allowedEmails: []
+  invitationLinks:
+    enrollmentEnabled: false
+    # Set only after a separate permission and provisioning review. The chart
+    # references an existing Secret; it does not create one.
+    existingSecretName: ""
+    tokenKey: api-token
+    flowID: ""
+
+platformAuth:
+  # Stays off until the platform_auth tables exist on the factory database.
+  enforcementEnabled: false
+
+database:
+  # The CloudNativePG cluster label of the pods the logins reach.
+  cluster: grimoire
+
+# The Garage Secrets of projects/grimoire/data/resources/storage.yaml, which
+# garage-init fills. Each key becomes an environment variable:
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL, AWS_REGION and
+# BUCKET.
+storage:
+  # Read-only on grimoire-private, for the API.
+  api: grimoire-api-s3
+  # Read and write on grimoire-derivatives, imported by the API with the
+  # prefix DERIVATIVES_.
+  derivatives: grimoire-derivatives-s3
+  # Read and write on grimoire-private, for the workers.
+  worker: grimoire-worker-s3
+  bucket: grimoire-private
+
+# The pods run as these ServiceAccounts of projects/grimoire/data/resources.
+# The database and Garage admit those identities, and each has its own
+# CiliumNetworkPolicy there.
+serviceAccounts:
+  api: grimoire-api
+  worker: grimoire-worker
+
+# projects/grimoire/data/resources owns the namespace's quota and limits.
+factory-library:
+  namespacePolicy:
+    enabled: false
+
+# The library renders each workload with its own network policy. The chart
+# template sets the replicas, the suspend flags, the ServiceAccounts and the
+# database peer.
+workloads:
+  grimoire-campaign:
+    containerName: api
+    env:
+      # grimoire_api reads and writes rows (data/resources/grants.sql). The
+      # generated password is hex, so it needs no escaping in the URL.
+      - name: DATABASE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-api-login
+            key: password
+      - name: DATABASE_URL
+        value: postgresql+psycopg://grimoire_api:$(DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require
+      - name: GRIMOIRE_S3_BUCKET
+        value: grimoire-private
+    ports:
+      - name: http
+        containerPort: 8080
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    writablePaths:
+      - name: tmp
+        mountPath: /tmp
+        sizeLimit: 64Mi
+    readinessProbe:
+      tcpSocket:
+        port: http
+    livenessProbe:
+      tcpSocket:
+        port: http
+    service:
+      ports:
+        - name: http
+          port: 8080
+          targetPort: http
+    network:
+      ingress:
+        - peer: edge
+          port: 8080
+      egress:
+        - peer: garage
+          port: 3900
+
+  # The workers: the hub's Grimoire schedules and fact extraction. Each runs
+  # one command of grimoire.jobs_main. No inference or embedding endpoint is
+  # set: the model credentials (HOME-1836) and the embedding endpoint are
+  # open decisions. The play embedder skips its run while EMBEDDING_URL is
+  # unset, and fact extraction claims nothing while GRIMOIRE_FACT_LIMIT is 0.
+  grimoire-embed-play:
+    kind: CronJob
+    args: [jobs, grimoire-embed-play]
+    schedule: "*/5 * * * *"
+    activeDeadlineSeconds: 240
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 256Mi}
+  grimoire-redact-transcripts:
+    kind: CronJob
+    args: [jobs, grimoire-redact-transcripts]
+    schedule: "32 3 * * *"
+    activeDeadlineSeconds: 600
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 256Mi}
+  grimoire-load-chunks:
+    kind: CronJob
+    args: [jobs, grimoire-load-chunks]
+    schedule: "0 2 * * *"
+    activeDeadlineSeconds: 600
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 512Mi}
+  # The hub drained this queue from its shared routine jobs; here it is a
+  # schedule of its own.
+  grimoire-extract-facts:
+    kind: CronJob
+    args: [jobs, grimoire-extract-facts]
+    schedule: "*/10 * * * *"
+    activeDeadlineSeconds: 540
+    env:
+      - name: GRIMOIRE_FACT_LIMIT
+        value: "0"
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 256Mi}
+  # Manual only on the hub: an inert yearly schedule.
+  grimoire-extract-entities:
+    kind: CronJob
+    args: [jobs, grimoire-extract-entities]
+    schedule: "0 0 1 1 *"
+    activeDeadlineSeconds: 1500
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 1Gi}
+  grimoire-verify-entities:
+    kind: CronJob
+    args: [jobs, grimoire-verify-entities, --dry-run]
+    schedule: "0 0 1 1 *"
+    activeDeadlineSeconds: 1500
+    env:
+      - name: GRIMOIRE_VERIFY_LIMIT
+        value: "25"
+      - name: GRIMOIRE_VERIFY_EVIDENCE_LIMIT
+        value: "6"
+      - name: GRIMOIRE_VERIFIER_VERSION
+        value: v1
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 512Mi}
+  grimoire-backfill-hierarchy:
+    kind: CronJob
+    args: [jobs, grimoire-backfill-hierarchy]
+    schedule: "0 0 1 1 *"
+    activeDeadlineSeconds: 1800
+    env:
+      # Empty: every book with loaded chunks.
+      - name: GRIMOIRE_BACKFILL_BOOK
+        value: ""
+    resources:
+      # marker re-parses a book's whole raw output in memory: the largest
+      # needs more than 512Mi.
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 4Gi}

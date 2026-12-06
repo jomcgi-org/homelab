@@ -1,0 +1,104 @@
+{{- /*
+The campaign API and the Grimoire workers. Every workload renders, and every
+workload is off: the API has api.replicas (0) and each CronJob has
+workers.suspend (true). The library renders each Deployment, CronJob, Service
+and network policy; this template adds the environment, names the existing
+ServiceAccounts, sets the switches and completes the policies.
+*/}}
+{{- if not (kindIs "bool" .Values.workers.suspend) }}
+{{- fail "grimoire-campaign: workers.suspend must be a boolean" }}
+{{- end }}
+{{- $auth := .Values.auth }}
+{{- $flags := .Values.grimoire }}
+{{- $links := $flags.invitationLinks }}
+{{- $api := index .Values.workloads "grimoire-campaign" }}
+{{- $env := list }}
+{{- range $api.env }}{{- $env = append $env . }}{{- end }}
+{{- $env = append $env (dict "name" "GRIMOIRE_AUTH_ISSUER" "value" $auth.issuer) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_AUTH_AUDIENCE" "value" $auth.clientID) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_AUTH_JWKS_URL" "value" $auth.jwksUri) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_AUTH_ORIGIN" "value" $auth.origin) }}
+{{- if .Values.route.enabled }}
+{{- /* The one origin whose pages may present the session cookie. Unset, the
+API never treats the cookie as a credential. */}}
+{{- $env = append $env (dict "name" "GRIMOIRE_BROWSER_ORIGIN" "value" (printf "https://%s" .Values.route.hostname)) }}
+{{- end }}
+{{- $env = append $env (dict "name" "GRIMOIRE_CHAT_ENABLED" "value" (toString $flags.chat.enabled)) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_FACT_EXTRACTION_ENABLED" "value" (toString $flags.factExtraction.enabled)) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_TRANSCRIPT_ENABLED" "value" (toString $flags.transcript.enabled)) }}
+{{- $env = append $env (dict "name" "PLATFORM_AUTH_ENFORCEMENT_ENABLED" "value" (toString .Values.platformAuth.enforcementEnabled)) }}
+{{- if .Values.platformAuth.enforcementEnabled }}
+{{- $env = append $env (dict "name" "PLATFORM_AUTH_LOGIN_ISSUER" "value" $auth.issuer) }}
+{{- $env = append $env (dict "name" "PLATFORM_AUTH_LOGIN_AUDIENCE" "value" $auth.clientID) }}
+{{- $env = append $env (dict "name" "PLATFORM_AUTH_LOGIN_JWKS_URL" "value" $auth.jwksUri) }}
+{{- end }}
+{{- $env = append $env (dict "name" "GRIMOIRE_INVITATION_ENROLLMENT_ENABLED" "value" (toString $links.enrollmentEnabled)) }}
+{{- if $links.enrollmentEnabled }}
+{{- $secret := required "reviewed existing invitation Secret is required" $links.existingSecretName }}
+{{- $env = append $env (dict "name" "GRIMOIRE_INVITATION_API_TOKEN" "valueFrom" (dict "secretKeyRef" (dict "name" $secret "key" $links.tokenKey))) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_INVITATION_FLOW_ID" "value" (required "reviewed Grimoire invitation flow ID is required" $links.flowID)) }}
+{{- end }}
+{{- $env = append $env (dict "name" "GRIMOIRE_CREATION_RESTRICTION_ENABLED" "value" (toString $flags.campaignCreation.restrictionEnabled)) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_CREATOR_EMAILS" "value" (join "," $flags.campaignCreation.allowedEmails)) }}
+{{- $_ := set $api "env" $env }}
+{{- $_ := set $api "replicas" .Values.api.replicas }}
+{{- /* Each worker reads and writes the database as grimoire_worker. */}}
+{{- range $name, $workload := .Values.workloads }}
+{{- if eq ($workload.kind | default "Deployment") "CronJob" }}
+{{- $workerEnv := list
+  (dict "name" "DATABASE_PASSWORD" "valueFrom" (dict "secretKeyRef" (dict "name" "grimoire-worker-login" "key" "password")))
+  (dict "name" "DATABASE_URL" "value" "postgresql+psycopg://grimoire_worker:$(DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require")
+  (dict "name" "GRIMOIRE_S3_BUCKET" "value" $.Values.storage.bucket) }}
+{{- range $workload.env }}{{- $workerEnv = append $workerEnv . }}{{- end }}
+{{- $_ := set $workload "env" $workerEnv }}
+{{- if not $workload.network }}
+{{- /* grimoire-private in Garage. The template adds the database below. */}}
+{{- $_ := set $workload "network" (dict "egress" (list (dict "peer" "garage" "port" 3900))) }}
+{{- end }}
+{{- if not $workload.writablePaths }}
+{{- $_ := set $workload "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "512Mi")) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $doc := splitList "\n---" (include "factory-library.all" .) }}
+{{- $object := fromYaml (trimPrefix "---" (trim $doc)) }}
+{{- if $object.kind }}
+{{- if eq $object.kind "Deployment" }}
+{{- $pod := $object.spec.template.spec }}
+{{- $_ := set $pod "serviceAccountName" $.Values.serviceAccounts.api }}
+{{- $container := first $pod.containers }}
+{{- $source := dict "secretRef" (dict "name" $.Values.storage.api) }}
+{{- $derivatives := dict "prefix" "DERIVATIVES_" "secretRef" (dict "name" $.Values.storage.derivatives) }}
+{{- $_ := set $container "envFrom" (list $source $derivatives) }}
+{{- end }}
+{{- if eq $object.kind "CronJob" }}
+{{- $_ := set $object.spec "suspend" $.Values.workers.suspend }}
+{{- $pod := $object.spec.jobTemplate.spec.template.spec }}
+{{- $_ := set $pod "serviceAccountName" $.Values.serviceAccounts.worker }}
+{{- $container := first $pod.containers }}
+{{- $_ := set $container "envFrom" (list (dict "secretRef" (dict "name" $.Values.storage.worker))) }}
+{{- end }}
+{{- if eq $object.kind "CiliumNetworkPolicy" }}
+{{- /* The pod resolves the database and Garage Services too, so the DNS
+rule allows every name, as the namespace's other policies do. */}}
+{{- $egress := list }}
+{{- range $rule := $object.spec.egress }}
+{{- $port := (first (first $rule.toPorts).ports).port }}
+{{- if eq $port "53" }}
+{{- $_ := set (first $rule.toPorts) "rules" (dict "dns" (list (dict "matchPattern" "*"))) }}
+{{- end }}
+{{- $egress = append $egress $rule }}
+{{- end }}
+{{- $database := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "cnpg.io/cluster" $.Values.database.cluster))) "toPorts" (list (dict "ports" (list (dict "port" "5432" "protocol" "TCP")))) }}
+{{- $egress = append $egress $database }}
+{{- if eq $object.metadata.name "grimoire-campaign" }}
+{{- /* The API reads the signing keys of the Grimoire issuer (auth.jwksUri). */}}
+{{- $authentik := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" "authentik" "app.kubernetes.io/name" "authentik" "app.kubernetes.io/component" "server"))) "toPorts" (list (dict "ports" (list (dict "port" "9000" "protocol" "TCP")))) }}
+{{- $egress = append $egress $authentik }}
+{{- end }}
+{{- $_ := set $object.spec "egress" $egress }}
+{{- end }}
+---
+{{ toYaml $object }}
+{{- end }}
+{{- end }}
