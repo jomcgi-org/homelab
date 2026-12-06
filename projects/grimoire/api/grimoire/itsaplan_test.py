@@ -50,6 +50,8 @@ def api(monkeypatch):
             issue = state["issues"].get(int(request.url.path.rsplit("/", 1)[1]))
             if issue is None:
                 return httpx.Response(404, json={"error": "not found"})
+            if issue == "forbidden":
+                return httpx.Response(403, json={"error": "forbidden"})
             return httpx.Response(200, json=issue)
         return httpx.Response(500)
 
@@ -125,6 +127,22 @@ def test_states_follow_the_column(api):
         2: "not_planned",
         3: "open",
     }
+
+
+def test_one_unreadable_issue_does_not_drop_the_others(api):
+    # 2 is refused (403), 4 is gone (404).
+    api["issues"] = {
+        1: {"id": 1, "columnId": 4},
+        2: "forbidden",
+        3: {"id": 3, "columnId": 5},
+    }
+    assert itsaplan.issue_states([1, 2, 4, 3]) == {1: "completed", 3: "not_planned"}
+
+
+def test_the_time_budget_stops_the_reads(api, monkeypatch):
+    api["issues"] = {1: {"id": 1, "columnId": 4}, 2: {"id": 2, "columnId": 4}}
+    monkeypatch.setattr(itsaplan, "REFRESH_BUDGET", -1.0)
+    assert itsaplan.issue_states([1, 2]) == {}
 
 
 def test_no_ids_make_no_call(api):

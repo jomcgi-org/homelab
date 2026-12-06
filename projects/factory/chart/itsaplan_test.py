@@ -571,10 +571,10 @@ class ReviewerBootstrapAPI:
             self.members[body["userId"]] = copy.deepcopy(body)
             self._agent(userId=body["userId"])["projects"] = [{"id": 3}]
             return None
-        if path == "/projects/HOME":
+        if path == "/projects/1.HOME":
             assert method == "GET"
             return {"labels": [{"name": name} for name in self.labels]}
-        if path == "/projects/HOME/labels":
+        if path == "/projects/1.HOME/labels":
             assert method == "POST"
             self.labels.append(body["name"])
             return {"id": len(self.labels), **body}
@@ -967,7 +967,7 @@ def test_grimoire_agent_gets_home_read_and_create_and_its_key_copy(
         ("work_items", "create"),
     }
     # The area label Grimoire exists; only feedback is created.
-    assert ("POST", "/projects/HOME/labels", {"name": "feedback"}) in api.writes
+    assert ("POST", "/projects/1.HOME/labels", {"name": "feedback"}) in api.writes
     assert api.labels == ["Grimoire", "deferred", "feedback"]
     key = base64.b64encode(data["apiKey"].encode()).decode()
     assert copies == [
