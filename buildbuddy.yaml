@@ -258,6 +258,14 @@ actions:
               --test_arg=-k --test_arg='shared_push_binding_matches_reviewed_discovery or guarded_promotion_matches_rendered_gateway' \
               //projects/factory/chart:reviewer_test //projects/home-cluster/platform/substrate/resources:resources_test
           fi
+          # A factory Go-only edit must not select either chart render test.
+          # Query their actual transitive inputs after preparing the build graph.
+          chart_tests='//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test'
+          factory_go=$(bazel query --config=ci "filter('^//projects/factory/.*[.]go$', deps(set($chart_tests)))")
+          if [[ -n "$factory_go" ]]; then
+            echo "Factory Go sources select a chart render test: $factory_go" >&2
+            exit 1
+          fi
           # Run the stress check on pull requests that change the dispatch
           # package. pr-checks then reports each pass count.
           if [ "${GIT_PR_NUMBER:-0}" != "0" ] && ! git diff --quiet "$scan_base...HEAD" -- projects/factory/connector/dispatch; then
