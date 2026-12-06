@@ -473,3 +473,16 @@ py_test(
         "@pip//sqlmodel",
     ],
 )
+
+py_test(
+    name = "web_test",
+    srcs = ["web_test.py"],
+    data = ["//projects/grimoire/web/friends:build"],
+    deps = [
+        ":grimoire",
+        "//projects/grimoire/api/auth",
+        "@pip//fastapi",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
