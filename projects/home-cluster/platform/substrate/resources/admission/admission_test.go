@@ -17,6 +17,9 @@ func input(name string) string {
 	return filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv(name))
 }
 
+// TestPodAdmission covers direct Pod creates. The guard exempts controller
+// identities without checking whether Argo CD manages their parent workload.
+// HOME-1865 tracks that provenance check; PLAT-5 remains unproven.
 func TestPodAdmission(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	assets := filepath.Dir(input("TEST_APISERVER"))
