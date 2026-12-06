@@ -8,6 +8,7 @@ mints the key and writes it into the grimoire namespace (HOME-1859).
 
 import os
 import re
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,6 +16,8 @@ import httpx
 
 IssueState = Literal["open", "completed", "not_planned"]
 TIMEOUT = httpx.Timeout(10.0)
+# One refresh stops reading after this many seconds; the rest wait for the next.
+REFRESH_BUDGET = 15.0
 DEFAULT_PROJECT = "HOME"
 DEFAULT_WEB_URL = "https://factory-plan.jomcgi.dev/factory"
 
@@ -121,20 +124,33 @@ def create_issue(title: str, description: str, labels: list[str]) -> TrackerIssu
 def issue_states(ids: list[int]) -> dict[int, IssueState]:
     """Read each issue's column: Done is completed, Canceled is not_planned.
 
-    A deleted issue (404) is left out, so its stored state stays.
+    An issue that cannot be read (deleted, moved, refused) is left out, so its
+    stored state stays and the others still update. A transport error, or the
+    time budget, stops the reads and keeps what was read so far.
     """
     if not ids:
         return {}
     states: dict[int, IssueState] = {}
+    deadline = time.monotonic() + REFRESH_BUDGET
     with _client() as client:
         columns = {
             c["id"]: c["stateType"] for c in _project(client, project_key())["columns"]
         }
         for issue_id in ids:
-            response = client.get(f"/issues/{issue_id}")
-            if response.status_code == 404:
+            if time.monotonic() > deadline:
+                break
+            try:
+                response = client.get(f"/issues/{issue_id}")
+            except httpx.TransportError:
+                break
+            if not response.is_success:
                 continue
-            issue = _json(response)
+            try:
+                issue = response.json()
+            except ValueError:
+                continue
+            if not isinstance(issue, dict):
+                continue
             kind = columns.get(issue.get("columnId"))
             if kind == "completed":
                 states[issue_id] = "completed"

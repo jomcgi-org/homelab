@@ -727,9 +727,9 @@ HOME_SCOPED = {
 }
 
 
-def ensure_project_labels(session, key, names):
+def ensure_project_labels(session, team_id, key, names):
     """Create each missing label; a label of any case counts as present."""
-    path = "/projects/" + urllib.parse.quote(key, safe="")
+    path = f"/projects/{team_id}." + urllib.parse.quote(key, safe="")
     have = {label["name"].lower() for label in session.call("GET", path)["labels"]}
     for name in names:
         if name.lower() not in have:
@@ -807,7 +807,7 @@ def ensure_agents(session, team_id, project_id):
             extra = want.get("labels", [])
             if not all(isinstance(x, str) and x for x in extra):
                 raise SystemExit(f"{username}: labels must be names")
-            ensure_project_labels(session, CONFIG["project"]["key"], extra)
+            ensure_project_labels(session, team_id, CONFIG["project"]["key"], extra)
             role_id = ensure_scoped_role(session, team_id, *home_role)
         elif read_only:
             role_id = ensure_scoped_role(session, team_id, READ_ONLY_ROLE, ("read",))
