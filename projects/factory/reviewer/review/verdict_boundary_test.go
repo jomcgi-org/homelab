@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -145,4 +146,21 @@ func calls(c *ast.CallExpr, name string) bool {
 func failing(e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	return ok && (id.Name == "ConclusionFailure" || id.Name == "ConclusionCancelled")
+}
+
+func TestEvidenceChecksRunInOrderUntilFailure(t *testing.T) {
+	var phase evidencePhase
+	var ran []int
+	for _, order := range []int{30, 20, 10} {
+		phase.register(order, func(context.Context, evidenceContext) string {
+			ran = append(ran, order)
+			if order == 20 {
+				return "missing evidence"
+			}
+			return ""
+		})
+	}
+	if reason := phase.run(t.Context(), evidenceContext{}); reason != "missing evidence" || !slices.Equal(ran, []int{10, 20}) {
+		t.Fatalf("ran %v, returned %q", ran, reason)
+	}
 }
