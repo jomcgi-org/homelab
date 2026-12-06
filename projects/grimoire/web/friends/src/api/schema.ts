@@ -122,6 +122,7 @@ export interface DmVoiceView {
 
 export interface FeedbackIssue {
   issue_number: number;
+  issue_key: string;
   issue_url: string;
 }
 
@@ -150,6 +151,7 @@ export interface FeedbackView {
   text: string;
   status: "new" | "filed" | "dismissed";
   issue_number: number | null;
+  issue_url: string | null;
   votes: number;
 }
 

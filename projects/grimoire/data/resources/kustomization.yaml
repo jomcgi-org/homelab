@@ -17,6 +17,7 @@ configMapGenerator:
     files:
       - secret_init.py
       - grants.sql
+      - schema.sql
       - issuer.sql
     options:
       annotations:

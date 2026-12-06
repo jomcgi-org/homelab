@@ -19,6 +19,7 @@ export const feedbackItems: FeedbackView[] = [
     text: "Rolling with advantage shows both dice but not which one counted.\nCould the kept die be marked?",
     status: "new",
     issue_number: null,
+    issue_url: null,
     votes: 2,
   },
   {
@@ -31,6 +32,7 @@ export const feedbackItems: FeedbackView[] = [
     text: "The spell list is hard to scan on a phone.",
     status: "new",
     issue_number: null,
+    issue_url: null,
     votes: 0,
   },
 ];
@@ -125,7 +127,8 @@ export const feedbackRoutes: Routes = {
   "POST /feedback": { id: "f9999999-9999-4999-8999-999999999999" },
   "POST /feedback/{feedback_id}/file": {
     issue_number: 4321,
-    issue_url: "https://github.example.test/issues/4321",
+    issue_key: "HOME-4321",
+    issue_url: "https://plan.example.test/issue/HOME-4321",
   },
   "POST /feedback/{feedback_id}/dismiss": { status: 204 },
 };

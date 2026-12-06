@@ -26,6 +26,7 @@ OPERATOR = "operator@example.test"
 def client_fixture(monkeypatch):
     """An operator on the campaign app. Any outbound HTTP call fails the test."""
     monkeypatch.delenv("GRIMOIRE_FACT_EXTRACTION_ENABLED", raising=False)
+    monkeypatch.delenv("GRIMOIRE_FEEDBACK_FILING_ENABLED", raising=False)
 
     def refuse(*_args, **_kwargs):
         raise AssertionError("an off path made an outside call")
@@ -63,7 +64,7 @@ def test_filing_feedback_is_off(client):
         json={"title": "Slow dice", "body": "The roll takes too long."},
     )
     assert response.status_code == 503
-    assert response.json() == {"detail": "GitHub issue filing is off."}
+    assert response.json() == {"detail": "Issue filing is off."}
     row = client.table.exec(select(Feedback)).one()
     assert (row.status, row.issue_number, row.resolved_at) == ("new", None, None)
 
@@ -77,6 +78,7 @@ def test_roadmap_skips_the_issue_state_refresh(client):
             text="The dice feel slow.",
             status="filed",
             issue_number=7,
+            tracker_issue_id=2007,
             title="Slow dice",
             resolved_at=datetime.now(timezone.utc),
         )

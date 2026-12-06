@@ -46,6 +46,15 @@ GARAGE = peer(
     {"k8s:io.kubernetes.pod.namespace": "garage", "app.kubernetes.io/name": "garage"},
     "3900",
 )
+ITSAPLAN = peer(
+    {
+        "k8s:io.kubernetes.pod.namespace": "factory",
+        "app.kubernetes.io/name": "factory-itsaplan",
+        "app.kubernetes.io/instance": "factory",
+        "app.kubernetes.io/component": "api",
+    },
+    "3000",
+)
 # The issuer's public host. The API has no path to the Authentik pods.
 ISSUER_HOST = "factory-auth.jomcgi.dev"
 DNS = {
@@ -140,6 +149,9 @@ def test_the_deployed_application_turns_on_the_api_the_lane_and_retention():
             "api": {"replicas": 1},
             "workers": {"resume": sorted(RESUMED)},
             "browser": {"origin": "https://friends.jomcgi.dev"},
+            # Joe's decision (HOME-1859): operators file feedback as HOME
+            # issues in itsaplan.
+            "grimoire": {"feedbackFiling": {"enabled": True}},
         },
     }
     assert application["spec"]["destination"]["namespace"] == "grimoire"
@@ -205,9 +217,13 @@ def test_the_feature_switches_are_off():
         "GRIMOIRE_TRANSCRIPT_ENABLED",
         "GRIMOIRE_INVITATION_ENROLLMENT_ENABLED",
         "GRIMOIRE_CREATION_RESTRICTION_ENABLED",
+        "GRIMOIRE_FEEDBACK_FILING_ENABLED",
         "PLATFORM_AUTH_ENFORCEMENT_ENABLED",
     ):
         assert env[name] == "false", name
+    # Off, the API has no itsaplan setting, key or volume.
+    assert not {name for name in env if name.startswith("ITSAPLAN_")}
+    assert "itsaplan" not in {m["name"] for m in container["volumeMounts"]}
     # The factory Authentik issues Grimoire tokens (HOME-1841).
     assert env["GRIMOIRE_AUTH_ISSUER"] == (
         f"https://{ISSUER_HOST}/application/o/grimoire/"
@@ -380,6 +396,42 @@ def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
     assert [rule for rule in policy["egress"] if rule == DNS] == [DNS]
     rest = [rule for rule in policy["egress"] if rule not in (DNS, *fqdn)]
     assert peers(rest, "toEndpoints") == {DATABASE, GARAGE}
+
+
+def test_feedback_filing_adds_the_itsaplan_api_and_its_key_only():
+    # HOME-1859: the scoped agent key, mounted and read on each call, and one
+    # more peer: the itsaplan api on 3000.
+    docs = render("grimoire.feedbackFiling.enabled=true")
+    pod = by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    env = {item["name"]: item for item in container["env"]}
+    assert env["GRIMOIRE_FEEDBACK_FILING_ENABLED"]["value"] == "true"
+    assert env["ITSAPLAN_URL"]["value"] == (
+        "http://factory-itsaplan-api.factory.svc:3000"
+    )
+    assert env["ITSAPLAN_WEB_URL"]["value"] == "https://factory-plan.jomcgi.dev/factory"
+    assert env["GRIMOIRE_FEEDBACK_PROJECT"]["value"] == "HOME"
+    assert env["ITSAPLAN_KEY_FILE"]["value"] == "/var/run/secrets/itsaplan/apiKey"
+    assert "ITSAPLAN_KEY" not in env
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "itsaplan"]
+    assert volume["secret"] == {
+        "secretName": "grimoire-feedback-itsaplan",
+        "optional": True,
+        "items": [{"key": "apiKey", "path": "apiKey"}],
+    }
+    (mount,) = [m for m in container["volumeMounts"] if m["name"] == "itsaplan"]
+    assert mount == {
+        "name": "itsaplan",
+        "mountPath": "/var/run/secrets/itsaplan",
+        "readOnly": True,
+    }
+    policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
+    rest = [rule for rule in policy["egress"] if rule != DNS and "toFQDNs" not in rule]
+    assert peers(rest, "toEndpoints") == {DATABASE, GARAGE, ITSAPLAN}
+    # The workers never reach itsaplan.
+    for name in WORKERS:
+        worker = by_kind(docs, "CiliumNetworkPolicy")[name]["spec"]
+        assert peers(worker["egress"], "toEndpoints") == {DATABASE, GARAGE}
 
 
 @pytest.mark.parametrize("name", sorted(WORKERS))

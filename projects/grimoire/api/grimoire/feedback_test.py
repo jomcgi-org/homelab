@@ -1,4 +1,4 @@
-"""In-app feedback: intake, triage, the shared roadmap, and what reaches GitHub."""
+"""In-app feedback: intake, triage, the shared roadmap, and what reaches itsaplan."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from grimoire import feedback
+from grimoire.itsaplan import TrackerIssue
 from grimoire.app_campaign import register
 from grimoire.access import get_authenticated_identity
 from grimoire.models import Feedback, FeedbackVote
@@ -111,14 +112,19 @@ def rows(engine):
         return [row.model_dump() for row in session.exec(select(Feedback)).all()]
 
 
+TRACKER_ID = 9321
+HOME_URL = "https://factory-plan.jomcgi.dev/factory/issue/HOME-4321"
+GITHUB_URL = "https://github.com/jomcgi-org/homelab/issues/7734"
+
+
 @pytest.fixture
-def github(monkeypatch):
-    """Stand in for GitHub and record exactly what would be published."""
+def tracker(monkeypatch):
+    """Stand in for itsaplan and record exactly what would be sent."""
     calls = []
 
-    def create_issue(repo, title, body, labels, *, user_agent):
-        calls.append({"repo": repo, "title": title, "body": body, "labels": labels})
-        return 4321
+    def create_issue(title, body, labels):
+        calls.append({"title": title, "body": body, "labels": labels})
+        return TrackerIssue(id=TRACKER_ID, number=4321, key="HOME-4321")
 
     monkeypatch.setattr(feedback, "create_issue", create_issue)
     return calls
@@ -260,6 +266,7 @@ def test_list_shows_new_items_newest_first_with_campaign_names(setup):
         "text": "first",
         "status": "new",
         "issue_number": None,
+        "issue_url": None,
         "votes": 0,
     }
     assert datetime.fromisoformat(items[1]["created_at"]).tzinfo is not None
@@ -291,7 +298,7 @@ def test_lobby_counts_new_feedback_for_operators_only(setup):
     assert kept
 
 
-def test_file_publishes_only_what_the_operator_wrote(setup, github):
+def test_file_publishes_only_what_the_operator_wrote(setup, tracker):
     client, engine, cid = setup
     feedback_id = send(
         client, "owner", page="/campaigns/secret-page", campaign_id=cid
@@ -304,29 +311,31 @@ def test_file_publishes_only_what_the_operator_wrote(setup, github):
     assert response.status_code == 200, response.text
     assert response.json() == {
         "issue_number": 4321,
-        "issue_url": f"https://github.com/{feedback.GITHUB_REPO}/issues/4321",
+        "issue_key": "HOME-4321",
+        "issue_url": HOME_URL,
     }
-    assert github == [
+    assert tracker == [
         {
-            "repo": feedback.GITHUB_REPO,
             "title": "Dice modifier is dropped",
             "body": "Steps to see it.\n\nFiled from Grimoire feedback.",
             "labels": ["grimoire", "feedback"],
         }
     ]
-    published = repr(github)
+    published = repr(tracker)
     for private in (PRIVATE_TEXT, "owner@example.test", "owner", cid, "A table"):
         assert private not in published
     assert "secret-page" not in published
     (row,) = rows(engine)
     assert row["status"] == "filed"
     assert row["issue_number"] == 4321
+    assert row["tracker_issue_id"] == TRACKER_ID
     assert isinstance(row["resolved_at"], datetime)
     assert row["text"] == PRIVATE_TEXT
     assert row["title"] == "Dice modifier is dropped"
     assert row["issue_state"] == "open"
     (filed,) = client.get(API + "?status=filed", headers=h("admin")).json()
     assert filed["issue_number"] == 4321
+    assert filed["issue_url"] == HOME_URL
 
 
 @pytest.mark.parametrize(
@@ -339,12 +348,12 @@ def test_file_publishes_only_what_the_operator_wrote(setup, github):
         {"title": "T", "body": "B", "labels": ["agent-ready"]},
     ],
 )
-def test_file_rejects_invalid_bodies_without_calling_github(setup, github, body):
+def test_file_rejects_invalid_bodies_without_calling_the_tracker(setup, tracker, body):
     client, engine, _cid = setup
     feedback_id = send(client).json()["id"]
     response = client.post(f"{API}/{feedback_id}/file", headers=h("admin"), json=body)
     assert response.status_code == 422
-    assert github == []
+    assert tracker == []
     assert [row["status"] for row in rows(engine)] == ["new"]
 
 
@@ -352,16 +361,16 @@ def test_file_rejects_invalid_bodies_without_calling_github(setup, github, body)
     "error",
     [
         httpx.ConnectTimeout("timed out"),
-        httpx.ReadTimeout("GitHub accepted the issue but its response was lost"),
+        httpx.ReadTimeout("itsaplan accepted the issue but its response was lost"),
         httpx.HTTPStatusError(
             "refused",
-            request=httpx.Request("POST", "https://api.github.com/x"),
+            request=httpx.Request("POST", "http://itsaplan.test/projects/HOME/issues"),
             response=httpx.Response(403),
         ),
-        ValueError("GitHub issue response had an unexpected shape"),
+        ValueError("itsaplan issue response had an unexpected shape"),
     ],
 )
-def test_github_failure_leaves_the_feedback_new(setup, monkeypatch, error):
+def test_tracker_failure_leaves_the_feedback_new(setup, monkeypatch, error):
     client, engine, _cid = setup
     feedback_id = send(client).json()["id"]
 
@@ -376,8 +385,8 @@ def test_github_failure_leaves_the_feedback_new(setup, monkeypatch, error):
     )
     assert response.status_code == 502
     assert response.json() == {
-        "detail": "GitHub did not confirm the issue. "
-        "Check the repository before filing again."
+        "detail": "itsaplan did not confirm the issue. "
+        "Check the HOME board before filing again."
     }
     (row,) = rows(engine)
     assert row["status"] == "new"
@@ -386,14 +395,14 @@ def test_github_failure_leaves_the_feedback_new(setup, monkeypatch, error):
 
 
 def test_post_publication_commit_failure_warns_before_any_retry(
-    setup, github, monkeypatch
+    setup, tracker, monkeypatch
 ):
     client, engine, _cid = setup
     feedback_id = send(client).json()["id"]
     commit = Session.commit
 
     def fail_commit(session):
-        if github:
+        if tracker:
             raise OperationalError("commit", {}, RuntimeError("database unavailable"))
         return commit(session)
 
@@ -406,16 +415,16 @@ def test_post_publication_commit_failure_warns_before_any_retry(
         )
     assert response.status_code == 502
     assert response.json() == {
-        "detail": "GitHub created the issue but saving its resolution failed. "
-        "Check the repository before filing again."
+        "detail": "itsaplan created HOME-4321 but saving its resolution "
+        "failed. Check the HOME board before filing again."
     }
-    assert len(github) == 1
+    assert len(tracker) == 1
     (row,) = rows(engine)
     assert row["status"] == "new"
     assert row["issue_number"] is None and row["resolved_at"] is None
 
 
-def test_a_resolved_item_cannot_be_filed_or_dismissed_again(setup, github):
+def test_a_resolved_item_cannot_be_filed_or_dismissed_again(setup, tracker):
     client, engine, _cid = setup
     filed = send(client).json()["id"]
     body = {"title": "T", "body": "B"}
@@ -424,7 +433,7 @@ def test_a_resolved_item_cannot_be_filed_or_dismissed_again(setup, github):
     assert again.status_code == 409
     assert again.json() == {"detail": "feedback is already filed"}
     assert client.post(f"{API}/{filed}/dismiss", headers=h("admin")).status_code == 409
-    assert len(github) == 1
+    assert len(tracker) == 1
     (row,) = rows(engine)
     assert row["status"] == "filed" and row["issue_number"] == 4321
 
@@ -466,7 +475,6 @@ ROADMAP_KEYS = {
     "issue_url",
     "reason",
 }
-ISSUE_URL = f"https://github.com/{feedback.GITHUB_REPO}/issues/4321"
 
 
 def roadmap(client, user):
@@ -494,12 +502,12 @@ def file(client, feedback_id, title="Dice modifier is dropped"):
 
 @pytest.fixture
 def issues(monkeypatch):
-    """Stand in for the GitHub issue list: set `states`, read `calls`."""
+    """Stand in for the itsaplan state reads: set `states`, read `calls`."""
 
     fake = SimpleNamespace(states={}, error=None, calls=[])
 
-    def list_issue_states(repo, labels, *, user_agent):
-        fake.calls.append({"repo": repo, "labels": labels})
+    def list_issue_states(ids):
+        fake.calls.append(sorted(ids))
         if fake.error:
             raise fake.error
         return {**fake.states}
@@ -567,7 +575,7 @@ def test_an_unshared_note_is_visible_only_to_its_author(setup):
 
 
 def test_an_unshared_filed_note_shows_others_only_the_operator_title(
-    setup, github, issues
+    setup, tracker, issues
 ):
     client, engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
@@ -578,12 +586,13 @@ def test_an_unshared_filed_note_shows_others_only_the_operator_title(
     (item,) = response.json()
     assert item["text"] == "Dice modifier is dropped"
     assert item["state"] == "accepted"
-    assert item["issue_url"] == ISSUE_URL
+    # itsaplan is behind Authentik, so the roadmap shows no link.
+    assert item["issue_url"] is None
     assert item["mine"] is False
 
 
 def test_a_filed_note_without_a_title_is_a_plain_suggestion_to_others(
-    setup, github, issues
+    setup, tracker, issues
 ):
     client, engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
@@ -595,12 +604,12 @@ def test_a_filed_note_without_a_title_is_a_plain_suggestion_to_others(
     (item,) = response.json()
     assert item["text"] == "Suggestion"
     assert item["state"] == "accepted"
-    assert item["issue_url"] == ISSUE_URL
+    assert item["issue_url"] is None
     assert roadmap(client, "player")[feedback_id]["text"] == PRIVATE_TEXT
 
 
 def test_a_shared_filed_note_shows_the_operator_title_to_everyone(
-    setup, github, issues
+    setup, tracker, issues
 ):
     client, _engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
@@ -731,7 +740,7 @@ def test_votes_need_an_identity_and_a_visible_note(setup, method):
         assert session.exec(select(FeedbackVote)).all() == []
 
 
-def test_votes_stay_open_on_accepted_and_close_on_resolved(setup, github, issues):
+def test_votes_stay_open_on_accepted_and_close_on_resolved(setup, tracker, issues):
     client, engine, _cid = setup
     accepted = send(client, "player").json()["id"]
     file(client, accepted)
@@ -749,45 +758,64 @@ def test_votes_stay_open_on_accepted_and_close_on_resolved(setup, github, issues
     assert roadmap(client, "owner")[accepted]["votes"] == 1
 
 
-# --- Issue states read back from GitHub ------------------------------------
+# --- Issue states read back from itsaplan ----------------------------------
 
 
 @pytest.mark.parametrize(
     "issue_state,state",
     [("open", "accepted"), ("completed", "completed"), ("not_planned", "rejected")],
 )
-def test_roadmap_state_follows_the_github_issue(
-    setup, github, issues, issue_state, state
+def test_roadmap_state_follows_the_tracker_issue(
+    setup, tracker, issues, issue_state, state
 ):
     client, engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
     file(client, feedback_id)
-    issues.states = {4321: issue_state, 99: "completed"}
+    issues.states = {TRACKER_ID: issue_state, 99: "completed"}
     item = roadmap(client, "owner")[feedback_id]
     assert item["state"] == state
-    assert item["issue_url"] == ISSUE_URL
+    assert item["issue_url"] is None
     assert item["reason"] is None
-    assert issues.calls == [
-        {"repo": feedback.GITHUB_REPO, "labels": ["grimoire", "feedback"]}
-    ]
+    assert issues.calls == [[TRACKER_ID]]
     (row,) = rows(engine)
     assert row["issue_state"] == issue_state
     assert isinstance(row["issue_checked_at"], datetime)
-    # The triage status is unchanged: GitHub owns only the issue state.
+    # The triage status is unchanged: the tracker owns only the issue state.
     assert row["status"] == "filed"
 
 
-def test_roadmap_without_filed_notes_never_calls_github(setup):
+def test_roadmap_without_filed_notes_never_calls_the_tracker(setup):
     client, _engine, _cid = setup
     feedback_id = send(client).json()["id"]
     client.post(f"{API}/{feedback_id}/dismiss", headers=h("admin"))
     send(client)
-    # The fixture's stand-in fails the test if GitHub is read.
+    # The fixture's stand-in fails the test if itsaplan is read.
     assert len(roadmap(client, "owner")) == 2
 
 
+def test_a_hub_github_row_keeps_its_link_and_state(setup):
+    # The hub filed #7734 on GitHub. The restore keeps it without a tracker id.
+    client, engine, _cid = setup
+    feedback_id = send(client, "player").json()["id"]
+    edit(
+        engine,
+        feedback_id,
+        status="filed",
+        issue_number=7734,
+        issue_state="completed",
+        title="Add a dark mode",
+        resolved_at=datetime.now(UTC),
+    )
+    # The fixture's stand-in fails the test if itsaplan is read.
+    item = roadmap(client, "owner")[feedback_id]
+    assert item["state"] == "completed"
+    assert item["issue_url"] == GITHUB_URL
+    (filed,) = client.get(API + "?status=filed", headers=h("admin")).json()
+    assert filed["issue_url"] == GITHUB_URL
+
+
 def test_issue_states_are_read_at_most_once_per_interval(
-    setup, github, issues, monkeypatch
+    setup, tracker, issues, monkeypatch
 ):
     client, engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
@@ -797,7 +825,7 @@ def test_issue_states_are_read_at_most_once_per_interval(
     for user in ("owner", "player", "owner"):
         assert roadmap(client, user)[feedback_id]["state"] == "accepted"
     assert len(issues.calls) == 1
-    issues.states = {4321: "completed"}
+    issues.states = {TRACKER_ID: "completed"}
     now += timedelta(minutes=9, seconds=59)
     assert roadmap(client, "owner")[feedback_id]["state"] == "accepted"
     assert len(issues.calls) == 1
@@ -812,10 +840,12 @@ def test_issue_states_are_read_at_most_once_per_interval(
     # A note filed since the last read triggers one straight away.
     second = send(client, "player").json()["id"]
     file(client, second)
-    edit(engine, second, issue_number=4322)
-    issues.states = {4322: "not_planned"}
+    edit(engine, second, issue_number=4322, tracker_issue_id=9322)
+    issues.states = {9322: "not_planned"}
     assert roadmap(client, "owner")[second]["state"] == "rejected"
     assert len(issues.calls) == 4
+    # Only the stale row is read.
+    assert issues.calls[-1] == [9322]
 
 
 @pytest.mark.parametrize(
@@ -824,14 +854,14 @@ def test_issue_states_are_read_at_most_once_per_interval(
         httpx.ConnectTimeout("timed out"),
         httpx.HTTPStatusError(
             "refused",
-            request=httpx.Request("GET", "https://api.github.com/x"),
+            request=httpx.Request("GET", "http://itsaplan.test/issues/9321"),
             response=httpx.Response(403),
         ),
-        ValueError("GitHub issue list had an unexpected shape"),
+        ValueError("itsaplan issue had an unexpected shape"),
     ],
 )
-def test_github_failure_serves_the_stored_states(
-    setup, github, issues, monkeypatch, caplog, error
+def test_tracker_failure_serves_the_stored_states(
+    setup, tracker, issues, monkeypatch, caplog, error
 ):
     client, engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
@@ -849,18 +879,18 @@ def test_github_failure_serves_the_stored_states(
         f"grimoire feedback: issue states not refreshed ({type(error).__name__})"
     ]
     issues.error = None
-    issues.states = {4321: "open"}
+    issues.states = {TRACKER_ID: "open"}
     now += timedelta(minutes=11)
     assert roadmap(client, "owner")[feedback_id]["state"] == "accepted"
 
 
 def test_a_database_failure_while_saving_states_still_serves_the_roadmap(
-    setup, github, issues, monkeypatch
+    setup, tracker, issues, monkeypatch
 ):
     client, _engine, _cid = setup
     feedback_id = send(client, "player").json()["id"]
     file(client, feedback_id)
-    issues.states = {4321: "completed"}
+    issues.states = {TRACKER_ID: "completed"}
     commit = Session.commit
 
     def fail_commit(session):

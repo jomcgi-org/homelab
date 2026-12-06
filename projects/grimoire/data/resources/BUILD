@@ -3,7 +3,10 @@
 # gazelle:exclude secret_init.py
 
 exports_files(
-    ["grants.sql"],
+    [
+        "grants.sql",
+        "schema.sql",
+    ],
     visibility = ["//projects/grimoire/deploy:__pkg__"],
 )
 
@@ -18,6 +21,7 @@ filegroup(
         "namespace-policy.yaml",
         "policy.yaml",
         "runtime.yaml",
+        "schema.sql",
         "secret_init.py",
         "setup.yaml",
         "storage.yaml",

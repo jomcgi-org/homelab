@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, create_engine, select
 
 from grimoire import feedback
+from grimoire.itsaplan import TrackerIssue
 from grimoire.models import Feedback
 
 
@@ -177,9 +178,9 @@ def test_resolution_is_serialized(database, monkeypatch, first_action, second_ac
     locked, release, crossed = Event(), Event(), Event()
     calls, pids = [], Queue()
 
-    def create_issue(repo, title, body, labels, **kwargs):
-        calls.append((repo, title, body, labels))
-        return 4321
+    def create_issue(title, body, labels):
+        calls.append((title, body, labels))
+        return TrackerIssue(id=9321, number=4321, key="HOME-4321")
 
     monkeypatch.setattr(feedback, "create_issue", create_issue)
 
@@ -242,7 +243,6 @@ def test_resolution_is_serialized(database, monkeypatch, first_action, second_ac
     assert calls == (
         [
             (
-                feedback.GITHUB_REPO,
                 "Public",
                 "Sanitized\n\nFiled from Grimoire feedback.",
                 ["grimoire", "feedback"],
@@ -262,6 +262,7 @@ def filed_row(engine, email, **values):
             shared=True,
             status="filed",
             issue_number=4321,
+            tracker_issue_id=9321,
             title="Public",
             issue_state="open",
             resolved_at=datetime.now(UTC),
@@ -280,11 +281,11 @@ def test_one_request_refreshes_issue_states_while_others_serve_stored(
     reading, release = Event(), Event()
     calls = []
 
-    def list_issue_states(repo, labels, *, user_agent):
-        calls.append((repo, labels))
+    def list_issue_states(ids):
+        calls.append(list(ids))
         reading.set()
-        assert release.wait(10), "the GitHub read was never released"
-        return {4321: "completed"}
+        assert release.wait(10), "the itsaplan read was never released"
+        return {9321: "completed"}
 
     monkeypatch.setattr(feedback, "list_issue_states", list_issue_states)
 
@@ -298,8 +299,8 @@ def test_one_request_refreshes_issue_states_while_others_serve_stored(
         with ThreadPoolExecutor(max_workers=1) as workers:
             first = workers.submit(read, email + "-first")
             assert reading.wait(5)
-            # The refresher holds the advisory lock across its GitHub read. A
-            # second request does not wait for it and does not call GitHub.
+            # The refresher holds the advisory lock across its itsaplan read. A
+            # second request does not wait for it and does not call itsaplan.
             assert read(email + "-second") == "accepted"
             assert len(calls) == 1
             release.set()
@@ -308,7 +309,7 @@ def test_one_request_refreshes_issue_states_while_others_serve_stored(
         release.set()
     # Within the interval nothing is read again, and commit freed the lock.
     assert read(email + "-third") == "completed"
-    assert calls == [(feedback.GITHUB_REPO, ["grimoire", "feedback"])]
+    assert calls == [[9321]]
     with Session(engine) as session:
         assert session.execute(
             text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"),
