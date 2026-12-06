@@ -125,3 +125,16 @@ A successful replay saves every scored record, including controls and misses, in
 `results.json`. Use `--output PATH` to select a fresh evidence file for another run.
 Pass that file as the positional argument to reproduce the aggregate scores.
 Only the adjudicator sees the answer during this exchange.
+
+Build the deployed-agent adapter with
+`go build -o /tmp/replay ./projects/factory/reviewer/cmd/replay` and pass
+`--reviewer /tmp/replay` from the pinned checkout. Set `REVIEW_A2A_URL`
+to the authorized kagent A2A gateway and, when required, `REVIEW_TOKEN_FILE`
+to its projected caller token. The target is homelab-reviewer in
+factory-r-homelab-review. Its deployment supplies the system prompt and tools.
+
+Set `REVIEW_INPUTS` to a private directory containing `<head>.json` for
+each replay, serialized from the historical first-round review.PromptInput
+with its PR metadata, changed files and base-revision Rules. Keep the
+adjudication and subsequent PR history out of these snapshots. This runner
+evaluates ungated initial code reports with the review package's assessment.
