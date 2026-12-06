@@ -102,6 +102,18 @@ storage:
   worker: grimoire-worker-s3
   bucket: grimoire-private
 
+# The GHCR pull Secret of every pod in the namespace. The factory library
+# names ghcr-imagepull-secret on each pod whose image is in ghcr.io/jomcgi/.
+# This chart always renders it, so no pod waits for the corpus chart, which
+# renders none.
+onePassword:
+  vault: k8s-homelab
+  # Secret name: the item, and the Secret type when it is not Opaque.
+  items:
+    ghcr-imagepull-secret:
+      item: ghcr-read-permissions
+      type: kubernetes.io/dockerconfigjson
+
 # The pods run as these ServiceAccounts of projects/grimoire/data/resources.
 # The database and Garage admit those identities, and each has its own
 # CiliumNetworkPolicy there.

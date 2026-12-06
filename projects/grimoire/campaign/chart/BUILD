@@ -38,6 +38,7 @@ py_test(
         "//projects/grimoire/data/resources:policy.yaml",
         "//projects/grimoire/data/resources:runtime.yaml",
         "//projects/grimoire/data/resources:storage.yaml",
+        "//projects/home-cluster/platform/onepassword:admission.yaml",
     ],
     env = _CHART_ENV,
     deps = [

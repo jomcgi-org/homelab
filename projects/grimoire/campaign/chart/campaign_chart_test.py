@@ -13,6 +13,8 @@ CHART = Path(__file__).resolve().parent
 REPO = CHART.parents[3]
 DIGEST = "sha256:" + "0" * 64
 API = "grimoire-campaign"
+PULL_SECRET = "ghcr-imagepull-secret"
+VAULT = "k8s-homelab"
 WORKERS = {
     "grimoire-embed-play",
     "grimoire-redact-transcripts",
@@ -104,14 +106,13 @@ def test_the_default_render_starts_no_pod_and_routes_nothing():
         [("Deployment", API), ("Service", API), ("CiliumNetworkPolicy", API)]
         + [("CronJob", name) for name in WORKERS]
         + [("CiliumNetworkPolicy", name) for name in WORKERS]
+        + [("OnePasswordItem", PULL_SECRET)]
     )
     assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 0
     for name, cronjob in by_kind(docs, "CronJob").items():
         assert cronjob["spec"]["suspend"] is True, name
-    # No secret item, no ServiceAccount and no route of its own.
-    assert not {"OnePasswordItem", "Secret", "ServiceAccount", "HTTPRoute"} & {
-        doc["kind"] for doc in docs
-    }
+    # No other secret item, no ServiceAccount and no route of its own.
+    assert not {"Secret", "ServiceAccount", "HTTPRoute"} & {doc["kind"] for doc in docs}
 
 
 def test_the_deployed_application_sets_no_switch():
@@ -238,26 +239,32 @@ def test_the_api_key_writes_the_handout_bucket():
         assert name not in yaml.safe_dump(cronjob)
 
 
-def test_pods_pull_with_the_namespace_pull_secret():
+def test_the_chart_owns_the_pull_secret_its_pods_name():
     docs = render()
     pods = [by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"]] + [
         cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
         for cronjob in by_kind(docs, "CronJob").values()
     ]
     for pod in pods:
-        assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
-    # The grimoire Application owns the Secret's item. This chart renders none
-    # (test_the_default_render_starts_no_pod_and_routes_nothing).
-    items = [
+        assert pod["imagePullSecrets"] == [{"name": PULL_SECRET}]
+    item = by_kind(docs, "OnePasswordItem")[PULL_SECRET]
+    path = f"vaults/{VAULT}/items/ghcr-read-permissions"
+    assert item["metadata"]["namespace"] == "grimoire"
+    assert item["type"] == "kubernetes.io/dockerconfigjson"
+    assert item["spec"] == {"itemPath": path}
+    admission = next(
         doc
-        for doc in storage()
-        if doc["kind"] == "OnePasswordItem"
-        and doc["metadata"]["name"] == "ghcr-imagepull-secret"
-    ]
-    assert len(items) == 1
+        for doc in yaml.safe_load_all(
+            (
+                REPO / "projects/home-cluster/platform/onepassword/admission.yaml"
+            ).read_text()
+        )
+        if doc["kind"] == "ConfigMap"
+    )
+    assert path in admission["data"]["grimoire"].split()
+    # corpus_chart_test checks that the corpus chart renders no such item.
 
 
-@pytest.mark.parametrize("name", sorted(WORKERS))
 def test_each_worker_runs_one_job_as_grimoire_worker(name):
     cronjob = by_kind(render(), "CronJob")[name]
     pod = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]

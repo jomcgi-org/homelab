@@ -235,18 +235,3 @@ data:
   secretName: grimoire-campaign-s3
   bucket: grimoire-private
   access: readwrite
----
-# The GHCR pull Secret of every pod in the namespace. The factory library
-# names ghcr-imagepull-secret on each pod whose image is in ghcr.io/jomcgi/,
-# so the campaign and corpus charts both need it. The namespace's Application
-# owns it once, and neither chart renders it.
-apiVersion: onepassword.com/v1
-kind: OnePasswordItem
-metadata:
-  name: ghcr-imagepull-secret
-  namespace: grimoire
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-type: kubernetes.io/dockerconfigjson
-spec:
-  itemPath: "vaults/k8s-homelab/items/ghcr-read-permissions"

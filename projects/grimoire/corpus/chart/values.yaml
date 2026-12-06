@@ -38,9 +38,8 @@ storage:
   # on the image route until it restarts.
   derivatives: grimoire-derivatives-s3
 
-# The GHCR pull Secret ghcr-imagepull-secret is not here: the grimoire
-# Application owns it for every chart in the namespace
-# (projects/grimoire/data/resources/storage.yaml).
+# The GHCR pull Secret ghcr-imagepull-secret is not here: the campaign chart
+# always renders it, and both charts' pods name it.
 onePassword:
   vault: k8s-homelab
   # Secret name: the item, and the Secret type when it is not Opaque.
