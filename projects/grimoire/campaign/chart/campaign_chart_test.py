@@ -13,7 +13,7 @@ CHART = Path(__file__).resolve().parent
 REPO = CHART.parents[3]
 DIGEST = "sha256:" + "0" * 64
 API = "grimoire-campaign"
-PULL_SECRET = "ghcr-imagepull-secret"
+PULL_ITEM = "ghcr-imagepull-secret"
 VAULT = "k8s-homelab"
 WORKERS = {
     "grimoire-embed-play",
@@ -106,7 +106,7 @@ def test_the_default_render_starts_no_pod_and_routes_nothing():
         [("Deployment", API), ("Service", API), ("CiliumNetworkPolicy", API)]
         + [("CronJob", name) for name in WORKERS]
         + [("CiliumNetworkPolicy", name) for name in WORKERS]
-        + [("OnePasswordItem", PULL_SECRET)]
+        + [("OnePasswordItem", PULL_ITEM)]
     )
     assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 0
     for name, cronjob in by_kind(docs, "CronJob").items():
@@ -246,8 +246,8 @@ def test_the_chart_owns_the_pull_secret_its_pods_name():
         for cronjob in by_kind(docs, "CronJob").values()
     ]
     for pod in pods:
-        assert pod["imagePullSecrets"] == [{"name": PULL_SECRET}]
-    item = by_kind(docs, "OnePasswordItem")[PULL_SECRET]
+        assert pod["imagePullSecrets"] == [{"name": PULL_ITEM}]
+    item = by_kind(docs, "OnePasswordItem")[PULL_ITEM]
     path = f"vaults/{VAULT}/items/ghcr-read-permissions"
     assert item["metadata"]["namespace"] == "grimoire"
     assert item["type"] == "kubernetes.io/dockerconfigjson"
