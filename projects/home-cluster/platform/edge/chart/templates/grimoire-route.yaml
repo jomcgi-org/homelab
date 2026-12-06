@@ -1,15 +1,20 @@
 {{- /*
-The Grimoire friends lane on grimoire.hostname (HOME-1841): the campaign API
-of projects/grimoire/campaign, which also serves the client-only UI
-(projects/grimoire/web/friends).
+The Grimoire friends lane at the root of grimoire.hostname (HOME-1841): the
+campaign API of projects/grimoire/campaign, which also serves the client-only
+UI (projects/grimoire/web/friends).
 
 The routes live in edge, where admission confines SecurityPolicies, and a
 ReferenceGrant in the grimoire namespace lets them name the API Service.
 
-  grimoire-campaign             the listed API prefixes and /grimoire, behind
-                                the Grimoire login (its own OIDC client)
-  grimoire-campaign-invitation  exactly /grimoire/join: the anonymous join
-                                landing, rate limited
+  grimoire-campaign             behind the Grimoire login (its own OIDC
+                                client): the listed API prefixes, a 404 for
+                                every other /api and /internal path, and the
+                                app at / for everything else
+  grimoire-campaign-invitation  exactly /join: the anonymous join landing,
+                                rate limited
+  grimoire-legacy               anonymous, on grimoire.legacyHostname: a 301
+                                from /grimoire/<path> to /<path> on
+                                grimoire.hostname
 
 The login policy replaces the gateway-wide operator policy on this route: any
 account the grimoire application admits may sign in, and the API then checks
@@ -18,11 +23,17 @@ verifies it before anything is forwarded.
 
 The API is routed by an explicit list, never /api/grimoire wholesale. Library
 reads such as /api/grimoire/books and the alias review routes are operator
-routes: they stay behind Cloudflare Access and never reach this lane. The list
-must equal BROWSER_API_PREFIXES in grimoire/browser_lane.py
+routes: they stay behind Cloudflare Access and never reach this lane. The
+app's / rule would otherwise reach them, so the edge answers every other /api
+and /internal path itself. The list must equal BROWSER_API_PREFIXES in
+grimoire/browser_lane.py
 (projects/grimoire/campaign/chart/grimoire_browser_lane_test.py), and
 grimoire/browser_lane_test.py proves every listed route enforces a verified
 identity.
+
+/library stays free on this host for the public library
+(projects/grimoire/corpus, HOME-1841): its route is more specific than /, so it
+wins when it is added. The app's server never answers under /library.
 */}}
 {{- with .Values.grimoire }}
 {{- if .enabled }}
@@ -58,18 +69,46 @@ spec:
       backendRefs:
         {{- include "edge.grimoireBackend" $ | nindent 8 }}
     {{- end }}
+    # Every other API path. Longer prefixes win, so the rules above still
+    # apply to the listed ones.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+        - path:
+            type: PathPrefix
+            value: /internal
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: grimoire-not-found
     # The app shell, its hashed assets, and the signed-in half of the
-    # invitation flow (/grimoire/join/accept). The API port sets cache and
-    # security headers itself (grimoire/web.py).
+    # invitation flow (/join/accept). The API port sets cache and security
+    # headers itself (grimoire/web.py).
     #
     # The OAuth callback and logout paths fall inside this prefix. Envoy
     # serves them itself, but the request has to select this route first.
     - matches:
         - path:
             type: PathPrefix
-            value: /grimoire
+            value: /
       backendRefs:
         {{- include "edge.grimoireBackend" $ | nindent 8 }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: grimoire-not-found
+  namespace: {{ $.Release.Namespace }}
+spec:
+  directResponse:
+    statusCode: 404
+    contentType: text/plain
+    body:
+      type: Inline
+      inline: "Not found\n"
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
@@ -92,8 +131,8 @@ spec:
     clientID: {{ .clientID }}
     clientSecret:
       name: {{ .clientSecretName }}
-    redirectURL: {{ printf "https://%s/grimoire/oauth2/callback" .hostname }}
-    logoutPath: /grimoire/oauth2/logout
+    redirectURL: {{ printf "https://%s/oauth2/callback" .hostname }}
+    logoutPath: /oauth2/logout
     cookieDomain: {{ .hostname }}
     cookieNames:
       accessToken: grimoire-access-token
@@ -145,7 +184,7 @@ spec:
     - matches:
         - path:
             type: Exact
-            value: /grimoire/join
+            value: /join
       backendRefs:
         {{- include "edge.grimoireBackend" $ | nindent 8 }}
 ---
@@ -180,6 +219,50 @@ spec:
         - limit:
             requests: 30
             unit: Minute
+---
+# Links from before the move (HOME-1841): /grimoire/<path> on the old host
+# goes to /<path> here, with its query string. The Location has no fragment,
+# so the browser keeps the link's own: a join link's #<token> survives.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grimoire-legacy
+  namespace: {{ $.Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  hostnames:
+    - {{ .legacyHostname }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /grimoire
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            hostname: {{ .hostname }}
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+            statusCode: 301
+---
+# The redirect reads nothing and forwards nothing, so it needs no sign-in.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: grimoire-legacy-public
+  namespace: {{ $.Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-legacy
+  authorization:
+    defaultAction: Allow
 ---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant

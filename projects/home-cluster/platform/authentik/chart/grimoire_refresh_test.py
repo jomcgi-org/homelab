@@ -44,6 +44,6 @@ def test_the_subject_is_the_email_of_the_account():
     assert provider["redirect_uris"] == [
         {
             "matching_mode": "strict",
-            "url": "https://friends.jomcgi.dev/grimoire/oauth2/callback",
+            "url": "https://grimoire.jomcgi.dev/oauth2/callback",
         }
     ]

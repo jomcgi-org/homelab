@@ -4,12 +4,15 @@
 #   helm:
 #     valuesObject:
 #       enabled: true          # the workload, its policy and its secret items
-#       route: {enabled: true} # then the HTTPRoute for grimoire.jomcgi.dev
+#       route: {enabled: true} # then the HTTPRoute for grimoire.jomcgi.dev/library
 #
-# The second switch only renders the route. The route serves after the edge
-# admits it: namespace grimoire in the edge chart's routeNamespaces, an edge
-# proxy egress rule to grimoire-corpus:8080, the hostname on the tunnel and
-# its ownership rule in edge-admission (projects/home-cluster/platform).
+# The second switch only renders the route. The campaign app holds the rest
+# of grimoire.jomcgi.dev, so the views and the read API must first serve
+# under /library. The route serves after the edge admits it: edge-admission
+# lets only the edge namespace route grimoire.jomcgi.dev, so the library route
+# and its anonymous policy move into the edge chart, as the campaign routes
+# did, with an edge proxy egress rule to grimoire-corpus:8080
+# (projects/home-cluster/platform).
 #
 # The grimoire Application (projects/grimoire/data) owns the namespace object
 # and its pod security labels, so this one neither creates nor labels it.

@@ -9,9 +9,9 @@ import {
   joinState,
 } from "../../test/fixtures/join";
 
-const STATE = "GET /grimoire/join/accept/state";
-const ACCEPT = "POST /grimoire/join/accept/confirm";
-const CLOSE = "POST /grimoire/join";
+const STATE = "GET /join/accept/state";
+const ACCEPT = "POST /join/accept/confirm";
+const CLOSE = "POST /join";
 
 const lobbyRoutes: Routes = {
   "GET /lobby": lobby(),
@@ -111,7 +111,7 @@ describe("JoinAccept", () => {
     expect(screen.getByText("wren@example.test")).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "Sign out" }).getAttribute("href"),
-    ).toBe("/grimoire/oauth2/logout");
+    ).toBe("/oauth2/logout");
     // The mismatch is advisory: the backend checks identity on accept.
     expect(
       screen.getByRole("button", { name: "Accept invitation" }),

@@ -94,7 +94,7 @@ entries:
         plan.context["user_type"] = "external"
         plan.context["user_path"] = "grimoire"
         plan.context.pop("groups", None)
-        plan.context["redirect"] = "https://friends.jomcgi.dev/grimoire/join/accept"
+        plan.context["redirect"] = "https://grimoire.jomcgi.dev/join/accept"
         return True
   - model: authentik_stages_prompt.promptstage
     id: prompt

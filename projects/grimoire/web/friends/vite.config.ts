@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 // Assets live under the same prefix, so they stay on the route whose
 // SecurityPolicy gates every byte. grimoire/web.py reads the prefix back out
 // of the built index.html, so only this value sets where the app lives.
-export const base = process.env.GRIMOIRE_BASE || "/grimoire/";
+export const base = process.env.GRIMOIRE_BASE || "/";
 
 export default defineConfig({
   base,

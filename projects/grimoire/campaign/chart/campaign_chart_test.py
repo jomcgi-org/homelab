@@ -148,7 +148,7 @@ def test_the_deployed_application_turns_on_the_api_the_lane_and_retention():
         "valuesObject": {
             "api": {"replicas": 1},
             "workers": {"resume": sorted(RESUMED)},
-            "browser": {"origin": "https://friends.jomcgi.dev"},
+            "browser": {"origin": "https://grimoire.jomcgi.dev"},
             # Joe's decision (HOME-1859): operators file feedback as HOME
             # issues in itsaplan.
             "grimoire": {"feedbackFiling": {"enabled": True}},
@@ -167,7 +167,7 @@ def test_the_deployed_application_turns_on_the_api_the_lane_and_retention():
     assert values["browser"]["origin"] == ""
     docs = render(
         "api.replicas=1",
-        "browser.origin=https://friends.jomcgi.dev",
+        "browser.origin=https://grimoire.jomcgi.dev",
         *(f"workers.resume[{i}]={name}" for i, name in enumerate(sorted(RESUMED))),
     )
     assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 1

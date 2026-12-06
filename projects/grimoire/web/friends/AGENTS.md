@@ -3,7 +3,7 @@
 Scoped guidance for `projects/grimoire/web/friends`. The repo-root files
 still apply.
 
-The friends UI at `friends.jomcgi.dev/grimoire`: a client-only React app built
+The friends UI at the root of `grimoire.jomcgi.dev`: a client-only React app built
 from [Astryx](https://github.com/facebook/astryx) components. It is static
 files. The browser calls the Grimoire API directly; the gateway handles login.
 `projects/grimoire/ARCHITECTURE.md` records the migration plan.
@@ -90,10 +90,10 @@ pnpm theme            # recompile src/theme/sheet.* after editing sheetTheme.ts
   `findToast`.
 - **A Selector's listbox stays in the DOM while closed.** Tests use
   `chooseOption`.
-- **The app's base path is `GRIMOIRE_BASE`** (default `/grimoire/`). Paths
+- **The app's base path is `GRIMOIRE_BASE`** (default `/`). Paths
   in `src/app/paths.ts` are relative to it. Gateway paths such as sign-out are
   absolute and listed in `gateway`.
 - **Endpoints outside `/api/grimoire` use `requestJson`** from
-  `src/api/client.ts`: the join landing under `/grimoire/join` and the account
+  `src/api/client.ts`: the join landing under `/join` and the account
   API under `/api/auth/platform`.
 - **No server code.** No React Server Components, server actions or SSR.

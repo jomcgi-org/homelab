@@ -44,7 +44,7 @@ for path in \
 	/api/grimoire/campaigns \
 	/api/grimoire/feedback \
 	/internal/grimoire-chat/session \
-	/grimoire; do
+	/; do
 	grep -Fxq "$path" "$TEST_TMPDIR/routes"
 done
 

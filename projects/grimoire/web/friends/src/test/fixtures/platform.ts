@@ -73,7 +73,7 @@ export const platformInvitation = (
     recipient_label: "Juniper",
     status: "awaiting_delivery",
     expires_at: "2026-11-18T12:00:00+00:00",
-    delivery_reference: `/grimoire/platform?invitation_id=${id}`,
+    delivery_reference: `/platform?invitation_id=${id}`,
     ...overrides,
   };
 };

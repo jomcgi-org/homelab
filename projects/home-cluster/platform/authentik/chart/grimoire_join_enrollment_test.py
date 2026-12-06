@@ -206,7 +206,7 @@ def test_policy_allowlists_fields_and_pins_identity(run_policy):
     )
     assert context["user_type"] == "external" and context["user_path"] == "grimoire"
     assert "groups" not in context
-    assert context["redirect"] == "https://friends.jomcgi.dev/grimoire/join/accept"
+    assert context["redirect"] == "https://grimoire.jomcgi.dev/join/accept"
 
 
 @pytest.mark.parametrize(

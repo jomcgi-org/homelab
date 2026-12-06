@@ -21,7 +21,7 @@ describe("Grimoire landing", () => {
     ).toEqual([
       ["Watch a recorded chat", "/grimoire/chat"],
       ["Browse the library", "https://grimoire.jomcgi.dev/library"],
-      ["Explore the world", "https://grimoire.jomcgi.dev/world"],
+      ["Explore the world", "https://grimoire.jomcgi.dev/library/world"],
     ]);
   });
 

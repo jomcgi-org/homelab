@@ -91,7 +91,7 @@ export const SECTIONS: readonly Section[] = [
     group: "Apps",
     path: "/grimoire",
     // Not live until Joe approves the pitch and a replay transcript, and
-    // the live library answers at grimoire.jomcgi.dev (HOME-397). Until
+    // the live library answers at grimoire.jomcgi.dev/library (HOME-397). Until
     // then the build skips both pages, so nothing here is published.
     live: false,
     entries: ["grimoire.html", "grimoire/chat.html"],

@@ -22,7 +22,7 @@ workers:
 # Access.
 browser:
   # GRIMOIRE_BROWSER_ORIGIN: the one origin whose pages may present the
-  # session cookie, https://friends.jomcgi.dev on the lane. Empty, the API
+  # session cookie, https://grimoire.jomcgi.dev on the lane. Empty, the API
   # never treats the cookie as a credential.
   origin: ""
 

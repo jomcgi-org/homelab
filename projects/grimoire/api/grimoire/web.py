@@ -10,9 +10,11 @@ Every response is private, so a shared cache must never hold a copy. No edge
 gate is in front of this app yet: the bundle routes check no identity, and the
 bundle holds no campaign data.
 
-The live base is ``/grimoire`` on the friends subdomain (the "Page ownership"
-table of ARCHITECTURE.md). The bundle's default build uses that base, and a
-bundle built for another base fails at startup.
+The live base is the root of grimoire.jomcgi.dev (the "Page ownership" table
+of ARCHITECTURE.md). The bundle's default build uses that base, and a bundle
+built for another base fails at startup. The shell never answers a path under
+``/api``, ``/internal`` or ``/library``: the first two are the API's, and the
+public library takes ``/library`` on the same host later.
 """
 
 from __future__ import annotations
@@ -28,9 +30,12 @@ from fastapi.responses import FileResponse, Response
 
 logger = logging.getLogger("grimoire.web")
 
-BASE = "/grimoire"
+# The root, spelled as a prefix: "" + "/assets/...".
+BASE = ""
 
-_ASSET_BASE = re.compile(r'(?:src|href)="(/[A-Za-z0-9/_-]*/)assets/')
+_ASSET_BASE = re.compile(r'(?:src|href)="(/(?:[A-Za-z0-9_-]+/)*)assets/')
+# First path segments the shell never claims (see the module docstring).
+_NOT_APP = frozenset({"api", "internal", "library"})
 _ASSET_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 
 _STYLE_HASH = re.compile(r"^sha256-[A-Za-z0-9+/]{43}=$")
@@ -94,7 +99,10 @@ def dist_dir() -> Path:
 
 
 def web_base(index_html: str) -> str:
-    """The path prefix the bundle was built for, without a trailing slash."""
+    """The path prefix the bundle was built for, without a trailing slash.
+
+    A bundle built for the root gives "".
+    """
     match = _ASSET_BASE.search(index_html)
     if match is None:
         raise ValueError("index.html references no asset under a base path")
@@ -135,11 +143,11 @@ def build_router(directory: Path) -> APIRouter:
         # Nothing under assets/ is an app route, however the path is spelled.
         if path == "assets" or path.startswith("assets/"):
             raise HTTPException(404, "asset not found", headers=_PRIVATE)
-        # No app route starts with api/ or a slash, holds a backslash or NUL,
-        # or has a dot segment.
+        # No app route starts with a reserved segment or a slash, holds a
+        # backslash or NUL, or has a dot segment.
         if (
-            path == "api"
-            or path.startswith(("api/", "/"))
+            path.split("/", 1)[0] in _NOT_APP
+            or path.startswith("/")
             or "\\" in path
             or "\x00" in path
             or {".", ".."} & set(path.split("/"))
@@ -156,9 +164,9 @@ def build_router(directory: Path) -> APIRouter:
             raise HTTPException(404, "asset not found", headers=_PRIVATE)
         return FileResponse(path, headers=_ASSET_HEADERS)
 
-    router.add_api_route(base, shell, methods=["GET"])
+    router.add_api_route(base or "/", shell, methods=["GET"])
     router.add_api_route(f"{base}/{{path:path}}", shell, methods=["GET"])
-    logger.info("Serving the Grimoire web app at %s from %s", base, directory)
+    logger.info("Serving the Grimoire web app at %s/ from %s", base, directory)
     return router
 
 

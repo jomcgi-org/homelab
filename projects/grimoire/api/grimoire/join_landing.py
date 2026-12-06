@@ -1,6 +1,6 @@
 """The single-use invitation landing and its signed-in acceptance endpoints.
 
-``/grimoire/join`` is the one anonymous Grimoire route. The page it serves is
+``/join`` is the one anonymous Grimoire route. The page it serves is
 self-contained: no bundle, fonts or telemetry. Its script moves the invitation
 secret out of the URL fragment into an HttpOnly cookie scoped to this path, and
 from then on the browser only ever sees allowlisted metadata.
@@ -41,7 +41,7 @@ from grimoire.invitation_provider import AUTH_ORIGIN, FLOW_SLUG
 logger = logging.getLogger("monolith.grimoire.join_landing")
 
 JOIN_COOKIE = "grimoire-join-resume"
-JOIN_PATH = "/grimoire/join"
+JOIN_PATH = "/join"
 # Short resume window, with the invitation's expiry always checked on use.
 JOIN_COOKIE_MAX_AGE = 3600
 MAX_BODY_BYTES = 2048
@@ -327,7 +327,7 @@ def landing(
     nonce = base64.b64encode(secrets.token_bytes(18)).decode()
     script = _SCRIPT if enabled else _CLEAR_FRAGMENT
     resume = (
-        '<p><a href="/grimoire/join/accept">Sign in to continue</a></p>'
+        '<p><a href="/join/accept">Sign in to continue</a></p>'
         if sign_in
         else ""
     )
@@ -345,18 +345,18 @@ def landing(
         '<dt>Expires</dt><dd id="expires"></dd>'
         '<dt>Status</dt><dd id="link-status"></dd></dl></section>'
         '<div id="actions" hidden>'
-        '<a id="sign-in" class="button" href="/grimoire/join/accept">Sign in to accept</a>'
-        '<form id="enrollment" method="POST" action="/grimoire/join" hidden>'
+        '<a id="sign-in" class="button" href="/join/accept">Sign in to accept</a>'
+        '<form id="enrollment" method="POST" action="/join" hidden>'
         '<input type="hidden" name="action" value="enroll">'
         '<input id="enrollment-invitation" type="hidden" name="invitation_id">'
         "<p>New to Grimoire? Create an account with the invited email, then return here to accept.</p>"
         "<button>Create account</button></form></div>"
-        '<form method="POST" action="/grimoire/join">'
+        '<form method="POST" action="/join">'
         '<input type="hidden" name="action" value="cancel">'
         "<button>Close invitation</button></form>"
         "<noscript><p>JavaScript is needed to open the private part of this link. "
         "Enable it, then open the original invitation again.</p></noscript>"
-        f'{resume}<p><a href="/grimoire/join">Return to invitation</a></p></main>'
+        f'{resume}<p><a href="/join">Return to invitation</a></p></main>'
         f'<script nonce="{nonce}">{script}</script></body></html>'
     )
     return HTMLResponse(
