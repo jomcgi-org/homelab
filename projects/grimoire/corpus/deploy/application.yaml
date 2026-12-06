@@ -29,7 +29,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: grimoire-corpus
-    targetRevision: 0.1.5
+    targetRevision: 0.2.2
     helm:
       releaseName: grimoire-corpus
   destination:
