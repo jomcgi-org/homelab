@@ -211,7 +211,13 @@ def test_backend_accepts_the_cookie_from_the_friends_origin_only():
 
 def test_the_client_item_is_allowed_in_the_namespace():
     docs = render()
-    (item,) = [doc for doc in docs if doc["kind"] == "OnePasswordItem"]
+    # The chart also renders the GHCR pull Secret item; this is the client's.
+    (item,) = [
+        doc
+        for doc in docs
+        if doc["kind"] == "OnePasswordItem"
+        and doc["metadata"]["name"] == "grimoire-oidc-client"
+    ]
     admission = next(
         doc
         for doc in yaml.safe_load_all(
