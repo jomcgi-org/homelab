@@ -99,3 +99,29 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+# The Grimoire blueprints from the hub (HOME-1833): off by default, and
+# enabling them adds only their own ConfigMap keys.
+py_test(
+    name = "grimoire_join_enrollment_test",
+    srcs = ["grimoire_join_enrollment_test.py"],
+    data = [
+        ":chart",
+        "@multitool//tools/helm",
+    ],
+    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "grimoire_refresh_test",
+    srcs = ["grimoire_refresh_test.py"],
+    data = ["factory-blueprints/grimoire/grimoire-auth.yaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

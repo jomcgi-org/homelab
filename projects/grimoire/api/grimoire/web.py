@@ -6,8 +6,9 @@ rule: any path under its base that is not a built asset answers with
 read from the built ``index.html`` itself, so the server can never disagree
 with the bundle about where it lives.
 
-Every response is private. The friends gateway route gates each byte with the
-OIDC session, so a shared cache must never hold a copy.
+Every response is private, so a shared cache must never hold a copy. No edge
+gate is in front of this app yet: the bundle routes check no identity, and the
+bundle holds no campaign data.
 
 The live base is ``/grimoire`` on the friends subdomain (the "Page ownership"
 table of ARCHITECTURE.md). The bundle's default build uses that base, and a

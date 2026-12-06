@@ -24,4 +24,24 @@ data:
   {{ base $path }}: |
 {{ $.Files.Get $path | indent 4 }}
 {{- end }}
+{{- /* Grimoire (HOME-1833) renders only when grimoire.enabled is set. */}}
+{{- with .Values.grimoire }}
+{{- if .enabled }}
+{{- $content := $.Files.Get "factory-blueprints/grimoire/grimoire-auth.yaml" }}
+{{- if .managementProfile }}
+{{- $content = replace "        # PLATFORM_PROFILE_MAPPING" "        - !KeyOf platform-profile" $content }}
+{{- $content = replace "entries:\n" (printf "entries:\n%s\n" ($.Files.Get "factory-blueprints/grimoire/optional/grimoire-management-profile.yaml")) $content }}
+{{- end }}
+{{- if .discordSource }}
+{{- $content = replace "      # DISCORD_AUTHENTICATION_FLOW" "      authentication_flow: !KeyOf discord-authentication" $content }}
+{{- $content = replace "entries:\n" (printf "entries:\n%s\n" ($.Files.Get "factory-blueprints/grimoire/optional/grimoire-discord-source.yaml")) $content }}
+{{- end }}
+  grimoire-auth.yaml: |
+{{ $content | indent 4 }}
+{{- if .linkEnrollment }}
+  grimoire-link-enrollment.yaml: |
+{{ $.Files.Get "factory-blueprints/grimoire/optional/grimoire-link-enrollment.yaml" | indent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
