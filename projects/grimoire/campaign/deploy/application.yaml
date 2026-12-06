@@ -31,7 +31,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: grimoire-campaign
-    targetRevision: 0.1.9
+    targetRevision: 0.1.14
     helm:
       releaseName: grimoire-campaign
   destination:
