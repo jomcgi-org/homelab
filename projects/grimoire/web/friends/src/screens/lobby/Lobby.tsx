@@ -32,6 +32,7 @@ export function Lobby() {
       eyebrow="Grimoire"
       actions={
         <>
+          <Button label="Explore the books" href={paths.explore()} />
           <Button label="Character sheets" href={paths.sheets()} />
           <Button label="Roadmap" href={paths.roadmap} />
           {lobby.data?.can_administer_accounts && (

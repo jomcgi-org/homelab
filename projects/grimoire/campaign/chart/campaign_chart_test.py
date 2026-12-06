@@ -252,6 +252,15 @@ def test_the_api_runs_as_grimoire_api_with_its_login():
     assert env["DATABASE_URL"]["value"].startswith("postgresql+psycopg://grimoire_api:")
     names = list(env)
     assert names.index("DATABASE_PASSWORD") < names.index("DATABASE_URL")
+    # The corpus explorer reads as the SELECT-only login.
+    assert env["CORPUS_DATABASE_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": "grimoire-corpus-login",
+        "key": "password",
+    }
+    assert env["CORPUS_DATABASE_URL"]["value"].startswith(
+        "postgresql+psycopg://grimoire_corpus:"
+    )
+    assert names.index("CORPUS_DATABASE_PASSWORD") < names.index("CORPUS_DATABASE_URL")
     assert container["envFrom"] == [
         {"secretRef": {"name": "grimoire-campaign-s3"}},
         {"prefix": "DERIVATIVES_", "secretRef": {"name": "grimoire-derivatives-s3"}},

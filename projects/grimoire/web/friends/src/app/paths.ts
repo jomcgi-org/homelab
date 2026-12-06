@@ -17,6 +17,26 @@ export const paths = {
   roadmap: "/roadmap",
   entity: (campaignId: string, entityId: string) =>
     `/campaigns/${campaignId}/entities/${entityId}`,
+  /** The corpus graph; each option is kept in the query string. */
+  explore: (
+    options: { scope?: string; lens?: string; focus?: string } = {},
+  ) => {
+    const query = new URLSearchParams(
+      Object.entries(options).filter(
+        (entry): entry is [string, string] => !!entry[1],
+      ),
+    ).toString();
+    return query ? `/explore?${query}` : "/explore";
+  },
+  corpusBooks: "/explore/books",
+  corpusBook: (bookId: string) =>
+    `/explore/books/${encodeURIComponent(bookId)}`,
+  corpusAdventure: (adventureId: string) =>
+    `/explore/adventures/${encodeURIComponent(adventureId)}`,
+  corpusEntity: (entityId: string) =>
+    `/explore/entities/${encodeURIComponent(entityId)}`,
+  corpusChunk: (chunkId: string) =>
+    `/explore/chunks/${encodeURIComponent(chunkId)}`,
 };
 
 /** The gateway serves these itself; they are full page navigations. */

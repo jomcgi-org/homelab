@@ -398,6 +398,7 @@ def test_prefixes_match_whole_segments():
         "/api/grimoire/campaigns",
         "/api/grimoire/invitations",
         "/api/grimoire/feedback",
+        "/api/grimoire/corpus",
     )
     assert BROWSER_API_PREFIXES[: len(GRIMOIRE_API_PREFIXES)] == GRIMOIRE_API_PREFIXES
     assert is_browser_path("/api/grimoire/campaigns/abc/notes")
@@ -669,7 +670,7 @@ def test_every_route_refuses_a_request_without_identity(campaign_browser, monkey
                 path,
             )
             audited += 1
-    assert audited == 88
+    assert audited == 101  # 13 of them are the corpus explorer reads.
     assert browser.table.exec(select(AppUser)).all() == []
 
 

@@ -63,7 +63,7 @@ recalling an API.
 | `src/api/`            | `client.ts`, the generated `schema.ts`, one module per area |
 | `src/app/`            | Providers, `Page`, `Loaded`, `useAction`, sign-in state     |
 | `src/screens/<name>/` | One directory per route                                     |
-| `src/<feature>/`      | Panels shared across screens: `handouts`, `inventory`, `journal`, `knowledge`, `notes`, `turns`, `voices` |
+| `src/<feature>/`      | Panels shared across screens: `explore`, `handouts`, `inventory`, `journal`, `knowledge`, `notes`, `turns`, `voices` |
 | `src/lib/`            | Framework-free logic with its own tests                     |
 | `src/theme/`          | `sheetTheme.ts` and its compiled output                     |
 | `src/test/`           | Fixture backend, fixtures, test entry                       |

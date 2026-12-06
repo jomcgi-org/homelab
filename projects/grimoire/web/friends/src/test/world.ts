@@ -6,6 +6,7 @@
  */
 import type { OtherRoutes, Routes } from "./backend";
 import { characters, invitation, lobby, members } from "./fixtures";
+import { corpusRoutes } from "./fixtures/corpus";
 import { sessionRoutes } from "./fixtures/session";
 import { feedbackRoutes } from "./fixtures/feedback";
 import { handoutsRoutes } from "./fixtures/handouts";
@@ -26,6 +27,7 @@ export const world: Routes = {
     { ...invitation, invitee_email: "wren@example.test" },
   ],
   "GET /campaigns/{campaign_id}/join-links": { status: 503 },
+  ...corpusRoutes,
   ...sessionRoutes,
   ...feedbackRoutes,
   ...handoutsRoutes,

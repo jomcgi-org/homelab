@@ -16,6 +16,8 @@ GRIMOIRE_API_PREFIXES = (
     "/api/grimoire/campaigns",
     "/api/grimoire/invitations",
     "/api/grimoire/feedback",
+    # The corpus explorer (grimoire.corpus_friends): each route checks identity.
+    "/api/grimoire/corpus",
 )
 
 # Everything the gateway routes to the API port from the friends lane: the
