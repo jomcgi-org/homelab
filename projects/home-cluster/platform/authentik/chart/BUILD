@@ -120,8 +120,5 @@ py_test(
     name = "grimoire_refresh_test",
     srcs = ["grimoire_refresh_test.py"],
     data = ["factory-blueprints/grimoire/grimoire-auth.yaml"],
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pyyaml"],
 )
