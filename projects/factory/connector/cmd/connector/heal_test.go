@@ -297,6 +297,8 @@ tests:
     values: '1x15'
   - series: 'cnpg_quiescence_pending{%[1]s,session="young",executor="one"}'
     values: '_x10 1x5'
+  - series: 'cnpg_quiescence_pending{%[1]s}'
+    values: '0x15'
   promql_expr_test:
   - expr: '%[2]s'
     eval_time: 15m
@@ -310,8 +312,36 @@ tests:
       value: 0
     - labels: '{%[1]s,session="young",executor="one"}'
       value: 0
+    - labels: '{%[1]s}'
+      value: 0
 `, labels, wedgedClaimQuery(), presentClaimQuery())
 	file := filepath.Join(t.TempDir(), "claims.yml")
+	if err := os.WriteFile(file, []byte(suite), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(promtoolPath(t), "test", "rules", file).CombinedOutput(); err != nil {
+		t.Fatalf("promtool: %v: %s", err, output)
+	}
+}
+
+// A stale sample drops the sentinel with the claims, so promPresent reports
+// no data instead of "claim gone".
+func TestPresentClaimQueryDropsAStaleSample(t *testing.T) {
+	labels := `job="cnpg",namespace="kagent-pg",cluster="kagent-pg"`
+	suite := fmt.Sprintf(`evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: 'cnpg_quiescence_pending{%[1]s,session="old",executor="one"}'
+    values: '1x10'
+  - series: 'cnpg_quiescence_pending{%[1]s}'
+    values: '0x10'
+  promql_expr_test:
+  - expr: '%[2]s'
+    eval_time: 15m
+    exp_samples: []
+`, labels, presentClaimQuery())
+	file := filepath.Join(t.TempDir(), "stale.yml")
 	if err := os.WriteFile(file, []byte(suite), 0o600); err != nil {
 		t.Fatal(err)
 	}

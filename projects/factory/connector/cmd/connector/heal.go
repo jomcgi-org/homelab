@@ -73,10 +73,13 @@ func wedgedClaimQuery() string {
 		strings.TrimSuffix(healAfter.String(), "0s") + " == 1)"
 }
 
-// presentClaimQuery selects every claim in a fresh sample, of any age.
+// presentClaimQuery selects every claim in a fresh sample, of any age, and
+// the exporter's sentinel row (no session, value 0). The sentinel proves the
+// sample is fresh, so an empty claim set means "no claims", not "no data".
 func presentClaimQuery() string {
 	const metric = `cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg",cluster="kagent-pg"}`
-	return "(time() - timestamp(" + metric + ") < 35) and (" + metric + " == 1)"
+	return "(time() - timestamp(" + metric + ") < 35) and (" + metric + " == 1 or " +
+		strings.Replace(metric, "}", `,session=""}`, 1) + ")"
 }
 
 // healClaim is one kagent quiescence claim: a session and the claim's executor.
@@ -305,8 +308,16 @@ func promPresent(ctx context.Context) (map[healClaim]bool, error) {
 		return nil, errors.New("present claim query failed")
 	}
 	out := map[healClaim]bool{}
+	fresh := false
 	for _, row := range rows {
+		if row["session"] == "" {
+			fresh = true
+			continue
+		}
 		out[healClaim{row["session"], row["executor"]}] = true
+	}
+	if !fresh {
+		return nil, errors.New("claim sample is stale")
 	}
 	return out, nil
 }
