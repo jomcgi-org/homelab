@@ -296,3 +296,39 @@ func TestTriageDelegateRecordsPending(t *testing.T) {
 		t.Fatalf("results = %v", results)
 	}
 }
+
+// Refused delegates (here: targets missing from the index) never trip the
+// observe hold: a full pool or an untrusted author is not a model error.
+func TestTriageDelegateRefusalsDoNotHold(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"delegate", "rank"}
+	v.e = v.engine("triage-delegate-hold")
+	for i := 0; i < 4; i++ {
+		var actions []string
+		for n := int64(1); n <= 3; n++ {
+			v.its.issues[n] = &itsaplan.Issue{ID: n, ProjectID: 1, Identifier: fmt.Sprintf("HOME-%d", n), ColumnID: 1, Description: doneWhen}
+			actions = append(actions, fmt.Sprintf(`{"op":"delegate","args":{},"target":"HOME-%d","reason":"ready"}`, n))
+		}
+		actions = append(actions, `{"op":"rank","target":"HOME","args":{"order":["HOME-1"]},"reason":"first"}`)
+		if _, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES ($1,'smoke','{"Board":{"HOME-1":{"key":"HOME-1"},"HOME-2":{"key":"HOME-2"},"HOME-3":{"key":"HOME-3"}}}',$2)`,
+			fmt.Sprint(i), `{"actions":[`+strings.Join(actions, ",")+`],"proposals":[],"cards":[]}`); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			v.tick(v.e)
+		}
+		if _, err := v.st.DB.Exec("UPDATE planner_run SET finished_at=now() WHERE finished_at IS NULL"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var refused int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_action WHERE op='delegate' AND result='refused'`).Scan(&refused); err != nil || refused != 12 {
+		t.Fatalf("refused delegates = %d err=%v", refused, err)
+	}
+	var held bool
+	var streak int
+	if err := v.st.DB.QueryRow("SELECT triage_observe,triage_refusal_streak FROM planner_schedule WHERE name='smoke'").Scan(&held, &streak); err != nil || held || streak != 0 {
+		t.Fatalf("held=%v streak=%d err=%v", held, streak, err)
+	}
+}
