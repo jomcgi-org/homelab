@@ -17,7 +17,7 @@ except ImportError:
     # Without the instrumentation package no HTTP telemetry exists to suppress.
     from contextlib import nullcontext as suppress_http_instrumentation
 
-AUTH_ORIGIN = "https://auth.jomcgi.dev"
+AUTH_ORIGIN = os.getenv("GRIMOIRE_AUTH_ORIGIN", "https://auth.jomcgi.dev").rstrip("/")
 FLOW_SLUG = "grimoire-link-enrollment"
 
 

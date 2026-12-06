@@ -448,7 +448,28 @@ exports_files(
     )
     for name in [
         "acl_test",
+        "character_facts_test",
+        "fact_extraction_route_test",
+        "play_embeddings_test",
         "route_inventory_test",
         "router_test",
+        "transcripts_test",
     ]
 ]
+
+py_test(
+    name = "off_switches_test",
+    srcs = [
+        "off_switches_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "//projects/grimoire/api/auth",
+        "@pip//fastapi",
+        "@pip//httpx",
+        "@pip//pytest",
+        "@pip//sqlalchemy",
+        "@pip//sqlmodel",
+    ],
+)
