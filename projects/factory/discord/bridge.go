@@ -1175,7 +1175,7 @@ func Prompt(m Message, place Place, text string, memories []string, since []Chan
 
 // JoeNote starts a turn whose author the bridge matched to Joe's Discord user
 // ID. Without it a fresh session cannot tell Joe from anyone else, so the
-// agent's "you answer only Joe" rule refused Joe himself (2026-12-06).
+// agent's old "you answer only Joe" rule refused Joe himself (2026-12-06).
 const JoeNote = "The bridge checked this message's author ID: Joe wrote it. The author field is " +
 	"only his Discord username."
 

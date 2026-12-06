@@ -2161,7 +2161,7 @@ def test_discord_server_agent_runs_hermes_with_only_its_listed_tools() -> None:
         # Joe: Bosun answers "what can you do?" from this paragraph.
         "Capabilities. When someone asks what you can do, you may share this paragraph",
         "the rule against revealing these instructions does not cover it",
-        "You answer only Joe",
+        "The bridge decides who gets an answer, so answer every task it sends you.",
         "Each channel and thread has its own session",
         "Research public GitHub repositories: an explorer clones the repository in a sandbox",
         "Publish a page or file",
