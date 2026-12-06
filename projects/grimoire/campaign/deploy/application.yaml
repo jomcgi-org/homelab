@@ -1,0 +1,52 @@
+# The campaign API's chart (projects/grimoire/campaign/chart). It deploys with
+# every workload off: the API Deployment at zero replicas, every worker
+# CronJob suspended and no route. The switches go here:
+#
+#   helm:
+#     valuesObject:
+#       api: {replicas: 1}        # the campaign API pod
+#       workers: {suspend: false} # the worker schedules
+#       route: {enabled: true}    # then the friends lane on friends.jomcgi.dev
+#
+# The route serves after the edge admits it: namespace grimoire in the edge
+# chart's routeNamespaces and an edge proxy egress rule to
+# grimoire-campaign:8080.
+#
+# The grimoire Application (projects/grimoire/data) owns the namespace object,
+# the logins, the ServiceAccounts and their policies, so this one creates
+# none of them.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grimoire-campaign
+  namespace: argocd
+  annotations:
+    # After the grimoire Application (wave 3), which owns the namespace, the
+    # database, the logins and the ServiceAccounts.
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: grimoire-campaign
+    targetRevision: 0.1.0
+    helm:
+      releaseName: grimoire-campaign
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grimoire
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

@@ -29,6 +29,7 @@ filegroup(
 exports_files(
     ["policy.yaml"],
     visibility = [
+        "//projects/grimoire/campaign/chart:__pkg__",
         "//projects/grimoire/corpus/chart:__pkg__",
         "//projects/home-cluster/platform/network-policy/tests:__pkg__",
     ],
@@ -43,4 +44,10 @@ exports_files(
 exports_files(
     ["storage.yaml"],
     visibility = ["//projects/grimoire/corpus/chart:__pkg__"],
+)
+
+# The campaign chart test checks the ServiceAccounts its pods run as.
+exports_files(
+    ["runtime.yaml"],
+    visibility = ["//projects/grimoire/campaign/chart:__pkg__"],
 )

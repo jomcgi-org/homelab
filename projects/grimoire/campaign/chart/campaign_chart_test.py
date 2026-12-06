@@ -1,0 +1,303 @@
+"""Pin the campaign chart: every workload off, one identity for each role."""
+
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+import yaml
+
+from grimoire.jobs_main import COMMANDS
+
+CHART = Path(__file__).resolve().parent
+REPO = CHART.parents[3]
+DIGEST = "sha256:" + "0" * 64
+API = "grimoire-campaign"
+WORKERS = {
+    "grimoire-embed-play",
+    "grimoire-redact-transcripts",
+    "grimoire-load-chunks",
+    "grimoire-extract-facts",
+    "grimoire-extract-entities",
+    "grimoire-verify-entities",
+    "grimoire-backfill-hierarchy",
+}
+
+
+def peer(labels, port):
+    return frozenset(labels.items()), port
+
+
+EDGE = peer(
+    {
+        "k8s:io.kubernetes.pod.namespace": "edge",
+        "gateway.envoyproxy.io/owning-gateway-name": "edge",
+        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+    },
+    "8080",
+)
+DATABASE = peer(
+    {"k8s:io.kubernetes.pod.namespace": "grimoire", "cnpg.io/cluster": "grimoire"},
+    "5432",
+)
+GARAGE = peer(
+    {"k8s:io.kubernetes.pod.namespace": "garage", "app.kubernetes.io/name": "garage"},
+    "3900",
+)
+AUTHENTIK = peer(
+    {
+        "k8s:io.kubernetes.pod.namespace": "authentik",
+        "app.kubernetes.io/name": "authentik",
+        "app.kubernetes.io/component": "server",
+    },
+    "9000",
+)
+
+
+def helm(*values):
+    command = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "grimoire-campaign",
+        str(CHART),
+        "--namespace",
+        "grimoire",
+        "--set",
+        f"image.digest={DIGEST}",
+    ]
+    for value in values:
+        command += ["--set", value]
+    return subprocess.run(command, capture_output=True, text=True, timeout=120)
+
+
+def render(*values):
+    result = helm(*values)
+    assert result.returncode == 0, result.stderr
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+def by_kind(docs, kind):
+    return {doc["metadata"]["name"]: doc for doc in docs if doc["kind"] == kind}
+
+
+def kinds(docs):
+    return sorted((doc["kind"], doc["metadata"]["name"]) for doc in docs)
+
+
+def peers(rules, selectors):
+    reached = set()
+    for rule in rules:
+        assert set(rule) == {selectors, "toPorts"}, rule
+        ports = [port for entry in rule["toPorts"] for port in entry["ports"]]
+        assert len(ports) == 1, rule
+        assert ports[0]["protocol"] == "TCP", rule
+        reached |= {
+            peer(selector["matchLabels"], ports[0]["port"])
+            for selector in rule[selectors]
+        }
+    return reached
+
+
+def test_the_default_render_starts_no_pod_and_routes_nothing():
+    docs = render()
+    assert kinds(docs) == sorted(
+        [("Deployment", API), ("Service", API), ("CiliumNetworkPolicy", API)]
+        + [("CronJob", name) for name in WORKERS]
+        + [("CiliumNetworkPolicy", name) for name in WORKERS]
+    )
+    assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 0
+    for name, cronjob in by_kind(docs, "CronJob").items():
+        assert cronjob["spec"]["suspend"] is True, name
+    # No secret item, no ServiceAccount and no route of its own.
+    assert not {"OnePasswordItem", "Secret", "ServiceAccount", "HTTPRoute"} & {
+        doc["kind"] for doc in docs
+    }
+
+
+def test_the_deployed_application_sets_no_switch():
+    application = yaml.safe_load(
+        (REPO / "projects/grimoire/campaign/deploy/application.yaml").read_text()
+    )
+    source = application["spec"]["source"]
+    assert source["chart"] == "grimoire-campaign"
+    assert source["helm"] == {"releaseName": "grimoire-campaign"}
+    assert application["spec"]["destination"]["namespace"] == "grimoire"
+    # The grimoire Application owns the namespace object.
+    policy = application["spec"]["syncPolicy"]
+    assert "managedNamespaceMetadata" not in policy
+    assert "CreateNamespace=true" not in policy["syncOptions"]
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    assert values["api"]["replicas"] == 0
+    assert values["workers"]["suspend"] is True
+    assert values["route"]["enabled"] is False
+
+
+def test_the_switches_turn_the_workloads_on():
+    docs = render("api.replicas=2", "workers.suspend=false")
+    assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 2
+    assert {
+        cronjob["spec"]["suspend"] for cronjob in by_kind(docs, "CronJob").values()
+    } == {False}
+
+
+def test_suspend_must_be_a_boolean():
+    result = helm("workers.suspend=yes")
+    assert result.returncode != 0
+    assert "workers.suspend must be a boolean" in result.stderr
+
+
+def test_the_feature_switches_are_off():
+    (container,) = by_kind(render(), "Deployment")[API]["spec"]["template"]["spec"][
+        "containers"
+    ]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    for name in (
+        "GRIMOIRE_CHAT_ENABLED",
+        "GRIMOIRE_FACT_EXTRACTION_ENABLED",
+        "GRIMOIRE_TRANSCRIPT_ENABLED",
+        "GRIMOIRE_INVITATION_ENROLLMENT_ENABLED",
+        "GRIMOIRE_CREATION_RESTRICTION_ENABLED",
+        "PLATFORM_AUTH_ENFORCEMENT_ENABLED",
+    ):
+        assert env[name] == "false", name
+    # The open issuer decision keeps the hub's values.
+    assert env["GRIMOIRE_AUTH_ISSUER"] == (
+        "https://auth.jomcgi.dev/application/o/grimoire/"
+    )
+    assert env["GRIMOIRE_AUTH_ORIGIN"] == "https://auth.jomcgi.dev"
+
+
+def test_the_api_runs_as_grimoire_api_with_its_login():
+    deployment = by_kind(render(), "Deployment")[API]
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "grimoire-api"
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    assert container["image"] == (
+        f"ghcr.io/jomcgi/homelab/projects/grimoire/campaign@{DIGEST}"
+    )
+    assert "args" not in container and "command" not in container
+    env = {item["name"]: item for item in container["env"]}
+    assert env["DATABASE_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": "grimoire-api-login",
+        "key": "password",
+    }
+    assert env["DATABASE_URL"]["value"].startswith("postgresql+psycopg://grimoire_api:")
+    names = list(env)
+    assert names.index("DATABASE_PASSWORD") < names.index("DATABASE_URL")
+    assert container["envFrom"] == [
+        {"secretRef": {"name": "grimoire-api-s3"}},
+        {"prefix": "DERIVATIVES_", "secretRef": {"name": "grimoire-derivatives-s3"}},
+    ]
+    rendered = yaml.safe_dump(deployment)
+    for name in ("grimoire-worker-login", "grimoire-worker-s3"):
+        assert name not in rendered
+
+
+@pytest.mark.parametrize("name", sorted(WORKERS))
+def test_each_worker_runs_one_job_as_grimoire_worker(name):
+    cronjob = by_kind(render(), "CronJob")[name]
+    pod = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "grimoire-worker"
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    assert container["image"] == (
+        f"ghcr.io/jomcgi/homelab/projects/grimoire/campaign@{DIGEST}"
+    )
+    # serve.py hands "jobs <command>" to grimoire.jobs_main.
+    assert container["args"][:2] == ["jobs", name]
+    assert name in COMMANDS
+    env = {item["name"]: item for item in container["env"]}
+    assert env["DATABASE_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": "grimoire-worker-login",
+        "key": "password",
+    }
+    assert env["DATABASE_URL"]["value"].startswith(
+        "postgresql+psycopg://grimoire_worker:"
+    )
+    assert container["envFrom"] == [{"secretRef": {"name": "grimoire-worker-s3"}}]
+    # No model credential, inference or embedding endpoint (HOME-1836).
+    assert not {"EMBEDDING_URL", "OPENROUTER_API_KEY"} & set(env)
+    assert not [key for key in env if key.endswith("_API_KEY")]
+    rendered = yaml.safe_dump(cronjob)
+    for secret in ("grimoire-api-login", "grimoire-api-s3"):
+        assert secret not in rendered
+
+
+def test_fact_extraction_claims_nothing():
+    cronjob = by_kind(render(), "CronJob")["grimoire-extract-facts"]
+    (container,) = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"][
+        "containers"
+    ]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["GRIMOIRE_FACT_LIMIT"] == "0"
+
+
+def test_the_verifier_only_reports():
+    cronjob = by_kind(render(), "CronJob")["grimoire-verify-entities"]
+    (container,) = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"][
+        "containers"
+    ]
+    assert container["args"] == ["jobs", "grimoire-verify-entities", "--dry-run"]
+
+
+def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
+    docs = render()
+    policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
+    assert policy["endpointSelector"] == {
+        "matchLabels": {"app.kubernetes.io/name": API}
+    }
+    assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
+    assert peers(policy["ingress"], "fromEndpoints") == {EDGE}
+    assert peers(policy["egress"], "toEndpoints") == {DATABASE, GARAGE, AUTHENTIK}
+
+
+@pytest.mark.parametrize("name", sorted(WORKERS))
+def test_each_worker_policy_admits_nothing_and_reaches_only_storage(name):
+    policy = by_kind(render(), "CiliumNetworkPolicy")[name]["spec"]
+    assert policy["endpointSelector"] == {
+        "matchLabels": {"app.kubernetes.io/name": name}
+    }
+    assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
+    assert "ingress" not in policy
+    assert peers(policy["egress"], "toEndpoints") == {DATABASE, GARAGE}
+
+
+def test_no_policy_widens_to_the_world():
+    for name, policy in by_kind(render(), "CiliumNetworkPolicy").items():
+        assert "annotations" not in policy["metadata"], name
+        text = yaml.safe_dump(policy["spec"])
+        for word in ("world", "toCIDR", "toEntities", "toFQDNs", "0.0.0.0"):
+            assert word not in text, name
+
+
+def test_the_service_account_policies_exist_and_separate_the_roles():
+    shared = by_kind(
+        [
+            doc
+            for doc in yaml.safe_load_all(
+                (REPO / "projects/grimoire/data/resources/policy.yaml").read_text()
+            )
+            if doc
+        ],
+        "CiliumNetworkPolicy",
+    )
+    for account in ("grimoire-api", "grimoire-worker"):
+        assert shared[account]["spec"]["endpointSelector"] == {
+            "matchLabels": {"io.cilium.k8s.policy.serviceaccount": account}
+        }
+    accounts = [
+        doc["metadata"]["name"]
+        for doc in yaml.safe_load_all(
+            (REPO / "projects/grimoire/data/resources/runtime.yaml").read_text()
+        )
+        if doc and doc["kind"] == "ServiceAccount"
+    ]
+    assert {"grimoire-api", "grimoire-worker"} <= set(accounts)
+
+
+@pytest.mark.parametrize("digest", ["", "latest", "sha256:abc"])
+def test_a_render_needs_a_built_digest(digest):
+    result = helm(f"image.digest={digest}")
+    assert result.returncode != 0
+    assert "image.digest" in result.stderr

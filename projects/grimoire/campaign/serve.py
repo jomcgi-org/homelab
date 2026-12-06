@@ -1,0 +1,36 @@
+"""Serve the Grimoire campaign API, or run one Grimoire job.
+
+``serve`` with no argument runs the campaign app (``grimoire.app_campaign``)
+under uvicorn. ``serve jobs <command>`` runs one job of
+``grimoire.jobs_main`` and exits, so the API and the workers share one image.
+``serve --check`` imports the app, prints its route paths and exits. The
+image test runs it, so a missing dependency fails the build and not the pod.
+"""
+
+import sys
+
+PORT = 8080
+
+
+def main(argv):
+    if argv[:1] == ["jobs"]:
+        from grimoire.jobs_main import main as jobs
+
+        raise SystemExit(jobs(argv[1:]))
+
+    from grimoire.app_campaign import app
+
+    if argv == ["--check"]:
+        for path in sorted({route.path for route in app.routes}):
+            print(path)
+        return
+    if argv:
+        raise SystemExit(f"usage: serve [--check | jobs <command>], got {argv}")
+
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=PORT, server_header=False)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
