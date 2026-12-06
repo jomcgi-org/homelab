@@ -751,8 +751,8 @@ func TestTriageResultProcessingNeedsNoExternalClient(t *testing.T) {
 		}
 	}
 	var observed int
-	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_action JOIN planner_run USING(run_id) WHERE itsaplan_run_id=900 AND result='observed' AND processed`).Scan(&observed); err != nil || observed != 1 {
-		t.Fatalf("observed %d: %v", observed, err)
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_action JOIN planner_run USING(run_id) WHERE itsaplan_run_id=900 AND result='pending' AND processed`).Scan(&observed); err != nil || observed != 1 {
+		t.Fatalf("pending %d: %v", observed, err)
 	}
 }
 

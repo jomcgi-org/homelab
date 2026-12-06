@@ -209,16 +209,25 @@ func (e *Engine) admitCriteria(ctx context.Context, r *store.Run, b *Binding, is
 			if err != nil {
 				return false, e.admissionFailure(ctx, r, criteriaReason, err)
 			}
-			if project != nil && issue.ProjectID > 0 && project.Project.ID == issue.ProjectID && project.Project.Key == b.ItsaplanProject {
-				for _, a := range project.Assignees {
-					if a.UserID == authors[1] && a.Kind == "member" && (a.Username == "joe" || a.Username == "joesessions") {
-						return true, nil
-					}
-				}
+			if project != nil && issue.ProjectID > 0 && project.Project.ID == issue.ProjectID && project.Project.Key == b.ItsaplanProject &&
+				trustedWriter(project, authors[1]) {
+				return true, nil
 			}
 		}
 	}
 	return false, e.holdAdmission(ctx, r, criteriaReason, []admissionNotice{{key: fmt.Sprintf("comment/admission/criteria/%d", r.ID), issueID: issue.ID, body: criteriaReason}})
+}
+
+// trustedWriter reports whether userID is a project member whose issue text
+// a coder may receive: joe or joesessions (triage.md "Allowlist"). Never
+// resolve an agent with the same name.
+func trustedWriter(project *itsaplan.Project, userID string) bool {
+	for _, a := range project.Assignees {
+		if userID != "" && a.UserID == userID && a.Kind == "member" && (a.Username == "joe" || a.Username == "joesessions") {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) admissionColumns(ctx context.Context, r *store.Run, project string) ([]itsaplan.Column, error) {

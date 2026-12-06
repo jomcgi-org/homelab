@@ -82,7 +82,7 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
-	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.digestTriage} {
+	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.applyTriageDelegate, e.digestTriage} {
 		if err := step(ctx); err != nil {
 			if fatal(err) {
 				return err
