@@ -326,11 +326,7 @@ def landing(
 ) -> HTMLResponse:
     nonce = base64.b64encode(secrets.token_bytes(18)).decode()
     script = _SCRIPT if enabled else _CLEAR_FRAGMENT
-    resume = (
-        '<p><a href="/join/accept">Sign in to continue</a></p>'
-        if sign_in
-        else ""
-    )
+    resume = '<p><a href="/join/accept">Sign in to continue</a></p>' if sign_in else ""
     page = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
