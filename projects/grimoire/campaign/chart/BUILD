@@ -1,3 +1,6 @@
+# Hand-written: two tests import the grimoire package, which gazelle cannot
+# resolve from here.
+# gazelle:ignore
 load("//bazel/helm:defs.bzl", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
