@@ -28,6 +28,9 @@ const CampaignJournal = lazy(() =>
 const Grants = lazy(() =>
   import("./screens/grants/Grants").then((m) => ({ default: m.Grants })),
 );
+const Prep = lazy(() =>
+  import("./screens/prep/Prep").then((m) => ({ default: m.Prep })),
+);
 const Entity = lazy(() =>
   import("./screens/entity/Entity").then((m) => ({ default: m.Entity })),
 );
@@ -127,6 +130,7 @@ export function App() {
               <Route path="notes" element={<Notes />} />
               <Route path="journal" element={<CampaignJournal />} />
               <Route path="grants" element={<Grants />} />
+              <Route path="prep" element={<Prep />} />
               <Route path="entities/:entityId" element={<Entity />} />
             </Route>
             <Route path="*" element={<NotFound />} />

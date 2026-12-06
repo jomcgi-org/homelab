@@ -15,6 +15,7 @@ import { joinOther } from "./fixtures/join";
 import { journalRoutes } from "./fixtures/journal";
 import { knowledgeRoutes } from "./fixtures/knowledge";
 import { notesRoutes } from "./fixtures/notes";
+import { prepRoutes } from "./fixtures/prep";
 import { platformOther } from "./fixtures/platform";
 import { sheetsRoutes } from "./fixtures/sheets";
 import { turnsRoutes } from "./fixtures/turns";
@@ -35,6 +36,7 @@ export const world: Routes = {
   ...journalRoutes,
   ...knowledgeRoutes,
   ...notesRoutes,
+  ...prepRoutes,
   ...sheetsRoutes,
   ...turnsRoutes,
 };

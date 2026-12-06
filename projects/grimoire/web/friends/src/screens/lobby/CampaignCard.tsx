@@ -58,6 +58,9 @@ export function CampaignCard({
           />
           <Button label="Notes" href={paths.notes(campaign.id)} />
           <Button label="Journal" href={paths.journal(campaign.id)} />
+          {dm && (
+            <Button label="Adventure prep" href={paths.prep(campaign.id)} />
+          )}
         </HStack>
         {dm && (
           <Collapsible
