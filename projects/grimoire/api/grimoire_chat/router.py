@@ -486,6 +486,17 @@ async def _turn_stream(
             completion_tokens,
             usage.estimated if usage else True,
         )
+    except inference.InferenceError:
+        # The endpoint is unset, unreachable or refused (for example a credential
+        # over plain http). The user message stays persisted; no turn is charged.
+        logger.exception("grimoire_chat.message.inference_error session=%s", session.id)
+        yield format_sse(
+            "error",
+            {
+                "code": "inference_unavailable",
+                "message": "Chat inference is unavailable. Please try again later.",
+            },
+        )
     except Exception:
         # Never surface internals; the user message stays persisted but no turn is
         # recorded (a failed generation is not charged a turn).
