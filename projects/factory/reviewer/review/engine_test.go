@@ -5771,8 +5771,9 @@ func TestPriorStateReplayRetriesRateLimit(t *testing.T) {
 
 type historyProbe struct {
 	GitHub
-	calls  int
-	failed bool
+	calls     int
+	failed    bool
+	truncated bool
 }
 
 func (p *historyProbe) PullRequestHeads(context.Context, string, int, github.CheckRunFilter) (*github.HeadHistory, error) {
@@ -5780,7 +5781,7 @@ func (p *historyProbe) PullRequestHeads(context.Context, string, int, github.Che
 	if p.failed {
 		return nil, errors.New("history unavailable")
 	}
-	return &github.HeadHistory{HeadSHA: shaA}, nil
+	return &github.HeadHistory{HeadSHA: shaA, Truncated: p.truncated}, nil
 }
 
 func TestPriorHistoryRetryDelayAndReset(t *testing.T) {
@@ -6118,5 +6119,50 @@ func TestCompletedPassCachesGatePathConfiguration(t *testing.T) {
 	e.Tick(ctx)
 	if c := h.gh.check(shaA); c.Conclusion != ConclusionSuccess {
 		t.Fatalf("head approval did not clear the gate: %+v", c)
+	}
+}
+
+func TestRecoveryRecordAcrossRestart(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		t.Run(fmt.Sprint("unknown=", unknown), func(t *testing.T) {
+			h := newPR7Harness(t)
+			h.startupRecovery = true
+			store := newMemObjects(time.Now)
+			h.cfg.GoalAudit = &BucketGoalAudit{store: store, now: time.Now}
+			pr := github.PullRequest{Number: 7, HeadSHA: shaA, CreatedAt: h.gh.prs[7].Created}
+			run := func(wantCalls int, want recovery) {
+				t.Helper()
+				e := h.engine()
+				reader := &historyProbe{GitHub: e.gh, truncated: unknown}
+				e.gh = reader
+				b := &e.cfg.Bindings[0]
+				if !e.recoverPR(context.Background(), b, pr, e.recoveryScan(b, []github.PullRequest{pr})) || reader.calls != wantCalls || e.recoveryOf(b, pr) != want {
+					t.Fatalf("reads=%d recovery=%v, want %d and %v", reader.calls, e.recoveryOf(b, pr), wantCalls, want)
+				}
+				if want == recoveryUnknown {
+					gate, _ := e.recoveryGate(b, pr, nil)
+					if gate == nil || gate.RecoveryEpoch == "" {
+						t.Fatal("restored unknown lost recovery hold")
+					}
+				}
+			}
+			want := recoveryClear
+			if unknown {
+				want = recoveryUnknown
+			}
+			run(1, want)
+			run(0, want)
+			store.fail = errors.New("unreadable record")
+			run(1, want)
+			store.fail = nil
+			pr.HeadSHA = strings.Repeat("b", 40)
+			e := h.engine()
+			reader := &historyProbe{GitHub: e.gh}
+			e.gh = reader
+			b := &e.cfg.Bindings[0]
+			if e.recoverPR(context.Background(), b, pr, e.recoveryScan(b, []github.PullRequest{pr})) || reader.calls != 1 {
+				t.Fatal("changed head reused the earlier recovery")
+			}
+		})
 	}
 }

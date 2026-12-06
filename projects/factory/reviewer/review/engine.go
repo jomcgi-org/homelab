@@ -357,7 +357,7 @@ type Engine struct {
 	pendingHolds   map[headKey]*github.CheckRun
 	contexts       map[string]*heldContext
 	rootScans      map[prKey]rootScan
-	recoveries     map[prKey]recovery
+	recoveries     map[prKey]headRecovery
 	historyRetries map[historyKey]historyRetry
 	wg             sync.WaitGroup
 	// arb is the arbiter's bookkeeping (arbiter.go). No verdict reads it.
@@ -552,7 +552,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		rolePolicy: os.DirFS("/etc/factory-reviewer"),
 		cfg:        cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
 		cleanupRequests: make(map[int64]cleanupRequest), cleanupChecks: make(map[int64]cleanupCheck), cleanupSlots: make(chan struct{}, cfg.Concurrency),
-		inflight: map[headKey]*running{}, parked: map[headKey]*parkedRoot{}, pendingHolds: map[headKey]*github.CheckRun{}, contexts: map[string]*heldContext{}, recoveries: map[prKey]recovery{}, rootScans: map[prKey]rootScan{},
+		inflight: map[headKey]*running{}, parked: map[headKey]*parkedRoot{}, pendingHolds: map[headKey]*github.CheckRun{}, contexts: map[string]*heldContext{}, recoveries: map[prKey]headRecovery{}, rootScans: map[prKey]rootScan{},
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
@@ -1503,7 +1503,35 @@ func (e *Engine) recoveryOf(b *Binding, pr github.PullRequest) recovery {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.recoveries[prKey{b.Name, pr.Number}]
+	record := e.recoveries[prKey{b.Name, pr.Number}]
+	if record.head != pr.HeadSHA {
+		return recoveryPending
+	}
+	return record.result
+}
+
+type headRecovery struct {
+	head   string
+	result recovery
+}
+
+// A clear result also needs its timeline so a later restart can check for
+// duplicates that appeared since the record was written.
+type recoveryRecord struct {
+	Head    string
+	Updated time.Time
+	Result  recovery
+	Heads   []github.Head
+}
+
+func (e *Engine) recoveryStore() objectStore {
+	switch audit := e.cfg.GoalAudit.(type) {
+	case *BucketGoalAudit:
+		return audit.store
+	case *MirrorGoalAudit:
+		return audit.Bucket.store
+	}
+	return nil
 }
 
 // recentPRs is what one poll's recoveries compare heads with: its open PR
@@ -1543,7 +1571,7 @@ func (e *Engine) recoveryScan(b *Binding, prs []github.PullRequest) *recentPRs {
 	return scan
 }
 
-// recoverPR reads, once per process, whether a restart could have lost a
+// recoverPR reads, once per head, whether a restart could have lost a
 // hold on the PR. It reports false after a failed read: the PR then gets
 // no review, pass or enqueue this poll, and recovery retries on the next poll.
 func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) bool {
@@ -1555,7 +1583,7 @@ func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullReques
 		return false
 	}
 	e.mu.Lock()
-	e.recoveries[prKey{b.Name, pr.Number}] = r
+	e.recoveries[prKey{b.Name, pr.Number}] = headRecovery{pr.HeadSHA, r}
 	e.mu.Unlock()
 	e.prLog(b, pr).InfoContext(ctx, "review context recovered", "recovery", r.String())
 	return true
@@ -1573,13 +1601,58 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	if pr.CreatedAt.IsZero() {
 		return recoveryUnknown, nil
 	}
-	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
-	if err == nil && hist.HeadSHA != pr.HeadSHA {
-		err = errors.New("PR head changed during history read")
+	var err error
+	store := e.recoveryStore()
+	path := fmt.Sprintf("state/recovery/v1/%s/%s/%d/%d", b.repo(), b.Name, e.cfg.AppID, pr.Number)
+	var hist *github.HeadHistory
+	if store != nil {
+		data, readErr := store.Get(ctx, path)
+		var record recoveryRecord
+		if readErr == nil && json.Unmarshal(data, &record) == nil && record.Head == pr.HeadSHA {
+			switch record.Result {
+			case recoveryUnknown, recoveryShared:
+				return record.Result, nil
+			case recoveryClear:
+				if record.Heads != nil && record.Updated.Equal(pr.UpdatedAt) {
+					// Checks on earlier commits can have completed since the snapshot.
+					for i, head := range record.Heads {
+						if head.Checked || head.SHA == pr.HeadSHA {
+							continue
+						}
+						runs, listErr := e.gh.ListCheckRuns(ctx, b.repo(), head.SHA, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID, Status: "completed", All: true})
+						if listErr != nil {
+							return recoveryPending, listErr
+						}
+						record.Heads[i].Checked = len(runs) > 0
+					}
+					hist = &github.HeadHistory{HeadSHA: pr.HeadSHA, Heads: record.Heads}
+				}
+			}
+		}
 	}
-	if err != nil {
-		e.ghError(ctx, l, b, "pull_request_heads", err)
-		return recoveryPending, err
+	if hist == nil {
+		hist, err = e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+		if err == nil && hist.HeadSHA != pr.HeadSHA {
+			err = errors.New("PR head changed during history read")
+		}
+		if err != nil {
+			e.ghError(ctx, l, b, "pull_request_heads", err)
+			return recoveryPending, err
+		}
+	}
+	if store != nil {
+		defer func() {
+			if err != nil {
+				return
+			}
+			data, writeErr := json.Marshal(recoveryRecord{pr.HeadSHA, pr.UpdatedAt, result, append([]github.Head{}, hist.Heads...)})
+			if writeErr == nil {
+				writeErr = store.Put(ctx, path, data, e.cfg.Now())
+			}
+			if writeErr != nil {
+				l.WarnContext(ctx, "could not save PR recovery", "error", writeErr)
+			}
+		}()
 	}
 	if hist.Truncated {
 		return recoveryUnknown, nil
