@@ -904,7 +904,16 @@ def test_kagent_hostname_is_owned_and_published():
     tunnel = Path(
         os.environ.get("EDGE_TUNNEL", platform / "edge-tunnel/resources/route.yaml")
     )
-    route = yaml.safe_load(tunnel.read_text())
+    tunnel_routes = [doc for doc in yaml.safe_load_all(tunnel.read_text()) if doc]
+    # The HTTPRoute CRD refuses more than 16 hostnames on one route.
+    for doc in tunnel_routes:
+        assert len(doc["spec"]["hostnames"]) <= 16, doc["metadata"]["name"]
+        assert doc["metadata"]["annotations"] == {"factory.jomcgi.dev/publish": "true"}
+        assert doc["spec"]["rules"] == tunnel_routes[0]["spec"]["rules"]
+        assert doc["spec"]["parentRefs"] == tunnel_routes[0]["spec"]["parentRefs"]
+    hostnames = [h for doc in tunnel_routes for h in doc["spec"]["hostnames"]]
+    assert len(hostnames) == len(set(hostnames))
+    route = tunnel_routes[0]
     assert route["metadata"]["namespace"] == "edge"
     assert any(
         rule["message"] == "Only edge/t3 and the edge tunnel may route t3.jomcgi.dev."
@@ -917,7 +926,7 @@ def test_kagent_hostname_is_owned_and_published():
         "github-hooks.jomcgi.dev",
         "friends.jomcgi.dev",
         "grimoire.jomcgi.dev",
-    } <= set(route["spec"]["hostnames"])
+    } <= set(hostnames)
     assert "t3.jomcgi.dev" in route["spec"]["hostnames"]
     assert route["spec"]["rules"] == [
         {
