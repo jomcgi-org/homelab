@@ -118,7 +118,7 @@ def build_world(session: Session) -> ChatWorld:
             role=member_role,
             player_character_id=rows[character].id if character else None,
         )
-        session.add(rows[f"member_{role}"])
+    session.add_all([rows[key] for key in rows if key.startswith("member_")])
 
     session.add(Book(id="synthetic-book", display_name="Synthetic Bestiary"))
     rows["chunk"] = KnowledgeChunk(
@@ -144,15 +144,14 @@ def build_world(session: Session) -> ChatWorld:
         )
     session.add_all([rows["chunk"], rows["global"], *(rows[k] for k in private)])
     session.flush()
-    for key, (_name, _game_session, canary) in private.items():
-        session.add(EntityNpc(entity_id=rows[key].id, description=canary))
-
-    for key, scope, revealed in (
-        ("full_a", "full", None),
-        ("partial_a", "partial", {"rumour": "trades in maps"}),
-        ("name_only_a", "name_only", None),
-    ):
-        session.add(
+    session.add_all(
+        [
+            EntityNpc(entity_id=rows[key].id, description=canary)
+            for key, (_name, _game_session, canary) in private.items()
+        ]
+    )
+    session.add_all(
+        [
             KnowledgeGrant(
                 campaign_id=a,
                 entity_id=rows[key].id,
@@ -160,7 +159,13 @@ def build_world(session: Session) -> ChatWorld:
                 grant_scope=scope,
                 revealed_details=revealed,
             )
-        )
+            for key, scope, revealed in (
+                ("full_a", "full", None),
+                ("partial_a", "partial", {"rumour": "trades in maps"}),
+                ("name_only_a", "name_only", None),
+            )
+        ]
+    )
     session.commit()
     return world
 
