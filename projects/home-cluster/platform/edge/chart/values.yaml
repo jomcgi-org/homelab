@@ -74,6 +74,9 @@ routeNamespaces:
   - grafana
   - trips
   - factory-landing
+  # Grimoire friends lane at friends.jomcgi.dev (projects/grimoire/campaign).
+  # Its route stays off until activation (route.enabled).
+  - grimoire
 
 # Host of the permanent route that keeps the OIDC filter on the listener
 # (templates/oidc-sentinel.yaml).

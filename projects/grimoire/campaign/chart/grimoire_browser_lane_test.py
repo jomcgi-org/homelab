@@ -10,6 +10,7 @@ import yaml
 from grimoire.browser_lane import BROWSER_API_PREFIXES
 
 CHART = Path(__file__).resolve().parent
+REPO = CHART.parents[3]
 DIGEST = "sha256:" + "0" * 64
 
 # BROWSER_API_PREFIXES in grimoire/browser_lane.py, where
@@ -203,3 +204,19 @@ def test_backend_accepts_the_cookie_from_the_friends_origin_only():
     assert backend_env(render())["GRIMOIRE_BROWSER_ORIGIN"] == (
         "https://friends.jomcgi.dev"
     )
+
+
+def test_the_client_item_is_allowed_in_the_namespace():
+    docs = render()
+    (item,) = [doc for doc in docs if doc["kind"] == "OnePasswordItem"]
+    admission = next(
+        doc
+        for doc in yaml.safe_load_all(
+            (
+                REPO / "projects/home-cluster/platform/onepassword/admission.yaml"
+            ).read_text()
+        )
+        if doc["kind"] == "ConfigMap"
+    )
+    assert item["spec"]["itemPath"] == "vaults/k8s-homelab/items/grimoire-oidc"
+    assert item["spec"]["itemPath"] in admission["data"]["grimoire"].split()

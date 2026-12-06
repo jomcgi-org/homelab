@@ -47,7 +47,7 @@ def test_edge_guards(docs):
     namespaces = gateway["listeners"][0]["allowedRoutes"]["namespaces"]
     assert namespaces["from"] == "Selector"
     admitted = namespaces["selector"]["matchExpressions"][0]["values"]
-    assert {"factory-landing", "argocd", "grafana"} <= set(admitted)
+    assert {"factory-landing", "argocd", "grafana", "grimoire"} <= set(admitted)
     policy = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
     assert policy["targetRefs"] == [
         {
