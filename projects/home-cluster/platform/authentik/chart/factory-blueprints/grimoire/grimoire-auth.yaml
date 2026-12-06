@@ -179,13 +179,38 @@ entries:
       provider: !KeyOf provider
       meta_launch_url: https://friends.jomcgi.dev/grimoire
       meta_description: Your campaigns and character sheets.
+  # Who may sign in to Grimoire (HOME-1841, Joe 2026-12-06). Factory
+  # Authentik also takes Discord sign-ups, so sign-in is not invite-only.
+  # The one binding below must pass, so this one expression holds every
+  # rule:
+  #   - an active human account with an email, and
+  #   - a member of a discord-<server-id> group (factory-auth.yaml; Discord
+  #     sign-in keeps them in sync), an operator or an admin, or
+  #   - an account a Grimoire enrollment flow created: its write stages
+  #     put every new user under path "grimoire" (here and
+  #     optional/grimoire-link-enrollment.yaml). A user cannot change it.
+  # The optional Grimoire Discord source also writes path "grimoire": turn
+  # it on only with this rule revised.
   - model: authentik_policies_expression.expressionpolicy
     id: human-access
     identifiers:
       name: grimoire-human-access
     attrs:
       expression: |
-        return request.user.is_active and request.user.type != "service_account" and bool(request.user.email)
+        user = request.user
+        if not user.is_active or user.type == "service_account" or not user.email:
+            return False
+        if user.path == "grimoire":
+            return True
+        allowed = [
+            "authentik Admins",
+            "factory-operators",
+            "discord-185442367703220224",
+            "discord-1290668195249917964",
+            "discord-1501965852042330302",
+            "discord-1512814732392927463",
+        ]
+        return any(ak_is_group_member(user, name=name) for name in allowed)
   - model: authentik_policies.policybinding
     identifiers:
       target: !KeyOf application
