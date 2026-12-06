@@ -5,6 +5,10 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # Private chat: session, message and transcript for campaign members. The
 # campaign app imports it lazily behind GRIMOIRE_CHAT_ENABLED, so this library
 # depends on //projects/grimoire/api/grimoire and not the other way round.
+# No binary or image serves app_campaign yet (only //projects/grimoire/corpus,
+# which serves grimoire.app). The binary that serves app_campaign must list
+# this target in its deps, or GRIMOIRE_CHAT_ENABLED=true fails at import.
+# router_test's fresh-interpreter test covers that import path.
 py_library(
     name = "grimoire_chat",
     srcs = glob(

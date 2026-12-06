@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -17,6 +19,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
+import httpx
 from fastapi.testclient import TestClient
 from sqlmodel import select
 
@@ -398,6 +401,33 @@ def test_unconfigured_inference_streams_an_error_event(world, client, monkeypatc
     assert session.turn_count == 0
 
 
+def test_credential_over_plain_http_streams_a_clear_error(world, client, monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(inference, "INFERENCE_URL", "http://chat.invalid")
+    monkeypatch.setattr(inference, "MODEL", "grimoire-test-model")
+    monkeypatch.setattr(
+        inference,
+        "_TRANSPORT",
+        httpx.MockTransport(
+            lambda request: sent.append(request) or httpx.Response(200)
+        ),
+    )
+    monkeypatch.setenv("GRIMOIRE_CHAT_API_KEY", "synthetic-credential")
+    session_id = _open(client, world, "player_a")
+
+    frames = _parse_sse(_message(client, world, "player_a", session_id).text)
+    assert frames[-1] == {
+        "type": "error",
+        "data": {
+            "code": "inference_unavailable",
+            "message": "Chat inference is unavailable. Please try again later.",
+        },
+    }
+    assert sent == []
+    assert world.session.get(ChatSession, session_id).turn_count == 0
+
+
 # ---------------------------------------------------------------------------
 # Route inventory: three routes, mounted only behind the flag
 # ---------------------------------------------------------------------------
@@ -451,3 +481,35 @@ def test_campaign_app_mounts_chat_only_behind_the_flag(monkeypatch):
     app = FastAPI()
     register_campaign(app)
     assert len(_routes(app)) == 3
+
+
+def test_flag_imports_chat_in_a_fresh_interpreter():
+    """The flag's lazy import resolves with this target's runfiles alone.
+
+    No image serves the campaign app yet (see BUILD). The process that does
+    must depend on //projects/grimoire/api/grimoire_chat, as this test does.
+    """
+    script = (
+        "import sys\n"
+        "from fastapi.routing import iter_route_contexts\n"
+        "from grimoire.app_campaign import app\n"
+        "assert 'grimoire_chat' in sys.modules\n"
+        "print(sorted(c.path for c in iter_route_contexts(app.routes)"
+        " if c.path.startswith('/internal/grimoire-chat')))\n"
+    )
+    env = {
+        **os.environ,
+        "GRIMOIRE_CHAT_ENABLED": "true",
+        "PYTHONPATH": os.pathsep.join(p for p in sys.path if p),
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(
+        [PREFIX + "/message", PREFIX + "/session", PREFIX + "/transcript"]
+    )

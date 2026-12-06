@@ -122,3 +122,36 @@ async def test_complete_rejects_a_bad_shape(endpoint, body):
     endpoint(json.dumps(body).encode())
     with pytest.raises(inference.InferenceError):
         await inference.complete(MESSAGES, max_tokens=16)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["http://chat.invalid", "ftp://chat.invalid"])
+async def test_credential_is_never_sent_without_https(endpoint, monkeypatch, url):
+    seen = endpoint(_frames())
+    monkeypatch.setattr(inference, "INFERENCE_URL", url)
+    monkeypatch.setenv("GRIMOIRE_CHAT_API_KEY", "synthetic-credential")
+    with pytest.raises(inference.InferenceError, match="not https"):
+        await anext(inference.stream_chat(MESSAGES, max_tokens=8))
+    with pytest.raises(inference.InferenceError, match="not https"):
+        await inference.complete(MESSAGES, max_tokens=8)
+    assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["http://localhost:8000", "http://127.0.0.1:8000"])
+async def test_credential_may_use_plain_http_to_the_loopback(
+    endpoint, monkeypatch, url
+):
+    seen = endpoint(_frames())
+    monkeypatch.setattr(inference, "INFERENCE_URL", url)
+    monkeypatch.setenv("GRIMOIRE_CHAT_API_KEY", "synthetic-credential")
+    [item async for item in inference.stream_chat(MESSAGES, max_tokens=8)]
+    assert seen[0].headers["authorization"] == "Bearer synthetic-credential"
+
+
+@pytest.mark.asyncio
+async def test_plain_http_without_a_credential_is_allowed(endpoint, monkeypatch):
+    seen = endpoint(_frames())
+    monkeypatch.setattr(inference, "INFERENCE_URL", "http://chat.invalid")
+    [item async for item in inference.stream_chat(MESSAGES, max_tokens=8)]
+    assert "authorization" not in seen[0].headers

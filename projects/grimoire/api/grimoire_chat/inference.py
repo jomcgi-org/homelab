@@ -28,6 +28,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -87,9 +88,28 @@ def _require_url() -> str:
     return INFERENCE_URL.rstrip("/")
 
 
-def _headers() -> dict[str, str]:
+# Hosts where plain http may carry the credential: the local loopback only.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _headers(url: str) -> dict[str, str]:
+    """The bearer header, sent only over https (or http to the loopback).
+
+    Raises ``InferenceError`` before any request when a credential is set and
+    the URL would carry it in clear text.
+    """
     credential = os.environ.get("GRIMOIRE_CHAT_API_KEY", "")
-    return {"Authorization": f"Bearer {credential}"} if credential else {}
+    if not credential:
+        return {}
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" and not (
+        parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS
+    ):
+        raise InferenceError(
+            "GRIMOIRE_CHAT_API_KEY is set but GRIMOIRE_CHAT_INFERENCE_URL is not "
+            "https; refusing to send the credential."
+        )
+    return {"Authorization": f"Bearer {credential}"}
 
 
 def _payload(messages: list[dict[str, str]], *, max_tokens: int, stream: bool) -> dict:
@@ -119,6 +139,7 @@ async def stream_chat(
     unreachable, or returns a non-2xx status.
     """
     url = _require_url()
+    headers = _headers(url)
     body = _payload(messages, max_tokens=max_tokens, stream=True)
     prompt_tokens = 0
     completion_tokens = 0
@@ -129,7 +150,7 @@ async def stream_chat(
             async with client.stream(
                 "POST",
                 f"{url}/v1/chat/completions",
-                headers=_headers(),
+                headers=headers,
                 json=body,
             ) as response:
                 response.raise_for_status()
@@ -179,12 +200,13 @@ async def complete(messages: list[dict[str, str]], *, max_tokens: int) -> str:
     endpoint or an unexpected response shape.
     """
     url = _require_url()
+    headers = _headers(url)
     body = _payload(messages, max_tokens=max_tokens, stream=False)
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT, transport=_TRANSPORT) as client:
             resp = await client.post(
                 f"{url}/v1/chat/completions",
-                headers=_headers(),
+                headers=headers,
                 json=body,
             )
             resp.raise_for_status()
