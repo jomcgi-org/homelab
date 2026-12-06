@@ -531,8 +531,9 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 	}
 
 	var pinServer *http.Server
+	var refreshPin func(context.Context)
 	if issuer := os.Getenv("FACTORY_TASK_PIN_ACTOR_ISSUER"); issuer != "" {
-		pinServer, err = taskpin.NewOwnerServer(ctx, issuer, eng.ResolveAnalysisMain, log)
+		pinServer, refreshPin, err = taskpin.PrepareOwnerServer(issuer, eng.ResolveAnalysisMain, log)
 		if err != nil {
 			return fmt.Errorf("task pin verifier: %w", err)
 		}
@@ -718,6 +719,11 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 	defer phaseServer.Close()
 
 	if pinServer != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			refreshPin(ctx)
+		}()
 		go func() {
 			if err := pinServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Error("task pin server", "error", err)
