@@ -1,4 +1,8 @@
-// The single writer reserves attempts on its volume before sending an API request.
+// Command healer recovers Argo CD Applications that stay stuck after a Git
+// fix. It uses the stock Argo CD API with an account that holds only
+// applications get and sync. Per stuck revision it tries a hard refresh,
+// then terminate and sync, at most three times. The single writer reserves
+// each attempt on its volume before it sends an API request.
 package main
 
 import (
@@ -39,7 +43,7 @@ type (
 	}
 	database    map[string]*history
 	application struct {
-		Metadata struct{ ResourceVersion string }
+		Metadata struct{ Name, ResourceVersion string }
 		Spec     struct {
 			Source     source
 			Sources    []source
@@ -56,7 +60,12 @@ type (
 				Status    string
 			}
 			Health         struct{ Status string }
-			OperationState struct{ Phase string }
+			OperationState struct {
+				Phase      string
+				SyncResult struct {
+					Resources []struct{ HookType, HookPhase string }
+				}
+			}
 		}
 	}
 )
@@ -123,6 +132,22 @@ func (a application) stuck() bool {
 	p := a.Status.OperationState.Phase
 	h := a.Status.Health.Status
 	return p == "Running" || p == "Terminating" || ((p == "Failed" || p == "Error") && a.Status.Sync.Status != "Synced") || h == "Missing" || h == "Degraded"
+}
+
+// activeHook reports a sync hook that has not finished. Argo CD deletes
+// running hooks when it terminates an operation, and the healer never deletes
+// resources, so such an operation stays with a person.
+func (a application) activeHook() bool {
+	for _, r := range a.Status.OperationState.SyncResult.Resources {
+		switch r.HookPhase {
+		case "Succeeded", "Failed", "Error":
+		default:
+			if r.HookType != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func reserve(b budget, now time.Time) (budget, bool) {
@@ -200,6 +225,9 @@ func heal(path, rev string, a application, attempt int) error {
 	}
 	if a.Operation != nil {
 		if a.Status.OperationState.Phase != "Terminating" {
+			if a.activeHook() {
+				return fmt.Errorf("sync hook still running")
+			}
 			if err := request("DELETE", path+"/operation", "", nil); err != nil {
 				return err
 			}
@@ -227,6 +255,8 @@ func heal(path, rev string, a application, attempt int) error {
 	return request("POST", path+"/sync", body, nil)
 }
 
+// cycle heals each enrolled Application whose ArgoCDAppStuck alert fires.
+// The account sees only enrolled Applications, so the list is the enrollment.
 func cycle(d database, pathOnDisk string) error {
 	var response struct {
 		Status string
@@ -245,62 +275,46 @@ func cycle(d database, pathOnDisk string) error {
 	for _, row := range response.Data.Result {
 		active[row.Metric.Name] = true
 	}
-	names := make([]string, 0, len(active))
-	for name := range active {
-		names = append(names, name)
+	var list struct{ Items []application }
+	if err := request("GET", strings.TrimSuffix(api, "/")+"?appNamespace=argocd", "", &list); err != nil {
+		return err
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		path := api + url.PathEscape(name)
-		var a application
-		if err := readSnapshot(path, &a); err != nil {
-			if d[name] == nil {
-				d[name] = &history{Budgets: map[string]budget{}}
-			}
-			d[name].GaveUp = true
-			log.Printf("%s: %v", name, err)
-			continue
-		}
-		rev := a.revision()
-		if !a.stuck() {
-			continue
-		}
+	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Metadata.Name < list.Items[j].Metadata.Name })
+	var out strings.Builder
+	for _, a := range list.Items {
+		name := a.Metadata.Name
 		if d[name] == nil {
 			d[name] = &history{Budgets: map[string]budget{}}
 		}
 		h := d[name]
-		if rev == "" {
-			h.GaveUp = true
-			continue
-		}
-		old := h.Budgets[rev]
-		h.GaveUp = old.Tries == 3 && !time.Now().Before(old.Next)
-		b, ok := reserve(old, time.Now())
-		if !ok {
-			continue
-		}
-		h.Budgets[rev] = b
-		h.Pending = true
-		d.save(pathOnDisk)
-		if err := heal(path, rev, a, b.Tries); err != nil {
-			log.Printf("%s attempt %d: %v", name, b.Tries, err)
-			h.Failed++
-		} else {
-			h.Accepted++
-		}
-		d.save(pathOnDisk)
-	}
-	var out strings.Builder
-	for name, h := range d {
-		if !active[name] {
+		switch {
+		case !active[name]:
 			h.GaveUp = false
-			if h.Pending {
-				var a application
-				if request("GET", api+url.PathEscape(name), "", &a) == nil && !a.stuck() {
-					h.Pending = false
-					h.Recovered++
-				}
+			if h.Pending && !a.stuck() {
+				h.Pending = false
+				h.Recovered++
 			}
+		case !a.stuck():
+		case a.revision() == "":
+			h.GaveUp = true
+		default:
+			rev := a.revision()
+			old := h.Budgets[rev]
+			h.GaveUp = old.Tries == 3 && !time.Now().Before(old.Next)
+			b, ok := reserve(old, time.Now())
+			if !ok {
+				break
+			}
+			h.Budgets[rev] = b
+			h.Pending = true
+			d.save(pathOnDisk)
+			if err := heal(api+url.PathEscape(name), rev, a, b.Tries); err != nil {
+				log.Printf("%s attempt %d: %v", name, b.Tries, err)
+				h.Failed++
+			} else {
+				h.Accepted++
+			}
+			d.save(pathOnDisk)
 		}
 		tries := 0
 		for _, b := range h.Budgets {
@@ -310,8 +324,11 @@ func cycle(d database, pathOnDisk string) error {
 		if h.GaveUp {
 			gaveUp = 1
 		}
-		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\n", name, tries, name, gaveUp)
-		for label, count := range map[string]int{"accepted": h.Accepted, "failed": h.Failed, "recovered": h.Recovered} {
+		// covering holds ArgoCDAppStuck back while the healer still has
+		// attempts for this app. When it gives up, the original alert pages.
+		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\nargocd_healer_covering{name=%q} %d\n", name, tries, name, gaveUp, name, 1-gaveUp)
+		for _, label := range []string{"accepted", "failed", "recovered"} {
+			count := map[string]int{"accepted": h.Accepted, "failed": h.Failed, "recovered": h.Recovered}[label]
 			fmt.Fprintf(&out, "argocd_healer_outcomes_total{name=%q,outcome=%q} %d\n", name, label, count)
 		}
 	}

@@ -1881,6 +1881,7 @@ emptyDir: a restart forgets them.
 | [ArgoCDAppMetricsMissing](https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [ArgoCDHealFailed](https://factory-runbooks.jomcgi.dev/ArgoCDHealFailed) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [ArgoCDHealerCovering](https://factory-runbooks.jomcgi.dev/ArgoCDHealerCovering) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [AteActorSuspendFailed](https://factory-runbooks.jomcgi.dev/AteActorSuspendFailed) | [kagent](platform/prometheus/resources/rules/kagent.md) |
 | [AteFilesystemCritical](https://factory-runbooks.jomcgi.dev/AteFilesystemCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [AteFilesystemFilling](https://factory-runbooks.jomcgi.dev/AteFilesystemFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
@@ -2032,7 +2033,7 @@ in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
-The healer acts first when ArgoCDAppStuck fires after one hour. It hard-refreshes the app, then terminates any wedged operation and requests a sync without pruning. It reserves at most three attempts per revision. When ArgoCDHealFailed fires, check the healer's availability and read the last sync result before intervening.
+For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, the healer acts first and ArgoCDAppStuck pages no one. When the healer gives up, ArgoCDHealFailed fires and ArgoCDAppStuck pages. When the healer is down, ArgoCDAppStuck pages as before.
 
 Every Application retries a failed automated sync without limit
 (`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry

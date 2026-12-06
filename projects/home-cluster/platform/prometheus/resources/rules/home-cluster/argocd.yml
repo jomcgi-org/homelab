@@ -53,16 +53,31 @@ groups:
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
           summary: "Prometheus has {{ $value }} Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
-      - alert: ArgoCDHealFailed
+      # The healer (platform/argocd/healer) exports argocd_healer_covering
+      # for each app it may heal: 1 while it has attempts left. While it
+      # polls, this alert holds back that app's ArgoCDAppStuck through an
+      # Alertmanager inhibition and routes to no receiver. When the healer
+      # gives up, or stops polling, ArgoCDAppStuck pages as before.
+      - alert: ArgoCDHealerCovering
         expr: |
-          max by (name) (argocd_healer_gave_up == 1)
-          or (max by (name) (ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"})
-              unless on () ((up{job="sync-healer"} == 1) and (time() - argocd_healer_last_poll_seconds < 300)))
+          max by (name) (argocd_healer_covering{job="sync-healer"} == 1)
+          and on () (max(up{job="sync-healer"}) == 1)
+          and on () (time() - max(argocd_healer_last_poll_seconds{job="sync-healer"}) < 300)
+        labels:
+          severity: none
+        annotations:
+          graph: 'argocd_healer_covering{name={{ printf "%q" $labels.name }}}'
+          threshold: "1"
+          summary: "The Argo CD healer covers {{ $labels.name }}, so its ArgoCDAppStuck alert pages no one"
+          action: "None. This alert sends no message. It holds back ArgoCDAppStuck while the healer has attempts left."
+          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDHealerCovering"
+      - alert: ArgoCDHealFailed
+        expr: max by (name) (argocd_healer_gave_up{job="sync-healer"} == 1)
         labels:
           severity: warning
         annotations:
           graph: 'argocd_healer_attempts_total{name={{ printf "%q" $labels.name }}}'
           threshold: "3"
-          summary: "Argo CD healer exhausted its budget or is unavailable for {{ $labels.name }}"
-          action: "Inspect the last sync result and the healer metrics before intervening."
+          summary: "The Argo CD healer gave up on {{ $labels.name }}: it used its 3 attempts for the revision, or could not read the revision"
+          action: "Read the last sync result. Land the fix on main, or follow the ArgoCDAppStuck runbook."
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDHealFailed"

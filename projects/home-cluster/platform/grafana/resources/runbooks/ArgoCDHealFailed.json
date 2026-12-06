@@ -1,9 +1,9 @@
 {
   "graph": "max by (name) (argocd_healer_attempts_total{name=~@name})",
-  "check": "(max(argocd_healer_gave_up{name=~@name} == 1) or on () vector(0)) + (1 - (max(up{job=\"sync-healer\"}) or on () vector(0)))",
+  "check": "max(argocd_healer_gave_up{job=\"sync-healer\",name=~@name} == 1) or on () vector(0)",
   "condition": "lt",
   "limit": 1.0,
-  "steps": "The Argo CD healer stopped for {name}. It used its three attempts for the revision, could not read the app or revision, could not recover it safely, or is not running.\n\n1. Check the healer. The check above adds 1 when the healer gave up on {name} and 1 when the sync-healer target is down.\n2. If the healer is down, read its pod logs in the argocd namespace and fix the pod. It acts again on the next poll.\n3. If the healer gave up, open the last sync result and find the resource that failed. Land the fix on main. A new revision gets a new budget of three attempts.\n4. Follow the ArgoCDAppStuck runbook for a manual recovery.\n\nThe check shows Pass when the healer is up and has not given up on {name}.",
+  "steps": "The Argo CD healer gave up on {name}. It used its three attempts for the current revision, or it could not read the revision. It does not terminate an operation while a sync hook still runs, because Argo CD deletes running hooks on termination. ArgoCDAppStuck for {name} now pages too, with the sync, health and operation phase.\n\n1. Open the last sync result and find the resource that failed or is Degraded, with its message. If a hook Job still runs, read its Pod events and logs.\n2. Land the fix on main. A new revision gets a new budget of three attempts, and the healer acts again on its next poll.\n3. If no Git fix applies, follow the ArgoCDAppStuck runbook for a manual recovery.\n\nThe check shows Pass when the healer has not given up on {name}. The alert clears when ArgoCDAppStuck for {name} clears or a new revision arrives.",
   "links": [
     {
       "label": "Open {name} in Argo CD",

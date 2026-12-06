@@ -202,8 +202,26 @@ def test_healer_operation_guards(resources):
         "!has(object.operation.sync.manifests)",
     ):
         assert guard in sync
-    assert "argocd-healer-termination" not in policies
     assert (
         resources["ConfigMap", "argocd-cm"]["data"]["accounts.sync-healer.enabled"]
         == "false"
     )
+
+
+def test_healer_enrollment_matches_admission(resources):
+    # The account's grants are the enrollment; admission admits healer
+    # operations on the same apps only.
+    policy = resources["ConfigMap", "argocd-rbac-cm"]["data"]["policy.healer.csv"]
+    enrolled = {
+        line.split(",")[4].strip().removeprefix("default/")
+        for line in policy.splitlines()
+        if line.strip()
+    }
+    checks = " ".join(
+        rule["expression"]
+        for rule in resources["ValidatingAdmissionPolicy", "argocd-sync-healer"][
+            "spec"
+        ]["validations"]
+    )
+    names = re.search(r"request\.name in \[([^\]]*)\]", checks).group(1)
+    assert {name.strip(" '") for name in names.split(",")} == enrolled

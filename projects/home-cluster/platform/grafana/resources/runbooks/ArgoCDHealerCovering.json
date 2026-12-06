@@ -1,0 +1,17 @@
+{
+  "graph": "max by (name) (argocd_healer_covering{name=~@name})",
+  "check": "(max(argocd_healer_covering{job=\"sync-healer\",name=~@name}) or on () vector(0)) * (max(up{job=\"sync-healer\"}) or on () vector(0))",
+  "condition": "lt",
+  "limit": 1.0,
+  "steps": "This alert sends no message. While it fires for {name}, the Argo CD healer is up, polled in the last 5 minutes, and has attempts left for {name}. Alertmanager then holds back ArgoCDAppStuck for {name}, because the healer acts first.\n\n1. No action is needed.\n2. When the healer gives up, this alert clears, ArgoCDHealFailed fires, and ArgoCDAppStuck pages. Follow those runbooks.\n3. When the healer stops (pod down or no poll for 5 minutes), this alert clears and ArgoCDAppStuck pages as it did before the healer.\n\nThe check shows 1 (Fail) while the healer covers {name}, and Pass when it does not.",
+  "links": [
+    {
+      "label": "Open {name} in Argo CD",
+      "url": "https://factory-argocd.jomcgi.dev/applications/argocd/{name}"
+    },
+    {
+      "label": "Healer runbook section",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/docs/runbooks/argocd-outofsync.md#healer"
+    }
+  ]
+}

@@ -1,11 +1,3 @@
-{{- $argo := index .Values "argo-cd" }}
-{{- $accountEnabled := eq (toString (index $argo.configs.cm "accounts.sync-healer.enabled")) "true" }}
-{{- if or $accountEnabled .Values.healerImage }}
-{{- $image := $argo.server.image | default dict }}
-{{- if not (and $accountEnabled (eq ($image.repository | default "") "ghcr.io/jomcgi-org/homelab/argocd-factory") (regexMatch "@sha256:[0-9a-f]{64}$" ($image.tag | default ""))) }}
-{{- fail "Enabling the healer requires its enabled account and digest-pinned factory argocd-server" }}
-{{- end }}
-{{- end }}
 # Argo CD resolves branch names before it writes the operation. Validate that
 # write atomically against the Application snapshot used for the render.
 apiVersion: admissionregistration.k8s.io/v1

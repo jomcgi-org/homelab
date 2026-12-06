@@ -140,9 +140,9 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 			if r.URL.Query().Get("query") != `ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}` {
 				t.Fatal(r.URL)
 			}
-			body = `{"status":"success","data":{"result":[{"metric":{"name":"grafana"}}]}}`
+			body = `{"status":"success","data":{"result":[{"metric":{"name":"grafana"}},{"metric":{"name":"other"}}]}}`
 		case r.URL.Path == "/api/v1/applications":
-			body = `{"items":[{"metadata":{"resourceVersion":"42"},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running"}}}]}`
+			body = `{"items":[{"metadata":{"name":"grafana","resourceVersion":"42"},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running"}}},{"metadata":{"name":"calm"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"}}}]}`
 		default:
 			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
@@ -153,14 +153,56 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 		if err := cycle(db, path); err != nil {
 			t.Fatal(err)
 		}
+		output := metrics.Load().(string)
+		if i < 3 && !strings.Contains(output, `argocd_healer_covering{name="grafana"} 1`) {
+			t.Fatal("healer stopped covering with attempts left: " + output)
+		}
 		b := db["grafana"].Budgets["abc"]
 		b.Next = time.Time{}
 		db["grafana"].Budgets["abc"] = b
 	}
 	output := metrics.Load().(string)
-	for _, want := range []string{`argocd_healer_attempts_total{name="grafana"} 3`, `argocd_healer_outcomes_total{name="grafana",outcome="failed"} 3`, `argocd_healer_gave_up{name="grafana"} 1`} {
+	for _, want := range []string{
+		`argocd_healer_attempts_total{name="grafana"} 3`,
+		`argocd_healer_outcomes_total{name="grafana",outcome="failed"} 3`,
+		`argocd_healer_gave_up{name="grafana"} 1`,
+		`argocd_healer_covering{name="grafana"} 0`,
+		`argocd_healer_covering{name="calm"} 1`,
+	} {
 		if !strings.Contains(output, want) {
 			t.Fatal(output)
 		}
+	}
+	// The account cannot read an Application outside the enrollment, so the
+	// healer neither touches it nor reports it.
+	if db["other"] != nil || strings.Contains(output, `name="other"`) {
+		t.Fatal("unenrolled app handled: " + output)
+	}
+}
+
+func TestRunningHookIsNotTerminated(t *testing.T) {
+	a := application{}
+	a.Metadata.ResourceVersion = "42"
+	a.Status.Sync.Revision = "abc"
+	a.Operation = new(json.RawMessage)
+	a.Status.OperationState.Phase = "Running"
+	a.Status.OperationState.SyncResult.Resources = []struct{ HookType, HookPhase string }{
+		{HookType: "PreSync", HookPhase: "Succeeded"},
+		{HookType: "PreSync", HookPhase: "Running"},
+	}
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" {
+			t.Fatal("termination requested with a running hook: " + r.Method)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"manifests":["{\"kind\":\"ConfigMap\"}"]}`))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", "abc", a, 2); err == nil {
+		t.Fatal("running hook terminated")
+	}
+	// The same operation with only finished hooks is terminated.
+	a.Status.OperationState.SyncResult.Resources[1].HookPhase = "Failed"
+	if a.activeHook() {
+		t.Fatal("finished hooks reported as running")
 	}
 }

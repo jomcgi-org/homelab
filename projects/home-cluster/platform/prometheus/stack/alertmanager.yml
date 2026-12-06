@@ -7,9 +7,9 @@ route:
   group_interval: 5m
   repeat_interval: 12h
   routes:
-    # The healer polls the firing alert directly from Prometheus.
-    - matchers: ['alertname="ArgoCDAppStuck"']
-      receiver: sync-healer
+    # ArgoCDHealerCovering only holds back ArgoCDAppStuck (below).
+    - matchers: ['alertname="ArgoCDHealerCovering"']
+      receiver: silent
     - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
       receiver: relay-no-resolved
       group_by: ["..."]
@@ -58,9 +58,15 @@ inhibit_rules:
   # With no writer at all, the hourly availability alert repeats the news.
   - source_matchers: ['alertname="FactoryConnectorNoWriter"']
     target_matchers: ['alertname="FactoryConnectorWriterFlapping"']
+  # The Argo CD healer acts first on a stuck app. While it polls and has
+  # attempts left for that app, the app's stuck alert pages no one. When the
+  # healer gives up or stops, the stuck alert pages with its usual context.
+  - source_matchers: ['alertname="ArgoCDHealerCovering"']
+    target_matchers: ['alertname="ArgoCDAppStuck"']
+    equal: [name]
 
 receivers:
-  - name: sync-healer
+  - name: silent
   - name: discord
     discord_configs:
       - webhook_url_file: /etc/alertmanager/discord/webhook-url

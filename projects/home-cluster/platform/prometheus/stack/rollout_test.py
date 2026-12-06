@@ -127,11 +127,20 @@ def test_alert_links_open_grafana_explore(tmp_path):
 
 def assert_inhibitions_and_quota_route(config):
     assert config["route"]["receiver"] == "relay"
+    # ArgoCDAppStuck keeps the default route: it pages unless the healer
+    # covers that app.
+    assert not any(
+        "ArgoCDAppStuck" in matcher
+        for route in config["route"]["routes"]
+        for matcher in route["matchers"]
+    )
+    (silent,) = [r for r in config["receivers"] if r["name"] == "silent"]
+    assert silent == {"name": "silent"}
     assert [
         route["receiver"]
         for route in config["route"]["routes"]
-        if 'alertname="ArgoCDAppStuck"' in route["matchers"]
-    ] == ["sync-healer"]
+        if route["matchers"] == ['alertname="ArgoCDHealerCovering"']
+    ] == ["silent"]
     assert config["inhibit_rules"] == [
         {
             "source_matchers": ['alertname="FactoryCodexQuotaExhausted"'],
@@ -166,6 +175,11 @@ def assert_inhibitions_and_quota_route(config):
         {
             "source_matchers": ['alertname="FactoryConnectorNoWriter"'],
             "target_matchers": ['alertname="FactoryConnectorWriterFlapping"'],
+        },
+        {
+            "source_matchers": ['alertname="ArgoCDHealerCovering"'],
+            "target_matchers": ['alertname="ArgoCDAppStuck"'],
+            "equal": ["name"],
         },
     ]
     # A grant out of quota sends once per notification log retention, not
