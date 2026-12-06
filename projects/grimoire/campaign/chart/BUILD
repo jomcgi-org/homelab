@@ -57,6 +57,8 @@ _EDGE_DATA = [
 py_test(
     name = "grimoire_browser_lane_test",
     srcs = ["grimoire_browser_lane_test.py"],
+    # The edge chart carries its own tests; collect only this file.
+    args = ["$(rootpath grimoire_browser_lane_test.py)"],
     data = _CHART_DATA + _EDGE_DATA + [
         "//projects/grimoire/campaign/deploy:application.yaml",
     ],
@@ -71,6 +73,8 @@ py_test(
 py_test(
     name = "grimoire_session_auth_test",
     srcs = ["grimoire_session_auth_test.py"],
+    # The edge chart carries its own tests; collect only this file.
+    args = ["$(rootpath grimoire_session_auth_test.py)"],
     data = _CHART_DATA + _EDGE_DATA,
     env = _CHART_ENV,
     deps = [
