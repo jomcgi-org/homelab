@@ -21,7 +21,10 @@ def main(argv):
     from grimoire.app_campaign import app
 
     if argv == ["--check"]:
-        for path in sorted({route.path for route in app.routes}):
+        # Included routers are nested, so walk them for the full paths.
+        from fastapi.routing import iter_route_contexts
+
+        for path in sorted({c.path for c in iter_route_contexts(app.routes)}):
             print(path)
         return
     if argv:
