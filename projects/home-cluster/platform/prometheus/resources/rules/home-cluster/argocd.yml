@@ -65,4 +65,4 @@ groups:
           threshold: "3"
           summary: "Argo CD healer exhausted its budget or is unavailable for {{ $labels.name }}"
           action: "Inspect the last sync result and the healer metrics before intervening."
-          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+          runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDHealFailed"
