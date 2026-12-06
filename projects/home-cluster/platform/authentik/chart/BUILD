@@ -117,6 +117,20 @@ py_test(
 )
 
 py_test(
+    name = "grimoire_access_test",
+    srcs = ["grimoire_access_test.py"],
+    data = [
+        "factory-blueprints/factory-auth.yaml",
+        "factory-blueprints/grimoire/grimoire-auth.yaml",
+        "factory-blueprints/grimoire/optional/grimoire-link-enrollment.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
     name = "grimoire_refresh_test",
     srcs = ["grimoire_refresh_test.py"],
     data = ["factory-blueprints/grimoire/grimoire-auth.yaml"],
