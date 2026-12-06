@@ -11,7 +11,7 @@ The design is in [invariant agents](../../../docs/agents/invariant-agents.md).
 The deploy values turn the job on: the `fable` schedule runs on Mondays at
 04:35 UTC, with at most 2 proposals a week. Each run clones `main` and reads
 this file, so the first run after merge picks up a contract change.
-[Scheduled prompt](../deploy/values.yaml#L657-L660)
+[Scheduled prompt](../deploy/values.yaml#L718-L722)
 
 ```mermaid
 flowchart TD
