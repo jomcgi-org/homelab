@@ -16,6 +16,10 @@ routes check no identity. Every response of the bundle is private.
 With ``GRIMOIRE_CHAT_ENABLED=true`` the app also mounts the private chat
 routes under ``/internal/grimoire-chat`` (package ``grimoire_chat``). The flag
 is off by default.
+
+The anonymous join landing (``grimoire.join_landing``) answers ``GET`` and
+``POST /grimoire/join`` with no identity. Its two endpoints under
+``/grimoire/join/accept`` need an identity. It registers before the bundle.
 """
 
 import os
@@ -27,8 +31,9 @@ from auth.errors import AuthError
 
 
 def register(app: FastAPI) -> None:
-    """Register the API routers, then the friends bundle under /grimoire."""
+    """Register the API routers, the join landing, then the friends bundle."""
     from grimoire.feedback import router as feedback_router
+    from grimoire.join_landing import router as join_landing_router
     from grimoire.router import router
     from grimoire.web import mount_web
 
@@ -40,8 +45,9 @@ def register(app: FastAPI) -> None:
         import grimoire_chat
 
         grimoire_chat.register(app)
-    # The anonymous join landing (HOME-1833) registers here, before the web
-    # app: its catch-all would otherwise answer /grimoire/join.
+    # The anonymous join landing registers before the web app: its catch-all
+    # would otherwise answer /grimoire/join.
+    app.include_router(join_landing_router)
     mount_web(app)
 
 

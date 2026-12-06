@@ -421,6 +421,8 @@ def test_campaign_app_matches_the_plan():
         (method, context.path.removeprefix("/api/grimoire"))
         for context in iter_route_contexts(campaign_app.routes)
         for method in context.methods
+        # The join landing under /grimoire/join is checked in join_landing_test.
+        if context.path.startswith("/api/grimoire")
     }
     assert actual == expected
 

@@ -195,3 +195,19 @@ cnpg:
     credentialsSecret: ""
     scheduledBackup:
       cron: "0 0 2 * * *"
+
+# Grimoire sign-in and join-link enrollment from the retired hub (HOME-1833),
+# in factory-blueprints/grimoire/. Off by default: nothing renders, so the
+# live Authentik does not change. Before you set enabled, decide the issuer
+# for restored Grimoire accounts and supply GRIMOIRE_OIDC_CLIENT_SECRET to
+# the worker. Each option below also needs enabled.
+grimoire:
+  enabled: false
+  # The single-use enrollment flow for join links. No token, role,
+  # permission or service account comes with it.
+  linkEnrollment: false
+  # A Grimoire-only Discord source. Its slug is `discord`, the same as the
+  # factory social source: change one slug before you enable it.
+  discordSource: false
+  # Account-type claims in the profile scope of the Grimoire provider.
+  managementProfile: false

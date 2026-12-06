@@ -15,6 +15,8 @@ py_library(
             "postgres_fixture.py",
         ],
     ),
+    # join_landing.py reads the landing's browser script at import time.
+    data = ["//projects/grimoire/web/friends:join_landing_script"],
     imports = [".."],
     visibility = ["//projects/grimoire:__subpackages__"],
     deps = [
@@ -377,6 +379,7 @@ py_test(
         "aliases_postgres_test",
         "character_facts_postgres_test",
         "fact_extraction_postgres_test",
+        "join_links_postgres_test",
         "play_embeddings_postgres_test",
         "postgres_fixture_test",
         "session_lifecycle_postgres_test",
@@ -608,5 +611,28 @@ py_test(
         "character_assignment_postgres_test",
         "feedback_postgres_test",
         "sheet_transition_postgres_test",
+    ]
+]
+
+# Join links, the anonymous join landing and onboarding: one SQLite file per test.
+[
+    py_test(
+        name = name,
+        srcs = [name + ".py"],
+        deps = [
+            ":grimoire",
+            "//projects/grimoire/api/auth",
+            "@pip//cryptography",
+            "@pip//fastapi",
+            "@pip//httpx",
+            "@pip//pyjwt",
+            "@pip//pytest",
+            "@pip//sqlmodel",
+        ],
+    )
+    for name in [
+        "join_landing_test",
+        "join_links_test",
+        "onboarding_test",
     ]
 ]

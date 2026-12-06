@@ -79,6 +79,8 @@ The same app serves the friends bundle at `projects/grimoire/web/friends` (`grim
 
 The `auth` package beside it under `api/` verifies identity for those routes. It validates an OIDC token against its issuer and audience, and it accepts a bearer token or a Cloudflare Access assertion. `grimoire/access.py` adds the friends cookie lane, which refuses a write from another origin, and `grimoire/accounts.py` maps a verified identity to its `app_user` row. `PLATFORM_AUTH_ENFORCEMENT_ENABLED` stays off until the `platform_auth` tables exist on the factory database.
 
+`grimoire/join_landing.py` serves the anonymous join landing at `GET` and `POST /grimoire/join` on the campaign app, after the API routes and before the bundle fallback, so the fallback cannot answer it. The landing moves the invitation token from the URL fragment into an HttpOnly cookie. A hub link (`/grimoire/join#<token>`) therefore keeps working on the same path. `GRIMOIRE_AUTH_ORIGIN` sets the one enrollment redirect it accepts. The Grimoire Authentik blueprints are in `projects/home-cluster/platform/authentik/chart/factory-blueprints/grimoire/` and render only when `grimoire.enabled` is set. The issuer for restored accounts is open (HOME-1833): `app_user.issuer` and `app_user.subject` hold the hub identity, and a link without a recipient accepts only `GRIMOIRE_AUTH_ISSUER`.
+
 Alias review (`aliases.py`) is in the package too. `postgres_fixture.py` is a pytest plugin for the `*_postgres_test.py` files: it starts PostgreSQL 16 with pgvector from `@postgres_test` and creates the tables from the SQLModel metadata. It then adds the hub migration parts that the models do not hold: the `public_reader` role, column defaults, the one-active-session index and the inventory triggers.
 
 ```text
