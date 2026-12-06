@@ -201,7 +201,9 @@ def test_authentik_external_egress_is_limited_to_provider_https():
     assert not expected
 
 
-def test_server_admits_only_the_edge_and_the_grimoire_api():
+def test_server_admits_only_the_edge():
+    # The Grimoire campaign API reads its JWKS through Cloudflare and the
+    # edge, so the edge's blocks on the API and admin pages apply to it.
     (server,) = (
         doc
         for doc in read("authentik/resources/network-policy.yaml")
@@ -212,7 +214,6 @@ def test_server_admits_only_the_edge_and_the_grimoire_api():
         for rule in server["spec"]["ingress"]
         for selector in rule["fromEndpoints"]
     ]
-    port = [{"ports": [{"port": "9000", "protocol": "TCP"}]}]
     assert peers == [
         (
             {
@@ -220,14 +221,6 @@ def test_server_admits_only_the_edge_and_the_grimoire_api():
                 "gateway.envoyproxy.io/owning-gateway-name": "edge",
                 "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
             },
-            port,
-        ),
-        (
-            {
-                NS: "grimoire",
-                "app.kubernetes.io/name": "grimoire-campaign",
-                "io.cilium.k8s.policy.serviceaccount": "grimoire-api",
-            },
-            port,
-        ),
+            [{"ports": [{"port": "9000", "protocol": "TCP"}]}],
+        )
     ]

@@ -1,12 +1,18 @@
 {{- /*
 The campaign API and the Grimoire workers. Every workload renders, and every
-workload is off: the API has api.replicas (0) and each CronJob has
-workers.suspend (true). The library renders each Deployment, CronJob, Service
+workload is off by default: the API has api.replicas (0) and each CronJob has
+workers.suspend (true), except the CronJobs named in workers.resume. The library renders each Deployment, CronJob, Service
 and network policy; this template adds the environment, names the existing
 ServiceAccounts, sets the switches and completes the policies.
 */}}
 {{- if not (kindIs "bool" .Values.workers.suspend) }}
 {{- fail "grimoire-campaign: workers.suspend must be a boolean" }}
+{{- end }}
+{{- range .Values.workers.resume }}
+{{- $worker := index $.Values.workloads . | default dict }}
+{{- if ne ($worker.kind | default "") "CronJob" }}
+{{- fail (printf "grimoire-campaign: workers.resume names %s, which is not a worker CronJob" .) }}
+{{- end }}
 {{- end }}
 {{- $auth := .Values.auth }}
 {{- $flags := .Values.grimoire }}
@@ -18,10 +24,10 @@ ServiceAccounts, sets the switches and completes the policies.
 {{- $env = append $env (dict "name" "GRIMOIRE_AUTH_AUDIENCE" "value" $auth.clientID) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_AUTH_JWKS_URL" "value" $auth.jwksUri) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_AUTH_ORIGIN" "value" $auth.origin) }}
-{{- if .Values.route.enabled }}
+{{- if .Values.browser.origin }}
 {{- /* The one origin whose pages may present the session cookie. Unset, the
 API never treats the cookie as a credential. */}}
-{{- $env = append $env (dict "name" "GRIMOIRE_BROWSER_ORIGIN" "value" (printf "https://%s" .Values.route.hostname)) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_BROWSER_ORIGIN" "value" .Values.browser.origin) }}
 {{- end }}
 {{- $env = append $env (dict "name" "GRIMOIRE_CHAT_ENABLED" "value" (toString $flags.chat.enabled)) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_FACT_EXTRACTION_ENABLED" "value" (toString $flags.factExtraction.enabled)) }}
@@ -80,7 +86,7 @@ API never treats the cookie as a credential. */}}
 {{- $_ := set $container "envFrom" (list $source $derivatives) }}
 {{- end }}
 {{- if eq $object.kind "CronJob" }}
-{{- $_ := set $object.spec "suspend" $.Values.workers.suspend }}
+{{- $_ := set $object.spec "suspend" (and $.Values.workers.suspend (not (has $object.metadata.name $.Values.workers.resume))) }}
 {{- $pod := $object.spec.jobTemplate.spec.template.spec }}
 {{- $_ := set $pod "serviceAccountName" $.Values.serviceAccounts.worker }}
 {{- $container := first $pod.containers }}
@@ -99,11 +105,6 @@ rule allows every name, as the namespace's other policies do. */}}
 {{- end }}
 {{- $database := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "cnpg.io/cluster" $.Values.database.cluster))) "toPorts" (list (dict "ports" (list (dict "port" "5432" "protocol" "TCP")))) }}
 {{- $egress = append $egress $database }}
-{{- if eq $object.metadata.name "grimoire-campaign" }}
-{{- /* The API reads the signing keys of the Grimoire issuer (auth.jwksUri). */}}
-{{- $authentik := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" "authentik" "app.kubernetes.io/name" "authentik" "app.kubernetes.io/component" "server"))) "toPorts" (list (dict "ports" (list (dict "port" "9000" "protocol" "TCP")))) }}
-{{- $egress = append $egress $authentik }}
-{{- end }}
 {{- $_ := set $object.spec "egress" $egress }}
 {{- end }}
 ---

@@ -570,3 +570,51 @@ def test_init_fills_missing_passwords_once(monkeypatch):
 
     init.ensure_logins()
     assert api.puts == ["grimoire-api-login", "grimoire-corpus-login"]
+
+
+def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
+    # HOME-1841: the hub identities move to the factory Authentik issuer,
+    # whose grimoire provider sends the account's email as the subject.
+    job = by_kind(rendered, "Job")["grimoire-issuer-rewrite"]
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "grimoire-restore"
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    assert container["command"][-1] == "--file=/scripts/issuer.sql"
+    assert "--single-transaction" in container["command"]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["PGUSER"] == "grimoire_restore"
+    (script,) = [
+        doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("grimoire-db-setup-")
+    ]
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
+    assert volumes["scripts"]["configMap"]["name"] == script["metadata"]["name"]
+    sql = script["data"]["issuer.sql"]
+    statements = [
+        " ".join(line for line in part.split("\n") if not line.startswith("--"))
+        for part in sql.split(";")
+    ]
+    updates = [s.split() for s in statements if "UPDATE" in s]
+    assert updates == [
+        [
+            "UPDATE",
+            "grimoire.app_user",
+            "SET",
+            "issuer",
+            "=",
+            "'https://factory-auth.jomcgi.dev/application/o/grimoire/',",
+            "subject",
+            "=",
+            "email",
+            "WHERE",
+            "issuer",
+            "=",
+            "'https://auth.jomcgi.dev/application/o/grimoire/'",
+        ]
+    ]
+    # Nothing else writes.
+    for word in ("DELETE", "INSERT", "ALTER", "DROP", "TRUNCATE"):
+        assert word not in sql.upper().replace("UPDATE", ""), word

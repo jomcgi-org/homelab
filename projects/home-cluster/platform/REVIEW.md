@@ -46,6 +46,19 @@ boundary: a rule below broken on them is critical.
     in `edge_test.py` pins it
     ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096),
     Joe's decision 2026-12-03).
+  - `grimoire-campaign` on the `grimoire-campaign` route
+    (friends.jomcgi.dev), the Grimoire friends lane. It signs in through the
+    Authentik client `grimoire-friends`, with the exact callback
+    `/grimoire/oauth2/callback`, and checks the ID token cookie against the
+    grimoire issuer's `/jwks/`. It routes only the browser API prefixes of
+    `grimoire/browser_lane.py` and `/grimoire`; the API checks campaign
+    roles. `grimoire-campaign-invitation-public` allows the
+    `grimoire-campaign-invitation` route anonymously: exactly
+    `/grimoire/join`, the join landing, rate limited
+    ([plan](../../grimoire/ARCHITECTURE.md),
+    [HOME-1841](https://factory-plan.jomcgi.dev/factory/issue/HOME-1841)).
+    `grimoire_browser_lane_test.py` in `projects/grimoire/campaign/chart`
+    pins both.
 
   In `projects/home-cluster/platform/edge/chart/edge_test.py`,
   `test_only_kagent_forwards_the_access_token` pins the edge chart policies,

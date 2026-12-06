@@ -21,8 +21,6 @@ def render(*settings):
         "grimoire",
         "--set",
         f"image.digest={DIGEST}",
-        "--set",
-        "route.enabled=true",
     ]
     for value in settings:
         command += ["--set", value]
@@ -52,25 +50,6 @@ def test_default_flags_provision_no_invitation_secret():
     assert "GRIMOIRE_INVITATION_API_TOKEN" not in envs["api"]
     assert "GRIMOIRE_INVITATION_FLOW_ID" not in envs["api"]
     assert envs["api"]["GRIMOIRE_INVITATION_ENROLLMENT_ENABLED"]["value"] == "false"
-
-
-def test_only_exact_landing_is_anonymous():
-    docs = documents(render())
-    route = next(
-        d
-        for d in docs
-        if d["kind"] == "HTTPRoute"
-        and d["metadata"]["name"].endswith("grimoire-campaign-invitation")
-    )
-    assert route["spec"]["rules"][0]["matches"] == [
-        {"path": {"type": "Exact", "value": "/grimoire/join"}}
-    ]
-    assert len(route["spec"]["rules"]) == 1
-    assert any(
-        d["kind"] == "BackendTrafficPolicy"
-        and d["metadata"]["name"] == route["metadata"]["name"]
-        for d in docs
-    )
 
 
 @pytest.mark.parametrize(

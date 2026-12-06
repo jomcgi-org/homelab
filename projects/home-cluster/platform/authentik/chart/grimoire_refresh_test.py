@@ -27,3 +27,23 @@ def test_provider_maps_offline_access_and_keeps_its_refresh_token():
     assert OFFLINE_ACCESS in provider["property_mappings"]
     # Concurrent renewals with one refresh token must not revoke each other.
     assert provider["refresh_token_threshold"] == "days=1"
+
+
+def test_the_subject_is_the_email_of_the_account():
+    # HOME-1841: restored rows hold the email as their subject
+    # (projects/grimoire/data/resources/issuer.sql).
+    entries = yaml.load(BLUEPRINT.read_text(), Loader=yaml.BaseLoader)["entries"]
+    provider = next(
+        entry["attrs"]
+        for entry in entries
+        if entry["model"] == "authentik_providers_oauth2.oauth2provider"
+        and entry["identifiers"]["name"] == "grimoire"
+    )
+    assert provider["sub_mode"] == "user_email"
+    assert provider["client_id"] == "grimoire-friends"
+    assert provider["redirect_uris"] == [
+        {
+            "matching_mode": "strict",
+            "url": "https://friends.jomcgi.dev/grimoire/oauth2/callback",
+        }
+    ]

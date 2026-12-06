@@ -12,6 +12,8 @@ filegroup(
     srcs = [
         "database.yaml",
         "grants.sql",
+        "issuer.sql",
+        "issuer.yaml",
         "kustomization.yaml",
         "namespace-policy.yaml",
         "policy.yaml",

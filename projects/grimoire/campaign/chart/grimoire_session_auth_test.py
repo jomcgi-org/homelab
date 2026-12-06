@@ -1,4 +1,8 @@
-"""Grimoire sign-in renews in place and a fetch never follows a login redirect."""
+"""Grimoire sign-in renews in place and a fetch never follows a login redirect.
+
+The login policy is in the edge chart; the API checks the same issuer and
+audience.
+"""
 
 import os
 import subprocess
@@ -7,21 +11,19 @@ from pathlib import Path
 import yaml
 
 CHART = Path(__file__).resolve().parent
-DIGEST = "sha256:" + "0" * 64
+REPO = CHART.parents[3]
+EDGE = REPO / "projects/home-cluster/platform/edge/chart"
+ISSUER = "https://factory-auth.jomcgi.dev/application/o/grimoire/"
 
 
 def grimoire_policy():
     command = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
-        "grimoire-campaign",
-        str(CHART),
+        "edge",
+        str(EDGE),
         "--namespace",
-        "grimoire",
-        "--set",
-        f"image.digest={DIGEST}",
-        "--set",
-        "route.enabled=true",
+        "edge",
     ]
     result = subprocess.run(
         command, capture_output=True, text=True, timeout=120, check=False
@@ -55,12 +57,25 @@ def test_oidc_refreshes_tokens_and_answers_fetches_with_401():
     }
 
 
+def test_the_controller_discovers_nothing():
+    # The controller has no internet egress, so every endpoint is listed.
+    assert grimoire_policy()["spec"]["oidc"]["provider"] == {
+        "issuer": ISSUER,
+        "authorizationEndpoint": "https://factory-auth.jomcgi.dev/application/o/authorize/",
+        "tokenEndpoint": "https://factory-auth.jomcgi.dev/application/o/token/",
+        "endSessionEndpoint": ISSUER + "end-session/",
+    }
+
+
 def test_the_policy_and_the_api_trust_the_same_issuer_and_audience():
     spec = grimoire_policy()["spec"]
     values = yaml.safe_load((CHART / "values.yaml").read_text())["auth"]
+    assert values["issuer"] == ISSUER
     assert spec["oidc"]["provider"]["issuer"] == values["issuer"]
     assert spec["oidc"]["clientID"] == values["clientID"]
     (provider,) = spec["jwt"]["providers"]
     assert provider["issuer"] == values["issuer"]
     assert provider["audiences"] == [values["clientID"]]
     assert provider["remoteJWKS"]["uri"] == values["jwksUri"]
+    assert values["jwksUri"] == ISSUER + "jwks/"
+    assert values["origin"] == "https://factory-auth.jomcgi.dev"

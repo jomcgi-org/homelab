@@ -1,0 +1,226 @@
+{{- /*
+The Grimoire friends lane on grimoire.hostname (HOME-1841): the campaign API
+of projects/grimoire/campaign, which also serves the client-only UI
+(projects/grimoire/web/friends).
+
+The routes live in edge, where admission confines SecurityPolicies, and a
+ReferenceGrant in the grimoire namespace lets them name the API Service.
+
+  grimoire-campaign             the listed API prefixes and /grimoire, behind
+                                the Grimoire login (its own OIDC client)
+  grimoire-campaign-invitation  exactly /grimoire/join: the anonymous join
+                                landing, rate limited
+
+The login policy replaces the gateway-wide operator policy on this route: any
+account the grimoire application admits may sign in, and the API then checks
+campaign roles. The OIDC filter decrypts the session cookie and the JWT check
+verifies it before anything is forwarded.
+
+The API is routed by an explicit list, never /api/grimoire wholesale. Library
+reads such as /api/grimoire/books and the alias review routes are operator
+routes: they stay behind Cloudflare Access and never reach this lane. The list
+must equal BROWSER_API_PREFIXES in grimoire/browser_lane.py
+(projects/grimoire/campaign/chart/grimoire_browser_lane_test.py), and
+grimoire/browser_lane_test.py proves every listed route enforces a verified
+identity.
+*/}}
+{{- with .Values.grimoire }}
+{{- if .enabled }}
+{{- $issuerBase := printf "https://%s/application/o" $.Values.authentik.hostname }}
+{{- $issuer := printf "%s/%s/" $issuerBase .applicationSlug }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grimoire-campaign
+  namespace: {{ $.Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  hostnames:
+    - {{ .hostname }}
+  rules:
+    {{- range .apiPrefixes }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ . }}
+      filters:
+        # Campaign data is per viewer. No cache, shared or private, may keep it.
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Cloudflare-CDN-Cache-Control
+                value: no-store
+              - name: Cache-Control
+                value: private, no-store
+      backendRefs:
+        {{- include "edge.grimoireBackend" $ | nindent 8 }}
+    {{- end }}
+    # The app shell, its hashed assets, and the signed-in half of the
+    # invitation flow (/grimoire/join/accept). The API port sets cache and
+    # security headers itself (grimoire/web.py).
+    #
+    # The OAuth callback and logout paths fall inside this prefix. Envoy
+    # serves them itself, but the request has to select this route first.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /grimoire
+      backendRefs:
+        {{- include "edge.grimoireBackend" $ | nindent 8 }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: grimoire-campaign
+  namespace: {{ $.Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-campaign
+  oidc:
+    # Listed, as in the gateway policy, so the controller makes no outbound
+    # calls. Envoy reaches the token endpoint through Cloudflare.
+    provider:
+      issuer: {{ $issuer }}
+      authorizationEndpoint: {{ printf "%s/authorize/" $issuerBase }}
+      tokenEndpoint: {{ printf "%s/token/" $issuerBase }}
+      endSessionEndpoint: {{ printf "%s/%s/end-session/" $issuerBase .applicationSlug }}
+    clientID: {{ .clientID }}
+    clientSecret:
+      name: {{ .clientSecretName }}
+    redirectURL: {{ printf "https://%s/grimoire/oauth2/callback" .hostname }}
+    logoutPath: /grimoire/oauth2/logout
+    cookieDomain: {{ .hostname }}
+    cookieNames:
+      accessToken: grimoire-access-token
+      idToken: grimoire-id-token
+    # offline_access is the only scope authentik issues a refresh token for.
+    # Envoy then renews expired tokens in place, so a session outlives the
+    # one-hour access token without a login redirect.
+    scopes: [email, profile, offline_access]
+    refreshToken: true
+    # A fetch that cannot be renewed gets a 401 instead of a cross-origin
+    # redirect to authentik, which the browser can only report as a network
+    # error. Page navigations send "navigate" and still go to the login page.
+    denyRedirect:
+      headers:
+        # type is the CRD default, spelled out so the live object never drifts.
+        - name: sec-fetch-mode
+          type: Exact
+          value: cors
+  jwt:
+    providers:
+      - name: grimoire
+        issuer: {{ $issuer }}
+        audiences:
+          - {{ .clientID }}
+        remoteJWKS:
+          uri: {{ printf "%sjwks/" $issuer }}
+          # The CRD default; stated so the live policy matches the render.
+          cacheDuration: 300s
+        extractFrom:
+          cookies:
+            - grimoire-id-token
+---
+# Only this self-contained capability landing is anonymous. The token is in a
+# URL fragment, then an HttpOnly cookie; the API and /join/accept stay behind
+# the login policy above.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grimoire-campaign-invitation
+  namespace: {{ $.Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  hostnames:
+    - {{ .hostname }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /grimoire/join
+      backendRefs:
+        {{- include "edge.grimoireBackend" $ | nindent 8 }}
+---
+# Replaces the gateway-wide operator policy for the landing only.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: grimoire-campaign-invitation-public
+  namespace: {{ $.Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-campaign-invitation
+  authorization:
+    defaultAction: Allow
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: grimoire-campaign-invitation
+  namespace: {{ $.Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-campaign-invitation
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - limit:
+            requests: 30
+            unit: Minute
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-grimoire-campaign
+  namespace: {{ .service.namespace }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ $.Release.Namespace }}
+  to:
+    - group: ""
+      kind: Service
+      name: {{ .service.name }}
+---
+{{- /*
+The Grimoire client secret, as edge-oidc-client (oidc-client-secret.yaml):
+a placeholder until authentik-secret-init
+(projects/home-cluster/platform/authentik/resources/) writes the generated
+value. The edge Application ignores its data.
+*/}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .clientSecretName }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+type: Opaque
+data:
+  # "placeholder-replaced-by-authentik-secret-init"
+  client-secret: cGxhY2Vob2xkZXItcmVwbGFjZWQtYnktYXV0aGVudGlrLXNlY3JldC1pbml0
+{{- end }}
+{{- end }}
+
+{{- define "edge.grimoireBackend" -}}
+- group: ""
+  kind: Service
+  name: {{ .Values.grimoire.service.name }}
+  namespace: {{ .Values.grimoire.service.namespace }}
+  port: {{ .Values.grimoire.service.port }}
+  weight: 1
+{{- end -}}

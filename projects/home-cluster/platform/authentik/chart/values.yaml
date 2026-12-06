@@ -197,10 +197,10 @@ cnpg:
       cron: "0 0 2 * * *"
 
 # Grimoire sign-in and join-link enrollment from the retired hub (HOME-1833),
-# in factory-blueprints/grimoire/. Off by default: nothing renders, so the
-# live Authentik does not change. Before you set enabled, decide the issuer
-# for restored Grimoire accounts and supply GRIMOIRE_OIDC_CLIENT_SECRET to
-# the worker. Each option below also needs enabled.
+# in factory-blueprints/grimoire/. Off by default: nothing renders.
+# values-factory.yaml turns on enabled, and authentik-secret-init supplies
+# GRIMOIRE_OIDC_CLIENT_SECRET to the worker there. Each option below also
+# needs enabled.
 grimoire:
   enabled: false
   # The single-use enrollment flow for join links. No token, role,
