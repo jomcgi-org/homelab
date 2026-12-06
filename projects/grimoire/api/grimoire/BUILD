@@ -64,16 +64,6 @@ py_test(
     ],
 )
 
-py_test(
-    name = "campaign_services_test",
-    srcs = ["campaign_services_test.py"],
-    deps = [
-        ":grimoire",
-        "@pip//httpx",
-        "@pip//pytest",
-    ],
-)
-
 # The corpus views: the fallback with an invented bundle, then the real Vite
 # build of //projects/grimoire/web/corpus.
 py_test(
@@ -389,6 +379,7 @@ py_test(
         "fact_extraction_postgres_test",
         "play_embeddings_postgres_test",
         "postgres_fixture_test",
+        "session_lifecycle_postgres_test",
     ]
 ]
 
@@ -424,6 +415,7 @@ exports_files(
     )
     for name in [
         "audience_postgres_test",
+        "notes_audience_postgres_test",
         "play_embedding_predicate_postgres_test",
     ]
 ]
@@ -450,10 +442,18 @@ exports_files(
         "acl_test",
         "character_facts_test",
         "fact_extraction_route_test",
+        "handouts_test",
+        "initiative_test",
+        "inventory_audience_test",
+        "inventory_test",
+        "journal_router_test",
+        "notes_test",
         "play_embeddings_test",
         "route_inventory_test",
         "router_test",
+        "session_events_test",
         "transcripts_test",
+        "voices_test",
     ]
 ]
 
@@ -481,6 +481,67 @@ py_test(
     deps = [
         ":grimoire",
         "//projects/grimoire/api/auth",
+        "@pip//fastapi",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "notes_audience_test",
+    srcs = [
+        "audience_matrix.py",
+        "notes_audience_test.py",
+        "notes_matrix.py",
+    ],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+# The inventory matrix runs its generated rows on PostgreSQL.
+py_test(
+    name = "inventory_postgres_test",
+    size = "medium",
+    srcs = [
+        "inventory_postgres_test.py",
+        "postgres_fixture.py",
+    ],
+    data = ["@postgres_test//:postgres"],
+    env = {"PYTEST_ADDOPTS": "-p grimoire.postgres_fixture"},
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        ":grimoire",
+        "//projects/grimoire/api/grimoire/testing",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+# The event log test also runs the hub's one-off wipe script.
+py_test(
+    name = "session_events_postgres_test",
+    size = "medium",
+    srcs = [
+        "postgres_fixture.py",
+        "session_events_postgres_test.py",
+    ],
+    data = [
+        "wipe/truncate_derived_tables.sql",
+        "@postgres_test//:postgres",
+    ],
+    env = {"PYTEST_ADDOPTS": "-p grimoire.postgres_fixture"},
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        ":grimoire",
         "@pip//fastapi",
         "@pip//httpx",
         "@pip//pytest",

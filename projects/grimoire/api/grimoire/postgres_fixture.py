@@ -28,6 +28,89 @@ import grimoire.models  # noqa: F401  (registers the tables on the metadata)
 os.environ.setdefault("PGCLIENTENCODING", "UTF8")
 
 
+# Schema parts that only the hub migrations made, which create_all cannot
+# derive from the models. Each part is copied from the hub-final migration
+# named above it. The restored dump carries all of them.
+HUB_DDL = [
+    # 20260617000000_public_reader_role: the role that tests prove has no grant.
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'public_reader') THEN
+            CREATE ROLE public_reader NOLOGIN;
+        END IF;
+    END $$
+    """,
+    # 20260703070000_grimoire_schema: column defaults and one active session.
+    "ALTER TABLE grimoire.entity ALTER COLUMN source_type SET DEFAULT 'extracted'",
+    "ALTER TABLE grimoire.entity ALTER COLUMN is_global SET DEFAULT TRUE",
+    "ALTER TABLE grimoire.game_session ALTER COLUMN status SET DEFAULT 'active'",
+    "CREATE UNIQUE INDEX idx_grimoire_game_session_one_active"
+    " ON grimoire.game_session (campaign_id) WHERE status != 'ended'",
+    # 20261001180000_grimoire_session_event, 20261002110000_grimoire_note and
+    # 20261011000000_grimoire_inventory: generated row ids.
+    "ALTER TABLE grimoire.session_event ALTER COLUMN id SET DEFAULT gen_random_uuid()",
+    "ALTER TABLE grimoire.note ALTER COLUMN id SET DEFAULT gen_random_uuid()",
+    "ALTER TABLE grimoire.inventory_item ALTER COLUMN id SET DEFAULT gen_random_uuid()",
+    "ALTER TABLE grimoire.inventory_change ALTER COLUMN id SET DEFAULT gen_random_uuid()",
+    # 20261011000000_grimoire_inventory: the append-only audit and soft delete.
+    """
+    CREATE FUNCTION grimoire.inventory_change_append_only() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+        IF pg_trigger_depth() > 1
+           AND (to_jsonb(NEW) - ARRAY['who_member_id', 'session_id', 'event_id'])
+             = (to_jsonb(OLD) - ARRAY['who_member_id', 'session_id', 'event_id'])
+           AND (NEW.who_member_id IS NULL OR NEW.who_member_id IS NOT DISTINCT FROM OLD.who_member_id)
+           AND (NEW.session_id IS NULL OR NEW.session_id IS NOT DISTINCT FROM OLD.session_id)
+           AND (NEW.event_id IS NULL OR NEW.event_id IS NOT DISTINCT FROM OLD.event_id)
+        THEN
+            RETURN NEW;
+        END IF;
+        RAISE EXCEPTION 'inventory_change is append-only';
+    END;
+    $$
+    """,
+    """
+    CREATE TRIGGER inventory_change_append_only
+        BEFORE UPDATE ON grimoire.inventory_change
+        FOR EACH ROW EXECUTE FUNCTION grimoire.inventory_change_append_only()
+    """,
+    """
+    CREATE FUNCTION grimoire.inventory_change_no_delete() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+        IF pg_trigger_depth() > 1 THEN
+            RETURN OLD;
+        END IF;
+        RAISE EXCEPTION 'inventory_change is append-only';
+    END;
+    $$
+    """,
+    """
+    CREATE TRIGGER inventory_change_no_delete
+        BEFORE DELETE ON grimoire.inventory_change
+        FOR EACH ROW EXECUTE FUNCTION grimoire.inventory_change_no_delete()
+    """,
+    """
+    CREATE FUNCTION grimoire.inventory_item_no_hard_delete() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+        IF pg_trigger_depth() > 1 THEN
+            RETURN OLD;
+        END IF;
+        RAISE EXCEPTION 'inventory_item is soft-deleted';
+    END;
+    $$
+    """,
+    """
+    CREATE TRIGGER inventory_item_no_hard_delete
+        BEFORE DELETE ON grimoire.inventory_item
+        FOR EACH ROW EXECUTE FUNCTION grimoire.inventory_item_no_hard_delete()
+    """,
+]
+
+
 @dataclass
 class PgInfo:
     """Connection info for the test PostgreSQL instance."""
@@ -117,6 +200,8 @@ def pg(tmp_path_factory):
                 # Empty unless a test imports the platform account models.
                 connection.execute(text("CREATE SCHEMA platform_auth"))
                 SQLModel.metadata.create_all(connection)
+                for statement in HUB_DDL:
+                    connection.execute(text(statement))
             engine.dispose()
             yield PgInfo(url=url, port=port)
         finally:
