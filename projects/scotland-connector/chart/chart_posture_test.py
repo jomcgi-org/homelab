@@ -402,13 +402,16 @@ def test_factory_routes_preserve_the_exercised_gateway_policies():
     policy = _one(docs, "SecurityPolicy")
     assert policy["metadata"]["namespace"] == "edge"
     assert policy["spec"] == _one(reference, "SecurityPolicy")["spec"]
-    tunnel = yaml.safe_load(
+    tunnel = yaml.safe_load_all(
         (
             _CHART_DIR.parents[1]
             / "home-cluster/platform/edge-tunnel/resources/route.yaml"
         ).read_text()
     )
-    assert "scotland-mcp.jomcgi.dev" in tunnel["spec"]["hostnames"]
+    # The file holds one route per 16 hostnames (the HTTPRoute limit).
+    assert "scotland-mcp.jomcgi.dev" in {
+        host for doc in tunnel if doc for host in doc["spec"]["hostnames"]
+    }
     assert (
         _one(docs, "BackendTrafficPolicy")["spec"]
         == _one(reference, "BackendTrafficPolicy")["spec"]
