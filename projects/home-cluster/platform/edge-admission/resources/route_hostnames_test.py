@@ -2,6 +2,7 @@
 
 PLAT-3 remains unproven. The edge namespace has no general hostname allowlist,
 and the namespace attachment selector lives in the Gateway chart.
+HOME-1864 tracks the fix for edge routes that omit hostnames.
 """
 
 from pathlib import Path
