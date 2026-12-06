@@ -46,11 +46,11 @@ stateDiagram-v2
 
 ## Work items and writer ownership
 
-Go (rules_go, apko), one replica, Postgres advisory lock; a rollout stops the old pod only when the
-new one passes `/readyz`, so a new pod that cannot start keeps the old writer; migrations stay
-additive (HOME-1748). Each takeover increments a writer epoch, and every external side effect checks
-it first. The check runs on the lock's connection, so a lost session fails it. kagent guarantees one
-non-quiescent task per session and one execution per actor: one writer per worktree.
+The connector runs one replica with a Postgres advisory lock. Rollouts keep the old writer until the
+new pod passes `/readyz`. Keep migrations additive and short. Re-provisioning reader policies takes
+ACCESS EXCLUSIVE locks on embargoed tables and stalls the live writer until commit. Each takeover
+increments a writer epoch, checked on the lock's connection before every external side effect.
+kagent guarantees one non-quiescent task per session and one execution per actor.
 
 Postgres stores work items, runs, attempts, review events, cancellations and
 the delivery outbox. Each work item maps an issue to its binding, work branch,
