@@ -201,9 +201,7 @@ def test_every_rule_stays_behind_the_grimoire_login():
         }
     ]
     assert policy["spec"]["oidc"]["clientID"] == "grimoire-friends"
-    assert policy["spec"]["oidc"]["redirectURL"] == (
-        f"https://{HOST}/oauth2/callback"
-    )
+    assert policy["spec"]["oidc"]["redirectURL"] == (f"https://{HOST}/oauth2/callback")
     assert policy["spec"]["oidc"]["logoutPath"] == "/oauth2/logout"
     assert policy["spec"]["oidc"]["cookieDomain"] == HOST
     # No other route on the hostname may answer for the API or the app.
@@ -301,7 +299,8 @@ def test_old_links_redirect_to_the_same_path_on_the_new_host():
     assert [
         doc["metadata"]["name"]
         for doc in docs
-        if doc["kind"] == "HTTPRoute" and LEGACY_HOST in doc["spec"].get("hostnames", [])
+        if doc["kind"] == "HTTPRoute"
+        and LEGACY_HOST in doc["spec"].get("hostnames", [])
     ] == ["grimoire-legacy"]
 
 
