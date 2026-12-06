@@ -1,4 +1,5 @@
-"""The friends lane serves the client-only UI and only its listed API paths.
+"""The friends lane serves the client-only UI at the root of its host, and
+only its listed API paths.
 
 The edge chart owns the lane's routes and login policy
 (projects/home-cluster/platform/edge/chart/templates/grimoire-route.yaml),
@@ -20,7 +21,8 @@ REPO = CHART.parents[3]
 EDGE = REPO / "projects/home-cluster/platform/edge/chart"
 APPLICATION = REPO / "projects/grimoire/campaign/deploy/application.yaml"
 DIGEST = "sha256:" + "0" * 64
-HOST = "friends.jomcgi.dev"
+HOST = "grimoire.jomcgi.dev"
+LEGACY_HOST = "friends.jomcgi.dev"
 
 # BROWSER_API_PREFIXES in grimoire/browser_lane.py, where
 # grimoire/browser_lane_test.py proves every routed path enforces the Grimoire
@@ -138,9 +140,9 @@ def test_the_campaign_chart_routes_nothing_itself():
 def test_the_lane_routes_the_ui_and_exactly_the_listed_api_prefixes():
     route = find(edge(), "HTTPRoute", "grimoire-campaign")
     rules = rules_by_path(route)
-    assert sorted(rules) == sorted([*API_PREFIXES, "/grimoire"])
-    # One rule for each prefix.
-    assert len(route["spec"]["rules"]) == len(API_PREFIXES) + 1
+    assert sorted(rules) == sorted([*API_PREFIXES, "/api", "/internal", "/"])
+    # One rule for each prefix, one 404 rule, one app rule.
+    assert len(route["spec"]["rules"]) == len(API_PREFIXES) + 2
     # Never the whole API, and never the unguarded library reads.
     assert "/api/grimoire" not in rules
     # Nor the account API whole: its enrollment routes check no identity.
@@ -149,8 +151,8 @@ def test_the_lane_routes_the_ui_and_exactly_the_listed_api_prefixes():
     assert not any("books" in path or "chunks" in path for path in rules)
     # Nor the operator routes, which stay behind Cloudflare Access.
     assert not any("alias" in path for path in rules)
-    for path, rule in rules.items():
-        assert rule["backendRefs"] == [BACKEND], path
+    for path in [*API_PREFIXES, "/"]:
+        assert rules[path]["backendRefs"] == [BACKEND], path
     for path in API_PREFIXES:
         headers = {
             header["name"]: header["value"]
@@ -161,6 +163,29 @@ def test_the_lane_routes_the_ui_and_exactly_the_listed_api_prefixes():
             "Cloudflare-CDN-Cache-Control": "no-store",
             "Cache-Control": "private, no-store",
         }
+
+
+def test_every_other_api_path_is_answered_at_the_edge():
+    """The app's / rule would reach every API route. The edge answers the
+    unlisted ones itself, so library reads and operator routes stay closed."""
+    docs = edge()
+    rules = rules_by_path(find(docs, "HTTPRoute", "grimoire-campaign"))
+    for path in ["/api", "/internal"]:
+        assert "backendRefs" not in rules[path]
+        assert rules[path]["filters"] == [
+            {
+                "type": "ExtensionRef",
+                "extensionRef": {
+                    "group": "gateway.envoyproxy.io",
+                    "kind": "HTTPRouteFilter",
+                    "name": "grimoire-not-found",
+                },
+            }
+        ]
+    response = find(docs, "HTTPRouteFilter", "grimoire-not-found")["spec"]
+    assert response["directResponse"]["statusCode"] == 404
+    # /library stays free for the public library's route.
+    assert not any(path.startswith("/library") for path in rules)
 
 
 def test_every_rule_stays_behind_the_grimoire_login():
@@ -177,8 +202,10 @@ def test_every_rule_stays_behind_the_grimoire_login():
     ]
     assert policy["spec"]["oidc"]["clientID"] == "grimoire-friends"
     assert policy["spec"]["oidc"]["redirectURL"] == (
-        f"https://{HOST}/grimoire/oauth2/callback"
+        f"https://{HOST}/oauth2/callback"
     )
+    assert policy["spec"]["oidc"]["logoutPath"] == "/oauth2/logout"
+    assert policy["spec"]["oidc"]["cookieDomain"] == HOST
     # No other route on the hostname may answer for the API or the app.
     for doc in docs:
         if doc["kind"] != "HTTPRoute" or doc is route:
@@ -189,7 +216,7 @@ def test_every_rule_stays_behind_the_grimoire_login():
             for match in rule.get("matches", []):
                 path = match.get("path", {})
                 # The one anonymous path: the invitation landing, exactly.
-                assert path == {"type": "Exact", "value": "/grimoire/join"}
+                assert path == {"type": "Exact", "value": "/join"}
 
 
 def test_only_the_exact_invitation_landing_is_anonymous():
@@ -199,7 +226,7 @@ def test_only_the_exact_invitation_landing_is_anonymous():
         (match["path"], rule["backendRefs"])
         for rule in landing["spec"]["rules"]
         for match in rule["matches"]
-    ] == [({"type": "Exact", "value": "/grimoire/join"}, [BACKEND])]
+    ] == [({"type": "Exact", "value": "/join"}, [BACKEND])]
     name = landing["metadata"]["name"]
     # Only an allow-all policy replaces the gateway's operator sign-in, and
     # it targets the landing alone.
@@ -231,13 +258,51 @@ def test_only_the_exact_invitation_landing_is_anonymous():
 
 
 @pytest.mark.parametrize("name", ["grimoire-campaign", "grimoire-campaign-invitation"])
-def test_both_routes_attach_to_the_edge_gateway_on_the_friends_host(name):
+def test_both_routes_attach_to_the_edge_gateway_on_the_grimoire_host(name):
     route = find(edge(), "HTTPRoute", name)
     assert route["metadata"]["namespace"] == "edge"
     assert route["spec"]["parentRefs"] == [
         {"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "edge"}
     ]
     assert route["spec"]["hostnames"] == [HOST]
+
+
+def test_old_links_redirect_to_the_same_path_on_the_new_host():
+    """friends.jomcgi.dev/grimoire/<path>?<query> goes to /<path>?<query> on
+    the new host. Envoy keeps the query string, and the Location has no
+    fragment, so the browser keeps a join link's #<token>."""
+    docs = edge()
+    route = find(docs, "HTTPRoute", "grimoire-legacy")
+    assert route["metadata"]["namespace"] == "edge"
+    assert route["spec"]["hostnames"] == [LEGACY_HOST]
+    (rule,) = route["spec"]["rules"]
+    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/grimoire"}}]
+    assert "backendRefs" not in rule
+    assert rule["filters"] == [
+        {
+            "type": "RequestRedirect",
+            "requestRedirect": {
+                "scheme": "https",
+                "hostname": HOST,
+                "path": {"type": "ReplacePrefixMatch", "replacePrefixMatch": "/"},
+                "statusCode": 301,
+            },
+        }
+    ]
+    # The redirect forwards nothing, so it alone may skip the sign-in.
+    (policy,) = [
+        doc
+        for doc in docs
+        if doc["kind"] == "SecurityPolicy"
+        and any(ref["name"] == "grimoire-legacy" for ref in doc["spec"]["targetRefs"])
+    ]
+    assert policy["spec"]["authorization"] == {"defaultAction": "Allow"}
+    # No other route answers on the old host.
+    assert [
+        doc["metadata"]["name"]
+        for doc in docs
+        if doc["kind"] == "HTTPRoute" and LEGACY_HOST in doc["spec"].get("hostnames", [])
+    ] == ["grimoire-legacy"]
 
 
 def test_the_edge_reaches_only_the_api_service_and_port():
@@ -296,7 +361,7 @@ def test_the_client_secret_is_generated_in_the_cluster():
     } in application["spec"]["ignoreDifferences"]
 
 
-def test_backend_accepts_the_cookie_from_the_friends_origin_only():
+def test_backend_accepts_the_cookie_from_the_grimoire_origin_only():
     env = backend_env(campaign(f"browser.origin=https://{HOST}"))
     assert env["GRIMOIRE_BROWSER_ORIGIN"] == f"https://{HOST}"
 
@@ -309,3 +374,4 @@ def test_the_deployed_lane_and_origin_name_the_same_host():
     lane = yaml.safe_load((EDGE / "values.yaml").read_text())["grimoire"]
     assert lane["enabled"] is True
     assert lane["hostname"] == HOST
+    assert lane["legacyHostname"] == LEGACY_HOST

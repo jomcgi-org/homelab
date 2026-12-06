@@ -15,7 +15,7 @@ export async function startJoinLanding() {
   actions.hidden = true;
   enrollment.hidden = true;
   try {
-    const response = await fetch("/grimoire/join", {
+    const response = await fetch("/join", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
@@ -46,7 +46,7 @@ export async function startJoinLanding() {
       status.textContent =
         "This invitation has already been accepted. Sign in to open your campaigns.";
       const signIn = document.getElementById("sign-in");
-      signIn.href = "/grimoire";
+      signIn.href = "/";
       signIn.textContent = "Open your campaigns";
       actions.hidden = false;
     } else {

@@ -10,7 +10,7 @@ from grimoire import web
 
 INDEX = (
     '<!doctype html><html><head><script type="module" crossorigin '
-    'src="/grimoire/assets/index-abc123.js"></script></head>'
+    'src="/assets/index-abc123.js"></script></head>'
     '<body><div id="root"></div></body></html>'
 )
 STYLE_HASH = "sha256-K63bSR1LetGtaTb/2K6EIsLtf78i2//qEkOoBZCNcBQ="
@@ -29,9 +29,11 @@ def client_fixture(tmp_path, monkeypatch):
 
 
 def test_base_path_comes_from_the_bundle():
-    assert web.web_base(INDEX) == "/grimoire"
+    assert web.web_base(INDEX) == ""
+    assert web.web_base(INDEX.replace("/assets/", "/grimoire/assets/")) == "/grimoire"
     assert (
-        web.web_base(INDEX.replace("/grimoire/", "/grimoire/next/")) == "/grimoire/next"
+        web.web_base(INDEX.replace("/assets/", "/grimoire/next/assets/"))
+        == "/grimoire/next"
     )
     with pytest.raises(ValueError):
         web.web_base("<html></html>")
@@ -40,10 +42,9 @@ def test_base_path_comes_from_the_bundle():
 @pytest.mark.parametrize(
     "path",
     [
-        "/grimoire",
-        "/grimoire/",
-        "/grimoire/sheets",
-        "/grimoire/campaigns/1b2c/session",
+        "/",
+        "/sheets",
+        "/campaigns/1b2c/session",
     ],
 )
 def test_app_routes_answer_with_the_private_shell(client, path):
@@ -60,7 +61,7 @@ def test_app_routes_answer_with_the_private_shell(client, path):
 
 
 def test_hashed_assets_are_cached_by_the_browser_only(client):
-    response = client.get("/grimoire/assets/index-abc123.js")
+    response = client.get("/assets/index-abc123.js")
     assert response.status_code == 200
     assert response.headers["cache-control"] == ("private, max-age=31536000, immutable")
     assert response.headers["cloudflare-cdn-cache-control"] == "no-store"
@@ -71,24 +72,28 @@ def test_hashed_assets_are_cached_by_the_browser_only(client):
     "name", ["missing-123.js", "..%2Findex.html", "%2e%2e%2f%2e%2e%2fetc%2fpasswd"]
 )
 def test_a_missing_asset_is_a_404_not_the_shell(client, name):
-    response = client.get(f"/grimoire/assets/{name}")
+    response = client.get(f"/assets/{name}")
     assert response.status_code == 404
     assert "root" not in response.text
     assert response.headers["cloudflare-cdn-cache-control"] == "no-store"
 
 
-def test_nothing_is_served_outside_the_base(client):
-    assert client.get("/grimoir").status_code == 404
-    assert client.get("/moving").status_code == 404
+def test_nothing_is_served_under_the_reserved_prefixes(client):
+    """/api and /internal are the API's; /library is the public library's."""
     assert client.get("/api/grimoire/lobby").status_code == 404
-    assert client.post("/grimoire/").status_code == 405
+    assert client.get("/internal/grimoire-chat/session").status_code == 404
+    assert client.get("/library").status_code == 404
+    assert client.get("/library/world").status_code == 404
+    # Only the segment is reserved.
+    assert client.get("/libraryish").status_code == 200
+    assert client.post("/").status_code == 405
 
 
 def test_absent_bundle_registers_nothing(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIMOIRE_FRIENDS_WEB_DIR", str(tmp_path / "missing"))
     app = FastAPI()
     web.mount_web(app)
-    assert TestClient(app).get("/grimoire/").status_code == 404
+    assert TestClient(app).get("/").status_code == 404
 
 
 def test_policy_allows_only_well_formed_style_hashes():
@@ -101,18 +106,18 @@ def test_policy_allows_only_well_formed_style_hashes():
 # Every page the React router serves (web/friends/src/App.tsx), as a browser
 # requests it on a reload or from a link.
 PAGES = [
-    "/grimoire",
-    "/grimoire/sheets",
-    "/grimoire/join/accept",
-    "/grimoire/platform",
-    "/grimoire/platform/profile",
-    "/grimoire/feedback",
-    "/grimoire/roadmap",
-    "/grimoire/campaigns/1b2c/session",
-    "/grimoire/campaigns/1b2c/notes",
-    "/grimoire/campaigns/1b2c/journal",
-    "/grimoire/campaigns/1b2c/grants",
-    "/grimoire/campaigns/1b2c/entities/9f",
+    "/",
+    "/sheets",
+    "/join/accept",
+    "/platform",
+    "/platform/profile",
+    "/feedback",
+    "/roadmap",
+    "/campaigns/1b2c/session",
+    "/campaigns/1b2c/notes",
+    "/campaigns/1b2c/journal",
+    "/campaigns/1b2c/grants",
+    "/campaigns/1b2c/entities/9f",
 ]
 
 
@@ -147,7 +152,7 @@ def test_a_page_never_shares_its_path_with_a_route_of_another_method(
 
 def test_an_unknown_route_answers_the_shell_for_the_unknown_route_screen(client):
     """The client router renders its unknown-route screen for this path."""
-    response = client.get("/grimoire/no-such-page/at/all")
+    response = client.get("/no-such-page/at/all")
     assert response.status_code == 200
     assert response.text == INDEX
 
@@ -155,13 +160,13 @@ def test_an_unknown_route_answers_the_shell_for_the_unknown_route_screen(client)
 @pytest.mark.parametrize(
     "path",
     [
-        "/grimoire/",
-        "/grimoire/no-such-page",
-        "/grimoire/assets/index-abc123.js",
-        "/grimoire/assets/missing-123.js",
-        "/grimoire/assets/",
-        "/grimoire/api/grimoire/lobby",
-        "/grimoire//etc/passwd",
+        "/",
+        "/no-such-page",
+        "/assets/index-abc123.js",
+        "/assets/missing-123.js",
+        "/assets/",
+        "/api/grimoire/lobby",
+        "http://testserver//etc/passwd",
     ],
 )
 def test_every_response_is_private(client, path):
@@ -175,20 +180,23 @@ def test_every_response_is_private(client, path):
     "path",
     [
         # A captured absolute path: joined to the root, it would drop the root.
-        "/grimoire//etc/passwd",
-        "/grimoire/assets//etc/passwd",
-        "/grimoire/assets/%2Fetc%2Fpasswd",
+        "http://testserver//etc/passwd",
+        "/assets//etc/passwd",
+        "/assets/%2Fetc%2Fpasswd",
         # Encoded dot segments and slashes.
-        "/grimoire/assets/..%2F..%2F..%2Fetc%2Fpasswd",
-        "/grimoire/assets/%2e%2e",
-        "/grimoire/%2e%2e/%2e%2e/etc/passwd",
+        "/assets/..%2F..%2F..%2Fetc%2Fpasswd",
+        "/assets/%2e%2e",
+        "/%2e%2e/%2e%2e/etc/passwd",
         # Backslash and NUL.
-        "/grimoire/assets/..%5Cindex.html",
-        "/grimoire/sheets%5C..",
-        "/grimoire/sheets%00",
-        # The shell never answers under api/.
-        "/grimoire/api",
-        "/grimoire/api/grimoire/lobby",
+        "/assets/..%5Cindex.html",
+        "/sheets%5C..",
+        "/sheets%00",
+        # The shell never answers under the API's prefixes or the library's.
+        "/api",
+        "/api/grimoire/lobby",
+        "/internal/grimoire-chat",
+        "/library",
+        "/library/world",
     ],
 )
 def test_a_hostile_path_is_a_404_not_a_file_or_the_shell(client, path):
@@ -211,14 +219,14 @@ def test_a_symlink_out_of_the_bundle_is_a_404(tmp_path, monkeypatch):
     app = FastAPI()
     web.mount_web(app)
     client = TestClient(app)
-    response = client.get("/grimoire/assets/leak.js")
+    response = client.get("/assets/leak.js")
     assert response.status_code == 404
     assert "leaked" not in response.text
-    assert client.get("/grimoire/assets/alias-1.js").text == "inside"
+    assert client.get("/assets/alias-1.js").text == "inside"
 
 
 def test_a_bundle_for_another_base_fails_at_startup(tmp_path, monkeypatch):
-    (tmp_path / "index.html").write_text(INDEX.replace("/grimoire/", "/moving/"))
+    (tmp_path / "index.html").write_text(INDEX.replace("/assets/", "/moving/assets/"))
     monkeypatch.setenv("GRIMOIRE_FRIENDS_WEB_DIR", str(tmp_path))
     with pytest.raises(ValueError):
         web.mount_web(FastAPI())
@@ -240,11 +248,11 @@ def test_the_campaign_app_answers_api_paths_before_the_shell(tmp_path, monkeypat
     assert response.status_code == 404
     assert response.headers["content-type"] == "application/json"
     paths = [context.path or "" for context in iter_route_contexts(app.routes)]
-    assert paths[-1] == "/grimoire/{path:path}"
-    assert paths.index("/grimoire") > max(
+    assert paths[-1] == "/{path:path}"
+    assert paths.index("/") > max(
         index for index, path in enumerate(paths) if path.startswith("/api/")
     )
-    assert client.get("/grimoire/sheets").text == INDEX
+    assert client.get("/sheets").text == INDEX
 
 
 def test_the_built_bundle_serves_at_the_live_base(monkeypatch):
@@ -261,12 +269,12 @@ def test_the_built_bundle_serves_at_the_live_base(monkeypatch):
     app = FastAPI()
     web.mount_web(app)
     client = TestClient(app)
-    shell = client.get("/grimoire/campaigns/1b2c/session")
+    shell = client.get("/campaigns/1b2c/session")
     assert shell.status_code == 200
     assert shell.headers["cache-control"] == "private, no-cache"
     script = web._ASSET_BASE.search(shell.text)
-    assert script is not None and script.group(1) == "/grimoire/"
+    assert script is not None and script.group(1) == "/"
     name = next((bundle / "assets").iterdir()).name
-    asset = client.get(f"/grimoire/assets/{name}")
+    asset = client.get(f"/assets/{name}")
     assert asset.status_code == 200
     assert asset.headers["cache-control"].startswith("private,")

@@ -9,7 +9,7 @@ open by design, because the join-link
 token in the body is the authority: ``POST /join-links/inspect`` and
 ``POST /join-links/enroll``.
 
-The app also serves the friends bundle under ``/grimoire`` when the bundle is
+The app also serves the friends bundle at the root when the bundle is
 present (``grimoire.web``). The bundle holds no campaign data, and those
 routes check no identity. Every response of the bundle is private.
 
@@ -18,8 +18,8 @@ routes under ``/internal/grimoire-chat`` (package ``grimoire_chat``). The flag
 is off by default.
 
 The anonymous join landing (``grimoire.join_landing``) answers ``GET`` and
-``POST /grimoire/join`` with no identity. Its two endpoints under
-``/grimoire/join/accept`` need an identity. It registers before the bundle.
+``POST /join`` with no identity. Its two endpoints under
+``/join/accept`` need an identity. It registers before the bundle.
 """
 
 import os
@@ -46,7 +46,7 @@ def register(app: FastAPI) -> None:
 
         grimoire_chat.register(app)
     # The anonymous join landing registers before the web app: its catch-all
-    # would otherwise answer /grimoire/join.
+    # would otherwise answer /join.
     app.include_router(join_landing_router)
     mount_web(app)
 

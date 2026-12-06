@@ -10,7 +10,7 @@
 #   grimoire.feedbackFiling an operator files feedback as a HOME issue in
 #                           itsaplan (HOME-1859)
 #
-# The edge chart routes friends.jomcgi.dev to the API and owns its login
+# The edge chart routes grimoire.jomcgi.dev to the API and owns its login
 # policy (projects/home-cluster/platform/edge/chart, values grimoire). Turn
 # its grimoire.enabled off to withdraw the lane; the data stays.
 #
@@ -46,7 +46,7 @@ spec:
           resume:
             - grimoire-redact-transcripts
         browser:
-          origin: https://friends.jomcgi.dev
+          origin: https://grimoire.jomcgi.dev
         grimoire:
           # Operators file feedback as HOME issues in itsaplan (HOME-1859).
           # The factory chart's bootstrap writes the agent key.

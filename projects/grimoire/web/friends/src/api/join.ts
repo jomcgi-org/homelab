@@ -36,21 +36,21 @@ export const useJoinState = () =>
   useQuery({
     queryKey: joinKeys.state,
     queryFn: ({ signal }) =>
-      requestJson<JoinState>("/grimoire/join/accept/state", { signal }),
+      requestJson<JoinState>("/join/accept/state", { signal }),
     staleTime: 0,
     gcTime: 0,
   });
 
 /** Naming the invitation stops an older tab accepting a newer link. */
 export const acceptJoin = (invitationId: string) =>
-  requestJson<{ ok: true }>("/grimoire/join/accept/confirm", {
+  requestJson<{ ok: true }>("/join/accept/confirm", {
     method: "POST",
     body: { invitation_id: invitationId },
   });
 
 /** Forgets the invitation in this browser. The link itself stays valid. */
 export const closeJoin = () =>
-  requestJson<{ ok: true }>("/grimoire/join", {
+  requestJson<{ ok: true }>("/join", {
     method: "POST",
     body: { action: "cancel" },
   });

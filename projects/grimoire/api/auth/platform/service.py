@@ -207,7 +207,7 @@ def invitation_view(row):
         and as_utc(row.expires_at) <= now()
         else row.status,
         "expires_at": as_utc(row.expires_at).isoformat(),
-        "delivery_reference": f"/grimoire/platform?invitation_id={row.id}",
+        "delivery_reference": f"/platform?invitation_id={row.id}",
     }
 
 

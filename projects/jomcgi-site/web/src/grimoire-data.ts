@@ -3,8 +3,10 @@
 // hub's scroll story showed one scanned page and its extracted text, and
 // that stays out of this site. The demo creature is invented.
 
-/** The live, gated library (projects/grimoire/ARCHITECTURE.md "Page
- * ownership"). This site links it only while the Grimoire section is live. */
+/** The live Grimoire host (projects/grimoire/ARCHITECTURE.md "Page
+ * ownership"). The campaign app holds its root; the gated library answers
+ * under /library. This site links it only while the Grimoire section is
+ * live. */
 export const LIVE_ORIGIN = "https://grimoire.jomcgi.dev";
 
 export const REPLAY_PATH = "/grimoire/chat";
@@ -22,7 +24,7 @@ export const lede =
 export const links = [
   { label: "Watch a recorded chat", href: REPLAY_PATH },
   { label: "Browse the library", href: `${LIVE_ORIGIN}/library` },
-  { label: "Explore the world", href: `${LIVE_ORIGIN}/world` },
+  { label: "Explore the world", href: `${LIVE_ORIGIN}/library/world` },
 ];
 
 export const steps = [
