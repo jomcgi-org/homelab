@@ -93,9 +93,12 @@ def test_a_disabled_lane_routes_nothing_and_sets_no_origin():
                 "HTTPRoute",
                 "SecurityPolicy",
                 "BackendTrafficPolicy",
-                "OnePasswordItem",
             )
         ]
+        # The chart's only item is the GHCR pull Secret.
+        assert [
+            doc["metadata"]["name"] for doc in docs if doc["kind"] == "OnePasswordItem"
+        ] == ["ghcr-imagepull-secret"]
         assert "GRIMOIRE_BROWSER_ORIGIN" not in backend_env(docs)
 
 

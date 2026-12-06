@@ -14,8 +14,8 @@ ON = f"enabled=true,image.digest={DIGEST}"
 ROUTED = ON + ",route.enabled=true"
 VAULT = "k8s-homelab"
 # Secret name: 1Password item.
-# The grimoire Application owns ghcr-imagepull-secret, so the chart renders
-# no item for it.
+# The campaign chart owns ghcr-imagepull-secret, so this chart renders no
+# item for it.
 ITEMS = {
     "grimoire-corpus-turnstile": "grimoire-corpus-turnstile",
     "grimoire-corpus-admission": "grimoire-corpus-admission",

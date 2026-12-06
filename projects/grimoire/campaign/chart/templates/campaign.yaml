@@ -60,6 +60,14 @@ API never treats the cookie as a credential. */}}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* The library renders each item as a OnePasswordItem. */}}
+{{- $secrets := dict }}
+{{- range $name, $entry := .Values.onePassword.items }}
+{{- $item := dict "itemPath" (printf "vaults/%s/items/%s" $.Values.onePassword.vault $entry.item) }}
+{{- with $entry.type }}{{- $_ := set $item "type" . }}{{- end }}
+{{- $_ := set $secrets $name (dict "workload" "grimoire-campaign" "onePassword" $item) }}
+{{- end }}
+{{- $_ := set .Values "secrets" $secrets }}
 {{- range $doc := splitList "\n---" (include "factory-library.all" .) }}
 {{- $object := fromYaml (trimPrefix "---" (trim $doc)) }}
 {{- if $object.kind }}
