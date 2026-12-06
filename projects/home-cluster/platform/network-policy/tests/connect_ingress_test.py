@@ -1,4 +1,4 @@
-"""Check Connect ingress and the known Argo CD gap in PLAT-7."""
+"""Check Connect ingress. HOME-1866 tracks namespace-wide access to Argo CD Redis and repo-server."""
 
 import os
 from pathlib import Path
