@@ -213,6 +213,16 @@ py_test(
 )
 
 py_test(
+    name = "itsaplan_test",
+    srcs = ["itsaplan_test.py"],
+    deps = [
+        ":grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
     name = "marker_test",
     srcs = ["marker_test.py"],
     deps = [

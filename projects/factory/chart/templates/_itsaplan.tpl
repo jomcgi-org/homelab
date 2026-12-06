@@ -48,6 +48,9 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if eq (lower .username) "factory-tla" -}}
 {{- fail "factory-tla is reserved for the scheduled TLA+ check" -}}
 {{- end -}}
+{{- if eq (lower .username) "grimoire-feedback" -}}
+{{- fail "grimoire-feedback is reserved for Grimoire's feedback filing" -}}
+{{- end -}}
 {{- if eq (lower .username) "factory-reviewer" -}}
 {{- fail "factory-reviewer is reserved for the chart's read-only reviewer identity" -}}
 {{- end -}}
@@ -81,6 +84,11 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- /* HOME read, create and comment, for TLA+ check tickets (bootstrap.py, TLA_AGENT). */ -}}
 {{- if .Values.tlaChecks.enabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.tlaAgentKey" .) "name" "Scheduled TLA+ check") -}}
+{{- end -}}
+{{- /* HOME read and create only, for Grimoire feedback (bootstrap.py, GRIMOIRE_AGENT). */ -}}
+{{- if .Values.grimoireFeedback.enabled -}}
+{{- $g := .Values.grimoireFeedback -}}
+{{- $agents = append $agents (dict "username" "grimoire-feedback" "name" "Grimoire feedback" "labels" (list "feedback") "copyTo" (dict "namespace" $g.namespace "name" $g.secret)) -}}
 {{- end -}}
 {{- toJson $agents -}}
 {{- end -}}

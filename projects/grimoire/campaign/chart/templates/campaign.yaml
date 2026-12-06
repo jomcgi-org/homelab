@@ -44,6 +44,16 @@ API never treats the cookie as a credential. */}}
 {{- $env = append $env (dict "name" "GRIMOIRE_INVITATION_API_TOKEN" "valueFrom" (dict "secretKeyRef" (dict "name" $secret "key" $links.tokenKey))) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_INVITATION_FLOW_ID" "value" (required "reviewed Grimoire invitation flow ID is required" $links.flowID)) }}
 {{- end }}
+{{- $filing := $flags.feedbackFiling }}
+{{- $env = append $env (dict "name" "GRIMOIRE_FEEDBACK_FILING_ENABLED" "value" (toString $filing.enabled)) }}
+{{- if $filing.enabled }}
+{{- /* HOME-1859: the itsaplan api, and only it, with the scoped agent key. */}}
+{{- $env = append $env (dict "name" "ITSAPLAN_URL" "value" (required "feedbackFiling.url is required" $filing.url)) }}
+{{- $env = append $env (dict "name" "ITSAPLAN_WEB_URL" "value" (required "feedbackFiling.webURL is required" $filing.webURL)) }}
+{{- $env = append $env (dict "name" "GRIMOIRE_FEEDBACK_PROJECT" "value" (required "feedbackFiling.project is required" $filing.project)) }}
+{{- $env = append $env (dict "name" "ITSAPLAN_KEY_FILE" "value" "/var/run/secrets/itsaplan/apiKey") }}
+{{- $_ := set $api.network "egress" (append $api.network.egress (dict "peer" "itsaplan-api" "port" 3000)) }}
+{{- end }}
 {{- $env = append $env (dict "name" "GRIMOIRE_CREATION_RESTRICTION_ENABLED" "value" (toString $flags.campaignCreation.restrictionEnabled)) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_CREATOR_EMAILS" "value" (join "," $flags.campaignCreation.allowedEmails)) }}
 {{- $_ := set $api "env" $env }}
@@ -84,6 +94,12 @@ API never treats the cookie as a credential. */}}
 {{- $source := dict "secretRef" (dict "name" $.Values.storage.api) }}
 {{- $derivatives := dict "prefix" "DERIVATIVES_" "secretRef" (dict "name" $.Values.storage.derivatives) }}
 {{- $_ := set $container "envFrom" (list $source $derivatives) }}
+{{- if $filing.enabled }}
+{{- /* A mounted key, read on each call, so a rotation needs no restart. */}}
+{{- $secret := dict "secretName" (required "feedbackFiling.secretName is required" $filing.secretName) "optional" true "items" (list (dict "key" "apiKey" "path" "apiKey")) }}
+{{- $_ := set $pod "volumes" (append ($pod.volumes | default list) (dict "name" "itsaplan" "secret" $secret)) }}
+{{- $_ := set $container "volumeMounts" (append ($container.volumeMounts | default list) (dict "name" "itsaplan" "mountPath" "/var/run/secrets/itsaplan" "readOnly" true)) }}
+{{- end }}
 {{- end }}
 {{- if eq $object.kind "CronJob" }}
 {{- $_ := set $object.spec "suspend" (and $.Values.workers.suspend (not (has $object.metadata.name $.Values.workers.resume))) }}

@@ -1203,5 +1203,9 @@ githubReceiver:
 # hourly at :07 for a new commit, daily at 02:37 with the large bounds.
 # Validated live on 2026-12-04: hourly 1.03M states at 1.5 GB, daily
 # 26.8M states at 5.3 GB.
+# Operators file Grimoire feedback as HOME issues (HOME-1859).
+grimoireFeedback:
+  enabled: true
+
 tlaChecks:
   enabled: true

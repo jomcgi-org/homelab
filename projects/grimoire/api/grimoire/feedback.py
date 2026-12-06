@@ -2,9 +2,10 @@
 
 Every signed-in user reads the roadmap, so a friend can see what was already
 suggested and what happened to it. The sender's identity, page and campaign
-stay with operators. The repository is public, so nothing is published
-automatically: filing sends GitHub only the title and body the operator wrote,
-a fixed footer and fixed labels.
+stay with operators. Nothing is filed automatically: filing sends itsaplan
+(project HOME) only the title and body the operator wrote, a fixed footer and
+fixed labels. A HOME issue can reach the public factory storyboard, so the
+operator writes it as public text.
 """
 
 import logging
@@ -23,6 +24,7 @@ from sqlalchemy import delete, func, or_, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, select
 
+from grimoire import itsaplan
 from grimoire.access import get_authenticated_email, get_authenticated_identity
 from grimoire.models import Campaign, Feedback, FeedbackStatus, FeedbackVote
 
@@ -31,25 +33,20 @@ logger = logging.getLogger("monolith.grimoire.feedback")
 DAILY_LIMIT = 10
 LIST_LIMIT = 100
 ROADMAP_LIMIT = 200
+REFRESH_LIMIT = 50
 ISSUE_REFRESH_INTERVAL = timedelta(minutes=10)
 UNTITLED = "Suggestion"
 ISSUE_LABELS = ("grimoire", "feedback")
 ISSUE_FOOTER = "Filed from Grimoire feedback."
 
-# GitHub issue filing is off. The hub's GitHub client is not ported, so the two
-# functions below hold its place and the guarded callers never reach them.
-ISSUE_FILING_ENABLED = False
-GITHUB_REPO = os.environ.get("GITHUB_REPO", "jomcgi-org/homelab")
-
-
-def create_issue(
-    repo: str, title: str, body: str, labels: list[str], *, user_agent: str
-) -> int:
-    raise ValueError("GitHub issue filing is off")
-
-
-def list_issue_states(repo: str, labels: list[str], *, user_agent: str) -> dict:
-    raise ValueError("GitHub issue filing is off")
+# Filing creates a HOME issue in itsaplan (HOME-1859). The campaign chart's
+# grimoire.feedbackFiling switch sets this and the itsaplan settings.
+ISSUE_FILING_ENABLED = os.environ.get("GRIMOIRE_FEEDBACK_FILING_ENABLED") == "true"
+# The hub filed on GitHub. A restored row without tracker_issue_id keeps its
+# GitHub link and its last state.
+GITHUB_REPO = "jomcgi-org/homelab"
+create_issue = itsaplan.create_issue
+list_issue_states = itsaplan.issue_states
 
 
 router = APIRouter(prefix="/api/grimoire/feedback", tags=["grimoire"])
@@ -95,6 +92,7 @@ class FeedbackView(BaseModel):
     text: str
     status: FeedbackStatus
     issue_number: int | None
+    issue_url: str | None
     votes: int
 
 
@@ -136,6 +134,7 @@ class FeedbackIssueRequest(BaseModel):
 
 class FeedbackIssue(BaseModel):
     issue_number: int
+    issue_key: str
     issue_url: str
 
 
@@ -223,6 +222,7 @@ def list_feedback(
             text=row.text,
             status=row.status,
             issue_number=row.issue_number,
+            issue_url=_issue_url(row),
             votes=votes,
         )
         for row, campaign_name, votes in rows
@@ -239,8 +239,17 @@ def _vote_count():
     )
 
 
-def _issue_url(number: int) -> str:
-    return f"https://github.com/{GITHUB_REPO}/issues/{number}"
+def _issue_url(row: Feedback) -> str | None:
+    if row.issue_number is None:
+        return None
+    if row.tracker_issue_id is not None:
+        return itsaplan.issue_url(row.issue_number)
+    return f"https://github.com/{GITHUB_REPO}/issues/{row.issue_number}"
+
+
+def _public_issue_url(row: Feedback) -> str | None:
+    """The roadmap's link. itsaplan is behind Authentik, so a HOME issue gets none."""
+    return None if row.tracker_issue_id is not None else _issue_url(row)
 
 
 def _state(row: Feedback) -> RoadmapState:
@@ -248,7 +257,7 @@ def _state(row: Feedback) -> RoadmapState:
         return "new"
     if row.status == "dismissed" or row.issue_state == "not_planned":
         return "rejected"
-    # A filed row not yet read back from GitHub counts as open.
+    # A filed row not yet read back from itsaplan counts as open.
     return "completed" if row.issue_state == "completed" else "accepted"
 
 
@@ -260,10 +269,11 @@ def _visible(email: str):
 
 
 def _refresh_issue_states(session: Session) -> None:
-    """Read issue states back from GitHub, at most once per interval.
+    """Read issue states back from itsaplan, at most once per interval.
 
     One request refreshes while the others serve what is stored. A failed
     attempt is stamped too, so an outage costs one bounded call per interval.
+    Only rows filed in itsaplan are read; a hub-era GitHub row keeps its state.
     """
     if not ISSUE_FILING_ENABLED:
         return
@@ -275,36 +285,39 @@ def _refresh_issue_states(session: Session) -> None:
         if not held:
             return
     now = utc_now()
+    tracked = (Feedback.status == "filed", Feedback.tracker_issue_id.is_not(None))
     stale = session.exec(
-        select(Feedback.id)
+        select(Feedback.tracker_issue_id)
         .where(
-            Feedback.status == "filed",
+            *tracked,
             or_(
                 Feedback.issue_checked_at.is_(None),
                 Feedback.issue_checked_at < now - ISSUE_REFRESH_INTERVAL,
             ),
         )
-        .limit(1)
-    ).first()
-    if stale is None:
+        .order_by(Feedback.issue_checked_at.nulls_first(), Feedback.id)
+        .limit(REFRESH_LIMIT)
+    ).all()
+    if not stale:
         return
     try:
-        states = list_issue_states(
-            GITHUB_REPO, list(ISSUE_LABELS), user_agent="monolith-grimoire-feedback"
-        )
+        states = list_issue_states(list(stale))
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning(
             "grimoire feedback: issue states not refreshed (%s)", type(exc).__name__
         )
         states = {}
-    filed = Feedback.status == "filed"
-    session.execute(update(Feedback).where(filed).values(issue_checked_at=now))
+    session.execute(
+        update(Feedback)
+        .where(*tracked, Feedback.tracker_issue_id.in_(stale))
+        .values(issue_checked_at=now)
+    )
     for state in ("open", "completed", "not_planned"):
-        numbers = [number for number, value in states.items() if value == state]
-        if numbers:
+        ids = [issue_id for issue_id, value in states.items() if value == state]
+        if ids:
             session.execute(
                 update(Feedback)
-                .where(filed, Feedback.issue_number.in_(numbers))
+                .where(*tracked, Feedback.tracker_issue_id.in_(ids))
                 .values(issue_state=state)
             )
     session.commit()
@@ -355,7 +368,7 @@ def read_roadmap(
                 voted=row.id in voted,
                 mine=mine,
                 created_at=aware(row.created_at),
-                issue_url=_issue_url(row.issue_number) if row.issue_number else None,
+                issue_url=_public_issue_url(row),
                 reason=row.reason if state == "rejected" else None,
             )
         )
@@ -433,27 +446,26 @@ def file_feedback(
     session: DatabaseSession,
 ) -> FeedbackIssue:
     if not ISSUE_FILING_ENABLED:
-        raise HTTPException(status_code=503, detail="GitHub issue filing is off.")
+        raise HTTPException(status_code=503, detail="Issue filing is off.")
     row = _new_row(session, feedback_id)
-    # Only the operator's words are published. Nothing is read from the row.
+    # Only the operator's words are sent. Nothing is read from the row.
     try:
-        number = create_issue(
-            GITHUB_REPO,
+        issue = create_issue(
             body.title,
             f"{body.body}\n\n{ISSUE_FOOTER}",
             list(ISSUE_LABELS),
-            user_agent="monolith-grimoire-feedback",
         )
     except (httpx.HTTPError, ValueError) as exc:
         session.rollback()
         logger.warning("grimoire feedback: issue not filed (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=502,
-            detail="GitHub did not confirm the issue. "
-            "Check the repository before filing again.",
+            detail="itsaplan did not confirm the issue. "
+            "Check the HOME board before filing again.",
         ) from None
     row.status = "filed"
-    row.issue_number = number
+    row.issue_number = issue.number
+    row.tracker_issue_id = issue.id
     row.title = body.title
     row.issue_state = "open"
     row.resolved_at = utc_now()
@@ -462,17 +474,19 @@ def file_feedback(
     except SQLAlchemyError as exc:
         session.rollback()
         logger.warning(
-            "grimoire feedback: issue published but resolution unconfirmed (%s)",
+            "grimoire feedback: issue %s filed but resolution unconfirmed (%s)",
+            issue.key,
             type(exc).__name__,
         )
         raise HTTPException(
             status_code=502,
-            detail="GitHub created the issue but saving its resolution failed. "
-            "Check the repository before filing again.",
+            detail=f"itsaplan created {issue.key} but saving its resolution "
+            "failed. Check the HOME board before filing again.",
         ) from None
     return FeedbackIssue(
-        issue_number=number,
-        issue_url=_issue_url(number),
+        issue_number=issue.number,
+        issue_key=issue.key,
+        issue_url=itsaplan.issue_url(issue.number),
     )
 
 

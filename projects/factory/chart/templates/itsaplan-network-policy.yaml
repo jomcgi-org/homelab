@@ -49,6 +49,12 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: factory-tla
         {{- end }}
+        {{- if .Values.grimoireFeedback.enabled }}
+        # The Grimoire API files feedback as HOME issues (HOME-1859).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.grimoireFeedback.namespace }}
+            io.cilium.k8s.policy.serviceaccount: {{ .Values.grimoireFeedback.serviceAccount }}
+        {{- end }}
         {{- if include "factory.trackerReader" . }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}

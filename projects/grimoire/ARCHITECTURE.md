@@ -73,7 +73,7 @@ GET /search
 
 ### Live campaign and operator API under `/api/grimoire`
 
-The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. `grimoire/app_campaign.py` registers the routes below on its own app, separate from the corpus app. The chart at `projects/grimoire/campaign` serves that app, with every workload off. Every route on it needs a verified human identity from the app itself, without an edge gate. The alias review routes take the bearer token of an operator. This includes the four library reads (`GET /books`, `/books/{book_id}/sections`, `/books/{book_id}/read` and `/chunks/{chunk_id}/image`), which the hub left to its private gateway. Two routes are open by design, because the join-link token in the body is the authority: `POST /join-links/inspect` and `POST /join-links/enroll`. GitHub issue filing from feedback is off. A session end queues fact extraction only when `GRIMOIRE_FACT_EXTRACTION_ENABLED` is `true`. Set it after the queue table exists.
+The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. `grimoire/app_campaign.py` registers the routes below on its own app, separate from the corpus app. The chart at `projects/grimoire/campaign` serves that app, with every workload off. Every route on it needs a verified human identity from the app itself, without an edge gate. The alias review routes take the bearer token of an operator. This includes the four library reads (`GET /books`, `/books/{book_id}/sections`, `/books/{book_id}/read` and `/chunks/{chunk_id}/image`), which the hub left to its private gateway. Two routes are open by design, because the join-link token in the body is the authority: `POST /join-links/inspect` and `POST /join-links/enroll`. An operator files feedback as a HOME issue in itsaplan (see "Feedback filing"). A session end queues fact extraction only when `GRIMOIRE_FACT_EXTRACTION_ENABLED` is `true`. Set it after the queue table exists.
 
 The same app serves the friends bundle at `projects/grimoire/web/friends` (`grimoire/web.py`) under `/grimoire`, the base of the live friends routes in "Page ownership". `GRIMOIRE_FRIENDS_WEB_DIR` names the built bundle. A bundle built for another base fails at startup. The API routes register first, then the join landing, then the fallback. The fallback returns the shell for an app path, a 404 for a missing asset, and never answers under `/api`. Every response is `private` and holds no campaign data. The bundle routes check no identity.
 
@@ -160,6 +160,20 @@ POST /join-links/inspect
 POST /join-links/redeem
 GET /lobby
 ```
+
+### Feedback filing
+
+Joe decided on 2026-12-06 that feedback goes to itsaplan project HOME, not GitHub ([HOME-1859](https://factory-plan.jomcgi.dev/factory/issue/HOME-1859#comment-29000)). Triage stays manual. An operator's "File issue" sends only the operator's title and body, a fixed footer, and the labels `Grimoire` (the Area label) and `feedback` to the Backlog column. The sender's identity, email, page and campaign stay in Grimoire. A HOME issue can reach the public factory storyboard, so the operator writes public text.
+
+```mermaid
+flowchart LR
+  op[Operator inbox] -->|POST /feedback/id/file| api[Grimoire API]
+  api -->|create, x-api-key| plan[itsaplan api :3000]
+  roadmap[Roadmap read] -->|every 10 min, GET /issues/id| plan
+  plan -->|Done / Canceled column| roadmap
+```
+
+The factory chart's itsaplan bootstrap keeps the agent `grimoire-feedback` with work_items read and create in HOME only. It creates the `feedback` label and copies the agent's key into Secret `grimoire/grimoire-feedback-itsaplan`. The API mounts that key and reads it on each call. Its network policy adds only the itsaplan api on port 3000. `grimoire.feedbackFiling.enabled` in the campaign chart and `grimoireFeedback.enabled` in the factory chart are the switches. The row stores the issue's itsaplan id in `feedback.tracker_issue_id` and its HOME number in `issue_number`. `data/resources/schema.sql` adds the column after every sync. The one hub-era row filed on GitHub keeps a null tracker id, its GitHub link and its last state. The roadmap shows no link for a HOME issue, because itsaplan is behind Authentik.
 
 ### Internal chat under `/internal/grimoire-chat`
 

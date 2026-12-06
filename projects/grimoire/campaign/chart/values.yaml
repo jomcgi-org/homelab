@@ -63,6 +63,21 @@ grimoire:
     existingSecretName: ""
     tokenKey: api-token
     flowID: ""
+  feedbackFiling:
+    # An operator's "File issue" creates a HOME issue in itsaplan (HOME-1859).
+    # Only the operator's title and body and a fixed footer are sent. On, the
+    # API mounts the key of itsaplan agent grimoire-feedback and reaches the
+    # itsaplan api on port 3000, nothing else in the factory namespace.
+    enabled: false
+    url: http://factory-itsaplan-api.factory.svc:3000
+    # The issue links that operators see. itsaplan is behind Authentik, so
+    # the roadmap shows no link for a HOME issue.
+    webURL: https://factory-plan.jomcgi.dev/factory
+    project: HOME
+    # The factory chart's itsaplan bootstrap writes this Secret's apiKey
+    # (factory values grimoireFeedback). It is optional on the pod, so the API
+    # starts before the bootstrap and answers 502 until the key exists.
+    secretName: grimoire-feedback-itsaplan
 
 platformAuth:
   # Stays off until the platform_auth tables exist on the factory database.
