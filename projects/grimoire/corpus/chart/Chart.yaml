@@ -2,7 +2,7 @@ apiVersion: v2
 name: grimoire-corpus
 description: Gated Grimoire corpus read API, off until its values turn it on
 type: application
-version: 0.8.5
+version: 0.9.0
 dependencies:
   - name: factory-library
     version: "0.1.1"
