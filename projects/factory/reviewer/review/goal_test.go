@@ -1549,7 +1549,12 @@ func TestGoalGateModes(t *testing.T) {
 				h.k.finish(task, kagent.StateCompleted, report(t, passing))
 				e.Wait()
 				run, err := e.reviewCheck(ctx, &e.cfg.Bindings[0], shaA)
-				if err != nil || run == nil || run.Conclusion != ConclusionFailure || reviewPassed(run) {
+				pass := mode == "observe" && name != "unavailable"
+				want := ConclusionFailure
+				if pass {
+					want = ConclusionSuccess
+				}
+				if err != nil || run == nil || run.Conclusion != want || reviewPassed(run) != pass {
 					t.Fatalf("unexpected review for mode %s: %+v, %v", mode, run, err)
 				}
 				st, _ := LoadState(run.Text)
@@ -1569,7 +1574,7 @@ func TestGoalGateModes(t *testing.T) {
 					})
 					pr := github.PullRequest{Number: 7, HeadSHA: shaA}
 					recovered, status := e.recoverState(ctx, &e.cfg.Bindings[0], pr, run, st)
-					if status != replayDone || len(recovered.Blocking) == 0 {
+					if status != replayDone || (len(recovered.Blocking) == 0) != pass || (len(recovered.ObservedGoals) > 0) != pass {
 						t.Fatalf("recovery status=%v blockers=%+v", status, recovered.Blocking)
 					}
 				}
@@ -1620,5 +1625,20 @@ func TestGoalModeRollout(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestObserveGoalKeepsIndependentBlockers(t *testing.T) {
+	ids := []string{"code-defect", "HOME-58:goal", "semgrep:unverified", "HOME-58:goal:criterion-1", "human-gate"}
+	var a Assessment
+	for _, id := range ids {
+		a.Blocking = append(a.Blocking, Blocked{Finding: Finding{ID: id}})
+	}
+	observed := a.observeGoal("observe", "HOME")
+	if len(observed) != 2 || observed[0].ID != ids[1] || observed[1].ID != ids[3] {
+		t.Fatalf("observed findings: %+v", observed)
+	}
+	if len(a.Blocking) != 3 || a.Blocking[0].ID != ids[0] || a.Blocking[1].ID != ids[2] || a.Blocking[2].ID != ids[4] {
+		t.Fatalf("remaining blockers: %+v", a.Blocking)
 	}
 }

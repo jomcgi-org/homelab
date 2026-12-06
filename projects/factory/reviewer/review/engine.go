@@ -3480,7 +3480,9 @@ heads:
 		a := AssessDecided(report, prior.Previous(), decisions)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(prior.Cleared), true // Recovery cannot certify the complete cleared record.
 		optionalIDs := optionalReviewIDs(prior.OptionalIDs, report, a)
+		observed := a.observeGoal(r.stored.GoalMode, b.ItsaplanProject)
 		prior = stateOf(a, report, &Gate{Findings: a.Gated})
+		prior.ObservedGoals = observed
 		prior.OptionalIDs = optionalIDs
 	}
 	// Keep the current gate's approval baseline and sticky service holds.

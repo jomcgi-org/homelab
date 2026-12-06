@@ -133,8 +133,11 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   issue text has only trusted authors and editors. Both sides of a rename
   count. A path under a `templates/` directory, a head with docs and test
   paths together, and an empty or cut file list get no class. PR text,
-  labels, commits and branch names never set it. The overall goal finding,
-  the code review and the human gate block on every head
+  labels, commits and branch names never set it. The overall goal finding blocks on every head unless the deployment selects
+  observe mode. In observe mode the reviewer logs and counts each blocking
+  goal or criterion finding. Code, security and human holds still block
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-172#comment-29135)).
+  The service tests head classification and goal severity
   (`TestGoalClassFromPathsAndTrustedTitle`,
   `TestGoalClassDecidesTheCheckAndItsWording`). When the goal check is
   unavailable and human gates are a head's only blockers, the service holds

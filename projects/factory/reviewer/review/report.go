@@ -1249,8 +1249,9 @@ type State struct {
 	// Goal caches the goal check for this head and IssueDigest's evidence.
 	Goal *GoalCheck `json:"goal,omitempty"`
 	// GoalKey lets recovery account for goal findings without private text.
-	GoalKey  string `json:"goalKey,omitempty"`
-	GoalMode string `json:"goalMode,omitempty"`
+	GoalKey       string    `json:"goalKey,omitempty"`
+	GoalMode      string    `json:"goalMode,omitempty"`
+	ObservedGoals []Finding `json:"observedGoals,omitempty"`
 
 	// Incomplete survives later heads and restarts. Neither a new report nor
 	// human-gate reconciliation can establish that missing findings cleared.
@@ -1321,6 +1322,7 @@ const (
 // path or label, is found again on every head.
 func (st State) Previous() []Finding {
 	out := append(append([]Finding(nil), st.Blocking...), st.Capped...)
+	out = append(out, st.ObservedGoals...)
 	out = append(out, st.Exposures...)
 	if st.Gate != nil {
 		out = append(out, st.Gate.Findings...)

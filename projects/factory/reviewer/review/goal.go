@@ -1523,17 +1523,19 @@ func goalRetryFinding(key string) Finding {
 	return f
 }
 
-// observeGoal reports only goal findings that the assessment would block.
-func (a Assessment) observeGoal(mode, key string, goal *GoalCheck) []Finding {
-	if mode != "observe" || key == "" {
+// observeGoal removes service-owned goal verdicts from the current blockers.
+func (a *Assessment) observeGoal(mode, project string) []Finding {
+	if mode != "observe" || project == "" {
 		return nil
 	}
 	var observed []Finding
-	for _, f := range goalFindings(key, goal) {
-		idx := slices.IndexFunc(a.Blocking, func(b Blocked) bool { return b.ID == f.ID })
-		if idx >= 0 {
-			observed = append(observed, f)
+	a.Blocking = slices.DeleteFunc(a.Blocking, func(b Blocked) bool {
+		key, suffix, ok := strings.Cut(b.ID, ":goal")
+		if !ok || issueNumber(key, project) == 0 || (suffix != "" && !strings.HasPrefix(suffix, ":criterion-") && !strings.HasPrefix(suffix, ":role-")) {
+			return false
 		}
-	}
+		observed = append(observed, storable(b.Finding))
+		return true
+	})
 	return observed
 }
