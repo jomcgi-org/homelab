@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -45,6 +46,7 @@ type (
 	application struct {
 		Metadata struct{ Name, ResourceVersion string }
 		Spec     struct {
+			Project    string
 			Source     source
 			Sources    []source
 			SyncPolicy struct {
@@ -62,6 +64,7 @@ type (
 			Health         struct{ Status string }
 			OperationState struct {
 				Phase      string
+				StartedAt  time.Time
 				SyncResult struct {
 					Resources []struct{ HookType, HookPhase string }
 				}
@@ -150,6 +153,46 @@ func (a application) activeHook() bool {
 	return false
 }
 
+// Joe accepted that the get + sync token can terminate an operation on the
+// enrolled apps; the healer itself enforces the termination guard
+// (https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
+const (
+	terminateAfter = time.Hour
+	project        = "default"
+)
+
+// sameOperation compares the requested operation in two reads of an app.
+func sameOperation(a, b application) bool {
+	if a.Operation == nil || b.Operation == nil || !a.Status.OperationState.StartedAt.Equal(b.Status.OperationState.StartedAt) {
+		return false
+	}
+	var x, y any
+	if json.Unmarshal(*a.Operation, &x) != nil || json.Unmarshal(*b.Operation, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// terminable checks a fresh read of the app just before a termination
+// request. It refuses unless the read shows the same operation the healer
+// chose, still Running, started at least an hour ago, with no running sync
+// hook, in the expected project.
+func terminable(chosen, fresh application, now time.Time) error {
+	switch {
+	case fresh.Spec.Project != project:
+		return fmt.Errorf("application project changed")
+	case !sameOperation(chosen, fresh):
+		return fmt.Errorf("operation changed")
+	case fresh.Status.OperationState.Phase != "Running":
+		return fmt.Errorf("operation not running")
+	case fresh.Status.OperationState.StartedAt.IsZero() || now.Sub(fresh.Status.OperationState.StartedAt) < terminateAfter:
+		return fmt.Errorf("operation younger than %s", terminateAfter)
+	case fresh.activeHook():
+		return fmt.Errorf("sync hook still running")
+	}
+	return nil
+}
+
 func reserve(b budget, now time.Time) (budget, bool) {
 	if b.Tries >= 3 || now.Before(b.Next) {
 		return b, false
@@ -225,8 +268,14 @@ func heal(path, rev string, a application, attempt int) error {
 	}
 	if a.Operation != nil {
 		if a.Status.OperationState.Phase != "Terminating" {
-			if a.activeHook() {
-				return fmt.Errorf("sync hook still running")
+			// Read again on every attempt, so a retry never acts on an
+			// earlier attempt's view of the app.
+			var fresh application
+			if err := readSnapshot(path, &fresh); err != nil {
+				return err
+			}
+			if err := terminable(a, fresh, time.Now()); err != nil {
+				return err
 			}
 			if err := request("DELETE", path+"/operation", "", nil); err != nil {
 				return err

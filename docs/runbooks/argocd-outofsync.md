@@ -167,9 +167,9 @@ flowchart LR
   E -- yes --> B{Attempts left for this revision?}
   B -- no --> G[ArgoCDHealFailed + ArgoCDAppStuck page]
   B -- "yes: attempt 1" --> R[Hard refresh]
-  B -- "yes: attempts 2-3" --> H{Sync hook running?}
-  H -- yes --> X[Attempt fails]
-  H -- no --> T[Terminate operation, then sync, no prune]
+  B -- "yes: attempts 2-3" --> H{Termination guard passes?}
+  H -- no --> X[Attempt fails]
+  H -- yes --> T[Terminate operation, then sync, no prune]
 ```
 
 - **Enrollment:** the account can read only the apps in
@@ -179,9 +179,18 @@ flowchart LR
 - **Budget:** three attempts per app per revision, with backoff of 5, 10
   and 20 minutes. The budget is on the StatefulSet's volume, so a restart
   keeps it. A new revision gets a new budget.
-- **Hooks:** Argo CD deletes running hooks when it terminates an operation.
-  The healer does not terminate while a hook in the operation is not
-  finished. That attempt fails, and a person decides.
+- **Termination scope:** in stock Argo CD, `sync` also lets the account
+  terminate any operation on the enrolled apps. Joe accepted this scope
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387)).
+  The healer enforces the guard itself. Before each termination request,
+  on every attempt, it reads the app again and refuses unless:
+  - the operation is the same one it chose (same request and start time),
+  - its phase is Running and it started at least 1 h ago,
+  - no sync hook in the operation is unfinished, because Argo CD deletes
+    running hooks when it terminates an operation,
+  - the app is still in project `default`.
+
+  A refused attempt fails, and a person decides after the healer gives up.
 - **Paging:** while the healer polls and has attempts left for an app,
   `ArgoCDHealerCovering` fires for it with no message, and Alertmanager holds
   back that app's `ArgoCDAppStuck`. When the healer gives up,

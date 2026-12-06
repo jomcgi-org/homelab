@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -13,20 +14,41 @@ import (
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// stuckApp is an enrolled app whose operation has run for two hours.
+const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"abc"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
+
+func stuck(started time.Time) (application, string) {
+	raw := fmt.Sprintf(stuckApp, started.UTC().Format(time.RFC3339))
+	var a application
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		panic(err)
+	}
+	return a, raw
+}
+
 func TestSequence(t *testing.T) {
 	var calls []string
+	a, raw := stuck(time.Now().Add(-2 * time.Hour))
+	terminated := false
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
-		body := `{"items":[{"metadata":{"resourceVersion":"43"},"spec":{"source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"status":{"sync":{"revision":"abc"}}}]}`
+		body := `{"items":[` + raw + `]}`
+		if terminated {
+			body = `{"items":[{"metadata":{"resourceVersion":"44"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"status":{"sync":{"revision":"abc"}}}]}`
+		}
 		if strings.HasSuffix(r.URL.Path, "/manifests") {
 			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
 		}
-		if r.Method == "POST" {
+		switch r.Method {
+		case "DELETE":
+			terminated = true
+		case "POST":
 			var payload struct {
 				Revision string
 				Infos    []struct{ Name, Value string }
 			}
-			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "43" {
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "44" {
 				t.Fatal("unbound sync request")
 			}
 		}
@@ -34,21 +56,68 @@ func TestSequence(t *testing.T) {
 	})
 	defer func() { client.Transport = nil }()
 	path := api + "app"
-	a := application{}
-	a.Metadata.ResourceVersion = "42"
 	if err := heal(path, "abc", a, 1); err != nil {
 		t.Fatal(err)
 	}
-	a.Status.Sync.Revision = "abc"
-	a.Spec.Source.TargetRevision = "HEAD"
-	a.Spec.SyncPolicy.Automated = &struct{ Enabled *bool }{}
-	a.Operation = new(json.RawMessage)
 	if err := heal(path, "abc", a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications?appNamespace=argocd&name=app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "GET /api/v1/applications?appNamespace=argocd&name=app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications?appNamespace=argocd&name=app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
+	}
+}
+
+// TestTerminationGuard covers each condition of Joe's accepted scope
+// (https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
+func TestTerminationGuard(t *testing.T) {
+	now := time.Now()
+	chosen, _ := stuck(now.Add(-2 * time.Hour))
+	cases := map[string]func(*application){
+		"project":   func(a *application) { a.Spec.Project = "factory" },
+		"operation": func(a *application) { op := json.RawMessage(`{"sync":{"revision":"def"}}`); a.Operation = &op },
+		"none":      func(a *application) { a.Operation = nil },
+		"restarted": func(a *application) { a.Status.OperationState.StartedAt = now.Add(-90 * time.Minute) },
+		"phase":     func(a *application) { a.Status.OperationState.Phase = "Terminating" },
+		"hook": func(a *application) {
+			a.Status.OperationState.SyncResult.Resources = []struct{ HookType, HookPhase string }{{HookType: "PreSync", HookPhase: "Running"}}
+		},
+	}
+	for name, change := range cases {
+		fresh, _ := stuck(now.Add(-2 * time.Hour))
+		change(&fresh)
+		if terminable(chosen, fresh, now) == nil {
+			t.Fatal(name + ": termination allowed")
+		}
+	}
+	young, _ := stuck(now.Add(-59 * time.Minute))
+	if terminable(young, young, now) == nil {
+		t.Fatal("operation younger than 1 h terminated")
+	}
+	fresh, _ := stuck(now.Add(-2 * time.Hour))
+	if err := terminable(chosen, fresh, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRetryRechecksProject shows that a later attempt reads the app again
+// and sends no termination after the app leaves the enrolled project.
+func TestRetryRechecksProject(t *testing.T) {
+	a, raw := stuck(time.Now().Add(-2 * time.Hour))
+	moved := strings.Replace(raw, `"project":"default"`, `"project":"factory"`, 1)
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" {
+			t.Fatal("termination after project change: " + r.Method)
+		}
+		body := `{"items":[` + moved + `]}`
+		if strings.HasSuffix(r.URL.Path, "/manifests") {
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", "abc", a, 3); err == nil {
+		t.Fatal("retry terminated an app outside the project")
 	}
 }
 
@@ -107,26 +176,27 @@ func TestMultiSourcePreflight(t *testing.T) {
 }
 
 func TestTerminationRechecksChangedOptions(t *testing.T) {
-	a := application{}
-	a.Metadata.ResourceVersion = "1"
-	a.Status.Sync.Revision = "abc"
-	a.Operation = new(json.RawMessage)
+	a, raw := stuck(time.Now().Add(-2 * time.Hour))
+	terminated := false
 	client.Transport = transport(func(req *http.Request) (*http.Response, error) {
 		body := ""
 		switch {
 		case strings.HasSuffix(req.URL.Path, "/manifests"):
 			body = `{"manifests":["{\"kind\":\"Job\"}"]}`
 		case req.Method == "DELETE":
+			terminated = true
+		case req.Method == "GET" && !terminated:
+			body = `{"items":[` + raw + `]}`
 		case req.Method == "GET":
-			body = `{"items":[{"metadata":{"resourceVersion":"2"},"status":{"sync":{"revision":"abc"}},"spec":{"syncPolicy":{"syncOptions":["Force=true"]}}}]}`
+			body = `{"items":[{"metadata":{"resourceVersion":"2"},"status":{"sync":{"revision":"abc"}},"spec":{"project":"default","syncPolicy":{"syncOptions":["Force=true"]}}}]}`
 		default:
 			t.Fatal("sync after config changed")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	defer func() { client.Transport = nil }()
-	if err := heal(api+"app", "abc", a, 2); err == nil {
-		t.Fatal("expected preflight refusal")
+	if err := heal(api+"app", "abc", a, 2); err == nil || !terminated {
+		t.Fatal("expected preflight refusal after termination", err)
 	}
 }
 
@@ -181,28 +251,28 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 }
 
 func TestRunningHookIsNotTerminated(t *testing.T) {
-	a := application{}
-	a.Metadata.ResourceVersion = "42"
-	a.Status.Sync.Revision = "abc"
-	a.Operation = new(json.RawMessage)
-	a.Status.OperationState.Phase = "Running"
-	a.Status.OperationState.SyncResult.Resources = []struct{ HookType, HookPhase string }{
-		{HookType: "PreSync", HookPhase: "Succeeded"},
-		{HookType: "PreSync", HookPhase: "Running"},
-	}
+	a, raw := stuck(time.Now().Add(-2 * time.Hour))
+	hooked := strings.Replace(raw, `"phase":"Running",`, `"phase":"Running","syncResult":{"resources":[{"hookType":"PreSync","hookPhase":"Succeeded"},{"hookType":"PreSync","hookPhase":"Running"}]},`, 1)
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		if r.Method != "GET" {
 			t.Fatal("termination requested with a running hook: " + r.Method)
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"manifests":["{\"kind\":\"ConfigMap\"}"]}`))}, nil
+		body := `{"items":[` + hooked + `]}`
+		if strings.HasSuffix(r.URL.Path, "/manifests") {
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	defer func() { client.Transport = nil }()
 	if err := heal(api+"app", "abc", a, 2); err == nil {
 		t.Fatal("running hook terminated")
 	}
 	// The same operation with only finished hooks is terminated.
-	a.Status.OperationState.SyncResult.Resources[1].HookPhase = "Failed"
-	if a.activeHook() {
+	var fresh application
+	if err := json.Unmarshal([]byte(strings.Replace(hooked, `"hookPhase":"Running"`, `"hookPhase":"Failed"`, 1)), &fresh); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.activeHook() || terminable(a, fresh, time.Now()) != nil {
 		t.Fatal("finished hooks reported as running")
 	}
 }
