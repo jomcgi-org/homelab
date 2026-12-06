@@ -826,8 +826,11 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// Delegate refusals do not count: most come from a full slot pool or
+		// from text authors the model cannot see, so they say nothing about
+		// the model's judgement. Pending delegates still delay the report.
 		var refused, total, pending int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME') AND (op<>'delegate' OR result='pending')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
 			return err
 		}
 		var filed, stopped, filing int

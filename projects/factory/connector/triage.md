@@ -217,7 +217,7 @@ The scheduled agent summarizes the preceding 24 hours of merged factory PRs and 
 that entered Done. The connector groups linked outcomes by project and sends one
 message through the [notify sink](../deploy/notify.md). Not built yet: `connector triage revert <id>`,
 which restores the priority, position, column or delegate from that row.
-After three consecutive runs with a strict majority of refused or stale applied-action candidates,
+After three consecutive runs with a strict majority of refused or stale applied-action candidates (`delegate` refusals excluded: a full slot pool or an untrusted author is not a model error),
 the connector holds the schedule in observe mode and queues a decision request for delivery in the run digest.
 The hold survives restarts in `planner_schedule.triage_observe`. While held, new actions are
 audited and no fault proposals are reserved. For a manual revert, a `done` row's `state_before` holds the
