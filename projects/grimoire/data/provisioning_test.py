@@ -613,8 +613,16 @@ def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
             "issuer",
             "=",
             "'https://auth.jomcgi.dev/application/o/grimoire/'",
+            # A legacy "@username" label is no mailbox: the row keeps its
+            # hub identity and the log counts it.
+            "AND",
+            "email",
+            "NOT",
+            "LIKE",
+            "'@%'",
         ]
     ]
+    assert "hub_label_rows_skipped" in sql
     # Nothing else writes.
     for word in ("DELETE", "INSERT", "ALTER", "DROP", "TRUNCATE"):
         assert word not in sql.upper().replace("UPDATE", ""), word

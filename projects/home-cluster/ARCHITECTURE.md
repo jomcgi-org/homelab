@@ -43,7 +43,7 @@ Gateway OIDC admits `factory-operators` and `authentik Admins` to the landing pa
 | --- | --- | --- |
 | Authentik login | On | Public flow and enrollment paths allow the browser to complete MFA. |
 | Gateway OIDC on the Authentik hostname | Off | The gateway redirects browsers here for sign-in. Applying the same redirect on this route would loop. |
-| Public Authentik path restrictions | On | Envoy returns 403 for the admin and user interfaces, the initial-setup flow and its executor, and API v3 outside the permitted prefixes. Operators use a port-forward for setup and administration. [Route and filters](platform/edge/chart/templates/authentik-route.yaml) |
+| Public Authentik path restrictions | On | Envoy returns 403 for the admin and user interfaces, the initial-setup flow and its executor, the stock user settings flow and its executor, and API v3 outside the permitted prefixes. Operators use a port-forward for setup and administration. [Route and filters](platform/edge/chart/templates/authentik-route.yaml) |
 | Authentik client address and scheme headers | On | Envoy replaces the incoming forwarded address with Cloudflare’s client address and sets the scheme to HTTPS after TLS termination. [Header rules](platform/edge/chart/templates/authentik-route.yaml) |
 | Kubernetes API JWT and backend TLS | On | Envoy checks the kubectl audience and allowed groups. The API server authenticates the request and applies RBAC. |
 | Scotland connector sign-in | Off | The tunnel publishes the public forecast and MCP route. [Published hosts](platform/edge-tunnel/resources/route.yaml) |

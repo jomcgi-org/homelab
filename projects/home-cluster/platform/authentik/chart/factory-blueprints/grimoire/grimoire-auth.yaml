@@ -129,6 +129,24 @@ entries:
       target: !KeyOf enrollment
       stage: !KeyOf login
       order: 30
+  # The default email scope, plus the subject: the stored email in lower
+  # case. Grimoire keeps emails in lower case (app_user_email_normalized_chk)
+  # and social enrollment keeps the address's case, so a raw email subject
+  # would not match the restored row. The ID token's claims replace its
+  # fields, so this sub wins over sub_mode.
+  - model: authentik_providers_oauth2.scopemapping
+    id: grimoire-email
+    identifiers:
+      name: grimoire-email
+    attrs:
+      scope_name: email
+      description: Email address
+      expression: |
+        return {
+            "email": request.user.email,
+            "email_verified": False,
+            "sub": request.user.email.strip().lower(),
+        }
   - model: authentik_providers_oauth2.oauth2provider
     id: provider
     identifiers:
@@ -140,14 +158,24 @@ entries:
       # in the edge namespace, which the route's login policy presents
       # (projects/home-cluster/platform/edge/chart, grimoire-route.yaml).
       client_secret: !Env GRIMOIRE_OIDC_CLIENT_SECRET
-      # The subject is the account's email, not a hash of its id. The
-      # restored Grimoire accounts (HOME-1841) came from the hub Authentik,
-      # whose subjects this Authentik cannot reproduce; their rows now hold
-      # this issuer and their email as the subject
-      # (projects/grimoire/data/resources/issuer.sql). An email is unique
-      # here: every enrollment and social sign-up refuses a used address,
-      # and the user interface, where a user could change it, answers 403
-      # at the edge.
+      # The subject is the account's email in lower case, not a hash of
+      # its id. The restored Grimoire accounts (HOME-1841) came from the hub
+      # Authentik, whose subjects this Authentik cannot reproduce; their rows
+      # now hold this issuer and their lower-case email as the subject
+      # (projects/grimoire/data/resources/issuer.sql). The email scope
+      # mapping grimoire-email (below) sets sub; sub_mode gives the same
+      # address if a client omits the email scope.
+      #
+      # The email is a safe subject while it is unique and only an
+      # administrator changes it:
+      #   - every sign-up refuses a used address: factory-social.yaml
+      #     (social enrollment) and the Grimoire enrollment flows;
+      #   - no public flow writes it: social sign-in has no user-write stage,
+      #     the edge answers 403 on the user interface and the stock user
+      #     settings flow (edge chart, authentik-route.yaml), and Authentik's
+      #     default_user_change_email setting is false (its default; a tenant
+      #     setting, which blueprints cannot set). No group here sets the
+      #     goauthentik.io/user/can-change-email attribute.
       sub_mode: user_email
       grant_types: [authorization_code, refresh_token]
       # authentik rotates the refresh token on every use by default.
@@ -164,7 +192,7 @@ entries:
       invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
       property_mappings:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
-        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !KeyOf grimoire-email
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         # Without this mapping authentik drops a requested offline_access
         # scope and issues no refresh token.
