@@ -199,3 +199,35 @@ def test_authentik_external_egress_is_limited_to_provider_https():
             hosts.add(peer["matchName"])
         assert hosts == expected.pop(name)
     assert not expected
+
+
+def test_server_admits_only_the_edge_and_the_grimoire_api():
+    (server,) = (
+        doc
+        for doc in read("authentik/resources/network-policy.yaml")
+        if doc["metadata"]["name"] == "server"
+    )
+    peers = [
+        (selector["matchLabels"], rule["toPorts"])
+        for rule in server["spec"]["ingress"]
+        for selector in rule["fromEndpoints"]
+    ]
+    port = [{"ports": [{"port": "9000", "protocol": "TCP"}]}]
+    assert peers == [
+        (
+            {
+                NS: "edge",
+                "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+            },
+            port,
+        ),
+        (
+            {
+                NS: "grimoire",
+                "app.kubernetes.io/name": "grimoire-campaign",
+                "io.cilium.k8s.policy.serviceaccount": "grimoire-api",
+            },
+            port,
+        ),
+    ]

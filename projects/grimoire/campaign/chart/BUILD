@@ -49,7 +49,9 @@ py_test(
 py_test(
     name = "grimoire_browser_lane_test",
     srcs = ["grimoire_browser_lane_test.py"],
-    data = _CHART_DATA,
+    data = _CHART_DATA + [
+        "//projects/home-cluster/platform/onepassword:admission.yaml",
+    ],
     env = _CHART_ENV,
     deps = [
         "//projects/grimoire/api/grimoire",
