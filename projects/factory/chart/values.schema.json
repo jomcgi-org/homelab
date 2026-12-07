@@ -1565,6 +1565,7 @@
             "type": "boolean",
             "default": false
           },
+          "requireGo": { "type": "boolean" },
           "toolchain": {
             "description": "Opt in to the homelab Alpine bootstrap and public download origins for this coding binding.",
             "enum": ["homelab"]

@@ -94,7 +94,7 @@ bootstrap="$fixture/repo/projects/factory/toolchain/bootstrap.sh"
 env_file="$XDG_CACHE_HOME/homelab-sandbox-tools/env.sh"
 
 # Failed downloads do not publish an env file or a complete cache.
-if TEST_FAIL_INSTALL=1 bash "$bootstrap"; then
+if TEST_FAIL_INSTALL=1 bash "$bootstrap" --require-go; then
 	echo 'accepted a failed APK install' >&2
 	exit 1
 fi
@@ -104,15 +104,15 @@ if bash "$bootstrap" --require-browser; then
 	exit 1
 fi
 # Default bootstrap still succeeds and exposes core tools after browser failure.
-bash "$bootstrap"
+bash "$bootstrap" --require-go
 # shellcheck source=/dev/null
 source "$env_file"
 helm version --short
 printf '#!/bin/bash\nexit 0\n' | sha256sum | sed 's@  -@  usr/lib/chromium/chrome@' >"$fixture/repo/projects/factory/toolchain/browser/chromium.sha256"
-bash "$bootstrap"
+bash "$bootstrap" --require-go
 test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 6
 # A restored snapshot can use a healthy cache without fetching again.
-bash "$bootstrap"
+bash "$bootstrap" --require-go
 test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 6
 # shellcheck source=/dev/null
 source "$env_file"
@@ -130,7 +130,7 @@ test "$(pytest --version)" = "python3 -m pytest --version"
 
 # Missing executables must cause a repair even when the inputs match.
 rm "$(command -v helm)"
-bash "$bootstrap"
+bash "$bootstrap" --require-go
 test "$(wc -l <"$TEST_INSTALL_LOG" | tr -d ' ')" = 8
 # shellcheck source=/dev/null
 source "$env_file"
@@ -140,19 +140,19 @@ helm version --short
 # previously published environment.
 cp "$env_file" "$fixture/previous-env"
 echo '{"changed":true}' >"$fixture/repo/package.json"
-if TEST_FAIL_INSTALL=1 bash "$bootstrap"; then
+if TEST_FAIL_INSTALL=1 bash "$bootstrap" --require-go; then
 	exit 1
 fi
 cmp "$env_file" "$fixture/previous-env"
 # Keep the SDK tarball valid but pin a different digest.
 sed -i "s/${digest%% *}/$(printf '%064d' 0)/" "$fixture/repo/MODULE.bazel"
-if bash "$bootstrap"; then
+if bash "$bootstrap" --require-go; then
 	echo 'accepted an SDK archive with a mismatched digest' >&2
 	exit 1
 fi
 cmp "$env_file" "$fixture/previous-env"
 rm "$TEST_GO_ARCHIVE"
-if bash "$bootstrap"; then
+if bash "$bootstrap" --require-go; then
 	echo 'accepted a missing SDK archive' >&2
 	exit 1
 fi
@@ -161,4 +161,10 @@ source "$env_file"
 helm version --short
 cmp "$env_file" "$fixture/previous-env"
 go version
+# The previous actor prompt can bootstrap with the SDK host unavailable.
+bash "$bootstrap"
+# shellcheck source=/dev/null
+source "$env_file"
+test "$FACTORY_SANDBOX_GO" = false
+helm version --short
 echo 'sandbox bootstrap cache tests passed'

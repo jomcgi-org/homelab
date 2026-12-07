@@ -1,5 +1,5 @@
 After cloning the repository and before editing, run:
-  bash projects/factory/toolchain/bootstrap.sh
+  bash projects/factory/toolchain/bootstrap.sh{{ if .binding.requireGo }} --require-go{{ end }}
 In every subsequent command shell, source:
   source "${XDG_CACHE_HOME:-$HOME/.cache}/homelab-sandbox-tools/env.sh"
 This installs helm, crane, buildifier, gofumpt, prettier with the Svelte

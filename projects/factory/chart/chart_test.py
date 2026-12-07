@@ -1288,7 +1288,9 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     assert _in(off, "Agent", "factory-r-homelab", "homelab-codex")["spec"][
         "egressPolicyRefs"
     ] == [{"name": "github-git"}]
-    docs = _render(["repositories[0].toolchain=homelab"])
+    docs = _render(
+        ["repositories[0].toolchain=homelab", "repositories[0].requireGo=false"]
+    )
     ns = "factory-r-homelab"
     policy = _in(docs, "EgressPolicy", ns, "homelab-tools")
     assert policy["spec"]["destinations"] == [
@@ -1309,7 +1311,15 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
         {"name": "homelab-tools"},
     ]
     prompt = agent["template"]["inline"]["systemPrompt"]
-    assert "bash projects/factory/toolchain/bootstrap.sh" in prompt
+    command = "bash projects/factory/toolchain/bootstrap.sh"
+    assert f"{command}\n" in prompt
+    enabled = _render(["repositories[0].requireGo=true"])
+    assert _in(enabled, "EgressPolicy", ns, "homelab-tools") == policy
+    enabled_agent = _in(enabled, "Agent", ns, "homelab-codex")
+    assert (
+        f"{command} --require-go\n"
+        in enabled_agent["spec"]["template"]["inline"]["systemPrompt"]
+    )
     assert "ci lint runs go build and go vet" in prompt
     assert (
         "Run ci lint and ci regen, commit, then run\nci ratchet before pushing"

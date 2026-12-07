@@ -335,6 +335,7 @@ repositories:
     # Bootstrap instructions and public download origins for local checks
     # (#7916, ARCHITECTURE.md "Sandbox checks"). The review binding has none.
     toolchain: homelab
+    requireGo: false # Enable after actor and gateway SDK grants have synced.
     # Long-term memory in bank `homelab` (projects/hindsight,
     # HOME-130). The hindsight-agents Job copies the MCP token into
     # hindsight-mcp, and the egress gateway injects it.
