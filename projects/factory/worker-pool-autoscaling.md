@@ -330,7 +330,11 @@ Use the retiring pool's name in both predicates. The delivery owner must
 retain both pools and the drain-capable chart pin indefinitely after rollback
 if the query returns rows, including rows for completed work. Stage 2 has no
 supported route migration. Apply the same retention rule to homelab-codex
-after forward cutover. Only after both checks clear can the owner restore
+after forward cutover. Stage 3 must provide a supported transition for stored
+routes and verify later delegation before retiring a referenced Agent.
+[Stage 3 pool retirement (HOME-1391)](https://factory-plan.jomcgi.dev/factory/issue/HOME-1391)
+
+Only after both checks clear can the owner restore
 single-pool values, revert the pin and remove the retained resources.
 The session drain reaches zero actors. The coder HPA retains its configured
 one-worker minimum for non-control arm sends.

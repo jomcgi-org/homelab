@@ -83,7 +83,7 @@ func main() {
 	case len(os.Args) == 5 && os.Args[1] == "cancel" && os.Args[3] == "--by":
 		err = cancelIssue(os.Args[2], os.Args[4])
 	case len(os.Args) == 1:
-		err = run(log)
+		err = run(context.Background(), log)
 	default:
 		err = errors.New("usage: connector [unblock SCOPE | cancel ISSUE [--by NAME] | recovery ...]")
 	}
@@ -161,8 +161,8 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 	})
 }
 
-func run(log *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+func run(parent context.Context, log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(parent, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tp, err := tracing.Init(ctx)
 	if err != nil {
