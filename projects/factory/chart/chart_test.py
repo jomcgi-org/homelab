@@ -330,6 +330,11 @@ _CODER_ARM_AGENTS = [
     "homelab-codex-sol-medium",
 ]
 
+_STAGED_CODER_AGENTS = [
+    "factory-agents",
+    *(name.replace("homelab-codex", "factory-agents", 1) for name in _CODER_ARM_AGENTS),
+]
+
 
 def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
     # HOME-1458: agents.<agent>.egress grants the route to that agent's Agent.
@@ -346,6 +351,7 @@ def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
         for d in docs
         if "workers-ai" in yaml.safe_dump(d)
     ) == [
+        *(("Agent", ns, name) for name in _STAGED_CODER_AGENTS),
         ("Agent", ns, "homelab-codex"),
         *(("Agent", ns, name) for name in _CODER_ARM_AGENTS),
         ("EgressPolicy", ns, "workers-ai"),
@@ -4234,7 +4240,10 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
     ) == sorted(
         [*_FACTORY_AGENTS.items()]
-        + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
+        + [
+            ("factory-r-homelab", name)
+            for name in [*_CODER_ARM_AGENTS, *_STAGED_CODER_AGENTS]
+        ]
         + [
             ("factory-memory-audit", "homelab-planner"),
             # HOME-800: the high-effort interdiff reviewer shares the route.
