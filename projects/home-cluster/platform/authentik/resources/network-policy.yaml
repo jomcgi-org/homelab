@@ -14,7 +14,9 @@ spec:
       app.kubernetes.io/name: authentik
       app.kubernetes.io/component: server
   ingress:
-    # Only through the edge Gateway.
+    # Only through the edge Gateway. Clients in the cluster, such as the
+    # Grimoire campaign API, go through Cloudflare and the edge too, so the
+    # edge's blocks on the Authentik API and admin pages apply to them.
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: edge

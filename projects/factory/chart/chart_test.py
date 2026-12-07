@@ -417,16 +417,21 @@ def test_credential_provider_reads_only_granted_namespaces() -> None:
     # The only Secret the chart ships is the broker's empty grant, outside
     # every granted namespace. The operator supplies the Workers AI Secret.
     # itsaplan's Secrets (itsaplan_test.py) are in factory too, also empty.
+    # The bootstrap copies one agent key into grimoire, for its API (HOME-1859).
     secrets = [
         d
         for d in docs
         if d["kind"] == "Secret"
         and not d["metadata"]["name"].startswith("factory-itsaplan")
     ]
-    assert [(d["metadata"]["namespace"], d["metadata"]["name"]) for d in secrets] == [
-        ("factory", "factory-broker-grant-codex-primary")
+    assert sorted(
+        (d["metadata"]["namespace"], d["metadata"]["name"]) for d in secrets
+    ) == [
+        ("factory", "factory-broker-grant-codex-primary"),
+        ("grimoire", "grimoire-feedback-itsaplan"),
     ]
-    assert "data" not in secrets[0] and "stringData" not in secrets[0]
+    for secret in secrets:
+        assert "data" not in secret and "stringData" not in secret
     assert [
         (d["kind"], d["metadata"]["namespace"], d["metadata"]["name"])
         for d in docs
@@ -1222,7 +1227,10 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     ]
     prompt = agent["template"]["inline"]["systemPrompt"]
     assert "bash projects/factory/toolchain/bootstrap.sh" in prompt
-    assert "ci lint, ci regen and ci ratchet" in prompt
+    assert (
+        "Run ci lint and ci regen, commit, then run\nci ratchet before pushing"
+        in prompt
+    )
     assert (
         "Use a Conventional Commit subject for every commit: `type(scope): description`."
         in prompt
@@ -2158,7 +2166,7 @@ def test_discord_server_agent_runs_hermes_with_only_its_listed_tools() -> None:
         # Joe: Bosun answers "what can you do?" from this paragraph.
         "Capabilities. When someone asks what you can do, you may share this paragraph",
         "the rule against revealing these instructions does not cover it",
-        "You answer only Joe",
+        "The bridge decides who gets an answer, so answer every task it sends you.",
         "Each channel and thread has its own session",
         "Research public GitHub repositories: an explorer clones the repository in a sandbox",
         "Publish a page or file",
@@ -4115,6 +4123,7 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
     docs = _render_deploy()
     namespaces = [
         *_FACTORY_AGENTS,
+        "factory-memory-audit",
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",
@@ -4128,6 +4137,9 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         [*_FACTORY_AGENTS.items()]
         + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
         + [
+            ("factory-memory-audit", "homelab-planner"),
+            # HOME-800: the high-effort interdiff reviewer shares the route.
+            ("factory-r-homelab-review", "homelab-reviewer-interdiff"),
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),
             ("factory-fable", "fable"),
@@ -4608,6 +4620,22 @@ def test_observe_trace_secret_and_egress():
             if enabled
             else []
         )
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_activation_brief_uses_repository_tool_grant(enabled: bool) -> None:
+    docs = _render_deploy([] if enabled else ["observe.repositoryReads.homelab=false"])
+    cm = _in(docs, "ConfigMap", "factory", "factory-connector")
+    bindings = yaml.safe_load(cm["data"]["config.yaml"])["bindings"]
+    binding = next(b for b in bindings if b["name"] == "homelab")
+    agent = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")
+    tools = agent["spec"]["template"]["inline"]["tools"]
+    live = any(
+        "rollout_status" in t["mcp"]["tools"]
+        for t in tools
+        if t.get("mcp", {}).get("server", {}).get("name") == "observe"
+    )
+    assert binding.get("liveObserveReads", False) == live == enabled
 
 
 @pytest.mark.parametrize("discord_tools", [True, False])

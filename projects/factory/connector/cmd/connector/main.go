@@ -357,6 +357,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
 			ComplexityMap:     b.ComplexityMap,
+			LiveObserveReads:  b.LiveObserveReads,
 			CriteriaHoldFrom:  b.CriteriaHoldFrom,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,
@@ -456,6 +457,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		FixVerdicts:           fixVerdicts(cfg.File.FixVerdicts),
 		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
 		SessionMerges:         sessionMerges(cfg.File.SessionMerges),
+		HoldArbiter:           holdArbiter(cfg.File.HoldArbiter),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,
@@ -496,22 +498,21 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		}
 		eng.Releases = releases
 	}
-	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
-	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-		// The notify sink goes first and deduplicates per day, so a webhook
-		// failure retries only the webhook on the next poll.
-		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
-		if d.IssueID > 0 {
-			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
+	if cfg.NotifyURL != "" {
+		eng.NotifyTriageRun = func(ctx context.Context, d dispatch.TriageRunDigest) error {
+			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Unresolved: d.Unresolved, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
 		}
-		if err := notifier.Notify(ctx, "info", text); err != nil {
-			return err
+	}
+	if cfg.TriageDigestWebhookFile != "" {
+		webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+		eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+			return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
 		}
-		if webhook.File == "" {
-			return nil
+	}
+	if cfg.NotifyURL != "" {
+		eng.NotifyDelivery = func(ctx context.Context, day string, report notify.Delivery) error {
+			return notifier.Notify(ctx, "info", notify.Text{Key: "delivery/" + day, Title: "Daily delivery", Delivery: &report})
 		}
-		// A retry skips the messages this process already posted for the day.
-		return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
 	}
 
 	// A clean contention result lets the rollout retire the old writer.
@@ -944,6 +945,17 @@ func applyMigrations(ctx context.Context, log *slog.Logger, db *sql.DB) error {
 		wait = min(2*wait, 60*time.Second)
 	}
 	return err
+}
+
+func holdArbiter(c *config.HoldArbiter) *dispatch.HoldArbiter {
+	if c == nil {
+		return nil
+	}
+	return &dispatch.HoldArbiter{
+		Agent:       kagent.AgentRef{Namespace: c.KagentNamespace, Name: c.KagentAgent},
+		Timeout:     time.Duration(c.Timeout),
+		MaxInFlight: c.MaxInFlight,
+	}
 }
 
 func sessionMerges(c *config.SessionMerges) *dispatch.SessionMerges {

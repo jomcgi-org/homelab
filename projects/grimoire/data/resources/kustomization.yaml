@@ -6,6 +6,7 @@ resources:
   - storage.yaml
   - runtime.yaml
   - setup.yaml
+  - issuer.yaml
   - database.yaml
   # The suspended restore CronJob and the ConfigMap made from restore.sh.
   - ../../../grimoire/deploy
@@ -16,6 +17,8 @@ configMapGenerator:
     files:
       - secret_init.py
       - grants.sql
+      - schema.sql
+      - issuer.sql
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "-2"

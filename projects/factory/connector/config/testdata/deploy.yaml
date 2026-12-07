@@ -122,6 +122,11 @@ fixVerdicts:
   argoApplication: software-factory
   argoNamespace: argocd
   chart: projects/factory/chart
+holdArbiter:
+  kagentAgent: arbiter
+  kagentNamespace: factory-arbiter
+  maxInFlight: 2
+  timeout: 15m
 intervals:
   forceDelete: 3m
   reviewPoll: 10m
@@ -298,13 +303,13 @@ plannerSchedules:
   instructions: Verify the cited finding on the current code. Make the smallest change
     that removes the cause, validate it, and keep every invariant and its proof.
   issueTitle: Fix a factory reliability finding
-  maxDelegatedPerDay: 3
-  maxPerDay: 3
-  maxPerWeek: 3
+  maxDelegatedPerDay: 2
+  maxPerDay: 2
+  maxPerWeek: 2
   minInterval: 167h
   name: fable
   namespace: homelab:fable
-  perRun: 3
+  perRun: 2
   prompt: 'Clone https://github.com/jomcgi-org/homelab at main with read-only git
     commands and follow projects/factory/connector/fable.md there: it is your contract
     for this job. Judge the reliability-evidence input below. For each signal, decide

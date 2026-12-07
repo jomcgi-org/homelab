@@ -62,6 +62,7 @@ filegroup(
     srcs = [
         "application.yaml",
         "application-agents.yaml",
+        "auditor-namespace.yaml",
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],

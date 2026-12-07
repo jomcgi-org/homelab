@@ -52,6 +52,7 @@ PEERS = {
     "grimoire-worker": {DATABASE, GARAGE},
     "grimoire-restore": {DATABASE, RECOVERED, R2},
     "grimoire-migration-check": {R2},
+    "grimoire-object-copy": {R2, GARAGE},
     "grimoire-db-setup": {("kube-apiserver", "6443")},
 }
 # (Secret, bucket, access)
@@ -59,7 +60,11 @@ CLAIMS = {
     ("grimoire-backup-s3", "grimoire-backups", "readwrite"),
     ("grimoire-recovery-s3", "grimoire-backups", "read"),
     ("grimoire-api-s3", "grimoire-private", "read"),
+    ("grimoire-derivatives-s3", "grimoire-derivatives", "readwrite"),
     ("grimoire-worker-s3", "grimoire-private", "readwrite"),
+    ("grimoire-object-copy-s3", "grimoire-private", "readwrite"),
+    # The campaign API writes DM handout uploads.
+    ("grimoire-campaign-s3", "grimoire-private", "readwrite"),
 }
 
 
@@ -150,7 +155,7 @@ def test_no_policy_reaches_inference_or_the_world():
     specs = yaml.safe_dump([doc["spec"] for doc in resources("policy.yaml")])
     for word in ("inference", "world", "toCIDR", "0.0.0.0"):
         assert word not in specs
-    # The R2 endpoint is the only host outside the cluster, for two identities.
+    # The R2 endpoint is the only host outside the cluster, for three identities.
     outside = {
         name: {
             reached
@@ -162,6 +167,7 @@ def test_no_policy_reaches_inference_or_the_world():
     assert {name for name, hosts in outside.items() if hosts} == {
         "grimoire-restore",
         "grimoire-migration-check",
+        "grimoire-object-copy",
     }
     assert set().union(*outside.values()) == {R2}
 
@@ -180,6 +186,7 @@ def test_runtime_and_restore_pods_select_their_policies(rendered):
         "grimoire-worker",
         "grimoire-restore",
         "grimoire-migration-check",
+        "grimoire-object-copy",
     }
     for account in accounts.values():
         assert account["automountServiceAccountToken"] is False
@@ -284,6 +291,68 @@ def test_the_migration_check_reads_r2_and_nothing_else(rendered):
     )
 
 
+COPY_KEY_NAME = "grimoire-object-copy-s3"
+
+
+def test_the_object_copy_reads_r2_and_writes_the_private_bucket(rendered):
+    pod = on_demand_pod(rendered, "grimoire-object-copy")
+    assert "initContainers" not in pod
+    (copy,) = pod["containers"]
+    assert copy["command"] == ["/bin/sh", "/scripts/migration.sh", "copy"]
+    reads_r2(copy)
+    env = env_of(copy)
+    assert env["GARAGE_BUCKET"]["value"] == "grimoire-private"
+    assert env["RCLONE_CONFIG_GARAGE_ENDPOINT"]["value"] == (
+        "http://garage.garage.svc:3900"
+    )
+    # The scoped key cannot create a bucket.
+    assert env["RCLONE_CONFIG_GARAGE_NO_CHECK_BUCKET"]["value"] == "true"
+    for name, key in (
+        ("RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"),
+        ("RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"),
+    ):
+        assert env[name]["valueFrom"]["secretKeyRef"] == {
+            "name": COPY_KEY_NAME,
+            "key": key,
+        }
+    # Its own Garage key and the read-only R2 key: no worker key, no database.
+    assert secrets_of(copy) == {R2_SECRET, COPY_KEY_NAME}
+    assert not any(name.startswith("PG") for name in env)
+    assert copy["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
+    assert volumes["scripts"]["configMap"]["name"].startswith(
+        "grimoire-restore-script-"
+    )
+    # No other workload names the copy's Garage key.
+    holders = {
+        doc["metadata"]["name"]
+        for doc in rendered
+        if doc["kind"] in {"CronJob", "Job", "Deployment", "StatefulSet", "Cluster"}
+        and COPY_KEY_NAME in yaml.safe_dump(doc)
+    }
+    assert holders == {"grimoire-object-copy"}
+
+
+def test_the_copy_keeps_original_keys_and_checks_each_object():
+    script = (REPO / DEPLOY / "migration.sh").read_text()
+    copy = script.split("\ncopy)\n", 1)[1].split("\n\t;;\n", 1)[0]
+    # The source is the run's objects/ prefix and the target is the bucket
+    # root, so each object keeps the key it had on the hub.
+    assert 'run copy --checksum "$root$id/objects" "$target"' in copy
+    assert 'target="GARAGE:$GARAGE_BUCKET"' in copy
+    # Each copy is read back and compared with the run's SHA256SUMS.
+    assert "run checksum sha256 --download" in copy
+    assert copy.index("run copy ") < copy.index("run checksum ")
+    # The copy never deletes or lists the target's other objects.
+    for word in ("sync", "delete", "purge", "move"):
+        assert word not in copy
+
+
 def test_the_r2_key_comes_from_its_1password_item(rendered):
     item = by_kind(rendered, "OnePasswordItem")[R2_SECRET]
     assert item["metadata"]["namespace"] == "grimoire"
@@ -296,7 +365,11 @@ def test_the_r2_key_comes_from_its_1password_item(rendered):
         if doc["kind"] in {"CronJob", "Job", "Deployment", "StatefulSet"}:
             if R2_SECRET in yaml.safe_dump(doc):
                 readers.add(doc["metadata"]["name"])
-    assert readers == {"grimoire-restore", "grimoire-migration-check"}
+    assert readers == {
+        "grimoire-restore",
+        "grimoire-migration-check",
+        "grimoire-object-copy",
+    }
 
 
 def test_database_admits_only_grimoire_identities():
@@ -346,6 +419,7 @@ def test_garage_admits_grimoire_runtime_and_databases_only():
     expected = [
         {"io.cilium.k8s.policy.serviceaccount": "grimoire-api"},
         {"io.cilium.k8s.policy.serviceaccount": "grimoire-worker"},
+        {"io.cilium.k8s.policy.serviceaccount": "grimoire-object-copy"},
         {"cnpg.io/cluster": "grimoire"},
         {"cnpg.io/cluster": "grimoire-recovered"},
     ]
@@ -363,6 +437,7 @@ def test_logins_come_from_the_chart():
     assert {role["name"]: role["passwordSecret"]["name"] for role in roles} == {
         "grimoire_api": "grimoire-api-login",
         "grimoire_worker": "grimoire-worker-login",
+        "grimoire_corpus": "grimoire-corpus-login",
     }
     for role in roles:
         assert role["login"] is True
@@ -390,7 +465,12 @@ def test_logins_come_from_the_chart():
     pod = grants["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "grimoire-restore"
     container = pod["containers"][0]
-    assert "--file=/scripts/grants.sql" in container["command"]
+    command = container["command"]
+    assert "--single-transaction" in command
+    # The factory's columns come first, so the grants cover them.
+    assert command.index("--file=/scripts/schema.sql") < command.index(
+        "--file=/scripts/grants.sql"
+    )
     env = {item["name"]: item.get("value") for item in container["env"]}
     assert env["PGUSER"] == "grimoire_restore"
 
@@ -473,6 +553,7 @@ def test_init_fills_missing_passwords_once(monkeypatch):
     api = FakeAPI(
         {
             "grimoire-api-login": {"data": {}},
+            "grimoire-corpus-login": {"data": {}},
             "grimoire-worker-login": {
                 "data": {
                     "username": base64.b64encode(b"grimoire_worker").decode(),
@@ -485,7 +566,7 @@ def test_init_fills_missing_passwords_once(monkeypatch):
     init = load_init(monkeypatch, api)
     init.ensure_logins()
     init.wait_for_key(sleep=lambda _: None)
-    assert api.puts == ["grimoire-api-login"]
+    assert api.puts == ["grimoire-api-login", "grimoire-corpus-login"]
     created = api.secrets["grimoire-api-login"]
     assert decode(created, "username") == "grimoire_api"
     assert len(decode(created, "password")) == 48
@@ -493,4 +574,85 @@ def test_init_fills_missing_passwords_once(monkeypatch):
     assert api.key_after == 0
 
     init.ensure_logins()
-    assert api.puts == ["grimoire-api-login"]
+    assert api.puts == ["grimoire-api-login", "grimoire-corpus-login"]
+
+
+def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
+    # HOME-1841: the hub identities move to the factory Authentik issuer,
+    # whose grimoire provider sends the account's email as the subject.
+    job = by_kind(rendered, "Job")["grimoire-issuer-rewrite"]
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "grimoire-restore"
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    assert container["command"][-1] == "--file=/scripts/issuer.sql"
+    assert "--single-transaction" in container["command"]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["PGUSER"] == "grimoire_restore"
+    (script,) = [
+        doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("grimoire-db-setup-")
+    ]
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
+    assert volumes["scripts"]["configMap"]["name"] == script["metadata"]["name"]
+    sql = script["data"]["issuer.sql"]
+    statements = [
+        " ".join(line for line in part.split("\n") if not line.startswith("--"))
+        for part in sql.split(";")
+    ]
+    updates = [s.split() for s in statements if "UPDATE" in s]
+    assert updates == [
+        [
+            "UPDATE",
+            "grimoire.app_user",
+            "SET",
+            "issuer",
+            "=",
+            "'https://factory-auth.jomcgi.dev/application/o/grimoire/',",
+            "subject",
+            "=",
+            "email",
+            "WHERE",
+            "issuer",
+            "=",
+            "'https://auth.jomcgi.dev/application/o/grimoire/'",
+            # A legacy "@username" label is no mailbox: the row keeps its
+            # hub identity and the log counts it.
+            "AND",
+            "email",
+            "NOT",
+            "LIKE",
+            "'@%'",
+        ]
+    ]
+    assert "hub_label_rows_skipped" in sql
+    # Nothing else writes.
+    for word in ("DELETE", "INSERT", "ALTER", "DROP", "TRUNCATE"):
+        assert word not in sql.upper().replace("UPDATE", ""), word
+
+
+def test_the_schema_step_only_adds_the_feedback_tracker_column(rendered):
+    # HOME-1859: filed feedback stores its itsaplan issue. The grants Job adds
+    # the column after every sync; a table a restore has not made is skipped.
+    (script,) = [
+        doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("grimoire-db-setup-")
+    ]
+    code = [
+        line.strip()
+        for line in script["data"]["schema.sql"].splitlines()
+        if line.strip() and not line.strip().startswith("--")
+    ]
+    assert code == [
+        "DO $schema$",
+        "BEGIN",
+        "IF to_regclass('grimoire.feedback') IS NOT NULL THEN",
+        "ALTER TABLE grimoire.feedback ADD COLUMN IF NOT EXISTS tracker_issue_id bigint;",
+        "END IF;",
+        "END",
+        "$schema$;",
+    ]

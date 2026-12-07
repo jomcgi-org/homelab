@@ -17,9 +17,9 @@ tar(
         "//projects/factory/push-guard:pre-receive",
     ],
     mtree = [
-        "./usr/local/bin/factory-push-guard type=file mode=0555 content=$(execpath :receiver_amd64)",
-        "./usr/local/libexec/factory-push-guard/pre-receive type=file mode=0555 content=$(execpath //projects/factory/push-guard:pre-receive)",
-        "./usr/local/libexec/factory-push-guard/seed-repository type=file mode=0555 content=$(execpath seed-repository.sh)",
+        "./usr/local/bin/factory-push-guard type=file mode=0555 content=$(execpath :receiver_amd64) uid=0 gid=0 time=1672560000",
+        "./usr/local/libexec/factory-push-guard/pre-receive type=file mode=0555 content=$(execpath //projects/factory/push-guard:pre-receive) uid=0 gid=0 time=1672560000",
+        "./usr/local/libexec/factory-push-guard/seed-repository type=file mode=0555 content=$(execpath seed-repository.sh) uid=0 gid=0 time=1672560000",
     ],
 )
 

@@ -82,6 +82,7 @@ export default defineConfig({
       input: pages({
         index: "index.html",
         factory: "factory/index.html",
+        "factory-models": "factory/models/index.html",
         "404": "404.html",
         cv: "cv.html",
         scotland: "scotland.html",
@@ -102,6 +103,8 @@ export default defineConfig({
         engineering: "engineering.html",
         hikes: "hikes.html",
         stars: "stars.html",
+        grimoire: "grimoire.html",
+        "grimoire-chat": "grimoire/chat.html",
       }),
       onwarn(warning, warn) {
         if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning);

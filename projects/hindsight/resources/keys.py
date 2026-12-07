@@ -37,8 +37,15 @@ CONSUMERS = {
     "mcp-token": ("factory-r-homelab", "hindsight-mcp"),
     "recall-token": ("factory-r-homelab", "hindsight-recall"),
     "retain-token": ("factory", "hindsight-connector"),
+    "auditor-token": ("factory-memory-audit", "hindsight-auditor"),
 }
-FIELDS = ("tenant-api-key", "mcp-token", "retain-token", "recall-token")
+FIELDS = (
+    "tenant-api-key",
+    "mcp-token",
+    "retain-token",
+    "recall-token",
+    "auditor-token",
+)
 
 
 def call(method, path, body=None):

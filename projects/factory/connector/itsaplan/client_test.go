@@ -507,8 +507,27 @@ func TestKeyFuncIsAskedPerCall(t *testing.T) {
 			t.Fatalf("key = %q, want %q", got.key, want)
 		}
 	}
-	if _, err := c.Claim(context.Background(), "stranger"); err == nil {
-		t.Fatal("claim without a key succeeded")
+	if _, err := c.Claim(context.Background(), "stranger"); !errors.Is(err, ErrBeforeSend) {
+		t.Fatalf("missing key: got %v, want ErrBeforeSend", err)
+	}
+}
+
+func TestSessionMergeReadsDoNotRecordFirstDeliveryAttempt(t *testing.T) {
+	var got seen
+	c := server(t, http.StatusOK, `{"id":1,"identifier":"HOME-1"}`, &got)
+	attempts := 0
+	ctx := WithBeforeSend(context.Background(), func(context.Context) error { attempts++; return nil })
+	if _, err := c.GetProject(ctx, "HOME"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetIssueByNumber(ctx, "HOME", 1); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 {
+		t.Fatalf("session eligibility reads recorded %d delivery attempts", attempts)
+	}
+	if err := c.MoveIssue(ctx, 1, 2); err != nil || attempts != 1 {
+		t.Fatalf("move recorded %d attempts, err = %v", attempts, err)
 	}
 }
 
@@ -524,7 +543,17 @@ func TestBackoffAfterItsaplanFailure(t *testing.T) {
 					t.Fatalf("error = %v", err)
 				}
 			}
-			if calls != 1 {
+			attempts := 0
+			ctx := WithBeforeSend(context.Background(), func(context.Context) error { attempts++; return nil })
+			if err := c.MoveIssue(ctx, 1, 2); !errors.Is(err, ErrBackoff) || attempts != 0 {
+				t.Fatalf("cooldown attempt count = %d, err = %v", attempts, err)
+			}
+			window, _ := c.Limits.agents.Load("coord")
+			window.(*keyWindow).resume = time.Time{}
+			if err := c.MoveIssue(ctx, 1, 2); !IsUnavailable(err) || attempts != 1 {
+				t.Fatalf("resumed attempt count = %d, err = %v", attempts, err)
+			}
+			if calls != 2 {
 				t.Fatalf("sent %d requests during cooldown", calls)
 			}
 		})

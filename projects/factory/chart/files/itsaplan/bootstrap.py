@@ -18,7 +18,8 @@ Idempotent; every step reads before it writes:
    Verify the coordinator's identity and effective project permissions with
    its own key, granting missing rights through a dedicated team role. A
    readOnly agent gets only the read-only team role in that project, and its
-   key is written only after the key itself proves that access.
+   key is written only after the key itself proves that access. An agent's
+   "copyTo" names one more Secret, in another namespace, that gets its key.
 5. Joe's sessions account, invited as a regular member of that project. Its
    password is saved in SESSIONS_SECRET before sign-up and never rotated.
 6. One cron schedule per reviewed planner job (CONFIG plannerSchedules) on the
@@ -712,8 +713,40 @@ FIX_ROLE = ("INTSEC fix tickets", ("read", "create"))
 TLA_AGENT = "factory-tla"
 TLA_ROLE = ("TLA check tickets", ("read", "create", "edit"))
 
+# Grimoire's feedback filing (HOME-1859): an operator's click creates one
+# backlog issue with the area label Grimoire and the label feedback, and the
+# roadmap reads each filed issue's column. It never edits or comments.
+GRIMOIRE_AGENT = "grimoire-feedback"
+GRIMOIRE_ROLE = ("Grimoire feedback tickets", ("read", "create"))
+
 # Agents with one scoped grant in the bootstrap project, and their roles.
-HOME_SCOPED = {FIX_AGENT: FIX_ROLE, TLA_AGENT: TLA_ROLE}
+HOME_SCOPED = {
+    FIX_AGENT: FIX_ROLE,
+    TLA_AGENT: TLA_ROLE,
+    GRIMOIRE_AGENT: GRIMOIRE_ROLE,
+}
+
+
+def ensure_project_labels(session, team_id, key, names):
+    """Create each missing label; a label of any case counts as present."""
+    path = f"/projects/{team_id}." + urllib.parse.quote(key, safe="")
+    have = {label["name"].lower() for label in session.call("GET", path)["labels"]}
+    for name in names:
+        if name.lower() not in have:
+            session.call("POST", path + "/labels", {"name": name})
+            print(f"created label {name} in {key}")
+
+
+def copy_key(username, key, target):
+    """Write the agent's key into a Secret the chart declares elsewhere."""
+    namespace, name = target["namespace"], target["name"]
+    secret = k8s("GET", name, namespace=namespace)
+    want = {"apiKey": base64.b64encode(key.encode()).decode()}
+    if secret.get("data") == want:
+        return
+    secret["data"] = want
+    k8s("PUT", name, secret, namespace=namespace)
+    print(f"updated {namespace}/{name} with {username}'s key")
 
 
 def ensure_agents(session, team_id, project_id):
@@ -771,6 +804,10 @@ def ensure_agents(session, team_id, project_id):
                     session.call("POST", "/projects/INTSEC/labels", {"name": label})
             role_id = ensure_scoped_role(session, team_id, role_name, actions)
         elif fix:
+            extra = want.get("labels", [])
+            if not all(isinstance(x, str) and x for x in extra):
+                raise SystemExit(f"{username}: labels must be names")
+            ensure_project_labels(session, team_id, CONFIG["project"]["key"], extra)
             role_id = ensure_scoped_role(session, team_id, *home_role)
         elif read_only:
             role_id = ensure_scoped_role(session, team_id, READ_ONLY_ROLE, ("read",))
@@ -840,6 +877,8 @@ def ensure_agents(session, team_id, project_id):
                 "url": API,
             },
         )
+        if want.get("copyTo"):
+            copy_key(username, key, want["copyTo"])
         if username == "homelab-codex-reader":
             namespace = "factory-r-homelab"
             secret = k8s("GET", username, namespace=namespace)

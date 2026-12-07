@@ -46,7 +46,10 @@ protocol updates the model and the replay traces in the same PR.
   only the queue finds it). A rebase round push has neither. A review round
   push or a person's push can bring a merge commit.
 - **Environment.** CI and the reviewer finish with any verdict, also on a
-  new head. main can move. A person can push or stop delivery at any time.
+  new head. main can move, also while the head conflicts
+  (`BaseMovesPastConflict`): the conflict event is keyed on the head and
+  base pair, so the new pair can start one more rebase round within the
+  rebase cap (HOME-1817). A person can push or stop delivery at any time.
 - **Fairness.** The connector, CI, the reviewer, the queue and a running
   round make progress. People, pushes and base moves need not happen.
 
@@ -97,7 +100,8 @@ the same merge group.
 ## Results
 
 TLC 2.19 (`tla2tools.jar` 1.7.4), Temurin 21 and everystate 0.4.6, 2 workers,
-2026-12-04. Bounds: 4 heads, re-queue cap 2, review cap 3, rebase cap 2.
+2026-12-04, before `BaseMovesPastConflict` (HOME-1817). CI checks the
+current model; the state counts below are from that run. Bounds: 4 heads, re-queue cap 2, review cap 3, rebase cap 2.
 
 | Config | Expect | Result |
 |---|---|---|

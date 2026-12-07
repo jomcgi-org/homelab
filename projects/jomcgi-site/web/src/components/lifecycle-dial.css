@@ -1,0 +1,116 @@
+/* The dial is one canvas. The engine sets two lengths on the box: the height
+ * of the whole drawing and the height of its ring. Until then the box keeps
+ * the same shape from its width, so the page does not jump on load. */
+.lifecycle-dial {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+}
+
+.lifecycle-dial canvas {
+  display: block;
+  width: 100%;
+  height: var(--lifecycle-dial-height, min(calc(100cqw + 76px), 564px));
+  touch-action: manipulation;
+}
+
+.lifecycle-dial canvas.is-hot {
+  cursor: pointer;
+}
+
+.lifecycle-dial :is(canvas, .lifecycle-dial-scrub):focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: -4px;
+  border-radius: var(--radius-container);
+}
+
+/* The slider lies over the part that scrubs: the strip under the ring in
+ * the overview, the whole wheel for a selected station. */
+.lifecycle-dial-scrub {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--lifecycle-dial-ring, min(calc(100cqw + 4px), 492px));
+  height: 72px;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.lifecycle-dial-scrub[data-view="wheel"] {
+  top: 0;
+  height: var(--lifecycle-dial-ring, min(calc(100cqw + 4px), 492px));
+  cursor: grab;
+  touch-action: none;
+}
+
+.lifecycle-dial-foot {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 72px;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding-inline: var(--spacing-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.lifecycle-dial[data-view="wheel"] .lifecycle-dial-foot {
+  display: flex;
+}
+
+/* Colour probes for the canvas. They hold no text and take no space. */
+.lifecycle-dial-tones {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.lifecycle-dial-tones [data-tone="bg"] {
+  color: var(--color-background-body);
+}
+
+.lifecycle-dial-tones [data-tone="panel"] {
+  color: var(--color-background-surface);
+}
+
+.lifecycle-dial-tones [data-tone="ink"] {
+  color: var(--color-text-primary);
+}
+
+.lifecycle-dial-tones [data-tone="ink2"] {
+  color: var(--color-text-secondary);
+}
+
+.lifecycle-dial-tones [data-tone="ctx"] {
+  color: var(--color-border-emphasized);
+}
+
+.lifecycle-dial-tones [data-tone="line"] {
+  color: var(--dial-edge);
+}
+
+.lifecycle-dial-tones [data-tone="faint"] {
+  color: var(--color-border);
+}
+
+.lifecycle-dial-tones [data-tone="con"] {
+  color: var(--dial-connector);
+}
+
+.lifecycle-dial-tones [data-tone="rev"] {
+  color: var(--dial-reviewer);
+}
+
+.lifecycle-dial-tones [data-tone="sub"] {
+  color: var(--dial-substrate);
+}
+
+.lifecycle-dial-tones [data-tone="focal"] {
+  color: var(--dial-bug);
+}

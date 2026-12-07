@@ -96,6 +96,11 @@ credentialProvider:
       secretSelector:
         matchLabels:
           substrate.ate.dev/injectable: "true"
+    - atespace: factory-memory-audit
+      allowedNamespaces: [factory-memory-audit]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
     # The INTSEC audit and triage Agents (projects/factory/chart,
     # intsecAudit): the Workers AI token only, when intsecAudit.workersAI
     # renders it (HOME-1458). The provider reads the namespace only through

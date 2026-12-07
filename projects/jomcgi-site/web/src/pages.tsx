@@ -19,6 +19,9 @@ import { HomePage } from "./home-page";
 import { HikesPage } from "./hikes-page";
 import { NotFoundPage } from "./not-found-page";
 import { FactoryPage } from "./factory-page";
+import { FactoryModelsPage } from "./factory-models-page";
+import { GrimoirePage } from "./grimoire-page";
+import { GrimoireChatPage } from "./grimoire-chat-page";
 
 /**
  * Every page, keyed by its HTML entry. The pre-render and the tests read this
@@ -28,6 +31,7 @@ import { FactoryPage } from "./factory-page";
  */
 export const PAGES: Record<string, () => React.JSX.Element> = {
   "factory/index.html": FactoryPage,
+  "factory/models/index.html": FactoryModelsPage,
   "index.html": HomePage,
   "404.html": NotFoundPage,
   "cv.html": CvPage,
@@ -48,4 +52,6 @@ export const PAGES: Record<string, () => React.JSX.Element> = {
   "engineering.html": EngineeringPage,
   "hikes.html": HikesPage,
   "stars.html": StarsPage,
+  "grimoire.html": GrimoirePage,
+  "grimoire/chat.html": GrimoireChatPage,
 };

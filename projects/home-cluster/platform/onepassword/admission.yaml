@@ -41,6 +41,9 @@ data:
     vaults/k8s-homelab/items/factory-review-gh-app
     vaults/k8s-homelab/items/ghcr-read-permissions
   grimoire: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
+    vaults/k8s-homelab/items/grimoire-corpus-admission
+    vaults/k8s-homelab/items/grimoire-corpus-turnstile
     vaults/k8s-homelab/items/grimoire-migration-r2
   hikes: |-
     vaults/k8s-homelab/items/ghcr-read-permissions

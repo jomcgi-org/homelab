@@ -85,7 +85,8 @@ func (e *Engine) applyTriageDelivery(ctx context.Context) error {
 }
 
 // A grant can fund a held delegation. Only the hold poll can release it.
-const queuedDelegation = `run.state IN ('claimed','waiting') AND run.stopped_reason IS NULL
+// A rebase-only round on a held item is not a delegation (HOME-1817).
+const queuedDelegation = `run.state IN ('claimed','waiting') AND run.stopped_reason IS NULL AND NOT run.hold_rebase
  AND (run.work_item_id=work_item.id OR (run.work_item_id IS NULL AND run.issue_id=work_item.issue_id))`
 
 const eligibleQueuedDelegation = queuedDelegation + ` AND NOT ` + store.SupersededRunSQL

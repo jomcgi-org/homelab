@@ -157,7 +157,7 @@ func (e *Engine) checkEscapedDefects(ctx context.Context) (bool, error) {
 		    OR coalesce(sc.checked_until, o.merged_at) < o.merged_at + $3::interval
 		      AND (coalesce(sc.checked_until, o.merged_at) + $5::interval <= $1 - $2::interval
 		        OR o.merged_at + $3::interval <= $1 - $2::interval))
-		ORDER BY coalesce(sc.checked_until, o.merged_at), o.node_id LIMIT 1`,
+		ORDER BY greatest(sc.retry_at, coalesce(sc.checked_until, o.merged_at)), o.node_id LIMIT 1`,
 		now, interval(escapeLag), interval(store.EscapeWindow), interval(escapeBackfill), interval(escapeEvery),
 	).Scan(&s.prID, &s.node, &s.repo, &s.branch, &s.sha, &s.issue, &s.merged, &s.since, &s.sinceSHA, &s.failures, &s.until)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -182,11 +182,14 @@ func (e *Engine) checkEscapedDefects(ctx context.Context) (bool, error) {
 		// A rate-limit refusal or a missing token sent nothing: it says
 		// nothing about this merge. End the pass without a failure, so a
 		// long rate limit cannot mark every due merge partial. The bound
-		// stays, and the next pass reads the same page.
+		// stays. Rotate this merge behind older due scans.
 		var unsent *github.RequestNotSentError
 		if errors.As(err, &unsent) {
 			e.log.InfoContext(ctx, "escaped-defect scan waits: request not sent", "node", s.node, "error", err)
-			return false, nil
+			return false, e.w.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE escape_scan SET retry_at=$2 WHERE node_id=$1`, s.node, now.Add(escapeRetry))
+				return err
+			})
 		}
 		if s.failures+1 < maxEscapeFailures {
 			retryErr := e.w.Tx(ctx, func(tx *sql.Tx) error {

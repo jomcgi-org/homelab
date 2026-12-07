@@ -10,8 +10,9 @@ only route policy that exempts a route from sign-in.
 From the internet Authentik serves only what sign-in needs: its flow pages,
 static files, the OAuth2 endpoints under /application/o/ and the API prefixes
 in authentik.publicAPIPrefixes. Everything else under /api/v3/, the admin and
-user interfaces, and the initial-setup flow (which sets the akadmin password
-while it has none) answer 403 at Envoy. Administration and first-run setup go
+user interfaces, the initial-setup flow (which sets the akadmin password
+while it has none) and the stock user settings flow (which can write a
+signed-in user's username, name and email) answer 403 at Envoy. Administration and first-run setup go
 through a port-forward (projects/home-cluster/README.md).
 */}}
 {{- /* Longest prefix wins, so each allowed path below is reachable even
@@ -22,6 +23,8 @@ under a blocked prefix, and each blocked one wins over a shorter allowed one. */
   "/api/v3/"
   "/if/flow/initial-setup/"
   "/api/v3/flows/executor/initial-setup/"
+  "/if/flow/default-user-settings-flow/"
+  "/api/v3/flows/executor/default-user-settings-flow/"
 }}
 {{- $allowedAPI := .Values.authentik.publicAPIPrefixes }}
 apiVersion: gateway.envoyproxy.io/v1alpha1

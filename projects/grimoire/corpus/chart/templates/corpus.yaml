@@ -1,0 +1,45 @@
+{{- /*
+The corpus read API. Nothing renders until enabled is true. The library
+renders the Deployment, Service, network policy and 1Password items; this
+template names the existing ServiceAccount and completes the policy.
+*/}}
+{{- if and .Values.route.enabled (not .Values.enabled) }}
+{{- fail "grimoire-corpus: route.enabled requires enabled" }}
+{{- end }}
+{{- if .Values.enabled }}
+{{- $secrets := dict }}
+{{- range $name, $entry := .Values.onePassword.items }}
+{{- $item := dict "itemPath" (printf "vaults/%s/items/%s" $.Values.onePassword.vault $entry.item) }}
+{{- with $entry.type }}{{- $_ := set $item "type" . }}{{- end }}
+{{- $_ := set $secrets $name (dict "workload" "grimoire-corpus" "onePassword" $item) }}
+{{- end }}
+{{- $_ := set .Values "secrets" $secrets }}
+{{- range $doc := splitList "\n---" (include "factory-library.all" .) }}
+{{- $object := fromYaml (trimPrefix "---" (trim $doc)) }}
+{{- if $object.kind }}
+{{- if eq $object.kind "Deployment" }}
+{{- $_ := set $object.spec.template.spec "serviceAccountName" $.Values.serviceAccount }}
+{{- $api := first $object.spec.template.spec.containers }}
+{{- $source := dict "secretRef" (dict "name" $.Values.storage.source) }}
+{{- $derivatives := dict "prefix" "DERIVATIVES_" "secretRef" (dict "name" $.Values.storage.derivatives) }}
+{{- $_ := set $api "envFrom" (list $source $derivatives) }}
+{{- end }}
+{{- if eq $object.kind "CiliumNetworkPolicy" }}
+{{- /* The pod resolves the database and Garage Services too, so the DNS
+rule allows every name, as the namespace's other policies do. */}}
+{{- $egress := list }}
+{{- range $rule := $object.spec.egress }}
+{{- $port := (first (first $rule.toPorts).ports).port }}
+{{- if eq $port "53" }}
+{{- $_ := set (first $rule.toPorts) "rules" (dict "dns" (list (dict "matchPattern" "*"))) }}
+{{- end }}
+{{- $egress = append $egress $rule }}
+{{- end }}
+{{- $database := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "cnpg.io/cluster" $.Values.database.cluster))) "toPorts" (list (dict "ports" (list (dict "port" "5432" "protocol" "TCP")))) }}
+{{- $_ := set $object.spec "egress" (append $egress $database) }}
+{{- end }}
+---
+{{ toYaml $object }}
+{{- end }}
+{{- end }}
+{{- end }}

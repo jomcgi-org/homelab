@@ -92,6 +92,32 @@ type File struct {
 	// SessionMerges, when set, closes the issues that merged session PRs
 	// name in a Closes line (HOME-1572). Absent, a person closes them.
 	SessionMerges *SessionMerges `yaml:"sessionMerges"`
+	// HoldArbiter, when set, asks the Arbiter about each coder hold whose
+	// round pushed nothing before the hold waits for Joe (holdruling).
+	// Absent, every such hold waits for Joe's edit.
+	HoldArbiter *HoldArbiter `yaml:"holdArbiter"`
+}
+
+// HoldArbiter names the Arbiter's kagent Agent and bounds one ruling.
+type HoldArbiter struct {
+	KagentNamespace string   `yaml:"kagentNamespace"`
+	KagentAgent     string   `yaml:"kagentAgent"`
+	Timeout         Duration `yaml:"timeout"`
+	// MaxInFlight bounds the rulings in flight at once; 0 selects 2.
+	MaxInFlight int `yaml:"maxInFlight"`
+}
+
+func (h *HoldArbiter) validate() error {
+	if !k8sName.MatchString(h.KagentNamespace) || !k8sName.MatchString(h.KagentAgent) {
+		return fmt.Errorf("config: holdArbiter needs kagentNamespace and kagentAgent names")
+	}
+	if h.Timeout < Duration(time.Minute) || h.Timeout > Duration(2*time.Hour) {
+		return fmt.Errorf("config: holdArbiter.timeout must be 1m to 2h")
+	}
+	if h.MaxInFlight < 0 || h.MaxInFlight > 10 {
+		return fmt.Errorf("config: holdArbiter.maxInFlight must be 0 (the default, 2) to 10")
+	}
+	return nil
 }
 
 // SessionMerges configures the session merge healer.
@@ -286,6 +312,7 @@ const DefaultPlannerRunTimeout = 30 * time.Minute
 
 // Binding is one repository binding.
 type Binding struct {
+	LiveObserveReads      bool     `yaml:"liveObserveReads"`
 	Name                  string   `yaml:"name"`
 	Owner                 string   `yaml:"owner"`
 	Repo                  string   `yaml:"repo"`
@@ -650,6 +677,11 @@ func (f *File) validateAndDefault() error {
 			return err
 		}
 	}
+	if f.HoldArbiter != nil {
+		if err := f.HoldArbiter.validate(); err != nil {
+			return err
+		}
+	}
 	if f.ReviewerGoalURL != "" {
 		u, err := url.Parse(f.ReviewerGoalURL)
 		if err != nil || u.Scheme != "http" || u.Host == "" || !strings.HasSuffix(u.Hostname(), ".svc") ||
@@ -718,6 +750,16 @@ func (f *File) validateAndDefault() error {
 	projects := map[string]bool{}
 	for i := range f.Bindings {
 		b := &f.Bindings[i]
+		for j := range b.Arms {
+			arm := &b.Arms[j]
+			switch arm.Provider {
+			case "":
+				arm.Provider = "codex"
+			case "codex", "claude":
+			default:
+				return fmt.Errorf("binding %s arm %s: unknown provider %q", b.Name, arm.Name, arm.Provider)
+			}
+		}
 		if err := b.Runtime.Validate(); err != nil {
 			return fmt.Errorf("binding %s: %w", b.Name, err)
 		}

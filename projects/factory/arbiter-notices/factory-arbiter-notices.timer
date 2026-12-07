@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll arbiter decisions and vetoes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

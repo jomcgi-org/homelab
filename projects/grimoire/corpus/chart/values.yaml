@@ -1,0 +1,128 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/grimoire/corpus
+  digest: "" # CI supplies the content digest when packaging the chart.
+
+# Off by default: the chart then renders nothing. True renders the Deployment,
+# its Service, its network policy and its two 1Password items.
+enabled: false
+
+# The second switch. True also renders the route for the edge Gateway. It
+# needs enabled, and the chart refuses to render the route alone. The edge
+# must also admit the route (projects/grimoire/corpus/deploy/application.yaml).
+#
+# The campaign app holds the root of the host (edge chart grimoire-route.yaml),
+# so the library answers only under pathPrefix (Joe, 2026-12-06, HOME-1841).
+route:
+  enabled: false
+  hostname: grimoire.jomcgi.dev
+  pathPrefix: /library
+
+# The pod runs as this ServiceAccount of projects/grimoire/data/resources.
+# The database and Garage admit that identity and no other API pod.
+serviceAccount: grimoire-api
+
+database:
+  # The CloudNativePG cluster label of the pods the login reaches.
+  cluster: grimoire
+
+# The image handler's two Garage Secrets, which garage-init fills from the
+# claims in projects/grimoire/data/resources/storage.yaml. Each key becomes
+# an environment variable: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+# AWS_ENDPOINT_URL, AWS_REGION and BUCKET.
+storage:
+  # Read-only on bucket grimoire-private, imported as is.
+  source: grimoire-api-s3
+  # Read and write on bucket grimoire-derivatives, imported with the prefix
+  # DERIVATIVES_ (HOME-1352).
+  #
+  # Both Secrets are placeholders of the grimoire Application, so they exist
+  # before this chart syncs and neither reference is optional. garage-init
+  # fills their keys within about ten minutes of a new claim. A pod reads
+  # them only at start: one that started before the keys arrived answers 503
+  # on the image route until it restarts.
+  derivatives: grimoire-derivatives-s3
+
+# The GHCR pull Secret ghcr-imagepull-secret is not here: the campaign chart
+# always renders it, and both charts' pods name it.
+onePassword:
+  vault: k8s-homelab
+  # Secret name: the item, and the Secret type when it is not Opaque.
+  items:
+    # Field secret-key: the Turnstile widget's secret for siteverify.
+    grimoire-corpus-turnstile:
+      item: grimoire-corpus-turnstile
+    # Field cookie-key: the HMAC key of the admission cookie.
+    grimoire-corpus-admission:
+      item: grimoire-corpus-admission
+
+# projects/grimoire/data/resources owns the namespace's quota and limits.
+factory-library:
+  namespacePolicy:
+    enabled: false
+
+workloads:
+  grimoire-corpus:
+    containerName: api
+    replicas: 1
+    env:
+      # grimoire_corpus has SELECT only (data/resources/grants.sql). The
+      # generated password is hex, so it needs no escaping in the URL.
+      - name: DATABASE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-corpus-login
+            key: password
+      - name: DATABASE_URL
+        value: postgresql+psycopg://grimoire_corpus:$(DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require
+      - name: TURNSTILE_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-corpus-turnstile
+            key: secret-key
+      - name: GRIMOIRE_ADMISSION_KEY
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-corpus-admission
+            key: cookie-key
+    ports:
+      - name: http
+        containerPort: 8080
+    # The request is the app at rest. The limit leaves room for image
+    # renders: each concurrent first request of an image (PR #9656) can hold
+    # one original of up to 32 MiB and one decoded image of up to about
+    # 160 MiB at the 40-megapixel cap. 1Gi covers about four at once.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 192Mi
+      limits:
+        memory: 1Gi
+    writablePaths:
+      - name: tmp
+        mountPath: /tmp
+        sizeLimit: 64Mi
+    # Every application path answers 401 without admission, so the probes
+    # check the listener.
+    readinessProbe:
+      tcpSocket:
+        port: http
+    livenessProbe:
+      tcpSocket:
+        port: http
+    service:
+      ports:
+        - name: http
+          port: 8080
+          targetPort: http
+    network:
+      ingress:
+        - peer: edge
+          port: 8080
+      # The template adds the database peer, which the library's catalogue
+      # does not hold.
+      egress:
+        - peer: garage
+          port: 3900
+        - peer: turnstile
+          fqdn: challenges.cloudflare.com
+          port: 443

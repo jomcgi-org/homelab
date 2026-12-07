@@ -1,10 +1,13 @@
 package dispatch_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
@@ -29,6 +32,26 @@ func plannerFixture(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	return v
+}
+
+func TestPlannerClosesSeededReplayProposal(t *testing.T) {
+	v := plannerFixture(t)
+	if _, err := v.st.DB.Exec(`UPDATE planner_schedule SET low_yield=3, namespace='homelab:metrics' WHERE name='smoke'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'homelab:docs:file:missing','homelab:metrics:escape:8318-home-644') WHERE run_id='r'`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var confirmed bool
+	if err := v.st.DB.QueryRow(`SELECT replay_present AND closed_at IS NOT NULL AND issue_key IS NULL FROM planner_proposal WHERE run_id='r'`).Scan(&confirmed); err != nil || !confirmed || v.its.activationCreates != 0 {
+		t.Fatalf("seeded replay confirmed=%v creates=%d err=%v", confirmed, v.its.activationCreates, err)
+	}
+	v.tick(v.e)
+	var streak int
+	if err := v.st.DB.QueryRow(`SELECT low_yield FROM planner_schedule s JOIN planner_run r ON r.schedule=s.name WHERE r.run_id='r' AND r.finished_at IS NOT NULL`).Scan(&streak); err != nil || streak != 0 {
+		t.Fatalf("finished seeded run: low_yield=%d err=%v", streak, err)
+	}
 }
 
 func TestPlannerReconcilesLostBacklogCreate(t *testing.T) {
@@ -186,5 +209,41 @@ func TestPlannerDropsOversizeEvidence(t *testing.T) {
 	var dropped, proposals int
 	if err := v.st.DB.QueryRow(`SELECT dropped,(SELECT count(*) FROM planner_proposal) FROM planner_run WHERE run_id='r'`).Scan(&dropped, &proposals); err != nil || dropped != 1 || proposals != 0 || v.its.activationCreates != 0 {
 		t.Fatalf("dropped %d, proposals %d, creates %d: %v", dropped, proposals, v.its.activationCreates, err)
+	}
+}
+
+func TestTriageFilesFaultOnlyOnce(t *testing.T) {
+	v := plannerFixture(t)
+	var digests []dispatch.TriageRunDigest
+	v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { digests = append(digests, d); return nil }
+	if _, err := v.st.DB.Exec("UPDATE planner_schedule SET namespace='homelab:factory',ceiling='delegate'"); err != nil {
+		t.Fatal(err)
+	}
+	const output = `{"actions":[],"cards":[],"proposals":[{"title":"Fault","body":"Evidence","evidence":["https://example.org/check"],"priority":"medium","fix":"agent","fingerprint":"homelab:factory:scheduler:timeout"}]}`
+	if _, err := v.st.DB.Exec("UPDATE planner_run SET final_message=$1,triage_snapshot='{}' WHERE run_id='r'", output); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	if _, err := v.st.DB.Exec("UPDATE planner_run SET finished_at=now() WHERE run_id='r'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec("INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES('again','smoke','{}',$1)", output); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	var coverageReads int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM triage_read WHERE message_id IN ('r','again') AND operation IN ('coverage_project','coverage_issues') AND attempts=1`).Scan(&coverageReads); err != nil || coverageReads != 4 {
+		t.Fatalf("journaled coverage reads=%d err=%v", coverageReads, err)
+	}
+	var route string
+	var repeats int
+	if len(digests) != 1 || digests[0].Done != 1 || len(digests[0].Applied) != 1 {
+		t.Fatalf("fault digests: %+v", digests)
+	}
+	if err := v.st.DB.QueryRow("SELECT disposition FROM planner_proposal WHERE run_id='r' AND issue_key IS NOT NULL").Scan(&route); err != nil || route != "delegate" {
+		t.Fatalf("route=%s err=%v", route, err)
+	}
+	if err := v.st.DB.QueryRow("SELECT deduplicated FROM planner_run WHERE run_id='again'").Scan(&repeats); err != nil || repeats != 1 || v.its.activationCreates != 1 {
+		t.Fatalf("duplicates=%d creates=%d err=%v", repeats, v.its.activationCreates, err)
 	}
 }

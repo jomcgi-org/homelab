@@ -154,10 +154,10 @@ func nullable(s string) any {
 
 // recordTriageActions audits a run's accepted actions in the caller's
 // transaction. index and rank write the index at once; set_priority waits as
-// pending for applyTriage, grant_round and recut for applyTriageDelivery;
-// every other op stays observed (HOME-564, HOME-566). It
-// returns the actions it dropped.
-func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time) (int, error) {
+// pending for applyTriage, grant_round and recut for applyTriageDelivery,
+// delegate for applyTriageDelegate; every other op stays observed (HOME-564,
+// HOME-566, HOME-1634). It returns the actions it dropped.
+func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time, observe bool) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
 	delivery := map[string]int{}
 	// Joe's latest decision per issue and field, as the model saw it.
@@ -172,6 +172,8 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 		case (a.Op == "rank") != (a.Target == triageProject):
 			dropped++
 			continue
+		case observe:
+			result = "observed"
 		case a.Op == "rank":
 			result = "refused"
 			if !ranked {
@@ -237,13 +239,11 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 			if n, _ := res.RowsAffected(); n == 1 {
 				result = "done"
 			}
-		case a.Op == "grant_round" || a.Op == "recut":
-			// Joe chose to apply both (2026-12-01, HOME-386 comment 17328).
-			// applyTriageDelivery checks each precondition live first.
-			limit := triageGrantLimit
-			if a.Op == "recut" {
-				limit = triageRecutLimit
-			}
+		case a.Op == "grant_round" || a.Op == "recut" || a.Op == "delegate":
+			// Joe chose to apply grant_round and recut (2026-12-01, HOME-386
+			// comment 17328) and delegate (2026-12-06, HOME-1634). The apply
+			// steps check each precondition live first.
+			limit := map[string]int{"grant_round": triageGrantLimit, "recut": triageRecutLimit, "delegate": triageDelegateLimit}[a.Op]
 			delivery[a.Op]++
 			result = "pending"
 			if delivery[a.Op] > limit {
@@ -264,12 +264,12 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 				result = "pending"
 				if before.Priority != nil && args.Priority != nil && *before.Priority == *args.Priority {
 					// No change to apply or to report in the digest.
-					result = "refused"
+					result = "observed"
 				}
 				// A priority other than Joe's latest decision applies only
 				// when the action names that decision; its reason answers
 				// Joe's rationale (HOME-386).
-				if d, ok := joe[a.Target+"/priority"]; ok && args.Priority != nil && *args.Priority != d.Value {
+				if d, ok := joe[a.Target+"/priority"]; result != "observed" && ok && args.Priority != nil && *args.Priority != d.Value {
 					if args.Overrides == nil || *args.Overrides != d.ID {
 						result = "refused"
 					} else {
@@ -277,7 +277,7 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 					}
 				}
 			}
-			if ordered > triagePriorityLimit {
+			if ordered > triagePriorityLimit && (a.Op == "move" || result != "observed") {
 				result = "refused"
 			}
 		}
@@ -450,7 +450,11 @@ func (e *Engine) digestTriage(ctx context.Context) error {
 		if digest.Ranked, err = triageRanked(ctx, e.st.DB, triageDigestRanked); err != nil {
 			return err
 		}
-		if digest.Overrides, err = triageOverrides(ctx, e.st.DB, d, triageDigestDiscordLines); err != nil {
+		dayStart, err := time.Parse(time.DateOnly, d)
+		if err != nil {
+			return err
+		}
+		if digest.Overrides, err = triageOverrides(ctx, e.st.DB, dayStart, dayStart.Add(24*time.Hour), triageDigestDiscordLines); err != nil {
 			return err
 		}
 		if digest.Agreement, err = TriageAgreementSince(ctx, e.st.DB, e.cfg.Now().Add(-7*24*time.Hour)); err != nil {
@@ -537,12 +541,12 @@ func TriageAgreementSince(ctx context.Context, q queryer, from time.Time) (Triag
 	return a, rows.Err()
 }
 
-// triageOverrides reads up to limit decisions overridden on day, the first
+// triageOverrides reads up to limit decisions overridden in [start, end), the first
 // override of each, in order.
-func triageOverrides(ctx context.Context, q queryer, day string, limit int) ([]TriageOverride, error) {
+func triageOverrides(ctx context.Context, q queryer, start, end time.Time, limit int) ([]TriageOverride, error) {
 	rows, err := q.QueryContext(ctx, `SELECT issue_key,field,joe_value,coalesce(triage_value,'unpinned'),reason,outcome FROM (
- SELECT DISTINCT ON (decision_id) * FROM triage_override WHERE (applied_at AT TIME ZONE 'UTC')::date=$1::date ORDER BY decision_id,id) o
- ORDER BY id LIMIT $2`, day, limit)
+ SELECT DISTINCT ON (decision_id) * FROM triage_override WHERE applied_at >= $1 AND applied_at < $2 ORDER BY decision_id,id) o
+ ORDER BY id LIMIT $3`, start, end, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -797,4 +801,103 @@ func triageHumanOwned(is itsaplan.Issue, human map[int64]bool, agents map[string
 		humanOwned = humanOwned || human[id]
 	}
 	return humanOwned
+}
+
+// TriageRunDigest contains connector counts only. The run ID keys retries.
+type TriageRunDigest struct {
+	StartedAt                        time.Time
+	Run                              string
+	Cards, Done, Refused, Unresolved int
+	Held                             bool
+	PRs                              []int64
+	Applied, Rejected                []string
+}
+
+func (e *Engine) reportTriage(ctx context.Context) error {
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		// Pin the oldest unfinished report so a later run cannot reorder the streak.
+		var run, schedule string
+		var coverageRefusals int
+		err := tx.QueryRowContext(ctx, `SELECT r.run_id,r.schedule,t.coverage_refusals FROM triage_report t JOIN planner_run r USING(run_id)
+ WHERE NOT prepared ORDER BY started_at,r.run_id LIMIT 1 FOR UPDATE OF t`).Scan(&run, &schedule, &coverageRefusals)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// Delegate refusals do not count: most come from a full slot pool or
+		// from text authors the model cannot see, so they say nothing about
+		// the model's judgement. Pending delegates still delay the report.
+		var refused, total, pending int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME') AND (op<>'delegate' OR result='pending')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
+			return err
+		}
+		var filed, stopped, filing int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE issue_key IS NOT NULL), count(*) FILTER (WHERE issue_key IS NULL AND filing_stopped), count(*) FILTER (WHERE issue_key IS NULL AND NOT filing_stopped AND closed_at IS NULL) FROM planner_proposal WHERE run_id=$1`, run).Scan(&filed, &stopped, &filing); err != nil || filing > 0 {
+			return err
+		}
+		total += filed + stopped + coverageRefusals
+		refused += stopped + coverageRefusals
+		var streak int
+		var held bool
+		if err := tx.QueryRowContext(ctx, `UPDATE planner_schedule SET triage_refusal_streak=CASE WHEN $2 THEN least(3,triage_refusal_streak+1) ELSE 0 END WHERE name=$1 RETURNING triage_refusal_streak,triage_observe`, schedule, refused*2 > total).Scan(&streak, &held); err != nil {
+			return err
+		}
+		trip := streak == 3 && !held
+		if trip {
+			if _, err := tx.ExecContext(ctx, "UPDATE planner_schedule SET triage_observe=true WHERE name=$1", schedule); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE triage_report SET prepared=true,held=$2 WHERE run_id=$1", run, trip)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if e.NotifyTriageRun == nil {
+		return nil
+	}
+	var d TriageRunDigest
+	err = e.st.DB.QueryRowContext(ctx, `WITH reports AS (
+ SELECT r.run_id, p.started_at, r.held,
+ (SELECT count(*) FROM planner_proposal WHERE run_id=r.run_id AND issue_key IS NOT NULL) + (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result='done' AND (op<>'rank' OR target='HOME')) AS done,
+ r.coverage_refusals + (SELECT count(*) FROM planner_proposal WHERE run_id=r.run_id AND issue_key IS NULL AND filing_stopped) + (SELECT count(*) FROM triage_action a WHERE a.run_id=r.run_id AND result IN ('refused','stale')) AS refused
+ FROM triage_report r JOIN planner_run p USING(run_id) WHERE prepared AND NOT sent
+ )
+ SELECT run_id,started_at,held,
+ (SELECT count(DISTINCT number) FROM triage_card WHERE run_id=r.run_id AND (ever_published OR published IS NULL)),
+ (SELECT count(DISTINCT number) FROM triage_card WHERE run_id=r.run_id AND published IS NULL),
+ done,refused FROM reports r
+ WHERE held OR done+refused>0 OR EXISTS (
+ SELECT FROM triage_card WHERE run_id=r.run_id AND ever_published
+ ) OR NOT EXISTS (
+ SELECT FROM triage_card WHERE run_id=r.run_id AND published IS NULL
+ ) ORDER BY held DESC,started_at,run_id LIMIT 1`).Scan(&d.Run, &d.StartedAt, &d.Held, &d.Cards, &d.Unresolved, &d.Done, &d.Refused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if d.Held || d.Unresolved+d.Cards+d.Done+d.Refused > 0 {
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		// Only fixed operation names and validated issue keys reach the sink.
+		if err := e.st.DB.QueryRowContext(ctx, `SELECT
+ ARRAY(SELECT DISTINCT number FROM triage_card WHERE run_id=$1 AND (ever_published OR published IS NULL) ORDER BY number LIMIT 4),
+ ARRAY(SELECT entry FROM (SELECT 'file '||issue_key AS entry FROM planner_proposal WHERE run_id=$1 AND issue_key IS NOT NULL UNION ALL SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result='done' AND (op<>'rank' OR target='HOME')) applied ORDER BY entry LIMIT 5),
+ ARRAY(SELECT op||' '||target FROM triage_action WHERE run_id=$1 AND result IN ('refused','stale') ORDER BY id LIMIT 5)`, d.Run).Scan(pq.Array(&d.PRs), pq.Array(&d.Applied), pq.Array(&d.Rejected)); err != nil {
+			return err
+		}
+		if err := e.NotifyTriageRun(ctx, d); err != nil {
+			return err
+		}
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE triage_report SET sent=true WHERE run_id=$1", d.Run)
+		return err
+	})
 }

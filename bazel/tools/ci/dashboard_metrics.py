@@ -75,7 +75,8 @@ def generator_files(text):
 def test_dashboard_metrics():
     resources = PLATFORM / "grafana/resources"
     directory = PLATFORM / "prometheus/resources"
-    generators = generator_files((directory / "kustomization.yaml").read_text())
+    config = (directory / "kustomization.yaml").read_text()
+    generators = generator_files(config)
     if "prometheus-rules" in generators:
         entries = generators["prometheus-rules"]
     else:
@@ -85,8 +86,17 @@ def test_dashboard_metrics():
             for entry in generators["prometheus-config"]
             if entry.split("=", 1)[0] == "rules.yml"
         ]
-    assert entries, "No Prometheus rule files configured"
     rules = [directory / entry.split("=", 1)[-1] for entry in entries]
+    components = re.search(r"^components:\s*\n((?:  - [^\n]+\n?)+)", config, re.M)
+    if components:
+        for item in components[1].splitlines():
+            component = directory / item.strip().removeprefix("- ")
+            files = generator_files((component / "kustomization.yaml").read_text())
+            rules.extend(
+                component / entry.split("=", 1)[-1]
+                for entry in files.get("prometheus-rules", [])
+            )
+    assert rules, "No Prometheus rule files configured"
     defined = defined_metrics()
     for path in rules:
         defined.update(re.findall(r"^\s*- record:\s*(\S+)", path.read_text(), re.M))

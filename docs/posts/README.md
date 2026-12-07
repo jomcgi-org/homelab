@@ -20,6 +20,10 @@ Each post must follow these conventions:
 
 ## Figures
 
+Follow `docs/visuals.md` for claim-led visual storytelling and data integrity.
+Blog figures keep the Haynes workshop-manual SVG register and `Key | Part`
+callout table convention below.
+
 Store post figures as SVG files under `docs/posts/figures/` and reference them
 with the exact relative path, for example
 `![One layer: 10 of 512 routed experts run for a token](figures/oom-expert-routing.svg)`. The generator validates and embeds

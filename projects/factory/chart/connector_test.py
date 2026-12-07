@@ -194,13 +194,16 @@ def test_deploy_values_turn_the_connector_on() -> None:
     assert schedules == [
         {k: v for k, v in job.items() if k not in ("cron", "prompt")}
         for job in deploy_values["connector"]["plannerSchedules"]
+        + yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text())
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
     # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
     # agent and the Fable job (HOME-1442) may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
-        "triage": "backlog",
+        "triage": "delegate",
+        "memory-audit": "backlog",
+        "delivery-retrospective": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
@@ -331,7 +334,10 @@ def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None
         for d in yaml.safe_load_all(_helm(_CHART_DIR, ["--values", str(override)]))
         if d
     ]
-    assert _config(configured)["plannerSchedules"] == [schedule]
+    assert _config(configured)["plannerSchedules"] == [
+        schedule,
+        *yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text()),
+    ]
     assert (
         _pod(baseline)["metadata"]["annotations"]["checksum/config"]
         != _pod(configured)["metadata"]["annotations"]["checksum/config"]
@@ -655,6 +661,7 @@ def test_bindings_derive_from_repositories() -> None:
             "owner": "jomcgi-org",
             "repo": "homelab",
             "baseBranch": "main",
+            "liveObserveReads": True,
             "kagentNamespace": "factory-r-homelab",
             "kagentAgent": "homelab-codex",
             "arms": [

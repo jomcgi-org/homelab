@@ -26,6 +26,7 @@ import hashlib
 import hmac
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import ssl
@@ -855,8 +856,32 @@ def claim_name(namespace, secret):
     )
 
 
+def revoke_claim_key(namespace, name):
+    # ImportKey names each managed key after its destination Secret. Query
+    # Garage directly so revocation also works after that Secret disappears.
+    if any(grant[1:3] == (namespace, name) for grant in GRANTS):
+        return  # Bootstrap reconciles this platform-managed key separately.
+    for key in garage("GET", "ListKeys"):
+        if key.get("name") != f"{namespace}/{name}":
+            continue
+        info = garage("GET", "GetKeyInfo", query={"id": key["id"]})
+        for bucket in info["buckets"]:
+            garage(
+                "POST",
+                "DenyBucketKey",
+                {
+                    "bucketId": bucket["id"],
+                    "accessKeyId": key["id"],
+                    "permissions": {"read": True, "write": True, "owner": True},
+                },
+            )
+
+
+# invariant: PLAT-8
 def discover_grants():
     """Read only protected declarations in Garage, never consumer metadata."""
+    denials = []
+    owners = json.loads(Path(__file__).with_name("bucket-owners.json").read_text())
     path = f"/api/v1/namespaces/{NAMESPACE}/configmaps"
     query = {"limit": 100, "labelSelector": f"{CLAIM_LABEL}=true"}
     while True:
@@ -882,9 +907,19 @@ def discover_grants():
                 or access not in ("read", "write", "readwrite")
             ):
                 raise ValueError(f"invalid Garage authorization {meta['name']}")
+            maximum = owners.get(bucket, {}).get(ns)
+            if maximum not in (access, "readwrite"):
+                try:
+                    revoke_claim_key(ns, name)
+                except (Exception, SystemExit) as error:
+                    denials.append(f"failed to revoke {ns}/{name}: {error}")
+                denials.append(f"Garage owner policy denies {ns} {access} on {bucket}")
+                continue
             yield bucket, ns, name, access
         token = page.get("metadata", {}).get("continue")
         if not token:
+            if denials:
+                raise ValueError("; ".join(denials))
             return
         query["continue"] = token
 

@@ -14,6 +14,7 @@ import (
 )
 
 type Proposal struct {
+	MemoryIDs   map[string][]string `json:"memoryIds,omitempty"`
 	Title       string
 	Body        string
 	Evidence    []string
@@ -29,8 +30,10 @@ type Proposal struct {
 }
 
 var (
-	fingerprint = regexp.MustCompile(`^[a-z0-9._/-]+(:[a-z0-9._/-]+){3}$`)
-	invalid     = errors.New("invalid planner output")
+	auditBinding = regexp.MustCompile(`^binding:[A-Z_][A-Z0-9_]{0,127}$`)
+	auditID      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	fingerprint  = regexp.MustCompile(`^[a-z0-9._/-]+(:[a-z0-9._/-]+){3}$`)
+	invalid      = errors.New("invalid planner output")
 )
 
 // MaxMessageBytes bounds one planner final message. The connector keeps
@@ -51,7 +54,7 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 	`A set_priority against Joe's latest decision adds "overrides":<decision id> and its reason answers his rationale; ` +
 	`a rank that moves a pin adds "overrides":[{"decision":<decision id>,"answer":"<answer to his rationale>"}]. ` +
 	`At most 10 set_priority and move actions in total. The final boolean in each Index row marks human ownership. Skip human-owned targets for delegate, set_priority, move, cancel and split. For grant_round and recut, target Delivery.key only when its ops array includes the operation. Live checks still apply. ` +
-	`Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
+	`Use proposals for factory faults and cards for findings requiring Joe. Each card is exactly {"pr":<PR number from PRs>,"findings":["<finding id>"],"recommendation":"<one line>"}. ` +
 	`Each proposal is exactly {"title":"","body":"","fingerprint":"<namespace>:<a>:<b>","fix":"agent|human","priority":"low|medium|high|urgent","evidence":["https://..."]}. ` +
 	`Keep the whole message under 60 KiB.`
 
@@ -102,6 +105,37 @@ func parse(message []byte, namespace string, mode parseMode) ([]Proposal, int, e
 
 func parseItem(raw []byte, namespace string) (Proposal, bool) {
 	return parseProposal(raw, namespace, parsePlain)
+}
+
+// AuditProposals consumes the connector's authenticated archive snapshot.
+func AuditProposals(raw []byte, namespace, run string) ([]Proposal, int, error) {
+	var bindings map[string][]string
+	if err := json.Unmarshal(raw, &bindings); err != nil {
+		return nil, 0, err
+	}
+	qualifying := map[string][]string{}
+	seen := map[string]bool{}
+	for binding, ids := range bindings {
+		if !auditBinding.MatchString(binding) {
+			return nil, 0, invalid
+		}
+		for _, id := range ids {
+			if !auditID.MatchString(id) || seen[id] {
+				return nil, 0, invalid
+			}
+			seen[id] = true
+		}
+		if len(ids) > 5 {
+			qualifying[binding] = ids
+		}
+	}
+	if len(qualifying) == 0 {
+		return nil, 0, nil
+	}
+	return []Proposal{{
+		Body: "More than five memories from each listed binding were invalidated in this audit.", MemoryIDs: qualifying,
+		Fingerprint: namespace + ":audit:" + run, Priority: "medium", Fix: "human",
+	}}, 0, nil
 }
 
 func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool) {
@@ -185,10 +219,20 @@ const (
 )
 
 // Description appends a single JSON-quoted evidence line to trusted
-// instructions. It returns false when the result exceeds MaxDescriptionBytes.
+// instructions. The narrative must fit MaxDescriptionBytes. A memory audit
+// may append a separate quoted index of validated IDs for its backlog issue.
 func (p Proposal) Description(instructions string) (string, bool) {
+	ids := p.MemoryIDs
+	p.MemoryIDs = nil
 	d := instructions + QuotedEvidence(p)
-	return d, len(d) <= MaxDescriptionBytes
+	if len(d) > MaxDescriptionBytes {
+		return d, false
+	}
+	// The backlog audit appendix contains validated binding names and UUIDs only.
+	if len(ids) > 0 {
+		d += QuotedEvidence(ids)
+	}
+	return d, true
 }
 
 // QuotedEvidence encloses JSON on one sanitized evidence line.
@@ -361,24 +405,44 @@ func validOverrides(op string, raw json.RawMessage) bool {
 	return true
 }
 
-// Observe validates all three lists but only returns audit candidates.
+type Card struct {
+	PR       int
+	Findings []string
+}
+
+type TriageResult struct {
+	Actions        []Action
+	Proposals      []Proposal
+	Cards          []Card
+	Dropped        int
+	DroppedActions int
+}
+
 func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, int) {
+	r := ParseTriage(raw, namespace, allowed, targets, prs)
+	return r.Actions, r.Dropped
+}
+
+func ParseTriage(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) TriageResult {
 	var actions, proposals, cards []json.RawMessage
 	if len(raw) > MaxMessageBytes || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
-		return nil, 1
+		return TriageResult{Dropped: 1, DroppedActions: 1}
 	}
-	var accepted []Action
+	var result TriageResult
 	dropped := 0
 	for _, item := range actions {
 		var a Action
 		if !exactObject(item, map[string]any{"op": &a.Op, "target": &a.Target, "reason": &a.Reason, "args": &a.Args}) || !slices.Contains(allowed, a.Op) || targets[a.Target] == nil || !validArgs(a) || strings.TrimSpace(a.Reason) == "" || strings.ContainsRune(a.Reason, 0) {
+			result.DroppedActions++
 			dropped++
 			continue
 		}
-		accepted = append(accepted, a)
+		result.Actions = append(result.Actions, a)
 	}
 	for _, item := range proposals {
-		if _, ok := parseItem(item, namespace); !ok {
+		if p, ok := parseItem(item, namespace); ok {
+			result.Proposals = append(result.Proposals, p)
+		} else {
 			dropped++
 		}
 	}
@@ -386,9 +450,14 @@ func Observe(raw []byte, namespace string, allowed []string, targets map[string]
 		var pr int
 		var findings []string
 		var recommendation string
-		if !exactObject(item, map[string]any{"pr": &pr, "findings": &findings, "recommendation": &recommendation}) || !prs[pr] || len(findings) == 0 || slices.ContainsFunc(findings, func(id string) bool { return strings.TrimSpace(id) == "" }) || strings.TrimSpace(recommendation) == "" {
+		if !exactObject(item, map[string]any{"pr": &pr, "findings": &findings, "recommendation": &recommendation}) || !prs[pr] || len(findings) == 0 || slices.ContainsFunc(findings, func(id string) bool { return !findingID.MatchString(id) }) || strings.TrimSpace(recommendation) == "" {
 			dropped++
+		} else {
+			result.Cards = append(result.Cards, Card{pr, findings})
 		}
 	}
-	return accepted, dropped
+	result.Dropped = dropped
+	return result
 }
+
+var findingID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._/-]{0,511}$`)

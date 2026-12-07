@@ -162,12 +162,14 @@ describe("static hosting headers", () => {
     expect(robots()).not.toMatch(/Disallow: \/(?:\s|$)/);
   });
 
-  it("sends noindex only for the preview host and the drafts note", () => {
+  it("sends noindex only for the preview host, the drafts note and the models dial", () => {
     const rules = headers.split(/\n(?=\S)/);
     for (const rule of rules.filter((r) => r.includes("X-Robots-Tag"))) {
-      expect(["https://next.jomcgi.dev/*", "/slop"]).toContain(
-        rule.split("\n")[0],
-      );
+      expect([
+        "https://next.jomcgi.dev/*",
+        "/slop",
+        "/factory/models",
+      ]).toContain(rule.split("\n")[0]);
     }
   });
 });

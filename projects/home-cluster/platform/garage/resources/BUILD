@@ -30,6 +30,7 @@ py_test(
     srcs = ["garage_init_test.py"],
     data = [
         "bootstrap.yaml",
+        "bucket-owners.json",
         "garage.toml",
         "garage-snapshots.toml",
         "garage-snapshots.yaml",
@@ -72,4 +73,9 @@ filegroup(
 exports_files(
     ["garage.yaml"],
     visibility = ["//projects/home-cluster/platform/priority:__pkg__"],
+)
+
+exports_files(
+    ["bucket-owners.json"],
+    visibility = ["//bazel/helm/content_rules:__pkg__"],
 )

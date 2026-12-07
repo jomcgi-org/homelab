@@ -1312,6 +1312,16 @@
             }
           }
         },
+        "holdArbiter": {
+          "description": "Ask the Arbiter about a coder hold whose round pushed nothing before it waits for Joe.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "timeout": { "type": "string", "minLength": 1 },
+            "maxInFlight": { "type": "integer", "minimum": 1, "maximum": 10 }
+          }
+        },
         "sessionMerges": {
           "description": "Close the issues that merged session PRs name in a Closes line (HOME-1572).",
           "type": "object",
@@ -1668,6 +1678,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "replicas": {
+              "description": "Workers in the pool. Each runs one session. Default 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
             "resources": {
               "type": "object"
             }
@@ -1709,6 +1725,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "replicas": {
+              "description": "Workers in the pool. Each runs one session. Default 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
             "resources": {
               "type": "object"
             }

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlmodel import Session
 
+from grimoire import explore, images, library, public
 from grimoire.admission import require_admission
 from grimoire.db import get_session
-from grimoire import explore, library, public
 from grimoire.models import EntityType, KnowledgeChunk
 
 router = APIRouter(
@@ -79,9 +79,9 @@ def list_adventures(
 def get_adventure(
     adventure_id: str, session: Session = Depends(get_session)
 ) -> dict[str, Any]:
-    """One adventure with its full entity roster, no grants. See
-    library.adventure_entities."""
-    adventure = library.adventure_entities(session, adventure_id)
+    """One adventure with its is_global entity roster, no grants. See
+    public.adventure_entities_public."""
+    adventure = public.adventure_entities_public(session, adventure_id)
     if adventure is None:
         raise HTTPException(status_code=404, detail="adventure not found")
     return adventure
@@ -130,7 +130,12 @@ def list_entities(
 def get_entity(
     entity_id: str, session: Session = Depends(get_session)
 ) -> dict[str, Any]:
-    """Full spine + typed detail for one entity, no grants."""
+    """Full spine + typed detail for one entity, no grants.
+
+    The prose fields (description, spell components, NPC disposition,
+    creature actions and traits) are null with
+    ``text_withheld`` true unless every source book of the entity is open;
+    see public.get_entity_public."""
     entity = public.get_entity_public(session, entity_id)
     if entity is None:
         raise HTTPException(status_code=404, detail="entity not found")
@@ -144,12 +149,12 @@ def list_entity_mentions(
     """Chunks that mention this entity (the "Sources" list on entity detail).
 
     404s if the entity itself does not exist, matching get_entity's
-    not-found semantics; chunks are corpus-global so no further filtering
-    applies once the entity is confirmed to exist.
+    not-found semantics. The preview and mention_text are null for a
+    chunk of a copyrighted book; see public.list_entity_mentions_public.
     """
     if public.get_entity_public(session, entity_id) is None:
         raise HTTPException(status_code=404, detail="entity not found")
-    return library.list_entity_mentions(session, entity_id)
+    return public.list_entity_mentions_public(session, entity_id)
 
 
 @router.get("/entities/{entity_id}/relationships")
@@ -194,3 +199,35 @@ def explore_ego(
     See explore.ego_subgraph.
     """
     return explore.ego_subgraph(session, id, scope, lens)
+
+
+NO_STORE = {"Cache-Control": "private, no-store"}
+
+
+@router.get("/chunks/{chunk_id}/image")
+def chunk_image(
+    chunk_id: str,
+    preset: Literal["display", "full"] = "display",
+    session: Session = Depends(get_session),
+) -> Response:
+    """Return a chunk's image as WebP from the private bucket.
+
+    The checks run in this order: admission (router dependency), 404 for a
+    missing chunk, 403 for a copyrighted or unclassified book, 404 for a text
+    chunk or a refused ``image_ref``, then storage. A missing, oversized or
+    unreadable object returns 404. Storage with no settings, or one that does
+    not answer, returns 503. Every response says ``private, no-store``.
+    """
+    row = session.get(KnowledgeChunk, chunk_id)
+    if row is None:
+        raise HTTPException(404, "chunk not found", headers=NO_STORE)
+    if library.is_book_copyrighted(session, row.book_id):
+        raise HTTPException(403, "book image is not public", headers=NO_STORE)
+    key = images.corpus_key(row.image_ref)
+    try:
+        data = images.derivative(key, preset) if key else None
+    except images.StorageUnavailable as exc:
+        raise HTTPException(503, "image storage unavailable", headers=NO_STORE) from exc
+    if data is None:
+        raise HTTPException(404, "image not found", headers=NO_STORE)
+    return Response(data, media_type="image/webp", headers=NO_STORE)

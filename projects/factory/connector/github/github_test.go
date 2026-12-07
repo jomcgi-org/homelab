@@ -1977,7 +1977,7 @@ func TestMergedReviewHistoryPages(t *testing.T) {
 	defer server.Close()
 	var pages []int
 	c := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
-	runs, err := c.ListCheckRunsWithJournal(context.Background(), "example/repo", "sha", CheckRunFilter{All: true}, func(page int) error { pages = append(pages, page); return nil })
+	runs, err := c.ListCheckRunsWithJournal(context.Background(), "example/repo", "sha", CheckRunFilter{All: true}, false, func(page int) error { pages = append(pages, page); return nil })
 	if err != nil || len(runs) != 101 || runs[100].ExternalID != "pr-101" || !slices.Equal(pages, []int{1, 2}) {
 		t.Fatalf("runs=%d pages=%v err=%v", len(runs), pages, err)
 	}
@@ -2005,7 +2005,7 @@ func TestRequiredCheckFailureOnSecondPage(t *testing.T) {
 			defer server.Close()
 			client := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
 			var pages []int
-			runs, err := client.ListCheckRunsWithJournal(context.Background(), "example/repo", sha, CheckRunFilter{Name: "test", AppID: 100, All: true}, func(page int) error {
+			runs, err := client.ListCheckRunsWithJournal(context.Background(), "example/repo", sha, CheckRunFilter{Name: "test", AppID: 100, All: true}, false, func(page int) error {
 				pages = append(pages, page)
 				return nil
 			})
@@ -2059,7 +2059,7 @@ func TestStatusFromSkipsNewerForeignCreator(t *testing.T) {
 	defer gh.Close()
 	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
 	calls := 0
-	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", func(page int) error { calls++; return nil })
+	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", false, func(page int) error { calls++; return nil })
 	if err != nil || got != "failure" || calls != 1 {
 		t.Fatalf("state %s calls %d err %v", got, calls, err)
 	}
@@ -2075,6 +2075,35 @@ func TestReviewedBlocking(t *testing.T) {
 	}
 	if _, _, _, _, ok := ReviewedBlocking("no state"); ok {
 		t.Fatal("text without a state passed")
+	}
+}
+
+func TestReviewedBlockingFindings(t *testing.T) {
+	encode := func(state string) string {
+		return "summary\n" + ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(state)) + ReviewStateSuffix
+	}
+	blocking, capped, gated, incomplete, ok := ReviewedBlockingFindings(encode(`{"blocking":[{"id":"HOME-7:goal:criterion-2","severity":"medium","title":"x"}]}`))
+	if !ok || capped != nil || gated || incomplete || len(blocking) != 1 || blocking[0] != (ReviewedFinding{"HOME-7:goal:criterion-2", "medium"}) {
+		t.Fatalf("plain state = %+v gated=%v incomplete=%v ok=%v", blocking, gated, incomplete, ok)
+	}
+	if _, _, gated, _, ok := ReviewedBlockingFindings(encode(`{"blocking":[],"gate":{"paths":["REVIEW.md"]}}`)); !ok || !gated {
+		t.Fatal("a gate record did not read as gated")
+	}
+	if _, _, gated, _, ok := ReviewedBlockingFindings(encode(`{"blocking":[{"id":"human-gate","severity":"high"}]}`)); !ok || !gated {
+		t.Fatal("a human-gate finding did not read as gated")
+	}
+	if _, _, _, incomplete, _ := ReviewedBlockingFindings(encode(`{"blocking":[],"incomplete":true}`)); !incomplete {
+		t.Fatal("incomplete flag lost")
+	}
+	// A finding deferred at the review cap is still unresolved.
+	_, capped, _, _, ok = ReviewedBlockingFindings(encode(`{"blocking":[],"capped":[{"id":"a.go:security","severity":"medium"}]}`))
+	if !ok || len(capped) != 1 || capped[0].ID != "a.go:security" {
+		t.Fatalf("capped = %+v, ok=%v", capped, ok)
+	}
+	for _, bad := range []string{"no state", encode(`{"deferred":[]}`), encode(`not json`)} {
+		if _, _, _, _, ok := ReviewedBlockingFindings(bad); ok {
+			t.Fatalf("read a state from %q", bad)
+		}
 	}
 }
 

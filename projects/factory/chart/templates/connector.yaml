@@ -98,6 +98,10 @@ GitHub tokens the broker mints for that ServiceAccount.
   "kagentAgent" (include "factory.bindingAgentName" $r)
 }}
 {{- $binding = mustMergeOverwrite $binding (deepCopy $b) }}
+{{- $_ := unset $binding "liveObserveReads" }}
+{{- if include "factory.liveObserveReads" (dict "root" $ "binding" $r "coder" true) }}
+{{- $_ := set $binding "liveObserveReads" true }}
+{{- end }}
 {{- $_ := set $binding "runtime" (include "factory.runRuntime" (dict "root" $ "binding" $r) | fromJson) }}
 {{- if $b.arms }}
 {{- $seen := dict }}
@@ -134,7 +138,7 @@ GitHub tokens the broker mints for that ServiceAccount.
 }}
 {{- /* cron and prompt belong to the planner runtime (planner.enabled); without it the config carries only the filing keys. */}}
 {{- $plannerSchedules := list }}
-{{- range $c.plannerSchedules | default list }}
+{{- range include "factory.effectivePlannerSchedules" . | fromJsonArray }}
 {{- $schedule := deepCopy . }}
 {{- if not $.Values.planner.enabled }}
 {{- $_ := unset $schedule "cron" }}
@@ -208,6 +212,16 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- $_ := set $config "sessionMerges" (omit . "enabled") }}
 {{- end }}
 {{- end }}
+{{- /* Arbiter first on coder holds: the connector asks the Arbiter Agent (templates/arbiter.yaml) before a hold waits for Joe. With no Agent, holds wait for Joe as before. */}}
+{{- $ha := $c.holdArbiter | default dict }}
+{{- if and $ha.enabled .Values.arbiter.enabled }}
+{{- $_ := set $config "holdArbiter" (dict
+  "kagentNamespace" (include "factory.arbiterNamespace" .)
+  "kagentAgent" "arbiter"
+  "timeout" ($ha.timeout | default "15m")
+  "maxInFlight" (int ($ha.maxInFlight | default 2))
+) }}
+{{- end }}
 {{- $configYAML := toYaml $config }}
 {{- if $bb.enabled }}
 # BuildBuddy's read-only API key; only the connector mounts it.
@@ -237,7 +251,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" . | nindent 4 }}
-# It calls no Kubernetes API; kagent and the broker get audience-bound tokens.
+# Projected tokens provide scoped access to the Kubernetes API, kagent and the broker.
 automountServiceAccountToken: false
 ---
 apiVersion: v1
@@ -250,6 +264,12 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 data:
+  {{- with .Files.Glob "planner.acceptance.txt" }}
+    {{- .AsConfig | nindent 2 }}
+  {{- end }}
+  {{- with .Files.Glob "triage.acceptance.txt" }}
+    {{- .AsConfig | nindent 2 }}
+  {{- end }}
   config.yaml: |
     {{- $configYAML | nindent 4 }}
 ---

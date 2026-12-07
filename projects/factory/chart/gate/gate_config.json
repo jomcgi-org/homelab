@@ -71,9 +71,13 @@
   },
   "configKeys": {
     "factory-broker": ["config.yaml"],
-    "factory-connector": ["config.yaml"],
+    "factory-connector": [
+      "config.yaml",
+      "planner.acceptance.txt",
+      "triage.acceptance.txt"
+    ],
     "factory-review-broker": ["config.yaml"],
-    "factory-reviewer": ["config.yaml"]
+    "factory-reviewer": ["coder.acceptance.txt", "config.yaml"]
   },
   "connector": {
     "bindings": [
@@ -81,6 +85,7 @@
         "baseBranch": "main",
         "deferAtReviewCap": true,
         "itsaplanProject": "HOME",
+        "liveObserveReads": true,
         "name": "homelab",
         "owner": "jomcgi-org",
         "repo": "homelab",
@@ -130,6 +135,7 @@
           "projects/home-cluster/platform/*/resources/upstream/*.yaml"
         ],
         "humanApprovers": ["jomcgi"],
+        "interdiffAgent": "homelab-reviewer-interdiff",
         "itsaplanProject": "HOME",
         "name": "homelab",
         "owner": "jomcgi-org",
@@ -145,6 +151,7 @@
       }
     ],
     "checkName": "factory review",
+    "holdRulings": true,
     "ruleIds": []
   }
 }

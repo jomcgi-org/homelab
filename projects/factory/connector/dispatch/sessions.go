@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -41,7 +43,9 @@ const (
 // caller, so only the connector's own, and never with force: kagent refuses
 // to delete a session during a turn. Each delete is recorded before it is
 // sent and confirmed once kagent no longer has the session, so a lost
-// response or a session left DELETING is deleted again.
+// response or a session left DELETING is deleted again. Before the coder
+// sessions, it deletes the ended Arbiter sessions with force
+// (sweepArbiterSessions).
 func (e *Engine) sweepSessions(ctx context.Context) (result error) {
 	if e.sessions == nil || e.cfg.Caller == nil {
 		return nil
@@ -65,6 +69,12 @@ func (e *Engine) sweepSessions(ctx context.Context) (result error) {
 	}
 	budget := maxSessionDeletes
 	var errs []error
+	if err := e.sweepArbiterSessions(ctx, identity, &budget); err != nil {
+		if fatal(err) {
+			return err
+		}
+		errs = append(errs, err)
+	}
 	for _, b := range e.cfg.Bindings {
 		finished, err := e.st.FinishedSessions(ctx, b.Name, stoppedSessionKeep, reviewSessionKeep, sessionQuiet)
 		if err != nil {
@@ -116,6 +126,65 @@ func (e *Engine) sweepSessions(ctx context.Context) (result error) {
 				}
 			}
 		}
+	}
+	return errors.Join(errs...)
+}
+
+// sweepArbiterSessions deletes with force the connector's Arbiter sessions
+// (HoldArbiter) that no pending hold ruling records and that are older than
+// the ruling timeout. The Arbiter pool has few workers, and each open
+// session holds one. Such a session belongs to a ruling that is decided or
+// abandoned, or to an ambiguous send whose ruling timed out, and no poll
+// reads it again. The delete at the ruling's end goes without force, so
+// kagent refuses it while the cancelled turn still runs; this sweep also
+// retries a delete that failed. kagent lists only the caller's sessions, so
+// the reviewer's Arbiter sessions never show here. It spends the sweep's
+// delete budget.
+func (e *Engine) sweepArbiterSessions(ctx context.Context, identity kagent.CallerIdentity, budget *int) error {
+	a := e.cfg.HoldArbiter
+	if a == nil || *budget == 0 {
+		return nil
+	}
+	listed, _, err := e.callerSessions(ctx, a.Agent, identity)
+	if err != nil || len(listed) == 0 {
+		return err
+	}
+	pending := map[string]bool{}
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT session_id FROM hold_ruling WHERE decided_at IS NULL AND session_id IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		pending[id] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	now := e.cfg.Now()
+	var errs []error
+	for _, id := range slices.Sorted(maps.Keys(listed)) {
+		s := listed[id]
+		if s.State == kagent.RuntimeDeleted || pending[id] || s.CreatedAt.IsZero() || now.Sub(s.CreatedAt) < a.Timeout {
+			continue
+		}
+		if *budget == 0 {
+			break
+		}
+		*budget--
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		if _, err := e.sessions.ForceDeleteSession(ctx, id); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+			errs = append(errs, fmt.Errorf("delete arbiter session %s: %w", id, err))
+			continue
+		}
+		e.m.SessionsDeleted.WithLabelValues("arbiter").Inc()
+		e.log.InfoContext(ctx, "deleted an ended arbiter session", "context_id", id, "created", s.CreatedAt)
 	}
 	return errors.Join(errs...)
 }

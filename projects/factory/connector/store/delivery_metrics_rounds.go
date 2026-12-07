@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -254,7 +255,7 @@ func roundCauses(prs []*prRounds) *RoundCauses {
 		c.Withdrawn += len(withdrawn)
 		c.DecisionCleared += len(decided)
 		classifyCI(p)
-		if len(p.ci) == 0 {
+		if !slices.ContainsFunc(p.ci, func(h ciRow) bool { return h.failed.Unix() > 0 || h.passed.Unix() > 0 }) {
 			c.CI.UnrecordedPRs++
 		} else {
 			c.CI.RecordedPRs++

@@ -20,7 +20,7 @@ authentik:
     # (wave -1) adds a key before the pods roll, so naming every generated key
     # here rolls them onto it in the same sync.
     podAnnotations:
-      factory.jomcgi.dev/generated-secrets: AUTHENTIK_SECRET_KEY,EDGE_OIDC_CLIENT_SECRET,ARGOCD_OIDC_CLIENT_SECRET,ITSAPLAN_OIDC_CLIENT_SECRET,GRAFANA_OIDC_CLIENT_SECRET
+      factory.jomcgi.dev/generated-secrets: AUTHENTIK_SECRET_KEY,EDGE_OIDC_CLIENT_SECRET,ARGOCD_OIDC_CLIENT_SECRET,ITSAPLAN_OIDC_CLIENT_SECRET,GRAFANA_OIDC_CLIENT_SECRET,GRIMOIRE_OIDC_CLIENT_SECRET
     # Upstream image matching the chart; the hub's private fork needs a GHCR
     # pull secret this cluster does not have.
     image:
@@ -165,3 +165,10 @@ cnpg:
     scheduledBackup:
       # After kagent-pg (02:30) and factory-db (02:45).
       cron: "0 0 3 * * *"
+
+# Grimoire sign-in for the friends lane (HOME-1841): the provider and the
+# application, issuer https://factory-auth.jomcgi.dev/application/o/grimoire/.
+# authentik-secret-init generates GRIMOIRE_OIDC_CLIENT_SECRET. The join-link
+# enrollment, the Discord source and the management profile stay off.
+grimoire:
+  enabled: true

@@ -329,10 +329,13 @@ finding still blocks as before.
 
 - A change to this file, the deletion of a `REVIEW.md`, or a rule removed or
   loosened without naming the CI check or test that replaces it.
-- An `INVARIANTS.yaml` invariant removed, or its statement, mechanism or test
-  changed. A new invariant, an `unproven` to `live` move with the test that
-  proves it, and edits to mechanism files get normal review
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-755#comment-10149)).
+- An `INVARIANTS.yaml` invariant removed, a mechanism removed, or its
+  statement, state or `live` test changed. A new invariant, an `unproven` to
+  `live` move with the test that proves it, a test change on an invariant
+  that stays `unproven` or `designed`, an added mechanism, a mechanism that
+  follows a file the PR renames, and edits to mechanism files get normal
+  review ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-755#comment-10149),
+  [narrowed](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-27743)).
 - A change that could weaken the gate itself: the human gate's path, label
   and approver lists and the trusted reviewer lists, wherever they are set
   or rendered; the reviewer's verdict logic (how findings, the human gate

@@ -367,15 +367,15 @@ var reviewedColumns = map[string]string{
 	"delivery_outcome": "node_id work_item_id number arm task_class guidance_version first_build_minutes rework_minutes review_rounds ci_fix_rounds tokens time_held merged_at merge_sha abandoned reverted_at checked_until metrics_recorded retry_at scan_until",
 	"joe_decision":     "id issue_key field new_value rationale old_value guild_id channel_id message_id author_id joe_words verified_at confirmed_at proposal_message_id issue_id field_written_at state refusal attempts retries next_attempt_at proposed_at created_at applied_at note_quote_verified",
 	"merge_lesson":     "work_item_id head_sha lesson",
-	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at verdict metric cause",
-	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day decay_enabled",
+	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at verdict metric cause replay_present",
+	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day triage_observe triage_refusal_streak decay_enabled",
 	"pull_request":     "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title mergeable polled_wait ci_failing review_wait",
 	"repo_binding":     "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
 	"review_event":     "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id failure_key limited_by_rebase",
 	// rounds (HOME-1519) holds finding IDs and classes from the same public
 	// check run as summary; its row policy hides the row with its work item.
 	"review_verdict": "pull_request_id head_sha number conclusion title summary completed_at rounds",
-	"run":            "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id round_head_tree",
+	"run":            "id agent_key work_item_id issue_id issue_key trigger prompt system_prompt attempt state event_attempt event_offset event_task_id event_task_base last_heartbeat_at seen_visible closed_reason created_at updated_at origin round_head_sha stopped_reason hold_reason hold_since admission_stops input_tokens cached_input_tokens output_tokens provenance_required guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class reviewer_message_id outcome_node queue_ci_fix admission_held reviewer_context_id reviewer_task_id round_head_tree hold_rebase",
 	"triage_action":  "id run_id op target args reason state_before result attempts applied_at overrides",
 	"triage_index":   "issue_key issue_id title priority status blocked_by description_sha256 size summary summary_sha256 rank refreshed_at",
 	"work_item":      "id binding_name issue_id issue_key branch agent_key kagent_namespace kagent_agent session_id session_generation epoch engineering_retries state blocked_class blocked_reason created_at updated_at review_rounds turn_attempt_id synced_attempt_id stopped_reason stopped_by stops caller_identity rebase_rounds split_rounds first_arm ci_fix_rounds escalated pr_create_check_at recuts recut_pr recut_head recut_closed idle_unused_rounds coder_hold_at coder_history_id coder_hold_polled_at complexity_rating complexity_source complexity_map_version complexity_step_down granted_rounds",
@@ -597,7 +597,7 @@ func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
 	}
 	private := names(t, db, `SELECT c.relname FROM pg_class c
  WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind = 'r' ORDER BY 1`)
-	if strings.Join(private, ",") != "admission_hold_interval,coder_pool_history,coder_slot_interval,issue_withheld" {
+	if strings.Join(private, ",") != "admission_hold_interval,coder_pool_history,coder_slot_interval,issue_withheld,session_merge_links" {
 		t.Errorf("factory_private tables = %v", private)
 	}
 }

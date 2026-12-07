@@ -21,9 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -31,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -94,7 +98,7 @@ type Tasks interface {
 
 // Quota reads the shared Codex grant before the reviewer sends work.
 type Quota interface {
-	Quota(context.Context) (github.QuotaReading, error)
+	Quota(context.Context, string) (github.QuotaReading, error)
 }
 
 // Check must succeed on a head before it is enqueued: a check run named
@@ -124,6 +128,9 @@ type Binding struct {
 	Owner                  string
 	Repo                   string
 	BaseBranch             string
+	InterdiffAgent         string
+	primary                *Binding
+	alternate              *Binding
 	Agent                  kagent.AgentRef
 	RequiredChecks         []Check
 	SkipLabels             []string
@@ -205,6 +212,27 @@ func (e *Engine) capRecheck(b *Binding, pr github.PullRequest, run *github.Check
 	return true
 }
 
+func (b *Binding) interdiffBinding() *Binding {
+	if b.alternate != nil {
+		return b.alternate
+	}
+	return b
+}
+
+func smallInterdiff(d *github.CommitComparison) bool {
+	if d == nil || d.Status != "ahead" || d.Truncated || len(d.Files) == 0 || len(d.Files) > 3 {
+		return false
+	}
+	lines := 0
+	for _, f := range d.Files {
+		if f.Patch == "" {
+			return false
+		}
+		lines += f.Additions + f.Deletions
+	}
+	return lines <= 100
+}
+
 func (b *Binding) repo() string { return b.Owner + "/" + b.Repo }
 
 func (b *Binding) skipped(pr *github.PullRequest) bool {
@@ -271,6 +299,9 @@ type Config struct {
 	// ReuseUnchangedTree keeps the earlier reviewed head's code review for a
 	// head with the same tree (reuse.go), instead of starting a new task.
 	ReuseUnchangedTree bool
+	// HoldRulings reads the connector's Arbiter relax rulings on the goal
+	// issue as trusted decisions for the criteria they name (hold_ruling.go).
+	HoldRulings bool
 	// Sessions reads kagent sessions, so a later head's review can resume
 	// the session that reviewed the previous head; nil starts every review
 	// in a fresh session.
@@ -297,13 +328,14 @@ type Config struct {
 
 // Engine runs the reviewer.
 type Engine struct {
-	cfg   Config
-	gh    GitHub
-	tasks Tasks
-	m     *metrics.Metrics
-	log   *slog.Logger
-	rules map[string]bool
-	epoch string
+	rolePolicy fs.FS
+	cfg        Config
+	gh         GitHub
+	tasks      Tasks
+	m          *metrics.Metrics
+	log        *slog.Logger
+	rules      map[string]bool
+	epoch      string
 
 	// modelSlot queues independent model checks: the sidecar runs one at a
 	// time, so concurrent reviews wait here instead of on its busy reply.
@@ -485,6 +517,15 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		if b.MaxDiffFiles <= 0 {
 			b.MaxDiffFiles = 150
 		}
+		if b.InterdiffAgent != "" && b.Runtime != nil {
+			alternate := *b
+			runtime := *b.Runtime
+			runtime.ReasoningEffort = "high"
+			alternate.primary = b
+			alternate.Runtime = &runtime
+			alternate.Agent.Name = b.InterdiffAgent
+			b.alternate = &alternate
+		}
 	}
 	if m == nil {
 		m = metrics.New(nil)
@@ -497,7 +538,8 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		rules[strings.ToLower(r)] = true
 	}
 	return &Engine{
-		cfg: cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
+		rolePolicy: os.DirFS("/etc/factory-reviewer"),
+		cfg:        cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
 		cleanupRequests: make(map[int64]cleanupRequest), cleanupChecks: make(map[int64]cleanupCheck), cleanupSlots: make(chan struct{}, cfg.Concurrency),
 		inflight: map[headKey]*running{}, parked: map[headKey]*parkedRoot{}, pendingHolds: map[headKey]*github.CheckRun{}, contexts: map[string]*heldContext{}, recoveries: map[prKey]recovery{}, rootScans: map[prKey]rootScan{},
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
@@ -595,24 +637,26 @@ func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
 func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	e.keepRoot(ctx)
 	e.pruneArbiter()
+	e.sweepArbiter(ctx)
 	now := e.cfg.Now()
 	// A root that its check state records waits for that check instead
 	// (endSuperseded).
 	e.endParked(func(p *parkedRoot) bool { return now.Sub(p.since) > parkedLimit && !p.usage.persisted }, "abandoned")
 	snapshot := QueueSnapshot{ObservedAt: now.UTC(), Complete: true, Waiting: []QueueEntry{}, QuotaHeld: []QueueEntry{}}
 	observed := map[queuePR]bool{}
+	unreadQueue := make(map[string]map[int]bool)
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
 			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
 	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
 		// A partial pass replaces only its own PRs' queue entries, so a
 		// reconcile in chunks builds the whole queue after a restart.
 		e.mu.Lock()
-		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed)
+		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed, unreadQueue)
 		e.mu.Unlock()
 		return snapshot.Complete
 	}
@@ -644,7 +688,7 @@ type candidate struct {
 	run *github.CheckRun
 }
 
-func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool) {
+func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool, unreadQueue map[string]map[int]bool) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
 	if b.startupBefore == nil {
@@ -691,6 +735,17 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	// unknown lists PRs whose review state this poll could not read. Their
 	// merge groups get no conclusion this poll (HOME-751).
 	unknown := map[int]bool{}
+	// A complete listing accounts for closed and ineligible PRs too. Mark
+	// candidates unread until their queue disposition has been evaluated.
+	unreadPRs := make(map[int]bool)
+	if focus != nil && complete {
+		unreadQueue[repo] = unreadPRs
+		for _, pr := range prs {
+			if focus.covers(pr) && pr.BaseRef == b.BaseBranch && pr.HeadSHA != "" && !pr.Draft {
+				unreadPRs[pr.Number] = true
+			}
+		}
+	}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if focus != nil && focus.Heads[pr.HeadSHA] {
@@ -713,6 +768,10 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			if !held {
 				// Await the worker so it cannot overwrite the hold.
 				if !e.stopSharedHead(ctx, b, pr.HeadSHA) {
+					// Earlier candidates have not reached scheduling yet.
+					for _, c := range append(attach, start...) {
+						unreadPRs[c.pr.Number] = true
+					}
 					snapshot.Complete = false
 					return
 				}
@@ -721,6 +780,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				}
 				heldHeads[pr.HeadSHA] = cur
 			}
+			delete(unreadPRs, pr.Number)
 			reviews[pr.Number] = cur
 			e.replayComment(ctx, b, pr, cur)
 			continue
@@ -730,6 +790,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			w.since, w.readySince, w.held = w.observed, w.observed, false
 		}
 		if b.skipped(&pr) || e.isRunning(headKey{b.Name, pr.HeadSHA}) {
+			delete(unreadPRs, pr.Number)
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			continue
 		}
@@ -740,12 +801,14 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			unknown[pr.Number] = true
 			continue
 		}
+		delete(unreadPRs, pr.Number)
 		reviews[pr.Number] = run
 		revoked, trigger, unread := e.decisionsChanged(ctx, b, pr, run)
 		foreign := run != nil && run.ExternalID != MessageID(repo, pr.Number, pr.HeadSHA)
 		recovered := e.recoverPR(ctx, b, pr, scan)
 		switch {
 		case !recovered && (sharedHeadHeld(run) || !foreign):
+			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed context must not authorize a queued group.
 			unknown[pr.Number] = true
@@ -755,7 +818,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case foreign:
 			// A replacement PR cannot inherit an earlier PR's unknown holds.
 			if run.Status != "completed" {
-				e.cancelTask(ctx, b, RecordedTask(run.Summary).ID, e.prLog(b, pr))
+				rec := RecordedTask(run.Summary)
+				owner := b
+				if rec.Interdiff {
+					owner = b.interdiffBinding()
+				}
+				e.cancelTask(ctx, owner, rec.ID, e.prLog(b, pr))
 			}
 			reviews[pr.Number] = e.holdSharedHead(ctx, b, pr, run, labels[pr.HeadSHA])
 			if reviews[pr.Number] != nil && recovered {
@@ -768,6 +836,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			attach = append(attach, candidate{pr, run})
 		case unread:
+			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
 			unknown[pr.Number] = true
@@ -885,6 +954,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	for i, c := range waiting {
 		full, quotaHeld, incomplete := e.begin(ctx, b, c.pr, c.run)
 		if incomplete {
+			unreadPRs[c.pr.Number] = true
 			snapshot.Complete = false
 		}
 		if !full {
@@ -906,6 +976,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				Resume: i+j < len(attach), Priority: priorities[queued.pr.Number],
 			}
 			if j > 0 && quotaRecorded(queued) {
+				unreadPRs[queued.pr.Number] = true
 				// Capacity stopped this pass before checking this head's quota.
 				snapshot.Complete = false
 				continue
@@ -1381,6 +1452,9 @@ func (e *Engine) Reasons(ctx context.Context, repo string, number int, head stri
 			if goalKey(fresh) == "" || goalKey(fresh) != st.GoalKey || issueDigest(fresh) != st.IssueDigest {
 				return GoalReasons{}, false, nil // The issue changed; the next check answers.
 			}
+			if !e.rolePolicyCurrent(st.Goal) {
+				return GoalReasons{}, false, nil
+			}
 			return selectedReasons(audit, repo, number, head, st.GoalKey, st.Goal)
 		}
 	}
@@ -1452,7 +1526,7 @@ func (e *Engine) recoveryScan(b *Binding, prs []github.PullRequest) *recentPRs {
 
 // recoverPR reads, once per process, whether a restart could have lost a
 // hold on the PR. It reports false after a failed read: the PR then gets
-// no review, pass or enqueue this poll, and the next poll reads again.
+// no review, pass or enqueue this poll, and retries follow the history backoff.
 func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) bool {
 	if e.recoveryOf(b, pr) != recoveryPending {
 		return true
@@ -1475,11 +1549,17 @@ func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullReques
 // The open PRs GitHub associates with the current head, into any base,
 // show a duplicate that moved on from it or retargeted. A bounded or
 // truncated read leaves the context unknown.
-func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (recovery, error) {
+func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (result recovery, err error) {
 	l := e.prLog(b, pr)
 	if pr.CreatedAt.IsZero() {
 		return recoveryUnknown, nil
 	}
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, false}
+	if e.historyDeferred(key) {
+		return recoveryPending, errPriorStateUnread
+	}
+	defer func() { e.recordHistoryRead(key, err != nil) }()
+
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 	if err == nil && hist.HeadSHA != pr.HeadSHA {
 		err = errors.New("PR head changed during history read")
@@ -1796,6 +1876,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 // recorded is the attempt an in-progress check run records, its task once
 // sent and when it was sent.
 type recorded struct {
+	Interdiff       bool
 	DecisionComment int64 // Highest approver comment ID in the dispatched prompt.
 	Attempt         int
 	ID              string
@@ -1811,7 +1892,7 @@ type recorded struct {
 
 // The task marker is written only by the service; markerStart is stripped
 // from every text the agent or the PR supplies, and the last marker counts.
-var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))? -->`)
+var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))?( interdiff)? -->`)
 
 var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->(?:\n<!-- factory-review:sized ([a-f0-9]{64}) -->)?`)
 
@@ -1825,6 +1906,7 @@ func RecordedTask(summary string) recorded {
 	m := all[len(all)-1]
 	n, _ := strconv.Atoi(m[1])
 	rec := recorded{Attempt: max(n, 1), ID: m[2], Issues: m[4], Semgrep: m[5]}
+	rec.Interdiff = m[7] != ""
 	rec.DecisionComment, _ = strconv.ParseInt(m[6], 10, 64)
 	if sec, err := strconv.ParseInt(m[3], 10, 64); err == nil && sec > 0 {
 		rec.Sent = time.Unix(sec, 0)
@@ -1871,6 +1953,9 @@ func progressSummary(b *Binding, gate *Gate, rec recorded, note string) string {
 		}
 		if rec.DecisionComment > 0 {
 			s += fmt.Sprintf(" decision_comment=%d", rec.DecisionComment)
+		}
+		if rec.Interdiff {
+			s += " interdiff"
 		}
 		s += " -->"
 	}
@@ -1920,7 +2005,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 	}
 	note := "Waiting for a usable reading from the broker."
 	if e.cfg.Quota != nil {
-		q, err := e.cfg.Quota.Quota(ctx)
+		q, err := e.cfg.Quota.Quota(ctx, "codex")
 		if err == nil && !q.Exhausted && (rec.QuotaSince.IsZero() || q.ReceivedAt.After(rec.QuotaSince)) {
 			return false
 		}
@@ -1940,6 +2025,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 
 // inputs are what a review is judged with, read before its task is sent.
 type inputs struct {
+	roleChecks      []acceptance.Criterion
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
@@ -1994,6 +2080,10 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 	local := *run
 	run = &local
 	rec := RecordedTask(run.Summary)
+	primary := b
+	if rec.Interdiff {
+		b = primary.interdiffBinding()
+	}
 	attempt := max(rec.Attempt, 1)
 	parent, root := ctx, trace.SpanFromContext(ctx)
 	round := 1
@@ -2085,6 +2175,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 		note := fmt.Sprintf("Attempt %d ended without a report: %s Attempt %d follows.", attempt, reason, attempt+1)
 		code.End()
 		attempt++
+		b = primary
 		ctx, code = startCode()
 		codeRecorded = false
 		rec, msg, sends = recorded{Attempt: attempt}, nil, 0
@@ -2255,6 +2346,12 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			}
 			rec.QuotaSince = time.Time{}
 			if msg == nil {
+				if attempt == 1 && primary.InterdiffAgent != "" && in.priorUnknown == "" && in.prior.ClearedComplete() {
+					d, err := e.interdiff(ctx, primary, pr, in, l)
+					if err == nil && smallInterdiff(d) && LaterScope(in.priorHead, d) != nil {
+						b = primary.interdiffBinding()
+					}
+				}
 				m, err := e.message(ctx, b, pr, run, in, attempt, rec.QuotaRetry, refused, l)
 				switch {
 				case err == nil:
@@ -2299,7 +2396,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			lastSend = e.cfg.Now()
 			switch {
 			case err == nil:
-				rec = recorded{Attempt: attempt, ID: t.ID, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
+				rec = recorded{Attempt: attempt, ID: t.ID, Interdiff: b.primary != nil, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
 				traceSession(ctx, t)
 				rec.DecisionComment = in.decisionComment
 				if (msg.ContextID == "" || msg.ContextID == t.ContextID) && e.bindReviewTask(ctx, b, msg.MessageID, t, l) {
@@ -3165,7 +3262,14 @@ heads:
 			if len(taskID) > 200 || len(reports) >= maxPreviousLookups {
 				return gap()
 			}
-			task, err := e.tasks.GetTask(ctx, b.Agent, taskID)
+			owner := b
+			if owner.primary != nil {
+				owner = owner.primary
+			}
+			if st.InterdiffTask {
+				owner = owner.interdiffBinding()
+			}
+			task, err := e.tasks.GetTask(ctx, owner.Agent, taskID)
 			if err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
 				return unread() // Only a missing task is expired history.
 			}

@@ -78,7 +78,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery.go",
       "symbol": "Store.RecordCIHead",
-      "body": "sha256:84f271aa94e2eb49df4b5b311f7d1ecd80468dd91c7850c90e46499f89c4cff3",
+      "body": "sha256:671dc7687d7a4ce157735fe642fddfb93104cf5ee00712bebd1ffd1abb851540",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -99,7 +99,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery.go",
       "symbol": "Store.RecordCIHead",
-      "body": "sha256:84f271aa94e2eb49df4b5b311f7d1ecd80468dd91c7850c90e46499f89c4cff3",
+      "body": "sha256:671dc7687d7a4ce157735fe642fddfb93104cf5ee00712bebd1ffd1abb851540",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -108,7 +108,7 @@
       "kind": "action",
       "file": "projects/factory/connector/store/delivery_metrics_rounds.go",
       "symbol": "roundCauses",
-      "body": "sha256:6fdc1a15709d0e204685709444b027d16f66e19b6f0f20325064872f96208019",
+      "body": "sha256:17a6f76dc94784ab0e2f9686dce252657c48528f8d07b08e5de7737505ea1d1c",
       "callee_slice": "sha256:839e875e789cf97bc37a6ab261975fbdb429caaacec0643cfe5ce8ddc6272c63",
       "callees": {
         "classifyCI": "sha256:aa36dedb78a2a63c5c1ce287d317a5a67376bfdf6a4cdaf16e40856c869b1845",
@@ -144,6 +144,17 @@
       "callee_slice": "sha256:232c092e5ca19589753c3abeeb11f9ee5ae193d1a06cb1f5517dc71aed54886a",
       "callees": {
         "cleanPath": "sha256:9a917dc65459d0b59cdc1f7c110bd335e8cb5fb9007d9c2c3b62c4fc3a2d6b50"
+      }
+    },
+    {
+      "name": "R1",
+      "kind": "assumption",
+      "file": "projects/factory/reviewer/review/report.go",
+      "symbol": "Scope.explains",
+      "body": "sha256:7b42082c3d0a2368690224d8b84b9fbfa6b222e33aaafc4e8c3f03c40ff5f7d8",
+      "callee_slice": "sha256:3e5f9f0a908ca2b765530389127672df07c31bee23d9cd5a1b3aeb7075701f5f",
+      "callees": {
+        "namesPath": "sha256:5ecb686d5f4de7d22b1970a75d6e89d3207d04721af6fc82a0ce260e234868b1"
       }
     },
     {

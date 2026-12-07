@@ -449,6 +449,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.ReviewCap = capped
 		st.Basis = in.basis
+		st.InterdiffTask = b.primary != nil || (in.reuse != nil && in.prior.InterdiffTask)
 		o := render(a, r, gate, footer, &st)
 		session := sessionAfter(b, pr, in, task)
 		if in.reuse != nil {

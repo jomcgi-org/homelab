@@ -2,11 +2,14 @@ package dispatch
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -68,6 +71,8 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	if err != nil {
 		return err
 	}
+	var verified []string
+	var reviewResolved bool
 	state, summary := "Backlog", "The current head is not ready for Joe's human-gate approval."
 	switch {
 	case d.Merged:
@@ -89,12 +94,31 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 		if err != nil {
 			return err
 		}
-		if review := humanGateReady(b, d, checks, statuses); review != nil {
+		if r := b.Review.ReviewerCheck; r != nil && r.AppID != 0 {
+			var latest *github.CheckRun
+			for i := range checks {
+				c := &checks[i]
+				if c.Name == r.Name && c.AppID == r.AppID && c.HeadSHA == d.HeadSHA && (latest == nil || c.ID > latest.ID) {
+					latest = c
+				}
+			}
+			reviewCompleted := latest != nil && latest.Status == "completed"
+			if reviewCompleted && failedConclusion(latest.Conclusion) {
+				verified = github.BlockingIDs(latest.Text)
+				reviewResolved = verified != nil
+			} else if latest != nil && latest.Status == "completed" && latest.Conclusion == "success" {
+				reviewResolved = true
+			}
+		}
+		review := humanGateReady(b, d, checks, statuses)
+		if review != nil {
 			state = "Todo"
 			// Reflected review text cannot impersonate another PR's recovery marker.
 			summary = "Gated files and review findings:\n\n" + strings.NewReplacer(
 				humanHoldMarker, "", "<!-- factory-human-gate/", "&lt;!-- factory-human-gate/",
 			).Replace(review.Summary)
+		}
+		if review != nil || len(verified) > 0 {
 			if err := e.beginHumanGateRead(ctx, b, pr, "confirm-pr", fmt.Sprint(pr.Number)); err != nil {
 				return err
 			}
@@ -110,17 +134,40 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 			case latest.HeadSHA != d.HeadSHA || latest.Draft || latest.BaseRef != b.BaseBranch:
 				state, summary = "Backlog", "The current head is not ready for Joe's human-gate approval."
 			}
+			if latest.HeadSHA != d.HeadSHA || latest.Merged || latest.State != "open" {
+				verified = nil
+				reviewResolved = false
+			}
 			d = latest
 		}
 	}
 	if err := e.st.HumanGatePolled(ctx, pr.ID, e.cfg.Now()); err != nil {
 		return err
 	}
+	key := fmt.Sprintf("factory-human-gate/%s/%d", b.repo(), pr.Number)
+	marker := "<!-- " + key + " -->"
+	var findings string
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(string_agg(finding,', ' ORDER BY finding),'') FROM triage_card WHERE repository=$1 AND number=$2 AND head_sha=$3 AND published IS DISTINCT FROM false AND finding=ANY($4)`, b.repo(), pr.Number, d.HeadSHA, pq.Array(verified)).Scan(&findings); err != nil {
+		return err
+	}
+	// Resolve withdrawn and superseded requests even when no gate item exists.
+	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE triage_card SET published=false WHERE repository=$1 AND number=$2 AND published IS DISTINCT FROM false AND (head_sha<>$3 OR ($5 AND NOT (finding=ANY($4))))`, b.repo(), pr.Number, d.HeadSHA, pq.Array(append([]string{}, verified...)), reviewResolved || d.Merged || d.State != "open")
+		return err
+	}); err != nil {
+		return err
+	}
+	// Keep matching requests pending until the confirmed PR can enter Needs Joe.
+	if d.Draft || d.BaseRef != b.BaseBranch {
+		findings = ""
+	}
+	if findings != "" {
+		state = "Todo"
+		summary = "Triage requests a decision on findings: " + findings + "\n\n" + summary
+	}
 	if h == nil && state != "Todo" {
 		return nil
 	}
-	key := fmt.Sprintf("factory-human-gate/%s/%d", b.repo(), pr.Number)
-	marker := "<!-- " + key + " -->"
 	description, err := humanGateDescription(b, pr, d, summary, key)
 	if err != nil {
 		return err
@@ -132,7 +179,7 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 	var marked []*itsaplan.Issue
 	needsSearch := h.IssueID != 0 && (h.State == "Done" || h.CreateSends != 1)
 	if h.IssueID == 0 {
-		if marked, err = e.adoptHumanGateIssue(ctx, b, pr, h, key, marker); err != nil || h.IssueID == 0 {
+		if marked, err = e.adoptHumanGateIssue(ctx, b, pr, h, key, marker, findings != ""); err != nil || h.IssueID == 0 {
 			return err
 		}
 	}
@@ -146,6 +193,14 @@ func (e *Engine) pollHumanGate(ctx context.Context, b *Binding, pr *store.PullRe
 		// POST can still commit a marked copy (ARCHITECTURE.md "Human gate"),
 		// so search on every poll. An adoption without a POST searches too.
 		if marked, err = e.markedHumanGateIssues(ctx, b, pr, marker); err != nil {
+			return err
+		}
+	}
+	if findings != "" {
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE triage_card SET published=true,ever_published=true WHERE repository=$1 AND number=$2 AND head_sha=$3 AND finding=ANY($4) AND published IS NULL`, b.repo(), pr.Number, d.HeadSHA, pq.Array(verified))
+			return err
+		}); err != nil {
 			return err
 		}
 	}
@@ -280,7 +335,7 @@ func (e *Engine) gateIssueBody(ctx context.Context, b *Binding, pr *store.PullRe
 
 // adoptHumanGateIssue adopts the earliest marked issue, or creates one when
 // no issue carries the marker. It returns every marked issue it found.
-func (e *Engine) adoptHumanGateIssue(ctx context.Context, b *Binding, pr *store.PullRequest, h *store.HumanGateIssue, key, marker string) ([]*itsaplan.Issue, error) {
+func (e *Engine) adoptHumanGateIssue(ctx context.Context, b *Binding, pr *store.PullRequest, h *store.HumanGateIssue, key, marker string, card bool) ([]*itsaplan.Issue, error) {
 	body, err := e.gateIssueBody(ctx, b, pr, h)
 	if err != nil {
 		return nil, err
@@ -307,7 +362,7 @@ func (e *Engine) adoptHumanGateIssue(ctx context.Context, b *Binding, pr *store.
 		}
 		// Once evidence changed before the first POST, create only when
 		// it is ready again. A started create is still reconciled in any state.
-		if h.State != "Todo" {
+		if h.State != "Todo" && !(card && h.State == "Backlog") {
 			return nil, nil
 		}
 		if err := json.Unmarshal(a.Payload, &body); err != nil {

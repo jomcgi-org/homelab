@@ -90,7 +90,11 @@ export const SECTIONS: readonly Section[] = [
     name: "Grimoire",
     group: "Apps",
     path: "/grimoire",
+    // Not live until Joe approves the pitch and a replay transcript, and
+    // the live library answers at grimoire.jomcgi.dev/library (HOME-397). Until
+    // then the build skips both pages, so nothing here is published.
     live: false,
+    entries: ["grimoire.html", "grimoire/chat.html"],
     summary: "A reader for open tabletop rules.",
   },
   {
@@ -126,6 +130,11 @@ export const SECTIONS: readonly Section[] = [
     summary: "Work history.",
   },
 ];
+
+/** Pages at their own address inside a listed section that no page links
+ * and the sitemap leaves out. `/factory/models` shows mock data while the
+ * real publisher is built (HOME-1811). */
+export const UNLISTED_PATHS: readonly string[] = ["/factory/models"];
 
 /** False for an entry of a section that is not live: the build skips it. */
 export function built(entry: string): boolean {

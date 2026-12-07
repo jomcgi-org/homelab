@@ -60,24 +60,26 @@ func (s *Store) FactoryOwnsPR(ctx context.Context, binding string, number int) (
 
 // SessionMerge is one (PR, issue) row.
 type SessionMerge struct {
-	Binding    string
-	Number     int
-	IssueKey   string
-	PRURL      string
-	MergeSHA   string
-	Activation string
-	Outcome    string
-	Reason     string
-	FollowupID int64
-	SeenAt     time.Time
+	LinkedIssueIDs  []string
+	LinkedIssueKeys []string // All projects, recorded on the scan marker.
+	Binding         string
+	Number          int
+	IssueKey        string
+	PRURL           string
+	MergeSHA        string
+	Activation      string
+	Outcome         string
+	Reason          string
+	FollowupID      int64
+	SeenAt          time.Time
 	// MoveStarted is set while a Done move may have reached the tracker.
 	MoveStarted bool
 }
 
 // RecordSessionMerge adds a row once; a repeated (PR, issue) pair is
 // ignored. It reports whether this call added the row.
-func (s *Store) RecordSessionMerge(ctx context.Context, q Querier, m SessionMerge) (bool, error) {
-	res, err := q.ExecContext(ctx, `INSERT INTO session_merge
+func (s *Store) RecordSessionMerge(ctx context.Context, tx *sql.Tx, m SessionMerge) (bool, error) {
+	res, err := tx.ExecContext(ctx, `INSERT INTO session_merge
 		(binding_name, number, issue_key, pr_url, merge_sha, activation, outcome, reason, seen_at, settled_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, ''), $9, CASE WHEN $7 IN ('scanned', 'skipped') THEN $9::timestamptz END)
 		ON CONFLICT DO NOTHING`,
@@ -86,7 +88,15 @@ func (s *Store) RecordSessionMerge(ctx context.Context, q Querier, m SessionMerg
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if m.LinkedIssueKeys != nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO factory_private.session_merge_links
+			(binding_name, number, linked_issue_keys, linked_issue_ids) VALUES ($1, $2, $3, $4)`,
+			m.Binding, m.Number, pq.Array(m.LinkedIssueKeys), pq.Array(m.LinkedIssueIDs))
+	}
+	return err == nil, err
 }
 
 // GetSessionMerge reads one row.

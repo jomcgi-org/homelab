@@ -111,6 +111,14 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   nothing per request. HOME-178 planned a public bucket on `data.jomcgi.dev`;
   until it exists, this is the data path, and moving to it changes only the
   base path pages read.
+- **Grimoire replay.** `/grimoire/chat` plays one recorded chat and calls no
+  API (HOME-397). The page reads the transcript file only when the reader
+  presses Play. `REPLAY_TRANSCRIPT` in `web/src/grimoire-data.ts` holds the
+  file's same-origin address; while it is `null` the page says a replay is
+  coming. `web/src/components/chat-replay-transcript.ts` states the file
+  format (speaker label, display text and the delay before each turn) and
+  rejects any other field. Both Grimoire pages are entries of a section that
+  is not live, so the build skips them.
 - **Caching.** `/assets/*` files are named by content hash and cached forever.
   A deploy serves new files at once, so routine releases need no cache purge.
   `factory-data.jomcgi.dev` is an R2 custom domain, not this Worker. Cloudflare

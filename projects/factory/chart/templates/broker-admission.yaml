@@ -53,4 +53,46 @@ metadata:
 spec:
   policyName: factory-broker-secrets
   validationActions: [Deny]
+{{- if $b.operatorServiceAccount }}
+---
+# A Pod running as the operators' ServiceAccount could start a device login
+# and replace the Codex grant with another account's; only operators hold its
+# tokens. Applied before the ServiceAccount exists.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: factory-broker-operator-pods
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $b.namespace }}
+  validations:
+    - expression: >-
+        !has(object.spec.serviceAccountName) ||
+        object.spec.serviceAccountName != {{ $b.operatorServiceAccount | squote }}
+      message: No Pod may run as the factory broker's operator ServiceAccount.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: factory-broker-operator-pods
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: factory-broker-operator-pods
+  validationActions: [Deny]
+{{- end }}
 {{- end }}

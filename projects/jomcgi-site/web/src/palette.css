@@ -46,6 +46,15 @@
    * every background, and a name always sits beside them. */
   --factory-review: light-dark(#2f6bff, #5b8cff);
   --factory-stopped: light-dark(#85858c, #77777f);
+  /* The lifecycle dial (docs/visuals.md). Cool hues name the owner of an
+   * arc. The one hot hue, the Jasper focal, is a counterexample after it
+   * leaves the protocol. Four hues are one over the house cap: Joe allowed
+   * it for this dial (HOME-1811). The edge tone draws links at rest. */
+  --dial-connector: light-dark(#2f62e0, #5b8dff);
+  --dial-reviewer: light-dark(#c044c0, #e673e0);
+  --dial-substrate: light-dark(#0097c6, #22d3ee);
+  --dial-bug: light-dark(#f85d2e, #f99073);
+  --dial-edge: light-dark(#c2c1bf, #525359);
   --font-family-body: "Inter", system-ui, "Segoe UI", sans-serif;
   /* Diagram layouts are measured with this stack. Keep it apart from the
    * page typeface so a label still fits its node. */

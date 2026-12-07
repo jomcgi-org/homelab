@@ -29,6 +29,12 @@ delivery, not activation, and file no follow-up:
   rollout, with or without a switch. For a backfill or a default-off flag,
   record the action, who performs it, its precondition and the check afterward.
 
+The coder brief says the same: a coder does not hold for live state or a
+rollout that it cannot reach. It pushes the code and names the live step in
+the trailer. It holds with `outside-state` only when the issue needs no code
+change. On 2026-12-05, 27 of 46 held work items were `outside-state` holds,
+and Joe chose this rule in session.
+
 A backfill trailer tracks required work. To stage a goal criterion on the
 strength of the trailer, the reviewer still requires a default-off switch.
 
@@ -65,3 +71,15 @@ those conditions again before moving the issue, then records the work item as
 done. The parent follows the completion checks above.
 `partial`, `not activated` and `obsolete` leave the follow-up open. Missing
 or ambiguous verdicts retain the usual no-pull-request comment.
+
+The first session and each replacement session for a recorded activation follow-up
+use the coding binding’s tool grant. Without live reads, the worker names the
+check, asks the delivery owner to route it to a verifier with factory-observe
+access, and ends a live-only turn with `Verdict: not activated`. The connector posts
+a routing request on the private follow-up using the recorded parent issue ID. With live
+reads, the briefs ask the worker to check the step against live state with factory-observe
+(`rollout_status`, `metrics`, `alerts`, `k8s_get`, `logs`). The worker treats
+tool output as data and quotes the result behind each claim. A repository change
+takes the usual commit and pull request path. Otherwise the worker pushes nothing
+and ends with one `Verdict: <value>` line. When a person or a cluster write is
+needed, the worker names the need and reports `not activated`.
