@@ -423,4 +423,11 @@ func TestDeliveryMetricsTruncatedWindow(t *testing.T) {
 	if current.Merged != 2000 || current.Truncated || prior.Merged != 0 || !prior.Truncated {
 		t.Fatalf("current = %+v, prior = %+v", current, prior)
 	}
+	fix, err := st.MetricsWindowFor(context.Background(), "HOME", now.AddDate(0, 0, -14), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fix.Merged != 2000 || !fix.Truncated {
+		t.Fatalf("fix window merged = %d, truncated = %t", fix.Merged, fix.Truncated)
+	}
 }
