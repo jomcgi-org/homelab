@@ -2,40 +2,62 @@ groups:
   # invariant: PLAT-19
   - name: cnpg-backups
     rules:
+      # Clusters using the barman-cloud plugin publish barman_cloud_* metrics
+      # while keeping frozen cnpg_collector_* values from legacy barmanObjectStore
+      # status after migration. Prefer the plugin series whenever present.
+      - record: namespace_cluster:cnpg_first_recoverability_point
+        expr: |
+          min by (namespace, cluster) (barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg"} > 0)
+          or
+          (
+            min by (namespace, cluster) (cnpg_collector_first_recoverability_point{job="cnpg"} > 0)
+            unless on (namespace, cluster)
+            max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg"})
+          )
+      - record: namespace_cluster:cnpg_last_available_backup_timestamp
+        expr: |
+          max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg"})
+          or
+          max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg"})
+      - record: namespace_cluster:cnpg_last_failed_backup_timestamp
+        expr: |
+          max by (namespace, cluster) (barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg"})
+          or
+          max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg"})
       - alert: CNPGBackupRetentionExceeded
         expr: |
-          ((time() - min by (namespace, cluster) (cnpg_collector_first_recoverability_point{job="cnpg",cluster="kagent-pg"} > 0)) / 86400 > 3)
+          ((time() - namespace_cluster:cnpg_first_recoverability_point{cluster="kagent-pg"}) / 86400 > 3)
           or
-          ((time() - min by (namespace, cluster) (cnpg_collector_first_recoverability_point{job="cnpg",cluster=~"factory-db|authentik-pg|grimoire"} > 0)) / 86400 > 5)
+          ((time() - namespace_cluster:cnpg_first_recoverability_point{cluster=~"factory-db|authentik-pg|grimoire"}) / 86400 > 5)
         for: 1h
         labels:
           severity: warning
         annotations:
           action: "Check the latest scheduled backup and its retention cleanup logs."
-          graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} > 0)) / 86400'
+          graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}}) / 86400'
           threshold: '{{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }}'
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
           summary: '{{ $labels.cluster }} first recoverability point is {{ printf "%.2f" $value }} days old (threshold {{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }} days)'
       - alert: CNPGBackupFailed
         expr: |
-          max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg"}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg"}) > 0
+          namespace_cluster:cnpg_last_failed_backup_timestamp - namespace_cluster:cnpg_last_available_backup_timestamp > 0
         for: 1h
         labels:
           severity: warning
         annotations:
           summary: 'The latest failed backup is newer than the latest successful backup for 1 hour on {{ $labels.cluster }}'
           action: 'Inspect the failed Backup and its object store upload logs.'
-          graph: 'max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}})'
+          graph: 'namespace_cluster:cnpg_last_failed_backup_timestamp{namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} - namespace_cluster:cnpg_last_available_backup_timestamp{namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}}'
           threshold: '0'
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupFailed"
       # For a cluster awaiting its first backup, measure from Cluster creation.
       - record: namespace_cluster:cnpg_backup_age_hours
         expr: |
           (time() - (
-            (max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg"}) > 0)
+            (namespace_cluster:cnpg_last_available_backup_timestamp > 0)
             or
             (max by (namespace, cluster) (cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics"})
-             and (max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg"}) == 0))
+             and (namespace_cluster:cnpg_last_available_backup_timestamp == 0))
           )) / 3600
       - alert: CNPGBackupStale
         expr: |

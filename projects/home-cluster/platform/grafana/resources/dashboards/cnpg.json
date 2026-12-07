@@ -625,7 +625,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - max by (cluster) (cnpg_collector_last_available_backup_timestamp{cluster=~\"$cluster\"} > 0)",
+          "expr": "time() - max by (cluster) (namespace_cluster:cnpg_last_available_backup_timestamp{cluster=~\"$cluster\"} > 0)",
           "refId": "A",
           "legendFormat": "{{cluster}}"
         }
@@ -680,7 +680,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - min by (cluster) (cnpg_collector_first_recoverability_point{cluster=~\"$cluster\"} > 0)",
+          "expr": "time() - min by (cluster) (namespace_cluster:cnpg_first_recoverability_point{cluster=~\"$cluster\"})",
           "refId": "A",
           "legendFormat": "{{cluster}}"
         }

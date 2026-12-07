@@ -1,6 +1,6 @@
 {
-  "graph": "max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster})",
-  "check": "max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job=\"cnpg\",cluster=~@cluster,namespace=~@namespace}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job=\"cnpg\",cluster=~@cluster,namespace=~@namespace})",
+  "graph": "namespace_cluster:cnpg_last_failed_backup_timestamp{namespace=~@namespace,cluster=~@cluster} - namespace_cluster:cnpg_last_available_backup_timestamp{namespace=~@namespace,cluster=~@cluster}",
+  "check": "namespace_cluster:cnpg_last_failed_backup_timestamp{cluster=~@cluster,namespace=~@namespace} - namespace_cluster:cnpg_last_available_backup_timestamp{cluster=~@cluster,namespace=~@namespace}",
   "condition": "le",
   "limit": 0.0,
   "steps": "Inspect the failed Backup and its object store upload logs.",
