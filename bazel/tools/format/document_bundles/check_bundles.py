@@ -235,9 +235,13 @@ def report(errors, exemptions):
 
 def review_includes(text):
     """Match the header parsed by includes in reviewer/review/rules.go."""
+    # Go strings.TrimSpace uses Unicode White_Space, excluding U+001C..U+001F.
+    whitespace = " \t\n\v\f\r\x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000" + "".join(
+        chr(point) for point in range(0x2000, 0x200B)
+    )
     title_seen = False
     for line in text.split("\n"):
-        line = line.strip()
+        line = line.strip(whitespace)
         if not line:
             continue
         if not title_seen and line.startswith("# "):
@@ -245,9 +249,9 @@ def review_includes(text):
             continue
         if line.startswith("Includes:"):
             return {
-                path.strip()
+                path.strip(whitespace)
                 for path in line.removeprefix("Includes:").split(",")
-                if path.strip()
+                if path.strip(whitespace)
             }
         break
     return set()
@@ -264,7 +268,9 @@ def main():
     )
     files = {PurePosixPath(p) for p in paths if p and Path(p).is_file()}
     docs = {
-        p: Path(p).read_text()
+        p: Path(p).read_bytes().decode()
+        if p.name == "REVIEW.md"
+        else Path(p).read_text()
         for p in files
         if p.suffix == ".md"
         and (p.parts[0] == config["scope"] or str(p) in config["templates"])
