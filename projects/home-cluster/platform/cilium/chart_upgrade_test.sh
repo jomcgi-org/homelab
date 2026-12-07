@@ -103,3 +103,14 @@ if bash "$mirror" false HEAD^ >result 2>&1; then
 fi
 grep -Fx -- "-$upstream" result
 grep -Fx -- "+quay.io/cilium/agent:v1@$changed" result
+
+# Changing only the image lock must still compare it with the pinned chart.
+extra="quay.io/cilium/extra:v1@$LOCKED_DIGEST"
+echo "$extra" >>"$dir/images.lock"
+git add "$dir/images.lock"
+git -c user.name=test -c user.email=test@example.invalid commit -qm images
+if bash "$mirror" false HEAD^ >result 2>&1; then
+	echo 'accepted an image lock that differs from the pinned chart' >&2
+	exit 1
+fi
+grep -Fx -- "-$extra" result
