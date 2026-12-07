@@ -1171,6 +1171,40 @@ func TestExpiredWindowCannotPublishOrAuthorizeGroup(t *testing.T) {
 	}
 }
 
+func TestVerdictWritesStopAtWindowDeadline(t *testing.T) {
+	h := newPR7Harness(t)
+	deadline := time.Unix(2000000000, 0)
+	now := deadline.Add(-time.Second)
+	h.cfg.Now = func() time.Time { return now }
+	e, ctx, _ := h.start()
+	b := &e.cfg.Bindings[0]
+	write := github.CheckRunWrite{Name: e.cfg.CheckName, HeadSHA: shaA, Status: "completed", Conclusion: ConclusionSuccess, Output: &github.CheckRunOutput{Title: "Reviewed", Summary: "Passed", Text: encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})}}
+	run, err := e.createReviewVerdict(ctx, b, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.updateReviewVerdict(ctx, b, run.ID, write); err != nil {
+		t.Fatal(err)
+	}
+	path := "/repos/" + testRepo + "/check-runs"
+	posts := h.gh.countCalls("POST " + path)
+	patches := h.gh.countCalls("PATCH " + path)
+	if posts == 0 || patches == 0 {
+		t.Fatal("expected both verdict writes before expiry")
+	}
+
+	now = deadline
+	if _, err := e.createReviewVerdict(ctx, b, write); err == nil {
+		t.Fatal("created expired success")
+	}
+	if _, err := e.updateReviewVerdict(ctx, b, run.ID, write); err == nil {
+		t.Fatal("updated expired success")
+	}
+	if h.gh.countCalls("POST "+path) != posts || h.gh.countCalls("PATCH "+path) != patches {
+		t.Fatal("expired verdict reached GitHub")
+	}
+}
+
 type savedWindowHistory struct {
 	GitHub
 	origin    github.PullRequest
