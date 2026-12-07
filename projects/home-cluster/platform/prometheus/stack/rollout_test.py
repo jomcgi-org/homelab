@@ -294,6 +294,10 @@ def test_prometheus_loads_every_rule_file(tmp_path):
 
     assert "--config.file=/etc/prometheus/prometheus.yml" in container["args"]
     config = yaml.safe_load(mounted("/etc/prometheus")["prometheus.yml"])
+    (healer,) = [
+        job for job in config["scrape_configs"] if job["job_name"] == "sync-healer"
+    ]
+    assert healer["static_configs"] == [{"targets": ["sync-healer.argocd:9091"]}]
     (pattern,) = config["rule_files"]
     directory, _, glob = pattern.rpartition("/")
     assert glob == "*.yml"

@@ -1,7 +1,7 @@
 // Command healer recovers Argo CD Applications that stay stuck after a Git
 // fix. It uses the stock Argo CD API with an account that holds only
 // applications get and sync. Per stuck revision it tries a hard refresh,
-// then terminate and sync, at most three times. The single writer reserves
+// then sync idle applications, at most three times. The single writer reserves
 // each attempt on its volume before it sends an API request.
 package main
 
@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"reflect"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -37,10 +36,11 @@ type (
 		Next  time.Time
 	}
 	history struct {
-		Budgets                     map[string]budget
-		Accepted, Failed, Recovered int
-		Pending                     bool
-		GaveUp                      bool
+		Budgets                         map[string]budget
+		Accepted, Failed, Recovered     int
+		PendingVersion, PendingRevision string
+		ObserveUntil                    time.Time
+		GaveUp                          bool
 	}
 	database    map[string]*history
 	application struct {
@@ -63,6 +63,9 @@ type (
 			}
 			Health         struct{ Status string }
 			OperationState struct {
+				Operation struct {
+					Info []struct{ Name, Value string }
+				}
 				Phase      string
 				StartedAt  time.Time
 				SyncResult struct {
@@ -96,21 +99,6 @@ func request(method, address, body string, dest any) error {
 	return nil
 }
 
-// List and GetManifests both use the deployed server's Application informer.
-// A direct Get can be newer than the snapshot available to the renderer.
-func readSnapshot(path string, a *application) error {
-	var list struct{ Items []application }
-	address := strings.TrimSuffix(api, "/") + "?appNamespace=argocd&name=" + strings.TrimPrefix(path, api)
-	if err := request("GET", address, "", &list); err != nil {
-		return err
-	}
-	if len(list.Items) != 1 {
-		return fmt.Errorf("expected one application snapshot")
-	}
-	*a = list.Items[0]
-	return nil
-}
-
 func (d database) save(path string) {
 	b, err := json.Marshal(d)
 	if err == nil {
@@ -137,62 +125,16 @@ func (a application) stuck() bool {
 	return p == "Running" || p == "Terminating" || ((p == "Failed" || p == "Error") && a.Status.Sync.Status != "Synced") || h == "Missing" || h == "Degraded"
 }
 
-// activeHook reports a sync hook that has not finished. Argo CD deletes
-// running hooks when it terminates an operation, and the healer never deletes
-// resources, so such an operation stays with a person.
-func (a application) activeHook() bool {
-	for _, r := range a.Status.OperationState.SyncResult.Resources {
-		switch r.HookPhase {
-		case "Succeeded", "Failed", "Error":
-		default:
-			if r.HookType != "" {
-				return true
-			}
+func (h *history) matches(a application) bool {
+	if h.PendingVersion == "" || a.revision() != h.PendingRevision {
+		return false
+	}
+	for _, i := range a.Status.OperationState.Operation.Info {
+		if i.Name == "healer-resource-version" && i.Value == h.PendingVersion {
+			return true
 		}
 	}
 	return false
-}
-
-// Joe accepted that the get + sync token can terminate an operation on the
-// enrolled apps; the healer itself enforces the termination guard
-// (https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
-const (
-	terminateAfter = time.Hour
-	project        = "default"
-)
-
-// sameOperation compares the requested operation in two reads of an app.
-func sameOperation(a, b application) bool {
-	if a.Operation == nil || b.Operation == nil || !a.Status.OperationState.StartedAt.Equal(b.Status.OperationState.StartedAt) {
-		return false
-	}
-	var x, y any
-	if json.Unmarshal(*a.Operation, &x) != nil || json.Unmarshal(*b.Operation, &y) != nil {
-		return false
-	}
-	return reflect.DeepEqual(x, y)
-}
-
-// terminable checks a fresh read of the app just before a termination
-// request. It refuses unless the read shows the same operation the healer
-// chose, still Running, started at least an hour ago, with no running sync
-// hook, in the expected project.
-func terminable(chosen, fresh application, now time.Time) error {
-	switch {
-	case fresh.Spec.Project != project:
-		return fmt.Errorf("application project changed")
-	case chosen.revision() != fresh.revision():
-		return fmt.Errorf("target revision changed")
-	case !sameOperation(chosen, fresh):
-		return fmt.Errorf("operation changed")
-	case fresh.Status.OperationState.Phase != "Running":
-		return fmt.Errorf("operation not running")
-	case fresh.Status.OperationState.StartedAt.IsZero() || now.Sub(fresh.Status.OperationState.StartedAt) < terminateAfter:
-		return fmt.Errorf("operation younger than %s", terminateAfter)
-	case fresh.activeHook():
-		return fmt.Errorf("sync hook still running")
-	}
-	return nil
 }
 
 func reserve(b budget, now time.Time) (budget, bool) {
@@ -264,44 +206,12 @@ func heal(path, rev string, a application, attempt int) error {
 	if attempt == 1 {
 		return request("GET", path+"?refresh=hard", "", nil)
 	}
+	if a.Operation != nil || a.Status.OperationState.Phase == "Running" || a.Status.OperationState.Phase == "Terminating" {
+		return fmt.Errorf("active operation requires operator termination")
+	}
 	body, err := checkedSync(path, rev, a)
 	if err != nil {
 		return err
-	}
-	if a.Operation != nil {
-		if a.Status.OperationState.Phase != "Terminating" {
-			// Read again on every attempt, so a retry never acts on an
-			// earlier attempt's view of the app.
-			var fresh application
-			if err := request("GET", path+"?appNamespace=argocd", "", &fresh); err != nil {
-				return err
-			}
-			if err := terminable(a, fresh, time.Now()); err != nil {
-				return err
-			}
-			if err := request("DELETE", path+"/operation", "", nil); err != nil {
-				return err
-			}
-		}
-		for i := 0; i < 12; i++ {
-			if i > 0 {
-				time.Sleep(5 * time.Second)
-			}
-			a = application{}
-			if err := readSnapshot(path, &a); err != nil {
-				return err
-			}
-			if a.Operation == nil {
-				break
-			}
-		}
-		if a.Operation != nil || a.revision() != rev {
-			return fmt.Errorf("operation or revision changed")
-		}
-		body, err = checkedSync(path, rev, a)
-		if err != nil {
-			return err
-		}
 	}
 	return request("POST", path+"/sync", body, nil)
 }
@@ -341,17 +251,20 @@ func cycle(d database, pathOnDisk string) error {
 		switch {
 		case !active[name]:
 			h.GaveUp = false
-			if h.Pending && !a.stuck() {
-				h.Pending = false
-				h.Recovered++
+			if !a.stuck() {
+				if h.matches(a) && a.Status.OperationState.Phase == "Succeeded" {
+					h.Recovered++
+				}
+				h.PendingVersion = ""
 			}
 		case !a.stuck():
+			h.GaveUp = false
 		case a.revision() == "":
 			h.GaveUp = true
 		default:
 			rev := a.revision()
 			old := h.Budgets[rev]
-			h.GaveUp = old.Tries >= 3
+			h.GaveUp = old.Tries >= 3 && !(rev == h.PendingRevision && time.Now().Before(h.ObserveUntil))
 			b, ok := reserve(old, time.Now())
 			if !ok {
 				break
@@ -363,7 +276,11 @@ func cycle(d database, pathOnDisk string) error {
 				log.Printf("%s attempt %d: %v", name, b.Tries, err)
 				h.Failed++
 			} else {
-				h.Pending = true
+				if b.Tries > 1 {
+					h.PendingVersion, h.PendingRevision = a.Metadata.ResourceVersion, rev
+					h.ObserveUntil = time.Now().Add(5 * time.Minute)
+					h.GaveUp = false
+				}
 				h.Accepted++
 			}
 			d.save(pathOnDisk)
@@ -378,7 +295,11 @@ func cycle(d database, pathOnDisk string) error {
 		}
 		// covering holds ArgoCDAppStuck back while the healer still has
 		// attempts for this app. When it gives up, ArgoCDHealFailed pages.
-		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\nargocd_healer_covering{name=%q} %d\n", name, tries, name, gaveUp, name, 1-gaveUp)
+		covering := 1 - gaveUp
+		if h.Budgets[a.revision()].Tries >= 3 {
+			covering = 0
+		}
+		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\nargocd_healer_covering{name=%q} %d\n", name, tries, name, gaveUp, name, covering)
 		for _, label := range []string{"accepted", "failed", "recovered"} {
 			count := map[string]int{"accepted": h.Accepted, "failed": h.Failed, "recovered": h.Recovered}[label]
 			fmt.Fprintf(&out, "argocd_healer_outcomes_total{name=%q,outcome=%q} %d\n", name, label, count)

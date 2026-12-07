@@ -30,28 +30,21 @@ func stuck(started time.Time) (application, string) {
 func TestSequence(t *testing.T) {
 	var calls []string
 	a, raw := stuck(time.Now().Add(-2 * time.Hour))
-	terminated := false
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
-		body := `{"items":[` + raw + `]}`
-		if r.URL.Path == "/api/v1/applications/app" {
-			body = raw
-		}
-		if terminated {
-			body = `{"items":[{"metadata":{"resourceVersion":"44"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"status":{"sync":{"revision":"abc"}}}]}`
-		}
+		body := raw
 		if strings.HasSuffix(r.URL.Path, "/manifests") {
 			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
 		}
 		switch r.Method {
 		case "DELETE":
-			terminated = true
+			t.Fatal("unconditional termination")
 		case "POST":
 			var payload struct {
 				Revision string
 				Infos    []struct{ Name, Value string }
 			}
-			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "44" {
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "43" {
 				t.Fatal("unbound sync request")
 			}
 		}
@@ -62,66 +55,17 @@ func TestSequence(t *testing.T) {
 	if err := heal(path, "abc", a, 1); err != nil {
 		t.Fatal(err)
 	}
+	if heal(path, "abc", a, 2) == nil {
+		t.Fatal("active operation accepted")
+	}
+	a.Operation = nil
+	a.Status.OperationState.Phase = "Failed"
 	if err := heal(path, "abc", a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "GET /api/v1/applications/app?appNamespace=argocd", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications?appNamespace=argocd&name=app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
-	}
-}
-
-// TestTerminationGuard covers each condition of Joe's accepted scope
-// (https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
-func TestTerminationGuard(t *testing.T) {
-	now := time.Now()
-	chosen, _ := stuck(now.Add(-2 * time.Hour))
-	cases := map[string]func(*application){
-		"revision":  func(a *application) { a.Status.Sync.Revision = "def" },
-		"project":   func(a *application) { a.Spec.Project = "factory" },
-		"operation": func(a *application) { op := json.RawMessage(`{"sync":{"revision":"def"}}`); a.Operation = &op },
-		"none":      func(a *application) { a.Operation = nil },
-		"restarted": func(a *application) { a.Status.OperationState.StartedAt = now.Add(-90 * time.Minute) },
-		"phase":     func(a *application) { a.Status.OperationState.Phase = "Terminating" },
-		"hook": func(a *application) {
-			a.Status.OperationState.SyncResult.Resources = []struct{ HookType, HookPhase string }{{HookType: "PreSync", HookPhase: "Running"}}
-		},
-	}
-	for name, change := range cases {
-		fresh, _ := stuck(now.Add(-2 * time.Hour))
-		change(&fresh)
-		if terminable(chosen, fresh, now) == nil {
-			t.Fatal(name + ": termination allowed")
-		}
-	}
-	young, _ := stuck(now.Add(-59 * time.Minute))
-	if terminable(young, young, now) == nil {
-		t.Fatal("operation younger than 1 h terminated")
-	}
-	fresh, _ := stuck(now.Add(-2 * time.Hour))
-	if err := terminable(chosen, fresh, now); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestRetryRechecksProject shows that a later attempt reads the app again
-// and sends no termination after the app leaves the enrolled project.
-func TestRetryRechecksProject(t *testing.T) {
-	a, raw := stuck(time.Now().Add(-2 * time.Hour))
-	moved := strings.Replace(raw, `"project":"default"`, `"project":"factory"`, 1)
-	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-		if r.Method != "GET" {
-			t.Fatal("termination after project change: " + r.Method)
-		}
-		body := moved
-		if strings.HasSuffix(r.URL.Path, "/manifests") {
-			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})
-	defer func() { client.Transport = nil }()
-	if err := heal(api+"app", "abc", a, 3); err == nil {
-		t.Fatal("retry terminated an app outside the project")
 	}
 }
 
@@ -179,33 +123,9 @@ func TestMultiSourcePreflight(t *testing.T) {
 	}
 }
 
-func TestTerminationRechecksChangedOptions(t *testing.T) {
-	a, raw := stuck(time.Now().Add(-2 * time.Hour))
-	terminated := false
-	client.Transport = transport(func(req *http.Request) (*http.Response, error) {
-		body := ""
-		switch {
-		case strings.HasSuffix(req.URL.Path, "/manifests"):
-			body = `{"manifests":["{\"kind\":\"Job\"}"]}`
-		case req.Method == "DELETE":
-			terminated = true
-		case req.Method == "GET" && !terminated:
-			body = raw
-		case req.Method == "GET":
-			body = `{"items":[{"metadata":{"resourceVersion":"2"},"status":{"sync":{"revision":"abc"}},"spec":{"project":"default","syncPolicy":{"syncOptions":["Force=true"]}}}]}`
-		default:
-			t.Fatal("sync after config changed")
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})
-	defer func() { client.Transport = nil }()
-	if err := heal(api+"app", "abc", a, 2); err == nil || !terminated {
-		t.Fatal("expected preflight refusal after termination", err)
-	}
-}
-
 func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 	healthy, accept := false, false
+	syncAttempt := false
 	db := database{}
 	path := t.TempDir() + "/budget.json"
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
@@ -213,6 +133,8 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 		switch {
 		case healthy && r.URL.Path == "/api/v1/query":
 			body = `{"status":"success"}`
+		case healthy && syncAttempt:
+			body = `{"items":[{"metadata":{"name":"grafana"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"},"operationState":{"phase":"Succeeded","operation":{"info":[{"name":"healer-resource-version","value":"42"}]}}}}]}`
 		case healthy:
 			body = `{"items":[{"metadata":{"name":"grafana"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"}}}]}`
 		case accept && r.URL.Query().Get("refresh") == "hard":
@@ -224,6 +146,14 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 			body = `{"status":"success","data":{"result":[{"metric":{"name":"grafana"}},{"metric":{"name":"other"}}]}}`
 		case r.URL.Path == "/api/v1/applications":
 			body = `{"items":[{"metadata":{"name":"grafana","resourceVersion":"42"},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running"}}},{"metadata":{"name":"calm"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"}}}]}`
+			if syncAttempt {
+				body = strings.Replace(body, "Running", "Failed", 1)
+			}
+		case syncAttempt && strings.HasSuffix(r.URL.Path, "/manifests"):
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+		case syncAttempt && r.Method == "POST":
+			body = "{}"
+
 		default:
 			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
@@ -269,36 +199,34 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	healthy = true
+	if err := cycle(db, path); err != nil || db["grafana"].Recovered != 0 {
+		t.Fatal("unrelated success credited", err)
+	}
+	healthy, syncAttempt = false, true
+	db["grafana"].Budgets["abc"] = budget{Tries: 2}
+	if err := cycle(db, path); err != nil || db["grafana"].GaveUp {
+		t.Fatal("accepted final sync marked failed", err)
+	}
+	if !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 0`) {
+		t.Fatal("final attempt still covers")
+	}
+	healthy = true
 	for i := 0; i < 2; i++ {
 		if err := cycle(db, path); err != nil || db["grafana"].Recovered != 1 {
-			t.Fatal("accepted recovery count", err)
+			t.Fatal("matching recovery count", err)
 		}
 	}
 }
 
-func TestRunningHookIsNotTerminated(t *testing.T) {
-	a, raw := stuck(time.Now().Add(-2 * time.Hour))
-	hooked := strings.Replace(raw, `"phase":"Running",`, `"phase":"Running","syncResult":{"resources":[{"hookType":"PreSync","hookPhase":"Succeeded"},{"hookType":"PreSync","hookPhase":"Running"}]},`, 1)
-	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-		if r.Method != "GET" {
-			t.Fatal("termination requested with a running hook: " + r.Method)
-		}
-		body := hooked
-		if strings.HasSuffix(r.URL.Path, "/manifests") {
-			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})
-	defer func() { client.Transport = nil }()
-	if err := heal(api+"app", "abc", a, 2); err == nil {
-		t.Fatal("running hook terminated")
+func TestRecoveryIdentity(t *testing.T) {
+	h := history{PendingVersion: "42", PendingRevision: "abc"}
+	var a application
+	json.Unmarshal([]byte(`{"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Succeeded","operation":{"info":[{"name":"healer-resource-version","value":"42"}]}}}}`), &a)
+	if !h.matches(a) {
+		t.Fatal("matching sync missed")
 	}
-	// The same operation with only finished hooks is terminated.
-	var fresh application
-	if err := json.Unmarshal([]byte(strings.Replace(hooked, `"hookPhase":"Running"`, `"hookPhase":"Failed"`, 1)), &fresh); err != nil {
-		t.Fatal(err)
-	}
-	if fresh.activeHook() || terminable(a, fresh, time.Now()) != nil {
-		t.Fatal("finished hooks reported as running")
+	a.Status.Sync.Revision = "def"
+	if h.matches(a) {
+		t.Fatal("unrelated revision matched")
 	}
 }

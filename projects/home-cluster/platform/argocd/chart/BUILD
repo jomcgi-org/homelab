@@ -1,3 +1,4 @@
+load("@rules_go//go:def.bzl", "go_test")
 load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
@@ -46,5 +47,15 @@ py_test(
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
+    ],
+)
+
+go_test(
+    name = "admission_test",
+    srcs = ["admission_test.go"],
+    data = ["templates/healer-admission.yaml"],
+    deps = [
+        "@com_github_google_cel_go//cel",
+        "@in_gopkg_yaml_v3//:yaml_v3",
     ],
 )

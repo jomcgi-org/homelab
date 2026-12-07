@@ -152,7 +152,7 @@ git push
 ## Healer
 
 The healer (`projects/home-cluster/platform/argocd/healer/`) clears a stale
-render or a wedged sync after a Git fix, with no person. It uses the stock
+render after a Git fix, with no person. It uses the stock
 Argo CD API as the local account `sync-healer`, which holds only
 `applications, get` and `applications, sync` on the enrolled apps
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1594#comment-24083),
@@ -167,9 +167,9 @@ flowchart LR
   E -- yes --> B{Attempts left for this revision?}
   B -- no --> G[ArgoCDHealFailed pages]
   B -- "yes: attempt 1" --> R[Hard refresh]
-  B -- "yes: attempts 2-3" --> H{Termination guard passes?}
+  B -- "yes: attempts 2-3" --> H{App idle?}
   H -- no --> X[Attempt fails]
-  H -- yes --> T[Terminate operation, then sync, no prune]
+  H -- yes --> T[Sync without prune]
 ```
 
 - **Enrollment:** the account can read only the apps in
@@ -180,18 +180,11 @@ flowchart LR
   10 minutes. The budget is on the StatefulSet's volume, so a restart
   keeps it. A new revision gets a new budget.
 - **Termination scope:** in stock Argo CD, `sync` also lets the account
-  terminate any operation on the enrolled apps. Joe accepted this scope
+  terminate any operation on the enrolled apps. Verify this scope before enabling the account
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387),
   [on the PR](https://github.com/jomcgi-org/homelab/pull/9455#issuecomment-7467888375)).
-  The healer enforces the guard itself. Before each termination request,
-  on every attempt, it reads the app again and refuses unless:
-  - the operation is the same one it chose (same request and start time),
-  - its phase is Running and it started at least 1 h ago,
-  - no sync hook in the operation is unfinished, because Argo CD deletes
-    running hooks when it terminates an operation,
-  - the app is still in project `default`.
-
-  A refused attempt fails, and a person decides after the healer gives up.
+  The worker leaves active operations to an authorized operator because the
+  stock termination API cannot bind its request to the inspected operation.
 - **Paging:** while the healer polls and has attempts left for an app,
   `ArgoCDHealerCovering` fires for it with no message, and Alertmanager holds
   back that app's `ArgoCDAppStuck`. When the healer gives up,
@@ -212,18 +205,18 @@ activation. To activate it:
 
 1. Check that release CI published `argocd-healer`: `targetRevision` in
    `healer/deploy/application.yaml` is above `0.1.0`.
-2. Set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"` in
+2. Verify the `argocd-sync-healer` admission policy and its Deny binding are installed. Set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"` in
    `values-factory.yaml` and let Argo CD sync.
 3. Create an API token for `sync-healer` and store it in the `argocd`
    namespace Secret `sync-healer`, key `token`.
 4. Add `healer/deploy/application.yaml` to `argocd/kustomization.yaml` in a
    PR.
 5. Check `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds`.
-6. Plant a stuck sync in the disposable default-project Application
-   `sync-healer-test`. After the operation is 1 h old, check that the healer
-   recovers it, and that
-   `argocd_healer_outcomes_total{name="sync-healer-test",outcome="recovered"}`
-   increases.
+6. In the disposable single-source Application `default/sync-healer-test`,
+   check the operation history, the resulting healthy revision, and the
+   recovered outcome counter after a healer sync. A wedged Running operation
+   requires operator termination. Keep activation pending while the
+   unattended planted-sync check requires this manual step.
 
 To roll back, remove `healer/deploy/application.yaml` from the
 kustomization and disable the account. `ArgoCDAppStuck` then pages for every
