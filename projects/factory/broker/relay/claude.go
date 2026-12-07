@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -30,6 +31,7 @@ const (
 	ClaudeOAuthBeta              = "oauth-2025-04-20"
 	ErrClaudeClientRequired      = "claude_code_required"
 	ErrClaudeModelDenied         = "claude_model_denied"
+	ErrClaudeQuotaWarning        = "claude_quota_warning"
 	ErrClaudeLoginRequired       = "claude_login_required"
 	ErrClaudeTokenUnavailable    = "claude_token_unavailable"
 	ErrClaudeUpstream            = "claude_upstream_error"
@@ -42,23 +44,36 @@ const (
 // An exact key wins over the wildcard; an absent actor or model is denied. TokenFile is the broker-only 1Password Secret's token projection.
 // It is read for each permitted call so Secret rotation needs no restart.
 type Claude struct {
-	Quota             *quota.Store
-	Verifier          Verifier
-	APIKeyMode        bool
-	TokenFile         string
-	ModelAllowlist    map[string][]string
-	Upstream          string
-	Client            *http.Client
-	Metrics           *metrics.Metrics
-	Logger            *slog.Logger
-	MaxRequestBytes   int64
-	MaxConcurrent     int
-	StreamIdleTimeout time.Duration
+	Quota                  *quota.Store
+	Verifier               Verifier
+	TokenUsage             TokenRecorder
+	APIKeyMode             bool
+	TokenFile              string
+	ModelAllowlist         map[string][]string
+	ShedOnWarningAtespaces []string
+	Upstream               string
+	Client                 *http.Client
+	Metrics                *metrics.Metrics
+	Logger                 *slog.Logger
+	MaxRequestBytes        int64
+	MaxConcurrent          int
+	StreamIdleTimeout      time.Duration
+	QuotaProbeInterval     time.Duration
+	Now                    func() time.Time
 
-	bodyMu   sync.Mutex
-	reserved int64
-	once     sync.Once
-	slots    chan struct{}
+	bodyMu       sync.Mutex
+	reserved     int64
+	once         sync.Once
+	slots        chan struct{}
+	lastProbe    atomic.Int64 // unix nanoseconds of the last warning probe
+	warningReset atomic.Int64 // unix seconds of warning window reset, or 0
+}
+
+func (c *Claude) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 func (c *Claude) init() {
@@ -97,7 +112,7 @@ func (c *Claude) allowedModels(id actorjwt.Identity) []string {
 
 func (c *Claude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.init()
-	start := time.Now()
+	start := c.now()
 	ctx, span := startRelaySpan(r.Context(), "claude.relay")
 	defer span.End()
 	span.SetAttributes(attribute.String("quota.state", "unmanaged"))
@@ -110,7 +125,7 @@ func (c *Claude) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// No headers, body, token, query, or upstream error text is logged.
 	logUntraced(span, c.Logger, slog.LevelInfo, "claude relay", "actor", id.Subject, "atespace", id.Atespace, "actor_uid", id.ActorUID,
 		"path", r.URL.Path, "status", result.status, "outcome", result.name,
-		"duration_ms", time.Since(start).Milliseconds())
+		"duration_ms", c.now().Sub(start).Milliseconds())
 }
 
 func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Identity) outcome {
@@ -141,6 +156,14 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	allowed := c.allowedModels(*id)
 	if len(allowed) == 0 {
 		return writeError(w, http.StatusForbidden, ErrClaudeModelDenied, "model_denied", nil)
+	}
+	if until, shed := c.warningShed(c.now(), id.Atespace); shed {
+		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("quota.state", "warning"))
+		extra := map[string]string{}
+		if !until.IsZero() {
+			extra["resets_at"] = until.UTC().Format(time.RFC3339)
+		}
+		return writeError(w, http.StatusTooManyRequests, ErrClaudeQuotaWarning, "quota_shed", extra)
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -201,6 +224,10 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	if err != nil || credential == "" || strings.ContainsAny(credential, " \t\r\n") {
 		return writeError(w, http.StatusServiceUnavailable, ErrClaudeTokenUnavailable, "token_unavailable", nil)
 	}
+	var observer *tokenObserver
+	if r.URL.Path == "/anthropic/v1/messages" {
+		observer = c.observeTokens(r.Context(), *id, model)
+	}
 	resp, err := c.forward(r, body, credential)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -229,9 +256,28 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			delete(resp.Header, name)
 		}
 	}
-	var observer *tokenObserver
-	if span := trace.SpanFromContext(r.Context()); span.IsRecording() && resp.StatusCode < 300 {
-		observer = &tokenObserver{claudeSpan: span, sse: isSSE(resp.Header.Get("Content-Type"))}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		observer = nil
+	} else if r.URL.Path == "/anthropic/v1/messages/count_tokens" {
+		if span := trace.SpanFromContext(r.Context()); span.IsRecording() {
+			observer = &tokenObserver{claude: true, claudeSpan: span, claudeModel: model, traceOnly: true}
+		}
+	}
+	if observer != nil {
+		observer.sse = isSSE(resp.Header.Get("Content-Type"))
+		defer func() {
+			if !observer.recorded && !observer.traceOnly {
+				if c.Metrics != nil {
+					c.Metrics.ClaudeTokenAccounting.WithLabelValues("missing").Inc()
+				}
+				span := trace.SpanFromContext(r.Context())
+				span.AddEvent("claude usage not observed", trace.WithAttributes(
+					attribute.Bool("sse", observer.sse), attribute.Int("events", observer.events), attribute.String("last_event", observer.lastType)))
+				logUntraced(span, c.Logger, slog.LevelInfo, "claude usage not observed",
+					"content_type", resp.Header.Get("Content-Type"),
+					"sse", observer.sse, "events", observer.events, "last_event", observer.lastType)
+			}
+		}()
 	}
 	return streamResponse(w, resp, c.Logger, "claude", c.StreamIdleTimeout, observer)
 }
@@ -363,7 +409,7 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 		cancel()
 		return nil, err
 	}
-	c.recordQuota(resp, time.Now().UTC())
+	c.recordQuota(r.Context(), resp, c.now().UTC())
 	resp.Body = &responseBody{
 		ReadCloser: resp.Body, cancel: cancel,
 		timer: time.AfterFunc(c.StreamIdleTimeout, cancel), idle: c.StreamIdleTimeout,
@@ -371,7 +417,44 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 	return resp, nil
 }
 
-func (c *Claude) recordQuota(resp *http.Response, now time.Time) {
+func (c *Claude) warningShed(now time.Time, atespace string) (time.Time, bool) {
+	if c.Quota == nil || len(c.ShedOnWarningAtespaces) == 0 || !slices.Contains(c.ShedOnWarningAtespaces, atespace) {
+		return time.Time{}, false
+	}
+	view := c.Quota.GetGrantAt(ClaudeQuotaProvider, now.UTC())
+	if !view.Observed || view.Status != "warning" {
+		return time.Time{}, false
+	}
+	var reset time.Time
+	if unix := c.warningReset.Load(); unix > 0 {
+		reset = time.Unix(unix, 0).UTC()
+		if !reset.After(now) {
+			return time.Time{}, false
+		}
+	}
+	if c.claimProbe(now, view.ReceivedAt) {
+		return time.Time{}, false
+	}
+	return reset, true
+}
+
+func (c *Claude) claimProbe(now, observed time.Time) bool {
+	interval := c.QuotaProbeInterval
+	if interval <= 0 {
+		interval = DefaultQuotaProbeInterval
+	}
+	last := c.lastProbe.Load()
+	since := observed
+	if last != 0 && time.Unix(0, last).After(since) {
+		since = time.Unix(0, last)
+	}
+	if now.Sub(since) < interval {
+		return false
+	}
+	return c.lastProbe.CompareAndSwap(last, now.UnixNano())
+}
+
+func (c *Claude) recordQuota(ctx context.Context, resp *http.Response, now time.Time) {
 	if c.Quota == nil {
 		return
 	}
@@ -391,7 +474,8 @@ func (c *Claude) recordQuota(resp *http.Response, now time.Time) {
 			reset = date.UTC()
 		}
 	case resp.StatusCode >= 200 && resp.StatusCode < 300 && status == "":
-		if c.Quota.GetGrant(ClaudeQuotaProvider).Status != "rejected" {
+		prev := c.Quota.GetGrantAt(ClaudeQuotaProvider, now).Status
+		if prev != "rejected" && prev != "warning" {
 			return
 		}
 		status = "allowed"
@@ -402,6 +486,12 @@ func (c *Claude) recordQuota(resp *http.Response, now time.Time) {
 	if status != "allowed" && status != "warning" && status != "rejected" {
 		return
 	}
+	if status == "warning" && !reset.IsZero() {
+		c.warningReset.Store(reset.Unix())
+	} else {
+		c.warningReset.Store(0)
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("quota.state", status))
 	obs := quota.Observation{ObservedAt: now.Format(time.RFC3339Nano), Status: status}
 	if status == "rejected" && !reset.IsZero() {
 		obs.Windows = []quota.Window{{Name: "unified", UsedPercent: 100, ResetsAt: reset.Format(time.RFC3339Nano)}}

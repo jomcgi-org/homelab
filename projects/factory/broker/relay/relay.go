@@ -723,8 +723,10 @@ func quotaReset(view quota.View) time.Time {
 // once a reading received after the pause no longer refuses calls.
 type QuotaStatus struct {
 	// Exhausted is the relay's pre-check without its probe.
-	Exhausted bool   `json:"exhausted"`
-	ResetsAt  string `json:"resets_at,omitempty"`
+	Exhausted bool `json:"exhausted"`
+	// Warning is true when the provider reported allowed_warning.
+	Warning  bool   `json:"warning,omitempty"`
+	ResetsAt string `json:"resets_at,omitempty"`
 	// ReceivedAt is when the broker received the reading, empty before
 	// the first one.
 	ReceivedAt string `json:"received_at,omitempty"`
@@ -752,6 +754,9 @@ func quotaHandler(read func() quota.View) http.Handler {
 		view := read()
 		until := quotaReset(view)
 		var out QuotaStatus
+		if view.Observed && view.Status == "warning" {
+			out.Warning = true
+		}
 		if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" {
 			out.Exhausted = len(view.Windows) == 0
 			// Claude records one unified window. Preserve its elapsed reset so

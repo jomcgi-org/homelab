@@ -911,11 +911,49 @@ def test_claude_enabled_without_allowlist_denies_every_actor() -> None:
         ["broker.claude.modelAllowlist.actor/ns/session-*-x={claude}"],
         ["broker.claude.modelAllowlist.actor/ns/audit-*={claude}"],
         ["broker.claude.modelAllowlist.actor/ns/name={*}"],
+        [
+            "broker.enabled=true",
+            "broker.claude.enabled=true",
+            "broker.claude.shedOnWarningAtespaces={factory-*}",
+        ],
+        [
+            "broker.enabled=true",
+            "broker.claude.enabled=true",
+            "broker.claude.shedOnWarningAtespaces={actor/factory-intsec}",
+        ],
     ],
 )
 def test_claude_invalid_configuration_fails_render(overrides: list[str]) -> None:
     with pytest.raises(RuntimeError):
         _render(overrides, binding=False)
+
+
+def test_claude_shed_on_warning_atespaces() -> None:
+    default_docs = _render(
+        ["broker.enabled=true", "broker.claude.enabled=true"], binding=False
+    )
+    default_cfg = yaml.safe_load(
+        _in(default_docs, "ConfigMap", "factory", "factory-broker")["data"][
+            "config.yaml"
+        ]
+    )
+    assert "shedOnWarningAtespaces" not in default_cfg["claude"]
+
+    docs = _render(
+        [
+            "broker.enabled=true",
+            "broker.claude.enabled=true",
+            "broker.claude.shedOnWarningAtespaces={factory-r-homelab-review,factory-intsec}",
+        ],
+        binding=False,
+    )
+    cfg = yaml.safe_load(
+        _in(docs, "ConfigMap", "factory", "factory-broker")["data"]["config.yaml"]
+    )
+    assert cfg["claude"]["shedOnWarningAtespaces"] == [
+        "factory-r-homelab-review",
+        "factory-intsec",
+    ]
 
 
 def test_broker_state_is_kept_and_pre_created() -> None:

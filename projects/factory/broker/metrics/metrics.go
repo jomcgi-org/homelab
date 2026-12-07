@@ -40,8 +40,9 @@ type Metrics struct {
 	// outcome.
 	GitHubMints *prometheus.CounterVec
 	// UsageRefresh counts reads of the Codex usage endpoint by outcome.
-	UsageRefresh    *prometheus.CounterVec
-	TokenAccounting *prometheus.CounterVec
+	UsageRefresh          *prometheus.CounterVec
+	TokenAccounting       *prometheus.CounterVec
+	ClaudeTokenAccounting *prometheus.CounterVec
 	// Mandoline counts agents' Mandoline calls (HOME-1461).
 	Mandoline *toolmetrics.Metrics
 }
@@ -51,6 +52,9 @@ func New() *Metrics {
 		Mandoline: toolmetrics.NewMetrics(),
 		TokenAccounting: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: Prefix + "_codex_token_accounting_total", Help: "Codex token accounting observations by outcome.",
+		}, []string{"outcome"}),
+		ClaudeTokenAccounting: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: Prefix + "_claude_token_accounting_total", Help: "Claude token accounting observations by outcome.",
 		}, []string{"outcome"}),
 		Refresh: shared.NewWithPrefix(Prefix),
 		GrantState: prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -84,13 +88,14 @@ func New() *Metrics {
 	}
 	for _, outcome := range []string{"recorded", "missing", "start_error", "write_error"} {
 		m.TokenAccounting.WithLabelValues(outcome)
+		m.ClaudeTokenAccounting.WithLabelValues(outcome)
 	}
 	return m
 }
 
 func (m *Metrics) Register(r prometheus.Registerer) {
 	m.Refresh.Register(r)
-	r.MustRegister(m.GrantState, m.GrantExpiry, m.RefreshOutcomes, m.RelayRequests, m.ClaudeRelayRequests, m.ActorRejections, m.GitHubMints, m.UsageRefresh, m.TokenAccounting)
+	r.MustRegister(m.GrantState, m.GrantExpiry, m.RefreshOutcomes, m.RelayRequests, m.ClaudeRelayRequests, m.ActorRejections, m.GitHubMints, m.UsageRefresh, m.TokenAccounting, m.ClaudeTokenAccounting)
 	m.Mandoline.Register(r)
 }
 

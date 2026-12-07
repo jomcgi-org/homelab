@@ -132,13 +132,13 @@ func TestLoadRejects(t *testing.T) {
 
 func TestClaudeConfigDefaultsAndValidation(t *testing.T) {
 	defaults := Defaults()
-	if defaults.Claude.Enabled || len(defaults.Claude.ModelAllowlist) != 0 || defaults.Claude.TokenFile != "" {
+	if defaults.Claude.Enabled || len(defaults.Claude.ModelAllowlist) != 0 || len(defaults.Claude.ShedOnWarningAtespaces) != 0 || defaults.Claude.TokenFile != "" {
 		t.Fatal("Claude must default to disabled without credentials or allowed actors")
 	}
 	base := "namespace: factory\nclaude:\n  enabled: true\n  tokenFile: /broker-only/token\n"
-	valid := base + "  modelAllowlist:\n    actor/factory-intsec/audit: [claude-test-model]\n"
+	valid := base + "  shedOnWarningAtespaces: [factory-r-homelab-review, factory-intsec]\n  modelAllowlist:\n    actor/factory-intsec/audit: [claude-test-model]\n"
 	cfg, err := Load(write(t, "claude.yaml", valid), func(string) string { return "" })
-	if err != nil || !cfg.Claude.Enabled || len(cfg.Claude.ModelAllowlist["actor/factory-intsec/audit"]) != 1 {
+	if err != nil || !cfg.Claude.Enabled || len(cfg.Claude.ModelAllowlist["actor/factory-intsec/audit"]) != 1 || len(cfg.Claude.ShedOnWarningAtespaces) != 2 {
 		t.Fatalf("Claude config not loaded: %v", err)
 	}
 	wildcard := base + "  modelAllowlist:\n    actor/homelab-planner/session-*: [claude-test-model]\n    actor/homelab-planner/session-pinned: [claude-test-model]\n"
@@ -168,17 +168,22 @@ func TestClaudeConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		"no token file":     "namespace: factory\nclaude: {enabled: true}\n",
-		"wrong audience":    base + "actorJwt: {audience: other}\n",
-		"question mark":     base + "  modelAllowlist: {'actor/factory-intsec/session-?': [claude]}\n",
-		"extra segment":     base + "  modelAllowlist: {'actor/factory-intsec/session-*/x': [claude]}\n",
-		"short subject":     base + "  modelAllowlist: {audit: [claude]}\n",
-		"wildcard model":    base + "  modelAllowlist: {'actor/factory-intsec/audit': ['*']}\n",
-		"empty model":       base + "  modelAllowlist: {'actor/factory-intsec/audit': ['']}\n",
-		"body limit":        base + "  maxRequestBytes: 0\n",
-		"concurrency":       base + "  maxConcurrentRequests: 0\n",
-		"idle":              base + "  streamIdleTimeout: 0s\n",
-		"inline credential": base + "  token: secret\n",
+		"no token file":      "namespace: factory\nclaude: {enabled: true}\n",
+		"wrong audience":     base + "actorJwt: {audience: other}\n",
+		"question mark":      base + "  modelAllowlist: {'actor/factory-intsec/session-?': [claude]}\n",
+		"extra segment":      base + "  modelAllowlist: {'actor/factory-intsec/session-*/x': [claude]}\n",
+		"short subject":      base + "  modelAllowlist: {audit: [claude]}\n",
+		"wildcard model":     base + "  modelAllowlist: {'actor/factory-intsec/audit': ['*']}\n",
+		"empty model":        base + "  modelAllowlist: {'actor/factory-intsec/audit': ['']}\n",
+		"empty shed":         base + "  shedOnWarningAtespaces: ['']\n",
+		"wildcard shed":      base + "  shedOnWarningAtespaces: ['factory-*']\n",
+		"slash shed":         base + "  shedOnWarningAtespaces: ['actor/factory-intsec']\n",
+		"question mark shed": base + "  shedOnWarningAtespaces: ['factory-?']\n",
+		"space shed":         base + "  shedOnWarningAtespaces: ['factory intsec']\n",
+		"body limit":         base + "  maxRequestBytes: 0\n",
+		"concurrency":        base + "  maxConcurrentRequests: 0\n",
+		"idle":               base + "  streamIdleTimeout: 0s\n",
+		"inline credential":  base + "  token: secret\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(write(t, "bad.yaml", body), func(string) string { return "" }); err == nil {

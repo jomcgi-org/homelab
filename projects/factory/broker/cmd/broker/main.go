@@ -126,6 +126,9 @@ func run(logger *slog.Logger) error {
 			db.SetMaxIdleConns(2)
 			d.runStore = &usage.Store{DB: db}
 			d.relay.TokenUsage = d.runStore
+			if d.claude != nil {
+				d.claude.TokenUsage = d.runStore
+			}
 		}
 		go d.adminVerifier.Run(ctx)
 		go d.verifier.Run(ctx)
@@ -301,7 +304,8 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	d.mandoline = toolmetrics.Handler(verifier, m.Mandoline, toolmetrics.RoleOf(coding, review))
 	if cfg.Claude.Enabled {
 		d.claude = &relay.Claude{
-			Quota: quotaStore, Verifier: verifier, APIKeyMode: cfg.Claude.APIKeyMode, TokenFile: cfg.Claude.TokenFile, ModelAllowlist: cfg.Claude.ModelAllowlist,
+			Quota: quotaStore, Verifier: verifier, APIKeyMode: cfg.Claude.APIKeyMode, TokenFile: cfg.Claude.TokenFile,
+			ModelAllowlist: cfg.Claude.ModelAllowlist, ShedOnWarningAtespaces: cfg.Claude.ShedOnWarningAtespaces,
 			Upstream: relay.ClaudeUpstream, Client: &http.Client{Transport: transport},
 			Metrics: m, Logger: logger, MaxRequestBytes: cfg.Claude.MaxRequestBytes,
 			MaxConcurrent: cfg.Claude.MaxConcurrentRequests, StreamIdleTimeout: cfg.Claude.StreamIdleTimeout.Duration,
