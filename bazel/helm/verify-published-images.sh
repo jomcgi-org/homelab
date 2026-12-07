@@ -71,6 +71,8 @@ _factory_pins() {
 	bazel run --config=ci @multitool//tools/yq -- -o=json '.' "$TMP/factory-values.yaml" |
 		python3 -c '
 import json, re, sys
+with open(sys.argv[1]) as source:
+    defaults = json.load(source)
 values = json.load(sys.stdin)
 for path in ("broker.image", "codexTrial.image", "connector.image", "discord.hermesImage",
              "discordRender.image", "githubReceiver.image", "itsaplan.webImage", "reviewer.image"):
@@ -78,10 +80,10 @@ for path in ("broker.image", "codexTrial.image", "connector.image", "discord.her
     image = values[service][key]
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("digest") or ""):
         sys.exit(f"{path} requires a pinned digest")
-    if not image["repository"].startswith("ghcr.io/jomcgi/homelab/"):
-        sys.exit(f"{path} requires a first-party repository")
+    if image["repository"] != defaults[service][key]["repository"]:
+        sys.exit(f"{path} repository differs from source defaults")
     print(path, image["repository"], image["digest"])
-'
+' "$TMP/factory-defaults.json"
 }
 
 if [[ ! -s "$IMAGE_RESULTS" ]]; then
@@ -127,7 +129,8 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 		continue
 	fi
 	if [[ "$chart_dir" == "projects/factory/chart" ]]; then
-		if ! _factory_pins "$candidate" >"$TMP/factory-candidate" ||
+		if ! bazel run --config=ci @multitool//tools/yq -- -o=json '.' "$PWD/$chart_dir/values.yaml" >"$TMP/factory-defaults.json" ||
+			! _factory_pins "$candidate" >"$TMP/factory-candidate" ||
 			! _factory_pins "${CHART_REPOSITORY}/${chart_name}" --version "$version" >"$TMP/factory-final" ||
 			! cmp -s "$TMP/factory-candidate" "$TMP/factory-final"; then
 			_fail "$chart_name" "-" "eight matching factory image pins" "invalid" "per-key pin verification failed"

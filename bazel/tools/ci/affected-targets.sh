@@ -25,7 +25,7 @@
 #      - Deps and locks: *.bzl, *.lock, *requirements.txt, pnpm-lock.yaml,
 #        package.json, go.mod, go.sum, *.apko.yaml
 #      - Tooling: anything under bazel/ directory
-#      - Deleted files: any file removed from the tree
+#      - Deleted files: except factory Go sources (use their owning package), any file removed from the tree
 #   3. Otherwise map each changed file to a Bazel label: //package:relative/path
 #      (root package uses //:relative/path). A changed BUILD file maps to every
 #      target in its package (//package:*). An added BUILD file also maps to its
@@ -128,11 +128,16 @@ while IFS= read -r file; do
 	[[ -n "$file" ]] && deleted_files+=("$file")
 done < <(git diff --cached --name-only --diff-filter=D 2>/dev/null || true)
 
-if [[ ${#deleted_files[@]} -gt 0 ]]; then
-	echo "affected-targets: fallback to //... because deleted file: ${deleted_files[0]}" >&2
+declare -A deleted_factory_go=()
+for file in "${deleted_files[@]}"; do
+	if [[ "$file" == projects/factory/*.go ]]; then
+		deleted_factory_go["$file"]=1
+		continue
+	fi
+	echo "affected-targets: fallback to //... because deleted file: $file" >&2
 	echo "//..."
 	exit 0
-fi
+done
 
 # Check each file against fallback patterns (graph-shape mutations)
 for file in "${changed_files[@]}"; do
@@ -275,6 +280,13 @@ for file in "${changed_files[@]}"; do
 	# If no package found, the file is outside any Bazel package
 	if [[ -z "$package_root" ]]; then
 		((outside_count++)) || true
+		continue
+	fi
+
+	# The deleted source label no longer exists. Its owning package still
+	# contains the rules whose inputs changed, including generated Go rules.
+	if [[ ${deleted_factory_go[$file]:-} ]]; then
+		package_patterns+=("$(package_pattern "$package_root")")
 		continue
 	fi
 

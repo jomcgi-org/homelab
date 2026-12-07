@@ -233,6 +233,22 @@ check_deleted() {
 	[[ "$(cat "$1")" == "//..." ]] && pass "deleted_fallback" || fail "deleted_fallback" "$(cat "$1")"
 }
 
+setup_deleted_factory_go() {
+	mkdir -p projects/factory/broker
+	touch projects/factory/broker/{BUILD,worker.go}
+	git add .
+	git commit -qm base
+	git branch origin/main
+	git rm -q projects/factory/broker/worker.go
+}
+check_deleted_factory_go() {
+	if grep -F 'rdeps(' "$3" | grep -Fq '//projects/factory/broker:*' && [[ "$(cat "$1")" != '//...' ]]; then
+		pass deleted_factory_go
+	else
+		fail deleted_factory_go "$(cat "$1" "$3")"
+	fi
+}
+
 # Test 4: rdeps failure fallback
 setup_rdeps_fail() {
 	mkdir -p p
@@ -549,6 +565,7 @@ run_test "new_package" "setup_new_package"
 run_test "build_load_error" "setup_build_load_error"
 run_test "new_shell_script" "setup_new_shell_script"
 run_test "root_label" "setup_root_label"
+run_test deleted_factory_go setup_deleted_factory_go
 run_test "deleted" "setup_deleted"
 BAZEL_RDEPS_EXIT="1" run_test "rdeps_fail" "setup_rdeps_fail"
 run_test "single_probe" "setup_single_probe"
