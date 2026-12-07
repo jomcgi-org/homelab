@@ -183,8 +183,11 @@ def server(observed_retains):
             "    async def audit(self, name, arguments):\n"
             "        if name == 'list_memories' and arguments.get('q') == 'sweep':\n"
             "            pool = await self.memory._get_pool()\n"
-            "            await pool.execute(\"UPDATE memory_units SET created_at=now()-interval '30 days' "
-            "WHERE bank_id='homelab' AND text='Audit unbound fact' AND created_at > now()-interval '1 day'\")\n"
+            "            aged = await pool.fetchrow(\"UPDATE memory_units SET created_at=now()-interval '30 days' "
+            "WHERE bank_id='homelab' AND text='Audit unbound fact' AND created_at > now()-interval '1 day' RETURNING id, created_at\")\n"
+            "            if aged:\n"
+            "                with open(os.environ['AGED_FIXTURE'], 'w') as out:\n"
+            "                    json.dump([str(aged['id']), aged['created_at'].isoformat()], out)\n"
             "        return await super().audit(name, arguments)\n"
             "class FixtureTools(MemoryTools):\n"
             "    def register_tools(self, mcp, memory):\n"
@@ -192,6 +195,7 @@ def server(observed_retains):
         )
     env["HINDSIGHT_API_MCP_EXTENSION"] = "observer:FixtureTools"
     env["PYTHONPATH"] = f"{home}:{ROOT / 'resources'}"
+    env["AGED_FIXTURE"] = str(observed_retains.with_name("aged.json"))
     env["OBSERVED_RETAINS"] = str(observed_retains)
     env["HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION"] = "observer:Observer"
     policies = json.loads(env["MCP_BINDINGS"])
@@ -511,7 +515,9 @@ print(json.dumps([result.content[0].text, result.structured_content]))
     )
 
 
-def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
+def test_auditor_archives_only_eligible_facts_and_reports_the_record(
+    server, observed_retains
+):
     path = "/v1/default/banks/homelab/memories"
     binding = "binding:TEST_BINDING"
     fixtures = [
@@ -549,6 +555,9 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     assert "Memory outside audit window" in json.dumps(invalidate(protected))
     assert "Memory outside audit window" in json.dumps(invalidate(merged))
     first = audit_page("sweep")
+    aged_id, created = json.loads(observed_retains.with_name("aged.json").read_text())
+    assert aged_id == protected
+    assert (datetime.now(UTC) - datetime.fromisoformat(created)).days >= 29
     assert protected in {row["id"] for row in first["items"]}
     for row in first["items"]:
         assert (
@@ -575,10 +584,6 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
         status, _, body = request(server, "GET", path + "/" + id, TENANT_KEY)
         assert status == 200, body
         fact = json.loads(body)
-        if id == protected:
-            assert (
-                datetime.now(UTC) - datetime.fromisoformat(fact["created_at"])
-            ).days >= 29
         assert fact["state"] == "invalidated"
         assert json.loads(fact["invalidation_reason"]) == {
             "source": "memory-audit",
