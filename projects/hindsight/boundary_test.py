@@ -429,6 +429,8 @@ def test_valid_tool_tags_cannot_publish_free_text(server, role, observed_retains
     for override in (
         {"content": "A pending branch changes the repository"},
         {"context": "A pending branch changes the repository"},
+        {"content": "git diff: worked"},
+        {"content": "helm template: worked on an unmerged change"},
         {"tags": valid["tags"] + ["trust:merged"]},
     ):
         result = client.call(

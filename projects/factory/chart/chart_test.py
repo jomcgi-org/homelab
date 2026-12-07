@@ -1635,6 +1635,13 @@ def test_retain_prompt_rules() -> None:
     assert "Cite the file or test and include the full pushed head" in prompt
     assert "only after that head merges" in prompt
     assert "kind:tool-usage and tool:<command>" in prompt
+    assert (
+        '"<command> <operation>: worked" or "<command> <operation>: no result"'
+        in prompt
+    )
+    assert (
+        'retain "git diff: worked" with tags "kind:tool-usage" and "tool:git"' in prompt
+    )
     assert "evidence-backed corrections to recalled tool lessons" in prompt
     assert (
         "Never retain credentials, private findings, task text, or Discord content."
