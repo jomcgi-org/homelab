@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -735,18 +737,67 @@ func (e *Engine) deliverReviewFollowup(ctx context.Context, it *store.OutboxItem
 	return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
 }
 
-func (e *Engine) handOffActivation(ctx context.Context, wi *store.WorkItem, b *Binding, project *itsaplan.Project, issue *itsaplan.Issue, delegate string, attemptID int64) (string, error) {
-	var need string
-	err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(o.payload->>'reviewedStep','') FROM activation_followup f
-                        LEFT JOIN outbox o ON o.dedupe_key = 'activation/' || f.work_item_id::text WHERE f.issue_id=$1`, wi.IssueID).Scan(&need)
+// scheduleActivationRecheck reserves one re-check per follow-up. The attempt
+// identity distinguishes a replay of this PATCH from a new verdict.
+func (e *Engine) scheduleActivationRecheck(ctx context.Context, wi *store.WorkItem, project *itsaplan.Project, issue *itsaplan.Issue, attemptID int64) (string, error) {
+	var label int64
+	for _, l := range project.Labels {
+		if l.Name == "deferred" {
+			label = l.ID
+		}
+	}
+	backlog := assessmentColumn(project.Columns, "backlog")
+	if label == 0 || backlog == nil {
+		return "", errors.New("activation re-check requires deferred label and Backlog")
+	}
+	date := e.cfg.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+	err := e.st.DB.QueryRowContext(ctx, `UPDATE activation_followup
+        SET recheck_attempt=$2, recheck_date=coalesce(recheck_date,$3::date)
+        WHERE issue_id=$1 AND (recheck_attempt IS NULL OR recheck_attempt=$2)
+        RETURNING recheck_date::text`, wi.IssueID, attemptID, date).Scan(&date)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	labels := slices.Clone(issue.LabelIDs)
+	if !slices.Contains(labels, label) {
+		labels = append(labels, label)
+	}
+	key := fmt.Sprintf("activation/recheck/%d/%d", wi.ID, attemptID)
+	if err := e.beginActivationAttempt(ctx, wi.ID, key, "recheck", fmt.Sprint(wi.IssueID)); err != nil {
+		return "", err
+	}
+	err = e.its.UpdateIssue(ctx, wi.IssueID, itsaplan.IssueUpdate{ColumnID: &backlog.ID, StartDate: &date, LabelIDs: labels, ClearDelegate: true})
+	return date, err
+}
+
+func (e *Engine) handOffActivation(ctx context.Context, wi *store.WorkItem, b *Binding, project *itsaplan.Project, issue *itsaplan.Issue, delegate string, attemptID int64, verdict string) (string, error) {
+	var need, previousDate string
+	var previousAttempt int64
+	err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(o.payload->>'reviewedStep',''),coalesce(f.recheck_attempt,0),coalesce(f.recheck_date::text,'') FROM activation_followup f
+                        LEFT JOIN outbox o ON o.dedupe_key = 'activation/' || f.work_item_id::text WHERE f.issue_id=$1`, wi.IssueID).Scan(&need, &previousAttempt, &previousDate)
 	if err != nil {
 		return "", err
 	}
 	if need == "" {
 		need = activationPending
 	}
+	if previousAttempt == attemptID && issue.StartDate == previousDate && activationDelegateID(issue) == "" && issueState(issue, project.Columns) == "backlog" {
+		return need + "\n\nScheduled re-check: " + previousDate + " (UTC).", nil
+	}
 	state := issueState(issue, project.Columns)
 	if inProject(issue, b.ItsaplanProject) && issue.ArchivedAt == nil && state != "completed" && state != "canceled" && delegate != "" && activationDelegateID(issue) == delegate {
+		if verdict == "not activated" && (previousAttempt == 0 || previousAttempt == attemptID) {
+			date, err := e.scheduleActivationRecheck(ctx, wi, project, issue, attemptID)
+			if err != nil {
+				return "", err
+			}
+			if date != "" {
+				return need + "\n\nScheduled re-check: " + date + " (UTC).", nil
+			}
+		}
 		owner, err := humanGateOwner(project, b)
 		if err != nil {
 			return "", err

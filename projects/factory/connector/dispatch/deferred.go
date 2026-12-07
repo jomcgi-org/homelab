@@ -282,7 +282,12 @@ func (e *Engine) deliverDeferred(ctx context.Context, it *store.OutboxItem) erro
 	if receipt == nil || receipt.Key != it.DedupeKey || receipt.RunID <= 0 {
 		return errors.New("invalid deferred start receipt")
 	}
-	err = e.w.Tx(ctx, func(tx *sql.Tx) error { return e.st.OutboxDelivered(ctx, tx, it.ID) })
+	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE activation_followup SET recheck_run=$3 WHERE issue_id=$1 AND recheck_date=$2::date`, p.IssueID, p.StartDate, receipt.RunID); err != nil {
+			return err
+		}
+		return e.st.OutboxDelivered(ctx, tx, it.ID)
+	})
 	if err == nil {
 		e.m.DeferredStarted.Inc()
 	}
