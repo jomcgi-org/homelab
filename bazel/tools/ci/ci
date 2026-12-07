@@ -112,7 +112,7 @@ cmd_lint() {
 	python3 ./bazel/tools/format/invariants/check_invariants.py --records-only || return 1
 	local snapshot
 	snapshot="$(mktemp)" || return 1
-	if ! changed_files_z ACMRD --no-renames >"$snapshot"; then
+	if ! changed_files_z ACMRDT --no-renames >"$snapshot"; then
 		rm -f "$snapshot"
 		return 1
 	fi

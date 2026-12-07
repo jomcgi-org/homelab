@@ -125,3 +125,40 @@ def test_shared_dns_allowance():
             ],
         }
     ]
+
+
+def test_gateway_allows_go_toolchain_dns_and_https():
+    (policy,) = [
+        doc
+        for doc in documents("network-policy.yaml")
+        if doc["kind"] == "CiliumNetworkPolicy"
+        and doc["metadata"]["name"] == "atenet-egress"
+        and doc["metadata"]["namespace"] == "ate-system"
+    ]
+    assert policy["spec"]["endpointSelector"] == {
+        "matchLabels": {"app": "atenet-egress"}
+    }
+    dns_names = set()
+    https_names = set()
+    for rule in policy["spec"]["egress"]:
+        for port_rule in rule.get("toPorts", []):
+            ports = port_rule["ports"]
+            if {"port": "443", "protocol": "TCP"} in ports:
+                https_names.update(
+                    entry.get("matchName") for entry in rule.get("toFQDNs", [])
+                )
+            if {"port": "53", "protocol": "ANY"} in ports and rule.get(
+                "toEndpoints"
+            ) == [{"matchLabels": {NS_KEY: "kube-system", "k8s:k8s-app": "kube-dns"}}]:
+                dns_names.update(
+                    entry.get("matchName")
+                    for entry in port_rule.get("rules", {}).get("dns", [])
+                )
+    hosts = {
+        "dl.google.com",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "storage.googleapis.com",
+    }
+    assert hosts <= dns_names
+    assert hosts <= https_names

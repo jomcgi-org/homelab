@@ -350,6 +350,14 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 		if "$CI" lint; then exit 1; fi
 	done
 	unset fail_command
+	ln -s a.go pkg/link.go
+	git add pkg
+	git commit -qm 'fixture tracked symlink'
+	rm pkg/link.go
+	touch pkg/link.go
+	: >"$TMP/go-checks"
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg build -o /dev/null .\npkg vet .' ]]
 	touch pkg/a_test.go
 	git add pkg
 	git commit -qm 'fixture package'
@@ -362,7 +370,7 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 		grep -Fxq "$dir vet ." "$TMP/go-checks"
 	done
 	git mv moved/a.go pkg/b.go
-	rm pkg/a.go pkg/b.go
+	rm pkg/a.go pkg/b.go pkg/link.go
 	: >"$TMP/go-checks"
 	"$CI" lint
 	[[ "$(cat "$TMP/go-checks")" == $'pkg test -c -o /dev/null .\npkg vet .' ]]
