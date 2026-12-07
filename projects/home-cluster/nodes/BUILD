@@ -10,14 +10,18 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_ksm_off_test.py
 # gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
-# The node installer executes this host helper outside Bazel.
+# The node installer executes these host helpers outside Bazel.
+# gazelle:exclude factory-session-token-client.py
 # gazelle:exclude factory-session-token.py
 
 exports_files(
     [
         "authentication-config.yaml",
         "factory-session-kubeconfig.yaml",
+        "factory-session-token-client.py",
         "factory-session-token.py",
+        "factory-session-token.socket",
+        "factory-session-token@.service",
     ],
     visibility = ["//projects/home-cluster/platform/kube-access/resources:__pkg__"],
 )

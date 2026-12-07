@@ -1,0 +1,16 @@
+[Unit]
+Description=Mint one factory session token
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/factory-session-token
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
