@@ -5931,7 +5931,7 @@ func TestRunEndRetainsToolLesson(t *testing.T) {
 		{"input required", kagent.StateInputRequired, "Please clarify."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+			t.Setenv("FACTORY_MEMORY_KEY", "")
 			v := newDeliveryEnv(t)
 			requests := make(chan []byte, 2)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5946,6 +5946,14 @@ func TestRunEndRetainsToolLesson(t *testing.T) {
 			v.kg.finish(v.kg.lastTask(), tc.state, tc.answer+"\n"+`{"lessons":[{"kind":"tool-usage","tool":"mandoline","text":"find accepts a language filter."},{"kind":"tool-usage","tool":"invalid name","text":"discard"}]}`, nil)
 			v.clk.Advance(5 * time.Second)
 			v.tick(v.e)
+			var pending int
+			if err := v.st.DB.QueryRow(`SELECT count(*) FROM outbox WHERE kind='retain' AND delivered_at IS NULL AND abandoned_at IS NULL`).Scan(&pending); err != nil || pending != 1 {
+				t.Fatalf("pending retain rows before writer restart = %d, err = %v", pending, err)
+			}
+			v.e.Release()
+			t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+			v.e = v.engine("replacement-writer")
+			v.poll()
 			v.poll()
 			if len(requests) != 1 {
 				t.Fatalf("got %d retain requests", len(requests))
