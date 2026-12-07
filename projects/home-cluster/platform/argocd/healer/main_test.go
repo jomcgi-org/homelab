@@ -42,11 +42,15 @@ func TestSequence(t *testing.T) {
 			t.Fatal("unconditional termination")
 		case "POST":
 			var payload struct {
+				Prune    *bool
 				Revision string
 				Infos    []struct{ Name, Value string }
 			}
 			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "43" {
 				t.Fatal("unbound sync request")
+			}
+			if payload.Prune == nil || *payload.Prune {
+				t.Fatal("sync request must explicitly disable pruning")
 			}
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
