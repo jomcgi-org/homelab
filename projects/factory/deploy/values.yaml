@@ -957,6 +957,7 @@ discord:
         "1290668195249917964": {history: true, ingest: true, ingestSince: "2026-11-27"} # The gang...
         "1501965852042330302": {history: true, ingest: true, ingestSince: "2026-11-27"} # homelab
         "1512814732392927463": {history: true, ingest: true, ingestSince: "2026-11-27"} # Loom
+        "1579434484175208529": {ingest: true, ingestSince: "2026-12-08"} # new 2026-12-07, no history
       userLimit: {count: 60, window: 1h}
       guildLimit: {count: 60, window: 1h}
       globalLimit: {count: 300, window: 24h}
