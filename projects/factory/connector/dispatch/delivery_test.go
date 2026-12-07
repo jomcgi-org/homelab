@@ -1095,6 +1095,26 @@ func TestStoppedPRGraceRechecksReservation(t *testing.T) {
 	}
 }
 
+func TestStoppedPRGracePreservesReopenBeforeFirstAttempt(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.cfg.Bindings[0].StoppedPRGrace = 72 * time.Hour
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	if _, err := v.st.StopIssue(v.ctx, "HL-7", "delivery ended", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.ExecContext(v.ctx, `UPDATE pull_request SET stopped_grace_since=$1`, v.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v.clk.Advance(72 * time.Hour)
+	v.gh.byNumber(1).reopenCount++
+	v.poll()
+	if v.gh.byNumber(1).pr.State != "open" || v.gh.stopCommentCount != 0 {
+		t.Fatal("grace cleanup acted on a reopened PR")
+	}
+}
+
 func TestStoppedPRGraceRevalidatesBeforeSend(t *testing.T) {
 	for name, mutate := range map[string]func(*fakeGitHub, *fakePR){
 		"author":   func(_ *fakeGitHub, p *fakePR) { p.pr.Author = "person" },
@@ -1165,7 +1185,7 @@ func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
 				if state == "merged" {
 					var notices int
 					key := fmt.Sprintf("comment/merged-stopped/%d", v.work(101).ID)
-					if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 1 {
+					if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 0 {
 						t.Fatalf("stopped merge notices = %d, error %v", notices, err)
 					}
 					var at time.Time

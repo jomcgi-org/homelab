@@ -731,15 +731,12 @@ func (e *Engine) enqueueStoppedMergeNotice(ctx context.Context, tx *sql.Tx, wi *
 				"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
 }
 
-func (e *Engine) recordStoppedMerge(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
+func (e *Engine) recordStoppedMerge(ctx context.Context, tx *sql.Tx, pr *store.PullRequest, d *github.PullRequestDetail) error {
 	at := d.MergedAt
 	if at.IsZero() {
 		at = e.cfg.Now()
 	}
-	if err := store.RecordObservedMerge(ctx, tx, pr.ID, d.MergeCommitSHA, at); err != nil {
-		return err
-	}
-	return e.enqueueStoppedMergeNotice(ctx, tx, wi, pr, mergeCommitLink(b, d.MergeCommitSHA))
+	return store.RecordObservedMerge(ctx, tx, pr.ID, d.MergeCommitSHA, at)
 }
 
 func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
@@ -747,7 +744,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		var stops int
 		err := tx.QueryRowContext(ctx, `SELECT w.stops FROM work_item w JOIN pull_request p ON p.work_item_id = w.id
 		WHERE w.id = $1 AND w.state = 'stopped' AND p.number = $2 AND p.head_sha = $3
-		AND p.stopped_grace_since <= $4 FOR UPDATE OF w, p`, wi.ID, pr.Number, d.HeadSHA, e.cfg.Now().Add(-b.StoppedPRGrace)).Scan(&stops)
+		AND p.stopped_grace_since <= $4 AND p.active_reopen_count = $5 FOR UPDATE OF w, p`, wi.ID, pr.Number, d.HeadSHA, e.cfg.Now().Add(-b.StoppedPRGrace), d.ReopenCount).Scan(&stops)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -768,10 +765,10 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			}
 			state := fresh.State
 			if fresh.Merged {
-				return false, e.recordStoppedMerge(ctx, tx, wi, b, pr, fresh)
+				return false, e.recordStoppedMerge(ctx, tx, pr, fresh)
 			}
 			if state == "closed" {
-				return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Mergeable, fresh.Title, false, e.cfg.Now())
+				return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Mergeable, fresh.Title, false, e.cfg.Now(), nil)
 			}
 			held := b.Review.held(fresh.Labels) != ""
 			if !fresh.LabelsComplete || fresh.ReopenCount == nil || d.ReopenCount == nil || *fresh.ReopenCount != *d.ReopenCount {
@@ -780,7 +777,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			if state == "open" && fresh.BaseRef == b.BaseBranch && fresh.HeadSHA == d.HeadSHA && fresh.MergeQueueState == "" && !held {
 				return true, nil
 			}
-			return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Mergeable, fresh.Title, state == "open" && held, e.cfg.Now())
+			return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Mergeable, fresh.Title, state == "open" && held, e.cfg.Now(), nil)
 		}
 		if ok, err := validate(); !ok {
 			return err
@@ -1440,16 +1437,16 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 	}
 	if wi.State == store.WorkStopped && b.StoppedPRGrace > 0 && wi.RecutPR != pr.Number && state != "open" {
 		return e.st.Tx(ctx, func(tx *sql.Tx) error {
-			if err := store.SetPolledWith(ctx, tx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Mergeable, d.Title, false, e.cfg.Now()); err != nil {
+			if err := store.SetPolledWith(ctx, tx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Mergeable, d.Title, false, e.cfg.Now(), nil); err != nil {
 				return err
 			}
 			if d.Merged {
-				return e.recordStoppedMerge(ctx, tx, wi, b, pr, d)
+				return e.recordStoppedMerge(ctx, tx, pr, d)
 			}
 			return nil
 		})
 	}
-	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Mergeable, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now()); err != nil {
+	if err := e.st.SetPolled(ctx, pr.ID, d.HeadSHA, state, d.MergeQueueState, d.MergeGroupSHA, d.Mergeable, d.Title, state == "open" && b.Review.held(d.Labels) != "", e.cfg.Now(), d.ReopenCount); err != nil {
 		return err
 	}
 	if pr.HeadSHA != d.HeadSHA {

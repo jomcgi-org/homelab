@@ -35,6 +35,13 @@ bindings:
     runtime: {model: test-model, reasoningEffort: high, arm: control}
 `
 
+func TestNegativeStoppedPRGrace(t *testing.T) {
+	_, err := Parse([]byte(sample + "    stoppedPRGrace: -1h\n"))
+	if err == nil || !strings.Contains(err.Error(), "stoppedPRGrace must be non-negative") {
+		t.Fatalf("negative stoppedPRGrace: %v", err)
+	}
+}
+
 func TestLoadRequiresTheControllersAuthority(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(sample), 0o600); err != nil {
