@@ -879,6 +879,8 @@ func (s *Store) DrainCoderRoutes(ctx context.Context, writer *Writer, source str
 			  AND (w.kagent_agent = $1 OR starts_with(w.kagent_agent, $1 || '-'))
 			  AND (w.session_id IS NULL OR EXISTS (SELECT 1 FROM session_deletion d
 			      WHERE d.context_id = w.session_id AND d.work_item_id = w.id AND d.confirmed_at IS NOT NULL))
+			  AND NOT EXISTS (SELECT 1 FROM session_deletion pending
+			      WHERE pending.work_item_id = w.id AND pending.confirmed_at IS NULL)
 			  AND NOT EXISTS (SELECT 1 FROM run r WHERE r.issue_id = w.issue_id AND r.state <> 'closed')
 			  AND NOT EXISTS (SELECT 1 FROM delivery_attempt a JOIN run r ON r.id = a.run_id
 			      WHERE r.work_item_id = w.id AND a.state IN ('sending','ambiguous','accepted'))

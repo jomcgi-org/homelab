@@ -336,8 +336,8 @@ With the connector database configuration, run
 `connector drain-routes homelab-codex` after forward cutover.
 The command acquires the writer lock and moves eligible items to the
 current binding, preserving the arm, issue, branch and caller. It skips
-items with open runs, pending sends, grant restrictions or an unconfirmed
-current session. Restart the connector and repeat the query. Keep both
+items with open runs, pending sends, grant restrictions or any unconfirmed
+session deletion for the work item, even after the sweep clears its session pointer. Restart the connector and repeat the query. Keep both
 pools for skipped items and retry after their dependencies clear.
 On later delegation, verify the same work item opens a session on the
 destination Agent. [Stage 3 pool retirement (HOME-1391)](https://factory-plan.jomcgi.dev/factory/issue/HOME-1391)

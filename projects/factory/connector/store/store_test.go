@@ -1163,8 +1163,26 @@ func TestRetiredArmRouteSurvivesLaterDelegation(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain(0)
-	if _, err := st.DB.Exec(`INSERT INTO session_deletion(context_id, work_item_id, reason, writer_epoch, caller_identity, confirmed_at)
-		VALUES ('original-session',$1,'done',$2,'test',now())`, item.ID, writer.Epoch); err != nil {
+	if err := st.SetWorkState(ctx, st.DB, item.ID, store.WorkDone); err != nil {
+		t.Fatal(err)
+	}
+	session := store.FinishedSession{ContextID: "original-session", WorkItemID: item.ID, Reason: "done", Current: true}
+	if err := writer.Tx(ctx, func(tx *sql.Tx) error {
+		released, err := st.ReleaseSession(ctx, tx, item.ID, session.ContextID)
+		if err != nil {
+			return err
+		}
+		if !released {
+			return errors.New("sweep did not clear the session pointer")
+		}
+		return st.RecordSessionDeletion(ctx, tx, session, writer.Epoch, "test")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	drain(0)
+	if err := writer.Tx(ctx, func(tx *sql.Tx) error {
+		return st.ConfirmSessionDeletion(ctx, tx, session.ContextID)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	drain(1)
