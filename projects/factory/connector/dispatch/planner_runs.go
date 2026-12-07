@@ -642,6 +642,10 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 				role = "fable"
 			}
 			doc := "tool-usage/" + role + "/" + r.Schedule + "/" + r.ID
+			// Keep the existing opening key across a writer upgrade.
+			if r.Continuation.Valid {
+				doc += "/continuation/" + r.TaskID
+			}
 			if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 				return e.queueToolLessons(ctx, tx, os.Getenv("FACTORY_MEMORY_REPO"), doc, role, lesson, "schedule:"+r.Schedule)
 			}); err != nil {

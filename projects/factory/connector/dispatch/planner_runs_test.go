@@ -1139,6 +1139,9 @@ func TestPlannerCountsInvalidOnlyToolLesson(t *testing.T) {
 }
 
 func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
+	t.Setenv("FACTORY_MEMORY_REPO", "jomcgi-org/homelab")
+	t.Setenv("FACTORY_MEMORY_KEY", "")
+	const lesson = "\n" + `{"lessons":[{"kind":"tool-usage","tool":"mandoline","text":"Use a language filter."}]}`
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
 	v.cfg.PlannerSchedules[0].Conversation = true
@@ -1148,7 +1151,7 @@ func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
 	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", ColumnID: 1, Priority: priority("low")}
 	v.cron(901, planner.RunPromptPrefix+"smoke")
 	v.tick(v.e)
-	v.endPlannerTask(kagent.StateCompleted, `"Plan for review"`)
+	v.endPlannerTask(kagent.StateCompleted, `"Plan for review"`+lesson)
 	v.tick(v.e)
 	if ok, err := v.e.ReplyPlannerRun(v.ctx, "itsaplan-901", "event-901", "Proceed"); err != nil || !ok {
 		t.Fatalf("accepted=%v err=%v", ok, err)
@@ -1158,12 +1161,19 @@ func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
 	if len(sends) != 2 || !strings.Contains(sends[1].msg.Parts[0].Text, planner.ActionFormat) {
 		t.Fatal("continuation missing action format")
 	}
-	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"ready"}],"proposals":[],"cards":[]}`)
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"high"},"reason":"ready"}],"proposals":[],"cards":[]}`+lesson)
 	for range 3 {
 		v.tick(v.e)
 	}
 	if got := v.its.issues[1].Priority; got == nil || *got != "high" {
 		t.Fatal("continuation action did not raise HOME-1 priority")
+	}
+	var batches, documents int
+	if err := v.st.DB.QueryRow(`SELECT count(*),count(DISTINCT payload->'items'->0->>'document_id') FROM outbox WHERE kind='retain'`).Scan(&batches, &documents); err != nil {
+		t.Fatal(err)
+	}
+	if batches != 2 || documents != 2 {
+		t.Fatalf("got %d batches and %d distinct documents, want two of each", batches, documents)
 	}
 }
 
