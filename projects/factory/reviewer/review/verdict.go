@@ -226,7 +226,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
 	}
-	window := &rowWindow{gh: e.gh, b: b, now: e.cfg.Now()}
+	window := &rowWindow{gh: e.gh, b: b, policyHead: pr.BaseSHA, now: e.cfg.Now()}
 	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files, window)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
@@ -593,8 +593,11 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	// Recompute the path decision against current base policy before trusting a saved pass.
 	comparison, err := e.prComparison(ctx, b, pr)
 	digest := gatePathsDigest(b.HumanGatePaths)
-	refresh := err == nil && (st.InvariantBase != comparison.MergeBase || st.GatePathsDigest != digest || (st.WindowExpiry != 0 && e.cfg.Now().Unix() >= st.WindowExpiry))
-	if refresh {
+	refresh := err == nil && (st.InvariantBase != comparison.MergeBase || st.GatePathsDigest != digest)
+	// A saved waiver depends on mutable review evidence and current main policy.
+	// Read it each poll, but publish a replacement only when the decision changes.
+	recheckWindow := st.WindowExpiry != 0
+	if err == nil && (refresh || recheckWindow) {
 		base := comparison.MergeBase
 		var policy invariantPolicy
 		policy, err = loadInvariantPolicy(ctx, e.gh, b.repo(), base)
@@ -602,7 +605,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		if err == nil {
 			files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
 		}
-		window := &rowWindow{gh: e.gh, b: b, now: e.cfg.Now()}
+		window := &rowWindow{gh: e.gh, b: b, policyHead: pr.BaseSHA, now: e.cfg.Now()}
 		var weakened []string
 		if err == nil {
 			weakened, err = policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files, window)
@@ -612,10 +615,12 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 				for _, p := range current.Paths {
 					if !slices.Contains(gate.Paths, p) {
 						gate.Paths = append(gate.Paths, p)
+						refresh = true
 					}
 				}
 			}
 			st.InvariantBase = base
+			refresh = refresh || st.WindowExpiry != window.expiry
 			st.WindowExpiry = window.expiry
 			st.GatePathsDigest = digest
 		}

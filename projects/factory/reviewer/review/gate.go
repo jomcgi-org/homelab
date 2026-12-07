@@ -856,10 +856,11 @@ func SplitOutcome(b *Binding, d DiffSize, footer string) Outcome {
 }
 
 type rowWindow struct {
-	gh     GitHub
-	b      *Binding
-	now    time.Time
-	expiry int64
+	gh         GitHub
+	b          *Binding
+	now        time.Time
+	expiry     int64
+	policyHead string
 }
 
 func (w *rowWindow) exception(ctx context.Context, name, base string) func(string, map[string]any) bool {
@@ -868,6 +869,16 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 		threat, err := w.gh.FileContent(ctx, repo, "docs/THREAT-MODEL.md", base)
 		if err != nil || securityRow(w.b, id, row, threat) {
 			return false
+		}
+		if w.policyHead != base {
+			current, err := w.gh.FileContent(ctx, repo, "docs/THREAT-MODEL.md", w.policyHead)
+			if err != nil || securityRow(w.b, id, row, current) {
+				return false
+			}
+			tipRow, _, ok := w.historyRow(ctx, name, w.policyHead, id)
+			if !ok || (tipRow != nil && securityRow(w.b, id, tipRow, current)) {
+				return false
+			}
 		}
 		ref := base
 		for range 100 {
@@ -912,7 +923,7 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 				return false
 			}
 			prior, missing, ok := w.historyRow(ctx, name, parent, id)
-			if !ok || !jsonEqual(prior, before) || !w.agentChange(ctx, pr, name, id, row) {
+			if !ok || (prior != nil && !jsonEqual(prior, before)) || !w.agentChange(ctx, pr, name, id, row) {
 				return false
 			}
 			if prior != nil {
