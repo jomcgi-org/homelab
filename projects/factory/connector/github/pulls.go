@@ -37,24 +37,31 @@ type RefActivity struct {
 // Check the exact ref and SHA so a push racing the PR listing cannot date a
 // different head. Older branch history is not needed for queue ordering.
 func (c *Client) HeadRefChangedAt(ctx context.Context, bindingRepo, repo, branch, head string) (time.Time, error) {
+	event, err := c.LatestHeadActivity(ctx, bindingRepo, repo, branch, head)
+	return event.Timestamp, err
+}
+
+// LatestHeadActivity identifies the ref update even when a force push restores
+// the same SHA within the same timestamp second.
+func (c *Client) LatestHeadActivity(ctx context.Context, bindingRepo, repo, branch, head string) (RefActivity, error) {
 	ref := "refs/heads/" + branch
 	q := url.Values{"ref": {ref}, "direction": {"desc"}, "per_page": {"1"}, "page": {"1"}}
 	var events []RefActivity
 	if err := c.doUncached(ctx, bindingRepo, http.MethodGet, repoPath(repo)+"/activity?"+q.Encode(), nil, &events); err != nil {
-		return time.Time{}, err
+		return RefActivity{}, err
 	}
 	if len(events) != 1 {
-		return time.Time{}, errors.New("github: missing latest ref activity")
+		return RefActivity{}, errors.New("github: missing latest ref activity")
 	}
 	event := events[0]
 	if event.ID <= 0 || event.Ref != ref || head == "" || event.After != head || event.Before == event.After || event.Timestamp.IsZero() {
-		return time.Time{}, errors.New("github: latest ref activity does not date the expected head")
+		return RefActivity{}, errors.New("github: latest ref activity does not date the expected head")
 	}
 	switch event.Type {
 	case "push", "force_push", "branch_creation", "pr_merge", "merge_queue_merge":
-		return event.Timestamp, nil
+		return event, nil
 	default:
-		return time.Time{}, errors.New("github: latest ref activity is not a head change")
+		return RefActivity{}, errors.New("github: latest ref activity is not a head change")
 	}
 }
 

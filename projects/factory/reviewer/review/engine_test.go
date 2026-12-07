@@ -5769,8 +5769,13 @@ func TestPriorStateReplayRetriesRateLimit(t *testing.T) {
 	}
 }
 
+func (p *historyProbe) LatestHeadActivity(context.Context, string, string, string, string) (github.RefActivity, error) {
+	return github.RefActivity{ID: p.activity}, nil
+}
+
 type historyProbe struct {
-	heads []github.Head
+	activity int64
+	heads    []github.Head
 	GitHub
 	calls     int
 	failed    bool
@@ -6131,12 +6136,14 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 			store := newMemObjects(time.Now)
 			h.cfg.GoalAudit = &BucketGoalAudit{store: store, now: time.Now}
 			pr := github.PullRequest{Number: 7, HeadSHA: shaA, CreatedAt: h.gh.prs[7].Created}
+			pr.HeadRepo, pr.HeadRef = testRepo, "topic"
+			activity := int64(1)
 			var heads []github.Head
 			open := []github.PullRequest{pr}
 			run := func(wantCalls int, want recovery) {
 				t.Helper()
 				e := h.engine()
-				reader := &historyProbe{GitHub: e.gh, truncated: unknown, heads: heads}
+				reader := &historyProbe{GitHub: e.gh, truncated: unknown, heads: heads, activity: activity}
 				e.gh = reader
 				b := &e.cfg.Bindings[0]
 				if !e.recoverPR(context.Background(), b, pr, e.recoveryScan(b, open)) || reader.calls != wantCalls || e.recoveryOf(b, pr) != want {
@@ -6154,12 +6161,15 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 				want = recoveryUnknown
 			}
 			run(1, want)
+			run(0, want)
+			activity++
 			unknown = false
 			want = recoveryClear
 			run(1, want)
 			store.fail = errors.New("unreadable record")
 			run(1, want)
 			store.fail = nil
+			activity++
 			heads = []github.Head{{SHA: sha40('c')}}
 			open = append(open, github.PullRequest{Number: 8, HeadSHA: heads[0].SHA})
 			run(1, recoveryShared)

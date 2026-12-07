@@ -1515,10 +1515,12 @@ type headRecovery struct {
 	result recovery
 }
 
-// Only a confirmed shared head remains conclusive across restarts.
+// Activity identifies the ref update observed before reading history.
 type recoveryRecord struct {
-	Head   string
-	Result recovery
+	Activity int64
+	Heads    []github.Head
+	Head     string
+	Result   recovery
 }
 
 func (e *Engine) recoveryStore() objectStore {
@@ -1601,28 +1603,61 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	var err error
 	store := e.recoveryStore()
 	path := fmt.Sprintf("state/recovery/v1/%s/%s/%d/%d", b.repo(), b.Name, e.cfg.AppID, pr.Number)
+	var hist *github.HeadHistory
+	var activity int64
 	if store != nil {
+		if reader, ok := e.gh.(interface {
+			LatestHeadActivity(context.Context, string, string, string, string) (github.RefActivity, error)
+		}); ok && pr.HeadRepo != "" && pr.HeadRef != "" {
+			event, readErr := reader.LatestHeadActivity(ctx, b.repo(), pr.HeadRepo, pr.HeadRef, pr.HeadSHA)
+			if readErr == nil {
+				activity = event.ID
+			}
+		}
 		data, readErr := store.Get(ctx, path)
 		var record recoveryRecord
-		// Sharing is historical. Clear and unknown outcomes need fresh evidence.
-		if readErr == nil && json.Unmarshal(data, &record) == nil && record.Head == pr.HeadSHA && record.Result == recoveryShared {
-			return recoveryShared, nil
+		if readErr == nil && json.Unmarshal(data, &record) == nil && record.Head == pr.HeadSHA {
+			if record.Result == recoveryShared {
+				return recoveryShared, nil
+			}
+			if activity > 0 && activity == record.Activity {
+				switch record.Result {
+				case recoveryUnknown:
+					return recoveryUnknown, nil
+				case recoveryClear:
+					if record.Heads != nil {
+						for i, h := range record.Heads {
+							if h.Checked || h.SHA == pr.HeadSHA {
+								continue
+							}
+							runs, err := e.gh.ListCheckRuns(ctx, b.repo(), h.SHA, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID, Status: "completed", All: true})
+							if err != nil {
+								return recoveryPending, err
+							}
+							record.Heads[i].Checked = len(runs) > 0
+						}
+						hist = &github.HeadHistory{HeadSHA: pr.HeadSHA, Heads: record.Heads}
+					}
+				}
+			}
 		}
 	}
-	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
-	if err == nil && hist.HeadSHA != pr.HeadSHA {
-		err = errors.New("PR head changed during history read")
-	}
-	if err != nil {
-		e.ghError(ctx, l, b, "pull_request_heads", err)
-		return recoveryPending, err
+	if hist == nil {
+		hist, err = e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+		if err == nil && hist.HeadSHA != pr.HeadSHA {
+			err = errors.New("PR head changed during history read")
+		}
+		if err != nil {
+			e.ghError(ctx, l, b, "pull_request_heads", err)
+			return recoveryPending, err
+		}
 	}
 	if store != nil {
 		defer func() {
 			if err != nil {
 				return
 			}
-			data, writeErr := json.Marshal(recoveryRecord{Head: pr.HeadSHA, Result: result})
+			data, writeErr := json.Marshal(recoveryRecord{Head: pr.HeadSHA, Result: result, Activity: activity, Heads: append([]github.Head{}, hist.Heads...)})
 			if writeErr == nil {
 				writeErr = store.Put(ctx, path, data, e.cfg.Now())
 			}
