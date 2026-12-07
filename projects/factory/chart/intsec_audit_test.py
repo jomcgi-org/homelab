@@ -221,6 +221,39 @@ def test_the_job_runs_weekly_with_only_the_intsec_key():
     assert job["activeDeadlineSeconds"] == 28800 + 1800
     pod = job["template"]["spec"]
     assert pod["serviceAccountName"] == "factory-intsec-audit"
+    writer = "factory-intsec-audit-writer"
+    role = _one(docs, "Role", writer, "factory")
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["configmaps"],
+            "resourceNames": [writer],
+            "verbs": ["get", "update"],
+        }
+    ]
+    service_pod = _one(docs, "Deployment", writer, "factory")["spec"]["template"][
+        "spec"
+    ]
+    assert service_pod["serviceAccountName"] == writer
+    ingress = _one(docs, "NetworkPolicy", writer, "factory")["spec"]["ingress"]
+    assert ingress == [
+        {
+            "from": [
+                {
+                    "podSelector": {
+                        "matchLabels": {
+                            "app.kubernetes.io/name": pod["serviceAccountName"]
+                        }
+                    }
+                }
+            ],
+            "ports": [{"port": 8080, "protocol": "TCP"}],
+        }
+    ]
+    binding = _one(docs, "RoleBinding", writer, "factory")
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": writer, "namespace": "factory"}
+    ]
     assert pod["automountServiceAccountToken"] is False
     (container,) = pod["containers"]
     assert container["args"] == ["intsec-audit"]
@@ -257,6 +290,7 @@ def test_the_job_runs_weekly_with_only_the_intsec_key():
     # each admits it.
     cnp = _one(docs, "CiliumNetworkPolicy", "factory-intsec-audit", "factory")["spec"]
     assert [list(r) for r in cnp["egress"]] == [
+        ["toEndpoints", "toPorts"],
         ["toEndpoints", "toPorts"],
         ["toEndpoints", "toPorts"],
     ]

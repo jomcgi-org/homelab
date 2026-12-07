@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -315,6 +316,10 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	if check != fmt.Sprintf("sha256=%x bytes=%d", sum, len(line)) {
 		return nil, errors.New("the result line does not match its check line: a damaged copy")
 	}
+	return parseEnvelope(line, subsystem, base)
+}
+
+func parseEnvelope(line, subsystem, base string) (*Envelope, error) {
 	var raw struct {
 		Envelope
 		Records []json.RawMessage `json:"records"`
@@ -323,7 +328,7 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	if err := dec.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("the result line is not JSON: %w", err)
 	}
-	if dec.More() {
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, errors.New("the result line has trailing data")
 	}
 	env := raw.Envelope
@@ -360,22 +365,66 @@ func ParseResult(answer, subsystem, base string) (*Envelope, error) {
 	return &env, nil
 }
 
-// resultLines finds the one result line and the one check line.
+type lineCountError struct {
+	results, checks int
+	malformedMarker bool
+}
+
+func (e lineCountError) Error() string {
+	return fmt.Sprintf("the answer holds %d result and %d check lines, not one each", e.results, e.checks)
+}
+
+var checkFormat = regexp.MustCompile(`^sha256=[0-9a-f]{64} bytes=[1-9][0-9]*$`)
+
+func auditFollowup(answer, subsystem, base string) string {
+	answer = strings.TrimSpace(answer)
+	if answer == failedAnswer {
+		return ""
+	}
+	if code, ok := exitStatus(answer); ok && code != 0 {
+		return ""
+	}
+	for line := range strings.SplitSeq(answer, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == "INTSEC-REASON" {
+			return ""
+		}
+	}
+	line, check, err := resultLines(answer)
+	if counts, ok := err.(lineCountError); ok && !counts.malformedMarker && counts.results <= 1 && counts.checks <= 1 {
+		if counts.results == 1 {
+			if _, err := parseEnvelope(line, subsystem, base); err != nil {
+				return ""
+			}
+		}
+		if counts.checks == 1 && !checkFormat.MatchString(check) {
+			return ""
+		}
+		return "Copy exactly the INTSEC-RESULT and INTSEC-CHECK lines from the completed command, one of each. If unavailable, reply INTSEC-FAILED."
+	}
+	return ""
+}
+
 func resultLines(answer string) (line, check string, err error) {
-	var lines, checks []string
+	var counts lineCountError
 	for _, l := range strings.Split(answer, "\n") {
 		l = strings.TrimSpace(l)
 		if rest, ok := strings.CutPrefix(l, resultPrefix); ok {
-			lines = append(lines, rest)
-		}
-		if rest, ok := strings.CutPrefix(l, checkPrefix); ok {
-			checks = append(checks, rest)
+			counts.results++
+			line = rest
+		} else if rest, ok := strings.CutPrefix(l, checkPrefix); ok {
+			counts.checks++
+			check = rest
+		} else if fields := strings.Fields(l); len(fields) > 0 && (fields[0]+" " == resultPrefix || fields[0]+" " == checkPrefix) {
+			counts.malformedMarker = true
 		}
 	}
-	if len(lines) != 1 || len(checks) != 1 {
-		return "", "", fmt.Errorf("the answer holds %d result and %d check lines, not one each", len(lines), len(checks))
+	if counts.results != 1 || counts.checks != 1 {
+		return line, check, counts
 	}
-	return lines[0], checks[0], nil
+	if counts.malformedMarker {
+		return "", "", errors.New("malformed audit marker")
+	}
+	return line, check, nil
 }
 
 func (r *Record) check(head string) error {

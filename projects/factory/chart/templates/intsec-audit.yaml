@@ -379,6 +379,8 @@ data:
       "maxNewIssues" (int $a.maxNewIssues)
     | toPrettyJson | nindent 4 }}
 ---
+{{ include "factory.intsecWriter" (dict "name" $jobName "namespace" $jobNs "root" .) }}
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -424,6 +426,8 @@ spec:
               env:
                 - name: INTSEC_AUDIT_CONFIG
                   value: /etc/intsec-audit/config.json
+                - name: INTSEC_WRITER_URL
+                  value: {{ printf "http://%s-writer:8080" $jobName | quote }}
                 - name: INTSEC_AUDIT_RUN
                   valueFrom:
                     fieldRef:
@@ -475,7 +479,7 @@ spec:
                       path: token
 {{- if .Values.networkPolicy.cilium }}
 ---
-# The job reaches only the itsaplan api and the kagent controller.
+# The writer service fences reminder dispatches.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -505,5 +509,10 @@ spec:
         - ports:
             - port: {{ .Values.kagent.controller.service.ports.targetPort | default 8083 | quote }}
               protocol: TCP
+    - toEndpoints:
+        - matchLabels: {app.kubernetes.io/name: {{ $jobName }}-writer}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
 {{- end }}
 {{- end }}

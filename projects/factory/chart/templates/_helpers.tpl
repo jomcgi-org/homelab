@@ -185,3 +185,93 @@ broker holds the reviewer App key (HOME-294-1).
 {{- end -}}
 {{- toJson $out -}}
 {{- end }}
+
+{{- define "factory.intsecWriter" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ .name }}-writer]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ .name }}-writer, namespace: {{ .namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .name }}-writer}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ .name }}-writer}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ .name }}-writer}
+    spec:
+      serviceAccountName: {{ .name }}-writer
+      {{- include "factory.imagePullSecrets" .root | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: writer
+          image: {{ include "factory.connectorImage" .root | quote }}
+          args: ["intsec-writer", "{{ .name }}-writer"]
+          ports: [{containerPort: 8080, name: http}]
+          readinessProbe: {tcpSocket: {port: http}}
+          resources:
+            requests: {cpu: 5m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+spec:
+  selector: {app.kubernetes.io/name: {{ .name }}-writer}
+  ports: [{port: 8080, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ .name }}-writer}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ .name }}}
+      ports: [{port: 8080, protocol: TCP}]
+{{- if .root.Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: {{ .name }}-writer, namespace: {{ .namespace }}}
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: {{ .name }}-writer}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+{{- end }}
+{{- end -}}

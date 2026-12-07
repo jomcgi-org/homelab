@@ -41,12 +41,16 @@ type Tasks interface {
 	CancelTask(ctx context.Context, agent kagent.AgentRef, taskID string) (*kagent.Task, error)
 }
 
+// ReserveReminder records a bounded send and returns its release operation.
+type ReserveReminder func(context.Context, string) (func(context.Context) error, error)
+
 // Job is one run.
 type Job struct {
-	Config   Config
-	Tracker  Tracker
-	Sessions Sessions
-	Tasks    Tasks
+	RecordAttempt ReserveReminder
+	Config        Config
+	Tracker       Tracker
+	Sessions      Sessions
+	Tasks         Tasks
 	// RunID names this run (the Kubernetes Job's name). The session's
 	// request ID and the message ID derive from it.
 	RunID string
@@ -111,7 +115,7 @@ func (j *Job) Run(ctx context.Context) error {
 	for fp := range known {
 		fps = append(fps, fp)
 	}
-	answer, failure, last := j.session(ctx, deadline, j.Config.Prompt(subsystem, cursor.Head, fps))
+	answer, failure, last := j.session(ctx, deadline, subsystem, cursor.Head, j.Config.Prompt(subsystem, cursor.Head, fps))
 	var env *Envelope
 	detail := ""
 	if failure == "" {
@@ -250,22 +254,24 @@ func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, erro
 
 // session runs the audit in a fresh kagent session and returns the final
 // message or a fixed failure text, and the last task it read.
-func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string, *kagent.Task) {
+func (j *Job) session(ctx context.Context, deadline time.Time, subsystem, base, prompt string) (string, string, *kagent.Task) {
 	return SessionRun{
-		Sessions: j.Sessions, Tasks: j.Tasks,
-		Agent: kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
-		Kind:  "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
+		Sessions: j.Sessions, Tasks: j.Tasks, RecordAttempt: j.RecordAttempt,
+		Agent:    kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
+		Followup: func(answer string) string { return auditFollowup(answer, subsystem, base) }, Kind: "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
 	}.RunTask(ctx, prompt)
 }
 
-// SessionRun is one message to a fresh kagent session of one Agent, which
-// the job deletes when the turn ends. The daily INTSEC triage (HOME-86)
+// SessionRun sends a prompt and an optional format reminder to a fresh kagent session of one Agent, which
+// the job deletes when the run ends. The daily INTSEC triage (HOME-86)
 // uses it too.
 type SessionRun struct {
-	Sessions Sessions
-	Tasks    Tasks
-	Agent    kagent.AgentRef
+	RecordAttempt ReserveReminder
+	Sessions      Sessions
+	Tasks         Tasks
+	Agent         kagent.AgentRef
 	// Kind names the job in IDs, logs and failure texts ("audit").
+	Followup func(string) string // Returns a fixed format reminder or empty to finish.
 	Kind     string
 	RunID    string
 	Deadline time.Time
@@ -372,13 +378,61 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 		Parts:     []kagent.Part{{Text: prompt}},
 		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
 	}
+	answer, failure, last := s.turn(ctx, msg, false)
+	if failure != "" || s.Followup == nil {
+		return answer, failure, last
+	}
+	reminder := s.Followup(answer)
+	remaining := s.Deadline.Sub(s.Now())
+	if reminder == "" || remaining <= s.Poll || ctx.Err() != nil {
+		return answer, failure, last
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	msg.MessageID += "-format"
+	msg.Parts = []kagent.Part{{Text: reminder}}
+	next, failure, task := s.turn(retryCtx, msg, true)
+	if NotAccepted(s.Kind, failure) {
+		// Diagnose the completed turn when the reminder could not be sent.
+		return answer, "", last
+	}
+	return next, failure, task
+}
+
+func (s SessionRun) turn(ctx context.Context, msg kagent.Message, reminder bool) (string, string, *kagent.Task) {
+	ref := s.Agent
+	name := "intsec-" + s.Kind
+	var err error
 	sendBy := s.Now().Add(sendWait)
 	if s.Deadline.Before(sendBy) {
 		sendBy = s.Deadline
 	}
 	var task *kagent.Task
 	for {
-		task, err = s.Tasks.Send(ctx, ref, msg)
+		if reminder {
+			if s.RecordAttempt == nil {
+				return "", "the reminder has no writer", nil
+			}
+			sendCtx, cancel := context.WithTimeout(ctx, kagent.CoderSendTimeout)
+			release, claimErr := s.RecordAttempt(sendCtx, msg.MessageID)
+			if claimErr != nil {
+				cancel()
+				s.Log.WarnContext(ctx, name+" record reminder attempt", "error", claimErr)
+				return "", "the reminder attempt could not be recorded", nil
+			}
+			if sendCtx.Err() == nil {
+				task, err = s.Tasks.Send(sendCtx, ref, msg)
+			} else {
+				err = sendCtx.Err()
+			}
+			cancel()
+			if err := release(ctx); err != nil {
+				s.Log.WarnContext(ctx, name+" release reminder attempt", "error", err)
+				return "", "the reminder reservation could not be released", nil
+			}
+		} else {
+			task, err = s.Tasks.Send(ctx, ref, msg)
+		}
 		if err == nil && task != nil && task.ID != "" {
 			break
 		}

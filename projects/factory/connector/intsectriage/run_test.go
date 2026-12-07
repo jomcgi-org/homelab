@@ -174,7 +174,9 @@ func (s *fakeSemgrep) Ignore(_ context.Context, org, kind string, id int64, reas
 }
 
 type fakeKagent struct {
-	answer string
+	secondAnswer string
+	sends        []kagent.Message
+	answer       string
 	// claude, when set, returns the answer as a Claude harness does: a
 	// text artifact after a tool call, with no status message.
 	claude   bool
@@ -200,6 +202,10 @@ func (k *fakeKagent) ForceDeleteSession(context.Context, string) (*kagent.Sessio
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	if k.refuse {
 		return nil, kagent.ErrRejected
+	}
+	k.sends = append(k.sends, msg)
+	if len(k.sends) == 2 && k.secondAnswer != "" {
+		k.answer = k.secondAnswer
 	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
@@ -265,6 +271,9 @@ func newWorld() *world {
 
 func (w *world) job() *Job {
 	return &Job{
+		RecordAttempt: func(context.Context, string) (func(context.Context) error, error) {
+			return func(context.Context) error { return nil }, nil
+		},
 		Config: testConfig(), Tracker: w.tr, Fixes: w.fix, Semgrep: w.sg, Sessions: w.k, Tasks: w.k,
 		RunID: "intsec-triage-1", Poll: time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now: func() time.Time { return w.now },
@@ -765,5 +774,43 @@ func TestWithoutTheTokenDependabotFalsePositivesGetTheLabel(t *testing.T) {
 	}
 	if len(w.tr.labelled) != 1 || w.tr.labelled[0] != 4 || !strings.Contains(w.tr.comments[4][0].Body, "outcome=needs-dismissal") {
 		t.Fatalf("labelled %v", w.tr.labelled)
+	}
+}
+
+func TestTriageActsOnReminderAnswer(t *testing.T) {
+	w := newWorld()
+	w.k.answer = "Missing verdict"
+	w.k.secondAnswer = line(`{"issue":2,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.k.sends) != 2 || w.k.sends[0].ContextID != w.k.sends[1].ContextID || w.k.sends[0].MessageID == w.k.sends[1].MessageID || len(w.sg.ignored) != 1 {
+		t.Fatalf("sends %v, ignores %v", w.k.sends, w.sg.ignored)
+	}
+}
+
+func TestTriageLimitsRemindersToMissingResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		sends               int
+	}{
+		{"explicit failure", failedAnswer, "", 1},
+		{"bare marker", "INTSEC-TRIAGE", "", 1},
+		{"valid verdict with bare marker", line(`{"issue":2,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`) + "\nINTSEC-TRIAGE", "", 1},
+		{"malformed result", resultPrefix + "{", "", 1},
+		{"duplicate result", line() + "\n" + line(), "", 1},
+		{"still missing after reminder", "no verdict", "still no verdict", 2},
+		{"malformed reminder answer", "no verdict", resultPrefix + "{", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.k.answer, w.k.secondAnswer = tc.first, tc.second
+			if err := w.job().Run(context.Background()); err == nil {
+				t.Fatal("accepted invalid triage answer")
+			}
+			if len(w.k.sends) != tc.sends || len(w.fix.created) != 0 || len(w.sg.ignored) != 0 {
+				t.Fatalf("sends %d, fixes %d, ignores %d", len(w.k.sends), len(w.fix.created), len(w.sg.ignored))
+			}
+		})
 	}
 }

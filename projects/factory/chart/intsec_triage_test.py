@@ -199,6 +199,39 @@ def test_the_job_runs_every_15_minutes_with_its_two_itsaplan_keys():
     assert job["backoffLimit"] == 0
     pod = job["template"]["spec"]
     assert pod["serviceAccountName"] == _JOB
+    writer = "factory-intsec-triage-writer"
+    role = _one(docs, "Role", writer, "factory")
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["configmaps"],
+            "resourceNames": [writer],
+            "verbs": ["get", "update"],
+        }
+    ]
+    service_pod = _one(docs, "Deployment", writer, "factory")["spec"]["template"][
+        "spec"
+    ]
+    assert service_pod["serviceAccountName"] == writer
+    ingress = _one(docs, "NetworkPolicy", writer, "factory")["spec"]["ingress"]
+    assert ingress == [
+        {
+            "from": [
+                {
+                    "podSelector": {
+                        "matchLabels": {
+                            "app.kubernetes.io/name": pod["serviceAccountName"]
+                        }
+                    }
+                }
+            ],
+            "ports": [{"port": 8080, "protocol": "TCP"}],
+        }
+    ]
+    binding = _one(docs, "RoleBinding", writer, "factory")
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": writer, "namespace": "factory"}
+    ]
     assert pod["automountServiceAccountToken"] is False
     (container,) = pod["containers"]
     assert container["args"] == ["intsec-triage"]
@@ -226,7 +259,10 @@ def test_the_job_runs_every_15_minutes_with_its_two_itsaplan_keys():
         ],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
-    assert len(cnp["egress"]) == 3 and "ingress" not in cnp
+    assert cnp["egress"][3]["toEndpoints"] == [
+        {"matchLabels": {"app.kubernetes.io/name": writer}}
+    ]
+    assert len(cnp["egress"]) == 4 and "ingress" not in cnp
     selector = {"app.kubernetes.io/name": _JOB}
     controller = _one(docs, "CiliumNetworkPolicy", "kagent-controller", "kagent")
     assert {"k8s:io.kubernetes.pod.namespace": "factory", **selector} in [
