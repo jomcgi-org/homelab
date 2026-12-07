@@ -1211,6 +1211,7 @@ type State struct {
 	Deferred           []github.DeferredFinding     `json:"deferred,omitempty"`
 	DecisionComment    int64                        `json:"decision_comment,omitempty"` // Highest approver comment ID handled on this head.
 	GatePathsDigest    string                       `json:"gate_paths_digest,omitempty"`
+	WindowExpiry       int64                        `json:"window_expiry,omitempty"`
 	InvariantBase      string                       `json:"invariant_base,omitempty"`
 	Semgrep            *SemgrepStamp                `json:"semgrep,omitempty"`
 	Activation         *github.ActivationAssessment `json:"activation,omitempty"`

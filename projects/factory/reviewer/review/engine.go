@@ -51,6 +51,8 @@ import (
 
 // GitHub is the part of the GitHub client the reviewer uses.
 type GitHub interface {
+	Commit(context.Context, string, string, func() error) (*github.CommitDetail, error)
+	LatestPathCommit(context.Context, string, string, string) (*github.PathCommit, error)
 	GetPullRequest(ctx context.Context, repo string, number int) (*github.PullRequest, error)
 	PullRequestAppComments(ctx context.Context, repo string, number int, author string, appID int64, limit int) ([]github.AppComment, int, bool, error)
 	ListPullRequests(ctx context.Context, repo, base string) ([]github.PullRequest, bool, error)
@@ -2029,6 +2031,7 @@ type inputs struct {
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
+	windowExpiry    int64
 	issues          *IssueContext
 	goal            *GoalCheck // the head's goal check, or nil
 	semgrep         *SemgrepEvidence
@@ -3826,11 +3829,18 @@ func (e *Engine) notifyGate(ctx context.Context, b *Binding, l *slog.Logger, by 
 
 func gatePathsDigest(paths []string) string {
 	data, _ := json.Marshal(paths) // A slice of strings always marshals.
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	// A rollback must also recheck verdicts issued under the row window.
+	return fmt.Sprintf("row-window-v4-%x", sha256.Sum256(data))
 }
 
 // finish completes the check run, then shows the outcome in the PR comment.
 func (e *Engine) finish(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, o Outcome, l *slog.Logger) bool {
+	if st, ok := LoadState(o.Output.Text); o.Conclusion == ConclusionSuccess && ok && st.windowExpired(e.cfg.Now()) {
+		o.Conclusion = ConclusionFailure
+		o.Output.Title = policyWait
+		o.Output.Summary = "The row exception expired. The reviewer will recheck the invariant policy."
+		o.Comment = &CommentUpdate{Verdict: VerdictHold, Headline: policyWait, Note: o.Output.Summary}
+	}
 	o.Output.Text = recordComment(o.Output.Text, run.Text, pr.HeadSHA, o.Comment)
 	if !e.complete(ctx, b, run, o, l) {
 		return false
@@ -3929,7 +3939,7 @@ func ownedSection(st State) string {
 // unread reports that a failed read left the PR's state unknown.
 func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun, unread bool) {
 	current = run
-	if !reviewPassed(run) || strings.Contains(run.Summary, enqueuedMarker) || !containsFold(b.EnqueueAuthors, pr.Author) {
+	if !reviewPassed(run, e.cfg.Now()) || strings.Contains(run.Summary, enqueuedMarker) || !containsFold(b.EnqueueAuthors, pr.Author) || !e.queueApproval(ctx, b, pr.Number, run) {
 		return
 	}
 	key := enqueueKey(b, pr)
@@ -3959,6 +3969,10 @@ func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullReq
 		e.m.Enqueues.WithLabelValues(b.Name, "already_queued").Inc()
 		l.InfoContext(ctx, "PR already in the merge queue", "queue_state", q.MergeQueueState)
 		e.markEnqueued(ctx, b, run, "Already in the merge queue", l)
+		return
+	}
+	if !reviewPassed(run, e.cfg.Now()) {
+		current, _ = e.reconcileGate(ctx, b, pr, run)
 		return
 	}
 	state, err := e.gh.EnqueuePullRequest(ctx, b.repo(), q.NodeID, pr.HeadSHA)
