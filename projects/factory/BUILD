@@ -31,4 +31,5 @@ py_test(
         "//projects/factory-landing:front-page.md",
         "//projects/factory/reviewer:merge-authority.md",
     ],
+    deps = ["@pip//pytest"],
 )
