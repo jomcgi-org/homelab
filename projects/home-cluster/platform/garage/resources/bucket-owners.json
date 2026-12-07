@@ -12,6 +12,7 @@
   "factory-public": { "factory-public": "read", "factory": "readwrite" },
   "factory-reviewer-goal-audit": { "factory": "readwrite" },
   "grimoire-backups": { "grimoire": "readwrite" },
+  "grimoire-derivatives": { "grimoire": "readwrite" },
   "grimoire-private": { "grimoire": "readwrite" },
   "hikes": { "factory-public": "read", "hikes": "readwrite" },
   "hikes-state": { "hikes": "readwrite" },

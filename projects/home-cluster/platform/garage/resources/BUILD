@@ -15,6 +15,7 @@ exports_files(
 filegroup(
     name = "backup_resources",
     srcs = [
+        "bucket-owners.json",
         "garage_init.py",
         "network-policy.yaml",
     ],
