@@ -4,6 +4,7 @@
 The kube API route validates its bearer token. The GitHub webhook route is
 the approved exception: signed POSTs from GitHub's hook ranges only."""
 
+from copy import deepcopy
 import os
 from pathlib import Path
 import subprocess
@@ -42,8 +43,7 @@ def docs():
     }
 
 
-def test_gateway_route_namespaces(docs):
-    listeners = docs["Gateway", "edge"]["spec"]["listeners"]
+def assert_gateway_route_namespaces(listeners):
     assert listeners
     for listener in listeners:
         namespaces = listener["allowedRoutes"]["namespaces"]
@@ -60,6 +60,18 @@ def test_gateway_route_namespaces(docs):
             "factory-landing",
             "grimoire",
         }
+
+
+def test_gateway_route_namespaces(docs):
+    assert_gateway_route_namespaces(docs["Gateway", "edge"]["spec"]["listeners"])
+
+
+def test_extra_route_namespace_fails(docs):
+    listeners = deepcopy(docs["Gateway", "edge"]["spec"]["listeners"])
+    selector = listeners[-1]["allowedRoutes"]["namespaces"]["selector"]
+    selector["matchExpressions"][0]["values"].append("unassigned")
+    with pytest.raises(AssertionError):
+        assert_gateway_route_namespaces(listeners)
 
 
 def test_edge_guards(docs):
