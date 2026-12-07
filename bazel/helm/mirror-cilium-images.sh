@@ -11,7 +11,7 @@ tools_dir=bazel-bin/external
 crane=$(find -L "$tools_dir" -name crane -type f -perm /111 -print -quit)
 helm=$(find -L "$tools_dir" -name helm -type f -perm /111 -print -quit)
 lock="$cilium_dir/chart-mirror.json"
-if [[ "$on_main" == false ]] && ! git diff --quiet "$base_ref" HEAD -- "$lock"; then
+if [[ "$on_main" == false ]] && ! git diff --quiet "$base_ref" HEAD -- "$lock" "$cilium_dir/images.lock"; then
 	archive=$(mktemp -d)
 	trap 'rm -rf "$archive"' EXIT
 	python3 bazel/helm/mirror-chart.py digest --archive-out "$archive/cilium.tgz" "$lock"
