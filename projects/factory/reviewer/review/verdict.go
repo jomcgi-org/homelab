@@ -457,6 +457,9 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			session = reuseSession(in.prior.Session, pr)
 		}
 		o.Output.Text = withSession(o.Output.Text, session)
+		if in.regression.bothPassed() {
+			o.Output.Text += "\n" + regressionPublished
+		}
 		if stored, _ := LoadState(o.Output.Text); stored.Incomplete {
 			a.Incomplete = true
 		}
