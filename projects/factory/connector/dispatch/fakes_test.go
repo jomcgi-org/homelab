@@ -96,19 +96,20 @@ type fakeItsaplan struct {
 	loseComment bool
 	// resultGone fails the run in itsaplan as its result arrives, as
 	// expireExhaustedRuns can.
-	resultGone      bool
-	deferredProject *itsaplan.Project
-	deferredWrites  []string
-	deferredFail    string
-	deferredErr     error
-	deferredReceipt *itsaplan.DeferredReceipt
-	deferredReply   *itsaplan.DeferredReceipt
-	columns         []itsaplan.Column
-	moves           []fakeMove
-	issues          map[int64]*itsaplan.Issue
-	attachments     map[int64][]itsaplan.Attachment
-	attachmentErr   error
-	attachmentCalls int
+	resultGone       bool
+	deferredProject  *itsaplan.Project
+	deferredWrites   []string
+	loseRecheckPatch bool
+	deferredFail     string
+	deferredErr      error
+	deferredReceipt  *itsaplan.DeferredReceipt
+	deferredReply    *itsaplan.DeferredReceipt
+	columns          []itsaplan.Column
+	moves            []fakeMove
+	issues           map[int64]*itsaplan.Issue
+	attachments      map[int64][]itsaplan.Attachment
+	attachmentErr    error
+	attachmentCalls  int
 	// moveErr fails the next MoveIssue calls.
 	moveErr []error
 	// resultErr fails the next Result calls.

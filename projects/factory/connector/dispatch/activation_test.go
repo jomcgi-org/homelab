@@ -103,6 +103,10 @@ func (f *fakeItsaplan) UpdateIssue(_ context.Context, id int64, patch itsaplan.I
 	}
 	if patch.ClearDelegate {
 		is.DelegateUserID = nil
+		if patch.StartDate != nil && f.loseRecheckPatch {
+			f.loseRecheckPatch = false
+			return errors.New("re-check response lost after PATCH")
+		}
 	}
 	if patch.DelegateUserID != nil {
 		if f.activationDelegateErr != nil {
@@ -1642,11 +1646,12 @@ func TestActivationRecheck(t *testing.T) {
 			v.its.moveTo(1001, 2, "")
 			v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
 			v.tick(v.e)
+			v.its.loseRecheckPatch = true
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Verdict: not activated", nil)
 			tomorrow := v.clk.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 			v.poll()
 			v.poll()
-			v.tick(v.e)
+			v.poll()
 			child := v.its.issues[1001]
 			if child.StartDate != tomorrow.Format(time.DateOnly) || child.ColumnID != 5 || len(child.LabelIDs) != 1 || child.LabelIDs[0] != 8 || child.DelegateUserID != nil || child.AssigneeUserID != "" || v.its.deferredReceipt != nil {
 				t.Fatalf("scheduled child %+v", child)
@@ -1657,14 +1662,23 @@ func TestActivationRecheck(t *testing.T) {
 					datedComment = true
 				}
 			}
-			if !datedComment {
+			if v.its.loseRecheckPatch || !datedComment {
 				t.Fatal("missing dated re-check comment")
+			}
+			if verdict == "verified" {
+				v.its.deferredFail = "response"
 			}
 			v.clk.Advance(tomorrow.Sub(v.clk.Now()))
 			v.tick(v.e)
 			receipt := v.its.deferredReceipt
 			if receipt == nil || child.ColumnID != 1 || child.DelegateUserID == nil {
 				t.Fatalf("due child %+v", child)
+			}
+			if verdict == "verified" {
+				// Hold the retry until the worker has returned its verdict.
+				if _, err := v.st.DB.Exec("UPDATE outbox SET next_attempt_at=$1 WHERE dedupe_key=$2", v.clk.Now().Add(time.Hour), receipt.Key); err != nil {
+					t.Fatal(err)
+				}
 			}
 			v.its.add(receipt.RunID, "coder", 1001, "HL-1001", "Observe activation again")
 			v.its.get(receipt.RunID).run.Trigger = "delegation"
@@ -1673,6 +1687,15 @@ func TestActivationRecheck(t *testing.T) {
 				t.Fatal("re-check did not dispatch")
 			}
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Verdict: "+verdict, nil)
+			if verdict == "verified" {
+				v.poll()
+				v.poll()
+				w := v.work(1001)
+				if w.TurnAttemptID != v.latest(receipt.RunID).ID || w.SyncedAttemptID == w.TurnAttemptID {
+					t.Fatal("verified attempt should await its receipt")
+				}
+				v.clk.Advance(time.Hour)
+			}
 			for range 4 {
 				v.poll()
 			}
