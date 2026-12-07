@@ -6,7 +6,9 @@ Supported operations are git (diff, show, log), mandoline (find, goto, outline, 
 For example, retain "git diff: worked" with tags "kind:tool-usage" and "tool:git".
 All four roles should retain verified repository facts and corrections to recalled repository memories during the run.
 Use only the tag kind:repo-fact or kind:repo-correction and content "path@blob:start-end".
-Choose up to eight lines of a public source file or test. Get its Git blob ID with git rev-parse HEAD:path.
+Refresh origin/main with git fetch origin refs/heads/main:refs/remotes/origin/main before preparing a repository citation.
+Replace path with the public source file or test. Read it with git show origin/main:path and choose up to eight lines.
+Get the blob ID for those lines with git rev-parse origin/main:path.
 Hindsight verifies the blob against homelab main and retains the cited lines. Choose lines that state the fact or its correction.
 For a pending change the coder can still submit a connector code lesson. Cite the file or test and include the full pushed head. The connector retains the code lesson only after that head merges.
 Never retain credentials, private findings, task text, or Discord content.

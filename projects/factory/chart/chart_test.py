@@ -1636,6 +1636,9 @@ def test_retain_prompt_rules() -> None:
         'kind:repo-fact or kind:repo-correction and content "path@blob:start-end"'
         in prompt
     )
+    assert "git fetch origin refs/heads/main:refs/remotes/origin/main" in prompt
+    assert "git show origin/main:path" in prompt
+    assert "git rev-parse origin/main:path" in prompt
     assert "Cite the file or test and include the full pushed head" in prompt
     assert "only after that head merges" in prompt
     assert "kind:tool-usage and tool:<command>" in prompt
