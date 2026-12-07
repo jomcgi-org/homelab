@@ -68,7 +68,11 @@ Continue independent useful work while one item waits for evidence or a decision
 Record a consequential decision and its reason in the domain's
 `ARCHITECTURE.md`; keep incident evidence and unfinished actions in the issue.
 Link the source, scope and condition that would invalidate a lasting rule.
-Treat retrieved history as evidence to verify against current state.
+Treat retrieved history as evidence to verify against current state. Keep
+observed experience in Hindsight until it recurs, and stable rules in the
+repository. See
+[Factory memory](../../projects/factory/memory.md#repository-vs-hindsight) for
+the boundary, promotion rule and decay sweep.
 
 Prefer repairing the cause to adding instructions. A recurring, demonstrated
 failure can justify a scoped test or enforcement check. Review it through the

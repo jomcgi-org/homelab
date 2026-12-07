@@ -51,6 +51,46 @@ the decision model gives no answer, or when stored rows in any schema have
 another dimension. The sync then stops before the Deployment, and the running pod
 keeps serving.
 
+## Repository vs Hindsight
+
+The repository holds stable rules that code, tests or prompts can state.
+Hindsight holds observed experience that is not in the repository yet.
+
+| Store | Holds | Loaded | Cost and risk |
+|---|---|---|---|
+| Repository (`AGENTS.md`, docs, prompts, tests) | Stable conventions, architecture, tool prompts, executable checks | Every run or by deterministic lookup | Reviewed PR per change; versioned with the code |
+| Hindsight (`homelab` bank) | Observed quirks, tool failures, incident gotchas, field notes | By similarity recall (may miss) | Cheap unreviewed write; goes stale when code changes |
+
+A memory that repeats the repository adds noise. Keep facts in one place and
+move recurring lessons into the repository:
+
+```mermaid
+flowchart LR
+    Run["Agent run"] -->|connector retains lesson| Bank["Hindsight bank"]
+    Bank -->|recalled by similarity| Run
+    Bank -->|"recurs 3+ times (HOME-1902)"| Repo["Repo doc, prompt or test"]
+    Repo -->|loaded deterministically| Run
+    Bank -->|"promoted after merge"| Drop["Invalidated"]
+    Bank -->|"stale or no binding tag (HOME-1900)"| Drop
+```
+
+**Promotion.** When the same lesson recurs three or more times, promote it into
+the owning prompt, doc or test, then invalidate the old memories.
+[HOME-1902](https://factory-plan.jomcgi.dev/factory/issue/HOME-1902) adds the
+first weekly `tool-guidance` planner: it reads Mandoline metrics and
+`tool:mandoline` lessons, then proposes one edit to
+`projects/factory/chart/files/mandoline-prompt.txt`.
+[HOME-1901](https://factory-plan.jomcgi.dev/factory/issue/HOME-1901) tracks
+fixing `tool-usage` lesson retention into Hindsight. Other domains adopt the
+same loop after `tool-guidance` proves out.
+
+**Decay.** Today the auditor's `audit` tool pages only `trust:agent` facts from
+the last 24 hours (`projects/hindsight/resources/bindings.py`).
+[HOME-1900](https://factory-plan.jomcgi.dev/factory/issue/HOME-1900) extends
+`memory-audit` to sweep the whole bank on a 14-day cycle across every trust
+level. It checks cited file paths against `main` and invalidates stale facts
+and facts without a `binding:` tag.
+
 ## Memory recovery
 
 **Rollback.** Two levers, by what failed:
