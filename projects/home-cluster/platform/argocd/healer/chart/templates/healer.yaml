@@ -1,4 +1,13 @@
-{{- if .Values.healerImage }}
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+type: kubernetes.io/dockerconfigjson
+metadata:
+  name: sync-healer-imagepull
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: vaults/k8s-homelab/items/ghcr-read-permissions
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -23,6 +32,8 @@ spec:
       labels: { app: sync-healer }
     spec:
       automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: sync-healer-imagepull
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -30,7 +41,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: healer
-          image: {{ .Values.healerImage | quote }}
+          image: {{ printf "%s@%s" .Values.image.repository (required "image.digest is required" .Values.image.digest) | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -89,4 +100,3 @@ spec:
         - matchLabels: { app: sync-healer }
       toPorts:
         - ports: [{ port: "8080", protocol: TCP }]
-{{- end }}

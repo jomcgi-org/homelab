@@ -181,7 +181,8 @@ flowchart LR
   keeps it. A new revision gets a new budget.
 - **Termination scope:** in stock Argo CD, `sync` also lets the account
   terminate any operation on the enrolled apps. Joe accepted this scope
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387)).
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387),
+  [on the PR](https://github.com/jomcgi-org/homelab/pull/9455#issuecomment-7467888375)).
   The healer enforces the guard itself. Before each termination request,
   on every attempt, it reads the app again and refuses unless:
   - the operation is the same one it chose (same request and start time),
@@ -203,21 +204,28 @@ flowchart LR
 
 ### Activation and rollback
 
-The chart ships the healer off. To activate it:
+The healer runs from its own chart, `argocd/healer/chart`. Release CI
+publishes it with the healer image digest and writes the chart version back
+to `targetRevision` in `argocd/healer/deploy/application.yaml`. No values
+file pins the image. The Application `argocd-healer` is not deployed until
+activation. To activate it:
 
-1. Set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"` in
+1. Check that release CI published `argocd-healer`: `targetRevision` in
+   `healer/deploy/application.yaml` is above `0.1.0`.
+2. Set `argo-cd.configs.cm["accounts.sync-healer.enabled"]` to `"true"` in
    `values-factory.yaml` and let Argo CD sync.
-2. Create an API token for `sync-healer` and store it in the `argocd`
+3. Create an API token for `sync-healer` and store it in the `argocd`
    namespace Secret `sync-healer`, key `token`.
-3. Set `healerImage` in `values-factory.yaml` to the image that release CI
-   publishes for `//projects/home-cluster/platform/argocd/healer:image`,
-   pinned by digest.
-4. Check `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds`.
-5. Plant a stuck sync in the disposable default-project Application
-   `sync-healer-test`. Check that the healer recovers it, and that
+4. Add `healer/deploy/application.yaml` to `argocd/kustomization.yaml` in a
+   PR.
+5. Check `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds`.
+6. Plant a stuck sync in the disposable default-project Application
+   `sync-healer-test`. After the operation is 1 h old, check that the healer
+   recovers it, and that
    `argocd_healer_outcomes_total{name="sync-healer-test",outcome="recovered"}`
    increases.
 
-To roll back, clear `healerImage` and disable the account. `ArgoCDAppStuck`
-then pages for every stuck app. Revoke the token and delete the Secret when
-the healer retires. The budget PVC stays until you delete it.
+To roll back, remove `healer/deploy/application.yaml` from the
+kustomization and disable the account. `ArgoCDAppStuck` then pages for every
+stuck app. Revoke the token and delete the Secret when the healer retires.
+The budget PVC stays until you delete it.

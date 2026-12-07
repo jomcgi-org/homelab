@@ -29,6 +29,7 @@ exports_files([
 
 MANIFEST_SETS = [
     # First-party applications rendered with their deploy values.
+    "//projects/home-cluster/platform/argocd/healer/deploy:manifests/all.yaml",
     "//projects/home-cluster/platform/prometheus/resources/alert-relay/deploy:manifests/all.yaml",
     "//projects/home-cluster/platform/substrate/egress-scan/deploy:manifests/all.yaml",
     "//projects/scotland-connector/deploy:manifests/all.yaml",

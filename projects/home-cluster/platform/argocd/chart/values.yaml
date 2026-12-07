@@ -103,5 +103,3 @@ argo-cd:
           - '.metadata.annotations | select(. != null and length == 0)'
           - '.metadata.labels | select(. != null and length == 0)'
 
-# Set to the published healer image digest after provisioning its API token.
-healerImage: ""
