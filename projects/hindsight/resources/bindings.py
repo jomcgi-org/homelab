@@ -220,6 +220,23 @@ async def flag_missing_paths(items):
             item["stale_paths"] = sorted(missing - ambiguous)
 
 
+async def sweep_target(conn, facts, checks, bank, now):
+    # Reserve two days for the next daily admission and completion of its
+    # pages. This includes the planner's 30-minute processing budget.
+    cutoff = now - timedelta(days=12)
+    ordinary, catch_up = await conn.fetchrow(
+        f"""SELECT (count(*)+6)/7,
+            CASE WHEN min(coalesce(c.checked_at, f.created_at)) <= $2
+                 THEN count(*) FILTER (WHERE c.checked_at IS NULL OR c.checked_at <= $2)
+                 ELSE 0 END
+            FROM {facts} f LEFT JOIN {checks} c USING (bank_id,id)
+            WHERE f.bank_id=$1""",
+        bank,
+        cutoff,
+    )
+    return max(ordinary, catch_up)
+
+
 async def sweep(memory, bank, receipt=None, active_id=None):
     schema = '"' + (get_config().database_schema or "public").replace('"', '""') + '"'
     checks = f"{schema}.memory_audit_checks"
@@ -254,17 +271,7 @@ async def sweep(memory, bank, receipt=None, active_id=None):
             f"UPDATE {checks} SET receipt=NULL WHERE bank_id=$1 AND receipt IS NOT NULL",
             bank,
         )
-        # Live units and invalidated units are stored in separate tables.
-        # Seven successful daily runs cover the bank, leaving seven retry days.
-        target = await conn.fetchval(
-            f"""SELECT greatest((count(*)+6)/7,
-                CASE WHEN min(coalesce(c.checked_at, f.created_at)) <= now() - interval '13 days'
-                     THEN count(*) FILTER (WHERE c.checked_at IS NULL OR c.checked_at <= now() - interval '13 days')
-                     ELSE 0 END)
-                FROM {facts} f LEFT JOIN {checks} c USING (bank_id,id)
-                WHERE f.bank_id=$1""",
-            bank,
-        )
+        target = await sweep_target(conn, facts, checks, bank, datetime.now(UTC))
         rows = await conn.fetch(
             f"""
             SELECT f.id, f.text, f.context, f.tags, f.fact_type FROM {facts} f

@@ -618,3 +618,34 @@ assert "stale_paths" not in items[0]
         check=True,
         env={**deployed_env(), "PYTHONPATH": str(ROOT / "resources")},
     )
+
+
+def test_sweep_target_includes_fact_due_during_next_daily_run():
+    # Exercise the production aggregate against dated rows. Bind by name
+    # because SQLite numbers positional arguments in order of appearance.
+    code = """
+import asyncio, sqlite3
+from datetime import UTC, datetime, timedelta
+from bindings import sweep_target
+
+now = datetime(2026, 12, 7, 4, 15, tzinfo=UTC)
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE facts(bank_id text, id int, created_at text)")
+db.execute("CREATE TABLE checks(bank_id text, id int, checked_at text)")
+db.executemany("INSERT INTO facts VALUES ('homelab', ?, ?)",
+               [(i, (now - timedelta(days=20)).isoformat()) for i in range(14)])
+# Two unchecked facts fill the ordinary 14/7 quota. The third needs
+# acknowledgement before tomorrow's run has had time to finish.
+near_deadline = now - timedelta(days=13) + timedelta(minutes=1)
+db.executemany("INSERT INTO checks VALUES ('homelab', ?, ?)",
+               [(i, (near_deadline if i == 2 else now).isoformat()) for i in range(2,14)])
+class Connection:
+    async def fetchrow(self, sql, bank, cutoff):
+        return db.execute(sql, {"1": bank, "2": cutoff.isoformat()}).fetchone()
+assert asyncio.run(sweep_target(Connection(), "facts", "checks", "homelab", now)) == 3
+"""
+    subprocess.run(
+        [str(HINDSIGHT.parent / "python"), "-c", code],
+        check=True,
+        env={**deployed_env(), "PYTHONPATH": str(ROOT / "resources")},
+    )
