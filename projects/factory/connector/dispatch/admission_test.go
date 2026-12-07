@@ -1382,7 +1382,7 @@ func TestCriteriaAdmission(t *testing.T) {
 		v.tick(v.e)
 		v.held(1)
 	}
-	v.its.issues[101].Description = "Done when:\n1.\tword"
+	v.its.issues[101].Description = "Done when:\n1.     word"
 	v.tick(v.e)
 	v.held(1)
 	if reason := v.run(1).HoldReason; reason != wantReason {
@@ -1395,7 +1395,7 @@ func TestCriteriaAdmission(t *testing.T) {
 		t.Fatalf("slots with missing criteria = %d: %v", n, err)
 	}
 	v.its.criteriaEditor = ""
-	v.its.issues[101].Description = "Done when:\n1. a\n2.\tb"
+	v.its.issues[101].Description = "Done when:\n1.\tword"
 	v.tick(v.e)
 	v.held(1)
 	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {

@@ -16,7 +16,7 @@ func Parse(description string, ownership bool) []string {
 	return parse(description, ownership, false)
 }
 
-// HasAdmissionItem requires at least one item with a space-only separator.
+// HasAdmissionItem requires at least one item with non-code content.
 func HasAdmissionItem(description string) bool {
 	return len(parse(description, false, true)) > 0
 }
@@ -53,10 +53,6 @@ func parse(description string, ownership, admission bool) []string {
 		m := listItem.FindStringSubmatch(raw)
 		switch {
 		case m != nil && state == 1:
-			// The words start after the marker: m[1]+m[2] or m[3].
-			if !strings.ContainsFunc(raw[len(m[1])+len(m[2])+len(m[3]):], func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-				return nil // An item needs words; "* * *" is a thematic break.
-			}
 			width := len(m[1]) + len(m[2]) + len(m[3])
 			gap := raw[width:]
 			separator := gap[:len(gap)-len(strings.TrimLeft(gap, " \t"))]
@@ -68,13 +64,16 @@ func parse(description string, ownership, admission bool) []string {
 					content++
 				}
 			}
-			if content-width >= 5 {
+			includeItem = content-width < 5
+			if !admission && !includeItem {
 				return nil
 			}
 			if ownership && strings.ContainsRune(separator, '\t') {
 				return nil
 			}
-			includeItem = !admission || !strings.ContainsRune(separator, '\t')
+			if (includeItem || strings.TrimSpace(gap) == "") && !strings.ContainsFunc(gap, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+				return nil
+			}
 			kind := m[3]
 			if m[1] != "" {
 				if m[1] != strconv.Itoa(items+1) {
