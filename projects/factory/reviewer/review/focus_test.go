@@ -300,3 +300,24 @@ func TestFocusedClaimContentionRetries(t *testing.T) {
 	}
 	eventually(t, "retried review", func() bool { return h.taskOn(7, shaA, 1) != "" })
 }
+
+type pendingCheck struct{ GitHub }
+
+func (p pendingCheck) UpdateCheckRun(ctx context.Context, _ string, _ int64, _ github.CheckRunWrite) (*github.CheckRun, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(time.Second):
+		return nil, nil
+	}
+}
+
+func TestClaimDeadlineCancelsDispatchedCheck(t *testing.T) {
+	// The probe succeeded, then the backend disappeared. No heartbeat or
+	// worker cancellation is needed to end a pending client request.
+	e := Engine{gh: pendingCheck{}, ClaimSession: context.Background(), ClaimWriteTimeout: 20 * time.Millisecond, VerifyClaimSession: func(context.Context) error { return nil }}
+	_, err := e.updateCheckRun(context.Background(), "org/repo", 1, github.CheckRunWrite{})
+	if err != context.DeadlineExceeded {
+		t.Fatalf("pending check returned %v", err)
+	}
+}

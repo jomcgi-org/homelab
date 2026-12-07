@@ -35,6 +35,11 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- $b.namespace | default (printf "%s-review" .binding.namespace) -}}
 {{- end }}
 
+{{- define "factory.reviewerReplicas" -}}
+{{- $c := .Values.reviewer -}}
+{{- ternary 2 1 (and $c.githubStateWakeups (eq $c.goalAudit.storage "bucket") (ge (int $c.concurrency) 2)) -}}
+{{- end -}}
+
 {{- define "factory.reviewerConfig" -}}
 {{- $c := .Values.reviewer }}
 {{- $claude := eq ((.Values.agents.reviewer | default dict).harness | default "codex") "claude" }}
@@ -91,7 +96,7 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
   "metricsAddr" (printf ":%d" (int $c.metricsPort))
   "appId" (int $c.appId)
   "checkName" $c.checkName
-  "concurrency" (int $c.concurrency)
+  "concurrency" (div (int $c.concurrency) (include "factory.reviewerReplicas" . | int))
   "intervals" $c.intervals
   "ruleIds" $c.ruleIds
   "bindings" $bindings

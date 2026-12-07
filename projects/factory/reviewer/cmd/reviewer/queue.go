@@ -59,9 +59,10 @@ func combineQueues(parts []review.QueueSnapshot) review.QueueSnapshot {
 	}
 	// Independent schedulers have no global waiting position. Prefer an
 	// active worker to a cached quota or waiting observation on another pod.
-	q := review.QueueSnapshot{Waiting: []review.QueueEntry{}, QuotaHeld: []review.QueueEntry{}, Active: []review.ActiveReview{}}
+	q := review.QueueSnapshot{Complete: len(parts) > 0, Waiting: []review.QueueEntry{}, QuotaHeld: []review.QueueEntry{}, Active: []review.ActiveReview{}}
 	seen := map[review.ActiveReview]bool{}
 	for _, p := range parts {
+		q.Complete = q.Complete && p.Complete
 		q.Capacity += p.Capacity
 		if q.ObservedAt.IsZero() || p.ObservedAt.Before(q.ObservedAt) {
 			q.ObservedAt = p.ObservedAt

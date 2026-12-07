@@ -406,8 +406,15 @@ func TestClaimSurvivesContentionAndEndsWithBackend(t *testing.T) {
 		t.Cleanup(func() { c.Close() })
 		return c
 	}
-	owner := pgClaims{session(), cancel, slog.Default()}
-	peer := pgClaims{session(), cancel, slog.Default()}
+	const ttl = 2 * time.Second
+	owner, err := newPGClaims(ctx, session(), cancel, ttl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := newPGClaims(ctx, session(), cancel, ttl)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := owner.try(ctx, "org/repo", 7, "abc"); !ok {
 		t.Fatal("owner failed to claim")
 	}
@@ -419,6 +426,13 @@ func TestClaimSurvivesContentionAndEndsWithBackend(t *testing.T) {
 			t.Fatal("overlapping claim")
 		}
 	}
+	// Start a bounded write immediately before the owner loses its
+	// backend. Its peer must defer until that write's deadline has passed.
+	writeCtx, endWrite := context.WithTimeout(ctx, ttl/2)
+	defer endWrite()
+	if err := owner.renew(writeCtx); err != nil {
+		t.Fatal(err)
+	}
 	var pid int
 	if err := owner.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
 		t.Fatal(err)
@@ -427,11 +441,62 @@ func TestClaimSurvivesContentionAndEndsWithBackend(t *testing.T) {
 	if err := peer.conn.QueryRowContext(ctx, "SELECT pg_terminate_backend($1, 5000)", pid).Scan(&ended); err != nil || !ended {
 		t.Fatalf("terminate backend: %v, %v", ended, err)
 	}
+	if release, ok := peer.try(ctx, "org/repo", 7, "abc"); ok {
+		release()
+		t.Fatal("peer took over during the old write window")
+	}
+	start := time.Now()
+	for {
+		if release, ok := peer.try(ctx, "org/repo", 7, "abc"); ok {
+			if writeCtx.Err() == nil {
+				t.Fatal("takeover overlapped an admitted write")
+			}
+			release()
+			break
+		}
+		if time.Since(start) > 2*ttl {
+			t.Fatal("peer did not take over within one reconcile interval")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestExpiredClaimFencesStillConnectedOwner(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	replica := func() *pgClaims {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		p, err := newPGClaims(ctx, conn, func() {}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	owner, peer := replica(), replica()
+	if _, ok := owner.try(ctx, "org/repo", 7, "abc"); !ok {
+		t.Fatal("first claim refused")
+	}
+	// Advance database time for these rows without disconnecting the owner.
+	if _, err := db.ExecContext(ctx, "UPDATE reviewer_claim SET expires_at=clock_timestamp() WHERE owner=$1", owner.owner); err != nil {
+		t.Fatal(err)
+	}
 	release, ok := peer.try(ctx, "org/repo", 7, "abc")
 	if !ok {
-		t.Fatal("dead backend retained claim")
+		t.Fatal("stalled session blocked takeover")
 	}
-	release()
+	defer release()
+	if err := owner.renew(ctx); err == nil {
+		t.Fatal("expired owner could still send work")
+	}
 }
 
 func TestQueueAcrossReplicas(t *testing.T) {
@@ -441,5 +506,17 @@ func TestQueueAcrossReplicas(t *testing.T) {
 	q := combineQueues([]review.QueueSnapshot{{Active: []review.ActiveReview{active}, Capacity: 2}, {Waiting: []review.QueueEntry{stale, waiting}, Capacity: 2}})
 	if q.Capacity != 4 || q.InFlight != 1 || q.Active[0] != active || len(q.Waiting) != 1 || q.Waiting[0].PullRequest != 8 || q.Waiting[0].Position != 0 || q.Complete {
 		t.Fatalf("combined queue: %+v", q)
+	}
+}
+
+func TestCompleteEmptyPeerQueues(t *testing.T) {
+	parts := []review.QueueSnapshot{{Complete: true, Capacity: 6}, {Complete: true, Capacity: 6}}
+	q := combineQueues(parts)
+	if !q.Complete || q.Capacity != 12 || q.InFlight != 0 || len(q.Waiting) != 0 {
+		t.Fatalf("idle queue: %+v", q)
+	}
+	parts[1].Complete = false
+	if combineQueues(parts).Complete {
+		t.Fatal("incomplete observation reported complete")
 	}
 }

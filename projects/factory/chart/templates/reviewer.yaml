@@ -142,7 +142,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
 spec:
   # Database-backed consumers share PR claims. The polling fallback runs alone.
-  replicas: {{ ternary 2 1 (and $c.githubStateWakeups (eq $c.goalAudit.storage "bucket")) }}
+  replicas: {{ include "factory.reviewerReplicas" . }}
   strategy:
     type: Recreate
   selector:
@@ -178,7 +178,7 @@ spec:
           image: {{ include "factory.reviewerImage" . | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
           env:
-            {{- if and (include "factory.goalReasons" .) $c.githubStateWakeups (eq $c.goalAudit.storage "bucket") }}
+            {{- if and (include "factory.goalReasons" .) (gt (include "factory.reviewerReplicas" . | int) 1) }}
             - name: FACTORY_REVIEWER_QUEUE_PEERS
               value: {{ printf "%s-queue-peers" $name | quote }}
             {{- end }}
@@ -370,7 +370,7 @@ spec:
       port: {{ $c.goalReasons.port }}
       targetPort: goal-reasons
 {{- end }}
-{{- if and (include "factory.goalReasons" .) $c.githubStateWakeups (eq $c.goalAudit.storage "bucket") }}
+{{- if and (include "factory.goalReasons" .) (gt (include "factory.reviewerReplicas" . | int) 1) }}
 ---
 apiVersion: v1
 kind: Service

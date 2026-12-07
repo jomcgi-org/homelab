@@ -703,7 +703,7 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 	if run != nil {
 		link = &github.CheckRun{URL: run.URL}
 	}
-	// Retain the session's reentrant PR and head locks before the producer
+	// Retain the replica's PR and head claims before the producer
 	// releases its claim. The queued writer releases this reference after I/O.
 	release, claimed := e.claim(ctx, b, pr.Number, pr.HeadSHA)
 	if !claimed {

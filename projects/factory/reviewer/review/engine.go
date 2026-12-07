@@ -336,6 +336,7 @@ type Config struct {
 // Engine runs the reviewer.
 type Engine struct {
 	// ClaimSession stays live until the pinned backend disconnects or polling stops.
+	ClaimWriteTimeout  time.Duration
 	ClaimSession       context.Context
 	VerifyClaimSession func(context.Context) error
 	// ClaimPR is installed before polling when consuming shared database facts.
@@ -720,7 +721,13 @@ func (e *Engine) writeContext(ctx context.Context) (context.Context, func(), err
 	if e.ClaimSession == nil || ctx.Err() != nil {
 		return ctx, func() {}, ctx.Err()
 	}
-	write, cancel := context.WithCancel(ctx)
+	var write context.Context
+	var cancel context.CancelFunc
+	if e.ClaimWriteTimeout > 0 {
+		write, cancel = context.WithTimeout(ctx, e.ClaimWriteTimeout)
+	} else {
+		write, cancel = context.WithCancel(ctx)
+	}
 	stop := context.AfterFunc(e.ClaimSession, cancel)
 	done := func() { stop(); cancel() }
 	if err := e.ClaimSession.Err(); err != nil {
@@ -732,6 +739,15 @@ func (e *Engine) writeContext(ctx context.Context) (context.Context, func(), err
 		return write, done, err
 	}
 	return write, done, write.Err()
+}
+
+func (e *Engine) sendTask(ctx context.Context, agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	ctx, done, err := e.writeContext(ctx)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	return e.tasks.Send(ctx, agent, msg)
 }
 
 func (e *Engine) createCheckRun(ctx context.Context, repo string, w github.CheckRunWrite) (*github.CheckRun, error) {
@@ -2564,7 +2580,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				codeExit = "quota_wait"
 				return
 			}
-			t, err := e.tasks.Send(ctx, b.Agent, *msg)
+			t, err := e.sendTask(ctx, b.Agent, *msg)
 			sends++
 			lastSend = e.cfg.Now()
 			switch {
@@ -4155,7 +4171,12 @@ func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullReq
 		e.markEnqueued(ctx, b, run, "Already in the merge queue", l)
 		return
 	}
-	state, err := e.gh.EnqueuePullRequest(ctx, b.repo(), q.NodeID, pr.HeadSHA)
+	write, done, err := e.writeContext(ctx)
+	defer done()
+	if err != nil {
+		return nil, true
+	}
+	state, err := e.gh.EnqueuePullRequest(write, b.repo(), q.NodeID, pr.HeadSHA)
 	if err != nil {
 		e.m.Enqueues.WithLabelValues(b.Name, "error").Inc()
 		e.ghError(ctx, l, b, "enqueue", err)

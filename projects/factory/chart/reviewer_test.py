@@ -571,7 +571,12 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
     assert config["metricsAddr"] == ":9090"
     assert config["appId"] == 5758326
     assert config["checkName"] == "factory review"
-    assert config["concurrency"] == 12
+    assert config["concurrency"] == 6
+    assert (
+        config["concurrency"]
+        * _in(docs, "Deployment", "factory", "factory-reviewer")["spec"]["replicas"]
+        == 12
+    )
     assert config["bindings"] == [
         {
             "name": "homelab",

@@ -7,6 +7,10 @@
    CI got no review for hours. A head that has waited StarveAfter now starts
    before any fresher head, oldest wait first (Engine.prioritize, HOME-1728-1).
 
+   The model starts after per-PR claim acquisition. A head held by a peer
+   enters this queue only on a later successful retry. StarvedBounded
+   measures scheduling among admitted candidates on one replica.
+
    The model has one slot. The queue q holds the waiting heads in order of
    arrival. Age marks the oldest head that has not yet waited StarveAfter
    as starved, so the starved heads are always a prefix of q. A finished

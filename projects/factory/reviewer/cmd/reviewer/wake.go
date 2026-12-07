@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lib/pq"
@@ -410,44 +412,129 @@ func (p pgFacts) save(ctx context.Context, version int64) error {
 	return err
 }
 
-// Each replica pins one backend. PostgreSQL drops all its advisory locks
-// together when the process disconnects. A pooled query could unlock a
-// different backend, or accidentally reacquire another worker's lock.
+// Transaction-scoped advisory locks arbitrate acquisition. The durable deadline
+// protects operations already dispatched when PostgreSQL drops a backend.
+// Release removes the deadline only after the last local user finishes.
 type pgClaims struct {
 	conn   *sql.Conn
 	cancel context.CancelFunc
-	log    *slog.Logger
+	owner  string
+	ttl    time.Duration
+	mu     sync.Mutex
+	refs   map[string]int
 }
 
-func (p pgClaims) try(ctx context.Context, repo string, number int, head string) (func(), bool) {
-	var held []string
-	release := func() {
-		unlockCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer done()
-		for _, key := range held {
-			var ok bool
-			err := p.conn.QueryRowContext(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&ok)
-			if err != nil || !ok {
+func newPGClaims(ctx context.Context, conn *sql.Conn, cancel context.CancelFunc, ttl time.Duration) (*pgClaims, error) {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Serialize concurrent cold starts before creating the table in the
+	// reviewer-owned database.
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(1868)`); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS reviewer_claim (key text PRIMARY KEY, owner text NOT NULL, expires_at timestamptz NOT NULL)`); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM reviewer_claim WHERE expires_at <= clock_timestamp()`); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	var id [16]byte
+	rand.Read(id[:])
+	return &pgClaims{conn: conn, cancel: cancel, owner: fmt.Sprintf("%x", id), ttl: ttl, refs: map[string]int{}}, nil
+}
+
+func (p *pgClaims) renew(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	res, err := p.conn.ExecContext(ctx, `UPDATE reviewer_claim SET expires_at=clock_timestamp()+$2*interval '1 millisecond' WHERE owner=$1 AND expires_at>clock_timestamp()`, p.owner, p.ttl.Milliseconds())
+	if err == nil {
+		var n int64
+		n, err = res.RowsAffected()
+		if err == nil && n != int64(len(p.refs)) {
+			err = errors.New("reviewer claim expired")
+		}
+	}
+	if err != nil && ctx.Err() == nil {
+		p.cancel()
+	}
+	return err
+}
+
+func (p *pgClaims) drop(ctx context.Context, keys []string) {
+	for _, key := range keys {
+		p.refs[key]--
+		if p.refs[key] == 0 {
+			delete(p.refs, key)
+			if _, err := p.conn.ExecContext(ctx, `DELETE FROM reviewer_claim WHERE key=$1 AND owner=$2`, key, p.owner); err != nil {
 				p.cancel()
 				return
 			}
 		}
 	}
+}
+
+func (p *pgClaims) acquireKey(ctx context.Context, key string) (sql.Result, error) {
+	if p.refs[key] > 0 {
+		// A paused worker cannot regain a key that expired and was released
+		// or claimed by a peer while it was suspended.
+		return p.conn.ExecContext(ctx, `UPDATE reviewer_claim SET expires_at=clock_timestamp()+$3*interval '1 millisecond'
+ WHERE key=$1 AND owner=$2 AND expires_at>clock_timestamp()`, key, p.owner, p.ttl.Milliseconds())
+	}
+	// The statement releases its advisory lock at commit, so even a
+	// silent dead connection cannot keep the claim past expires_at.
+	return p.conn.ExecContext(ctx, `INSERT INTO reviewer_claim AS c (key,owner,expires_at)
+            SELECT $1::text,$2::text,clock_timestamp()+$3*interval '1 millisecond'
+            WHERE pg_try_advisory_xact_lock(hashtextextended($1,0))
+            ON CONFLICT (key) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
+            WHERE (c.owner=$2 AND c.expires_at>clock_timestamp()) OR (c.owner<>$2 AND c.expires_at<=clock_timestamp())`, key, p.owner, p.ttl.Milliseconds())
+}
+
+func (p *pgClaims) try(ctx context.Context, repo string, number int, head string) (func(), bool) {
+	sessionCtx := ctx
+	ctx, done := context.WithTimeout(ctx, min(p.ttl/4, 5*time.Second))
+	defer done()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var held []string
 	for _, key := range []string{fmt.Sprintf("reviewer/%s/pr/%d", strings.ToLower(repo), number), "reviewer/" + strings.ToLower(repo) + "/head/" + head} {
-		var ok bool
-		err := p.conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&ok)
+		res, err := p.acquireKey(ctx, key)
 		if err != nil {
-			p.log.Error("reviewer claim session failed")
 			p.cancel()
 			return nil, false
 		}
-		if !ok {
-			release()
+		n, err := res.RowsAffected()
+		if err != nil {
+			p.cancel()
+			return nil, false
+		}
+		if n == 0 {
+			if p.refs[key] > 0 {
+				p.cancel()
+			}
+			p.drop(ctx, held)
 			return nil, false
 		}
 		held = append(held, key)
+		p.refs[key]++
 	}
-	return release, true
+	return func() {
+		// On shutdown the last RPC may have been cancelled in flight. Leave
+		// its handover deadline in place even if the database is reachable.
+		if sessionCtx.Err() != nil {
+			return
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		release, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer done()
+		p.drop(release, held)
+	}, true
 }
 
 // runGitHubState replaces Engine.Run when webhook wakeups are on.
@@ -460,6 +547,11 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	if err != nil || endpoint.Host == "" {
 		return errors.New("invalid reviewer database URL")
 	}
+	claimDB, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return errors.New("open reviewer claim database")
+	}
+	defer claimDB.Close()
 	endpoint.Path = "/factory_connector"
 	dsn = endpoint.String()
 	db, err := sql.Open("postgres", dsn)
@@ -470,7 +562,7 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	db.SetMaxOpenConns(3)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	conn, err := db.Conn(ctx)
+	conn, err := claimDB.Conn(ctx)
 	if err != nil {
 		return errors.New("open reviewer claim session")
 	}
@@ -480,17 +572,16 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d; SET tcp_keepalives_count = 2", seconds, seconds)); err != nil {
 		return errors.New("configure reviewer claim session")
 	}
-	eng.ClaimSession = ctx
-	eng.VerifyClaimSession = func(_ context.Context) error {
-		probe, done := context.WithTimeout(ctx, 5*time.Second)
-		defer done()
-		if err := conn.PingContext(probe); err != nil {
-			cancel()
-			return err
-		}
-		return nil
+	// A peer waits one lease after backend loss. Bound each outbound call
+	// to half a lease, measured from before renewal, leaving time to drain.
+	ttl := min(poll/2, 3*time.Minute)
+	claims, err := newPGClaims(ctx, conn, cancel, ttl)
+	if err != nil {
+		return errors.New("initialize reviewer claims")
 	}
-	claims := pgClaims{conn, cancel, log}
+	eng.ClaimSession = ctx
+	eng.ClaimWriteTimeout = ttl / 2
+	eng.VerifyClaimSession = claims.renew
 	// A worker can be cancelled while retaining a claim for its comment.
 	// Only failure of the shared session should stop all workers.
 	eng.ClaimPR = func(_ context.Context, repo string, number int, head string) (func(), bool) {
@@ -498,7 +589,7 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	}
 	// Detect a lost backend even while a worker runs between polling passes.
 	go func() {
-		interval := min(poll/4, 5*time.Second)
+		interval := min(ttl/4, 5*time.Second)
 		heartbeat := time.NewTicker(max(interval, time.Millisecond))
 		defer heartbeat.Stop()
 		for {
@@ -506,8 +597,12 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 			case <-ctx.Done():
 				return
 			case <-heartbeat.C:
-				probe, done := context.WithTimeout(ctx, 5*time.Second)
-				err := conn.PingContext(probe)
+				probe, done := context.WithTimeout(ctx, min(ttl/4, 5*time.Second))
+				// Cancel workers independently if a stalled backend or claim
+				// mutex delays the renewal goroutine.
+				watchdog := context.AfterFunc(probe, cancel)
+				err := claims.renew(probe)
+				watchdog()
 				done()
 				if err != nil {
 					cancel()

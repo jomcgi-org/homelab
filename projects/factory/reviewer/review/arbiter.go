@@ -685,7 +685,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 			// The same message ID and bytes on each send: kagent answers a
 			// repeat with the task of the first.
 			sends++
-			next, err = e.tasks.Send(ctx, a.Agent, msg)
+			next, err = e.sendTask(ctx, a.Agent, msg)
 			if errors.Is(err, kagent.ErrNotAccepted) || errors.Is(err, kagent.ErrRejected) || errors.Is(err, kagent.ErrTaskNotFound) {
 				e.kagentError(ctx, l, b, "arbiter_send", err)
 				return unavailable("rejected")
@@ -752,6 +752,11 @@ func (e *Engine) releaseArbiter(ctx context.Context, l *slog.Logger, b *Binding,
 	}
 	cctx, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer done()
+	cctx, finish, err := e.writeContext(cctx)
+	defer finish()
+	if err != nil {
+		return
+	}
 	if _, err := e.tasks.CancelTask(cctx, e.cfg.Arbiter.Agent, t.ID); err != nil {
 		e.kagentError(ctx, l, b, "arbiter_cancel", err)
 	}
