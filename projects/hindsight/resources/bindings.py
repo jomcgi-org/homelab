@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from collections import defaultdict, deque
 from threading import Lock
@@ -134,6 +135,14 @@ def prepare_retain(arguments, binding):
             raise ToolError("Expected a list of tags") from exc
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         raise ToolError("Expected a list of tags")
+    kinds = [tag for tag in tags if tag.startswith("kind:")]
+    tools = [tag for tag in tags if tag.startswith("tool:")]
+    if (
+        kinds != ["kind:tool-usage"]
+        or len(tools) != 1
+        or not re.fullmatch(r"tool:[a-z][a-z0-9-]{0,31}", tools[0])
+    ):
+        raise ToolError("Direct retain requires kind:tool-usage and one tool name")
     tags = [
         tag
         for tag in tags

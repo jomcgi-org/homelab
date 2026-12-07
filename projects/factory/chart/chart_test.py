@@ -1627,9 +1627,15 @@ def test_memory_stays_off_the_review_binding() -> None:
 
 def test_retain_prompt_rules() -> None:
     prompt = " ".join((_CHART_DIR / "files/retain-prompt.txt").read_text().split())
-    assert "retain reusable tool behaviour and what worked" in prompt
-    assert "repository facts verified against a named file or test" in prompt
-    assert "evidence-backed corrections to recalled memories" in prompt
+    assert "direct retain for reusable tool behaviour and what worked" in prompt
+    assert (
+        "Keep repository facts and corrections to repository facts on the coder's connector lesson path"
+        in prompt
+    )
+    assert "Cite the file or test and include the full pushed head" in prompt
+    assert "only after that head merges" in prompt
+    assert "kind:tool-usage and tool:<command>" in prompt
+    assert "evidence-backed corrections to recalled tool lessons" in prompt
     assert (
         "Never retain credentials, private findings, task text, or Discord content."
         in prompt
