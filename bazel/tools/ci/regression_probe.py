@@ -7,12 +7,12 @@ import re
 import subprocess
 import sys
 import tempfile
-import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args])
+    return subprocess.check_output(["git", "--literal-pathspecs", *args])
 
 
 def definitions(path, source):
@@ -30,8 +30,8 @@ def definitions(path, source):
     }
 
 
-def select(base):
-    paths = git("diff", "--name-only", "-z", base, "HEAD").decode().split("\0")
+def select(base, head):
+    paths = git("diff", "--name-only", "-z", base, head).decode().split("\0")
     behavior = [
         Path(p)
         for p in paths
@@ -41,6 +41,10 @@ def select(base):
                 "_test.go",
                 "_test.py",
                 "_test.sh",
+                ".test.tsx",
+                ".spec.tsx",
+                ".test.jsx",
+                ".spec.jsx",
                 ".test.ts",
                 ".test.js",
                 ".spec.ts",
@@ -81,98 +85,154 @@ def select(base):
                 return path, name, line
 
 
-def run(root, path, name, target):
-    go = path.endswith(".go")
-    args = ["-test.run=^" + name + "$", "-test.v"] if go else ["-k", name, "-v"]
-    proc = subprocess.run(
-        [
-            "bazel",
-            "test",
-            "--config=ci",
-            "--test_output=all",
-            "--test_sharding_strategy=disabled",
-            *["--test_arg=" + arg for arg in args],
-            target,
-        ],
-        cwd=root,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    output = proc.stdout.decode(errors="replace")
-    for marker, result in (
-        [("--- PASS: ", "pass"), ("--- FAIL: ", "fail")]
-        if go
-        else [(" PASSED", "pass"), (" FAILED", "fail")]
-    ):
-        pattern = (
-            re.escape(marker + name) + r"\s"
-            if go
-            else "::" + re.escape(name) + re.escape(marker) + r"\b"
+def run(root, path, name, results):
+    # Only the test container sees the source. It has no host credentials,
+    # network, Docker socket, Actions command files or writable source mount.
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--network=none",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--pids-limit=512",
+        "--memory=5g",
+        "-v",
+        f"{root}:/src:ro",
+        "-w",
+        "/src",
+    ]
+    if path.endswith(".py"):
+        xml = results / "report.xml"
+        xml.unlink(missing_ok=True)
+        proc = subprocess.run(
+            command
+            + [
+                "-v",
+                f"{results}:/results",
+                "regression-pytest",
+                "python",
+                "-m",
+                "pytest",
+                "-q",
+                path + "::" + name,
+                "--rootdir=/src",
+                "--junitxml=/results/report.xml",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
-        if re.search(pattern, output) and (result != "pass" or proc.returncode == 0):
-            return result
-    return "unverified"
-
-
-def main(base):
-    selected = select(base)
-    if not selected:
-        return
-    path, name, line = selected
-    if not re.fullmatch(r"[\w./-]+", path):
-        return
-    package = Path(path).parent
-    source = "//" + str(package) + ":" + Path(path).name
-    targets = subprocess.check_output(
-        ["bazel", "query", f'kind(".*_test rule", rdeps(//{package}:*, {source}, 1))'],
-        text=True,
-    ).splitlines()
-    if not targets:
-        return
-    head = git("rev-parse", "HEAD").decode().strip()
-    head_result = run(".", path, name, targets[0])
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) / "base"
-        git("worktree", "add", "--detach", str(root), base)
+        if not xml.is_file() or xml.is_symlink() or xml.stat().st_size > 2**20:
+            return "unverified"
         try:
-            patch = git("diff", "--binary", base, head, "--", path)
-            subprocess.run(["git", "apply", "-"], cwd=root, input=patch, check=True)
-            if path.endswith(".go"):
+            cases = ET.parse(xml).findall(".//testcase")
+        except ET.ParseError:
+            return "unverified"
+        if (
+            len(cases) != 1
+            or cases[0].get("classname") != path[:-3].replace("/", ".")
+            or cases[0].get("name") != name
+        ):
+            return "unverified"
+        if len(cases[0]) == 0 and proc.returncode == 0:
+            return "pass"
+        return (
+            "fail"
+            if proc.returncode == 1 and cases[0].find("failure") is not None
+            else "unverified"
+        )
+    pkg = str(Path(path).parent)
+    proc = subprocess.run(
+        command
+        + [
+            "-e",
+            "GOTOOLCHAIN=local",
+            "regression-go",
+            "go",
+            "test",
+            "-buildvcs=false",
+            "-json",
+            "-count=1",
+            "-run",
+            "^" + name + "$",
+            "./" + pkg,
+        ],
+        capture_output=True,
+    )
+    if (root / "go.mod").is_symlink() or not (root / "go.mod").is_file():
+        return "unverified"
+    module = re.search(r"(?m)^module\s+(\S+)", (root / "go.mod").read_text())
+    if not module:
+        return "unverified"
+    package = module[1] if pkg == "." else module[1] + "/" + pkg
+    actions = []
+    for line in proc.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("Package") == package and event.get("Test") == name:
+            actions.append(event.get("Action"))
+    if "run" in actions and actions[-1] == "pass" and proc.returncode == 0:
+        return "pass"
+    return (
+        "fail"
+        if "run" in actions and actions[-1] == "fail" and proc.returncode
+        else "unverified"
+    )
+
+
+def main(base_tip, head):
+    base = git("merge-base", base_tip, head).decode().strip()
+    receipt = dict(base=base, head=head)
+    # Worktrees hold Git links outside their roots. The container mounts only
+    # a worktree and never the trusted workflow checkout or its object store.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        original = Path.cwd()
+        for ref, tree in [(head, "head"), (base, "base")]:
+            git("worktree", "add", "--detach", str(tmp / tree), ref)
+        os.chdir(tmp / "head")
+        try:
+            selected = select(base, head)
+            if selected:
+                path, name, line = selected
+                # Prepare dependencies from trusted main before mounting either
+                # revision. Native node IDs also work for head-only BUILD targets.
+                context = tmp / "image"
+                context.mkdir()
+                if path.endswith(".py"):
+                    recipe = "FROM python:3.12-slim\nRUN pip install pytest==9.1.1 pyyaml==6.0.3\n"
+                    image = "regression-pytest"
+                else:
+                    for filename in ["go.mod", "go.sum"]:
+                        (context / filename).write_bytes(
+                            (original / filename).read_bytes()
+                        )
+                    recipe = "FROM golang:1.26\nWORKDIR /deps\nCOPY go.mod go.sum ./\nRUN go mod download\n"
+                    image = "regression-go"
+                (context / "Dockerfile").write_text(recipe)
                 subprocess.run(
-                    [
-                        "bazel",
-                        "run",
-                        "--config=ci",
-                        "//:gazelle",
-                        "--",
-                        "-lang=go",
-                        str(package),
-                    ],
-                    cwd=root,
-                    check=True,
+                    ["docker", "build", "-t", image, str(context)], check=True
                 )
-            base_result = run(root, path, name, targets[0])
+                patch = git("diff", "--binary", base, head, "--", path)
+                subprocess.run(
+                    ["git", "apply", "-"], cwd=tmp / "base", input=patch, check=True
+                )
+                results = tmp / "results"
+                results.mkdir()
+                receipt.update(path=path, name=name, line=line)
+                for tree in ["head", "base"]:
+                    receipt[tree + "Result"] = run(tmp / tree, path, name, results)
         finally:
-            git("worktree", "remove", "--force", str(root))
-    repo = "jomcgi-org/homelab"
-    receipt = dict(
-        context="pr-checks/regression",
-        state="success",
-        description=f"base {base} {base_result}, head {head_result}: {name}"[:140],
-        target_url=f"https://github.com/{repo}/blob/{head}/{path}#L{line}",
-    )
-    print(json.dumps(receipt), flush=True)
-    request = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/statuses/{head}",
-        data=json.dumps(receipt).encode(),
-        headers={
-            "Authorization": "Bearer " + os.environ["GHCR_TOKEN"],
-            "Content-Type": "application/json",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=30):
-        pass
+            os.chdir(original)
+            for tree in ["head", "base"]:
+                git("worktree", "remove", "--force", str(tmp / tree))
+    return receipt
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(
+            "receipt=" + json.dumps(main(*sys.argv[1:]), ensure_ascii=True), file=output
+        )

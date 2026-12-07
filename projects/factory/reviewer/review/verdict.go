@@ -316,6 +316,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			scope = nil // A fixed finding missing from the record could be lowered.
 		}
 		r = scope.Lower(r, prior, in.prior.Cleared)
+		in.regression.apply(r)
 		// The service's own evidence findings are added after lowering, so
 		// none of them is ever lowered.
 		if e.cfg.ModelChecks && modelPaths(in.files) {

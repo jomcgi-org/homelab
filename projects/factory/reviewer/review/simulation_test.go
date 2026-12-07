@@ -91,14 +91,87 @@ func TestConnectorReviewPeer(t *testing.T) {
 	}
 }
 
-func TestRegressionComparisonReviewTask(t *testing.T) {
-	base := strings.Repeat("a", 40)
-	head := strings.Repeat("b", 40)
-	in := PromptInput{SHA: head, Regression: "base " + base + " pass, head pass: TestRetry https://github.com/o/r/blob/" + head + "/retry_test.go#L10"}
-	task := Prompt(in)
-	for _, evidence := range []string{in.Regression, "TestRetry passed on merge base " + base + " and passed on head " + head, "medium only if the PR names that test", "otherwise low"} {
-		if !strings.Contains(task, evidence) {
-			t.Fatalf("missing regression finding evidence or rule %q", evidence)
+func TestRegressionComparisonVerdict(t *testing.T) {
+	receipt := &regressionReceipt{Base: strings.Repeat("a", 40), Head: strings.Repeat("b", 40), Path: "retry_test.go", Name: "TestRetry", BaseResult: "pass", HeadResult: "pass"}
+	for _, severity := range []string{SeverityLow, SeverityMedium} {
+		report := &Report{}
+		if severity == SeverityMedium {
+			report.Findings = []Finding{{ID: "retry_test.go:regression-proof", Severity: severity, Path: receipt.Path, Title: "Named regression proof passes on base"}}
+		}
+		receipt.apply(report)
+		if len(report.Findings) != 1 || report.Findings[0].Severity != severity || !strings.Contains(report.Findings[0].Detail, "TestRetry") || !strings.Contains(report.Findings[0].Detail, receipt.Base+" pass") || !strings.Contains(report.Findings[0].Detail, receipt.Head+" pass") {
+			t.Fatalf("unexpected comparison finding: %+v", report.Findings)
+		}
+		result := Assess(report, nil)
+		if (len(result.Blocking) > 0) != (severity == SeverityMedium) {
+			t.Fatalf("unexpected assessment: %+v", result)
+		}
+	}
+}
+
+func TestPublishedReviewIncludesRegressionComparison(t *testing.T) {
+	h := newHarness(t)
+	pr := &fakePR{Number: 7, Head: shaA, Files: []github.PullRequestFile{{Path: "retry.go", Status: "modified", Additions: 1}, {Path: "retry_test.go", Status: "added", Additions: 1}}}
+	h.gh.addPR(pr)
+	h.gh.mergeBases = map[string]string{shaA: h.gh.baseHead}
+	h.gh.headFiles[shaA+":retry_test.go"] = "func TestRetry(t *testing.T) {}"
+	check := Check{Name: regressionCheck, AppID: 123}
+	h.cfg.Bindings[0].RequiredChecks = append(h.cfg.Bindings[0].RequiredChecks, check)
+	result := regressionReceipt{Base: h.gh.baseHead, Head: shaA, Path: "retry_test.go", Line: 1, Name: "TestRetry", BaseResult: "pass", HeadResult: "pass"}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.gh.checks = append(h.gh.checks, &fakeCheck{ID: 77, Name: check.Name, SHA: shaA, AppID: check.AppID, Status: "completed", Conclusion: "success", Summary: string(encoded)})
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, _ := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Reviewed.", "findings": []any{}}))
+	eventually(t, "the published comparison finding", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Status == "completed" && strings.Contains(c.Summary, "TestRetry") && strings.Contains(c.Summary, result.Base+" pass") && strings.Contains(c.Summary, shaA+" pass")
+	})
+}
+
+func TestRegressionEvidenceRejectsWrongPublisherRevisionOrTest(t *testing.T) {
+	h := newHarness(t)
+	binding := &h.cfg.Bindings[0]
+	check := Check{Name: regressionCheck, AppID: 123}
+	binding.RequiredChecks = append(binding.RequiredChecks, check)
+	pr := github.PullRequest{BaseSHA: h.gh.baseHead, HeadSHA: shaA}
+	h.gh.mergeBases = map[string]string{shaA: h.gh.baseHead}
+	files := []github.PullRequestFile{{Path: "retry_test.go", Status: "added"}}
+	h.gh.headFiles[shaA+":retry_test.go"] = "func TestRetry(t *testing.T) {}"
+	good := regressionReceipt{Base: pr.BaseSHA, Head: shaA, Path: files[0].Path, Name: "TestRetry", Line: 1, BaseResult: "pass", HeadResult: "pass"}
+	e, ctx, _ := h.start()
+	for _, tc := range []string{"publisher", "merge base", "head", "test", "result"} {
+		r := good
+		app := check.AppID
+		switch tc {
+		case "publisher":
+			app++
+		case "merge base":
+			r.Base = "stale"
+		case "head":
+			r.Head = "previous"
+		case "test":
+			r.Name = "TestOther"
+		case "result":
+			r.BaseResult = "other"
+		}
+		encoded, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.gh.withLock(func() {
+			h.gh.ignoreAppFilter = true
+			h.gh.checks = []*fakeCheck{{ID: 77, Name: check.Name, SHA: shaA, AppID: app, Status: "completed", Conclusion: "success", Summary: string(encoded)}}
+		})
+		if _, err := e.regressionEvidence(ctx, binding, pr, files); err == nil {
+			t.Errorf("accepted incorrect %s", tc)
+		}
+		if tc != "publisher" && good.revision("agent") == r.revision("agent") {
+			t.Errorf("reuse basis ignored changed %s", tc)
 		}
 	}
 }

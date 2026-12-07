@@ -1,0 +1,56 @@
+name: Regression comparison
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+permissions: {}
+jobs:
+  pr-checks:
+    name: pr-checks / regression comparison
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    outputs:
+      receipt: ${{ steps.compare.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: compare
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          python3 -I bazel/tools/ci/regression_probe.py "$BASE_SHA" "$HEAD_SHA"
+  publish:
+    needs: pr-checks
+    runs-on: ubuntu-24.04
+    environment: regression-publisher
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.REGRESSION_APP_ID }}
+          private-key: ${{ secrets.REGRESSION_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          RECEIPT: ${{ needs.pr-checks.outputs.receipt }}
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          script: |
+            await github.rest.checks.create({
+              ...context.repo,
+              name: "pr-checks/regression",
+              head_sha: context.payload.pull_request.head.sha,
+              status: "completed",
+              conclusion: "success",
+              output: {title: "Regression comparison", summary: process.env.RECEIPT},
+            })

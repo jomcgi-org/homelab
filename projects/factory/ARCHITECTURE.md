@@ -1639,3 +1639,28 @@ and triage runs receive their criteria before returning results. The connector
 checks proposal format and triage actions as it processes those results and
 records the failed ID in the run and reports its reason to the tracker. Add a matching result check
 in `connector/dispatch/planner.go` when adding a scheduled-role criterion.
+
+### Regression comparison publisher
+
+The Regression comparison workflow runs the base branch's driver for pull
+requests into main. Its pr-checks job mounts each revision read-only in a
+network-disabled container. Python runs the changed node directly, including
+when its Bazel registration exists only on the head. A separate GitHub-hosted
+job publishes the result to the head. It checks out no repository content.
+
+The factory App cannot write GitHub workflows. Once this revision is on main,
+a workflow-authorized maintainer installs an exact copy of
+`projects/factory/reviewer/regression-comparison.workflow.yml` at
+`.github/workflows/regression-comparison.yml` through reviewed delivery.
+Verify the two files with `cmp` before enabling the binding.
+
+Before enabling the publisher, the delivery owner installs a dedicated GitHub
+App with Checks write access to this repository. Restrict the
+`regression-publisher` GitHub environment to the main branch. Store the App
+ID in its `REGRESSION_APP_ID` variable and the private key in its
+`REGRESSION_APP_PRIVATE_KEY` secret. Keep the key exclusive to this publisher.
+After the first completed comparison, add `pr-checks/regression` and its
+numeric `appId` to the homelab reviewer binding's `requiredChecks` through
+GitOps. Verify a pass/pass check and the corresponding named finding on the
+same PR head. To revert, remove this required check before disabling the
+workflow and revoking its key. Existing check runs remain on their commits.
