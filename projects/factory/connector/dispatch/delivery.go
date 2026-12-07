@@ -580,9 +580,18 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 					}
 				}
 				if todo := assessmentColumn(project.Columns, "unstarted"); a.ActivationVerdict == "verified" && todo != nil && issue.ColumnID == todo.ID && delegate != "" && activationDelegateID(issue) == delegate {
-					var matched bool
-					if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(recheck_run=$2,false) FROM activation_followup WHERE issue_id=$1`, wi.IssueID, r.ID).Scan(&matched); err != nil {
+					var matched, pending bool
+					if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(f.recheck_run=$2,false),
+                        f.recheck_run IS NULL AND EXISTS (
+                            SELECT 1 FROM outbox o WHERE o.dedupe_key='deferred/' || f.issue_id::text || '/' || f.recheck_date::text
+                            AND o.delivered_at IS NULL AND o.abandoned_at IS NULL)
+                        FROM activation_followup f WHERE f.issue_id=$1`, wi.IssueID, r.ID).Scan(&matched, &pending); err != nil {
 						return nil, err
+					}
+					// The tracker can dispatch before its receipt reaches the outbox.
+					// Leave this attempt unsynced until the receipt settles.
+					if pending {
+						return nil, nil
 					}
 					if matched {
 						recheckTodo = todo.ID
