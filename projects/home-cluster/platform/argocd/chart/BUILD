@@ -59,3 +59,12 @@ go_test(
         "@in_gopkg_yaml_v3//:yaml_v3",
     ],
 )
+
+go_test(
+    name = "chart_test",
+    srcs = ["admission_test.go"],
+    deps = [
+        "@com_github_google_cel_go//cel:go_default_library",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)
