@@ -75,7 +75,8 @@ var promptFingerprint = sync.OnceValue(func() string {
 // and that later head resumed in the earlier session.
 func fingerprintInputs() []PromptInput {
 	first := PromptInput{
-		Repo: "o/r", Number: 1, Base: "main", SHA: "a", Title: "t", Body: "b", Rules: &Rules{Commit: "fingerprint"}, Attempt: 1, CheckName: "c",
+		Regression: "TestRegression (test.go): merge base a pass, head b pass.",
+		Repo:       "o/r", Number: 1, Base: "main", SHA: "a", Title: "t", Body: "b", Rules: &Rules{Commit: "fingerprint"}, Attempt: 1, CheckName: "c",
 		// A .sql file reaches the row-security checklist (changesSQL).
 		Files: []github.PullRequestFile{{Path: "m.sql", Status: "added", Additions: 1}},
 	}
@@ -178,7 +179,7 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 		b = b.interdiffBinding()
 	}
 	revision := e.promptRevision(ctx, b, l)
-	basis := reviewBasis(b, pr, comments, rules, revision, e.cfg.ModelChecks)
+	basis := reviewBasis(b, pr, comments, rules, in.regression.revision(revision), e.cfg.ModelChecks)
 	if basis == "" {
 		return notReusedInputs
 	}
@@ -201,7 +202,7 @@ func (e *Engine) reusable(ctx context.Context, b *Binding, pr github.PullRequest
 			}
 			return false
 		})
-		if len(decisions) == 0 || reviewBasis(b, pr, kept, rules, revision, e.cfg.ModelChecks) != p.Basis {
+		if len(decisions) == 0 || reviewBasis(b, pr, kept, rules, in.regression.revision(revision), e.cfg.ModelChecks) != p.Basis {
 			return notReusedInputs
 		}
 	}

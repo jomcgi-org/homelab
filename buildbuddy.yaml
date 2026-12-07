@@ -310,6 +310,7 @@ actions:
           elif [[ "${GIT_BRANCH:-}" =~ ^gh-readonly-queue/ ]] || [ "${GIT_PR_NUMBER:-0}" = "0" ]; then
             bazel test //... --config=ci
           else
+            python3 bazel/tools/ci/regression_probe.py "$base_ref"
             ./bazel/tools/ci/local-affected-test.sh "$base_ref"
           fi
 

@@ -2127,6 +2127,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 
 // inputs are what a review is judged with, read before its task is sent.
 type inputs struct {
+	regression      *regressionReceipt
 	roleChecks      []acceptance.Criterion
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
@@ -2417,6 +2418,15 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}
 				continue
 			}
+		}
+		if in.regression == nil {
+			comparison, err := e.regressionEvidence(ctx, b, pr, in.files)
+			if err != nil {
+				l.WarnContext(ctx, "waiting for verified regression evidence", "error", err)
+				e.recordProgress(ctx, b, run, in.gate, rec, "Waiting for verified regression evidence.", l)
+				return
+			}
+			in.regression = comparison
 		}
 		if rec.ID == "" && in.reuse == nil && !reuseTried {
 			// Only a head's first attempt may keep the earlier code review.
@@ -3704,7 +3714,7 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		return nil, err
 	}
 	in.promptVersions, in.decisionComment = decisionPrompt(b, pr, comments)
-	in.basis = reviewBasis(b, pr, comments, rules, e.promptRevision(ctx, b, l), e.cfg.ModelChecks)
+	in.basis = reviewBasis(b, pr, comments, rules, in.regression.revision(e.promptRevision(ctx, b, l)), e.cfg.ModelChecks)
 	cited := e.citedEvidence(ctx, b, pr, l)
 	interdiff, err := e.interdiff(ctx, b, pr, in, l)
 	if err != nil {
@@ -3732,6 +3742,7 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		Comments: comments, DroppedComments: dropped, Cited: cited, Commits: &commits, Gate: in.gate, Attempt: attempt,
 		InvariantScopes: in.invariantScopes, InvariantBase: in.invariantBase, CheckName: e.cfg.CheckName, Semgrep: in.semgrep,
 	}
+	pin.Regression = in.regression.detail()
 	text, scopeName := Prompt(pin), pin.ReviewScope()
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("review.scope", scopeName))
 	id, contextID := AttemptMessageID(repo, pr.Number, pr.HeadSHA, run.ID, attempt), ""

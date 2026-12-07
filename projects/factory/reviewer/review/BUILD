@@ -35,6 +35,7 @@ go_library(
         "prompt.go",
         "provenance.go",
         "queue.go",
+        "regression.go",
         "report.go",
         "reuse.go",
         "rounds.go",
