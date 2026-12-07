@@ -226,6 +226,7 @@ spec:
             capabilities:
               drop: [ALL]
           volumeMounts:
+            - {name: row-history, mountPath: /var/cache/row-history}
             {{- if ne $c.goalAudit.storage "bucket" }}
             - name: goal-audit
               mountPath: /var/lib/factory-reviewer
@@ -277,6 +278,8 @@ spec:
             - {name: model-work, mountPath: /tmp}
         {{- end }}
       volumes:
+        - name: row-history
+          emptyDir: {sizeLimit: 2Gi}
         {{- if $c.modelChecks }}
         - name: model-work
           emptyDir: {sizeLimit: 64Mi}

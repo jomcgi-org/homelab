@@ -66,7 +66,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 	gated := "REVIEW.md,**/REVIEW.md,.github/CODEOWNERS,projects/factory/reviewer/config/**," +
 		"projects/factory/reviewer/review/report.go,projects/factory/reviewer/review/gate.go," +
 		"projects/factory/reviewer/review/rules.go,projects/factory/reviewer/review/issues.go,projects/factory/broker/config/**," +
-		"projects/factory/reviewer/review/verdict.go," +
+		"projects/factory/reviewer/row_history.py,projects/factory/reviewer/image/**,projects/factory/reviewer/review/verdict.go," +
 		"projects/factory/reviewer/review/verdict_boundary_test.go,projects/factory/chart/gate/**," +
 		".bazelrc,.bazelignore,bazel/tools/pytest/**," +
 		"projects/factory/reviewer/review/authorapproved.go," +

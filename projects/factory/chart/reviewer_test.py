@@ -1420,7 +1420,7 @@ def test_only_declared_network_paths_and_peers_admit_the_pod() -> None:
     # The goal audit bucket (HOME-1164).
     assert spec["egress"][7] == _GARAGE_EGRESS
     assert spec["egress"][8] == {
-        "toFQDNs": [{"matchName": "api.github.com"}],
+        "toFQDNs": [{"matchName": "api.github.com"}, {"matchName": "github.com"}],
         "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
     }
     # The runbook owner's own pod keeps the journal, fence and alert reads

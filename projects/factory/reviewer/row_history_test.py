@@ -1,6 +1,7 @@
+import hashlib
 import subprocess
 
-from projects.factory.reviewer.row_history import first_introduction
+from projects.factory.reviewer.row_history import first_introduction, verify_repository
 
 
 def test_deleted_catalogue_cannot_restart_a_window(tmp_path, monkeypatch):
@@ -27,3 +28,36 @@ def test_deleted_catalogue_cannot_restart_a_window(tmp_path, monkeypatch):
     merge = git("rev-parse", "HEAD")
     assert not first_introduction(merge, "OLD")
     assert first_introduction(merge, "NEW")
+
+
+def test_service_checks_immutable_base_history(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "source"
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(source), *args], text=True
+        ).strip()
+
+    git("config", "user.name", "Reviewer Test")
+    git("config", "user.email", "test@example.org")
+    (source / "INVARIANTS.yaml").write_text("invariants: [{id: RETIRED}]")
+    git("add", ".")
+    git("commit", "-qm", "introduce")
+    git("rm", "INVARIANTS.yaml")
+    git("commit", "-qm", "retire")
+    (source / "new").mkdir()
+    (source / "new/INVARIANTS.yaml").write_text(
+        "invariants: [{id: RETIRED}, {id: NEW}]"
+    )
+    git("add", ".")
+    git("commit", "-qm", "restore")
+    merge = git("rev-parse", "HEAD")
+    parent = git("rev-parse", "HEAD^")
+    repo = "example/repo"
+    mirror = tmp_path / hashlib.sha256(repo.encode()).hexdigest()
+    git("clone", "--bare", str(source), str(mirror))
+    assert not verify_repository(repo, merge, merge, "RETIRED", tmp_path)
+    assert verify_repository(repo, merge, merge, "NEW", tmp_path)
+    assert not verify_repository(repo, parent, merge, "NEW", tmp_path)

@@ -345,6 +345,7 @@ type Engine struct {
 	rules      map[string]bool
 	epoch      string
 
+	rowHistory func(context.Context, string, string, string, string) bool
 	// modelSlot queues independent model checks: the sidecar runs one at a
 	// time, so concurrent reviews wait here instead of on its busy reply.
 	modelSlot chan struct{}
@@ -546,6 +547,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		rules[strings.ToLower(r)] = true
 	}
 	return &Engine{
+		rowHistory: verifyRowHistory,
 		rolePolicy: os.DirFS("/etc/factory-reviewer"),
 		cfg:        cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
 		cleanupRequests: make(map[int64]cleanupRequest), cleanupChecks: make(map[int64]cleanupCheck), cleanupSlots: make(chan struct{}, cfg.Concurrency),

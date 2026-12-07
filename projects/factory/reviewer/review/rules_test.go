@@ -983,6 +983,8 @@ func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
 	}
 }
 
+func confirmedHistory(context.Context, string, string, string, string) bool { return true }
+
 type windowHistory struct {
 	GitHub
 	pr         github.PullRequest
@@ -1114,7 +1116,7 @@ func TestAgentRowWindow(t *testing.T) {
 				}
 				h.pr.HeadRepo = "owner/repo"
 			}
-			w := rowWindow{gh: h, policyHead: "main-tip", b: &Binding{Owner: "owner", Repo: "repo", BaseBranch: "main"}, now: merged.Add(tc.age)}
+			w := rowWindow{verify: confirmedHistory, gh: h, policyHead: "main-tip", b: &Binding{Owner: "owner", Repo: "repo", BaseBranch: "main"}, now: merged.Add(tc.age)}
 			if tc.name == "protected mechanism" {
 				w.b.HumanGatePaths = []string{"worker.go"}
 			}
@@ -1177,7 +1179,7 @@ func TestRowWindowUsesEarliestIntroductionDeadline(t *testing.T) {
 		t.Fatal("invalid two-row history")
 	}
 	for _, order := range [][]string{{"ROW-1", "ROW-2"}, {"ROW-2", "ROW-1"}} {
-		w := rowWindow{gh: h, b: &Binding{BaseBranch: "main"}, policyHead: "base", now: h.firstMerge.Add(48 * time.Hour)}
+		w := rowWindow{verify: confirmedHistory, gh: h, b: &Binding{BaseBranch: "main"}, policyHead: "base", now: h.firstMerge.Add(48 * time.Hour)}
 		exempt := w.exception(context.Background(), invariantFile, "base")
 		for _, id := range order {
 			if !exempt(id, rows[id]) {
@@ -1195,7 +1197,7 @@ func TestAgentRowEditedAfterIntroduction(t *testing.T) {
 	merged := time.Unix(1000, 0)
 	for _, author := range []string{"jomcgi", factoryAuthor} {
 		h := windowHistory{edited: true, editAuthor: author, pr: github.PullRequest{Author: factoryAuthor, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}}
-		w := rowWindow{gh: h, policyHead: "main-tip", b: &Binding{BaseBranch: "main"}, now: merged.Add(2 * time.Hour)}
+		w := rowWindow{verify: confirmedHistory, gh: h, policyHead: "main-tip", b: &Binding{BaseBranch: "main"}, now: merged.Add(2 * time.Hour)}
 		revised := strings.Replace(windowRow, "completes", "terminates", 1)
 		gated := weakensInvariants("INVARIANTS.yaml", []byte(revised), nil, false, nil, w.exception(context.Background(), "INVARIANTS.yaml", "base"))
 		if gated != (author == "jomcgi") {
@@ -1274,7 +1276,7 @@ func (h *savedWindowHistory) CommitPullRequests(context.Context, string, string)
 }
 
 func TestReconcileSavedRowWaiver(t *testing.T) {
-	for _, reason := range []string{"expiry", "security citation"} {
+	for _, reason := range []string{"expiry", "security citation", "unverified history"} {
 		t.Run(reason, func(t *testing.T) {
 			h := newHarness(t)
 			merged := time.Unix(1000, 0)
@@ -1290,6 +1292,7 @@ func TestReconcileSavedRowWaiver(t *testing.T) {
 			b := &e.cfg.Bindings[0]
 			history := &savedWindowHistory{GitHub: e.gh, origin: github.PullRequest{Number: 8, Author: factoryAuthor, HeadRepo: b.repo(), HeadSHA: "attested", MergeSHA: "attested", BaseRef: b.BaseBranch, Merged: true, MergedAt: merged}}
 			e.gh = history
+			e.rowHistory = confirmedHistory
 			pr := github.PullRequest{Number: 7, Author: factoryAuthor, CreatedAt: now, BaseSHA: h.gh.baseHead, HeadSHA: shaA}
 			run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, VerifiedRows: []windowRowRef{{Path: invariantFile, ID: "ROW-1", Merge: "attested"}}, InvariantBase: pr.BaseSHA, GatePathsDigest: gatePathsDigest(b.HumanGatePaths), WindowExpiry: deadline.Unix()})}
 			current, held := e.reconcileGate(ctx, b, pr, run)
@@ -1298,6 +1301,8 @@ func TestReconcileSavedRowWaiver(t *testing.T) {
 			}
 			if reason == "expiry" {
 				now = deadline
+			} else if reason == "unverified history" {
+				e.rowHistory = func(context.Context, string, string, string, string) bool { return false }
 			} else {
 				h.gh.baseFiles["docs/THREAT-MODEL.md"] = "ROW-1"
 			}

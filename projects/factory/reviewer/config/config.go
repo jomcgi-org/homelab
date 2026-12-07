@@ -215,6 +215,7 @@ var (
 		"projects/factory/reviewer/review/gate.go", "projects/factory/reviewer/review/rules.go",
 		"projects/factory/reviewer/review/issues.go",
 		"projects/factory/broker/config/**",
+		"projects/factory/reviewer/row_history.py", "projects/factory/reviewer/image/**",
 		"projects/factory/reviewer/review/verdict.go",
 		"projects/factory/reviewer/review/verdict_boundary_test.go",
 		"projects/factory/chart/gate/**",

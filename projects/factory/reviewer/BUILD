@@ -7,6 +7,11 @@ exports_files(
     visibility = ["//projects/factory/preflight:__pkg__"],
 )
 
+exports_files(
+    ["row_history.py"],
+    visibility = ["//projects/factory/reviewer/image:__pkg__"],
+)
+
 py_test(
     name = "row_history_test",
     srcs = ["row_history_test.py"],

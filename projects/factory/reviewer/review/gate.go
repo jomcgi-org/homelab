@@ -12,10 +12,12 @@ import (
 	"io"
 	"maps"
 	"net/mail"
+	"os/exec"
 	"path"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -882,7 +884,19 @@ func (g *Gate) requireRowEvidence(candidates, verified []windowRowRef) bool {
 	return changed
 }
 
+// The subprocess runs only the verifier installed in the service image.
+func verifyRowHistory(ctx context.Context, repo, base, merge, id string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3.12", "-I", "/usr/local/lib/row-history.pyz", "--repository", repo, base, "--", merge, id)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	return cmd.Run() == nil
+}
+
 type rowWindow struct {
+	verify     func(context.Context, string, string, string, string) bool
 	rows       []windowRowRef
 	gh         GitHub
 	b          *Binding
@@ -965,6 +979,9 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 				}
 			}
 			if !w.absentFromParent(ctx, parent, id) || !w.firstIntroduction(ctx, name, parent, id) {
+				return false
+			}
+			if w.verify == nil || !w.verify(ctx, repo, base, pr.MergeSHA, id) {
 				return false
 			}
 			w.rows = append(w.rows, windowRowRef{Path: name, ID: id, Merge: pr.MergeSHA})

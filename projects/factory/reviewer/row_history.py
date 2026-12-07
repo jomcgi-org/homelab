@@ -1,10 +1,23 @@
 """Exit successfully only if a permanent row ID is absent before a merge."""
 
 import argparse
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import os
 import re
 import subprocess
 
 import yaml
+
+
+class CatalogueLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = super().construct_mapping(node, deep)
+        if len(mapping) != len(node.value):
+            raise ValueError("ambiguous catalogue mapping")
+        return mapping
 
 
 def git(*args):
@@ -45,7 +58,7 @@ def first_introduction(merge, row_id):
             raise ValueError("unreadable catalogue mode")
         blobs.add(blob)
     for blob in blobs:
-        document = yaml.safe_load(git("cat-file", "blob", blob))
+        document = yaml.load(git("cat-file", "blob", blob), Loader=CatalogueLoader)
         rows = document["invariants"]
         if not isinstance(rows, list):
             raise ValueError("invalid catalogue")
@@ -57,9 +70,52 @@ def first_introduction(merge, row_id):
     return True
 
 
+def verify_repository(
+    repo, base, merge, row_id, cache_root=Path("/var/cache/row-history")
+):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo):
+        raise ValueError("invalid repository")
+    if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, merge)):
+        raise ValueError("invalid commit")
+    cache = cache_root / hashlib.sha256(repo.encode()).hexdigest()
+    cache.mkdir(exist_ok=True)
+    with (cache / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        os.chdir(cache)
+        receipt = (
+            cache
+            / hashlib.sha256(json.dumps([base, merge, row_id]).encode()).hexdigest()
+        )
+        if receipt.exists():
+            return True
+        git("init", "--bare", "--quiet")
+        if subprocess.run(
+            ["git", "cat-file", "-e", base + "^{commit}"], stderr=subprocess.DEVNULL
+        ).returncode:
+            git(
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "https://github.com/" + repo + ".git",
+                base,
+            )
+        if merge.encode() not in git("rev-list", "--first-parent", base).splitlines():
+            return False
+        if not first_introduction(merge, row_id):
+            return False
+        receipt.touch()
+        return True
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", nargs=2, metavar=("REPO", "BASE"))
     parser.add_argument("merge")
     parser.add_argument("row_id")
     args = parser.parse_args()
-    raise SystemExit(0 if first_introduction(args.merge, args.row_id) else 1)
+    valid = (
+        verify_repository(*args.repository, args.merge, args.row_id)
+        if args.repository
+        else first_introduction(args.merge, args.row_id)
+    )
+    raise SystemExit(0 if valid else 1)

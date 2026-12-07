@@ -340,6 +340,9 @@ finding still blocks as before.
   the adding PR’s merge. At day 30 the usual gate applies. Trace the permanent
   ID across catalogues with `git log --first-parent -m -S'<id>' -- ':(glob)**/INVARIANTS.yaml'`, compare the merge
   with its first parent, and check the associated PR’s author and merge time.
+  The service verifies first introduction across all catalogues, including
+  deleted paths, in its own bare Git repository. An incomplete history keeps
+  the human gate.
   The reviewer checks the factory App identity or a same-repository session PR
   by Joe with a Codex or Claude commit author. Later agent edits preserve the
   introduction deadline. Normal review can admit the head to the queue during

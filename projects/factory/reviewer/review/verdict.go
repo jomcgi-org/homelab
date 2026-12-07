@@ -226,7 +226,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		e.ghError(ctx, l, b, "invariants", err)
 		return nil, err
 	}
-	window := &rowWindow{gh: e.gh, b: b, policyHead: pr.BaseSHA, now: e.cfg.Now()}
+	window := &rowWindow{verify: e.rowHistory, gh: e.gh, b: b, policyHead: pr.BaseSHA, now: e.cfg.Now()}
 	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files, window)
 	if err != nil {
 		e.ghError(ctx, l, b, "invariants", err)
@@ -607,7 +607,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		if err == nil {
 			files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
 		}
-		window := &rowWindow{gh: e.gh, b: b, policyHead: pr.BaseSHA, now: e.cfg.Now()}
+		window := &rowWindow{verify: e.rowHistory, gh: e.gh, b: b, policyHead: pr.BaseSHA, now: e.cfg.Now()}
 		var weakened []string
 		if err == nil {
 			weakened, err = policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files, window)
