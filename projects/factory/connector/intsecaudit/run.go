@@ -119,6 +119,9 @@ func (j *Job) Run(ctx context.Context) error {
 		if err != nil {
 			j.Log.WarnContext(ctx, "intsec-audit result rejected", "error", err)
 			failure = "the session's result did not pass the job's checks"
+			if counts, ok := err.(lineCountError); ok {
+				failure += ": " + counts.Error()
+			}
 			// The transcript is out of the job's reach, so the comment
 			// keeps the end of the answer for diagnosis.
 			detail = AnswerDetail(answer)
