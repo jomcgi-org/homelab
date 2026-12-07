@@ -59,6 +59,7 @@ func (e *Engine) stepAdmissions(ctx context.Context) error {
 		e.admissionDone = done
 		go func() {
 			ctx := context.WithValue(e.admissionCtx, blockerCacheKey{}, map[int64]*itsaplan.Issue{})
+			ctx = context.WithValue(ctx, activationCacheKey{}, &activationCache{})
 			// A pass that admits a run gets its own root; an empty pass none.
 			var span trace.Span
 			var errs []error
@@ -187,7 +188,12 @@ func (e *Engine) admitCriteria(ctx context.Context, r *store.Run, b *Binding, is
 		var authors []string
 		err := e.readAdmission(ctx, r, "criteria-authors", r.IssueKey, func(ctx context.Context) error {
 			var err error
-			authors, err = e.its.IssueTextAuthors(ctx, issue)
+			authors, err = e.its.IssueTextAuthors(ctx, issue, func(page int) error {
+				if page == 0 {
+					return nil // readAdmission recorded the first request.
+				}
+				return e.beginAdmissionRead(ctx, r, "criteria-authors", fmt.Sprintf("%s/page/%d", r.IssueKey, page))
+			})
 			return err
 		})
 		if err != nil {
@@ -203,16 +209,25 @@ func (e *Engine) admitCriteria(ctx context.Context, r *store.Run, b *Binding, is
 			if err != nil {
 				return false, e.admissionFailure(ctx, r, criteriaReason, err)
 			}
-			if project != nil && issue.ProjectID > 0 && project.Project.ID == issue.ProjectID && project.Project.Key == b.ItsaplanProject {
-				for _, a := range project.Assignees {
-					if a.UserID == authors[1] && a.Kind == "member" && (a.Username == "joe" || a.Username == "joesessions") {
-						return true, nil
-					}
-				}
+			if project != nil && issue.ProjectID > 0 && project.Project.ID == issue.ProjectID && project.Project.Key == b.ItsaplanProject &&
+				trustedWriter(project, authors[1]) {
+				return true, nil
 			}
 		}
 	}
 	return false, e.holdAdmission(ctx, r, criteriaReason, []admissionNotice{{key: fmt.Sprintf("comment/admission/criteria/%d", r.ID), issueID: issue.ID, body: criteriaReason}})
+}
+
+// trustedWriter reports whether userID is a project member whose issue text
+// a coder may receive: joe or joesessions (triage.md "Allowlist"). Never
+// resolve an agent with the same name.
+func trustedWriter(project *itsaplan.Project, userID string) bool {
+	for _, a := range project.Assignees {
+		if userID != "" && a.UserID == userID && a.Kind == "member" && (a.Username == "joe" || a.Username == "joesessions") {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) admissionColumns(ctx context.Context, r *store.Run, project string) ([]itsaplan.Column, error) {
@@ -313,6 +328,7 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	graph := map[int64][]int64{}
 	var waiting []string
 	var notices []admissionNotice
+	released := map[int64]activationRelease{}
 	cache, _ := ctx.Value(blockerCacheKey{}).(map[int64]*itsaplan.Issue)
 	var visit func(*itsaplan.Issue) error
 	visit = func(is *itsaplan.Issue) error {
@@ -353,6 +369,18 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 			state := states[blocker.ColumnID]
 			if state == "completed" {
 				continue
+			}
+			// Start on merge: a direct blocker whose delivery merged and
+			// that waits only for its Activate follow-up satisfies admission.
+			if is.ID == root.ID {
+				key, err := e.mergedAwaitingActivation(ctx, r, b, blocker, states)
+				if err != nil {
+					return err
+				}
+				if key != "" {
+					released[blocker.ID] = activationRelease{blocker: blocker.Identifier, activation: key, blockerID: blocker.ID}
+					continue
+				}
 			}
 			graph[is.ID] = append(graph[is.ID], blocker.ID)
 			if is.ID == root.ID {
@@ -431,6 +459,9 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 		if link.Issue.ID <= 0 || !strings.HasPrefix(link.Issue.Identifier, b.ItsaplanProject+"-") || states[link.Issue.ColumnID] == "" {
 			return false, e.holdAdmission(ctx, r, "Waiting for complete dependency evidence from itsaplan.", nil)
 		}
+		if _, ok := released[link.Issue.ID]; ok && states[link.Issue.ColumnID] == "started" {
+			continue
+		}
 		if states[link.Issue.ColumnID] != "completed" {
 			waiting = append(waiting, link.Issue.Identifier)
 			if states[link.Issue.ColumnID] == "canceled" {
@@ -466,10 +497,27 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	if err := e.guard(ctx); err != nil {
 		return false, err
 	}
+	var releases []activationRelease
+	for _, rel := range released {
+		releases = append(releases, rel)
+	}
+	sort.Slice(releases, func(i, j int) bool { return releases[i].blocker < releases[j].blocker })
+	releaseNotices := activationNotices(r, releases)
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		for _, n := range releaseNotices {
+			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, n.key, r.ID, "",
+				commentPayload{IssueID: n.issueID, Body: n.body, Once: true}); err != nil {
+				return err
+			}
+		}
 		return e.st.SetAdmissionHold(ctx, tx, r.ID, "", e.cfg.Now())
 	}); err != nil {
 		return false, err
+	}
+	for _, rel := range releases {
+		e.log.InfoContext(ctx, "admission started a run before its blocker's activation",
+			"run", r.ID, "issue", r.IssueKey, "blocker", rel.blocker, "activation", rel.activation)
+		e.m.ActivationReleases.WithLabelValues(rel.blocker, rel.activation).Inc()
 	}
 	r.HoldReason = ""
 	r.AdmissionIssue = current
@@ -630,6 +678,16 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 		snapshot.BusyRuns.WithLabelValues(agent.Key).Set(float64(busy))
 		snapshot.DispatchedRuns.WithLabelValues(agent.Key).Set(float64(dispatched))
 		total += runnable
+	}
+	snapshot.OpenWorkItems.Reset()
+	for _, b := range e.cfg.Bindings {
+		counts, err := e.st.BindingWaitCounts(ctx, b.Name, b.deliveryMetricsQuery(e.cfg.Now()))
+		if err != nil {
+			return err
+		}
+		for wait, n := range counts {
+			snapshot.OpenWorkItems.WithLabelValues(wait).Add(float64(n))
+		}
 	}
 	snapshot.RunnableRuns.Set(float64(total))
 	// Stopped items use this column to schedule reconciliation.

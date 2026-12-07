@@ -93,3 +93,20 @@ must reach a `late` class and a flake under the correct protocol.
 The model does not cover the reviewer's verdict: the record is written
 after the verdict, from the assessment, and `TestRoundRecordChangesNoVerdict`
 shows that writing it changes nothing.
+
+## Review start order
+
+`review_start.tla` models the order in which the reviewer starts waiting
+heads (HOME-1728). `Engine.prioritize` orders by issue priority, then by the
+longest wait (FACT-406). A head that has waited `StarveAfter` (45 minutes)
+goes first, oldest wait first (HOME-1728-1). The model has one slot, and a
+finished high-priority head returns as a new head.
+
+| Config | Result |
+| --- | --- |
+| `review_start.cfg` | Passes `StarvedBounded`: no starts pass a starved head more times than there are other heads. |
+| `review_start_witness.cfg` | Fails `NoPromotion`: TLC reaches a low head started ahead of a high one. |
+| `review_start_bug_no_aging.cfg` | Fails `StarvedBounded`: with priority order only, a starved low head is passed for ever. |
+
+The Go tests `TestStarvedHeadStartsBeforePriority` and
+`TestStarvedHeadsStartOldestFirst` check the same order in `prioritize`.

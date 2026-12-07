@@ -83,7 +83,18 @@ def public_issue(issue, projects=PUBLIC_PROJECTS):
 
 
 def redact(text, user_ids):
-    text = re.sub(r"[\w.!#$%&'*+/=?^_`{|}~-]+@[\w.-]+", "[redacted]", text)
+    # Match the entire address before redacting its contents. A backtick can
+    # be either Markdown or part of a local name. Retaining each run keeps
+    # the original delimiters even inside nested Markdown containers.
+    def replace_address(match):
+        parts = re.split(r"(`+)", match.group())
+        for index in range(0, len(parts), 2):
+            part = parts[index]
+            if part and not (len(parts) > 1 and re.fullmatch(r"\*+|@[.]+", part)):
+                parts[index] = "[redacted]"
+        return "".join(parts)
+
+    text = re.sub(r"[\w.!#$%&'*+/=?^_`{|}~-]+@[\w.-]+", replace_address, text)
     for identifier in sorted(set(user_ids), key=len, reverse=True):
         if identifier:
             text = re.sub(rf"(?<!\w){re.escape(identifier)}(?!\w)", "[redacted]", text)

@@ -9,6 +9,7 @@ filegroup(
         "network-policy.yaml",
         "secret_init.py",
         "setup.yaml",
+        "store.json",
     ],
     visibility = ["//projects/factory/db:__pkg__"],
 )
@@ -37,5 +38,8 @@ filegroup(
             "BUILD.bazel",
         ],
     ),
-    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+    visibility = [
+        "//projects/factory/db:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
 )

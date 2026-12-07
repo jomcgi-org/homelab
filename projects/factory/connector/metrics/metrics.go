@@ -6,21 +6,26 @@ import "github.com/prometheus/client_golang/prometheus"
 
 // Metrics is the connector's metric set.
 type Metrics struct {
-	Claims              *prometheus.CounterVec // agent, outcome
-	Sends               *prometheus.CounterVec // kind, outcome
-	Heartbeats          *prometheus.CounterVec // outcome
-	Results             *prometheus.CounterVec // status
-	Blocked             *prometheus.CounterVec // class
-	Retries             *prometheus.CounterVec // class
-	Cancellations       *prometheus.CounterVec // reason, state
-	Events              *prometheus.CounterVec // outcome
-	DeferredStarted     prometheus.Counter
-	Reassignments       prometheus.Counter
-	WriterEpoch         prometheus.Gauge
-	ItsaplanUnavailable *prometheus.GaugeVec
-	TickErrors          *prometheus.CounterVec // phase
-	HeldRuns            prometheus.Gauge
-	OldestHold          prometheus.Gauge
+	Claims                  *prometheus.CounterVec // agent, outcome
+	Sends                   *prometheus.CounterVec // kind, outcome
+	Heartbeats              *prometheus.CounterVec // outcome
+	Results                 *prometheus.CounterVec // status
+	Blocked                 *prometheus.CounterVec // class
+	Retries                 *prometheus.CounterVec // class
+	Cancellations           *prometheus.CounterVec // reason, state
+	Events                  *prometheus.CounterVec // outcome
+	DeferredStarted         prometheus.Counter
+	Reassignments           prometheus.Counter
+	WriterEpoch             prometheus.Gauge
+	OutboxDue, OutboxOldest *prometheus.GaugeVec
+	OutboxFirst             *prometheus.HistogramVec
+	ItsaplanUnavailable     *prometheus.GaugeVec
+	TickErrors              *prometheus.CounterVec // phase
+	HeldRuns                prometheus.Gauge
+	// ActivationReleases counts runs that admission started before a
+	// blocker's activation finished (HOME-1741).
+	ActivationReleases *prometheus.CounterVec // blocker, activation
+	OldestHold         prometheus.Gauge
 
 	PullRequests          *prometheus.CounterVec // outcome
 	ReviewEvents          *prometheus.CounterVec // kind, disposition
@@ -62,12 +67,16 @@ type Metrics struct {
 	// SessionMergesUnclosed counts issues that a merged PR closes and the
 	// healer left open past its threshold, stuck or skipped (HOME-1706).
 	SessionMergesUnclosed prometheus.Gauge
-	GitHubWoken           prometheus.Counter
-	GitHubEventLag        prometheus.Histogram
+	// HoldRulings counts the Arbiter's rulings on coder holds by decision
+	// and cause (dispatch/hold_arbiter.go).
+	HoldRulings    *prometheus.CounterVec // decision, cause
+	GitHubWoken    prometheus.Counter
+	GitHubEventLag prometheus.Histogram
 }
 
 // DispatchSnapshot holds the queue gauges for a single scrape.
 type DispatchSnapshot struct {
+	OpenWorkItems           *prometheus.GaugeVec
 	UnresolvedPRCreates     prometheus.Gauge
 	OldestPRCreateTimestamp prometheus.Gauge
 	OldestRefusedSend       prometheus.Gauge
@@ -80,6 +89,7 @@ type DispatchSnapshot struct {
 
 func NewDispatchSnapshot() *DispatchSnapshot {
 	return &DispatchSnapshot{
+		OpenWorkItems:           prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_open_work_items", Help: "Open work items by wait reason."}, []string{"wait"}),
 		UnresolvedPRCreates:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_unresolved_pr_creates", Help: "Review items with an unacknowledged PR create."}),
 		OldestPRCreateTimestamp: prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_pr_create_timestamp_seconds", Help: "Unix timestamp of the oldest unacknowledged review PR create, or zero."}),
 		BusyRuns:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_busy_runs", Help: "Runs occupying scheduler slots by agent."}, []string{"agent"}),
@@ -98,6 +108,10 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_held_runs",
 			Help: "Runs waiting for admission (issue brief or dependencies).",
 		}),
+		ActivationReleases: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_admission_activation_releases_total",
+			Help: "Runs admitted while a blocker's delivery had merged and only its Activate follow-up was open, by blocker and follow-up key (HOME-1741).",
+		}, []string{"blocker", "activation"}),
 		OldestHold: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "factory_connector_oldest_hold_seconds",
 			Help: "Age of the oldest current admission hold, zero when none are held.",
@@ -146,6 +160,9 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_writer_epoch",
 			Help: "The writer epoch this process holds, 0 when it is not the writer.",
 		}),
+		OutboxDue:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_outbox_due", Help: "Eligible due items at the start of the outbox phase."}, []string{"kind"}),
+		OutboxOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_outbox_oldest_due_seconds", Help: "Seconds the oldest eligible item has been due."}, []string{"kind"}),
+		OutboxFirst:  prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "factory_connector_outbox_first_attempt_seconds", Help: "Seconds from enqueue to first delivery attempt.", Buckets: []float64{1, 5, 15, 30, 60, 120, 180, 240, 300, 600, 1800, 3600}}, []string{"kind"}),
 		ItsaplanUnavailable: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "factory_connector_itsaplan_unavailable", Help: "One while a dispatch phase is failing on itsaplan.",
 		}, []string{"phase"}),
@@ -277,6 +294,10 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_session_merges_unclosed",
 			Help: "Issues that a merged session PR closes and that are still open past the stuck threshold: stuck, or skipped as human_owned or factory_active in the last 24 h with no later status change (HOME-1706).",
 		}),
+		HoldRulings: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_connector_hold_rulings_total",
+			Help: "Rulings on coder holds by decision (relax, narrow, escalate) and cause (arbiter, a hard limit, unavailable or invalid).",
+		}, []string{"decision", "cause"}),
 		GitHubWoken: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_connector_github_prs_woken_total",
 			Help: "Owned PRs that GitHub webhook facts made due for a poll.",
@@ -293,6 +314,9 @@ func New(reg prometheus.Registerer) *Metrics {
 	for _, o := range []string{"done", "followup", "error"} {
 		m.SessionMerges.WithLabelValues(o, "")
 	}
+	for _, d := range []string{"relax", "narrow", "escalate"} {
+		m.HoldRulings.WithLabelValues(d, "arbiter")
+	}
 	for _, v := range []string{"start", "periodic", "webhook"} {
 		m.SessionMergeScans.WithLabelValues(v)
 	}
@@ -308,10 +332,10 @@ func New(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
-			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ItsaplanUnavailable, m.TickErrors,
+			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.OutboxDue, m.OutboxOldest, m.OutboxFirst, m.ItsaplanUnavailable, m.TickErrors,
 			m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
-			m.HeldRuns, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
-			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck, m.SessionMergesUnclosed)
+			m.HeldRuns, m.ActivationReleases, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
+			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck, m.SessionMergesUnclosed, m.HoldRulings)
 	}
 	return m
 }

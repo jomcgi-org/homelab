@@ -1,0 +1,13 @@
+{
+  "graph": "time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job=\"factory-connector\"} > 0)",
+  "check": "time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job=\"factory-connector\"} > 0) or vector(0)",
+  "condition": "le",
+  "limit": 3600.0,
+  "steps": "Find \"kagent did not accept the send\" in the connector log. The `run` field\nnames the run, and `factory_connector_oldest_refused_send_timestamp_seconds`\ngives the first refused call. Check that run's kagent session for a task that\nstill runs, and check that its worker pool has a ready worker. A send that\nkagent accepts, or a run that closes, clears the alert.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factorykagentsendrefused"
+    }
+  ]
+}

@@ -134,6 +134,12 @@ LOGINS = [
         "factory-discord",
         "discord-sql-1512814732392927463-db",
     ),
+    (
+        "factory-db-discord-sql-1579434484175208529-login",
+        "factory_discord_sql_1579434484175208529",
+        "factory-discord",
+        "discord-sql-1579434484175208529-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -153,6 +159,7 @@ DATABASES = {
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
     "factory_discord_sql_1512814732392927463": "factory_discord_archive",
+    "factory_discord_sql_1579434484175208529": "factory_discord_archive",
 }
 REVIEWER_LOGIN = ("factory-db", "factory-db-reviewer-login")
 REVIEWER_CONNECTION = ("factory", "factory-reviewer-db")
@@ -206,16 +213,35 @@ class SecretAPI:
                 self.secrets[key] = secret
             elif doc["kind"] == "Role" and key in bound_roles:
                 for rule in doc["rules"]:
+                    if rule["resources"] == ["objectstores"]:
+                        for name in rule.get("resourceNames", ["*"]):
+                            for verb in rule["verbs"]:
+                                self.permissions.add((key[0], name, verb))
+                        continue
                     assert rule["apiGroups"] == [""]
                     assert rule["resources"] == ["secrets"]
                     for name in rule["resourceNames"]:
                         for verb in rule["verbs"]:
                             self.permissions.add((key[0], name, verb))
         self.secrets[("factory-db", "factory-db-s3")]["data"] = {
-            "AWS_SECRET_ACCESS_KEY": encode("fake-backup-key")
+            "AWS_SECRET_ACCESS_KEY": encode("fake-backup-key"),
+            "BUCKET": encode("factory-db-backups"),
         }
 
     def call(self, method, path, body=None):
+        if "/objectstores" in path:
+            name = urlsplit(path).path.rsplit("/", 1)[1]
+            assert method == "PATCH"
+            assert parse_qs(urlsplit(path).query) == {
+                "fieldManager": ["factory-db-init"]
+            }
+            for verb in ("patch", "create"):
+                assert ("factory-db", name, verb) in self.permissions, (
+                    "RBAC denies ObjectStore"
+                )
+            assert body["metadata"]["name"] == name
+            self.store = copy.deepcopy(body)
+            return self.store
         key = (path.split("/")[4], path.rsplit("/", 1)[1])
         verb = {"GET": "get", "PUT": "update"}[method]
         assert (*key, verb) in self.permissions, f"RBAC denies {verb} {key}"
@@ -487,3 +513,41 @@ def test_database_ingress_is_scoped(namespace, name, port, allowed):
         for rule in policy["spec"]["ingress"]
     )
     assert permitted is allowed
+
+
+def test_backup_plugin(provisioning):
+    script, api = provisioning
+    script.main("init")
+    docs = {doc["kind"]: doc for doc in read("resources/cluster.yaml")}
+    cluster = docs["Cluster"]["spec"]
+    assert "backup" not in cluster
+    (plugin,) = cluster["plugins"]
+    store = api.store
+    assert plugin["name"] == "barman-cloud.cloudnative-pg.io"
+    assert plugin["isWALArchiver"] is True
+    assert plugin["parameters"] == {
+        "barmanObjectName": store["metadata"]["name"],
+        "serverName": "factory-db-v1",
+    }
+    assert store["spec"]["retentionPolicy"] == "3d"
+    assert urlsplit(store["spec"]["configuration"]["destinationPath"]) == (
+        "s3",
+        "factory-db-backups",
+        "/",
+        "",
+        "",
+    )
+    schedule = docs["ScheduledBackup"]["spec"]
+    assert schedule["method"] == "plugin"
+    assert schedule["pluginConfiguration"]["name"] == plugin["name"]
+
+
+def test_setup_cannot_apply_another_store(provisioning):
+    _, api = provisioning
+    assert ("factory-db", "*", "create") not in api.permissions
+    with pytest.raises(AssertionError, match="RBAC denies ObjectStore"):
+        api.call(
+            "PATCH",
+            "/apis/barmancloud.cnpg.io/v1/namespaces/factory-db/objectstores/other?fieldManager=factory-db-init",
+            {"metadata": {"name": "other"}},
+        )

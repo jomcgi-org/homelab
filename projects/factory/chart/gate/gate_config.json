@@ -1,0 +1,157 @@
+{
+  "broker": {
+    "github": {
+      "appIdFile": "/etc/factory-github-app/app-id",
+      "expectedAppId": "5757158",
+      "installationIdFile": "/etc/factory-github-app/installation-id",
+      "privateKeyFile": "/etc/factory-github-app/private-key"
+    }
+  },
+  "configEnv": {
+    "factory-broker": {
+      "BROKER_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-broker/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-broker"
+          },
+          "name": "config"
+        }
+      }
+    },
+    "factory-connector": {
+      "FACTORY_CONNECTOR_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-connector/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-connector"
+          },
+          "name": "config"
+        }
+      }
+    },
+    "factory-review-broker": {
+      "BROKER_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-broker/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-review-broker"
+          },
+          "name": "config"
+        }
+      }
+    },
+    "factory-reviewer": {
+      "FACTORY_REVIEWER_CONFIG": {
+        "mount": {
+          "subPath": null,
+          "subPathExpr": null
+        },
+        "value": "/etc/factory-reviewer/config.yaml",
+        "volume": {
+          "configMap": {
+            "name": "factory-reviewer"
+          },
+          "name": "config"
+        }
+      }
+    }
+  },
+  "configKeys": {
+    "factory-broker": ["config.yaml"],
+    "factory-connector": [
+      "config.yaml",
+      "planner.acceptance.txt",
+      "triage.acceptance.txt"
+    ],
+    "factory-review-broker": ["config.yaml"],
+    "factory-reviewer": ["coder.acceptance.txt", "config.yaml"]
+  },
+  "connector": {
+    "bindings": [
+      {
+        "baseBranch": "main",
+        "deferAtReviewCap": true,
+        "itsaplanProject": "HOME",
+        "liveObserveReads": true,
+        "name": "homelab",
+        "owner": "jomcgi-org",
+        "repo": "homelab",
+        "requiredChecks": [
+          {
+            "name": "pr-checks",
+            "statusCreator": "buildbuddy-io[bot]"
+          }
+        ],
+        "reviewerCheck": {
+          "appId": 5758326,
+          "name": "factory review"
+        },
+        "trustedReviewers": ["jomcgi"]
+      }
+    ]
+  },
+  "reviewBroker": {
+    "githubReview": {
+      "appIdFile": "/etc/factory-review-github-app/app-id",
+      "commentAuthor": "jomcgi-factory-review[bot]",
+      "commentContentsWrite": true,
+      "expectedAppId": "5758326",
+      "installationIdFile": "/etc/factory-review-github-app/installation-id",
+      "privateKeyFile": "/etc/factory-review-github-app/private-key"
+    }
+  },
+  "reviewer": {
+    "appId": 5758326,
+    "bindings": [
+      {
+        "authorApproved": true,
+        "baseBranch": "main",
+        "branchPrefix": "factory/",
+        "deferAtReviewCap": true,
+        "enqueueAuthors": [],
+        "generatedPaths": [
+          "**/*.lock",
+          "**/*.lock.json",
+          "**/*-lock.json",
+          "**/*-lock.yaml",
+          "**/go.sum",
+          "**/render.sha256",
+          "**/BUILD",
+          "**/BUILD.bazel",
+          "**/charts/*.tgz",
+          "projects/home-cluster/platform/*/resources/upstream/*.yaml"
+        ],
+        "humanApprovers": ["jomcgi"],
+        "interdiffAgent": "homelab-reviewer-interdiff",
+        "itsaplanProject": "HOME",
+        "name": "homelab",
+        "owner": "jomcgi-org",
+        "repo": "homelab",
+        "requiredChecks": [
+          {
+            "name": "pr-checks",
+            "statusCreator": "buildbuddy-io[bot]"
+          }
+        ],
+        "reviewAfterChecks": true,
+        "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"]
+      }
+    ],
+    "checkName": "factory review",
+    "holdRulings": true,
+    "ruleIds": []
+  }
+}

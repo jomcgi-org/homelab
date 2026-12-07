@@ -7,6 +7,11 @@ as quoted evidence. The factory triage job adds [allowlisted actions](triage.md)
 that the connector checks and runs. The runtime is off until the connector
 config has a `planner` block (HOME-40).
 
+The `state-machines` schedule runs Thursdays at 03:00 UTC. It uses the
+default four-run breaker with decay off. Only a filed issue reaching Done
+for an accepted CI regression or model invariant clears the streak. The
+regression tests stay in CI if the analyst stops.
+
 ```mermaid
 flowchart TD
   C["itsaplan cron run<br/>prompt: factory-planner-schedule:NAME"] --> A{"admit_planner_run"}
@@ -84,6 +89,7 @@ flowchart TD
   the commit are model text, so they stay in the quoted evidence block
   (`Repro`). The verdict is kept in `planner_proposal.verdict`. `reproGate` and
   `actions` cannot be combined.
+  Delivery metrics report counts in `open.by_wait` and a `wait` reason on each listed open item. The first matching reason wins in this order: `stopped`, `human_gate`, `at_review_cap`, `at_rebase_bound`, `conflict`, `idle_round`, `ci_failing`, `review_failing`, `awaiting_review`, `awaiting_ci`, `in_queue`, `running`, `no_pr`. Counts include items outside the bounded lists.
 - **Caps.** `reserve_planner_proposal` drops a proposal over the caps. A
   schedule without caps shares 4 a day, 6 a week and 2 delegated a day with
   the other schedules without caps. A schedule that sets `maxPerDay`,

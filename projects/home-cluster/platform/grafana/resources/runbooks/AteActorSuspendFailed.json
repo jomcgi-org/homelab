@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{job=\"ate-api-server\",ate_actor_operation_name=\"suspend\",error_type!=\"\"}[15m]))",
+  "check": "sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{job=\"ate-api-server\",ate_actor_operation_name=\"suspend\",error_type!=\"\"}[15m]))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Read the ate-api-server log for the failed suspends, then check for wedged sessions.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+    }
+  ]
+}

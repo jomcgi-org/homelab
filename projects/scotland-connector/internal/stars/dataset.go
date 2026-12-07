@@ -18,6 +18,8 @@ import (
 	"math"
 	"sort"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 )
 
 // Hour is one upcoming clear hour at a site. Every hour in the snapshot is
@@ -36,11 +38,12 @@ type Hour struct {
 type Site struct {
 	ForecastFetchedAt time.Time
 	ID                string
-	WarningRegion     string
-	NearbyPlace       string
-	Lat, Lon          float64
-	AltitudeM         int
-	LPZone            string
+	*camping.Membership
+	WarningRegion string
+	NearbyPlace   string
+	Lat, Lon      float64
+	AltitudeM     int
+	LPZone        string
 	// ClearDark and ClearTwilight are the snapshot's counts over the whole
 	// forecast horizon. The public snapshot caps Hours; the opt-in connector
 	// snapshot retains all qualifying hours. ClearTwilight > len(Hours)
@@ -93,18 +96,19 @@ type sitesDoc struct {
 	FetchedAt *string `json:"fetched_at"`
 	Darkness  string  `json:"darkness"`
 	Sites     []struct {
-		ForecastFetchedAt *string       `json:"forecast_fetched_at"`
-		ID                string        `json:"id"`
-		WarningRegion     string        `json:"warning_region"`
-		NearbyPlace       string        `json:"nearby_place"`
-		Lat               float64       `json:"lat"`
-		Lon               float64       `json:"lon"`
-		AltitudeM         float64       `json:"altitude_m"`
-		LPZone            string        `json:"lp_zone"`
-		ClearDark         int           `json:"clear_dark_hours"`
-		ClearTwilight     int           `json:"clear_twilight_hours"`
-		ClearHours        []CompactHour `json:"clear_hours"`
-		BestHours         []struct {
+		ForecastFetchedAt *string `json:"forecast_fetched_at"`
+		ID                string  `json:"id"`
+		*camping.Membership
+		WarningRegion string        `json:"warning_region"`
+		NearbyPlace   string        `json:"nearby_place"`
+		Lat           float64       `json:"lat"`
+		Lon           float64       `json:"lon"`
+		AltitudeM     float64       `json:"altitude_m"`
+		LPZone        string        `json:"lp_zone"`
+		ClearDark     int           `json:"clear_dark_hours"`
+		ClearTwilight int           `json:"clear_twilight_hours"`
+		ClearHours    []CompactHour `json:"clear_hours"`
+		BestHours     []struct {
 			Time  string  `json:"time"`
 			Cloud float64 `json:"cloud_area_fraction"`
 			Dark  bool    `json:"dark"`
@@ -161,7 +165,7 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 			return nil, fmt.Errorf("stars: site %q has invalid coordinates", raw.ID)
 		}
 		site := Site{
-			WarningRegion: raw.WarningRegion,
+			Membership: raw.Membership, WarningRegion: raw.WarningRegion,
 			ID:            raw.ID,
 			NearbyPlace:   raw.NearbyPlace,
 			Lat:           raw.Lat,

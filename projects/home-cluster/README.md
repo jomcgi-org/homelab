@@ -689,7 +689,15 @@ For node loss, unhealthy membership, or resync errors, see the
 
 ```bash
 KUBECONFIG=~/.kube/factory.yaml kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml status
-KUBECONFIG=~/.kube/factory.yaml kubectl -n garage logs job/garage-bootstrap
+job=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n garage get jobs -o json | python3 -c '
+import json, sys
+jobs = [j["metadata"] for j in json.load(sys.stdin)["items"]
+        if any(o["kind"] == "CronJob" and o["name"] == "garage-bootstrap"
+               and o.get("controller") for o in j["metadata"].get("ownerReferences", []))]
+if not jobs:
+    sys.exit("No garage-bootstrap Job yet. Check again after the next ten-minute schedule.")
+print(max(jobs, key=lambda j: j["creationTimestamp"])["name"])
+') && KUBECONFIG=~/.kube/factory.yaml kubectl -n garage logs "job/$job"
 ```
 
 If the log reports a key that exists in Garage with a different secret,
@@ -832,8 +840,8 @@ the missing credentials and archives nothing until it restarts, so
 `kagent-pg-wait-for-key` (wave -1) holds the Cluster back until garage-init
 has filled `kagent-pg-s3`, at most one 10-minute run on a fresh install.
 If it gives up after 30 minutes (garage-init failing, say), the sync fails
-and Argo CD retries with backoff. Once
-`kubectl -n garage logs job/garage-bootstrap` shows the key, check kagent-postgres. If it is Synced and Healthy, skip
+and Argo CD retries with backoff. Use the [object storage procedure](#object-storage) to read the latest scheduled
+bootstrap Job log. Once the log shows the key, check kagent-postgres. If it is Synced and Healthy, skip
 the manual sync. If a new sync is needed, terminate any running operation
 and wait until no operation is active. Recheck the app and run the following
 command only if it still needs a sync:
@@ -860,9 +868,23 @@ and a completed base backup in Garage. Recovery also needs the existing
 secrets. Their 1Password copies and an isolated restore drill remain on
 [#7952](https://github.com/jomcgi-org/homelab/issues/7952). The same archive
 incarnation rule and migration to the barman-cloud plugin before CNPG 1.31
-apply to Authentik and `factory-db`.
+apply to Authentik.
 
 ### factory-db
+
+Install the barman-cloud plugin and its ObjectStore CRD first. Garage provisions
+`factory-db-s3` in the database namespace and a read-only recovery key in
+`factory-db-drill`. Each namespace has a local ObjectStore. The primary archives
+WAL and daily gzip base backups to the bucket in the Garage Secret with three-day
+retention. Both plugin references select server `factory-db-v1` so recovery
+can use backups from before migration.
+
+After sync, check that `kubectl cnpg status -n factory-db factory-db` shows a
+new archived WAL and that a post-sync `factory-db-daily` Backup completes
+with method `plugin`. To roll back while CNPG still supports the in-tree
+store, revert this migration and sync both database and drill Applications.
+The generated ObjectStores remain unused. Garage keeps the backup objects and credentials. Check WAL and the next
+daily backup again.
 
 Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` restores the newest base backup from `factory-db-v1` and replays available WAL. A Complete Job means the restored `itsaplan.public."user"` table contained a row and cleanup succeeded. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL or cleanup errors. The next run removes any interrupted scratch cluster first.
 
@@ -1851,6 +1873,91 @@ from Alertmanager to Discord. The path uses nothing in the hub, so an
 alert arrives while the hub is down. Alertmanager keeps silences in an
 emptyDir: a restart forgets them.
 
+| Alert | Rule group |
+| --- | --- |
+| [AlertRelayDown](https://factory-runbooks.jomcgi.dev/AlertRelayDown) | [relay](platform/prometheus/resources/rules/relay.md) |
+| [AlertmanagerScrapeDown](https://factory-runbooks.jomcgi.dev/AlertmanagerScrapeDown) | [relay](platform/prometheus/resources/rules/relay.md) |
+| [AlertNotificationsFailing](https://factory-runbooks.jomcgi.dev/AlertNotificationsFailing) | [relay](platform/prometheus/resources/rules/relay.md) |
+| [ArgoCDAppMetricsMissing](https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [AteActorSuspendFailed](https://factory-runbooks.jomcgi.dev/AteActorSuspendFailed) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [AteFilesystemCritical](https://factory-runbooks.jomcgi.dev/AteFilesystemCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [AteFilesystemFilling](https://factory-runbooks.jomcgi.dev/AteFilesystemFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [CNPGBackupRetentionExceeded](https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CloudflareCredentialRefused](https://factory-runbooks.jomcgi.dev/CloudflareCredentialRefused) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
+| [EgressScanBlockSpike](https://factory-runbooks.jomcgi.dev/EgressScanBlockSpike) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [EgressScanCapacityLimited](https://factory-runbooks.jomcgi.dev/EgressScanCapacityLimited) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [EgressScanDetectorFailing](https://factory-runbooks.jomcgi.dev/EgressScanDetectorFailing) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [EgressScanScrapeDown](https://factory-runbooks.jomcgi.dev/EgressScanScrapeDown) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
+| [FactoryCodexGrantNotReady](https://factory-runbooks.jomcgi.dev/FactoryCodexGrantNotReady) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryCodexQuotaExhausted](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryCodexQuotaLow](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryCodexQuotaReadingStale](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale) | [codex](platform/prometheus/resources/rules/codex.md) |
+| [FactoryConnectorNoWriter](https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter) | [factory-connector-writer](platform/prometheus/resources/rules/factory-connector-writer.md) |
+| [FactoryConnectorStalled](https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryConnectorWriterFlapping](https://factory-runbooks.jomcgi.dev/FactoryConnectorWriterFlapping) | [factory-connector-writer](platform/prometheus/resources/rules/factory-connector-writer.md) |
+| [FactoryEgressIPChanged](https://factory-runbooks.jomcgi.dev/FactoryEgressIPChanged) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
+| [FactoryHealthStale](https://factory-runbooks.jomcgi.dev/FactoryHealthStale) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
+| [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
+| [FactoryIdleRoundsParked](https://factory-runbooks.jomcgi.dev/FactoryIdleRoundsParked) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
+| [FactoryItsaplanOutage](https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryKagentSendRefused](https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
+| [FactoryMergeQueueNeedsPerson](https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
+| [FactoryPlannerBreakerOpen](https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryReaperFailing](https://factory-runbooks.jomcgi.dev/FactoryReaperFailing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryReaperMissing](https://factory-runbooks.jomcgi.dev/FactoryReaperMissing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactorySessionDeletesRefused](https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryStuckTurnDeleteRefused](https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryUnresolvedPRCreate](https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
+| [BosunDiscordGatewayDisconnected](https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
+| [CNPGBackupFailed](https://factory-runbooks.jomcgi.dev/CNPGBackupFailed) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGBackupStale](https://factory-runbooks.jomcgi.dev/CNPGBackupStale) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGReplicaMissing](https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGWALArchiveStuck](https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CPURequestAboveUse](https://factory-runbooks.jomcgi.dev/CPURequestAboveUse) | [cpu-requests](platform/prometheus/resources/rules/cpu-requests.md) |
+| [CPURequestsBlockScheduling](https://factory-runbooks.jomcgi.dev/CPURequestsBlockScheduling) | [cpu-scheduling](platform/prometheus/resources/rules/cpu-scheduling.md) |
+| [ContainerMemoryNearLimit](https://factory-runbooks.jomcgi.dev/ContainerMemoryNearLimit) | [container-memory](platform/prometheus/resources/rules/container-memory.md) |
+| [ContainerOOMKilled](https://factory-runbooks.jomcgi.dev/ContainerOOMKilled) | [container-memory](platform/prometheus/resources/rules/container-memory.md) |
+| [EtcdSnapshotMetricsMissing](https://factory-runbooks.jomcgi.dev/EtcdSnapshotMetricsMissing) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
+| [EtcdSnapshotStale](https://factory-runbooks.jomcgi.dev/EtcdSnapshotStale) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
+| [FactoryRecoveryHoldUnattested](https://factory-runbooks.jomcgi.dev/FactoryRecoveryHoldUnattested) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryReviewerGitHubFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewerGitHubFailing) | [reviewer-github](platform/prometheus/resources/rules/reviewer-github.md) |
+| [FactoryReviewStarved](https://factory-runbooks.jomcgi.dev/FactoryReviewStarved) | [reviewer-starved](platform/prometheus/resources/rules/reviewer-starved.md) |
+| [FactorySessionMergeUnclosed](https://factory-runbooks.jomcgi.dev/FactorySessionMergeUnclosed) | [factory-session-merge](platform/prometheus/resources/rules/factory-session-merge.md) |
+| [GarageClusterUnhealthy](https://factory-runbooks.jomcgi.dev/GarageClusterUnhealthy) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [GarageResyncErrors](https://factory-runbooks.jomcgi.dev/GarageResyncErrors) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [HomeAssistantBackupStale](https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale) | [home-assistant-backups](platform/prometheus/resources/rules/home-assistant-backups.md) |
+| [ClaudeScratchCleanupFailed](https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeIOStalled](https://factory-runbooks.jomcgi.dev/NodeIOStalled) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeMemoryHigh](https://factory-runbooks.jomcgi.dev/NodeMemoryHigh) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeMemoryPressure](https://factory-runbooks.jomcgi.dev/NodeMemoryPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeNotReady](https://factory-runbooks.jomcgi.dev/NodeNotReady) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodePIDPressure](https://factory-runbooks.jomcgi.dev/NodePIDPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [OtelExportFailing](https://factory-runbooks.jomcgi.dev/OtelExportFailing) | [otel](platform/prometheus/resources/rules/otel.md) |
+| [OtelExportVolumeHigh](https://factory-runbooks.jomcgi.dev/OtelExportVolumeHigh) | [otel](platform/prometheus/resources/rules/otel.md) |
+| [OtelSpansDiscarded](https://factory-runbooks.jomcgi.dev/OtelSpansDiscarded) | [otel](platform/prometheus/resources/rules/otel.md) |
+| [PodCrashLooping](https://factory-runbooks.jomcgi.dev/PodCrashLooping) | [workloads](platform/prometheus/resources/rules/workloads.md) |
+| [WorkloadUnavailable](https://factory-runbooks.jomcgi.dev/WorkloadUnavailable) | [workloads](platform/prometheus/resources/rules/workloads.md) |
+| [FactoryReviewSessionDeletesFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewSessionDeletesFailing) | [review-session-deletes](platform/prometheus/resources/rules/review-session-deletes.md) |
+| [FactoryNoRunnableWork](https://factory-runbooks.jomcgi.dev/FactoryNoRunnableWork) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryWorkerWaitNotHolding](https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [GarageS3ServerErrors](https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [KagentSessionsWedged](https://factory-runbooks.jomcgi.dev/KagentSessionsWedged) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [KagentSuspendTimedOut](https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [NodeDiskCritical](https://factory-runbooks.jomcgi.dev/NodeDiskCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeDiskPressure](https://factory-runbooks.jomcgi.dev/NodeDiskPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
+| [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
+| [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
+| [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
+| [IntsecPoolNoAcceptedSend](https://factory-runbooks.jomcgi.dev/IntsecPoolNoAcceptedSend) | [kagent](platform/prometheus/resources/rules/kagent.md) |
+| [SandboxCPUThrottled](https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
+| [WorkerPoolCPUThrottled](https://factory-runbooks.jomcgi.dev/WorkerPoolCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
+
 #### Alert issues
 
 An alert that keeps firing gets a HOME issue, so it has an owner
@@ -2243,6 +2350,39 @@ done
 rm -rf --one-file-system /tmp/claude-1000/<project>/<session>
 ```
 
+For the one-time cutover on the scratch host, the delivery owner performs these steps.
+
+1. Hold Claude launches and resumes and verify all UID 1000 sessions have ended.
+   Hold manual general sweeps as well. If the UID 1000 user's
+   `node-disk-gc@<user>.timer` is installed, record its state and stop it.
+   Wait for its service and any manual general sweep to finish. A sweep
+   already inside a session directory can continue deleting after cutover.
+2. Confirm UID 1000 exists and run the merged `nodes/bootstrap-nodes.sh`.
+   It restarts the k3s servers sequentially and stages the hourly timer and
+   managed hooks on the scratch host. With other launches still held, exit
+   a controlled test session and verify its UUID marker appears under
+   `/var/lib/claude-scratch-gc/completed`. Resume it and verify the
+   completion marker is replaced by the active marker. End the test session
+   and verify all UID 1000 sessions have ended again.
+3. Run `sudo -u '#1000' /usr/bin/python3 -I /usr/local/libexec/scratch-lifecycle.py --cutover`
+   once and verify `/var/lib/claude-scratch-gc/legacy-cutoff` exists. Its
+   timestamp admits older directories and transfers scratch cleanup to the
+   hourly service.
+4. Run `sudo systemctl enable --now claude-scratch-gc.timer`, restore the
+   general timer to its previous state, and release the holds. Check
+   `systemctl list-timers claude-scratch-gc.timer`, then check
+   `journalctl -u claude-scratch-gc.service` and the removed-session,
+   freed-byte and failure metrics after a run.
+
+For rollback run `sudo systemctl disable --now claude-scratch-gc.timer`
+and `sudo systemctl stop claude-scratch-gc.service`. Stop the general sweep
+timer and wait for its service to finish. From a trusted pre-cutover checkout,
+run `sudo install -m755 projects/home-cluster/nodes/node-disk-gc.sh /usr/local/libexec/node-disk-gc.sh`.
+Remove `/var/lib/claude-scratch-gc/legacy-cutoff` and the installed
+`/etc/claude-code/managed-settings.d/claude-scratch-gc.json`, then restart
+the general sweep timer and verify its next run in the journal. Reverting Git
+alone leaves installed files on the host. Deleted scratch stays deleted.
+
 Then check `df -h /`. The taint clears a few minutes after usage falls below
 the kubelet threshold. Pruning unused images on a node
 (`k3s crictl rmi --prune`) needs the operator's elevated access.
@@ -2339,11 +2479,30 @@ Run it again until step 1 finds no session. Revert before the connector
 sends to the session again. A connector recovery hold left by a send to the
 crashed session needs `connector recovery confirm-fenced`.
 
-Each creator's runbook owner heals a wedged session itself (HOME-1536):
-it reverts a claim older than 10 min on a CRASHED Actor as the session's
-creator, up to 3 tries 5 and 10 min apart, and never deletes anything.
-`factory_runbook_heal_total{outcome}` counts reverted, failed, skipped
-(an Actor still SUSPENDING, left to the reaper) and gave_up.
+Wedged sessions heal themselves (HOME-1536) once a claim is older than 10 min:
+
+| Actor state | Who acts | Action |
+| --- | --- | --- |
+| CRASHED | Creator's runbook owner | Revert as the session's creator, up to 3 tries 5 and 10 min apart |
+| SUSPENDED | Creator's runbook owner | Revert as the session's creator: kagent finishes the claim with the Actor's snapshot ([kagent#19](https://github.com/jomcgi-org/kagent/pull/19)). Count `cleared_stale` when the claim leaves a fresh `cnpg_quiescence_pending` sample, or try again on the CRASHED schedule |
+| RUNNING | Runbook front (`autoConfirm`, every 30 s) | Confirm the runbook action as user `healer`: the creator authorizes, the front deletes the worker, the creator reverts, Discord gets the audit |
+| SUSPENDING | Reaper | Delete the worker after 5 min; the Actor is then CRASHED |
+
+A RUNNING Actor under a claim had a suspend that failed before Substrate
+took the actor lease. kagent never retries it. On 2026-12-04 at 22:25Z,
+`postgres.ate-system.svc` did not resolve, and 7 sessions stayed wedged for
+8 h. The journal admission policy (`runbook-recovery-journal`) lets only the
+front confirm, so the front, not the creator, submits these. Each creator
+has one journal slot, so the front submits one session per creator at a
+time. `factory_runbook_heal_total{outcome}` counts the creator's reverted,
+cleared_stale, failed, skipped and gave_up.
+
+A SUSPENDED Actor under a claim had a suspend that took effect in Substrate
+after kagent stopped waiting for it. The worker keeps a claim whose outcome it
+does not know, and never retries it. On 2026-12-05 one such claim wedged a
+session for about 11 h after the 12-04 DNS outage (HOME-1842). A kagent
+controller older than kagent#19 returns READY and leaves the claim, so each
+try counts `failed` until `gave_up`.
 `KagentSessionsWedged` fires when a claim stays for more than 50 min, past
 that schedule: self-healing gave up or is down. The summary gives the count. It uses the same claims as step 1
 (`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
@@ -2356,7 +2515,8 @@ actor ... crashed`, often because `/var/lib/ate` is full
 A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
 its claim, with no worker pod delete: run only step 4 for each session from
 step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
-SUSPENDING.
+SUSPENDING or RUNNING. `RevertSession` returns a RUNNING session unchanged.
+For a SUSPENDED Actor, step 4 alone finishes the claim (kagent#19).
 
 ### Measure recovery after a busy coder pod disappears
 

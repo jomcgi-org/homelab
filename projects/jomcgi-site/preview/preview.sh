@@ -50,7 +50,7 @@ out="$(realpath -m -- "${out:-$repo/projects/jomcgi-site/preview/out}")"
 out="${out%/}"
 [[ -n "$out" ]] || die "--out cannot be /" 2
 cd "$repo"
-tools="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools/usr/bin"
+tools="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2/usr/bin"
 [[ -d "$tools" ]] && PATH="$tools:$PATH"
 sha="$(git rev-parse HEAD)"
 

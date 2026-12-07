@@ -329,10 +329,13 @@ finding still blocks as before.
 
 - A change to this file, the deletion of a `REVIEW.md`, or a rule removed or
   loosened without naming the CI check or test that replaces it.
-- An `INVARIANTS.yaml` invariant removed, or its statement, mechanism or test
-  changed. A new invariant, an `unproven` to `live` move, and edits to
-  mechanism files get normal review
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-755#comment-10149)).
+- An `INVARIANTS.yaml` invariant removed, a mechanism removed, or its
+  statement, state or `live` test changed. A new invariant, an `unproven` to
+  `live` move with the test that proves it, a test change on an invariant
+  that stays `unproven` or `designed`, an added mechanism, a mechanism that
+  follows a file the PR renames, and edits to mechanism files get normal
+  review ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-755#comment-10149),
+  [narrowed](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-27743)).
 - A change that could weaken the gate itself: the human gate's path, label
   and approver lists and the trusted reviewer lists, wherever they are set
   or rendered; the reviewer's verdict logic (how findings, the human gate
@@ -342,17 +345,25 @@ finding still blocks as before.
   and connector and broker code outside the permission config get normal
   review ([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6884458635)).
 - Changes to any of the following paths require approval of the head.
-  - `projects/factory/deploy/values.yaml`
-  - `projects/factory/chart/templates/_reviewer.tpl`
-  - `projects/factory/chart/templates/broker.yaml`
-  - `projects/factory/chart/templates/connector.yaml`
-  - `projects/factory/reviewer/review/engine.go`
+  - `projects/factory/reviewer/review/verdict.go`
   - `projects/factory/reviewer/cmd/**`
   - `buildbuddy.yaml`
-  - `bazel/tools/ci/**`
+  - `bazel/tools/ci/local-affected-test.sh`, `affected-targets.sh` and
+    `ratchets.sh`: they choose what `pr-checks` runs.
   - `AGENTS.md`
-  - `docs/agents/reference.md`
   - `renovate.json`
+  - `projects/factory/reviewer/review/verdict_boundary_test.go`: it keeps
+    passing verdicts in gated files.
+  - `projects/factory/chart/gate/**`: it pins the gate config that the chart
+    renders from the deploy values.
+  - `.bazelrc`, `.bazelignore` and `bazel/tools/pytest/**`: they can stop
+    the two pinned tests from running.
+- Busy files that only partly set the gate get normal review: deploy
+  `values.yaml`, the chart templates, the rest of the reviewer's
+  `engine.go`, other CI scripts and `docs/agents/reference.md`. The two
+  pinned files above catch a change there that reaches the gate
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-26958)).
+  A removed or weakened check stays critical (test 4).
 - Text that
   records a permission or decision of Joe's without a link to where Joe made
   it.

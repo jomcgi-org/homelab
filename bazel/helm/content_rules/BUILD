@@ -4,6 +4,7 @@
 # gazelle:exclude content_rules.py
 # gazelle:exclude content_rules_test.py
 # gazelle:exclude coverage_test.py
+# gazelle:exclude apps_scope_test.py
 
 load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
@@ -31,6 +32,7 @@ APPLICATION_MANIFESTS = ["//projects/{}/deploy:content_rules_opt_in".format(a) f
 py_library(
     name = "content_rules_lib",
     srcs = ["content_rules.py"],
+    data = ["//projects/home-cluster/platform/garage/resources:bucket-owners.json"],
     imports = ["."],
     deps = ["@pip//pyyaml"],
 )
@@ -38,6 +40,7 @@ py_library(
 py_venv_binary(
     name = "content_rules",
     srcs = ["content_rules.py"],  # keep
+    data = ["//projects/home-cluster/platform/garage/resources:bucket-owners.json"],
     main = "content_rules.py",
     visibility = ["//:__subpackages__"],
     deps = ["@pip//pyyaml"],  # keep
@@ -66,6 +69,17 @@ py_test(
         "KUSTOMIZATION": "$(rootpath //projects:factory_kustomization)",
     },
     deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "apps_scope_test",
+    srcs = ["apps_scope_test.py"],
+    data = ["//projects/home-cluster/platform:apps-project.yaml"],
+    deps = [
+        ":content_rules_lib",
         "@pip//pytest",
         "@pip//pyyaml",
     ],

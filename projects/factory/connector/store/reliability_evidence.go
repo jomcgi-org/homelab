@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,14 +28,67 @@ type ReliabilityEvidence struct {
 	Definitions map[string]string `json:"definitions"`
 	Unavailable map[string]string `json:"unavailable"`
 
-	Alerts      AlertEvidence      `json:"alerts"`
-	Failed      FailedDeliveries   `json:"failed_deliveries"`
-	Stuck       StuckDeliveries    `json:"stuck_deliveries"`
-	Stalled     StalledEvidence    `json:"stalled_deliveries"`
-	ModelChecks ModelCheckEvidence `json:"model_check_failures"`
-	// Conform and STPALogicHazards are "unavailable": no source exists yet.
-	Conform          string `json:"conform"`
-	STPALogicHazards string `json:"stpa_logic_hazards"`
+	Alerts           AlertEvidence       `json:"alerts"`
+	Failed           FailedDeliveries    `json:"failed_deliveries"`
+	Stuck            StuckDeliveries     `json:"stuck_deliveries"`
+	Stalled          StalledEvidence     `json:"stalled_deliveries"`
+	ModelChecks      ModelCheckEvidence  `json:"model_check_failures"`
+	Reports          []ReliabilityReport `json:"reports"`
+	Conform          string              `json:"conform"`
+	STPALogicHazards string              `json:"stpa_logic_hazards"`
+}
+
+// ReliabilityReport is a candidate for Fable to verify against the checkout.
+// The board carries observations, never a verdict or a proof selection.
+type ReliabilityReport struct {
+	Kind        string `json:"kind"`
+	Source      string `json:"source"`
+	Scope       string `json:"scope"`
+	Observation string `json:"observation"`
+	Verdict     string `json:"candidate_verdict"`
+	Reason      string `json:"reason"`
+	Proof       string `json:"proof_kind,omitempty"`
+}
+
+var reportAtom = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]{0,79}$`)
+
+func reliabilityReport(key, title string) (ReliabilityReport, bool) {
+	parts := strings.SplitN(title, ":", 6)
+	if !evidenceIssueKey.MatchString(key) || len(parts) < 3 || len(parts) > 5 {
+		return ReliabilityReport{}, false
+	}
+	for _, part := range parts[1:] {
+		if !reportAtom.MatchString(part) {
+			return ReliabilityReport{}, false
+		}
+	}
+	r := ReliabilityReport{Kind: parts[0], Source: key, Scope: parts[1], Observation: parts[2]}
+	switch parts[0] {
+	case "incident":
+		if len(parts) != 3 {
+			return ReliabilityReport{}, false
+		}
+		r.Verdict = "MODEL_ONLY"
+		r.Reason = "Check whether an operational proof covers the reported failure."
+		r.Proof = "alert with a promtool test"
+		if strings.HasSuffix(r.Scope, "/Chart.yaml") {
+			r.Proof = "chart render test"
+		}
+	case "conform":
+		if len(parts) != 5 || parts[2] == parts[3] {
+			return ReliabilityReport{}, false
+		}
+		// Compare the observed and modeled outcomes to the recorded protocol outcome.
+		r.Reason = fmt.Sprintf("Observed %s, model predicts %s, protocol requires %s.", parts[2], parts[3], parts[4])
+		if parts[2] == parts[4] {
+			r.Verdict = "FALSE_POSITIVE_OR_INTENT"
+		} else {
+			r.Verdict = "CONFIRMED_BUG"
+		}
+	default:
+		return ReliabilityReport{}, false
+	}
+	return r, true
 }
 
 // AlertEvidence lists the alerts that fired long enough to get a ticket
@@ -158,8 +213,8 @@ var evidenceDefinitions = map[string]string{
 }
 
 var evidenceUnavailable = map[string]string{
-	"conform":            "everystate conform against live logs is not built (HOME-1379); no divergence was checked",
-	"stpa_logic_hazards": "no STPA logic file exists in the repository; no hazard was read",
+	"conform":            "no classified conform report in the sampled open issues",
+	"stpa_logic_hazards": "logic fragments are read from the checkout by Fable",
 }
 
 var (
@@ -224,8 +279,8 @@ func (s *Store) ReliabilityEvidence(ctx context.Context, q ReliabilityEvidenceQu
 	from := now.Add(-evidenceWindow)
 	e := &ReliabilityEvidence{
 		CapturedAt: now, Project: q.Project, WindowDays: int(evidenceWindow / (24 * time.Hour)),
-		Definitions: evidenceDefinitions, Unavailable: evidenceUnavailable,
-		Conform: ValueUnavailable, STPALogicHazards: ValueUnavailable,
+		Definitions: evidenceDefinitions,
+		Conform:     ValueUnavailable, STPALogicHazards: ValueUnavailable,
 	}
 	var err error
 	if e.Alerts, err = s.alertEvidence(ctx, from); err != nil {
@@ -251,7 +306,32 @@ func (s *Store) ReliabilityEvidence(ctx context.Context, q ReliabilityEvidenceQu
 	if e.ModelChecks, err = s.modelCheckEvidence(ctx); err != nil {
 		return nil, fmt.Errorf("reliability evidence: model checks: %w", err)
 	}
-	return e, nil
+	rows, err := s.DB.QueryContext(ctx, `SELECT issue_key, title FROM triage_index
+ WHERE starts_with(issue_key, $1) AND (starts_with(title, 'incident:') OR starts_with(title, 'conform:'))
+ ORDER BY issue_id DESC LIMIT $2`, q.Project+"-", evidenceRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	e.Reports = []ReliabilityReport{}
+	e.Unavailable = map[string]string{}
+	for k, v := range evidenceUnavailable {
+		e.Unavailable[k] = v
+	}
+	for rows.Next() {
+		var key, title string
+		if err := rows.Scan(&key, &title); err != nil {
+			return nil, err
+		}
+		if report, ok := reliabilityReport(key, title); ok {
+			e.Reports = append(e.Reports, report)
+			if report.Kind == "conform" {
+				e.Conform = "reported"
+				delete(e.Unavailable, "conform")
+			}
+		}
+	}
+	return e, rows.Err()
 }
 
 func (s *Store) alertEvidence(ctx context.Context, from time.Time) (AlertEvidence, error) {
@@ -344,7 +424,7 @@ func (s *Store) stuckDeliveries(ctx context.Context, q ReliabilityEvidenceQuery,
 	d := StuckDeliveries{StuckAfterHours: int(stuckAfter / time.Hour), Rows: []StuckRow{}}
 	rows, err := s.DB.QueryContext(ctx, `SELECT w.issue_key, coalesce(p.number, 0), w.state, w.created_at,
  w.review_rounds, w.rebase_rounds,
- w.state = 'review' AND (w.review_rounds >= $2 + w.granted_rounds OR w.rebase_rounds >= $3),
+ w.state = 'review' AND (w.review_rounds + w.idle_unused_rounds >= $2 + w.granted_rounds OR w.rebase_rounds >= $3),
  count(*) OVER ()
  FROM work_item w
  JOIN repo_binding b ON b.name = w.binding_name
@@ -421,6 +501,7 @@ func (s *Store) modelCheckEvidence(ctx context.Context) (ModelCheckEvidence, err
 func (e *ReliabilityEvidence) Encode(max int) ([]byte, error) {
 	c := *e
 	lists := []func() bool{
+		func() bool { return dropLast(&c.Reports) },
 		func() bool { return dropLast(&c.Alerts.Rows) },
 		func() bool { return dropLast(&c.Failed.Stopped) },
 		func() bool { return dropLast(&c.Stuck.Rows) },
@@ -438,6 +519,12 @@ func (e *ReliabilityEvidence) Encode(max int) ([]byte, error) {
 		shrunk := false
 		for _, drop := range lists {
 			shrunk = drop() || shrunk
+		}
+		if c.Conform == "reported" && len(c.Reports) < len(e.Reports) && !slices.ContainsFunc(c.Reports, func(r ReliabilityReport) bool { return r.Kind == "conform" }) {
+			c.Conform = ValueUnavailable
+			c.Unavailable = make(map[string]string, len(e.Unavailable)+1)
+			maps.Copy(c.Unavailable, e.Unavailable)
+			c.Unavailable["conform"] = "conform evidence removed to fit snapshot size limit"
 		}
 		if !shrunk {
 			return nil, fmt.Errorf("reliability evidence: %d bytes without rows, limit %d", len(raw), max)

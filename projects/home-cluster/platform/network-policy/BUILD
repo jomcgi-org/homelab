@@ -82,6 +82,24 @@ filegroup(
     visibility = ["//projects:__pkg__"],
 )
 
+exports_files(
+    ["resources/baseline.yaml"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+)
+
+py_test(
+    name = "baseline_policy_test",
+    srcs = ["baseline_policy_test.py"],
+    data = [
+        "resources/baseline.yaml",
+        "resources/kustomization.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 bzl_library(
     name = "consumer_dns_inputs",
     srcs = ["consumer_dns_inputs.bzl"],

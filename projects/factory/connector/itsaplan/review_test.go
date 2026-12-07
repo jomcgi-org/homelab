@@ -141,7 +141,7 @@ func TestIssueTextAuthorsRequireMatchingImmutableSnapshots(t *testing.T) {
 			}
 			var got seen
 			c := server(t, 200, string(body), &got)
-			authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95, Title: "Goal", Description: "Criteria"})
+			authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95, Title: "Goal", Description: "Criteria"}, nil)
 			if err != nil || len(authors) != 2 || authors[0] != tc.wantTitle || authors[1] != tc.wantDescription {
 				t.Fatalf("authors = %v, %v", authors, err)
 			}
@@ -163,13 +163,13 @@ func TestIssueHistoryBoundAndReadFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, Keys: map[string]string{"review": "read-key"}, Coordinator: "review"}
-	authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95})
+	authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95}, nil)
 	if err != nil || len(authors) != 2 || authors[0] != "" || authors[1] != "" || calls != 10 {
 		t.Fatalf("history bound: %v, %v, %d", authors, err, calls)
 	}
 	var got seen
 	c = server(t, 503, `{"message":"private failure"}`, &got)
-	if authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95}); err == nil || authors != nil {
+	if authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95}, nil); err == nil || authors != nil {
 		t.Fatal("failed history supplied authors")
 	}
 }
@@ -188,5 +188,30 @@ func TestCommentEditsDoNotRetainOriginalAuthority(t *testing.T) {
 		if item.OriginalComment() != tc.original {
 			t.Fatalf("original = %v for %s", item.OriginalComment(), tc.json)
 		}
+	}
+}
+
+func TestIssueTextAuthorsStaleEpochStopsSecondPage(t *testing.T) {
+	var requests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Query().Has("cursor") {
+			t.Error("sent second history request after writer change")
+			_, _ = w.Write([]byte(`{"items":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[],"nextCursor":{"ts":"2026-11-15","id":1}}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Keys: map[string]string{"review": "read-key"}, Coordinator: "review"}
+	stale := errors.New("stale writer epoch")
+	authors, err := c.IssueTextAuthors(context.Background(), &Issue{ID: 95}, func(page int) error {
+		if page == 1 {
+			return stale
+		}
+		return nil
+	})
+	if !errors.Is(err, stale) || authors != nil || requests != 1 {
+		t.Fatalf("authors %v, error %v, requests %d", authors, err, requests)
 	}
 }

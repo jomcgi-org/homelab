@@ -564,13 +564,17 @@ func TestClaudeSessionWildcardAllowlist(t *testing.T) {
 
 func TestClaudeQuotaRecovery(t *testing.T) {
 	reset := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	elapsed := reset.Add(-2 * time.Hour)
 	var calls atomic.Int32
 	h := newClaudeHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		switch calls.Add(1) {
 		case 1:
 			w.Header().Set("Retry-After", reset.Format(http.TimeFormat))
-			fallthrough
+			w.WriteHeader(429)
 		case 2:
+			w.Header().Set("Retry-After", elapsed.Format(http.TimeFormat))
+			fallthrough
+		case 3:
 			w.WriteHeader(429)
 		}
 	})
@@ -581,6 +585,7 @@ func TestClaudeQuotaRecovery(t *testing.T) {
 		reset     string
 	}{
 		{429, true, reset.Format(time.RFC3339)},
+		{429, false, elapsed.Format(time.RFC3339)},
 		{429, true, ""},
 		{200, false, ""},
 	} {

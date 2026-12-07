@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -25,15 +23,29 @@ import (
 // The session then refuses every send until RevertSession, the README
 // "KagentSessionsWedged" step 4. The healer does that step for its creator:
 //
-//	claim held healAfter ─▶ Actor CRASHED? ─▶ RevertSession as the creator
-//	        ▲                                     │ fails
-//	        └──── backoff (healBackoff, doubled) ◀┘ up to healTries, then gave_up
+//	claim held healAfter ─▶ Actor CRASHED or SUSPENDED? ─▶ RevertSession as the creator
+//	        ▲                                                │ fails, or a SUSPENDED
+//	        │                                                │ Actor's claim stays
+//	        └──── backoff (healBackoff, doubled) ◀───────────┘ up to healTries, then gave_up
 //
-// It never deletes a session, a worker pod or a snapshot. A SUSPENDING Actor
-// is left to the reaper, which deletes its worker after five minutes; the
-// Actor is then CRASHED and the next pass heals it. KagentSessionsWedged fires
-// on a claim older than the whole schedule, so it pages only when healing
-// failed or the healer is down.
+// A SUSPENDED Actor under the claim had a suspend that took effect in
+// Substrate after kagent stopped waiting for it (on 2026-12-05 after the
+// 12-04 DNS outage). Its worker keeps the claim and never retries. kagent's
+// RevertSession finishes that claim with the Actor's snapshot (jomcgi-org/kagent
+// #19); an older controller returns READY and leaves it. So the healer counts
+// cleared_stale only when the claim (session and executor) is gone from a fresh
+// cnpg_quiescence_pending sample, and otherwise tries again.
+//
+// It never deletes a session or a snapshot. A SUSPENDING Actor is left to the
+// reaper, which deletes its worker after five minutes; the Actor is then
+// CRASHED and the next pass heals it. A RUNNING Actor under the claim had a
+// suspend that failed before Substrate took the actor lease (on 2026-12-04 the
+// Substrate database name did not resolve). kagent never retries it. The
+// runbook front confirms it as user "healer" (autoConfirm), because the
+// journal admission policy lets only the front confirm a worker delete.
+//
+// KagentSessionsWedged fires on a claim older than the whole schedule, so it
+// pages only when healing failed or the healer is down.
 const (
 	healAfter   = 10 * time.Minute
 	healTries   = 3
@@ -61,16 +73,34 @@ func wedgedClaimQuery() string {
 		strings.TrimSuffix(healAfter.String(), "0s") + " == 1)"
 }
 
+// presentClaimQuery selects every claim in a fresh sample, of any age, and
+// the exporter's sentinel row (no session, value 0). The sentinel proves the
+// sample is fresh, so an empty claim set means "no claims", not "no data".
+func presentClaimQuery() string {
+	const metric = `cnpg_quiescence_pending{job="cnpg",namespace="kagent-pg",cluster="kagent-pg"}`
+	return "(time() - timestamp(" + metric + ") < 35) and (" + metric + " == 1 or " +
+		strings.Replace(metric, "}", `,session=""}`, 1) + ")"
+}
+
+// healClaim is one kagent quiescence claim: a session and the claim's executor.
+type healClaim struct{ session, executor string }
+
 type healState struct {
 	tries   int
 	next    time.Time
 	done    bool // gave up; counted once
-	skipped bool // counted once while the actor is not CRASHED
+	skipped bool // counted once while the actor is neither CRASHED nor SUSPENDED
+	// awaiting holds the claims of a SUSPENDED actor that RevertSession
+	// returned READY for. The claims must leave a fresh sample before the
+	// healer counts cleared_stale.
+	awaiting []string
 }
 
 type healer struct {
-	owner    string
-	claims   func(context.Context) ([]string, error)
+	owner  string
+	claims func(context.Context) ([]healClaim, error)
+	// present lists every claim in a fresh sample, to confirm a clear.
+	present  func(context.Context) (map[healClaim]bool, error)
 	actor    func(context.Context, string) ([]byte, error)
 	sessions interface {
 		GetSession(context.Context, string) (*kagent.Session, error)
@@ -89,7 +119,7 @@ type healer struct {
 func newHealMetrics(owner string, reg prometheus.Registerer) (*prometheus.CounterVec, prometheus.Gauge) {
 	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name:        "factory_runbook_heal_total",
-		Help:        "Automatic RevertSession of wedged kagent sessions by outcome (reverted, failed, gave_up, skipped).",
+		Help:        "Automatic RevertSession of wedged kagent sessions by outcome (reverted, cleared_stale, failed, gave_up, skipped).",
 		ConstLabels: prometheus.Labels{"creator": owner},
 	}, []string{"outcome"})
 	wedged := prometheus.NewGauge(prometheus.GaugeOpts{
@@ -97,7 +127,7 @@ func newHealMetrics(owner string, reg prometheus.Registerer) (*prometheus.Counte
 		Help:        "Wedged sessions of this creator that the last heal pass saw.",
 		ConstLabels: prometheus.Labels{"creator": owner},
 	})
-	for _, o := range []string{"reverted", "failed", "gave_up", "skipped"} {
+	for _, o := range []string{"reverted", "cleared_stale", "failed", "gave_up", "skipped"} {
 		outcomes.WithLabelValues(o)
 	}
 	reg.MustRegister(outcomes, wedged)
@@ -108,7 +138,7 @@ func newHealMetrics(owner string, reg prometheus.Registerer) (*prometheus.Counte
 // restart gives each session a new schedule, and the alert still pages on
 // the claim's age.
 func (h *healer) pass(ctx context.Context) error {
-	sessions, err := h.claims(ctx)
+	claims, err := h.claims(ctx)
 	if err != nil {
 		return err
 	}
@@ -116,9 +146,13 @@ func (h *healer) pass(ctx context.Context) error {
 	defer h.mu.Unlock()
 	// A session keeps its schedule while the query still returns its claim,
 	// even if one pass cannot read its actor.
-	listed := map[string]bool{}
-	for _, id := range sessions {
-		listed[id] = true
+	listed := map[string][]string{}
+	var sessions []string
+	for _, c := range claims {
+		if _, ok := listed[c.session]; !ok {
+			sessions = append(sessions, c.session)
+		}
+		listed[c.session] = append(listed[c.session], c.executor)
 	}
 	var errs []error
 	mine := 0
@@ -131,7 +165,7 @@ func (h *healer) pass(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		space, crashed, err := reaper.CrashedActor(proto)
+		space, state, err := reaper.ActorState(proto)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -148,14 +182,20 @@ func (h *healer) pass(ctx context.Context) error {
 		if st.done || h.now().Before(st.next) {
 			continue
 		}
+		if st.awaiting != nil {
+			// RevertSession returned READY, but the claim is still wedged.
+			st.awaiting = nil
+			h.outcomes.WithLabelValues("failed").Inc()
+			h.log.Warn("heal revert left the claim of a suspended actor", "creator", h.owner, "session", id, "try", st.tries)
+		}
 		if st.tries >= healTries {
 			st.done = true
 			h.outcomes.WithLabelValues("gave_up").Inc()
 			h.log.Error("gave up healing a wedged session; a person must revert it", "creator", h.owner, "session", id, "tries", st.tries)
 			continue
 		}
-		if !crashed {
-			// SUSPENDING or running: the reaper or the suspend itself settles it.
+		if state != reaper.StateCrashed && state != reaper.StateSuspended {
+			// SUSPENDING is left to the reaper, RUNNING to the front's autoConfirm.
 			if !st.skipped {
 				st.skipped = true
 				h.outcomes.WithLabelValues("skipped").Inc()
@@ -169,16 +209,47 @@ func (h *healer) pass(ctx context.Context) error {
 			h.log.Warn("heal revert failed", "creator", h.owner, "session", id, "try", st.tries, "error", err)
 			continue
 		}
+		if state == reaper.StateSuspended {
+			st.awaiting = listed[id]
+			h.log.Info("reverted a suspended session; confirming its claim cleared", "creator", h.owner, "session", id, "try", st.tries)
+			continue
+		}
 		h.outcomes.WithLabelValues("reverted").Inc()
 		h.log.Info("healed a wedged session", "creator", h.owner, "session", id, "try", st.tries)
 	}
-	for id := range h.state {
-		if !listed[id] {
-			delete(h.state, id) // claim cleared: a new wedge starts a new schedule
+	var present map[healClaim]bool
+	var presentErr error
+	for id, st := range h.state {
+		if _, ok := listed[id]; ok {
+			continue
 		}
+		if st.awaiting != nil {
+			// The wedged query also drops a claim when its sample is stale,
+			// so confirm the clear against a fresh sample.
+			if present == nil && presentErr == nil {
+				if present, presentErr = h.present(ctx); presentErr != nil {
+					errs = append(errs, presentErr)
+				}
+			}
+			if presentErr != nil || stillHeld(present, id, st.awaiting) {
+				continue // confirm on a later pass
+			}
+			h.outcomes.WithLabelValues("cleared_stale").Inc()
+			h.log.Info("cleared the stale claim of a suspended session", "creator", h.owner, "session", id, "try", st.tries)
+		}
+		delete(h.state, id) // claim cleared: a new wedge starts a new schedule
 	}
 	h.wedged.Set(float64(mine))
 	return errors.Join(errs...)
+}
+
+func stillHeld(present map[healClaim]bool, session string, executors []string) bool {
+	for _, e := range executors {
+		if present[healClaim{session, e}] {
+			return true
+		}
+	}
+	return false
 }
 
 // revert checks that the session is this creator's, then sends RevertSession.
@@ -215,33 +286,38 @@ func (h *healer) run() {
 	}
 }
 
-// promClaims lists the sessions of wedged claims from Prometheus.
-func promClaims(ctx context.Context) ([]string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://prometheus.prometheus.svc:9090/api/v1/query?query="+url.QueryEscape(wedgedClaimQuery()), nil)
+// promClaims lists the wedged claims from Prometheus.
+func promClaims(ctx context.Context) ([]healClaim, error) {
+	rows, err := claimRows(ctx, wedgedClaimQuery())
 	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	var data struct {
-		Status string
-		Data   struct {
-			Result []struct{ Metric map[string]string }
-		}
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&data) != nil || data.Status != "success" {
 		return nil, errors.New("wedged claim query failed")
 	}
-	seen := map[string]bool{}
-	var out []string
-	for _, row := range data.Data.Result {
-		if s := row.Metric["session"]; s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
+	var out []healClaim
+	for _, row := range rows {
+		if s := row["session"]; s != "" {
+			out = append(out, healClaim{s, row["executor"]})
 		}
+	}
+	return out, nil
+}
+
+// promPresent lists every claim in a fresh sample from Prometheus.
+func promPresent(ctx context.Context) (map[healClaim]bool, error) {
+	rows, err := claimRows(ctx, presentClaimQuery())
+	if err != nil {
+		return nil, errors.New("present claim query failed")
+	}
+	out := map[healClaim]bool{}
+	fresh := false
+	for _, row := range rows {
+		if row["session"] == "" {
+			fresh = true
+			continue
+		}
+		out[healClaim{row["session"], row["executor"]}] = true
+	}
+	if !fresh {
+		return nil, errors.New("claim sample is stale")
 	}
 	return out, nil
 }
@@ -252,8 +328,9 @@ func startHealer(owner string, db *sql.DB, sessions *kagent.Sessions, source *ka
 	reg := prometheus.NewRegistry()
 	outcomes, wedged := newHealMetrics(owner, reg)
 	h := &healer{
-		owner:  owner,
-		claims: promClaims,
+		owner:   owner,
+		claims:  promClaims,
+		present: promPresent,
 		actor: func(ctx context.Context, session string) ([]byte, error) {
 			var proto []byte
 			err := db.QueryRowContext(ctx, "SELECT proto FROM public.reaper_actors() WHERE name=$1", "session-"+session).Scan(&proto)

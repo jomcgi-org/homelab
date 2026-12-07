@@ -25,7 +25,6 @@ def test_registered_routes_match_corpus_plan():
     section = plan.split("### Live gated corpus under `/api/grimoire`", 1)[1]
     entries = section.split("```text\n", 1)[1].split("```", 1)[0].splitlines()
     expected = {tuple(entry.split()) for entry in entries}
-    expected.remove(("GET", "/chunks/{chunk_id}/image"))
     expected.add(("POST", "/admission"))
     actual = {
         (method.upper(), path.removeprefix("/api/grimoire"))

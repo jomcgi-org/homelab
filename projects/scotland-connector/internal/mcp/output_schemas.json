@@ -1063,6 +1063,9 @@
               "max_length_km": {
                 "type": "number"
               },
+              "car_free": {
+                "type": "boolean"
+              },
               "max_ascent_m": {
                 "type": "integer"
               },
@@ -1176,6 +1179,9 @@
               }
             }
           },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
+          },
           "winter_note": {
             "$ref": "#/$defs/WinterNote"
           },
@@ -1209,6 +1215,30 @@
             "type": "number",
             "description": "Walkhighlands' estimated time."
           },
+          "access": {
+            "type": "object",
+            "required": ["stop", "services", "arrive", "depart", "note"],
+            "properties": {
+              "stop": {
+                "type": "string"
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "arrive": {
+                "type": "string"
+              },
+              "depart": {
+                "type": "string"
+              },
+              "note": {
+                "const": "timetable, not live"
+              }
+            }
+          },
           "from_point_km": {
             "type": "number",
             "description": "From the asked point; absent for a walk checked by name."
@@ -1238,6 +1268,19 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CampingNote": {
+        "type": "object",
+        "required": ["summary", "url"],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
           }
         }
       },
@@ -1479,6 +1522,9 @@
           },
           "lon": {
             "type": "number"
+          },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
           },
           "nearby_place": {
             "type": "string",
@@ -1801,6 +1847,9 @@
               }
             }
           },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
+          },
           "winter_note": {
             "$ref": "#/$defs/WinterNote"
           },
@@ -1834,6 +1883,30 @@
             "type": "number",
             "description": "Walkhighlands' estimated time."
           },
+          "access": {
+            "type": "object",
+            "required": ["stop", "services", "arrive", "depart", "note"],
+            "properties": {
+              "stop": {
+                "type": "string"
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "arrive": {
+                "type": "string"
+              },
+              "depart": {
+                "type": "string"
+              },
+              "note": {
+                "const": "timetable, not live"
+              }
+            }
+          },
           "from_point_km": {
             "type": "number",
             "description": "From the asked point; absent for a walk checked by name."
@@ -1863,6 +1936,19 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CampingNote": {
+        "type": "object",
+        "required": ["summary", "url"],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
           }
         }
       },
@@ -2223,6 +2309,9 @@
           },
           "lon": {
             "type": "number"
+          },
+          "camping": {
+            "$ref": "#/$defs/CampingNote"
           },
           "nearby_place": {
             "type": "string",

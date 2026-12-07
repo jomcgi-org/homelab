@@ -63,9 +63,7 @@ def _helm_args(
     # These tests cover the Arbiter alone; fable_test.py renders both, and
     # the deploy values' fable schedule and its planner Agent entry.
     schedules = [
-        s
-        for s in _deploy()["connector"]["plannerSchedules"]
-        if s.get("agent") != "fable"
+        s for s in _deploy()["connector"]["plannerSchedules"] if not s.get("agent")
     ]
     args += ["--set", "fable.enabled=false", "--set", "connector.plannerAgents=null"]
     args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
@@ -145,7 +143,7 @@ def test_off_by_default_renders_nothing():
     assert chart["arbiter"]["enabled"] is False
     assert chart["arbiter"]["workersAI"] is False
     assert chart["arbiter"]["model"] == _MODEL
-    assert chart["arbiter"]["effort"] == "max"
+    assert chart["arbiter"]["effort"] == "xhigh"
     assert chart["arbiter"]["model"] != chart["fable"]["model"]
     off = _helm(enabled=False)
     assert off.returncode == 0, off.stderr
@@ -177,7 +175,7 @@ def test_enabled_renders_one_agent_at_the_highest_effort_and_nothing_else():
     assert harness["workload"] == {"image": _IMAGE}
     env = {e["name"]: e["value"] for e in harness["env"]}
     assert env == {
-        "CLAUDE_CODE_EFFORT_LEVEL": "max",
+        "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "credential.helper",
@@ -211,9 +209,9 @@ def test_the_arbiter_has_no_credential_and_no_write_path():
     assert "github-git" not in json.dumps(ours)
     sa = _one(docs, "ServiceAccount", "arbiter-worker", _NS)
     assert sa["automountServiceAccountToken"] is False
-    # Outside its namespace, only kagent's watch and the broker's relay config
-    # name it: no broker binding mints it a token, and the reviewer, the
-    # connector and the review broker do not know it.
+    # Outside its namespace, only kagent's watch, the broker's relay config
+    # and the connector's hold ruling caller name it: no broker binding mints
+    # it a token, and the reviewer and the review broker do not know it.
     named = sorted(
         (d["kind"], d["metadata"]["name"])
         for d in docs
@@ -223,8 +221,13 @@ def test_the_arbiter_has_no_credential_and_no_write_path():
     )
     assert named == [
         ("ConfigMap", "factory-broker"),
+        ("ConfigMap", "factory-connector"),
         ("ConfigMap", "kagent-controller"),
     ], named
+    connector = _connector_config(docs)
+    assert sorted(k for k, v in _walk(connector) if v == _NS) == [
+        "holdArbiter.kagentNamespace"
+    ]
     broker = _one(docs, "ConfigMap", "factory-broker", "factory")
     config = yaml.safe_load(broker["data"]["config.yaml"])
     assert sorted(k for k, v in _walk(config) if v == _NS) == [
@@ -278,6 +281,20 @@ def test_render_refuses_unsafe_values():
     out = _helm("arbiter.namespace=x")
     assert out.returncode != 0
     assert "additional propert" in out.stderr.lower(), out.stderr
+
+
+def test_the_arbiter_pool_holds_more_than_one_session():
+    # One stuck session must not stop the other rulings or the Agent's
+    # golden snapshot build (HOME-1445, 2026-12-05): three workers by
+    # default, set by arbiter.worker.replicas.
+    pool = _one(_render(), "WorkerPool", "arbiter", _NS)
+    assert pool["spec"]["replicas"] == 3
+    pool = _one(_render("arbiter.worker.replicas=2"), "WorkerPool", "arbiter", _NS)
+    assert pool["spec"]["replicas"] == 2
+    for bad in ("0", "6"):
+        out = _helm(f"arbiter.worker.replicas={bad}")
+        assert out.returncode != 0
+        assert "replicas" in out.stderr, out.stderr
 
 
 def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():
@@ -449,7 +466,7 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
     # HOME-1445: Joe asked for the Arbiter in observe mode on 2026-12-03.
     deploy = _deploy()
     values = deploy["arbiter"]
-    # The model and the effort stay the chart's: Opus 5.5 at max.
+    # The model and the effort stay the chart's: Opus 5.5 at xhigh.
     assert values == {
         "enabled": True,
         "harnessImage": deploy["fable"]["harnessImage"],
@@ -479,7 +496,7 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
     ]
     harness = _one(docs, "Harness", "claude", _NS)["spec"]
     assert harness["workload"] == {"image": values["harnessImage"]}
-    assert {"name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "max"} in harness["env"]
+    assert {"name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "xhigh"} in harness["env"]
     model = _one(docs, "ModelConfig", "arbiter", _NS)["spec"]["model"]
     assert model == _MODEL
     assert model != _one(docs, "ModelConfig", "fable", _FABLE_NS)["spec"]["model"]
@@ -538,3 +555,39 @@ def test_the_reviewer_service_accepts_the_deploy_arbiter_block():
         "ProposerBranchPrefixes": None,
         "ProposerIssueAuthors": ["factory-coordinator"],
     }
+
+
+def _connector_config(docs) -> dict:
+    connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+    return yaml.safe_load(connector["data"]["config.yaml"])
+
+
+def test_hold_arbiter_is_off_in_the_chart_and_on_in_the_deploy_values():
+    # Arbiter first on coder holds (Joe, 2026-12-05): enforce, not observe.
+    chart = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert chart["connector"]["holdArbiter"] == {
+        "enabled": False,
+        "timeout": "15m",
+        "maxInFlight": 2,
+    }
+    assert _deploy()["connector"]["holdArbiter"] == {"enabled": True}
+    docs = _deploy_docs()
+    assert _connector_config(docs)["holdArbiter"] == {
+        "kagentNamespace": _NS,
+        "kagentAgent": "arbiter",
+        "timeout": "15m",
+        "maxInFlight": 2,
+    }
+    # The goal check trusts relax rulings only while the connector asks.
+    assert _reviewer_config(docs)["holdRulings"] is True
+    off = _render("connector.holdArbiter.enabled=false")
+    assert "holdArbiter" not in _connector_config(off)
+    assert "holdRulings" not in _reviewer_config(off)
+
+
+def test_hold_arbiter_stays_off_without_the_arbiter_agent():
+    # With no Agent to ask, holds wait for Joe and the goal check trusts no
+    # ruling.
+    docs = _render("connector.holdArbiter.enabled=true", enabled=False)
+    assert "holdArbiter" not in _connector_config(docs)
+    assert "holdRulings" not in _reviewer_config(docs)

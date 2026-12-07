@@ -1,0 +1,28 @@
+rule_files: [reviewer-starved.yml]
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # Healed: the wait passes 2 hours for 5 minutes, then the head takes a slot.
+      - series: 'factory_reviewer_oldest_starved_head_seconds{binding="healed"}'
+        values: "0x44 2700+60x80 0x30"
+      # Stuck: the wait keeps growing past 2 hours.
+      - series: 'factory_reviewer_oldest_starved_head_seconds{binding="stuck",pod="a"}'
+        values: "2700+60x150"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FactoryReviewStarved
+        exp_alerts: []
+      - eval_time: 145m
+        alertname: FactoryReviewStarved
+        exp_alerts:
+          - exp_labels:
+              binding: stuck
+              severity: warning
+            exp_annotations:
+              summary: "Reviewer for stuck has a green head with no review 2 hours after its push"
+              action: "Check reviewer slots, quota holds and start errors for the oldest waiting head."
+              graph: "max by (binding) (factory_reviewer_oldest_starved_head_seconds)"
+              threshold: "7200"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryReviewStarved"

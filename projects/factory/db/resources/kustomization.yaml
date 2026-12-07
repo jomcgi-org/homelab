@@ -3,6 +3,7 @@ kind: Kustomization
 
 # The factory's database (projects/home-cluster/README.md, "Postgres").
 resources:
+  - plugin-access.yaml
   - network-policy.yaml
   - setup.yaml
   - cluster.yaml
@@ -12,6 +13,7 @@ configMapGenerator:
     namespace: factory-db
     files:
       - secret_init.py
+      - store.json
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "-2"

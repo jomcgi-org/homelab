@@ -1,0 +1,13 @@
+{
+  "graph": "max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster,cluster=~\"authentik-pg|factory-db|kagent-pg\"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster} == 0))",
+  "check": "max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job=\"cnpg\",cluster=~\"authentik-pg|factory-db|kagent-pg\",cluster=~@cluster,namespace=~@namespace} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job=\"cnpg\",cluster=~@cluster,namespace=~@namespace} == 0))",
+  "condition": "gt",
+  "limit": 0.0,
+  "steps": "Check the replica pod and its replication connection to the primary.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md"
+    }
+  ]
+}

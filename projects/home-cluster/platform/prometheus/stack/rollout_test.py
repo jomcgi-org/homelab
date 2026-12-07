@@ -157,6 +157,10 @@ def assert_inhibitions_and_quota_route(config):
             "target_matchers": ['alertname="AteFilesystemFilling"'],
             "equal": ["node", "mount"],
         },
+        {
+            "source_matchers": ['alertname="FactoryConnectorNoWriter"'],
+            "target_matchers": ['alertname="FactoryConnectorWriterFlapping"'],
+        },
     ]
     # A grant out of quota sends once per notification log retention, not
     # every 12 h.
@@ -219,7 +223,7 @@ def test_snapshot_gauges():
 def rule_files():
     # <group>.yml holds the rules; <group>_test.yml holds its promtool tests.
     files = sorted(
-        file for file in RULES.glob("*.yml") if not file.name.endswith("_test.yml")
+        file for file in RULES.rglob("*.yml") if not file.name.endswith("_test.yml")
     )
     assert files, f"{RULES} has no rule files"
     return files
@@ -238,21 +242,14 @@ def alert_rules():
 
 
 def test_prometheus_loads_every_rule_file(tmp_path):
-    # kustomize takes no glob, so resources/kustomization.yaml lists the rule
-    # files. A file that is not in the list would never reach Prometheus.
     source = Path(__file__).absolute().parent
     base = shutil.copytree(source.parent / "resources", tmp_path / "resources")
-    listed = next(
-        generator["files"]
-        for generator in yaml.safe_load((base / "kustomization.yaml").read_text())[
-            "configMapGenerator"
+    for directory in {file.parent for file in rule_files()}:
+        component = yaml.safe_load((directory / "kustomization.yaml").read_text())
+        (generator,) = component["configMapGenerator"]
+        assert generator["files"] == [
+            file.name for file in rule_files() if file.parent == directory
         ]
-        if generator["name"] == "prometheus-rules"
-    )
-    assert listed == [f"rules/{file.name}" for file in rule_files()], (
-        "the prometheus-rules list in resources/kustomization.yaml must name "
-        "every rules/*.yml file once, in name order"
-    )
     docs = render(os.environ["KUSTOMIZE_BIN"], "build", base)
     prometheus = next(
         doc
@@ -294,7 +291,7 @@ def test_one_group_in_each_rule_file():
 
 def test_scrape_alerts():
     # Exercise the rollout contract before and after the group is activated.
-    (file,) = RULES.parent.glob("*rules/scrape.yml")
+    (file,) = RULES.parent.glob("*rules/**/scrape.yml")
     (group,) = yaml.safe_load(file.read_text())["groups"]
     assert group["name"] == "scrape"
     alerts = [rule for rule in group["rules"] if "alert" in rule]
@@ -305,6 +302,26 @@ def test_scrape_alerts():
     for rule in alerts:
         assert_alert_annotations(rule)
         assert_identity_labels(rule)
+
+
+def test_alert_runbook_coverage():
+    cluster = RULES.parents[3]
+    books = cluster / "platform/grafana/resources/runbooks"
+    generators = yaml.safe_load((books.parent / "kustomization.yaml").read_text())[
+        "configMapGenerator"
+    ]
+    mounted = next(item["files"] for item in generators if item["name"] == "runbooks")
+    readme = (cluster / "README.md").read_text().split("### Alerts\n", 1)[1]
+    rows = readme.split("#### Alert issues", 1)[0].splitlines()
+    for rule in alert_rules():
+        name = rule["alert"]
+        url = f"https://factory-runbooks.jomcgi.dev/{name}"
+        assert (books / f"{name}.json").is_file(), f"{name} needs a runbook"
+        assert any(row.startswith(f"| [{name}]({url}) |") for row in rows), (
+            f"{name} needs a README row"
+        )
+        assert f"runbooks/{name}.json" in mounted, f"{name} needs to be mounted"
+        assert rule["annotations"]["runbook"] == url
 
 
 def test_alert_annotations():

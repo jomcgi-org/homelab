@@ -262,3 +262,104 @@ func TestOverlappingBatches(t *testing.T) {
 		t.Errorf("got %d limited attempts and %d skips", attempts.Load(), r.skipped.Load())
 	}
 }
+
+func TestScrapeDownWithoutAlertmanager(t *testing.T) {
+	var state, activeAt, responseDate atomic.Value
+	responseDate.Store("Thu, 01 Jan 2026 00:05:00 GMT")
+	activeAt.Store("2026-01-01T00:00:00Z")
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/v1/alerts" {
+			t.Errorf("unexpected query %s", req.URL.Path)
+		}
+		w.Header().Set("Date", responseDate.Load().(string))
+		if state.Load() == "unavailable" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"alerts":[{"labels":{"alertname":"AlertmanagerScrapeDown"},"state":%q,"activeAt":%q}]}}`, state.Load(), activeAt.Load())
+	}))
+	defer prom.Close()
+	var posts atomic.Int32
+	discord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPost || !strings.Contains(req.FormValue("payload_json"), "AlertmanagerScrapeDown") {
+			t.Error("missing outage notification")
+		}
+		posts.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer discord.Close()
+	file := t.TempDir() + "/webhook"
+	if err := os.WriteFile(file, []byte(discord.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := relay{client: prom.Client(), prometheus: prom.URL, webhookFile: file}
+	// The relay clock is five seconds behind Prometheus.
+	now := time.Date(2026, 1, 1, 0, 4, 55, 900000000, time.UTC)
+	r.clock = func() time.Time {
+		// The first Discord response arrives two minutes after the poll.
+		if posts.Load() > 0 {
+			return now.Add(2 * time.Minute)
+		}
+		return now
+	}
+	for i, next := range []string{"pending", "firing", "firing"} {
+		state.Store(next)
+		if err := r.pollScrapeDown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := posts.Load(); got != int32(min(i, 1)) {
+			t.Fatalf("poll %d: got %d posts", i, got)
+		}
+	}
+	body := `{"version":"4","alerts":[{"fingerprint":"acbd1234","status":"firing","startsAt":"2026-01-01T00:05:00.500Z","labels":{"alertname":"AlertmanagerScrapeDown"}}]}`
+	state.Store("inactive")
+	resp := httptest.NewRecorder()
+	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
+	if resp.Code != http.StatusNoContent || posts.Load() != 1 {
+		t.Fatalf("webhook after poll: status %d, Discord posts %d", resp.Code, posts.Load())
+	}
+	// The second pending interval began before the first Discord post completed.
+	now = now.Add(6 * time.Minute)
+	responseDate.Store("Thu, 01 Jan 2026 00:11:00 GMT")
+	activeAt.Store("2026-01-01T00:06:00Z")
+	for _, next := range []string{"pending", "firing", "firing"} {
+		state.Store(next)
+		if err := r.pollScrapeDown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if posts.Load() != 2 {
+		t.Fatalf("after second outage: got %d Discord posts, want 2", posts.Load())
+	}
+	// A third outage cleared before its webhook arrived or any poll saw it.
+	state.Store("inactive")
+	now = now.Add(20 * time.Minute)
+	late := strings.Replace(body, "00:05:00", "00:30:00", 1)
+	for range 2 {
+		resp := httptest.NewRecorder()
+		r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(late)))
+		if resp.Code != http.StatusNoContent || posts.Load() != 3 {
+			t.Fatalf("delayed webhook: status %d, Discord posts %d", resp.Code, posts.Load())
+		}
+	}
+	// A fourth outage reaches the webhook while Prometheus is unavailable.
+	fourth := strings.Replace(body, "00:05:00", "00:40:00", 1)
+	now = now.Add(10 * time.Minute)
+	state.Store("unavailable")
+	resp = httptest.NewRecorder()
+	r.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(fourth)))
+	if resp.Code != http.StatusNoContent || posts.Load() != 4 {
+		t.Fatalf("webhook during lookup failure: status %d, posts %d", resp.Code, posts.Load())
+	}
+	responseDate.Store("Thu, 01 Jan 2026 01:40:00 GMT")
+	activeAt.Store("2026-01-01T00:35:00Z")
+	state.Store("firing")
+	now = now.Add(time.Hour)
+	if err := r.pollScrapeDown(context.Background()); err != nil || posts.Load() != 4 {
+		t.Fatalf("poll after webhook: err %v, posts %d", err, posts.Load())
+	}
+	now = now.Add(11 * time.Hour)
+	if err := r.pollScrapeDown(context.Background()); err != nil || posts.Load() != 5 {
+		t.Fatalf("12h reminder: err %v, posts %d", err, posts.Load())
+	}
+}

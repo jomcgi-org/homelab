@@ -21,10 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
-	"path"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -33,6 +34,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -40,7 +43,6 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
-	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"github.com/jomcgi/homelab/projects/factory/reviewer/config"
@@ -96,7 +98,7 @@ type Tasks interface {
 
 // Quota reads the shared Codex grant before the reviewer sends work.
 type Quota interface {
-	Quota(context.Context) (github.QuotaReading, error)
+	Quota(context.Context, string) (github.QuotaReading, error)
 }
 
 // Check must succeed on a head before it is enqueued: a check run named
@@ -126,6 +128,9 @@ type Binding struct {
 	Owner                  string
 	Repo                   string
 	BaseBranch             string
+	InterdiffAgent         string
+	primary                *Binding
+	alternate              *Binding
 	Agent                  kagent.AgentRef
 	RequiredChecks         []Check
 	SkipLabels             []string
@@ -207,6 +212,27 @@ func (e *Engine) capRecheck(b *Binding, pr github.PullRequest, run *github.Check
 	return true
 }
 
+func (b *Binding) interdiffBinding() *Binding {
+	if b.alternate != nil {
+		return b.alternate
+	}
+	return b
+}
+
+func smallInterdiff(d *github.CommitComparison) bool {
+	if d == nil || d.Status != "ahead" || d.Truncated || len(d.Files) == 0 || len(d.Files) > 3 {
+		return false
+	}
+	lines := 0
+	for _, f := range d.Files {
+		if f.Patch == "" {
+			return false
+		}
+		lines += f.Additions + f.Deletions
+	}
+	return lines <= 100
+}
+
 func (b *Binding) repo() string { return b.Owner + "/" + b.Repo }
 
 func (b *Binding) skipped(pr *github.PullRequest) bool {
@@ -256,6 +282,10 @@ type Config struct {
 	DispatchWindow time.Duration
 	// EnqueueBackoff spaces enqueue attempts for one head after a failure.
 	EnqueueBackoff time.Duration
+	// StarveAfter bounds how long priority order can hold a head back. A
+	// head that has waited this long for a review starts before any
+	// fresher head, whatever their priorities (HOME-1728).
+	StarveAfter time.Duration
 	// RuleIDs are scoped rule names that, with ContractRules, bound the rule
 	// label of the findings metrics.
 	RuleIDs  []string
@@ -269,6 +299,9 @@ type Config struct {
 	// ReuseUnchangedTree keeps the earlier reviewed head's code review for a
 	// head with the same tree (reuse.go), instead of starting a new task.
 	ReuseUnchangedTree bool
+	// HoldRulings reads the connector's Arbiter relax rulings on the goal
+	// issue as trusted decisions for the criteria they name (hold_ruling.go).
+	HoldRulings bool
 	// Sessions reads kagent sessions, so a later head's review can resume
 	// the session that reviewed the previous head; nil starts every review
 	// in a fresh session.
@@ -295,13 +328,14 @@ type Config struct {
 
 // Engine runs the reviewer.
 type Engine struct {
-	cfg   Config
-	gh    GitHub
-	tasks Tasks
-	m     *metrics.Metrics
-	log   *slog.Logger
-	rules map[string]bool
-	epoch string
+	rolePolicy fs.FS
+	cfg        Config
+	gh         GitHub
+	tasks      Tasks
+	m          *metrics.Metrics
+	log        *slog.Logger
+	rules      map[string]bool
+	epoch      string
 
 	// modelSlot queues independent model checks: the sidecar runs one at a
 	// time, so concurrent reviews wait here instead of on its busy reply.
@@ -338,6 +372,9 @@ type Engine struct {
 	// commitRefs (under mu) is the issue key each PR head's commit messages
 	// name, "" for none.
 	commitRefs map[string]string
+	// goalRetries (under mu) counts the holds retryGoal granted each head.
+	// A restart forgets them, which allows at most maxGoalRetries more.
+	goalRetries map[headKey]int
 
 	// Only the polling goroutine uses these.
 	groups       map[string]string    // merge group commit: the conclusion of its review check
@@ -359,6 +396,12 @@ type Engine struct {
 	// backlog (polling goroutine only) holds the heads that found every
 	// review slot taken. A focused tick re-examines them when a slot frees.
 	backlog map[headKey]bool
+	// checksRead (under mu) holds the required-check results begin read
+	// since the last observeStarved, so that pass reads no head twice.
+	checksRead map[headKey]bool
+	// starved (polling goroutine only) holds, by binding and PR, the heads
+	// the last full pass counted as starved (observeStarved).
+	starved map[string]map[int]starvedHead
 	// freed (under mu) holds the heads whose review ended since the last
 	// Freed read; slotFree signals that it is not empty.
 	freed    map[string]bool
@@ -390,44 +433,6 @@ type heldContext struct {
 	head, token      string
 	labels           []string
 	shared, recovery bool
-}
-
-// retainGate carries PR facts across cached heads without importing approval.
-func (e *Engine) retainGate(b *Binding, pr github.PullRequest, g *Gate, fresh bool) (*Gate, bool) {
-	if g == nil {
-		g = &Gate{ObservedLabels: gateLabels(b, pr.Labels)}
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	key := fmt.Sprintf("%s#%d", b.Name, pr.Number)
-	m := e.contexts[key]
-	if m == nil {
-		m = &heldContext{head: pr.HeadSHA, token: g.ContextToken, labels: append([]string(nil), g.Labels...), shared: g.SharedHead, recovery: g.RecoveryEpoch != ""}
-		e.contexts[key] = m
-	}
-	headChanged := m.head != pr.HeadSHA && (m.shared || m.recovery || len(m.labels) > 0)
-	changed := fresh || headChanged
-	for _, label := range g.Labels {
-		if !slices.Contains(m.labels, label) {
-			m.labels = append(m.labels, label)
-			changed = true
-		}
-	}
-	changed = changed || (g.SharedHead && !m.shared) || (g.RecoveryEpoch != "" && !m.recovery)
-	m.shared, m.recovery, m.head = m.shared || g.SharedHead, m.recovery || g.RecoveryEpoch != "", pr.HeadSHA
-	if changed && (m.shared || m.recovery || len(m.labels) > 0) {
-		m.token = rand.Text()
-	}
-	if m.token == "" || g.ContextToken == m.token {
-		return g, false
-	}
-	imported := (m.shared && !g.SharedHead) || (m.recovery && g.RecoveryEpoch == "") || slices.ContainsFunc(m.labels, func(l string) bool { return !slices.Contains(g.Labels, l) })
-	g.Labels, g.SharedHead, g.ContextToken = append([]string(nil), m.labels...), m.shared, m.token
-	if !fresh || headChanged || imported {
-		g.RecoveryEpoch, g.RecoveryPR, m.recovery = e.epoch, pr.Number, true
-		g.resetApproval(e.cfg.Now())
-	}
-	return g, true
 }
 
 type running struct {
@@ -486,6 +491,9 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 	if cfg.EnqueueBackoff <= 0 {
 		cfg.EnqueueBackoff = 5 * time.Minute
 	}
+	if cfg.StarveAfter <= 0 {
+		cfg.StarveAfter = DefaultStarveAfter
+	}
 	if cfg.Semgrep != nil && cfg.Semgrep.Wait <= 0 {
 		copy := *cfg.Semgrep
 		copy.Wait = 10 * time.Minute
@@ -509,6 +517,15 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		if b.MaxDiffFiles <= 0 {
 			b.MaxDiffFiles = 150
 		}
+		if b.InterdiffAgent != "" && b.Runtime != nil {
+			alternate := *b
+			runtime := *b.Runtime
+			runtime.ReasoningEffort = "high"
+			alternate.primary = b
+			alternate.Runtime = &runtime
+			alternate.Agent.Name = b.InterdiffAgent
+			b.alternate = &alternate
+		}
 	}
 	if m == nil {
 		m = metrics.New(nil)
@@ -521,13 +538,14 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		rules[strings.ToLower(r)] = true
 	}
 	return &Engine{
-		cfg: cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
+		rolePolicy: os.DirFS("/etc/factory-reviewer"),
+		cfg:        cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
 		cleanupRequests: make(map[int64]cleanupRequest), cleanupChecks: make(map[int64]cleanupCheck), cleanupSlots: make(chan struct{}, cfg.Concurrency),
 		inflight: map[headKey]*running{}, parked: map[headKey]*parkedRoot{}, pendingHolds: map[headKey]*github.CheckRun{}, contexts: map[string]*heldContext{}, recoveries: map[prKey]recovery{}, rootScans: map[prKey]rootScan{},
 		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
-		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1),
+		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{}, starved: map[string]map[int]starvedHead{},
 		modelSlot: make(chan struct{}, 1),
 	}
 }
@@ -619,24 +637,26 @@ func (e *Engine) TickFocus(ctx context.Context, f Focus) bool {
 func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 	e.keepRoot(ctx)
 	e.pruneArbiter()
+	e.sweepArbiter(ctx)
 	now := e.cfg.Now()
 	// A root that its check state records waits for that check instead
 	// (endSuperseded).
 	e.endParked(func(p *parkedRoot) bool { return now.Sub(p.since) > parkedLimit && !p.usage.persisted }, "abandoned")
 	snapshot := QueueSnapshot{ObservedAt: now.UTC(), Complete: true, Waiting: []QueueEntry{}, QuotaHeld: []QueueEntry{}}
 	observed := map[queuePR]bool{}
+	unreadQueue := make(map[string]map[int]bool)
 	for i := range e.cfg.Bindings {
 		if ctx.Err() != nil {
 			return false
 		}
-		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed)
+		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
 	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
 		// A partial pass replaces only its own PRs' queue entries, so a
 		// reconcile in chunks builds the whole queue after a restart.
 		e.mu.Lock()
-		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed)
+		e.queueSnapshot = mergeSnapshot(e.queueSnapshot, snapshot, focus, observed, unreadQueue)
 		e.mu.Unlock()
 		return snapshot.Complete
 	}
@@ -668,7 +688,7 @@ type candidate struct {
 	run *github.CheckRun
 }
 
-func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool) {
+func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool, unreadQueue map[string]map[int]bool) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
 	if b.startupBefore == nil {
@@ -680,6 +700,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			return
 		}
 		b.startupBefore = &boundary
+	}
+	if focus == nil {
+		// observeStarved reuses only the check reads of this full pass.
+		e.mu.Lock()
+		e.checksRead = map[headKey]bool{}
+		e.mu.Unlock()
 	}
 	prs, complete, err := e.gh.ListPullRequests(ctx, repo, b.BaseBranch)
 	if err != nil {
@@ -709,6 +735,17 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	// unknown lists PRs whose review state this poll could not read. Their
 	// merge groups get no conclusion this poll (HOME-751).
 	unknown := map[int]bool{}
+	// A complete listing accounts for closed and ineligible PRs too. Mark
+	// candidates unread until their queue disposition has been evaluated.
+	unreadPRs := make(map[int]bool)
+	if focus != nil && complete {
+		unreadQueue[repo] = unreadPRs
+		for _, pr := range prs {
+			if focus.covers(pr) && pr.BaseRef == b.BaseBranch && pr.HeadSHA != "" && !pr.Draft {
+				unreadPRs[pr.Number] = true
+			}
+		}
+	}
 	heldHeads := map[string]*github.CheckRun{}
 	for _, pr := range prs {
 		if focus != nil && focus.Heads[pr.HeadSHA] {
@@ -731,6 +768,10 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			if !held {
 				// Await the worker so it cannot overwrite the hold.
 				if !e.stopSharedHead(ctx, b, pr.HeadSHA) {
+					// Earlier candidates have not reached scheduling yet.
+					for _, c := range append(attach, start...) {
+						unreadPRs[c.pr.Number] = true
+					}
 					snapshot.Complete = false
 					return
 				}
@@ -739,6 +780,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				}
 				heldHeads[pr.HeadSHA] = cur
 			}
+			delete(unreadPRs, pr.Number)
 			reviews[pr.Number] = cur
 			e.replayComment(ctx, b, pr, cur)
 			continue
@@ -748,6 +790,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			w.since, w.readySince, w.held = w.observed, w.observed, false
 		}
 		if b.skipped(&pr) || e.isRunning(headKey{b.Name, pr.HeadSHA}) {
+			delete(unreadPRs, pr.Number)
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			continue
 		}
@@ -758,12 +801,14 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			unknown[pr.Number] = true
 			continue
 		}
+		delete(unreadPRs, pr.Number)
 		reviews[pr.Number] = run
 		revoked, trigger, unread := e.decisionsChanged(ctx, b, pr, run)
 		foreign := run != nil && run.ExternalID != MessageID(repo, pr.Number, pr.HeadSHA)
 		recovered := e.recoverPR(ctx, b, pr, scan)
 		switch {
 		case !recovered && (sharedHeadHeld(run) || !foreign):
+			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed context must not authorize a queued group.
 			unknown[pr.Number] = true
@@ -773,7 +818,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		case foreign:
 			// A replacement PR cannot inherit an earlier PR's unknown holds.
 			if run.Status != "completed" {
-				e.cancelTask(ctx, b, RecordedTask(run.Summary).ID, e.prLog(b, pr))
+				rec := RecordedTask(run.Summary)
+				owner := b
+				if rec.Interdiff {
+					owner = b.interdiffBinding()
+				}
+				e.cancelTask(ctx, owner, rec.ID, e.prLog(b, pr))
 			}
 			reviews[pr.Number] = e.holdSharedHead(ctx, b, pr, run, labels[pr.HeadSHA])
 			if reviews[pr.Number] != nil && recovered {
@@ -786,6 +836,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			attach = append(attach, candidate{pr, run})
 		case unread:
+			unreadPRs[pr.Number] = true
 			snapshot.Complete = false
 			reviews[pr.Number] = nil // An unconfirmed decision must not let a pass enqueue.
 			unknown[pr.Number] = true
@@ -903,6 +954,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	for i, c := range waiting {
 		full, quotaHeld, incomplete := e.begin(ctx, b, c.pr, c.run)
 		if incomplete {
+			unreadPRs[c.pr.Number] = true
 			snapshot.Complete = false
 		}
 		if !full {
@@ -924,6 +976,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				Resume: i+j < len(attach), Priority: priorities[queued.pr.Number],
 			}
 			if j > 0 && quotaRecorded(queued) {
+				unreadPRs[queued.pr.Number] = true
 				// Capacity stopped this pass before checking this head's quota.
 				snapshot.Complete = false
 				continue
@@ -933,7 +986,87 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		}
 		break
 	}
+	if focus == nil {
+		e.observeStarved(ctx, b, start)
+	} else {
+		e.refreshStarved(b)
+	}
 	e.mergeGroups(ctx, b, prs, reviews, unknown)
+}
+
+// observeStarved sets the starvation gauges from a full poll's starts: heads
+// with no running review that have waited StarveAfter or longer and, when
+// the binding reviews after checks, have green required checks. The wait
+// counts from the head's push or ready time, as the start order does.
+// Ordering lets such a head take the next free slot, so the gauges stay at
+// zero unless that cannot happen. A head that begin checked this poll is
+// not read again. Focused passes between full passes only drop heads
+// (refreshStarved).
+func (e *Engine) observeStarved(ctx context.Context, b *Binding, start []candidate) {
+	now := e.cfg.Now()
+	starved := map[int]starvedHead{}
+	e.mu.Lock()
+	read := e.checksRead
+	e.checksRead = map[headKey]bool{}
+	e.mu.Unlock()
+	for _, c := range start {
+		key := headKey{b.Name, c.pr.HeadSHA}
+		w := e.waiting[prKey{b.Name, c.pr.Number}]
+		if w == nil || w.since.IsZero() || e.isRunning(key) {
+			continue
+		}
+		wait := now.Sub(w.since)
+		if wait < e.cfg.StarveAfter {
+			continue
+		}
+		if b.ReviewAfterChecks {
+			// Reuse this poll's read from begin; read only heads it did not reach.
+			green, ok := read[key]
+			if !ok {
+				var err error
+				green, err = e.requiredGreen(ctx, b, c.pr.HeadSHA, e.prLog(b, c.pr))
+				if err != nil {
+					continue
+				}
+			}
+			if !green {
+				continue
+			}
+		}
+		starved[c.pr.Number] = starvedHead{sha: c.pr.HeadSHA, since: w.since}
+	}
+	e.starved[b.Name] = starved
+	e.setStarved(b)
+}
+
+// starvedHead is a head that the last full pass counted as starved.
+type starvedHead struct {
+	sha   string
+	since time.Time
+}
+
+// refreshStarved updates the gauges between full passes, which in webhook
+// mode run about once an hour. It drops a counted head once its review runs
+// or its PR moved to another head, stopped waiting or closed. A head that
+// starves between full passes is counted at the next full pass.
+func (e *Engine) refreshStarved(b *Binding) {
+	for number, h := range e.starved[b.Name] {
+		w := e.waiting[prKey{b.Name, number}]
+		if w == nil || w.sha != h.sha || e.isRunning(headKey{b.Name, h.sha}) {
+			delete(e.starved[b.Name], number)
+		}
+	}
+	e.setStarved(b)
+}
+
+func (e *Engine) setStarved(b *Binding) {
+	now := e.cfg.Now()
+	oldest := time.Duration(0)
+	for _, h := range e.starved[b.Name] {
+		oldest = max(oldest, now.Sub(h.since))
+	}
+	e.m.StarvedHeads.WithLabelValues(b.Name).Set(float64(len(e.starved[b.Name])))
+	e.m.OldestStarvedSeconds.WithLabelValues(b.Name).Set(oldest.Seconds())
 }
 
 // quotaRecorded reports the pause recorded on this head's current check.
@@ -962,31 +1095,6 @@ func sharedHeadHeld(run *github.CheckRun) bool {
 	return run != nil && run.Status == "completed" && run.Conclusion == ConclusionFailure && strings.Contains(run.Summary, duplicateHeadMarker)
 }
 
-func sharedHeadOutcome(prev *github.CheckRun, labels []string, now time.Time) Outcome {
-	o := Outcome{Conclusion: ConclusionFailure, Output: github.CheckRunOutput{
-		Title: "Unambiguous PR context required",
-		Summary: "This commit has duplicate PRs, an incomplete PR listing, or a review belonging to another PR. Close, draft or move duplicates; the listing must be complete. " +
-			"The remaining PR will receive a new review and require fresh human approval.\n\n" + duplicateHeadMarker + "\n\n" + gateOnlyMarker,
-	}, Comment: &CommentUpdate{Verdict: VerdictHold, Headline: "Another ready PR shares this commit", Note: "Close, draft or move the duplicate."}}
-	var st State
-	if prev != nil {
-		st, _ = LoadState(prev.Text) // Keep prior findings available to a later head.
-	}
-	if st.Gate == nil {
-		st.Gate = &Gate{}
-	}
-	st.Gate.SharedHead = true
-	for _, label := range labels {
-		if !slices.Contains(st.Gate.Labels, label) {
-			st.Gate.Labels = append(st.Gate.Labels, label)
-			st.Gate.resetApproval(now)
-		}
-	}
-	o.Output.Text = encodeState(st)
-	o.Output.Summary = keepEnqueueHistory(o.Output.Summary, prev)
-	return o
-}
-
 // stopSharedHead also waits for any check write already in progress.
 func (e *Engine) stopSharedHead(ctx context.Context, b *Binding, sha string) bool {
 	e.mu.Lock()
@@ -1005,64 +1113,10 @@ func (e *Engine) stopSharedHead(ctx context.Context, b *Binding, sha string) boo
 	return true
 }
 
-func (e *Engine) holdSharedHead(ctx context.Context, b *Binding, pr github.PullRequest, prev *github.CheckRun, labels []string) *github.CheckRun {
-	key := headKey{b.Name, pr.HeadSHA}
-	pending := e.pendingHold(key)
-	if pending != nil {
-		prev = pending
-	}
-	now := e.cfg.Now().UTC()
-	o := sharedHeadOutcome(prev, labels, now)
-	previous := ""
-	if prev != nil {
-		previous = prev.Text
-	}
-	o.Output.Text = recordComment(o.Output.Text, previous, pr.HeadSHA, o.Comment)
-	if pending == nil && sharedHeadHeld(prev) && o.Output.Text == prev.Text {
-		return prev
-	}
-	run, err := e.createReviewVerdict(ctx, b, github.CheckRunWrite{
-		Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
-		Status: "completed", Conclusion: o.Conclusion, StartedAt: &now, CompletedAt: &now, Output: &o.Output,
-	})
-	if err != nil {
-		e.ghError(ctx, e.prLog(b, pr), b, "create_check", err)
-		// Revoke an existing pass even if creating its replacement failed.
-		if prev != nil && prev.ID > 0 {
-			run, err = e.updateReviewVerdict(ctx, b, prev.ID, github.CheckRunWrite{
-				Status: "completed", Conclusion: o.Conclusion, CompletedAt: &now, Output: &o.Output,
-			})
-		}
-		if err != nil {
-			e.rememberHold(key, prev, o)
-			return nil
-		}
-	}
-	e.mu.Lock()
-	delete(e.pendingHolds, key)
-	e.mu.Unlock()
-	trace.SpanFromContext(ctx).SetAttributes(attribute.String("review.verdict", o.Conclusion))
-	e.queueCompletedComment(ctx, b, pr, run, o.Output.Text, o.Comment)
-	return run
-}
-
 func (e *Engine) pendingHold(key headKey) *github.CheckRun {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.pendingHolds[key]
-}
-
-// Pending intent fences this process; startup recovery fences after a restart.
-func (e *Engine) rememberHold(key headKey, prev *github.CheckRun, o Outcome) {
-	run := &github.CheckRun{HeadSHA: key.sha}
-	if prev != nil {
-		*run = *prev
-	}
-	run.Status, run.Conclusion = "completed", o.Conclusion
-	run.Summary, run.Text = o.Output.Summary, o.Output.Text
-	e.mu.Lock()
-	e.pendingHolds[key] = run
-	e.mu.Unlock()
 }
 
 // prioritizeResumed keeps the existing order of in-progress checks ahead of
@@ -1211,12 +1265,31 @@ func (e *Engine) readySince(ctx context.Context, b *Binding, pr github.PullReque
 	return ready, nil
 }
 
+// DefaultStarveAfter is the wait after which a head goes ahead of priority
+// order. On 2026-12-04 eight busy slots and a steady flow of high-priority
+// heads left low and medium heads with green CI unreviewed for hours.
+const DefaultStarveAfter = 45 * time.Minute
+
 // invariant: FACT-406
+// invariant: HOME-1728-1
 // prioritize orders starts by native issue priority, author priority,
-// eligible arrival, then PR number.
+// eligible arrival, then PR number. A head that has waited StarveAfter goes
+// first, oldest wait first, so no priority can hold it back for ever.
 func (e *Engine) prioritize(b *Binding, start []candidate, priorities map[int]string) {
-	sort.Slice(start, func(i, j int) bool {
+	now := e.cfg.Now()
+	starved := func(w *waitingHead) bool {
+		return w != nil && !w.since.IsZero() && now.Sub(w.since) >= e.cfg.StarveAfter
+	}
+	sort.SliceStable(start, func(i, j int) bool {
 		pi, pj := start[i].pr, start[j].pr
+		wi, wj := e.waiting[prKey{b.Name, pi.Number}], e.waiting[prKey{b.Name, pj.Number}]
+		si, sj := starved(wi), starved(wj)
+		if si != sj {
+			return si
+		}
+		if si && !wi.since.Equal(wj.since) {
+			return wi.since.Before(wj.since)
+		}
 		ri, rj := priorityRank(priorities[pi.Number]), priorityRank(priorities[pj.Number])
 		if ri != rj {
 			return ri > rj
@@ -1225,7 +1298,6 @@ func (e *Engine) prioritize(b *Binding, start []candidate, priorities map[int]st
 		if ei != ej {
 			return ei
 		}
-		wi, wj := e.waiting[prKey{b.Name, pi.Number}], e.waiting[prKey{b.Name, pj.Number}]
 		if !wi.since.Equal(wj.since) {
 			return wi.since.Before(wj.since)
 		}
@@ -1380,6 +1452,9 @@ func (e *Engine) Reasons(ctx context.Context, repo string, number int, head stri
 			if goalKey(fresh) == "" || goalKey(fresh) != st.GoalKey || issueDigest(fresh) != st.IssueDigest {
 				return GoalReasons{}, false, nil // The issue changed; the next check answers.
 			}
+			if !e.rolePolicyCurrent(st.Goal) {
+				return GoalReasons{}, false, nil
+			}
 			return selectedReasons(audit, repo, number, head, st.GoalKey, st.Goal)
 		}
 	}
@@ -1411,47 +1486,6 @@ func (e *Engine) recoveryOf(b *Binding, pr github.PullRequest) recovery {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.recoveries[prKey{b.Name, pr.Number}]
-}
-
-// recoveryGate applies the PR's recovery to its gate. A gate an earlier
-// process held only for recovery clears once this process confirms the PR's
-// context; a recovery hold with any other reason stays as it is.
-func (e *Engine) recoveryGate(b *Binding, pr github.PullRequest, gate *Gate) (*Gate, bool) {
-	r := e.recoveryOf(b, pr)
-	if gate == nil {
-		if r == recoveryClear {
-			return nil, false
-		}
-		gate = &Gate{ObservedLabels: gateLabels(b, pr.Labels)}
-	}
-	hold := func() bool {
-		gate.RecoveryEpoch, gate.RecoveryPR = e.epoch, pr.Number
-		gate.resetApproval(e.cfg.Now())
-		return true
-	}
-	changed := false
-	if gate.RecoveryEpoch != "" && gate.RecoveryPR != pr.Number {
-		changed = hold() // Another PR's recovery baseline cannot approve this PR.
-	}
-	switch r {
-	case recoveryClear:
-		if gate.recoveryOnly() && gate.RecoveryEpoch != e.epoch {
-			gate.RecoveryEpoch, gate.RecoveryPR = "", 0
-			gate.ApprovalAfter, gate.ApprovalSnapshot, gate.ApprovalNonce, gate.Approver = time.Time{}, nil, "", ""
-			changed = true
-		}
-	case recoveryShared:
-		if !gate.SharedHead {
-			gate.SharedHead = true
-			gate.resetApproval(e.cfg.Now())
-			changed = true
-		}
-	default:
-		if gate.RecoveryEpoch == "" {
-			changed = hold()
-		}
-	}
-	return gate, changed
 }
 
 // recentPRs is what one poll's recoveries compare heads with: its open PR
@@ -1492,7 +1526,7 @@ func (e *Engine) recoveryScan(b *Binding, prs []github.PullRequest) *recentPRs {
 
 // recoverPR reads, once per process, whether a restart could have lost a
 // hold on the PR. It reports false after a failed read: the PR then gets
-// no review, pass or enqueue this poll, and the next poll reads again.
+// no review, pass or enqueue this poll, and retries follow the history backoff.
 func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) bool {
 	if e.recoveryOf(b, pr) != recoveryPending {
 		return true
@@ -1515,11 +1549,17 @@ func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullReques
 // The open PRs GitHub associates with the current head, into any base,
 // show a duplicate that moved on from it or retargeted. A bounded or
 // truncated read leaves the context unknown.
-func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (recovery, error) {
+func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (result recovery, err error) {
 	l := e.prLog(b, pr)
 	if pr.CreatedAt.IsZero() {
 		return recoveryUnknown, nil
 	}
+	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, false}
+	if e.historyDeferred(key) {
+		return recoveryPending, errPriorStateUnread
+	}
+	defer func() { e.recordHistoryRead(key, err != nil) }()
+
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 	if err == nil && hist.HeadSHA != pr.HeadSHA {
 		err = errors.New("PR head changed during history read")
@@ -1660,6 +1700,11 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		// A new model review waits for green checks. A failed check starts
 		// the author's revision round without a review; a pending one only waits.
 		green, err := e.requiredGreen(ctx, b, pr.HeadSHA, e.prLog(b, pr))
+		if err == nil {
+			e.mu.Lock()
+			e.checksRead[headKey{b.Name, pr.HeadSHA}] = green
+			e.mu.Unlock()
+		}
 		if err != nil || !green {
 			e.prLog(b, pr).DebugContext(ctx, "review waits for required checks", "head", short(pr.HeadSHA))
 			return false, false, false
@@ -1831,6 +1876,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 // recorded is the attempt an in-progress check run records, its task once
 // sent and when it was sent.
 type recorded struct {
+	Interdiff       bool
 	DecisionComment int64 // Highest approver comment ID in the dispatched prompt.
 	Attempt         int
 	ID              string
@@ -1846,7 +1892,7 @@ type recorded struct {
 
 // The task marker is written only by the service; markerStart is stripped
 // from every text the agent or the PR supplies, and the last marker counts.
-var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))? -->`)
+var taskMarker = regexp.MustCompile(`<!-- factory-review:task attempt=([0-9]+) id=([^\s>]*) sent=([0-9]*)(?: issues=([a-f0-9]{64}))?(?: semgrep=([a-f0-9]{64}))?(?: decision_comment=([0-9]+))?( interdiff)? -->`)
 
 var quotaMarker = regexp.MustCompile(`<!-- factory-review:quota retry=([0-9]+) since=([0-9]+) -->(?:\n<!-- factory-review:sized ([a-f0-9]{64}) -->)?`)
 
@@ -1860,6 +1906,7 @@ func RecordedTask(summary string) recorded {
 	m := all[len(all)-1]
 	n, _ := strconv.Atoi(m[1])
 	rec := recorded{Attempt: max(n, 1), ID: m[2], Issues: m[4], Semgrep: m[5]}
+	rec.Interdiff = m[7] != ""
 	rec.DecisionComment, _ = strconv.ParseInt(m[6], 10, 64)
 	if sec, err := strconv.ParseInt(m[3], 10, 64); err == nil && sec > 0 {
 		rec.Sent = time.Unix(sec, 0)
@@ -1906,6 +1953,9 @@ func progressSummary(b *Binding, gate *Gate, rec recorded, note string) string {
 		}
 		if rec.DecisionComment > 0 {
 			s += fmt.Sprintf(" decision_comment=%d", rec.DecisionComment)
+		}
+		if rec.Interdiff {
+			s += " interdiff"
 		}
 		s += " -->"
 	}
@@ -1955,7 +2005,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 	}
 	note := "Waiting for a usable reading from the broker."
 	if e.cfg.Quota != nil {
-		q, err := e.cfg.Quota.Quota(ctx)
+		q, err := e.cfg.Quota.Quota(ctx, "codex")
 		if err == nil && !q.Exhausted && (rec.QuotaSince.IsZero() || q.ReceivedAt.After(rec.QuotaSince)) {
 			return false
 		}
@@ -1975,6 +2025,7 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 
 // inputs are what a review is judged with, read before its task is sent.
 type inputs struct {
+	roleChecks      []acceptance.Criterion
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
@@ -2029,6 +2080,10 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 	local := *run
 	run = &local
 	rec := RecordedTask(run.Summary)
+	primary := b
+	if rec.Interdiff {
+		b = primary.interdiffBinding()
+	}
 	attempt := max(rec.Attempt, 1)
 	parent, root := ctx, trace.SpanFromContext(ctx)
 	round := 1
@@ -2120,6 +2175,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 		note := fmt.Sprintf("Attempt %d ended without a report: %s Attempt %d follows.", attempt, reason, attempt+1)
 		code.End()
 		attempt++
+		b = primary
 		ctx, code = startCode()
 		codeRecorded = false
 		rec, msg, sends = recorded{Attempt: attempt}, nil, 0
@@ -2290,6 +2346,12 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			}
 			rec.QuotaSince = time.Time{}
 			if msg == nil {
+				if attempt == 1 && primary.InterdiffAgent != "" && in.priorUnknown == "" && in.prior.ClearedComplete() {
+					d, err := e.interdiff(ctx, primary, pr, in, l)
+					if err == nil && smallInterdiff(d) && LaterScope(in.priorHead, d) != nil {
+						b = primary.interdiffBinding()
+					}
+				}
 				m, err := e.message(ctx, b, pr, run, in, attempt, rec.QuotaRetry, refused, l)
 				switch {
 				case err == nil:
@@ -2334,7 +2396,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			lastSend = e.cfg.Now()
 			switch {
 			case err == nil:
-				rec = recorded{Attempt: attempt, ID: t.ID, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
+				rec = recorded{Attempt: attempt, ID: t.ID, Interdiff: b.primary != nil, Sent: lastSend, QuotaRetry: rec.QuotaRetry}
 				traceSession(ctx, t)
 				rec.DecisionComment = in.decisionComment
 				if (msg.ContextID == "" || msg.ContextID == t.ContextID) && e.bindReviewTask(ctx, b, msg.MessageID, t, l) {
@@ -2489,6 +2551,15 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				}
 				continue
 			}
+			if key := goalKey(in.issues); key != "" && in.goal == nil && res.a != nil && onlyGoalUnavailable(res.a, key) &&
+				e.retryGoal(b, currentPR.HeadSHA) {
+				// No code change answers a goal check that gave no answer, so
+				// hold this head and review it again instead of failing it into
+				// a revision round (HOME-1793).
+				st, _ := LoadState(res.o.Output.Text)
+				e.holdIssues(ctx, b, currentPR, run, st, []Finding{goalRetryFinding(key)})
+				return
+			}
 			if b.ItsaplanProject != "" {
 				fresh := e.issueContext(ctx, b, currentPR, in.files)
 				if len(fresh.Pending) > 0 || issueDigest(fresh) != rec.Issues {
@@ -2572,69 +2643,6 @@ func (e *Engine) comparisonSize(ctx context.Context, b *Binding, pr github.PullR
 		files = full
 	}
 	return measure(b, files), nil
-}
-
-// gather reads the PR's changed files and the previous round's state.
-func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, l *slog.Logger) (*inputs, error) {
-	files, err := e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
-	if err != nil {
-		e.ghError(ctx, l, b, "files", err)
-		return nil, err
-	}
-	prior, head, unknown, err := e.previousState(ctx, b, pr)
-	if err != nil {
-		return nil, errors.Join(errPriorStateUnread, err)
-	}
-	if unknown != "" {
-		l.WarnContext(ctx, "previous review state is incomplete; retaining the hold and asking for a full review", "reason", unknown)
-	}
-	comparison, err := e.prComparison(ctx, b, pr)
-	if err != nil {
-		return nil, err
-	}
-	base := comparison.MergeBase
-	size, err := e.comparisonSize(ctx, b, pr, comparison)
-	if err != nil {
-		return nil, err
-	}
-	scopes := make(map[string]*RuleFile)
-	for _, f := range files {
-		if f.Status == "added" {
-			for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
-				scopes[path.Join(dir, invariantFile)] = nil
-				if dir == "." || dir == "/" {
-					break
-				}
-			}
-		}
-	}
-	// One read of the base tree serves the policy and the fidelity record.
-	gh := &treeMemo{GitHub: e.gh}
-	policy, err := readInvariantPolicy(ctx, gh, b.repo(), base, scopes)
-	if err != nil {
-		e.ghError(ctx, l, b, "invariants", err)
-		return nil, err
-	}
-	weakened, err := policy.weakened(ctx, gh, b.repo(), base, pr.HeadSHA, files)
-	if err != nil {
-		e.ghError(ctx, l, b, "invariants", err)
-		return nil, err
-	}
-	gate := humanGate(b, changedPaths(files), pr.Labels, weakened)
-	if prior.Gate.held() {
-		if gate == nil {
-			gate = &Gate{ObservedLabels: gateLabels(b, pr.Labels)}
-		}
-		gate.inherit(prior.Gate)
-	}
-	return &inputs{
-		invariantScopes: scopes, invariantBase: base, issues: e.issueContext(ctx, b, pr, files),
-		files: files, size: size, quotaDiff: quotaDiffDigest(b, pr), gate: gate,
-		prior: prior, priorHead: head, priorUnknown: unknown,
-		// Observe only: the record is made after the gate and feeds no verdict.
-		fidelity: e.observeFidelity(ctx, gh, b, base, pr.HeadSHA, files, l),
-		weakened: weakened,
-	}, nil
 }
 
 // maxPreviousLookups bounds the earlier heads whose review check is read.
@@ -3108,16 +3116,8 @@ func machineComment(body string) bool {
 	return false
 }
 
-// joeDecisions are the trusted comments by a human approver: Joe's, not
-// those of every login whose comments reach the prompt.
-func joeDecisions(b *Binding, pr github.PullRequest, comments []github.Comment) Decisions {
-	d := Decisions{Repo: b.repo(), Number: pr.Number}
-	for _, c := range comments {
-		if containsFold(b.HumanApprovers, c.Author) && !machineComment(c.Body) {
-			d.Comments = append(d.Comments, c)
-		}
-	}
-	return d
+func authorControlsComment(c github.Comment) bool {
+	return !c.ViaApp && ((c.Editor == "" && c.LastEditedAt == nil) || (c.Editor != "" && c.LastEditedAt != nil && strings.EqualFold(c.Editor, c.Author)))
 }
 
 // replay is the outcome of a replay of earlier review history.
@@ -3262,7 +3262,14 @@ heads:
 			if len(taskID) > 200 || len(reports) >= maxPreviousLookups {
 				return gap()
 			}
-			task, err := e.tasks.GetTask(ctx, b.Agent, taskID)
+			owner := b
+			if owner.primary != nil {
+				owner = owner.primary
+			}
+			if st.InterdiffTask {
+				owner = owner.interdiffBinding()
+			}
+			task, err := e.tasks.GetTask(ctx, owner.Agent, taskID)
 			if err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
 				return unread() // Only a missing task is expired history.
 			}
@@ -3318,7 +3325,20 @@ heads:
 			if err != nil {
 				return gap()
 			}
-			if r.stored.ModelDigest != "" {
+			if strings.HasPrefix(r.stored.ModelDigest, "v2:") {
+				// The service derived and verified the runs; the reply's
+				// receipts are not evidence. Restore the bound findings and
+				// replace any agent finding with the same identity.
+				if modelFindingsDigest(r.stored.ModelFindings) != r.stored.ModelDigest {
+					return gap()
+				}
+				report.ModelRuns = nil
+				report.Findings = slices.DeleteFunc(report.Findings, func(f Finding) bool {
+					return slices.ContainsFunc(r.stored.ModelFindings, func(m Finding) bool { return m.ID == f.ID })
+				})
+				report.Findings = append(report.Findings, r.stored.ModelFindings...)
+			} else if r.stored.ModelDigest != "" {
+				// Earlier states bound the agent's own receipts.
 				if modelDigest(report.ModelRuns) != r.stored.ModelDigest || report.applyModelRuns(r.head, nil) != nil {
 					return gap()
 				}
@@ -3447,7 +3467,7 @@ heads:
 	prior.Round = saved.Round
 	prior.Goal, prior.GoalKey = saved.Goal, saved.GoalKey
 	prior.Semgrep = saved.Semgrep
-	prior.ModelDigest = saved.ModelDigest
+	prior.ModelDigest, prior.ModelFindings = saved.ModelDigest, saved.ModelFindings
 	if b.ItsaplanProject != "" && issueReader(b, pr) {
 		// Replay cannot reconstruct service findings omitted by legacy caps
 		// or overflow. Recheck current evidence in a fresh review before pass.
@@ -3492,14 +3512,6 @@ func carryKnown(saved State, known []Finding, overflow bool) State {
 		st.Gate = gate
 	}
 	return st
-}
-
-// gateFindings counts a gate's human-gate findings.
-func gateFindings(g *Gate) int {
-	if g == nil {
-		return 0
-	}
-	return len(g.Findings)
 }
 
 func (e *Engine) sourceTask(b *Binding, run *github.CheckRun, st State) string {
@@ -3547,7 +3559,7 @@ func (e *Engine) trustedComments(ctx context.Context, b *Binding, pr github.Pull
 		case machineComment(c.Body):
 			dropped++
 		case strings.TrimSpace(c.Body) == "", e.ownComment(c), e.cfg.Semgrep != nil && strings.EqualFold(c.Author, semgrepAuthor):
-		case containsFold(b.TrustedCommenters, c.Author):
+		case authorControlsComment(c) && containsFold(b.TrustedCommenters, c.Author):
 			out = append(out, c)
 		default:
 			dropped++
@@ -3761,271 +3773,6 @@ type result struct {
 	reason  string
 }
 
-// outcome reads a quiescent task. Only a parsed report can pass, and a
-// gated head passes only once its human approved it.
-func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Binding, pr github.PullRequest, task *kagent.Task, in *inputs, decisionComment int64, l *slog.Logger) result {
-	footer := e.footer(b, pr, task.ID)
-	switch task.Status.State {
-	case kagent.StateCompleted, kagent.StateInputRequired:
-		var r *Report
-		var err error
-		if in.reuse != nil {
-			r = in.reuse.report(in.prior)
-		} else {
-			reply := ReplyText(task)
-			r, err = ParseReport(reply)
-			if err != nil {
-				l.WarnContext(ctx, "the review reply has no usable report", "task", task.ID, "error", err, "reply_bytes", len(reply))
-				return result{reason: "the reviewer's reply had no usable findings report: " + oneLine(err.Error(), maxTitle) + "."}
-			}
-		}
-		restoreExposures(r, in.prior)
-		validateSuggestions(r, b, in)
-		findings, verdict := codeReviewResult(r, in.prior.Previous(), b.ItsaplanProject)
-		recordFindings(code, findings)
-		code.SetAttributes(attribute.String("review.verdict", verdict), attribute.String("review.outcome", "assessed"))
-		code.AddEvent("report parsed")
-		code.End()
-		// Only a usable code review starts the goal check, which costs a
-		// second model call.
-		commits := e.commitMessages(ctx, b, pr, "", l)
-		key := goalKey(in.issues)
-		if key == "" {
-			in.goal = nil // The State keeps no answer for another issue.
-		} else {
-			in.goal = e.goalCheck(ctx, b, pr, round, in, r, headActivation(pr.HeadSHA, commits), l)
-		}
-		assessActivation(r, pr.HeadSHA, commits)
-		prior := in.prior.Previous()
-		if _, err := e.interdiff(ctx, b, pr, in, l); err != nil {
-			// review reads the interdiff before outcome; never assess without it.
-			return result{reason: "the reviewer could not read the changes since the previous review: " + oneLine(err.Error(), maxTitle) + "."}
-		}
-		scope, err := e.laterScope(ctx, b, pr, in, l)
-		if err != nil {
-			return result{reason: "the reviewer could not read the changes since the previous review: " + oneLine(err.Error(), maxTitle) + "."}
-		}
-		if in.prior.Incomplete || !in.prior.ClearedComplete() {
-			scope = nil // A fixed finding missing from the record could be lowered.
-		}
-		r = scope.Lower(r, prior, in.prior.Cleared)
-		// The service's own evidence findings are added after lowering, so
-		// none of them is ever lowered.
-		if e.cfg.ModelChecks && modelPaths(in.files) {
-			// The sidecar's own receipts replace the agent's copies, so a
-			// published counterexample is always the verified one.
-			verified, err := e.verifyModelRuns(ctx, b, pr.HeadSHA, r.ModelRuns)
-			if err != nil {
-				return result{reason: "incomplete independent model verification: " + err.Error()}
-			}
-			r.ModelRuns = verified
-			if err := r.applyModelRuns(pr.HeadSHA, in.files); err != nil {
-				return result{reason: err.Error()}
-			}
-			if len(r.ModelRuns) > 0 && !slices.ContainsFunc(r.ModelRuns, func(run modelRun) bool {
-				return run.Status == "violation" && !(run.Mode == "check" && run.Invariant != "" && expectedModelViolation[run.Config] == run.Invariant)
-			}) {
-				// Each model supplies data to its corresponding Go replay target.
-				if !slices.ContainsFunc(b.RequiredChecks, func(c Check) bool { return c.Name == "pr-checks" }) {
-					return result{reason: "the binding has no required PR simulation check"}
-				}
-				if green, err := e.requiredGreen(ctx, b, pr.HeadSHA, l); err != nil || !green {
-					return result{reason: "the PR simulation check has no successful result for this head"}
-				}
-			}
-		}
-		applyIssueFindings(r, in.issues)
-		if b.ItsaplanProject != "" {
-			applyGoal(r, prior, b.ItsaplanProject, key, in.goal)
-		}
-		var decisions Decisions
-		// Only conversation comments captured in the prompt can justify a
-		// finding. Approval reviews are read separately by the human gate.
-		if len(in.promptVersions) > 0 {
-			comments, err := e.gh.PullRequestComments(ctx, b.repo(), pr.Number)
-			if err != nil {
-				e.ghError(ctx, l, b, "comments", err)
-				return result{reason: "the reviewer could not verify the PR's trusted comments."}
-			}
-			decisions = joeDecisions(b, pr, comments)
-			decisions.Comments = slices.DeleteFunc(decisions.Comments, func(c github.Comment) bool {
-				return !containsFold(b.TrustedCommenters, c.Author) || !slices.Contains(in.promptVersions, DecisionStamp{ID: c.ID, Hash: bodyHash(c.Body), UpdatedAt: c.UpdatedAt})
-			})
-		}
-		decisions.Carried = in.prior.Decisions
-		recordFindings(trace.SpanFromContext(ctx), r.Findings)
-		a := AssessDecided(r, prior, decisions)
-		a.Earlier, a.EarlierPartial = decisions.Revalidate(in.prior.Cleared), !in.prior.ClearedComplete()
-		a.Later = in.priorHead != "" && in.priorHead != pr.HeadSHA
-		capped := e.reviewCap(ctx, b, pr, l)
-		if capped == capApplied {
-			a.AtCap()
-		}
-		for _, f := range a.Deferred {
-			if f.Lowered != "" {
-				l.InfoContext(ctx, "lowered a new finding outside the interdiff", "id", f.ID, "severity", f.Lowered)
-			}
-		}
-		a.Incomplete, a.Overflow = in.prior.Incomplete, in.prior.Overflow
-		a.TaskID = task.ID
-		// Include the binding before Render decides whether the complete
-		// state fits. The task's recorded digest was checked against this input.
-		a.IssueDigest, a.Goal = issueDigest(in.issues), in.goal
-		a.GoalKey = key
-		gate := &Gate{ObservedLabels: []string{}}
-		if in.gate != nil {
-			*gate = *in.gate
-		}
-		gate.observeLabels(gateLabels(b, pr.Labels), e.cfg.Now())
-		for _, f := range a.Gated {
-			gate.Findings = append(gate.Findings, storable(f))
-		}
-		if !gate.Needed() {
-			gate = nil
-		} else {
-			if gate.Approver, err = e.approval(ctx, b, pr, gate); err != nil {
-				l.WarnContext(ctx, "could not verify the PR's approval; the human gate stays closed", "error", err)
-			}
-			if gate.approved() {
-				a.Approved, a.Approver = gate.Findings, gate.Approver
-				if gate.Authorship != "" {
-					a.Approver = pr.Author
-				}
-			} else {
-				if gate.held() {
-					a.Blocking = append(a.Blocking, Blocked{Finding: gateFinding(b, gate)})
-				}
-				for _, f := range gate.Findings {
-					a.Blocking = append(a.Blocking, Blocked{Finding: f})
-				}
-				sortBlocked(a.Blocking)
-			}
-		}
-		st := stateOf(a, r, gate)
-		if e.cfg.ModelChecks && modelPaths(in.files) {
-			st.ModelDigest = modelDigest(r.ModelRuns)
-		}
-		st.OptionalIDs = optionalReviewIDs(in.prior.OptionalIDs, r, a)
-		// Comments shown in this review already had their opportunity.
-		if in.priorHead == pr.HeadSHA {
-			st.DecisionComment = in.prior.DecisionComment
-		}
-		st.DecisionComment = max(st.DecisionComment, decisionComment)
-		if in.semgrep != nil {
-			// The goal check can run another model task after the code review.
-			// Check scan freshness after both tasks, before saving the verdict.
-			fresh := e.semgrepEvidence(ctx, b, pr, time.Time{})
-			if *fresh.stamp() != *in.semgrep.stamp() {
-				in.semgrep.Unavailable = "Semgrep evidence changed during the review; this head needs another review"
-			}
-			// Save the agent assessment before adding the service finding.
-			// An agent finding with the same ID keeps its identity and severity.
-			st.Semgrep = in.semgrep.stamp()
-			enforceSemgrep(&a, in.semgrep)
-		}
-		a.Conclusion = ConclusionSuccess
-		if len(a.Blocking) > 0 || a.Incomplete {
-			a.Conclusion = ConclusionFailure
-		}
-		st.Round = round
-		st.InvariantBase = in.invariantBase
-		st.Fidelity = in.fidelity.observation()
-		st.Rounds = e.roundRecord(ctx, b, pr, in, &a, l) // Observe only (HOME-1519).
-		st.PendingResolutions = in.prior.PendingResolutions
-		if stored, _ := LoadState(encodeState(st)); !a.Incomplete && !stored.Incomplete {
-			st.PendingResolutions = e.postInline(ctx, b, pr, &a, in, r)
-		}
-		st.ReviewCap = capped
-		st.Basis = in.basis
-		o := render(a, r, gate, footer, &st)
-		session := sessionAfter(b, pr, in, task)
-		if in.reuse != nil {
-			session = reuseSession(in.prior.Session, pr)
-		}
-		o.Output.Text = withSession(o.Output.Text, session)
-		if stored, _ := LoadState(o.Output.Text); stored.Incomplete {
-			a.Incomplete = true
-		}
-
-		o.Comment = reviewComment(a, r, b, gate)
-		if summary := acceptanceSummary(st.Goal); !a.Incomplete && summary != "" && st.Goal.Head == pr.HeadSHA {
-			body := summary + "\n\n" + *o.Comment.Findings
-			o.Comment.Findings = &body
-		}
-		if block := fidelityComment(in.fidelity.observation()); block != "" && len(*o.Comment.Findings)+len(block) < maxFindings {
-			body := *o.Comment.Findings + "\n\n" + block
-			o.Comment.Findings = &body
-		}
-		// A retained low finding can survive even when omitted from this report.
-		// Its identity may be absent from the bounded check output.
-		if !a.Incomplete && a.DroppedLow == 0 {
-			e.triageSemgrep(ctx, b, pr, in.semgrep, r, &o, a.Optional, a.Deferred)
-		}
-		if in.reuse != nil {
-			o.Output.Summary = clip(in.reuse.note(), maxPreface) + o.Output.Summary
-		}
-		if in.priorUnknown != "" {
-			// Render left maxPreface for this note, so the summary's tail
-			// (the human-hold marker and footer) survives.
-			o.Output.Summary = clip(fmt.Sprintf("The complete review state of an earlier head could not be recovered (%s). This head was reviewed in full; known unresolved findings still carry forward.\n\n",
-				clip(in.priorUnknown, maxPreface-200)), maxPreface) + o.Output.Summary
-		}
-		return result{o: o, r: r, a: &a, session: session}
-	}
-	state := strings.ToLower(strings.TrimPrefix(task.Status.State, "TASK_STATE_"))
-	status := ""
-	if task.Status.Message != nil {
-		status = clip(ReplyText(&kagent.Task{Status: task.Status}), 2000)
-	}
-	// The status text can be provider output; it stays in the logs.
-	l.WarnContext(ctx, "the review task ended without a report", "task", task.ID, "state", state, "status", status)
-	return result{reason: fmt.Sprintf("its task ended %s without a report; the reviewer's logs hold its status.", oneLine(state, 40))}
-}
-
-// approval is the configured human whose APPROVED review of the PR's head
-// clears its gate, or empty. It also refreshes the transient authorship waiver.
-func (e *Engine) approval(ctx context.Context, b *Binding, pr github.PullRequest, gate *Gate) (string, error) {
-	gate.Authorship = ""
-	reviews, err := e.gh.PullRequestReviews(ctx, b.repo(), pr.Number)
-	if err != nil {
-		e.ghError(ctx, e.prLog(b, pr), b, "reviews", err)
-		return "", err
-	}
-	// Capture once per hold, only after a complete review read.
-	if (gate.RecoveryEpoch != "" || !gate.ApprovalAfter.IsZero()) && gate.ApprovalSnapshot == nil {
-		gate.ApprovalSnapshot = snapshotReviews(reviews, gate.ApprovalAfter, gate.RecoveryEpoch != "")
-	}
-	acknowledged := map[int64]bool{}
-	// Authenticate body, author and editor together, including third-party edits.
-	latest := latestDecisions(reviews)
-	for _, author := range b.HumanApprovers {
-		r := latest[strings.ToLower(author)]
-		if r.ID <= 0 || r.NodeID == "" || r.State != "APPROVED" || r.CommitSHA != pr.HeadSHA ||
-			!containsFold(b.HumanApprovers, r.Author) || (gate.RecoveryEpoch == "" && !r.SubmittedAt.Equal(gate.ApprovalAfter.Truncate(time.Second))) ||
-			!acknowledges(r.Body, gate.ApprovalNonce) || approvalAfter(r, gate.ApprovalAfter, gate.ApprovalSnapshot, false) {
-			continue
-		}
-		proof, err := e.gh.PullRequestReviewAcknowledgement(ctx, b.repo(), pr.Number, r.NodeID)
-		if err != nil {
-			e.ghError(ctx, e.prLog(b, pr), b, "review_acknowledgement", err)
-			continue
-		}
-		if proof.State == "APPROVED" && proof.CommitSHA == pr.HeadSHA && strings.EqualFold(proof.Author, r.Author) &&
-			((proof.Editor == "" && proof.LastEditedAt == nil) || (proof.LastEditedAt != nil && strings.EqualFold(proof.Editor, r.Author))) &&
-			acknowledges(proof.Body, gate.ApprovalNonce) {
-			acknowledged[r.ID] = true
-		}
-	}
-	approver := approvedBy(b, reviews, pr.HeadSHA, gate.ApprovalAfter, gate.ApprovalSnapshot, acknowledged)
-	if approver == "" && !gate.reviewRequired() {
-		gate.Authorship, err = e.authorshipApproval(ctx, b, pr)
-		if err != nil {
-			e.ghError(ctx, e.prLog(b, pr), b, "authorship_approval", err)
-		}
-	}
-	return approver, err
-}
-
 // rule is a finding ID's rule when REVIEW.md or the configuration names it:
 // the first rule segment that does, without its symbol suffix. Anything
 // else is "other", which bounds the metric.
@@ -4077,278 +3824,9 @@ func (e *Engine) notifyGate(ctx context.Context, b *Binding, l *slog.Logger, by 
 	l.WarnContext(ctx, "human gate", "held_by", by, "approvers", b.HumanApprovers)
 }
 
-// reconcileGate revalidates completed human gates and persists changes.
-// It returns the current check (nil on write failure) and whether to defer enqueue.
-func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (*github.CheckRun, bool) {
-	if run.Title == "No review report" {
-		return run, true
-	}
-	st, ok := LoadState(run.Text)
-	if st.Semgrep != nil && (st.Semgrep.NoReport || !st.Semgrep.Verified) {
-		return run, true
-	}
-	if !ok && run.Conclusion != ConclusionSuccess {
-		return run, false
-	}
-	st.Incomplete = st.Incomplete || !ok
-	if st.Incomplete && run.Conclusion == ConclusionSuccess {
-		// Revoke the unsafe pass before potentially slow history/task reads.
-		// Keep current labels even if recovery cannot finish this poll.
-		if st.Gate == nil {
-			st.Gate = &Gate{}
-		}
-		st.Gate.observeLabels(gateLabels(b, pr.Labels), e.cfg.Now())
-		st.Gate.Approver = ""
-		run = e.gateCheck(ctx, b, pr, run, st, ConclusionFailure,
-			"Review state incomplete", incompleteStateMessage, nil, e.prLog(b, pr))
-		if run == nil {
-			return nil, true
-		}
-	}
-	recovered, carried := false, false
-	if st.Incomplete {
-		before := st
-		var rec replay
-		st, rec = e.retrySameHeadHistory(ctx, b, pr, run, st)
-		if rec == replayUnread {
-			return run, true
-		}
-		recovered = rec == replayDone
-		// A gap keeps it incomplete for good; persist the findings it carries.
-		carried = rec == replayGap && (st.Overflow != before.Overflow || len(st.Blocking) != len(before.Blocking) ||
-			gateFindings(st.Gate) != gateFindings(before.Gate))
-	}
-	if recovered && st.IssuesPending {
-		return e.holdIssues(ctx, b, pr, run, st, nil), true
-	}
-	labels := gateLabels(b, pr.Labels)
-	gate := &Gate{}
-	if st.Gate != nil {
-		*gate = *st.Gate
-	}
-	// Recompute the path decision against current base policy before trusting a saved pass.
-	const policyWait = "Waiting for invariant policy"
-	comparison, err := e.prComparison(ctx, b, pr)
-	pathsChanged := false
-	if err == nil && st.InvariantBase != comparison.MergeBase {
-		base := comparison.MergeBase
-		var policy invariantPolicy
-		policy, err = loadInvariantPolicy(ctx, e.gh, b.repo(), base)
-		var files []github.PullRequestFile
-		if err == nil {
-			files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
-		}
-		var weakened []string
-		if err == nil {
-			weakened, err = policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files)
-		}
-		if err == nil {
-			if current := humanGate(b, changedPaths(files), nil, weakened); current != nil {
-				for _, p := range current.Paths {
-					if !slices.Contains(gate.Paths, p) {
-						gate.Paths = append(gate.Paths, p)
-						pathsChanged = true
-					}
-				}
-			}
-			st.InvariantBase = base
-		}
-	}
-	if err != nil {
-		e.ghError(ctx, e.prLog(b, pr), b, "invariants", err)
-		if run.Conclusion != ConclusionSuccess {
-			return run, true
-		}
-		return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, policyWait, "The reviewer could not verify the base invariant policy.", &CommentUpdate{Verdict: VerdictHold, Headline: policyWait}, e.prLog(b, pr)), true
-	}
-	gate, recovery := e.recoveryGate(b, pr, gate)
-	priorNonce := gate.ApprovalNonce
-	changed := gate.observeLabels(labels, e.cfg.Now()) || recovery || recovered || carried || pathsChanged
-	events, err := e.gh.PullRequestLabelEvents(ctx, b.repo(), pr.Number)
-	if err != nil {
-		e.ghError(ctx, e.prLog(b, pr), b, "label_events", err)
-		gate, retained := e.retainGate(b, pr, gate, priorNonce != gate.ApprovalNonce)
-		changed = changed || retained
-		if gate.Needed() {
-			st.Gate = gate
-		}
-		if !changed && run.Conclusion == ConclusionFailure && strings.Contains(run.Summary, labelHistoryMarker) {
-			return run, true
-		}
-		cur := e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, "Waiting for hold history",
-			"The reviewer could not read complete label history. It will retry before allowing this head to pass.\n\n"+labelHistoryMarker,
-			&CommentUpdate{Verdict: VerdictHold, Headline: "Waiting for complete label history"}, e.prLog(b, pr))
-		return cur, true
-	}
-	changed = gate.observeLabelEvents(b, events) || changed
-	gate, retained := e.retainGate(b, pr, gate, priorNonce != gate.ApprovalNonce)
-	changed = changed || retained
-	if st.Incomplete {
-		// No approval or review clears an incomplete state.
-		gate.Approver, gate.Authorship = "", ""
-		st.Gate = gate
-		if changed || run.Conclusion != ConclusionFailure {
-			return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure,
-				"Unresolved review findings", "The earlier review still blocks this head.",
-				&CommentUpdate{Verdict: VerdictChanges, Headline: "Unresolved review findings", Gate: gate}, e.prLog(b, pr)), true
-		}
-		return run, true
-	}
-	if !gate.Needed() {
-		// Complete label history ends a wait for it; a confirmed context
-		// ends a hold an earlier process placed only for its restart.
-		history := strings.Contains(run.Summary, labelHistoryMarker) || run.Title == policyWait
-		if !recovered && !history && (!recovery || run.Conclusion == ConclusionSuccess) &&
-			!(len(st.Blocking) > 0 && run.Conclusion != ConclusionFailure) {
-			return run, len(st.Blocking) > 0
-		}
-		title, why := "Hold history checked", "The complete label history contains no human hold."
-		if !history {
-			title, why = "Review context recovered", "The reviewer confirmed this PR's context from GitHub after its restart, so no human hold remains."
-		}
-		st.Gate = gate
-		if len(st.Blocking) > 0 {
-			return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, "Blocking findings remain",
-				why+" The review's other blocking findings still need to be resolved.",
-				&CommentUpdate{Verdict: VerdictChanges, Headline: "Blocking findings remain"}, e.prLog(b, pr)), true
-		}
-		return e.gateCheck(ctx, b, pr, run, st, ConclusionSuccess, title, why,
-			&CommentUpdate{Verdict: VerdictApproved, Headline: "No blocking findings"}, e.prLog(b, pr)), true
-	}
-	// Unreadable approval closes a pass, but creates no new sticky hold.
-	before := gate.ApprovalSnapshot
-	approver, _ := e.approval(ctx, b, pr, gate)
-	changed = changed || before != gate.ApprovalSnapshot
-	changed = changed || gate.Approver != approver
-	gate.Approver = approver
-	changed = changed || (gate.Authorship != "" && !strings.Contains(run.Summary, gate.Authorship))
-	changed = changed || (gate.Authorship == "" && strings.Contains(run.Summary, authorshipPrefix))
-	conclusion := ConclusionSuccess
-	title, summary := "Human gate cleared by "+approver, fmt.Sprintf("%s approved this exact head, which clears its human gate.", approver)
-	if gate.Authorship != "" {
-		title, summary = "Human gate cleared by authorship", gate.Authorship
-	}
-	u := &CommentUpdate{Verdict: VerdictApproved, Headline: title, Note: gate.Authorship, Gate: gate}
-	if !gate.approved() {
-		conclusion = ConclusionFailure
-		f := gateFinding(b, gate)
-		title, summary = "Waiting for a human review", f.Title+". "+f.Detail+"\n\n"+gateOnlyMarker
-		u = &CommentUpdate{Verdict: VerdictHuman, Headline: needsApproval(b), Gate: gate}
-		if gate.ApprovalNonce != "" {
-			u.Note = acknowledgeNote(gate)
-		}
-	}
-	if len(st.Blocking) > 0 {
-		conclusion, title = ConclusionFailure, "Blocking findings remain"
-		summary = strings.ReplaceAll(summary, gateOnlyMarker, "") + "\n\nThe review's other blocking findings still need to be resolved."
-		u.Verdict, u.Headline = VerdictChanges, title
-	}
-	if !changed && conclusion == run.Conclusion {
-		return run, !gate.approved() || len(st.Blocking) > 0
-	}
-	l := e.prLog(b, pr)
-	st.Gate = gate // Keep the cleared record, session and both evidence bindings.
-	cur := e.gateCheck(ctx, b, pr, run, st, conclusion, title, summary, u, l)
-	if cur != nil && conclusion == ConclusionFailure && run.Conclusion == ConclusionSuccess {
-		e.notifyGate(ctx, b, l, "the current human gate")
-	}
-	return cur, true
-}
-
-// gateCheck posts a new review check run on the head that changes only its
-// human gate; the earlier run keeps the review's findings.
-func (e *Engine) gateCheck(ctx context.Context, b *Binding, pr github.PullRequest, prev *github.CheckRun, st State, conclusion, title, summary string, u *CommentUpdate, l *slog.Logger) *github.CheckRun {
-	now := e.cfg.Now().UTC()
-	st.TaskID = e.sourceTask(b, prev, st)
-	text := encodeState(st)
-	if saved, _ := LoadState(text); saved.Incomplete {
-		conclusion, title, summary = ConclusionFailure, "Review state incomplete", incompleteStateMessage
-		u = &CommentUpdate{Verdict: VerdictHold, Headline: title, Note: incompleteStateMessage, Gate: st.Gate}
-		if st.Gate.held() {
-			f := gateFinding(b, st.Gate)
-			summary += "\n\n" + f.Title + ". " + f.Detail
-		}
-	}
-	summary += fmt.Sprintf("\n\nThe review's findings are on the earlier `%s` check run", e.cfg.CheckName)
-	if prev.URL != "" {
-		summary += " (" + prev.URL + ")"
-	}
-	summary += "."
-	summary += ownedSection(st)
-	if !st.Incomplete && st.Goal != nil && st.Goal.Head == pr.HeadSHA && st.Goal.ReplyRevision > 0 {
-		summary += "\n\n" + itsaplan.GoalReplyReviewed(st.Goal.ReplyRevision)
-	}
-	summary = keepEnqueueHistory(summary, prev)
-	text = recordComment(text, prev.Text, pr.HeadSHA, u)
-	run, err := e.createReviewVerdict(ctx, b, github.CheckRunWrite{
-		Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
-		Status: "completed", Conclusion: conclusion, StartedAt: &now, CompletedAt: &now,
-		Output: &github.CheckRunOutput{Title: title, Summary: summary, Text: text},
-	})
-	if err != nil {
-		e.ghError(ctx, l, b, "create_check", err)
-		return nil
-	}
-	e.m.ReviewsCompleted.WithLabelValues(b.Name, conclusion).Inc()
-	approver := ""
-	if st.Gate != nil {
-		approver = st.Gate.Approver
-	}
-	l.InfoContext(ctx, "human gate check posted", "conclusion", conclusion, "approver", approver)
-	e.queueCompletedComment(ctx, b, pr, run, run.Text, u)
-	return run
-}
-
-// complete finishes the check run. GitHub refusing the annotations (an
-// unknown path, say) completes it without them. A failure leaves the check
-// in progress; the next poll re-attaches and completes it again.
-func (e *Engine) complete(ctx context.Context, b *Binding, run *github.CheckRun, o Outcome, l *slog.Logger) bool {
-	now := e.cfg.Now().UTC()
-	o.Output.Summary = keepEnqueueHistory(o.Output.Summary, run)
-	if o.Conclusion == ConclusionCancelled && o.Output.Text == "" {
-		o.Output.Text = run.Text // Cancellation must not erase findings needed after another hold.
-	}
-	w := github.CheckRunWrite{ExternalID: run.ExternalID, Status: "completed", Conclusion: o.Conclusion, CompletedAt: &now, Output: &o.Output}
-	_, err := e.updateReviewVerdict(ctx, b, run.ID, w)
-	var he *github.HTTPError
-	if errors.As(err, &he) && he.Status == http.StatusUnprocessableEntity && len(o.Output.Annotations) > 0 {
-		l.WarnContext(ctx, "GitHub refused the review's annotations; completing without them", "error", err)
-		o.Output.Annotations = nil
-		o.Output.Summary += "\n\nGitHub refused this review's line annotations; the findings above are complete."
-		_, err = e.updateReviewVerdict(ctx, b, run.ID, w)
-	}
-	if err != nil {
-		e.ghError(ctx, l, b, "update_check", err)
-		l.ErrorContext(ctx, "completing the review check failed; the next poll re-attaches", "conclusion", o.Conclusion)
-		if strings.Contains(o.Output.Summary, duplicateHeadMarker) {
-			e.rememberHold(headKey{b.Name, run.HeadSHA}, run, o)
-		}
-		return false
-	}
-	// A cancellation can arrive while the code check is active. The verdict
-	// belongs to the review that owns the GitHub check run.
-	if work, ok := ctx.Value(reviewUsageKey{}).(*spanUsage); ok {
-		work = work.root()
-		work.span.SetAttributes(attribute.String("review.verdict", o.Conclusion))
-		work.completed = true
-	} else {
-		// A check completed outside its review worker (for example a
-		// superseded head) ends that review's parked root.
-		key := headKey{b.Name, run.HeadSHA}
-		ts, recorded := resumedTrace(run)
-		ended := e.endParked(func(p *parkedRoot) bool {
-			return p.key == key && (!recorded || formatParent(p.usage.span.SpanContext()) == ts.Parent)
-		}, o.Conclusion)
-		if !ended && recorded {
-			// An earlier process stopped during this review.
-			_, root := restoreRoot(ctx, ts, github.PullRequest{Number: ts.PR, HeadSHA: run.HeadSHA})
-			root.SetAttributes(attribute.String("review.verdict", o.Conclusion))
-			root.End()
-		}
-	}
-	e.m.ReviewsCompleted.WithLabelValues(b.Name, o.Conclusion).Inc()
-	l.InfoContext(ctx, "review check completed", "conclusion", o.Conclusion, "title", o.Output.Title)
-	return true
+func gatePathsDigest(paths []string) string {
+	data, _ := json.Marshal(paths) // A slice of strings always marshals.
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // finish completes the check run, then shows the outcome in the PR comment.
@@ -4359,24 +3837,6 @@ func (e *Engine) finish(ctx context.Context, b *Binding, pr github.PullRequest, 
 	}
 	e.queueCompletedComment(ctx, b, pr, run, o.Output.Text, o.Comment)
 	return true
-}
-
-// Record verdicts only after GitHub accepts a PR check write. Merge-group
-// checks and output-only updates do not represent PR review transitions.
-func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, write github.CheckRunWrite) (*github.CheckRun, error) {
-	run, err := e.gh.CreateCheckRun(ctx, b.repo(), write)
-	if err == nil {
-		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
-	}
-	return run, err
-}
-
-func (e *Engine) updateReviewVerdict(ctx context.Context, b *Binding, id int64, write github.CheckRunWrite) (*github.CheckRun, error) {
-	run, err := e.gh.UpdateCheckRun(ctx, b.repo(), id, write)
-	if err == nil {
-		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
-	}
-	return run, err
 }
 
 func (e *Engine) observeReviewVerdict(ctx context.Context, b *Binding, run *github.CheckRun, conclusion string) {
@@ -4432,18 +3892,6 @@ func (e *Engine) cancelTask(ctx context.Context, b *Binding, taskID string, l *s
 
 func enqueueKey(b *Binding, pr github.PullRequest) string {
 	return fmt.Sprintf("%s#%d@%s", b.repo(), pr.Number, pr.HeadSHA)
-}
-
-// reviewPassed requires complete persisted evidence as well as a successful
-// conclusion. Callers use only this poll's reconciled check: reconcileGate
-// revalidates approval, including authorship evidence that is never persisted.
-func reviewPassed(run *github.CheckRun) bool {
-	if run == nil || run.Status != "completed" || run.Conclusion != ConclusionSuccess {
-		return false
-	}
-	st, ok := LoadState(run.Text)
-	return ok && !st.Incomplete && !st.IssuesPending && len(st.Blocking) == 0 &&
-		(st.Semgrep == nil || st.Semgrep.Verified && !st.Semgrep.NoReport)
 }
 
 func keepEnqueueHistory(summary string, prev *github.CheckRun) string {
@@ -4587,132 +4035,6 @@ type queuePollPR struct {
 	head             string
 	updated          time.Time
 	passed, enqueued bool
-}
-
-// mergeGroups posts the review check on each merge group commit, whose
-// required checks GitHub evaluates again: success when this poll read a
-// pass on the queued PR's head, failure when it read a non-pass. A group
-// posted as passing is checked on every readable poll: once its PR's head
-// stops passing (a hold label or a newer review), the group gets a failing
-// check, so the queue cannot merge it on the earlier pass. The group's
-// other PRs are ahead of it in the queue and carry their own groups.
-//
-// A PR in unknown, or every PR when reviews is nil, has no readable review
-// state this poll (for example a GitHub rate limit). Its group gets no new
-// conclusion and the next poll tries again (HOME-751, Joe's 2026-12-03
-// decision). A group with no posted check never passes on an unread state;
-// if no poll reads it, the queue's own check timeout removes it. A group
-// that already passed keeps its pass until the next readable poll.
-func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun, unknown map[int]bool) {
-	if reviews == nil {
-		return // The PR listing failed: no review state was read.
-	}
-	stamp := make(map[int]queuePollPR, len(prs))
-	for _, pr := range prs {
-		run := reviews[pr.Number]
-		if prev, ok := b.queuePRs[pr.Number]; ok && unknown[pr.Number] && prev.head == pr.HeadSHA && prev.updated.Equal(pr.UpdatedAt) {
-			// An unread PR (say outside a focused tick) keeps its last stamp,
-			// so it alone does not force a queue read. It gets no conclusion.
-			stamp[pr.Number] = prev
-			continue
-		}
-		stamp[pr.Number] = queuePollPR{
-			head: pr.HeadSHA, updated: pr.UpdatedAt,
-			passed:   reviewPassed(run),
-			enqueued: run != nil && strings.Contains(run.Summary, enqueuedMarker),
-		}
-	}
-	now := e.cfg.Now()
-	repo := b.repo()
-	heads, refErr := e.gh.MergeGroupHeads(ctx, repo, b.BaseBranch)
-	entries := b.queueEntries
-	if refErr != nil || !now.Before(b.queueRefreshAt) || !maps.Equal(stamp, b.queuePRs) || !maps.Equal(heads, b.queueHeads) {
-		var err error
-		entries, err = e.gh.MergeQueueEntries(ctx, repo, b.BaseBranch)
-		b.queueRefreshAt = time.Time{}
-		if err != nil {
-			e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
-			return
-		}
-		confirmed := map[string]bool{}
-		for _, entry := range entries {
-			if entry.HeadCommit != "" {
-				confirmed[entry.HeadCommit] = true
-			}
-		}
-		// A ref change can race the GraphQL read. Retry discovery next poll
-		// unless both snapshots agree on the group commits.
-		if refErr == nil && maps.Equal(confirmed, heads) {
-			b.queueRefreshAt = now.Add(5 * time.Minute)
-			b.queuePRs, b.queueHeads, b.queueEntries = stamp, heads, entries
-		}
-	}
-	if len(e.groups) > maxGroups {
-		clear(e.groups)
-	}
-	for _, en := range entries {
-		key := repo + "@" + en.HeadCommit
-		if en.HeadCommit == "" || e.groups[key] == ConclusionFailure {
-			continue // a failed group cannot merge; GitHub removes it
-		}
-		l := e.log.With("binding", b.Name, "repo", repo, "pr", en.Number, "sha", en.PRHeadSHA, "merge_group", en.HeadCommit)
-		posted := e.groups[key]
-		if posted == "" {
-			existing, err := e.reviewCheck(ctx, b, en.HeadCommit)
-			if err != nil {
-				continue
-			}
-			if existing != nil {
-				posted = ConclusionFailure
-				if existing.Status == "completed" && existing.Conclusion == ConclusionSuccess {
-					posted = ConclusionSuccess
-				}
-				e.groups[key] = posted
-				if posted == ConclusionFailure {
-					continue
-				}
-			}
-		}
-		if unknown[en.Number] {
-			l.DebugContext(ctx, "merge group check deferred: the queued PR's review state is unread this poll")
-			continue
-		}
-		review := reviews[en.Number] // Only this poll can authorize the queued head.
-		passed := reviewPassed(review) && review.HeadSHA == en.PRHeadSHA
-		o := github.CheckRunOutput{
-			Title:   "Reviewed in the queued PR",
-			Summary: fmt.Sprintf("This merge group commit adds PR #%d, whose head %s passed `%s`.", en.Number, short(en.PRHeadSHA), e.cfg.CheckName),
-		}
-		conclusion := ConclusionSuccess
-		switch {
-		case posted == "" && !passed:
-			conclusion = ConclusionFailure
-			o.Title = "Queued PR not reviewed"
-			o.Summary = fmt.Sprintf("PR #%d's head %s has no passing `%s`, so this merge group cannot merge.", en.Number, short(en.PRHeadSHA), e.cfg.CheckName)
-		case posted == "":
-		case !passed:
-			// The queued head stopped passing after its group's check, say
-			// for a hold label: the group must not merge on the earlier pass.
-			conclusion = ConclusionFailure
-			o.Title = "Queued PR no longer passes"
-			o.Summary = fmt.Sprintf("PR #%d's head %s no longer passes `%s` (a hold or a newer review), so this merge group cannot merge.",
-				en.Number, short(en.PRHeadSHA), e.cfg.CheckName)
-		default:
-			continue // posted and still passing
-		}
-		now := e.cfg.Now().UTC()
-		_, err := e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
-			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: conclusion,
-			StartedAt: &now, CompletedAt: &now, Output: &o,
-		})
-		if err != nil {
-			e.ghError(ctx, l, b, "create_check", err)
-			continue
-		}
-		e.groups[key] = conclusion
-		e.m.MergeGroupChecks.WithLabelValues(b.Name, conclusion).Inc()
-		l.InfoContext(ctx, "merge group check posted", "conclusion", conclusion)
-	}
 }
 
 func (e *Engine) ghError(ctx context.Context, l *slog.Logger, b *Binding, call string, err error) {
@@ -5031,10 +4353,12 @@ func modelDigest(runs []modelRun) string {
 }
 
 // The service reads the immutable blobs itself. Only its loopback sidecar's
-// execution can corroborate a receipt supplied in an agent reply. It returns
-// the sidecar's receipts. An agent receipt names a run (head, mode, config,
-// input) and claims its status and invariant; the sidecar's trace is the
-// evidence, so a damaged agent copy of a trace cannot hide a counterexample.
+// execution can corroborate a run. It returns the sidecar's receipts. A run
+// names (head, mode, config, input). An agent receipt also claims a status
+// and invariant, which must match; a service-derived run claims none. The
+// sidecar's trace is the evidence, so a damaged agent copy of a trace cannot
+// hide a counterexample. A receipt with any other status (truncated, out of
+// memory, timed out) fails applyModelRuns, so it is never a pass.
 func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, runs []modelRun) ([]modelRun, error) {
 	seen := map[string]bool{}
 	for _, run := range runs {
@@ -5099,8 +4423,10 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 		if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil {
 			return nil, errors.New("checker receipt missing or incomplete")
 		}
+		// A run the service derived has no claimed result and takes the
+		// sidecar's verdict. An agent's claimed result must match it.
 		if actual.Head != head || actual.Mode != run.Mode || actual.Config != run.Config || actual.Input != run.Input ||
-			actual.Status != run.Status || actual.Invariant != run.Invariant || (actual.Status == "violation") != (actual.Trace != "") {
+			(run.Status != "" && (actual.Status != run.Status || actual.Invariant != run.Invariant)) || (actual.Status == "violation") != (actual.Trace != "") {
 			return nil, errors.New("checker receipt inconsistent with the reported run")
 		}
 		verified = append(verified, actual)

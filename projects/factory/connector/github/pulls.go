@@ -1013,14 +1013,18 @@ func (c *Client) PullRequestLabelEvents(ctx context.Context, repo string, number
 
 // Comment is a PR conversation comment.
 type Comment struct {
-	CreatedAt string
-	UpdatedAt string
-	ID        int64
-	Author    string
-	Body      string
+	Editor       string
+	LastEditedAt *time.Time
+	ViaApp       bool
+	CreatedAt    string
+	UpdatedAt    string
+	ID           int64
+	Author       string
+	Body         string
 }
 
 type restComment struct {
+	NodeID    string `json:"node_id"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 	ID        int64  `json:"id"`
@@ -1032,7 +1036,7 @@ type restComment struct {
 }
 
 func (cm restComment) comment() Comment {
-	return Comment{CreatedAt: cm.CreatedAt, UpdatedAt: cm.UpdatedAt, ID: cm.ID, Author: cm.User.Login, Body: cm.Body}
+	return Comment{ViaApp: cm.App != nil, CreatedAt: cm.CreatedAt, UpdatedAt: cm.UpdatedAt, ID: cm.ID, Author: cm.User.Login, Body: cm.Body}
 }
 
 // PullRequestComments lists the first 100 conversation comments on a PR,
@@ -1043,9 +1047,57 @@ func (c *Client) PullRequestComments(ctx context.Context, repo string, number in
 	if err := c.do(ctx, repo, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(out))
+	for i, cm := range out {
+		if cm.NodeID == "" {
+			return nil, errors.New("github: missing comment node ID")
+		}
+		ids[i] = cm.NodeID
+	}
+	// REST supplies App attribution. Read the text and edit metadata together
+	// so an intervening edit cannot pair one version's body with another's editor.
+	const query = `query CommentEditors($ids: [ID!]!) {
+   nodes(ids: $ids) { ... on IssueComment { id body updatedAt editor { login } lastEditedAt } }
+ }`
+	var proof struct {
+		Nodes []struct {
+			ID           string
+			Body         *string
+			UpdatedAt    *string
+			Editor       json.RawMessage
+			LastEditedAt json.RawMessage
+		}
+	}
+	if err := c.graphql(ctx, repo, query, map[string]any{"ids": ids}, &proof); err != nil {
+		return nil, err
+	}
+	if len(proof.Nodes) != len(out) {
+		return nil, errors.New("github: incomplete comment list")
+	}
 	comments := make([]Comment, 0, len(out))
-	for _, cm := range out {
-		comments = append(comments, cm.comment())
+	for i, node := range proof.Nodes {
+		if node.ID != ids[i] || node.Body == nil || node.UpdatedAt == nil {
+			return nil, errors.New("github: incomplete comment proof")
+		}
+		cm := out[i].comment()
+		var editor *login
+		if err := json.Unmarshal(node.Editor, &editor); err != nil {
+			return nil, err
+		}
+		if editor != nil {
+			if editor.Login == "" {
+				return nil, errors.New("github: missing comment editor login")
+			}
+			cm.Editor = editor.Login
+		}
+		if err := json.Unmarshal(node.LastEditedAt, &cm.LastEditedAt); err != nil {
+			return nil, err
+		}
+		cm.Body, cm.UpdatedAt = *node.Body, *node.UpdatedAt
+		comments = append(comments, cm)
 	}
 	return comments, nil
 }
@@ -1510,7 +1562,7 @@ func (c *Client) MergedSince(ctx context.Context, repo, base string, since time.
 	for page := 1; ; page++ {
 		q := url.Values{"base": {base}, "state": {"closed"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {strconv.Itoa(MaxListed)}, "page": {strconv.Itoa(page)}}
 		var pulls []restPull
-		if err := c.send(ctx, repo, http.MethodGet, repoPath(repo)+"/pulls?"+q.Encode(), nil, &pulls, true, sendPolicy{before: func() error { return before(page) }}); err != nil {
+		if err := c.send(ctx, repo, http.MethodGet, repoPath(repo)+"/pulls?"+q.Encode(), nil, &pulls, true, sendPolicy{retryForbidden: true, before: func() error { return before(page) }}); err != nil {
 			return nil, err
 		}
 		for _, p := range pulls {
@@ -1525,7 +1577,9 @@ func (c *Client) MergedSince(ctx context.Context, repo, base string, since time.
 				return nil, err
 			}
 			if !at.Before(since) {
-				merged = append(merged, *p.pr())
+				pr := p.pr()
+				pr.MergedAt = at
+				merged = append(merged, *pr)
 			}
 		}
 		if len(pulls) < MaxListed {

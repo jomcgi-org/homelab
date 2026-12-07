@@ -4,12 +4,13 @@
 package migrations
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
 	"fmt"
 	"io/fs"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -25,7 +26,20 @@ func Versions() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(entries)
+	// HOME-1366 replaces the grant function installed by HOME-1750.
+	// Keep that dependency on fresh installs as well as upgraded databases.
+	// HOME-1445_hold_ruling replaces factory_reader_relations, so it runs
+	// after HOME-527's copy of that list.
+	order := func(file string) string {
+		switch file {
+		case "HOME-1366_outbox_reader_columns.sql":
+			return "HOME-1750_reader_grants_skip_unowned.sql.1"
+		case "HOME-1445_hold_ruling.sql":
+			return "HOME-527_drop_storyboard_approvals.sql.1"
+		}
+		return file
+	}
+	slices.SortFunc(entries, func(a, b string) int { return cmp.Compare(order(a), order(b)) })
 	versions := make([]string, 0, len(entries))
 	for _, e := range entries {
 		versions = append(versions, strings.TrimSuffix(e, ".sql"))

@@ -21,6 +21,7 @@ actions:
       push:
         branches:
           - "gh-readonly-queue/*"
+          - "factory-merge-preview/*"
           - "main"
     steps:
       - run: |
@@ -30,7 +31,19 @@ actions:
           # Between-stage samples understate peaks; see CI runner history.
 
           # ---- snapshot hygiene ------------------------------------------
-          trap 'rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true' EXIT
+          if [[ ${GIT_BRANCH:-} =~ ^factory-merge-preview/([0-9]+)-([0-9a-f]{40})$ ]]; then
+            test "$(git rev-parse HEAD)" = "${BASH_REMATCH[2]}"
+            export GIT_PR_NUMBER="${BASH_REMATCH[1]}" GIT_BASE_BRANCH=main
+          fi
+          finish_checks() {
+            rc=$?
+            rm -rf /home/buildbuddy/workspace/output-base/sandbox/sandbox_stash 2>/dev/null || true
+            if [[ $rc != 0 && ${GIT_BRANCH:-} != factory-merge-preview/* ]]; then
+              ./bazel/tools/ci/merge-preview.sh || true
+            fi
+            exit "$rc"
+          }
+          trap finish_checks EXIT
 
           workspace_breakdown() {
             echo "WORKSPACE $1:"
@@ -151,7 +164,7 @@ actions:
               current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
               # Queue refs are read-only; repair drift on the PR branch.
               case "${GIT_BRANCH:-$current_branch}" in
-                gh-readonly-queue/*)
+                gh-readonly-queue/* | factory-merge-preview/*)
                   echo "Format drift on merge-queue candidate ${GIT_BRANCH:-$current_branch}; commit it on the PR branch and re-enqueue."
                   git diff --stat
                   exit 1
@@ -238,8 +251,17 @@ actions:
           fi
 
           # ---- 2. tests ---------------------------------------------------
-          if [ "${GIT_BRANCH:-}" = "factory/HOME-1278" ]; then
-            bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
+          # A binding change needs a new matching receipt (reviewer_test).
+          # Compare serving pins only at promotion, after prerequisite rollouts.
+          if ! git diff --quiet "$base_ref" HEAD -- projects/factory/chart/files/push-discovery.json; then
+            bazel test --config=ci --test_env=FACTORY_DISCOVERY_PROMOTION=1 \
+              --test_arg=-k --test_arg='shared_push_binding_matches_reviewed_discovery or guarded_promotion_matches_rendered_gateway' \
+              //projects/factory/chart:reviewer_test //projects/home-cluster/platform/substrate/resources:resources_test
+          fi
+          # Run the stress check on pull requests that change the dispatch
+          # package. pr-checks then reports each pass count.
+          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && ! git diff --quiet "$scan_base...HEAD" -- projects/factory/connector/dispatch; then
+            bazel test --config=ci --test_sharding_strategy=disabled //projects/factory/connector/dispatch:dispatch_test \
               --test_arg='-test.run=^(TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
               --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
               --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test/test[.]log$' \

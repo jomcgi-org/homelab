@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"reflect"
@@ -92,6 +93,32 @@ type File struct {
 	// SessionMerges, when set, closes the issues that merged session PRs
 	// name in a Closes line (HOME-1572). Absent, a person closes them.
 	SessionMerges *SessionMerges `yaml:"sessionMerges"`
+	// HoldArbiter, when set, asks the Arbiter about each coder hold whose
+	// round pushed nothing before the hold waits for Joe (holdruling).
+	// Absent, every such hold waits for Joe's edit.
+	HoldArbiter *HoldArbiter `yaml:"holdArbiter"`
+}
+
+// HoldArbiter names the Arbiter's kagent Agent and bounds one ruling.
+type HoldArbiter struct {
+	KagentNamespace string   `yaml:"kagentNamespace"`
+	KagentAgent     string   `yaml:"kagentAgent"`
+	Timeout         Duration `yaml:"timeout"`
+	// MaxInFlight bounds the rulings in flight at once; 0 selects 2.
+	MaxInFlight int `yaml:"maxInFlight"`
+}
+
+func (h *HoldArbiter) validate() error {
+	if !k8sName.MatchString(h.KagentNamespace) || !k8sName.MatchString(h.KagentAgent) {
+		return fmt.Errorf("config: holdArbiter needs kagentNamespace and kagentAgent names")
+	}
+	if h.Timeout < Duration(time.Minute) || h.Timeout > Duration(2*time.Hour) {
+		return fmt.Errorf("config: holdArbiter.timeout must be 1m to 2h")
+	}
+	if h.MaxInFlight < 0 || h.MaxInFlight > 10 {
+		return fmt.Errorf("config: holdArbiter.maxInFlight must be 0 (the default, 2) to 10")
+	}
+	return nil
 }
 
 // SessionMerges configures the session merge healer.
@@ -286,6 +313,7 @@ const DefaultPlannerRunTimeout = 30 * time.Minute
 
 // Binding is one repository binding.
 type Binding struct {
+	LiveObserveReads      bool     `yaml:"liveObserveReads"`
 	Name                  string   `yaml:"name"`
 	Owner                 string   `yaml:"owner"`
 	Repo                  string   `yaml:"repo"`
@@ -315,9 +343,8 @@ type Binding struct {
 	// critical or high finding (HOME-756, default 2). 0 stops delivery at
 	// the first such review instead.
 	MaxRecuts *int `yaml:"maxRecuts"`
-	// IdleRetry repeats up to twice, in a new session and without a round from the
-	// budget, a round that closed with the PR still at its head (default
-	// true). false parks the PR after the first idle round.
+	// IdleRetry repeats an idle round once in a fresh session (default true).
+	// Only a review retry spends a round from the budget.
 	IdleRetry  *bool  `yaml:"idleRetry"`
 	DoneColumn string `yaml:"doneColumn"`
 
@@ -651,6 +678,11 @@ func (f *File) validateAndDefault() error {
 			return err
 		}
 	}
+	if f.HoldArbiter != nil {
+		if err := f.HoldArbiter.validate(); err != nil {
+			return err
+		}
+	}
 	if f.ReviewerGoalURL != "" {
 		u, err := url.Parse(f.ReviewerGoalURL)
 		if err != nil || u.Scheme != "http" || u.Host == "" || !strings.HasSuffix(u.Hostname(), ".svc") ||
@@ -717,8 +749,20 @@ func (f *File) validateAndDefault() error {
 		}
 	}
 	projects := map[string]bool{}
+	bindingNames := map[string]bool{}
+	repositories := map[[2]string]bool{}
 	for i := range f.Bindings {
 		b := &f.Bindings[i]
+		for j := range b.Arms {
+			arm := &b.Arms[j]
+			switch arm.Provider {
+			case "":
+				arm.Provider = "codex"
+			case "codex", "claude":
+			default:
+				return fmt.Errorf("binding %s arm %s: unknown provider %q", b.Name, arm.Name, arm.Provider)
+			}
+		}
 		if err := b.Runtime.Validate(); err != nil {
 			return fmt.Errorf("binding %s: %w", b.Name, err)
 		}
@@ -731,10 +775,18 @@ func (f *File) validateAndDefault() error {
 			{"kagentNamespace", b.KagentNamespace},
 			{"kagentAgent", b.KagentAgent},
 		} {
+			if strings.ContainsRune(field.value, 0) || strings.ContainsRune(b.BranchPrefix, 0) {
+				return fmt.Errorf("config: binding %d contains NUL", i)
+			}
 			if field.value == "" {
 				return fmt.Errorf("config: binding %d: %s is required", i, field.name)
 			}
 		}
+		repository := [2]string{b.Owner, b.Repo}
+		if bindingNames[b.Name] || repositories[repository] {
+			return fmt.Errorf("config: duplicate binding name or repository for %q", b.Name)
+		}
+		bindingNames[b.Name], repositories[repository] = true, true
 		if projects[b.ItsaplanProject] {
 			return fmt.Errorf("config: project %s has two bindings", b.ItsaplanProject)
 		}
@@ -745,6 +797,9 @@ func (f *File) validateAndDefault() error {
 		if b.MaxEngineeringRetries == nil {
 			two := 2
 			b.MaxEngineeringRetries = &two
+		}
+		if *b.MaxEngineeringRetries < 0 || *b.MaxEngineeringRetries > math.MaxInt32 {
+			return fmt.Errorf("config: binding %s: maxEngineeringRetries outside PostgreSQL integer range", b.Name)
 		}
 		if b.MaxReviewRounds == nil {
 			three := 3

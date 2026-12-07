@@ -1,0 +1,123 @@
+# On-demand copy of the newest hub migration run's objects from the private
+# R2 bucket into the private Garage bucket grimoire-private. Each object keeps
+# its original key: the copy drops the migration/<run id>/objects/ prefix. The
+# Job then reads every object back from Garage and compares it with the run's
+# SHA256SUMS. The CronJob stays suspended and its schedule never occurs, so a
+# sync starts nothing. An operator starts one run with `kubectl create job
+# --from` (README.md). The pod has no database login: the grimoire-object-copy
+# policy allows DNS, the R2 endpoint on 443 and Garage on 3900, and nothing
+# else.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: grimoire-object-copy
+  namespace: grimoire
+spec:
+  suspend: true
+  # 31 February: never, even if the CronJob is resumed.
+  schedule: "0 0 31 2 *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Bounds a slow copy or read-back.
+      activeDeadlineSeconds: 21600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: grimoire-object-copy
+        spec:
+          serviceAccountName: grimoire-object-copy
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: copy
+              # Holds the read-only R2 key and the grimoire-private Garage key.
+              image: docker.io/rclone/rclone@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              command: [/bin/sh, /scripts/migration.sh, copy]
+              env:
+                - name: R2_BUCKET
+                  value: grimoire
+                - name: MIGRATION_PREFIX
+                  value: migration/
+                - name: RCLONE_CONFIG_R2_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_R2_PROVIDER
+                  value: Cloudflare
+                - name: RCLONE_CONFIG_R2_REGION
+                  value: auto
+                - name: RCLONE_CONFIG_R2_FORCE_PATH_STYLE
+                  value: "true"
+                # The grimoire-object-copy policy allows this host only.
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  value: https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: grimoire-migration-r2
+                      key: access-key-id
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: grimoire-migration-r2
+                      key: secret-access-key
+                # The copy's target: the private Garage bucket, with the scoped
+                # key from the grimoire-object-copy-s3 claim.
+                - name: GARAGE_BUCKET
+                  value: grimoire-private
+                - name: RCLONE_CONFIG_GARAGE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_GARAGE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_GARAGE_REGION
+                  value: garage
+                - name: RCLONE_CONFIG_GARAGE_FORCE_PATH_STYLE
+                  value: "true"
+                # The key cannot create a bucket, so rclone must not try.
+                - name: RCLONE_CONFIG_GARAGE_NO_CHECK_BUCKET
+                  value: "true"
+                - name: RCLONE_CONFIG_GARAGE_ENDPOINT
+                  value: http://garage.garage.svc:3900
+                - name: RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: grimoire-object-copy-s3
+                      key: AWS_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: grimoire-object-copy-s3
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: HOME
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 256Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: scripts
+              configMap:
+                name: grimoire-restore-script
+            - name: tmp
+              emptyDir:
+                sizeLimit: 256Mi

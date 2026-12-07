@@ -18,6 +18,7 @@ that matches no object fails, so the list only shrinks.
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -163,6 +164,7 @@ DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 BUCKET = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
 
 
+# invariant: PLAT-8
 def garage_claim(doc, namespace):
     """A library bucket claim for this release, as _buckets.tpl renders it.
 
@@ -175,12 +177,14 @@ def garage_claim(doc, namespace):
         return False
     if set(data) != CLAIM_FIELDS or data.get("namespace") != namespace:
         return False
-    # The same checks as discover_grants in
-    # projects/home-cluster/platform/garage/resources/garage_init.py: one invalid
-    # claim stops Garage from granting every claim.
+    # Match the claim shape validated by garage-init before checking its owner.
     if not all(DNS_LABEL.fullmatch(str(data[k])) for k in ("namespace", "secretName")):
         return False
-    if not BUCKET.fullmatch(str(data["bucket"])) or data["access"] not in CLAIM_ACCESS:
+    if (
+        not isinstance(data["bucket"], str)
+        or not BUCKET.fullmatch(data["bucket"])
+        or data["access"] not in CLAIM_ACCESS
+    ):
         return False
     digest = hashlib.sha256(f"{namespace}/{data['secretName']}".encode()).hexdigest()
     return meta.get("name") == f"garage-claim-{digest}"
@@ -366,8 +370,32 @@ def rule_public_r2(doc, namespace):
     ]
 
 
+# invariant: PLAT-8
+def rule_garage_owner(doc, namespace):
+    meta = doc.get("metadata") or {}
+    if (
+        doc.get("kind") != "ConfigMap"
+        or meta.get("namespace") != "garage"
+        or (meta.get("labels") or {}).get(GARAGE_CLAIM_LABEL) != "true"
+    ):
+        return []
+    data = doc.get("data") or {}
+    if garage_claim(doc, namespace):
+        root = Path(__file__).absolute().parents[3]
+        if runfiles := os.getenv("RUNFILES_DIR"):
+            root = Path(runfiles) / "_main"
+        policy = (
+            root / "projects/home-cluster/platform/garage/resources/bucket-owners.json"
+        )
+        maximum = json.loads(policy.read_text()).get(data["bucket"], {}).get(namespace)
+        if maximum in (data["access"], "readwrite"):
+            return []
+    return [f"{_name(doc)}: invalid or unauthorized Garage claim"]
+
+
 RULES = [
     rule_digest,
+    rule_garage_owner,
     rule_namespace,
     rule_host_access,
     rule_service,

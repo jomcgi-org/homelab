@@ -6,7 +6,8 @@ invariants:
   statement: A pod sends and receives nothing unless a network policy names the peer.
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/baseline.yaml
-  state: unproven
+  test: //projects/home-cluster/platform/network-policy:baseline_policy_test
+  state: live
 - id: PLAT-2
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
     flow, the approved public Scotland forecast and astronomy endpoints, and the approved GitHub
@@ -37,7 +38,8 @@ invariants:
   # Wired: kvm-pool.yaml runs one worker since step 6
   # (projects/home-cluster/README.md, "gVisor sandbox fork").
   - projects/home-cluster/platform/substrate/gvisor-fork/kvm-pool.yaml
-  state: unproven
+  test: //projects/home-cluster/platform/substrate/resources:worker_egress_test
+  state: live
 - id: PLAT-7
   statement: 1Password Connect, ArgoCD redis and the repo-server accept requests only from their own controllers.
   mechanism:
@@ -53,7 +55,12 @@ invariants:
   statement: A bucket claim is granted only to an authorized namespace.
   mechanism:
   - projects/home-cluster/platform/garage/resources/claim-admission.yaml
-  state: unproven
+  - projects/home-cluster/platform/garage/resources/garage_init.py
+  # Claim maxima are recorded in garage/resources/bucket-owners.json.
+  - bazel/helm/content_rules/content_rules.py
+  # CI counterpart: //bazel/helm/content_rules:content_rules_test
+  test: //projects/home-cluster/platform/garage/resources:garage_init_test
+  state: live
 - id: PLAT-9
   statement: A consumer gets only short-lived derived credentials.
   mechanism: []
@@ -93,8 +100,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/apps-project.yaml
   - bazel/helm/content_rules/content_rules.py
-  test: //projects/factory-landing/deploy:template_test
-  state: unproven
+  test: //bazel/helm/content_rules:apps_scope_test
+  state: live
 - id: PLAT-16
   statement: Factory and platform policies restrict egress to the kube-apiserver entity to TCP port 6443.
   mechanism:
@@ -112,13 +119,13 @@ invariants:
   statement: The egress IP change alert counts and names addresses observed in the last hour,
     including after the exporter goes stale.
   mechanism:
-  - projects/home-cluster/platform/prometheus/resources/rules/cloudflare.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cloudflare.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: PLAT-19
   statement: The CNPG retention alert fires after one hour above three days of backup age for kagent-pg or five days for factory-db and authentik-pg.
   mechanism:
-  - projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cnpg-backups.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-295-1
@@ -150,8 +157,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/renovate/chart/templates/cronjob.yaml
   - projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml
-  test: //projects/home-cluster/platform/renovate/chart:factory_deployment_test
-  state: unproven
+  test: //projects/home-cluster/platform/renovate/chart:apko_review_test
+  state: live
 # HOME-1457-1: gate_test holds the Go replay (TestPoolSweepModelReplay). The
 # TLA+ proof is
 # //projects/home-cluster/platform/substrate/egress-scan/gate/specs:pool_sweep_test,

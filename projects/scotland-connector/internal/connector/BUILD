@@ -20,6 +20,7 @@ go_library(
     deps = [
         "//projects/scotland-connector/internal/astro",
         "//projects/scotland-connector/internal/aurora",
+        "//projects/scotland-connector/internal/camping",
         "//projects/scotland-connector/internal/roadworks",
         "//projects/scotland-connector/internal/stars",
         "//projects/scotland-connector/internal/summits",

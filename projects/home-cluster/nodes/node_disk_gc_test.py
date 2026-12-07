@@ -2,7 +2,9 @@
 
 import ctypes
 import os
+import runpy
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -873,3 +875,88 @@ def test_unsafe_session_roots_are_skipped(node, base, value):
     assert result.returncode == 0, result.stderr
     assert "Session directories" in result.stdout and "skipped" in result.stdout
     assert (node["home"] / "-proj" / OLD).exists()
+
+
+def test_hourly_scratch_cleanup(node):
+    _, project, old, fresh, legacy = scratch_node(node)
+    module = write(old / "pkg/mod/example@v1/go.mod")
+    module.chmod(0o444)
+    module.parent.chmod(0o555)
+    for path in [old, *old.rglob("*")]:
+        age(path, 25 * 3600)
+    held = old_tree(project / HELD, hours=25)
+    unfinished = old_tree(project / LINK, hours=25)
+    state = node["home"] / "state"
+    completed = state / "completed"
+    completed.mkdir(parents=True)
+    record = runpy.run_path(str(SCRIPT.with_name("scratch-lifecycle.py")))["record"]
+    for session in (old, fresh, held, unfinished):
+        record({"session_id": session.name, "hook_event_name": "SessionEnd"}, completed)
+    record({"session_id": legacy.name, "hook_event_name": "SessionStart"}, completed)
+    cutover = runpy.run_path(str(SCRIPT.with_name("scratch-lifecycle.py")))["cutover"]
+    cutover(completed)
+    record(
+        {"session_id": unfinished.name, "hook_event_name": "SessionStart"}, completed
+    )
+    with pytest.raises(FileExistsError):
+        cutover(completed)
+    observer, worker = socket.socketpair()
+    with observer, worker, (held / "base/1/relfile").open():
+        observer.sendall(b"clear\nclear\n")
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--apply", "--scratch-only", "--scratch-days", "1"],
+            env=dict(
+                node["env"],
+                STATE_DIRECTORY=str(state),
+                SCRATCH_OBSERVER_FD=str(worker.fileno()),
+            ),
+            pass_fds=(worker.fileno(),),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        worker.close()
+        assert result.returncode == 0, result.stderr
+        assert set(observer.makefile("rb").read().splitlines()) == {
+            os.fsencode(old),
+            os.fsencode(legacy),
+        }
+    assert not legacy.exists()
+    assert unfinished.exists()
+    assert not old.exists(), result.stdout
+    assert held.exists() and fresh.exists()
+    assert (node["home"] / ".cache/go-build/ab/old-a").exists()
+
+
+def test_host_observer_requires_readable_descriptors(node):
+    busy = runpy.run_path(str(SCRIPT.with_name("scratch-observer.py")))["busy"]
+    proc = node["tmp"] / "proc"
+    (proc / "123/task/123/fd").mkdir(parents=True)
+    (proc / "123/maps").touch()
+    fd = proc / "123/task/456/fd"
+    fd.mkdir(parents=True)
+    session = node["tmp"] / "scratch"
+    (fd / "4").symlink_to(session / "held-file")
+    assert busy(os.fsencode(session), proc)
+    fd.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            busy(os.fsencode(session), proc)
+    finally:
+        fd.chmod(0o700)
+
+
+def test_host_observer_keeps_closed_descriptor_mapping(tmp_path):
+    import mmap
+
+    busy = runpy.run_path(str(SCRIPT.with_name("scratch-observer.py")))["busy"]
+    session = tmp_path / "session"
+    session.mkdir()
+    data = write(session / "mapped")
+    with data.open("rb") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
+    with mapping:
+        proc = tmp_path / "proc"
+        (proc / "123/task/123/fd").mkdir(parents=True)
+        (proc / "123/maps").write_bytes(Path("/proc/self/maps").read_bytes())
+        assert busy(os.fsencode(session), proc)

@@ -135,6 +135,7 @@ type Service struct {
 	Hills         interface{ Current() *walks.HillDataset }
 	UKVEnabled    bool
 	SummitData    interface{ Current() *summits.Snapshot }
+	AccessData    func() *walks.AccessSnapshot
 	RoadworksData interface{ Current() *roadworks.Snapshot }
 	// MethodURL is published in every envelope.
 	MethodURL string

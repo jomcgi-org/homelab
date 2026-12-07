@@ -39,6 +39,7 @@ check_workload() {
 	check "$1" "$path" listed
 }
 check_workload capacity-forecast projects/capacity-forecast/chart/templates/worker.yaml
+check factory synthetic-unassigned-item unlisted
 check_workload factory projects/factory/chart/templates/semgrep-sync.yaml
 broker_item_path=$(kubectl get onepassworditem factory-github-app -n factory -o jsonpath='{.spec.itemPath}')
 check factory-credentials "${broker_item_path:?broker item path is missing}" listed

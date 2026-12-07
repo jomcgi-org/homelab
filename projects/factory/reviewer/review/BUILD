@@ -30,6 +30,7 @@ go_library(
         "gate.go",
         "goal.go",
         "goalapi.go",
+        "hold_ruling.go",
         "issues.go",
         "prompt.go",
         "provenance.go",
@@ -41,13 +42,16 @@ go_library(
         "s3.go",
         "semgrep.go",
         "session.go",
+        "verdict.go",
     ],
     embedsrcs = ["arbiter.md"],
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/review",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/factory/acceptance",
         "//projects/factory/connector/dispatch",
         "//projects/factory/connector/github",
+        "//projects/factory/connector/holdruling",
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/itsaplan/criteria",
         "//projects/factory/connector/kagent",
@@ -87,6 +91,7 @@ go_test(
         "goal_class_test.go",
         "goal_test.go",
         "goalapi_test.go",
+        "hold_ruling_test.go",
         "invariant_ids_test.go",
         "issues_test.go",
         "model_verify_test.go",
@@ -101,8 +106,12 @@ go_test(
         "semgrep_test.go",
         "session_test.go",
         "simulation_test.go",
+        "starve_test.go",
+        "verdict_boundary_test.go",
     ],
-    data = [
+    # verdict_boundary_test parses the package's sources.
+    data = glob(["*.go"]) + [
+        # keep
         # keep
         "//projects:invariant_catalogues",
         "//projects/factory/harness/codex:factory-model",
@@ -117,11 +126,13 @@ go_test(
     },
     visibility = ["//projects/factory/connector/dispatch:__pkg__"],
     deps = [
+        "//projects/factory/acceptance",
         "//projects/factory/broker/config",
         "//projects/factory/broker/github",
         "//projects/factory/broker/metrics",
         "//projects/factory/connector/dispatch",
         "//projects/factory/connector/github",
+        "//projects/factory/connector/holdruling",
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/itsaplan/criteria/criteriatest",
         "//projects/factory/connector/kagent",

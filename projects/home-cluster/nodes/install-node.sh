@@ -57,6 +57,13 @@ systemctl disable --now --quiet rpcbind.socket rpcbind.service 2>/dev/null || tr
 # Stage the T3 units on node-1. The rollout starts the listener after
 # GitOps applies and verifies the socket admission guard.
 if [[ "$(hostname -s)" == "node-1" ]]; then
+	install -Dm755 "${HERE}/node-disk-gc.sh" /usr/local/libexec/node-disk-gc.sh
+	install -m644 "${HERE}"/claude-scratch-gc.{service,timer} /etc/systemd/system/
+	systemctl daemon-reload
+	install -m644 "${HERE}"/scratch-{observer,lifecycle}.py /usr/local/libexec/
+	install -d -o 1000 -m755 /var/lib/claude-scratch-gc{,/completed}
+	install -Dm644 "${HERE}/scratch-hooks.json" /etc/claude-code/managed-settings.d/claude-scratch-gc.json
+	# The delivery owner enables the timer after verifying hook delivery.
 	bash "${HERE}/install-t3-socket.sh" --stage
 fi
 
@@ -121,6 +128,8 @@ install -m 0644 "${HERE}/containerd-runsc.toml" \
 install -D -m 0644 "${HERE}/kubelet-swap.conf" \
 	/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-swap.conf
 install -D -m 0644 "${HERE}/k3s-gogc.conf" /etc/systemd/system/k3s.service.d/10-gogc.conf
+# Stage the optional IO policy until the device and baseline are verified.
+install -D -m 0644 "${HERE}/k3s-io.conf" /etc/systemd/system/k3s.service.d/30-io.conf.disabled
 systemctl daemon-reload
 
 # The install script is taken from the pinned release tag, not get.k3s.io.

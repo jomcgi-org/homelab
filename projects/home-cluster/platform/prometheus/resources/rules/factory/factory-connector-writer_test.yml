@@ -1,0 +1,124 @@
+rule_files: [factory-connector-writer.yml]
+evaluation_interval: 1m
+
+tests:
+  # A rollout: the old writer releases (epoch 0), the new pod takes the lock
+  # 3 minutes later. No alert.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="old"}'
+        values: "5x30 0x2 _x60"
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="new"}'
+        values: "_x30 0x2 6x60"
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+
+  # The 2026-12-05 outage: the pod crash-loops, is briefly up without the
+  # lock (epoch 0), then exports nothing. The alert fires after 10 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="loop"}'
+        values: "7x20 0x3 _x5 0x3 _x60"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No connector has held the writer lock for 10 minutes, so the factory dispatches nothing"
+              action: "Read the connector pod's last exit message and fix the start failure it names."
+              graph: "factory_connector:writer_held:max"
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter"
+
+  # The 2026-12-03 flapping: down 5 of every 9 minutes. Each lock lasts
+  # 4 minutes, so the no-writer wait never reaches 10 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="flap"}'
+        values: "9x60 0x4 10x3 0x4 11x3 0x4 12x3 0x4 13x3 0x4 14x3 0x4 15x3 0x4 16x3 0x4 17x3 0x4 18x3 0x4 19x3 0x4 20x3 0x4 21x3"
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A connector held the writer lock for 46.67% of the last hour, below 70%"
+              action: "Read the connector pod's last exit message and restart count; fix the repeated exit it names."
+              graph: "avg_over_time(factory_connector:writer_held:max[1h])"
+              threshold: "0.7"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorWriterFlapping"
+
+  # One long outage, then recovery: the no-writer alert fires during the
+  # outage, also after the pod stops exporting (absent series), and both
+  # alerts stay silent after recovery although the hourly share is low.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="down"}'
+        values: "8x60 0x2 _x38 9x60"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No connector has held the writer lock for 10 minutes, so the factory dispatches nothing"
+              action: "Read the connector pod's last exit message and fix the start failure it names."
+              graph: "factory_connector:writer_held:max"
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter"
+      - eval_time: 90m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts: []
+      - eval_time: 110m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+      - eval_time: 130m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+
+  # An outage, recovery, then a fix rollout 10 minutes later (3-minute
+  # gap): 4 changes with the hourly share below 70%. No flapping alert.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="old"}'
+        values: "8x60 0x25 9x10 0x0 _x60"
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="new"}'
+        values: "_x96 0x2 10x60"
+    alert_rule_test:
+      - eval_time: 112m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []
+
+  # A steady writer never alerts.
+  - interval: 1m
+    input_series:
+      - series: 'factory_connector_writer_epoch{job="factory-connector",pod="steady"}'
+        values: "8x120"
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: FactoryConnectorNoWriter
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: FactoryConnectorWriterFlapping
+        exp_alerts: []

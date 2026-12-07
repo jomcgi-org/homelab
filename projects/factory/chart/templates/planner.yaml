@@ -18,4 +18,9 @@ MCP server, no itsaplan key and no coding binding's session.
 {{- $_ := set $binding "workloadImage" . }}
 {{- end }}
 {{- include "factory.bindingResources" (dict "root" $ "binding" $binding "description" "Analyzes, read-only, for scheduled planning in") }}
+{{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" }}
+{{- $_ := set $binding "namespace" "factory-memory-audit" }}
+{{- $_ := set $binding "mcpServers" (list (dict "name" "audit" "url" $r.memory.url "secret" "hindsight-auditor" "tools" (list "list_memories" "invalidate_memory"))) }}
+{{- include "factory.bindingResources" (dict "root" $ "binding" $binding "description" "Audits recent Hindsight memories for") }}
+{{- end }}
 {{- end }}

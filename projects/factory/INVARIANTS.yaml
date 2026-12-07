@@ -6,17 +6,20 @@ invariants:
   statement: Each browser comparison trial starts a fresh session and verifies descendant cleanup before reporting success.
   mechanism:
   - projects/factory/browser-comparison/compare.py
-  state: unproven
+  test: //projects/factory/browser-comparison:trial_test
+  state: live
 - id: FACT-1
   statement: A sandbox holds placeholders, never a provider or GitHub credential.
   mechanism:
   - projects/factory/chart/templates/_binding.tpl
-  state: unproven
+  test: //projects/factory/chart:binding_credentials_test
+  state: live
 - id: FACT-2
   statement: A worker pod has no ServiceAccount token.
   mechanism:
   - projects/factory/chart/templates/_binding.tpl
-  state: unproven
+  test: //projects/factory/chart:binding_credentials_test
+  state: live
 - id: FACT-3
   statement: A minted GitHub token names one repository and the exact permissions asked.
   mechanism:
@@ -45,21 +48,25 @@ invariants:
   statement: The broker's token and admin port admits only the edge gateway, the connector, the reviewer, the enabled leaderboard publisher and Prometheus.
   mechanism:
   - projects/factory/chart/templates/broker-network-policy.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_ingress_test
+  state: live
 - id: FACT-7
   statement: The broker writes only its grant Secret and github-git Secrets.
   mechanism:
   - projects/factory/chart/templates/broker-admission.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_admission_test
+  state: live
 - id: FACT-8
   statement: No pod runs as the broker operator ServiceAccount.
   mechanism:
   - projects/factory/chart/templates/broker-admission.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_admission_test
+  state: live
 - id: FACT-9
   statement: The reviewer reads rules and context documents from the base commit. Initial review and reconciliation read invariant policy at the PR merge base.
   mechanism:
   - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/verdict.go
   - projects/factory/reviewer/review/rules.go
   test: //projects/factory/reviewer/review:review_test
   state: live
@@ -92,6 +99,7 @@ invariants:
   statement: An error, a timeout or an unparseable answer gives no pass, no enqueue and no token.
   mechanism:
   - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/review/verdict.go
   - projects/factory/connector/dispatch/delivery.go
   state: unproven
 - id: FACT-19
@@ -145,8 +153,8 @@ invariants:
   statement: The private staging receiver checks new reachable blobs before accepting coder refs, including blobs removed at the tip.
   mechanism:
   - projects/factory/push-guard/pre-receive
-  test: //projects/factory/push-guard:guard_test
-  state: unproven
+  test: //projects/factory/push-guard:reachable_blobs_test
+  state: live
 - id: HOME-392-1
   statement: The INTSEC sync key can create issues only through the dedicated Semgrep finding route.
   mechanism:
@@ -364,7 +372,7 @@ invariants:
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
   - projects/factory/connector/dispatch/admission.go
-  - projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/factory/factory-dispatch.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-119-1
@@ -457,9 +465,9 @@ invariants:
   - projects/factory/connector/specs/fix_verdict
   test: //projects/factory/connector/specs/fix_verdict:fix_verdict_confound_test
   state: live
-# Replay: TestReviewRoundModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+# Replay: TestRoundWithoutANewCommitIsReportedOnceChecksFinish in //projects/factory/connector/dispatch:dispatch_test.
 - id: HOME-1524-1
-  statement: With idle retry enabled, a blocked review round that loses up to two pushes can repeat on the unchanged head after the guard recovers, unless a person holds the PR.
+  statement: With idle retry enabled, a blocked review round can retry once on the unchanged head and reach the cap outcome after a second idle turn, unless a person holds the PR.
   mechanism:
   - projects/factory/connector/dispatch/delivery.go
   - projects/factory/connector/specs
@@ -474,6 +482,16 @@ invariants:
   - projects/factory/connector/dispatch/session_merge.go
   - projects/factory/connector/specs/session_merge
   test: //projects/factory/connector/dispatch:dispatch_test
+  state: live
+# Replay: TestAdmissionModelReplay in //projects/factory/connector/dispatch:dispatch_test.
+# The TLA+ proof is //projects/factory/connector/specs/admission:admission_test;
+# :admission_bug_wait_activation_test is its negative control.
+- id: HOME-1741-1
+  statement: A held run starts when each blocker is Done or has a merged delivery whose only open work is its Activate follow-up; it never starts while a blocker has an open PR, is canceled, or carries a human or needs-human label, and admission never changes the blocker.
+  mechanism:
+  - projects/factory/connector/dispatch/admission_activation.go
+  - projects/factory/connector/specs/admission
+  test: //projects/factory/connector/specs/admission:admission_test
   state: live
 # HOME-1519-1 to -5: the TLA+ proof is
 # //projects/factory/reviewer/specs:review_rounds_test. Its negative controls
@@ -558,4 +576,14 @@ invariants:
   mechanism:
   - projects/factory/chart/templates/tracker-reader.yaml
   test: //projects/factory/chart:itsaplan_test
+  state: live
+# HOME-1728-1: the TLA+ proof is //projects/factory/reviewer/specs:review_start_test;
+# :review_start_bug_no_aging_test is its negative control. The Go tests are
+# the TestStarved* cases in review_test.
+- id: HOME-1728-1
+  statement: A head that has waited StarveAfter for a review starts before every fresher head, oldest wait first, whatever their issue priorities, so no priority holds a head back for ever.
+  mechanism:
+  - projects/factory/reviewer/review/engine.go
+  - projects/factory/reviewer/specs
+  test: //projects/factory/reviewer/review:review_test
   state: live

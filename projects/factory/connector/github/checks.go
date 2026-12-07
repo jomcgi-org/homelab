@@ -57,11 +57,11 @@ func (r restCheckRun) run() CheckRun {
 
 // ListCheckRuns returns the latest matching runs or the full history when All is set.
 func (c *Client) ListCheckRuns(ctx context.Context, repo, sha string, f CheckRunFilter) ([]CheckRun, error) {
-	return c.ListCheckRunsWithJournal(ctx, repo, sha, f, nil)
+	return c.ListCheckRunsWithJournal(ctx, repo, sha, f, false, nil)
 }
 
 // ListCheckRunsWithJournal calls before for each HTTP attempt, including retries.
-func (c *Client) ListCheckRunsWithJournal(ctx context.Context, repo, sha string, f CheckRunFilter, before func(int) error) ([]CheckRun, error) {
+func (c *Client) ListCheckRunsWithJournal(ctx context.Context, repo, sha string, f CheckRunFilter, retryForbidden bool, before func(int) error) ([]CheckRun, error) {
 	q := url.Values{"filter": {"latest"}, "per_page": {"100"}}
 	if f.Status != "" {
 		q.Set("status", f.Status)
@@ -90,7 +90,7 @@ func (c *Client) ListCheckRunsWithJournal(ctx context.Context, repo, sha string,
 		if before != nil {
 			guard = func() error { return before(page) }
 		}
-		if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: guard}); err != nil {
+		if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: guard, retryForbidden: retryForbidden}); err != nil {
 			return nil, err
 		}
 		for _, r := range out.CheckRuns {

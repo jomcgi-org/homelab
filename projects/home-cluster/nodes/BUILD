@@ -1,3 +1,5 @@
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The test needs installer and unit files as runfiles.
@@ -6,6 +8,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
+# gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
 # The node installer executes this host helper outside Bazel.
 # gazelle:exclude factory-session-token.py
@@ -53,7 +56,11 @@ py_test(
 py_test(
     name = "node_disk_gc_test",
     srcs = ["node_disk_gc_test.py"],
-    data = ["node-disk-gc.sh"],
+    data = [
+        "node-disk-gc.sh",
+        "scratch-lifecycle.py",
+        "scratch-observer.py",
+    ],
     deps = ["@pip//pytest"],
 )
 
@@ -90,6 +97,34 @@ py_test(
         "install-node.sh",
         "k3s-config.yaml",
         "registries.yaml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_venv_binary(
+    name = "scratch-observer",
+    srcs = ["scratch-observer.py"],
+    visibility = ["//:__subpackages__"],
+)
+
+py_library(
+    name = "nodes",
+    srcs = [
+        "scratch-lifecycle.py",
+        "scratch-observer.py",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+py_test(
+    name = "pod_security_baseline_test",
+    srcs = ["pod_security_baseline_test.py"],
+    data = [
+        "k3s-config.yaml",
+        "pod-security.yaml",
     ],
     deps = [
         "@pip//pytest",

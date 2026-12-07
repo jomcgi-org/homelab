@@ -40,9 +40,9 @@ tar(
         "@discord_render_vl_convert//:bin/vl-convert",
     ],
     mtree = [
-        "./usr/local/bin/factory-discord-render type=file content=$(execpath :factory-discord-render) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/mmdr type=file content=$(execpath @discord_render_mmdr//:mmdr) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/vl-convert type=file content=$(execpath @discord_render_vl_convert//:bin/vl-convert) mode=0755 uid=0 gid=0",
+        "./usr/local/bin/factory-discord-render type=file content=$(execpath :factory-discord-render) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/mmdr type=file content=$(execpath @discord_render_mmdr//:mmdr) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/vl-convert type=file content=$(execpath @discord_render_vl_convert//:bin/vl-convert) mode=0755 uid=0 gid=0 time=1672560000",
     ],
 )
 
@@ -80,12 +80,12 @@ tar(
         "@discord_render_vl_convert//:bin/thirdparty_rust.yaml",
     ],
     mtree = [
-        "./usr/share/doc/mmdr/LICENSE type=file content=$(execpath goldens/LICENSE)",
-        "./usr/share/doc/dejavu/LICENSE type=file content=$(execpath @discord_render_fonts//:LICENSE)",
-        "./usr/share/doc/inter/LICENSE type=file content=$(execpath @discord_render_inter//:LICENSE.txt)",
-        "./usr/share/doc/noto-emoji/LICENSE type=file content=$(execpath @discord_render_emoji_license//file)",
+        "./usr/share/doc/mmdr/LICENSE type=file content=$(execpath goldens/LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
+        "./usr/share/doc/dejavu/LICENSE type=file content=$(execpath @discord_render_fonts//:LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
+        "./usr/share/doc/inter/LICENSE type=file content=$(execpath @discord_render_inter//:LICENSE.txt) mode=0644 uid=0 gid=0 time=1672560000",
+        "./usr/share/doc/noto-emoji/LICENSE type=file content=$(execpath @discord_render_emoji_license//file) mode=0644 uid=0 gid=0 time=1672560000",
     ] + [
-        "./usr/share/doc/vl-convert/%s type=file content=$(execpath @discord_render_vl_convert//:bin/%s)" % (file, file)
+        "./usr/share/doc/vl-convert/%s type=file content=$(execpath @discord_render_vl_convert//:bin/%s) mode=0644 uid=0 gid=0 time=1672560000" % (file, file)
         for file in [
             "LICENSE",
             "thirdparty_font.md",

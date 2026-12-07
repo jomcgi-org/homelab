@@ -1,0 +1,13 @@
+{
+  "graph": "avg_over_time(factory_connector:writer_held:max[1h])",
+  "check": "avg_over_time(factory_connector:writer_held:max[1h])",
+  "condition": "gt",
+  "limit": 0.7,
+  "steps": "The writer comes and goes: it held the lock less than 70% of the last hour and gained or lost it 8+ times, as a crash loop does when it holds the lock for a few minutes between exits.\n1. Read the last exit message and the restart count:\n`kubectl -n factory get pod -l app.kubernetes.io/name=factory-connector -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[?(@.name==\"connector\")].restartCount}{\"\\n\"}{.status.containerStatuses[?(@.name==\"connector\")].lastState.terminated.message}{\"\\n\"}{end}'`\n2. Follow the FactoryConnectorNoWriter steps for that message.\n3. Many deploys in one hour also lower the figure. Count them with `changes(max(factory_connector_writer_epoch > 0)[1h:1m])`; if each exit is `terminated signal received`, the cause is deploy volume, not a fault.\nThe alert clears 15 minutes after the hourly figure is back above 70%.",
+  "links": [
+    {
+      "label": "Rule group",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-connector-writer.md"
+    }
+  ]
+}

@@ -31,6 +31,10 @@ type Metrics struct {
 	ReviewTokens    *prometheus.CounterVec   // binding, path, kind
 	ReviewUsage     *prometheus.CounterVec   // binding, path, usage
 	SessionsDeleted *prometheus.CounterVec   // binding, reason
+
+	// Heads that waited past the starvation bound (HOME-1728).
+	StarvedHeads         *prometheus.GaugeVec // binding
+	OldestStarvedSeconds *prometheus.GaugeVec // binding
 }
 
 // New registers the metrics with reg; a nil reg leaves them unregistered.
@@ -140,11 +144,22 @@ func New(reg prometheus.Registerer) *Metrics {
 				"(closed: the PR is no longer open; superseded: a newer session of the PR exists; idle: unnamed and idle " +
 				"for 12 hours; stale: the newest of an open PR, idle for an hour; stuck: deleted with force, its open task unchanged for twice the attempt timeout; retry: an earlier delete left it DELETING). Each is also logged as \"deleted a review session\".",
 		}, []string{"binding", "reason"}),
+		StarvedHeads: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "factory_reviewer_starved_heads",
+			Help: "Heads with green required checks and no running review that have waited at least the starvation bound " +
+				"(StarveAfter, default 45 minutes) since their push or ready time, by binding, from the last full poll. Such a " +
+				"head takes the next free slot ahead of priority order, so a value above zero for long means the reviewer cannot keep up.",
+		}, []string{"binding"}),
+		OldestStarvedSeconds: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "factory_reviewer_oldest_starved_head_seconds",
+			Help: "Wait in seconds since push or ready time of the oldest head counted by factory_reviewer_starved_heads, " +
+				"by binding; 0 when there is none. The wait includes CI time.",
+		}, []string{"binding"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.SemgrepErrors, m.ReviewsStarted, m.ReviewsCompleted, m.Findings, m.Withdrawals, m.HumanGates, m.Retries, m.SplitRequests, m.InFlight, m.Enqueues, m.MergeGroupChecks,
 			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ArbiterDecisions, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
-			m.SessionsDeleted)
+			m.SessionsDeleted, m.StarvedHeads, m.OldestStarvedSeconds)
 	}
 	return m
 }

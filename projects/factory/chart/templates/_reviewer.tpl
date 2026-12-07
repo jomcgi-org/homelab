@@ -51,6 +51,9 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
   "enqueueAuthors" $c.enqueueAuthors
   "humanApprovers" $c.humanApprovers
 }}
+{{- if eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh" }}
+{{- $_ := set $binding "interdiffAgent" (printf "%s-interdiff" $binding.kagentAgent) }}
+{{- end }}
 {{- if $.Values.itsaplan.enabled }}
 {{- $project := $connector.itsaplanProject | default $.Values.itsaplan.bootstrap.project.key }}
 {{- if ne $project $.Values.itsaplan.bootstrap.project.key }}
@@ -98,6 +101,10 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 {{- end }}
 {{- if $c.reuseUnchangedTree }}
 {{- $_ := set $config "reuseUnchangedTree" true }}
+{{- end }}
+{{- /* Arbiter first on coder holds: the goal check trusts the connector's relax rulings only while the connector asks the Arbiter. */}}
+{{- if and .Values.connector.enabled .Values.arbiter.enabled (.Values.connector.holdArbiter | default dict).enabled }}
+{{- $_ := set $config "holdRulings" true }}
 {{- end }}
 {{- if include "factory.goalReasons" . }}
 {{- $_ := set $config "goalReasonsAddr" (printf ":%d" (int $c.goalReasons.port)) }}

@@ -1,0 +1,39 @@
+# Code that admission.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. A store method that
+# the engine calls has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "admission.tla"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/dispatch/admission.go"
+symbol = "Engine.admit"
+
+[[anchor]]
+name = "Pass"
+kind = "action"
+file = "projects/factory/connector/dispatch/admission_activation.go"
+symbol = "Engine.activationOnly"
+
+[[anchor]]
+name = "Merge"
+kind = "action"
+file = "projects/factory/connector/store/activation.go"
+symbol = "Store.MergedAwaitingActivation"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/admission.go"
+symbol = "sameBlockers"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/admission_activation.go"
+symbol = "Engine.mergedAwaitingActivation"

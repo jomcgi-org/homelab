@@ -152,7 +152,7 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 		scrape.MustRegister(success)
 		if refresh(ctx, snapshot) == nil {
 			success.Set(1)
-			scrape.MustRegister(snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp, snapshot.OldestRefusedSend,
+			scrape.MustRegister(snapshot.OpenWorkItems, snapshot.BusyRuns, snapshot.DispatchedRuns, snapshot.RunnableRuns, snapshot.UnresolvedPRCreates, snapshot.OldestPRCreateTimestamp, snapshot.OldestRefusedSend,
 				snapshot.PendingRecoveryHolds, snapshot.OldestRecoveryHold)
 		}
 		promhttp.HandlerFor(prometheus.Gatherers{reg, scrape}, promhttp.HandlerOpts{}).ServeHTTP(w, r)
@@ -160,7 +160,6 @@ func scrapeHandler(reg *prometheus.Registry, refresh func(context.Context, *metr
 }
 
 func run(log *slog.Logger) error {
-	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tp, err := tracing.Init(ctx)
@@ -180,9 +179,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	// Health and metrics come up first, so the pod is ready while it waits for
-	// its keys and runs migrations: on a fresh install the itsaplan bootstrap
-	// writes the keys only once the rest of the release is healthy.
+	// Serve readiness throughout migration and writer startup.
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m := metrics.New(reg)
@@ -196,6 +193,8 @@ func run(log *slog.Logger) error {
 		return eng.RefreshDispatchMetrics(ctx, snapshot)
 	}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	var ready readiness
+	mux.Handle("/readyz", &ready)
 	srv := &http.Server{Addr: cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -203,13 +202,6 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	defer srv.Close()
-
-	keys := cfg.File.KeyFiles()
-	if err := keys.WaitForKeys(ctx, 30*time.Second, func(missing []string) {
-		log.Info("waiting for itsaplan API keys", "missing", missing)
-	}); err != nil {
-		return err
-	}
 
 	st, err := store.Open(cfg.DatabaseURL)
 	if err != nil {
@@ -276,6 +268,54 @@ func run(log *slog.Logger) error {
 		return out, nil
 	}, func() { m.TickErrors.WithLabelValues("pool_demand").Inc() }))
 
+	// GitHub calls by kind, to compare quota use with and without webhook
+	// wakeups (HOME-1096). Kinds as in the reviewer's metric.
+	githubRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "factory_connector_github_requests_total",
+		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, graphql, error). " +
+			"graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; not_modified is free.",
+	}, []string{"operation", "kind"})
+	reg.MustRegister(githubRequests)
+
+	return superviseWriter(ctx, log, time.Duration(cfg.File.Intervals.AcquireRetry), func(posted digestCursor) error {
+		return runWriter(ctx, log, cfg, st, m, githubRequests, &dispatchMetrics, posted, &ready, rest.InClusterConfig)
+	})
+}
+
+// Each invocation owns a distinct engine. Its deferred shutdown drains the
+// writer loops and releases the old session before another epoch can start.
+func superviseWriter(ctx context.Context, log *slog.Logger, retry time.Duration, run func(digestCursor) error) error {
+	posted := digestCursor{}
+	for ctx.Err() == nil {
+		err := run(posted)
+		if !errors.Is(err, store.ErrNotWriter) {
+			return err
+		}
+		log.Warn("writer lost, retrying acquisition", "error", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retry):
+		}
+	}
+	return ctx.Err()
+}
+
+// Writer epochs run serially, so the poll loop has exclusive access.
+type digestCursor map[string]int
+
+func (c digestCursor) deliver(ctx context.Context, day string, msgs []string, post func(context.Context, string) error) error {
+	for i := c[day]; i < len(msgs); i++ {
+		if err := post(ctx, msgs[i]); err != nil {
+			return err
+		}
+		c[day] = i + 1
+	}
+	return nil
+}
+
+func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *store.Store, m *metrics.Metrics, githubRequests *prometheus.CounterVec, dispatchMetrics *atomic.Pointer[dispatch.Engine], posted digestCursor, ready *readiness, cluster func() (*rest.Config, error)) error {
+	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
+	keys := cfg.File.KeyFiles()
 	var agents []dispatch.Agent
 	for _, a := range cfg.File.Agents {
 		agents = append(agents, dispatch.Agent{Key: a.Key, Concurrency: a.Concurrency, Drain: a.Drain})
@@ -306,6 +346,7 @@ func run(log *slog.Logger) error {
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
 			ComplexityMap:     b.ComplexityMap,
+			LiveObserveReads:  b.LiveObserveReads,
 			CriteriaHoldFrom:  b.CriteriaHoldFrom,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,
@@ -335,14 +376,6 @@ func run(log *slog.Logger) error {
 	// open PR's statuses and check runs every reviewPoll. At most 256
 	// bodies of up to 256 KiB: 64 MiB within the 256 MiB memory limit.
 	githubETags := &github.ETagCache{Max: 256, MaxBody: 256 << 10}
-	// GitHub calls by kind, to compare quota use with and without webhook
-	// wakeups (HOME-1096). Kinds as in the reviewer's metric.
-	githubRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "factory_connector_github_requests_total",
-		Help: "Answered GitHub requests by operation and kind (not_modified, changed, first_read, uncached, write, graphql, error). " +
-			"graphql spends the GraphQL budget; changed, first_read, uncached and write spend REST core; not_modified is free.",
-	}, []string{"operation", "kind"})
-	reg.MustRegister(githubRequests)
 	observeRequest := func(o github.RequestObservation) { githubRequests.WithLabelValues(o.Operation, o.Kind).Inc() }
 	var gh dispatch.GitHub
 	var quota dispatch.QuotaSource
@@ -413,6 +446,7 @@ func run(log *slog.Logger) error {
 		FixVerdicts:           fixVerdicts(cfg.File.FixVerdicts),
 		AutoAttest:            autoAttest(cfg.File.RecoveryAutoAttest),
 		SessionMerges:         sessionMerges(cfg.File.SessionMerges),
+		HoldArbiter:           holdArbiter(cfg.File.HoldArbiter),
 	}, st, its, a2a, sessions, gh, m, log)
 	notifier, err := notify.New(notify.Config{
 		URL: cfg.NotifyURL, AppPasswordFile: cfg.NotifyPasswordFile,
@@ -453,62 +487,24 @@ func run(log *slog.Logger) error {
 		}
 		eng.Releases = releases
 	}
-	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
-	// The engine's poll loop is the only caller, so the map needs no lock.
-	digestPosted := map[string]int{}
-	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-		// The notify sink goes first and deduplicates per day, so a webhook
-		// failure retries only the webhook on the next poll.
-		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
-		if d.IssueID > 0 {
-			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
-		}
-		if err := notifier.Notify(ctx, "info", text); err != nil {
-			return err
-		}
-		if webhook.File == "" {
-			return nil
-		}
-		// A retry skips the messages this process already posted for the day.
-		msgs := d.DiscordMessages()
-		for i := digestPosted[d.Day]; i < len(msgs); i++ {
-			if err := webhook.Post(ctx, msgs[i]); err != nil {
-				return err
-			}
-			digestPosted[d.Day] = i + 1
-		}
-		return nil
-	}
-
-	// Wait for the writer lock: during a Recreate rollout the old pod may
-	// still hold it.
-	for {
-		ok, err := eng.Acquire(ctx)
-		if err != nil {
-			// Acquire released the lock; exit and let the pod restart.
-			return fmt.Errorf("acquire writer: %w", err)
-		}
-		if ok {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Duration(cfg.File.Intervals.AcquireRetry)):
+	if cfg.NotifyURL != "" {
+		eng.NotifyTriageRun = func(ctx context.Context, d dispatch.TriageRunDigest) error {
+			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Unresolved: d.Unresolved, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
 		}
 	}
-	defer eng.Release()
-	dispatchMetrics.Store(eng)
-	defer dispatchMetrics.Store(nil)
-	log.Info("writer acquired", "epoch", eng.Epoch(), "holder", cfg.Holder)
+	if cfg.TriageDigestWebhookFile != "" {
+		webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+		eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+			return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
+		}
+	}
+	if cfg.NotifyURL != "" {
+		eng.NotifyDelivery = func(ctx context.Context, day string, report notify.Delivery) error {
+			return notifier.Notify(ctx, "info", notify.Text{Key: "delivery/" + day, Title: "Daily delivery", Delivery: &report})
+		}
+	}
 
-	// Leases are kept by their own loop so a slow call in a tick cannot let
-	// itsaplan expire a run. Either loop ending stops the process.
-	// Deferred in this order, the heartbeat loop is stopped and waited for
-	// before the deferred Release closes the writer's connection.
 	ctx, cancel := context.WithCancelCause(ctx)
-	var wg sync.WaitGroup
-	defer wg.Wait()
 	defer cancel(nil)
 
 	// Status starts only after Acquire. Each outbound request checks the same
@@ -521,6 +517,86 @@ func run(log *slog.Logger) error {
 		}
 		return err
 	}
+	clusterConfig, err := cluster()
+	if err != nil {
+		return err
+	}
+	clusterConfig.NextProtos = []string{"http/1.1"}
+	clusterConfig.Wrap(func(next http.RoundTripper) http.RoundTripper {
+		return tokenReviewTransport{next: next, begin: beginAttempt}
+	})
+	kube, err := kubernetes.NewForConfig(clusterConfig)
+	if err != nil {
+		return err
+	}
+
+	var pinServer *http.Server
+	var refreshPin func(context.Context)
+	if issuer := os.Getenv("FACTORY_TASK_PIN_ACTOR_ISSUER"); issuer != "" {
+		pinServer, refreshPin, err = taskpin.PrepareOwnerServer(issuer, eng.ResolveAnalysisMain, log)
+		if err != nil {
+			return fmt.Errorf("task pin verifier: %w", err)
+		}
+	}
+
+	for _, binding := range bindings {
+		var conflict bool
+		err := st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM repo_binding WHERE name <> $1
+			AND (itsaplan_project = $2 OR (owner = $3 AND repo = $4)))`,
+			binding.Name, binding.ItsaplanProject, binding.Owner, binding.Repo).Scan(&conflict)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			return fmt.Errorf("binding %q conflicts with a stored repository or project", binding.Name)
+		}
+	}
+	if missing := keys.Missing(); len(missing) > 0 {
+		var established bool
+		if err := st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM writer)`).Scan(&established); err != nil {
+			return err
+		}
+		if established {
+			return fmt.Errorf("missing itsaplan API keys: %v", missing)
+		}
+		if err := keys.WaitForKeys(ctx, 30*time.Second, func(missing []string) {
+			ready.set(phaseWaitingKeys)
+			log.Info("waiting for itsaplan API keys", "missing", missing)
+		}); err != nil {
+			return err
+		}
+		ready.set(phaseStarting)
+	}
+
+	// A clean contention result lets the rollout retire the old writer.
+	for {
+		ok, err := eng.Acquire(ctx)
+		ready.acquired(ok, err)
+		if err != nil {
+			// The database may still be unavailable after a session loss.
+			log.Warn("cannot acquire writer", "error", err)
+		} else if ok {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(cfg.File.Intervals.AcquireRetry)):
+		}
+	}
+	defer eng.Release()
+	dispatchMetrics.Store(eng)
+	defer dispatchMetrics.Store(nil)
+	defer ready.set(phaseStarting)
+	log.Info("writer acquired", "epoch", eng.Epoch(), "holder", cfg.Holder)
+
+	// Leases are kept by their own loop so a slow call in a tick cannot let
+	// itsaplan expire a run. Either loop ending stops this epoch.
+	// Deferred in this order, the heartbeat loop is stopped and waited for
+	// before the deferred Release closes the writer's connection.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel(nil)
 	statusHTTP := &http.Client{Timeout: status.ReadTimeout, Transport: &status.WriterTransport{Begin: beginAttempt}}
 	statusPlan := &itsaplan.Client{
 		Limits:  limits,
@@ -553,19 +629,6 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		statusHandler.Run(ctx)
 	}()
-	clusterConfig, err := rest.InClusterConfig()
-	if err != nil {
-		return err
-	}
-	clusterConfig.NextProtos = []string{"http/1.1"}
-	clusterConfig.Wrap(func(next http.RoundTripper) http.RoundTripper {
-		return tokenReviewTransport{next: next, begin: beginAttempt}
-	})
-	kube, err := kubernetes.NewForConfig(clusterConfig)
-	if err != nil {
-		return err
-	}
-
 	decision := &itsaplan.DecisionHandler{
 		WithFence: st.WithDecisionFence,
 		Plan:      statusPlan,
@@ -655,11 +718,12 @@ func run(log *slog.Logger) error {
 	}()
 	defer phaseServer.Close()
 
-	if issuer := os.Getenv("FACTORY_TASK_PIN_ACTOR_ISSUER"); issuer != "" {
-		pinServer, err := taskpin.NewOwnerServer(ctx, issuer, eng.ResolveAnalysisMain, log)
-		if err != nil {
-			return fmt.Errorf("task pin verifier: %w", err)
-		}
+	if pinServer != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			refreshPin(ctx)
+		}()
 		go func() {
 			if err := pinServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Error("task pin server", "error", err)
@@ -745,7 +809,7 @@ func run(log *slog.Logger) error {
 		lastTick = time.Now()
 		if err := eng.Tick(ctx); err != nil {
 			if errors.Is(err, store.ErrNotWriter) {
-				// Another process took over; exit so nothing writes twice.
+				// Stop this epoch before reacquiring.
 				return err
 			}
 			if ctx.Err() == nil {
@@ -910,6 +974,17 @@ func applyMigrations(ctx context.Context, log *slog.Logger, db *sql.DB) error {
 		wait = min(2*wait, 60*time.Second)
 	}
 	return err
+}
+
+func holdArbiter(c *config.HoldArbiter) *dispatch.HoldArbiter {
+	if c == nil {
+		return nil
+	}
+	return &dispatch.HoldArbiter{
+		Agent:       kagent.AgentRef{Namespace: c.KagentNamespace, Name: c.KagentAgent},
+		Timeout:     time.Duration(c.Timeout),
+		MaxInFlight: c.MaxInFlight,
+	}
 }
 
 func sessionMerges(c *config.SessionMerges) *dispatch.SessionMerges {

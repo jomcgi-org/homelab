@@ -85,11 +85,14 @@ func (e *Engine) applyTriageDelivery(ctx context.Context) error {
 }
 
 // A grant can fund a held delegation. Only the hold poll can release it.
-const queuedDelegation = `run.state IN ('claimed','waiting') AND run.stopped_reason IS NULL
+// A rebase-only round on a held item is not a delegation (HOME-1817).
+const queuedDelegation = `run.state IN ('claimed','waiting') AND run.stopped_reason IS NULL AND NOT run.hold_rebase
  AND (run.work_item_id=work_item.id OR (run.work_item_id IS NULL AND run.issue_id=work_item.issue_id))`
 
+const eligibleQueuedDelegation = queuedDelegation + ` AND NOT ` + store.SupersededRunSQL
+
 const heldGrantCandidate = `state='blocked' AND (coder_hold_at IS NOT NULL OR blocked_class='round-cap')
- AND EXISTS(SELECT FROM run WHERE ` + queuedDelegation + `)`
+ AND EXISTS(SELECT FROM run WHERE ` + eligibleQueuedDelegation + `)`
 
 // applyDelivery returns the action's result and a fixed precondition name.
 func (e *Engine) applyDelivery(ctx context.Context, p pendingDelivery) (string, string, error) {
@@ -261,7 +264,7 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 		}
 		cause = "ci_at_cap"
 		why = fmt.Sprintf("used all %d review rounds, and %s still fails on its head", p.roundCap(wi), failed.Context)
-		if ci, err = e.ciFailures(ctx, b, pr, d, d.HeadSHA, failed.URL); err != nil {
+		if ci, _, err = e.ciFailures(ctx, b, pr, d, d.HeadSHA, failed.URL); err != nil {
 			if fatal(err) {
 				return "", "", err
 			}
@@ -277,7 +280,7 @@ func (e *Engine) triageRecut(ctx context.Context, wi *store.WorkItem, b *Binding
 	var round *store.Run
 	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA); err != nil {
+		if round, err = e.st.StartRecut(ctx, tx, wi, pr, prompt, d.HeadSHA, d.HeadTree); err != nil {
 			return err
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut/%d/%d", wi.ID, wi.Recuts+1), round.ID, "",

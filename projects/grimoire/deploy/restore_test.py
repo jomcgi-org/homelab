@@ -130,6 +130,7 @@ ROLES = """
 CREATE ROLE grimoire_restore LOGIN;
 CREATE ROLE grimoire_api LOGIN NOINHERIT;
 CREATE ROLE grimoire_worker LOGIN NOINHERIT;
+CREATE ROLE grimoire_corpus LOGIN NOINHERIT;
 """
 # Every object the restore makes belongs to grimoire_restore.
 OWNED = (
@@ -371,6 +372,70 @@ def test_runtime_logins_get_rows_but_no_ddl(restored):
         assert "permission denied for schema grimoire" in ddl.stderr
 
 
+def test_the_corpus_login_reads_rows_and_writes_nothing(restored):
+    env = restored[0]
+    rows = psql(
+        env,
+        "grimoire",
+        "-c",
+        "SELECT count(*) FROM grimoire.knowledge_chunk",
+        user="grimoire_corpus",
+    )
+    assert int(rows.stdout) > 0
+    # The pgvector operators live in public, which the login can use.
+    nearest = psql(env, "grimoire", "-c", NEAREST, user="grimoire_corpus")
+    assert len(nearest.stdout.split()) == 3
+    for statement, refused_on in (
+        ("INSERT INTO grimoire.account (subject) VALUES ('corpus')", "table account"),
+        ("UPDATE grimoire.account SET subject = 'corpus'", "table account"),
+        ("DELETE FROM grimoire.account", "table account"),
+        ("TRUNCATE grimoire.campaign_member", "table campaign_member"),
+        ("SELECT nextval('grimoire.campaign_id_seq')", "sequence campaign_id_seq"),
+        ("CREATE TABLE grimoire.extra (id int)", "schema grimoire"),
+        ("CREATE TABLE public.extra (id int)", "schema public"),
+    ):
+        result = psql(
+            env, "grimoire", "-c", statement, user="grimoire_corpus", check=False
+        )
+        assert result.returncode != 0, statement
+        assert f"permission denied for {refused_on}" in result.stderr, statement
+    # SELECT is the login's only privilege on each restored table, and it has
+    # no privilege on a sequence.
+    query = (
+        "SELECT count(*) FILTER (WHERE c.relkind = 'r'),"
+        " count(*) FILTER (WHERE c.relkind = 'r'"
+        " AND has_table_privilege('grimoire_corpus', c.oid, 'SELECT')),"
+        " count(*) FILTER (WHERE c.relkind = 'r' AND has_table_privilege("
+        "'grimoire_corpus', c.oid,"
+        " 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')),"
+        " count(*) FILTER (WHERE c.relkind = 'S' AND has_sequence_privilege("
+        "'grimoire_corpus', c.oid, 'USAGE, SELECT, UPDATE'))"
+        " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = 'grimoire' AND c.relkind IN ('r', 'S')"
+    )
+    tables, readable, writable, sequences = psql(
+        env, "grimoire", "-F", " ", "-c", query
+    ).stdout.split()
+    assert int(tables) > 0
+    assert readable == tables
+    assert (writable, sequences) == ("0", "0")
+
+
+def test_grants_replace_a_hand_grant_to_the_corpus_login(restored):
+    env = restored[0]
+    held = "SELECT has_table_privilege('grimoire_corpus', 'grimoire.account', 'INSERT')"
+    psql(
+        env,
+        "grimoire",
+        "-c",
+        "GRANT INSERT ON grimoire.account TO grimoire_corpus",
+        user="grimoire_restore",
+    )
+    assert psql(env, "grimoire", "-c", held).stdout.strip() == "t"
+    grants(env, "grimoire")
+    assert psql(env, "grimoire", "-c", held).stdout.strip() == "f"
+
+
 def sequence_privileges(env, sequence):
     # (USAGE, UPDATE) for each runtime login.
     query = (
@@ -533,6 +598,22 @@ def test_restore_refuses_other_pgvector_metadata(restored):
     result = restore(env, tmp / "grimoire.dump", other)
     assert result.returncode != 0
     assert "differ" in result.stdout + result.stderr
+
+
+def test_restore_accepts_a_source_on_an_earlier_pgvector_patch(restored):
+    env, tmp, metadata, _ = restored
+    version, schema = metadata.read_text().strip().split("|")
+    minor, patch = version.rsplit(".", 1)
+    earlier = tmp / "earlier.metadata"
+    earlier.write_text(f"{minor}.0|{schema}\n")
+    result = restore(env, tmp / "grimoire.dump", earlier)
+    # The version check passes; the restored target then fails the empty check.
+    assert "restore only into an empty database" in result.stderr
+    later = tmp / "later.metadata"
+    later.write_text(f"{minor}.{int(patch) + 1}|{schema}\n")
+    result = restore(env, tmp / "grimoire.dump", later)
+    assert result.returncode != 0
+    assert "differs from the source" in result.stderr
 
 
 def test_restore_accepts_the_hub_dump_and_matches_its_inventory(restored):

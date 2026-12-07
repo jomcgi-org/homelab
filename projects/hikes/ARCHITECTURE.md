@@ -80,6 +80,5 @@ job leaves the bucket and its historical Parquet objects in Garage.
 The optional `transport.enabled` CronJob reads the current Garage walk
 snapshot and the anonymous [BODS Scotland GTFS timetable](https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/).
 It writes `public-transport.json` in the hikes bucket with credit **BODS Scotland (OGL)**.
-Each walk ID maps to its nearest served bus stop within 1 km. Weekday,
-Saturday and Sunday summaries span the seven service dates beginning on the
-run date, including calendar exceptions. Disabling the job retains its last object.
+Each walk ID maps to its nearest served bus stop within 1 km. Schema version 2 keys each stop’s timetable by ISO service date. It covers
+the seven dates beginning on the run date and includes calendar exceptions. Disabling the job retains its last object.

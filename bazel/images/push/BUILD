@@ -27,8 +27,11 @@ sh_test(
     data = [":push-changed.sh"],
 )
 
+# The script doubles as an importable library for its test.
+# gazelle:exclude private_harness_package.py
 # gazelle:resolve py private_harness_package //bazel/images/push:private_harness_package
 
+# keep
 py_library(
     name = "private_harness_package",
     srcs = ["private_harness_package.py"],

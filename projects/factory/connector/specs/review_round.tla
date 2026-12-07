@@ -1,11 +1,11 @@
 --------------------------- MODULE review_round ---------------------------
 EXTENDS Naturals
-CONSTANTS OutageTurns, RetryLimit
+CONSTANTS OutageTurns, RetryLimit, CapEnabled
 VARIABLES head, acted, state, retries, remaining, hold, rounds
 vars == <<head, acted, state, retries, remaining, hold, rounds>>
 
-\* One blocking review on head 0, with budget for another round.
-\* Head 1 ends this episode. No independent feedback arrives.
+\* One required CI failure on head 0, with budget for another round.
+\* A successful push may preserve or change the tree.
 Init == /\ head = 0 /\ acted = {} /\ state = "waiting"
         /\ retries = 0 /\ remaining = OutageTurns
         /\ hold \in BOOLEAN /\ rounds = 0
@@ -23,16 +23,33 @@ NoEffect == /\ state = "running" /\ remaining > 0
 
 GuardUp == remaining = 0
 Push == /\ state = "running" /\ GuardUp
-        /\ head' = 1 /\ state' = "advanced"
+        /\ head' = 1 /\ state' \in {"same_tree", "changed_tree"}
         /\ UNCHANGED <<acted, retries, remaining, hold, rounds>>
 
-\* retryIdleRound's durable keys bound retries on the same head.
+\* A counted retry uses the remaining review round.
 Retry == /\ state = "parked" /\ retries < RetryLimit /\ ~hold
          /\ retries' = retries + 1 /\ state' = "running"
-         /\ UNCHANGED <<head, acted, remaining, hold, rounds>>
+         /\ rounds' = rounds + 1 /\ UNCHANGED <<head, acted, remaining, hold>>
 
-Next == Round \/ NoEffect \/ Push \/ Retry
+Cap == /\ state = "parked" /\ retries = 1 /\ ~hold /\ CapEnabled
+       /\ state' = "capped" /\ UNCHANGED <<head, acted, retries, remaining, hold, rounds>>
+
+\* On head 1 the same required check fails again. Its previous round
+\* consumed the CI retry on head 0's tree.
+ClassifyCI == /\ state \in {"same_tree", "changed_tree"} /\ ~hold
+              /\ IF state = "same_tree"
+                    THEN /\ state' = "no_progress" /\ UNCHANGED rounds
+                    ELSE /\ rounds < 2 /\ state' = "ci_round" /\ rounds' = rounds + 1
+              /\ UNCHANGED <<head, acted, retries, remaining, hold>>
+
+IndependentReview == /\ state = "no_progress" /\ ~hold /\ rounds < 2
+                     /\ state' = "review_round" /\ rounds' = rounds + 1
+                     /\ UNCHANGED <<head, acted, retries, remaining, hold>>
+
+Next == Round \/ NoEffect \/ Push \/ Retry \/ Cap \/ ClassifyCI \/ IndependentReview
+TreeBudget == /\ (state = "no_progress" => rounds = 1 + retries /\ (rounds < 2 => ENABLED IndependentReview))
+              /\ (state \in {"ci_round", "review_round"} => rounds = 2)
 Spec == Init /\ [][Next]_vars
-ParkedPR == (state = "parked" /\ GuardUp /\ ~hold) => ENABLED (Round \/ Retry)
-NoRetryPush == ~(retries = 2 /\ head = 1)
+ParkedPR == (state = "parked" /\ ~hold) => ENABLED (Round \/ Retry \/ Cap)
+NoRetryPush == ~(retries = 1 /\ head = 1)
 =============================================================================

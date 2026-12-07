@@ -134,8 +134,10 @@ func lockedClaimQuery() string {
 	return "(time() - timestamp(" + metric + ") < 35) and (" + metric + " == 1) and ((timestamp(" + metric + ") - timestamp(" + metric + " offset 75s)) >= 60) and (" + metric + " offset 75s == 1)"
 }
 
-func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://prometheus.prometheus.svc:9090/api/v1/query?query="+url.QueryEscape(lockedClaimQuery()), nil)
+// claimRows runs one instant query against Prometheus and returns each
+// result's labels.
+func claimRows(ctx context.Context, query string) ([]map[string]string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://prometheus.prometheus.svc:9090/api/v1/query?query="+url.QueryEscape(query), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +155,38 @@ func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
 	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&data) != nil || data.Status != "success" {
 		return nil, errors.New("claim query failed")
 	}
-	var out []revertTarget
+	out := make([]map[string]string, 0, len(data.Data.Result))
 	for _, row := range data.Data.Result {
-		t := revertTarget{Session: row.Metric["session"], Executor: row.Metric["executor"]}
+		out = append(out, row.Metric)
+	}
+	return out, nil
+}
+
+func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
+	return b.claimTargets(ctx, false)
+}
+
+// claimTargets lists the runbook targets. With runningOnly it lists only
+// RUNNING actors under a stale claim, which autoConfirm handles.
+func (b revertBackend) claimTargets(ctx context.Context, runningOnly bool) ([]revertTarget, error) {
+	rows, err := claimRows(ctx, lockedClaimQuery())
+	if err != nil {
+		return nil, err
+	}
+	// A running actor is a target only when the same claim (session and
+	// executor) is older than healAfter, far past kagent's 2 min suspend
+	// deadline: the suspend has ended and failed.
+	old, err := claimRows(ctx, wedgedClaimQuery())
+	if err != nil {
+		return nil, err
+	}
+	stale := map[[2]string]bool{}
+	for _, m := range old {
+		stale[[2]string{m["session"], m["executor"]}] = true
+	}
+	var out []revertTarget
+	for _, row := range rows {
+		t := revertTarget{Session: row["session"], Executor: row["executor"]}
 		if t.Session == "" || t.Executor == "" {
 			continue
 		}
@@ -168,9 +199,14 @@ func (b revertBackend) targets(ctx context.Context) ([]revertTarget, error) {
 			return nil, err
 		}
 		var ok bool
-		t.Namespace, t.Pod, t.UID, ok = reaper.SuspendingWorker(proto)
+		t.Namespace, t.Pod, t.UID, ok = reaper.ClaimedWorker(proto, stale[[2]string{t.Session, t.Executor}])
 		if !ok || !workerName.MatchString(t.Pod) {
 			continue
+		}
+		if runningOnly {
+			if _, state, err := reaper.ActorState(proto); err != nil || state != reaper.StateRunning {
+				continue
+			}
 		}
 		t.Creator = "factory-connector"
 		if t.Namespace == "factory-r-homelab-review" {
@@ -189,6 +225,10 @@ type operation struct {
 	Deadline, LeaseUntil    time.Time
 	Epoch                   uint64
 }
+
+// errRecoveryBusy means the creator's single journal slot holds another
+// operation.
+var errRecoveryBusy = errors.New("busy")
 
 func journalName(owner string) string { return "runbook-revert-" + owner }
 func (b revertBackend) save(ctx context.Context, cm *v1.ConfigMap, op operation) error {
@@ -226,9 +266,56 @@ func (b revertBackend) submit(ctx context.Context, user string, t revertTarget) 
 		return err
 	}
 	if prev.Phase != "" && prev.Phase != "delivered" {
-		return errors.New("busy")
+		return errRecoveryBusy
 	}
 	return b.save(ctx, cm, operation{ID: rand.Text(), User: user, Target: t, Phase: "confirmed", Deadline: time.Now().Add(6 * time.Minute)})
+}
+
+// autoConfirm submits, as user "healer", one RUNNING actor under a stale
+// claim per creator (HOME-1536). A suspend that failed before Substrate took
+// the actor lease leaves it so, and kagent never retries. The journal
+// admission policy lets only this front confirm; the creator still
+// authorizes from its own discovery, and the front revalidates the claim
+// before each delete, as for the runbook button. It returns the targets it
+// submitted.
+func (b revertBackend) autoConfirm(ctx context.Context, running func(context.Context) ([]revertTarget, error)) ([]revertTarget, error) {
+	targets, err := running(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var submitted []revertTarget
+	busy := map[string]bool{}
+	var errs []error
+	for _, t := range targets {
+		if busy[t.Creator] {
+			continue
+		}
+		err := b.submit(ctx, "healer", t)
+		if errors.Is(err, errRecoveryBusy) || err == nil {
+			busy[t.Creator] = true // one journal slot per creator
+		}
+		if err == nil {
+			submitted = append(submitted, t)
+		} else if !errors.Is(err, errRecoveryBusy) {
+			errs = append(errs, err)
+		}
+	}
+	return submitted, errors.Join(errs...)
+}
+
+func (b revertBackend) autoConfirmLoop(log *slog.Logger) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		submitted, err := b.autoConfirm(ctx, func(ctx context.Context) ([]revertTarget, error) { return b.claimTargets(ctx, true) })
+		cancel()
+		for _, t := range submitted {
+			log.Info("runbook action", "action", "kagent-revert", "user", "healer", "target", t, "result", "confirmed")
+		}
+		if err != nil {
+			log.Warn("runbook auto-confirm incomplete", "error", err)
+		}
+		time.Sleep(30 * time.Second)
+	}
 }
 
 // auditSink sends one outcome. The first argument is the journal operation
@@ -471,6 +558,7 @@ func runRevert(log *slog.Logger) error {
 	for _, owner := range []string{"factory-connector", "factory-reviewer"} {
 		go b.poll(owner, nil, audit, log)
 	}
+	go b.autoConfirmLoop(log)
 	srv := http.Server{Addr: ":8080", ReadTimeout: 10 * time.Second, Handler: &revertAction{targets: b.targets, submit: b.submit, tickets: map[string]preview{}}}
 	return srv.ListenAndServe()
 }

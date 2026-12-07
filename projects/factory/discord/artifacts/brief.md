@@ -15,8 +15,8 @@ Rules:
 - One idea per section, with a two-to-six-word h2 and a one-line lede.
 - The hero h1 states the point; the lede says why it matters.
 - Show data as a chart, not a paragraph of numbers. Use stat tiles for the 2 to 4 numbers that matter; .stat.accent (the dark readout) marks the headline one.
-- Charts: at most two, unless the page is about the data. Prefer bars to a pie or donut. Never set a colour; the house theme colours each chart. To mark one bar, add to the encoding "opacity": {"condition": {"test": "datum.k == 'Top'", "value": 1}, "value": 0.35}.
-- Draw diagrams with pre.mermaid (ELK layout handles groups); keep each to one story. More than five nodes: use flowchart TD, or use ol.steps instead.
+- Charts: at most two, unless the page is about the data. State the finding and key numbers in the chart title; annotate causes in 1–4 words on the plot. Prefer bars (zero baseline) to a pie or donut, show missing data as gaps and uncertainty as ranges, and put source, metric, units and date in one compact figcaption. Label series directly when clear; past 2–3 coloured series, use small multiples or highlight one focal series. Never set a colour; the house theme colours each chart. To mark one bar, add to the encoding "opacity": {"condition": {"test": "datum.k == 'Top'", "value": 1}, "value": 0.35}.
+- Draw diagrams with pre.mermaid (ELK layout handles groups); keep each to one story (at most 12 nodes, verbs on every edge, real boundaries only). More than five nodes: use flowchart TD, or use ol.steps instead.
 - Icons are Lucide names: <i data-lucide="database"></i> (lucide.dev/icons). Never use emoji as icons or bullets.
 - Restraint first: hairlines, whitespace, ink text. Blue is the one accent: use it for one thing per screen (the pick, the current step, the key word). Green means good.
 - One bold moment per page, when the content has a single takeaway: p.statement, a large line with the key words in <em> (blue) and an optional <small> explanation.

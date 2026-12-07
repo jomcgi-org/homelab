@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -242,7 +243,9 @@ func TestGoalReplySavedBeforeSessionDeletion(t *testing.T) {
 	}
 }
 
-func TestGoalAuditFailureKeepsSessionAndCannotPass(t *testing.T) {
+// A failed audit makes the goal check unavailable: the head is held for a
+// goal retry, not passed on this review.
+func TestGoalAuditFailureKeepsSessionAndHoldsTheHead(t *testing.T) {
 	for _, unavailable := range []bool{false, true} {
 		h, _ := issueHarness(t)
 		withComments(h)
@@ -256,7 +259,8 @@ func TestGoalAuditFailureKeepsSessionAndCannotPass(t *testing.T) {
 		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
 		e.Wait()
 		c := h.gh.check(shaA)
-		if c.Conclusion != ConclusionFailure || !strings.Contains(c.Summary, "goal check unavailable") || len(cleaner.deletions()) != 0 {
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable") || len(cleaner.deletions()) != 0 {
 			t.Fatal("missing audit must keep the session and hold the goal check")
 		}
 		if strings.Contains(published(t, h)+h.log.String(), "PRIVATE") {

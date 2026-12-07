@@ -6,6 +6,7 @@
 ---
 manifest:
   modules_mapping:
+    PIL: pillow
     annotated_doc: annotated_doc
     annotated_types: annotated_types
     anyio: anyio
@@ -14,7 +15,10 @@ manifest:
     boto3: boto3
     botocore: botocore
     certifi: certifi
+    cffi: cffi
+    click: click
     colorama: colorama
+    cryptography: cryptography
     dateutil: python_dateutil
     fastapi: fastapi
     google.protobuf: protobuf
@@ -27,6 +31,8 @@ manifest:
     jmespath: jmespath
     jsonschema: jsonschema
     jsonschema_specifications: jsonschema_specifications
+    jwt: pyjwt
+    multipart: python_multipart
     opentelemetry.attributes: opentelemetry_api
     opentelemetry.baggage: opentelemetry_api
     opentelemetry.context: opentelemetry_api
@@ -45,11 +51,14 @@ manifest:
     psycopg: psycopg
     psycopg_binary: psycopg_binary
     py: pytest
+    pycparser: pycparser
     pydantic: pydantic
     pydantic_core: pydantic_core
     pygments: pygments
     pyproj: pyproj
     pytest: pytest
+    pytest_asyncio: pytest_asyncio
+    python_multipart: python_multipart
     referencing: referencing
     rpds: rpds_py
     s3transfer: s3transfer
@@ -61,7 +70,8 @@ manifest:
     typing_inspection: typing_inspection
     tzdata: tzdata
     urllib3: urllib3
+    uvicorn: uvicorn
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 2429e8c13b4faa493720d0a1efe0d33d188c751a2e41a25ad6b6b59d418c0cfc
+integrity: 3ea27d94a15673e6ead8adad8dee8fcdb9277a5ead15a8ae03449ce7cb0233e6

@@ -227,7 +227,16 @@ def test_upstream_factory_contracts(tmp_path):
                 "--single-transaction",
                 "--set=ON_ERROR_STOP=1",
             ]
-            for migration in sorted((connector / "migrations").glob("*.sql")):
+            # Match migrations.Versions: HOME-1366 extends HOME-1750's grants,
+            # and HOME-1445 extends HOME-527's factory_reader relation list.
+            order = {
+                "HOME-1366_outbox_reader_columns.sql": "HOME-1750_reader_grants_skip_unowned.sql.1",
+                "HOME-1445_hold_ruling.sql": "HOME-527_drop_storyboard_approvals.sql.1",
+            }
+            for migration in sorted(
+                (connector / "migrations").glob("*.sql"),
+                key=lambda p: order.get(p.name, p.name),
+            ):
                 if migration.name == "20261119110000_delivery_outcomes.sql":
                     fixtures = Path(__file__).parent
                     migration_args.extend(
@@ -246,6 +255,29 @@ def test_upstream_factory_contracts(tmp_path):
                     )
                 migration_args.extend(["-f", migration])
             fixtures = Path(__file__).parent
+            leaderboard = (connector.parent / "chart/files/leaderboard.sql").read_text()
+            migration_args.extend(
+                [
+                    "-c",
+                    "SAVEPOINT rated_outcomes",
+                    "-f",
+                    fixtures / "rated-outcomes-fixture.sql",
+                    "-c",
+                    "CREATE TEMP TABLE leaderboard_fixture(result) AS " + leaderboard,
+                    "-c",
+                    """DO $$ BEGIN
+                        IF (SELECT result::jsonb FROM leaderboard_fixture) IS DISTINCT FROM
+                            '[{"arm":"candidate","n":1,"merges":1,"reverts":0,
+                               "median_rounds":7,"median_minutes":null},
+                              {"arm":"control","n":6,"merges":4,"reverts":1,
+                               "median_rounds":3.5,"median_minutes":null}]'::jsonb THEN
+                            RAISE EXCEPTION 'unexpected public leaderboard';
+                        END IF;
+                    END $$""",
+                    "-c",
+                    "ROLLBACK TO SAVEPOINT rated_outcomes",
+                ]
+            )
             first = fixtures / "HOME-801_fixture.sql"
             second = fixtures / "HOME-802_fixture.sql"
             for order in ((first, second), (second, first)):

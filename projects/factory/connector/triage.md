@@ -121,10 +121,11 @@ returned actions without `reason`, and the connector dropped all of them.
 
 - A human-owned issue is assigned to a person with no delegate, or has the
   `human` or `needs-human` label.
-- A trusted writer is an account in the reviewed `triage.trustedWriters`
-  list: `joe` and `joesessions`. The connector reads who last wrote the
-  title, the description or a link from the issue's history feed. The coding
-  prompt carries the title and the description, so both need a trusted writer.
+- A trusted writer is the project member `joe` or `joesessions`, the
+  accounts that admission trusts for a `Done when` list. The connector reads
+  who last wrote the title, the description or a link from the issue's
+  history feed. The coding prompt carries the title and the description, so
+  both need a trusted writer.
 - A recorded stop is any stop in the connector's database for the issue's
   work item (`connector cancel`, a canceled column or a closed PR) with no
   re-admission by a person.
@@ -133,7 +134,7 @@ returned actions without `reason`, and the connector dropped all of them.
 
 | Op | Joe's item | The connector checks | Effect | Per run |
 | --- | --- | --- | --- | --- |
-| `delegate` | Delegate ready work, start unblocked follow-ups | Todo in a bound project; no delegate; not human-owned; no `deferred` label; no recorded stop; every `blocked_by` issue completed; a `Done when` checklist; title and description each last written by a trusted writer, or a `split` child whose title and description still have the hashes the connector recorded | Delegate to the binding's coding agent | Free coding slots, at most 4 |
+| `delegate` | Delegate ready work, start unblocked follow-ups; applies ([Joe, 2026-12-06](#decision-history)) | Todo in a bound project; no delegate; not human-owned; no `deferred` label; no recorded stop; every `blocked_by` issue completed; a `Done when` checklist; title and description each last written by a trusted writer, or a `split` child whose title and description still have the hashes the connector recorded | Delegate to the binding's coding agent; itsaplan queues a delegation run that the claim path takes | Free coding slots (the coding agent's concurrency less its busy runs), at most 4 |
 | `set_priority` | Priority in HOME; applies ([Joe, 2026-11-30](#decision-history)) | Open; not human-owned; not `urgent`; new value `low`, `medium` or `high`; the issue read again still has the snapshot's priority | Change the priority | 10, shared with `move` |
 | `move` | Order in HOME | Open; not human-owned; same column | Change the position | 10, shared with `set_priority` |
 | `cancel` | Close obsolete work | Open; not human-owned; no active work; a `duplicates` link that a trusted writer added | Move to Canceled | 3 |
@@ -179,7 +180,7 @@ job never overwrites a person's edit.
 path, with the triage schedule's ceiling `delegate` and fingerprints
 `homelab:factory:<component>:<failure-class>`. A request to clear a review
 finding becomes a decision card: the "Needs Joe" item for that PR (HOME-46),
-with the finding IDs. Only Joe's PR comment clears a finding. Each run sends
+with the finding IDs. Only Joe's PR comment clears a finding. Each run with new cards or completed or refused actions sends
 one digest through the notify sink (HOME-51) with the new cards, the actions
 done and the actions refused.
 
@@ -199,20 +200,27 @@ snapshot makes it `stale`; a value equal to the snapshot's is refused. `grant_ro
 same way: the connector reads the work item, the PR, its head review check
 and `pr-checks` again, and acts only when the table's preconditions hold
 ([Joe, 2026-12-01](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328)).
+`delegate` applies in the same way ([Joe, 2026-12-06](#decision-history)):
+the connector reads the issue, its blockers, the authors of its text and
+the stop state again, and delegates only when the table's preconditions
+hold. It then reads the issue's runs for the new delegation run. A `split`
+child has no recorded hashes until `split` applies, so only text from a
+trusted writer passes.
 Removing `set_priority` from the schedule's `actions` stops new changes;
-pending ones finish on the next tick. Every other op stays observed; reviewed values turn on
-one op at a time. A `triage_action` row keeps the run, op, target, arguments,
+pending ones finish on the next tick. `move`, `cancel` and `split` stay
+observed; reviewed values turn on one op at a time. A `triage_action` row keeps the run, op, target, arguments,
 reason, state before the action and result (`pending`, `done`, `refused`,
 `stale` or `observed`) and `overrides`, the Joe decision it goes against. After each UTC day with applied priority changes,
 the connector comments one digest on HOME-386: each change as key, old and
-new priority, and the reasons as one quoted evidence line. It sends the
-count and the HOME-386 link through the notify sink, which ships off
-([notify](../deploy/notify.md)). The daily Discord digest also lists that
-day's overrides of Joe's decisions, each with its issue, field, values
-and outcome (the model's answer stays in the audit), after the 7-day score: overrides, kept % and reverted %. Not built yet: `connector triage revert <id>`,
-which restores the priority, position, column or delegate from that row, and
-the return to observe mode after three runs in a row in which the connector
-refuses most actions. Until then, a `done` row's `state_before` holds the
+new priority, and the reasons as one quoted evidence line. The daily delivery retrospective lists overridden HOME issues in one short section.
+The scheduled agent summarizes the preceding 24 hours of merged factory PRs and HOME issues
+that entered Done. The connector groups linked outcomes by project and sends one
+message through the [notify sink](../deploy/notify.md). Not built yet: `connector triage revert <id>`,
+which restores the priority, position, column or delegate from that row.
+After three consecutive runs with a strict majority of refused or stale applied-action candidates (`delegate` refusals excluded: a full slot pool or an untrusted author is not a model error),
+the connector holds the schedule in observe mode and queues a decision request for delivery in the run digest.
+The hold survives restarts in `planner_schedule.triage_observe`. While held, new actions are
+audited and no fault proposals are reserved. For a manual revert, a `done` row's `state_before` holds the
 previous priority.
 
 **Why.** On 2026-11-18 the factory stalled for hours and no one saw it. Joe
@@ -235,3 +243,4 @@ The rule is [REVIEW.md](../REVIEW.md) "Planner exception".
 | Joe's write tools (priority, pin, defer, cancel, note) on issues not In Progress, each with a rationale, written as joesessions; no lock, triage overrides only with an answer, flagged and scored; dispatch takes the top 15 ranked ready runs | 2026-11-30 | [HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862) |
 | A decision applies as joesessions only when the connector checks that Joe wrote the Discord message it came from and Joe confirmed the bot's exact proposal with a one-tap ✅ (24 h expiry); itsaplan records only Joe's own words and the fixed decision line, never model text | 2026-11-30 | [HOME-963](https://factory-plan.jomcgi.dev/factory/issue/HOME-963#comment-13862) |
 | `grant_round` and `recut` apply; `recut` also covers `pr-checks` failing at the round cap | 2026-12-01 | [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-17328) |
+| `delegate` applies | 2026-12-06 | Joe, in a session on his account; Refs [HOME-386](https://factory-plan.jomcgi.dev/factory/issue/HOME-386), [HOME-1634](https://factory-plan.jomcgi.dev/factory/issue/HOME-1634) |

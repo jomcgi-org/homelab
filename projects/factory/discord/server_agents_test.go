@@ -221,10 +221,44 @@ func TestOperatorOnlyAnswersJoeInEveryServer(t *testing.T) {
 		t.Errorf("replies = %d, want Joe's two only", len(rep.sent))
 	}
 	rep.mu.Unlock()
+	server.mu.Lock()
+	for _, p := range server.prompts {
+		if !strings.HasPrefix(p, JoeNote+"\n\n") {
+			t.Errorf("Joe's turn does not say Joe wrote it: %q", p)
+		}
+	}
+	server.mu.Unlock()
 	mem.mu.Lock()
 	defer mem.mu.Unlock()
 	if len(mem.recalls) != 2 || mem.recalls[0] == mem.recalls[1] {
 		t.Errorf("recalls = %v, want one from each server's bank", mem.recalls)
+	}
+}
+
+// Only a message from Joe's user ID carries JoeNote: a stranger who uses
+// Joe's name as a username gets no such note (2026-12-06: a fresh session
+// refused Joe because nothing said the author was Joe).
+func TestJoeNoteOnlyForJoesUserID(t *testing.T) {
+	bosun := &fakeAgent{answer: "bosun"}
+	b, _, _ := newBridge(bosun)
+	b.Config.UserLimit.Count = 10
+	b.Config.Operator.UserID = joe
+	fromJoe := tagged("1", "hi")
+	fromJoe.Author = User{ID: joe, Username: "bjeu"}
+	stranger := tagged("2", "hi")
+	stranger.Author.Username = "joe"
+	b.Turn(context.Background(), fromJoe)
+	b.Turn(context.Background(), stranger)
+	bosun.mu.Lock()
+	defer bosun.mu.Unlock()
+	if len(bosun.prompts) != 2 {
+		t.Fatalf("turns = %d, want 2", len(bosun.prompts))
+	}
+	if !strings.HasPrefix(bosun.prompts[0], JoeNote) {
+		t.Errorf("Joe's prompt lacks JoeNote: %q", bosun.prompts[0])
+	}
+	if strings.Contains(bosun.prompts[1], JoeNote) {
+		t.Errorf("stranger's prompt has JoeNote: %q", bosun.prompts[1])
 	}
 }
 

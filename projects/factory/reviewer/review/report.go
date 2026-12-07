@@ -61,8 +61,11 @@ type InvariantScopeAnswer struct {
 // Report is the reviewer agent's findings and optional activation assessment.
 // The service decides the conclusion; any verdict the agent declares is ignored.
 type Report struct {
-	ModelRuns        []modelRun        `json:"model_runs,omitempty"`
-	SimulationHead   string            `json:"simulation_head,omitempty"`
+	ModelRuns      []modelRun `json:"model_runs,omitempty"`
+	SimulationHead string     `json:"simulation_head,omitempty"`
+	// modelFindings are compact copies of the counterexample findings that
+	// applyModelRuns added; the review state keeps them for recovery.
+	modelFindings    []Finding
 	SemgrepDecisions []semgrepDecision `json:"-"`
 	acknowledged     map[string]string
 	InvariantScopes  []InvariantScopeAnswer `json:"-"`
@@ -120,6 +123,13 @@ type Finding struct {
 	// Kind is what clears a service finding: KindEvidence or KindHold. The
 	// agent cannot set it (ParseReport); findingKind derives the rest.
 	Kind string `json:"kind,omitempty"`
+	// LiveOnly records the current review's independent outside-state classification.
+	LiveOnly bool `json:"live_only,omitempty"`
+	// RolloutEvidence and RolloutCheck pin what the prior review judged sufficient.
+	RolloutEvidence string `json:"rollout_evidence,omitempty"`
+	RolloutCheck    string `json:"rollout_check,omitempty"`
+	// DecisionOption is a reviewed behaviour choice that resolves a medium finding.
+	DecisionOption string `json:"decision_option,omitempty"`
 	// Lowered is the severity the agent gave a finding Scope lowered; the
 	// agent cannot set it.
 	Lowered string `json:"-"`
@@ -134,7 +144,8 @@ type Finding struct {
 	// severity a note can justify.
 	Verdict string `json:"-"`
 	// Advisory marks a criterion finding the service rendered low on a docs,
-	// test or spike head (goalFindings, HOME-1127); the agent cannot set it.
+	// test or spike head (goalFindings, HOME-1127), and an unavailable goal
+	// check on every head; the agent cannot set it.
 	// Reported again after it blocked an earlier head, it stays low: the
 	// head's class decides, not the earlier severity.
 	Advisory bool `json:"-"`
@@ -796,6 +807,11 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 			a.Accepted = append(a.Accepted, Blocked{Finding: p, Carried: true, Note: note, Decision: cid})
 			continue
 		}
+		// An omitted finding has no current assessment of its outside-state basis.
+		p.LiveOnly = false
+		p.RolloutEvidence = ""
+		p.RolloutCheck = ""
+		p.DecisionOption = ""
 		b := Blocked{Finding: p, Carried: true, Note: note}
 		switch {
 		case !ok:
@@ -1166,9 +1182,13 @@ const (
 	enqueuedMarker      = markerStart + "enqueued -->"
 	gateOnlyMarker      = markerStart + "human-gate-only -->"
 	duplicateHeadMarker = markerStart + "duplicate-head -->"
-	labelHistoryMarker  = markerStart + "label-history-unavailable -->"
-	statePrefix         = github.ReviewStatePrefix
-	stateSuffix         = github.ReviewStateSuffix
+	// reviewRetryMarker marks a hold the service clears itself by reviewing
+	// the same head again (holdIssues). No revision round clears it, and it is
+	// not a human gate: the connector starts no round and asks no person.
+	reviewRetryMarker  = markerStart + "review-retry -->"
+	labelHistoryMarker = markerStart + "label-history-unavailable -->"
+	statePrefix        = github.ReviewStatePrefix
+	stateSuffix        = github.ReviewStateSuffix
 )
 
 const incompleteStateMessage = "The complete prior review state is unavailable. Known findings still require accounting, and this check stays blocked. A full review cannot clear missing history. Recovery requires complete history with original reports or verifiably lossless legacy records. If the history cannot be recovered, no review or approval clears this check: open a new PR from commits no review has seen, for example rebased or squashed onto main."
@@ -1179,7 +1199,10 @@ var stateRE = regexp.MustCompile(`<!-- factory-review:state v([12]) ([A-Za-z0-9+
 // findings and human gate on the completed check. The next round must
 // account for the findings; only a person clears the human gate.
 type State struct {
-	ModelDigest        string                       `json:"model_digest,omitempty"`
+	ModelDigest string `json:"model_digest,omitempty"`
+	// ModelFindings are the verified counterexample findings, with compact
+	// details. A "v2:" ModelDigest binds them; recovery restores them.
+	ModelFindings      []Finding                    `json:"model_findings,omitempty"`
 	Exposures          []Finding                    `json:"exposures,omitempty"` // Accepted under this state's IssueDigest.
 	PendingResolutions map[string]string            `json:"pending_resolutions,omitempty"`
 	OptionalIDs        []string                     `json:"optional_ids,omitempty"`
@@ -1187,6 +1210,7 @@ type State struct {
 	PromptVersions     []DecisionStamp              `json:"prompt_versions,omitempty"`
 	Deferred           []github.DeferredFinding     `json:"deferred,omitempty"`
 	DecisionComment    int64                        `json:"decision_comment,omitempty"` // Highest approver comment ID handled on this head.
+	GatePathsDigest    string                       `json:"gate_paths_digest,omitempty"`
 	InvariantBase      string                       `json:"invariant_base,omitempty"`
 	Semgrep            *SemgrepStamp                `json:"semgrep,omitempty"`
 	Activation         *github.ActivationAssessment `json:"activation,omitempty"`
@@ -1220,7 +1244,8 @@ type State struct {
 	IssuesPending bool   `json:"issuesPending,omitempty"`
 	// Basis digests what the code review read besides the tree (reviewBasis).
 	// A head with the same tree and the same basis keeps this review.
-	Basis string `json:"basis,omitempty"`
+	Basis         string `json:"basis,omitempty"`
+	InterdiffTask bool   `json:"interdiff_task,omitempty"`
 	// Goal caches the goal check for this head and IssueDigest's evidence.
 	Goal *GoalCheck `json:"goal,omitempty"`
 	// GoalKey lets recovery account for goal findings without private text.
@@ -1839,7 +1864,7 @@ func encodeState(st State) string {
 			gate = &c
 		}
 		checkpoint := State{
-			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
+			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, ModelFindings: st.ModelFindings, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, InterdiffTask: st.InterdiffTask, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
 			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
@@ -1852,7 +1877,7 @@ func encodeState(st State) string {
 		}
 		if len(out) > maxState {
 			// Malformed metadata is not a recoverable task checkpoint.
-			return enc(State{Incomplete: true, Overflow: true, Cleanup: st.Cleanup, Gate: gate})
+			return enc(State{Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, Gate: gate})
 		}
 		return out
 	}
@@ -2165,27 +2190,77 @@ var expectedModelViolation = map[string]string{
 	"work_item_writer_witness.cfg":                 "NoReassignedTurnAfterTakeover",
 }
 
-func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
-	required := map[string]bool{}
+func modelKey(run modelRun) string {
+	return run.Mode + "/" + run.Config + "/" + run.Input
+}
+
+// requiredModelRuns lists the runs a diff needs: check and simulate of each
+// touched model's main configuration, check of each touched configuration,
+// and conform of the main configuration with each touched trace. The service
+// runs each one itself; nothing depends on the agent naming them.
+func requiredModelRuns(head string, files []github.PullRequestFile) []modelRun {
+	var runs []modelRun
+	seen := map[string]bool{}
+	add := func(run modelRun) {
+		run.Head = head
+		if !seen[modelKey(run)] {
+			seen[modelKey(run)] = true
+			runs = append(runs, run)
+		}
+	}
 	for _, m := range reviewModels {
 		if !m.touched(files) {
 			continue
 		}
 		cfg := m.name + ".cfg"
-		required["check/"+cfg+"/"] = true
-		required["simulate/"+cfg+"/"] = true
+		add(modelRun{Mode: "check", Config: cfg})
+		add(modelRun{Mode: "simulate", Config: cfg})
 		for _, f := range files {
 			name, ok := strings.CutPrefix(f.Path, m.dir)
 			if !ok || f.Status == "removed" {
 				continue
 			}
 			if m.config(name) {
-				required["check/"+name+"/"] = true
+				add(modelRun{Mode: "check", Config: name})
 			}
 			if modelTrace.MatchString(name) {
-				required["conform/"+cfg+"/"+name] = true
+				add(modelRun{Mode: "conform", Config: cfg, Input: name})
 			}
 		}
+	}
+	return runs
+}
+
+// serviceModelRuns keeps each run the agent reported as a cross-check and
+// adds each required run it did not report, with no claimed result.
+func serviceModelRuns(head string, files []github.PullRequestFile, reported []modelRun) []modelRun {
+	have := map[string]bool{}
+	for _, run := range reported {
+		have[modelKey(run)] = true
+	}
+	runs := slices.Clone(reported)
+	for _, run := range requiredModelRuns(head, files) {
+		if !have[modelKey(run)] {
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
+// modelFindingsDigest binds the counterexample findings a state keeps.
+// The prefix tells recovery the findings, not the reply, are the evidence.
+func modelFindingsDigest(fs []Finding) string {
+	if len(fs) == 0 {
+		fs = nil // A stored empty list decodes as nil.
+	}
+	data, _ := json.Marshal(fs)
+	return fmt.Sprintf("v2:%x", sha256.Sum256(data))
+}
+
+func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) error {
+	required := map[string]bool{}
+	for _, run := range requiredModelRuns(head, files) {
+		required[modelKey(run)] = true
 	}
 	var violated bool
 	seen := map[string]bool{}
@@ -2193,7 +2268,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 		if !validModelRun(head, run) {
 			return errors.New("invalid or stale model evidence")
 		}
-		key := run.Mode + "/" + run.Config + "/" + run.Input
+		key := modelKey(run)
 		if seen[key] {
 			return errors.New("duplicate model evidence")
 		}
@@ -2218,6 +2293,7 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 			if run.Input != "" {
 				id += "-" + run.Input
 			}
+			compact := fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Run the replay command to reproduce the trace.", replay, sha256.Sum256(trace))
 			detail := "Replay: " + replay + ". JSON trace (base64): " + run.Trace
 			if len(detail) > maxDetail {
 				var zipped bytes.Buffer
@@ -2226,10 +2302,13 @@ func (r *Report) applyModelRuns(head string, files []github.PullRequestFile) err
 				_ = writer.Close()
 				detail = "Replay: " + replay + ". JSON trace (gzip+base64): " + base64.StdEncoding.EncodeToString(zipped.Bytes())
 				if len(detail) > maxDetail {
-					detail = fmt.Sprintf("Replay: %s. Verified JSON trace SHA-256 %x. Retrieve model_runs[].trace from the original review task identified in the check footer and base64-decode the matching receipt.", replay, sha256.Sum256(trace))
+					detail = compact
 				}
 			}
-			r.Findings = append(r.Findings, Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail})
+			f := Finding{ID: id, Path: path, Severity: SeverityHigh, Title: "Model counterexample", Detail: detail}
+			r.Findings = append(r.Findings, f)
+			f.Detail = compact
+			r.modelFindings = append(r.modelFindings, f)
 			violated = true
 		} else if run.Status != "complete" || (expected != "" && run.Mode == "check") {
 			return errors.New("incomplete model run")

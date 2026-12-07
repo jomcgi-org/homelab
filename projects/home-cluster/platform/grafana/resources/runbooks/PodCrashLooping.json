@@ -1,0 +1,13 @@
+{
+  "graph": "count(max by (namespace, container) ( (kube_pod_container_status_waiting_reason{container=~@container,namespace=~@namespace,reason=\"CrashLoopBackOff\"} == 1) unless on (namespace, pod) kube_pod_owner{namespace=~@namespace,owner_kind=\"Job\"} )) or vector(0)",
+  "check": "count(max by (namespace, container) ( (kube_pod_container_status_waiting_reason{container=~@container,namespace=~@namespace,reason=\"CrashLoopBackOff\"} == 1) unless on (namespace, pod) kube_pod_owner{namespace=~@namespace,owner_kind=\"Job\"} )) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Inspect previous container logs and pod events.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/workloads.md"
+    }
+  ]
+}

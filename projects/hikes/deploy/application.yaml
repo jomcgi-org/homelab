@@ -12,10 +12,12 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: hikes
-    targetRevision: 0.90.36
+    targetRevision: 0.97.37
     helm:
       releaseName: hikes
-      valuesObject: {suspendWriters: true}
+      valuesObject:
+        suspendWriters: false
+        transport: {enabled: true}
   destination:
     server: https://kubernetes.default.svc
     namespace: hikes

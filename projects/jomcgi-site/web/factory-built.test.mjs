@@ -70,7 +70,12 @@ test("the Factory shell is pre-rendered with unavailable states and local assets
 test("the built rewrite serves descendants through the same shell", () => {
   assert.deepEqual(
     readFileSync(join(dist, "_redirects"), "utf8").match(/^\/factory.*$/gm),
-    ["/factory /factory/ 200", "/factory/* /factory/ 200"],
+    [
+      "/factory/models /factory/models/ 200",
+      "/factory/models/ /factory/models/ 200",
+      "/factory /factory/ 200",
+      "/factory/* /factory/ 200",
+    ],
   );
   assert.match(
     readFileSync(join(dist, "_headers"), "utf8"),

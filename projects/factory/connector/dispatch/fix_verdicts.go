@@ -80,7 +80,7 @@ type fixRow struct {
 	issueID                            sql.NullInt64
 	baseline                           sql.NullFloat64
 	baselineSample                     int
-	baselineTo, filedAt                time.Time
+	baselineFrom, baselineTo, filedAt  time.Time
 	pr                                 sql.NullInt64
 	mergeSHA                           sql.NullString
 	mergedAt, rolledOutAt, windowEnd   sql.NullTime
@@ -107,9 +107,9 @@ func (e *Engine) stepFixVerdicts(ctx context.Context) error {
 		return nil
 	}
 	rows, err := e.st.DB.QueryContext(ctx, `SELECT issue_key, project, metric, cause, state, issue_id, baseline, baseline_sample,
- baseline_to, filed_at, pr_number, merge_sha, merged_at, rolled_out_at, window_end, live_revision,
+ baseline_from, baseline_to, filed_at, pr_number, merge_sha, merged_at, rolled_out_at, window_end, live_revision,
  after_value, after_sample, verdict, reason, comment_started
- FROM fix_verdict WHERE project=$1 AND (state IN ('filed','merged','observing') OR (state='decided' AND commented_at IS NULL))
+ FROM fix_verdict WHERE project=$1 AND (state IN ('filed','merged','observing') OR (state='decided' AND issue_id IS NOT NULL AND commented_at IS NULL))
  AND (checked_at IS NULL OR checked_at < $2) ORDER BY checked_at NULLS FIRST, issue_key LIMIT $3`,
 		b.ItsaplanProject, e.cfg.Now().Add(-fixVerdictEvery), fixVerdictBatch)
 	if err != nil {
@@ -119,7 +119,7 @@ func (e *Engine) stepFixVerdicts(ctx context.Context) error {
 	for rows.Next() {
 		var r fixRow
 		if err := rows.Scan(&r.key, &r.project, &r.metric, &r.cause, &r.state, &r.issueID, &r.baseline, &r.baselineSample,
-			&r.baselineTo, &r.filedAt, &r.pr, &r.mergeSHA, &r.mergedAt, &r.rolledOutAt, &r.windowEnd, &r.liveRevision,
+			&r.baselineFrom, &r.baselineTo, &r.filedAt, &r.pr, &r.mergeSHA, &r.mergedAt, &r.rolledOutAt, &r.windowEnd, &r.liveRevision,
 			&r.after, &r.afterSample, &r.verdict, &r.reason, &r.commentStarted); err != nil {
 			rows.Close()
 			return err
@@ -146,10 +146,7 @@ func (e *Engine) stepFixVerdicts(ctx context.Context) error {
 		if fatal(err) {
 			return err
 		}
-		if err == nil {
-			err = e.fixChecked(ctx, r.key)
-		}
-		errs = append(errs, err)
+		errs = append(errs, err, e.fixChecked(ctx, r.key))
 	}
 	return errors.Join(errs...)
 }
@@ -312,11 +309,8 @@ type fixFacts struct {
 // verified rollout: that fix could still roll out inside the window.
 func (e *Engine) readFixFacts(ctx context.Context, r fixRow) (fixFacts, error) {
 	f := fixFacts{FixFacts: planner.FixFacts{
-		Metric: r.metric, BeforeSample: r.baselineSample, Window: r.windowEnd.Time.Sub(r.rolledOutAt.Time),
+		Metric: r.metric, Window: r.windowEnd.Time.Sub(r.rolledOutAt.Time),
 	}}
-	if r.baseline.Valid {
-		f.Before = &r.baseline.Float64
-	}
 	var scanned, unverifiedPeers int
 	err := e.st.DB.QueryRowContext(ctx, `SELECT
  coalesce(bool_or(o.reverted_at >= $2 AND o.reverted_at < $3), false),
@@ -328,7 +322,9 @@ func (e *Engine) readFixFacts(ctx context.Context, r fixRow) (fixFacts, error) {
 	}
 	err = e.st.DB.QueryRowContext(ctx, `SELECT
  coalesce(bool_or(state IN ('observing','decided') AND rolled_out_at >= $3 AND rolled_out_at < $4), false),
- count(*) FILTER (WHERE state = 'merged' AND merged_at < $4)
+ count(*) FILTER (WHERE state = 'merged' AND merged_at < $4 OR state = 'filed' AND EXISTS (
+   SELECT 1 FROM work_item w JOIN pull_request p ON p.work_item_id=w.id
+   WHERE w.issue_key=fix_verdict.issue_key AND p.merged_at < $4 AND p.merge_commit_sha IS NOT NULL))
  FROM fix_verdict WHERE project = $1 AND metric = $2 AND issue_key <> $5`,
 		r.project, r.metric, r.baselineTo, r.windowEnd.Time, r.key).Scan(&f.Superseded, &unverifiedPeers)
 	if err != nil {
@@ -352,6 +348,11 @@ func (e *Engine) decideFix(ctx context.Context, cfg *FixVerdicts, r fixRow) erro
 	if err != nil {
 		return err
 	}
+	before, err := e.st.MeasureFix(ctx, r.project, r.metric, r.baselineFrom, r.baselineTo)
+	if err != nil {
+		return err
+	}
+	facts.Before, facts.BeforeSample = before.Value, before.Sample
 	facts.After, facts.AfterSample = after.Value, after.Sample
 	out := planner.ClassifyFix(cfg.Policy, facts.FixFacts)
 	if out.Extend {
@@ -362,22 +363,22 @@ func (e *Engine) decideFix(ctx context.Context, cfg *FixVerdicts, r fixRow) erro
 			return err
 		})
 	}
-	return e.writeFixVerdict(ctx, r, out, after)
+	return e.writeFixVerdict(ctx, r, out, before, after)
 }
 
 // writeFixVerdict is the only verdict write. Its update matches a fix that
 // is still observing with no verdict and the same window end, so a second
 // poll, a restart or a stale read writes nothing; the fix_verdict_final
 // trigger refuses any later change.
-func (e *Engine) writeFixVerdict(ctx context.Context, r fixRow, out planner.FixOutcome, after store.FixBaseline) error {
+func (e *Engine) writeFixVerdict(ctx context.Context, r fixRow, out planner.FixOutcome, before, after store.FixBaseline) error {
 	var value sql.NullFloat64
 	if after.Value != nil {
 		value = sql.NullFloat64{Float64: *after.Value, Valid: true}
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE fix_verdict SET state='decided', verdict=$3, reason=$4, after_value=$5, after_sample=$6, decided_at=$7
+		_, err := tx.ExecContext(ctx, `UPDATE fix_verdict SET state='decided', verdict=$3, reason=$4, after_value=$5, after_sample=$6, decided_at=$7, baseline=$8, baseline_sample=$9
  WHERE issue_key=$1 AND state='observing' AND verdict IS NULL AND window_end=$2`,
-			r.key, r.windowEnd.Time, out.Verdict, out.Reason, value, after.Sample, e.cfg.Now())
+			r.key, r.windowEnd.Time, out.Verdict, out.Reason, value, after.Sample, e.cfg.Now(), before.Value, before.Sample)
 		return err
 	})
 }

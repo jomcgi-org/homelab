@@ -46,11 +46,11 @@ stateDiagram-v2
 
 ## Work items and writer ownership
 
-Go, built with rules_go and apko, one replica with `Recreate` and a Postgres
-advisory lock. Each takeover increments a writer epoch, and every external
-side effect checks it first. The epoch check runs on the lock's own
-connection, so a lost session also fails it. kagent guarantees one non-quiescent task per
-session and one execution per actor, which keeps one writer per worktree.
+The connector runs one replica with a Postgres advisory lock. Rollouts keep the old writer until the
+new pod passes `/readyz`. Keep migrations additive and short. Re-provisioning reader policies takes
+ACCESS EXCLUSIVE locks on embargoed tables and stalls the live writer until commit. Each takeover
+increments a writer epoch, checked on the lock's connection before every external side effect.
+kagent guarantees one non-quiescent task per session and one execution per actor.
 
 Postgres stores work items, runs, attempts, review events, cancellations and
 the delivery outbox. Each work item maps an issue to its binding, work branch,
@@ -106,7 +106,7 @@ connector quotes and sanitizes planner text. The rule is [REVIEW.md](../REVIEW.m
 
 The connector claims assignment, mention and delegation runs by agent key.
 Blockers and missing briefs hold the run without taking a slot. A run whose issue is in the backlog with no delegate ends (HOME-1557). A free slot
-goes by due date, wait and priority ([admission order](admission-order.md)).
+goes by due date, wait and priority ([admission order](admission-order.md)); a merged blocker waiting only for its activation does not hold a run ([start on merge](start-on-merge.md)).
 The heartbeat renews the lease. itsaplan reads live connector phases via `factory-run-phases`.
 A stop counter fences older delegations across restart and reassignment. A new work item gets a weighted coder arm ([trial arms](../run-provenance.md)); the homelab split ships off until HOME-444 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-247#comment-4565)).
 
@@ -244,14 +244,13 @@ bounded per work item (`maxReviewRounds`, default 3); past the bound events
 are `round_limit` ([review cap](review-cap.md)). Events are read only while
 the work item is in review, not while a turn runs.
 
-A review round is a connector-initiated continuation, not an itsaplan
-mention-run: itsaplan v1.10.0 starts no run for an agent's comment.
-The round is a connector run (negative id, message IDs
-`factory-review/<n>/<decision>`) that dispatch sends like any other
-continuation in the mapped session, with no lease, transcript or result in
-itsaplan; its record lives in the connector database and on the issue. A round
-waits for a slot of its agent key's concurrency. A failed round returns the
-work item to review. An [idle round](idle-rounds.md) repeats up to twice.
+A review round is a connector run with a negative ID and message IDs `factory-review/<n>/<decision>`.
+It waits for an agent concurrency slot and normally continues the mapped session. Itsaplan v1.10.0
+starts no run for an agent comment. The connector database and issue retain the round record.
+A failed round returns the work item to review. If a review round closes on the same blocked head
+with budget left and `idleRetry` enabled (the default), the connector starts one fresh session with the same feedback and a fixed notice.
+It counts against `maxReviewRounds`. A second idle review retires unused budget for that PR head. A replacement head can spend the remaining rounds. Once checks settle, a blocked idle head can reach the cap outcome even when only required CI fails.
+Only rounds actually started qualify the PR for finding deferral. Hold labels, reviewer holds (`human-gate-only` or `review-retry`) and stops block the follow-up. Activation follow-ups can close without a push and are exempt.
 
 ## Conflicts and size limits
 
@@ -261,10 +260,10 @@ without waiting for checks to finish. `UNKNOWN` waits for the next poll.
 The prompt asks the agent to rebase on the binding's `origin/<base>`, resolve
 the conflicts, rerun affected tests and push. If checks or reviews also ask
 for changes on that poll, their feedback goes into that same round. A
-synthetic conflict event records the head once, atomically with the round
-and its issue announcement; repeated polls and connector restarts cannot
-start another rebase on that head. Holds and stopped work items block it
-like any other revision trigger.
+synthetic conflict event records each head and base pair once, with the
+round and its issue announcement, so polls and restarts cannot repeat it.
+When main moves on a conflicted head, the new pair starts one more round
+within `maxRebaseRounds` (HOME-1817). Hold labels and stops block it. A coder hold or round-cap block gets a rebase-only round: the item stays blocked with its hold, spends no review round, and the prompt carries only the conflict.
 Once that conflict event is consumed, independently new check failures or
 trusted review feedback can still start a review round within `maxReviewRounds`.
 Its prompt includes the remaining conflict, but the rebase count does not
@@ -345,7 +344,7 @@ When the current PR head passes `pr-checks` and the configured reviewer
 App marks its failed review `human-gate-only`, the connector creates one
 issue titled `Merge #<n> past the human gate`. It is assigned to Joe with
 no delegate, in Todo, so it appears in Needs Joe. Its body links the PR,
-names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, at most once per PR in 24 hours and within `maxRebaseRounds`. Either hold label blocks every trigger.
+names the head and includes the review's gated files and findings. Only a conflict can start a round under the marker, once per head and base pair and within `maxRebaseRounds` (HOME-1817). Either hold label blocks every trigger. A `review-retry` check (the reviewer reviews the same head again, HOME-1793) also starts no round, but it is not a human gate: it opens no issue, and the wait shows as `awaiting_review`.
 The issue names the approval that clears the gate under `REVIEW.md` "Joe decides":
 
 | PR | Approval |
@@ -598,3 +597,4 @@ a suspended session holds only disk, and old context is rarely worth more.
 | Record a verdict for each delivery-metrics fix, from the verified rollout | 2026-12-04 | [HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522#comment-22983) |
 | Only a `Closes` line closes an issue on a session merge; `Refs` stays related | 2026-12-04 | [HOME-1572](https://factory-plan.jomcgi.dev/factory/issue/HOME-1572#comment-23938) |
 | Joe's own PR closes an issue assigned to Joe with no delegate | 2026-12-04 | [HOME-1706](https://factory-plan.jomcgi.dev/factory/issue/HOME-1706#comment-25768) |
+| A merged blocker that waits only for its activation satisfies admission | 2026-12-04 | [HOME-1741](https://factory-plan.jomcgi.dev/factory/issue/HOME-1741#comment-26436) |

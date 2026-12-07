@@ -741,6 +741,7 @@ def test_factory_node_agent_pipelines():
             "factory-r-homelab",
             "factory-r-homelab-review",
             "factory-r-homelab-planner",
+            "factory-memory-audit",
             "factory-discord-operator",
             "discord-explorer",
             "discord-unsafe",

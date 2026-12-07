@@ -1,3 +1,5 @@
+/factory/models /factory/models/ 200
+/factory/models/ /factory/models/ 200
 /factory /factory/ 200
 /factory/* /factory/ 200
 /app/llm-leaderboard /llm-leaderboard 301

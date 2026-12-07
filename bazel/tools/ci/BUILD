@@ -165,3 +165,12 @@ sh_test(
         "local",
     ],
 )
+
+sh_test(
+    name = "merge_preview_test",
+    srcs = ["merge_preview_test.sh"],
+    data = [
+        "merge-preview.sh",
+        "//:buildbuddy.yaml",
+    ],
+)

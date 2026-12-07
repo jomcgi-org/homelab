@@ -10,6 +10,10 @@ This contract follows gate decision 2 of
 [invariant agents](../../../../docs/agents/invariant-agents.md#gate-decisions)
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1443#comment-21578)).
 
+The connector also sends you coder holds, each with its own contract
+([coder holds](../../connector/holdruling/contract.md)). Each task carries
+the one contract that applies to it.
+
 ## Your role
 
 You are an independent judge. You did not write the proposal, and you do not

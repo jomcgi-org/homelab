@@ -73,9 +73,7 @@ def _helm_args(
         # Off, the deploy values' fable schedule, its planner Agent entry,
         # watch and model entry go too: the entry needs the Agent.
         schedules = [
-            s
-            for s in _deploy()["connector"]["plannerSchedules"]
-            if s.get("agent") != "fable"
+            s for s in _deploy()["connector"]["plannerSchedules"] if not s.get("agent")
         ]
         unwatched = [
             n
@@ -428,9 +426,23 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
     assert "agents" not in without
     # The deploy values name the Fable Agent (HOME-1442).
     docs = _render()
+    connector = _one(docs, "ConfigMap", "factory-connector", "factory")
+    schedules = yaml.safe_load(connector["data"]["config.yaml"])["plannerSchedules"]
+    [weekly] = [schedule for schedule in schedules if schedule.get("agent") == "fable"]
+    assert weekly["cron"] == "35 4 * * 1"
+    assert weekly["inputs"] == ["reliability-evidence"]
+    assert weekly["reproGate"] is True
+    assert weekly["perRun"] == weekly["maxPerWeek"] == 2
+    assert weekly["maxPerDay"] == weekly["maxDelegatedPerDay"] == 2
     assert planner(docs) == {
         **without,
-        "agents": {"fable": {"kagentNamespace": _NS, "kagentAgent": "fable"}},
+        "agents": {
+            "fable": {"kagentNamespace": _NS, "kagentAgent": "fable"},
+            "memory-audit": {
+                "kagentNamespace": "factory-memory-audit",
+                "kagentAgent": "homelab-planner",
+            },
+        },
     }
     _one(docs, "Agent", "fable", _NS)
 
@@ -445,6 +457,8 @@ def test_the_invariant_agents_run_only_on_agent_nodes():
             if d["kind"] == "WorkerPool" and d["metadata"]["namespace"] == ns
         ]
         assert len(pools) == 1, ns
+        # Fable keeps one worker; the Arbiter's pool has three.
+        assert pools[0]["spec"]["replicas"] == (3 if ns == _ARBITER_NS else 1), ns
         affinity = pools[0]["spec"]["template"]["nodeAffinity"]
         terms = affinity["requiredDuringSchedulingIgnoredDuringExecution"]
         assert terms["nodeSelectorTerms"] == [

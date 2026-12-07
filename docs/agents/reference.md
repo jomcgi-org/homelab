@@ -9,7 +9,7 @@ Root merge authority applies throughout these procedures.
 ci              # lint changed files + selective regen + remote Linux test
 ci lint         # format only files changed vs origin/main
 ci regen        # generators only, and only when inputs changed
-ci ratchet      # check branch commit titles, chart versions and source patterns
+ci ratchet      # commit titles, chart versions, source patterns, invariant markers, content scan
 ci test         # affected tests on one hosted Linux runner
 ci test -- //...  # explicit full-suite escape hatch
 
@@ -318,9 +318,9 @@ off GitHub: PR text, comments and commits. Keep it out of issue titles and
 descriptions, because the storyboard publishes those. Keep it out of factory
 agent tasks. The storyboard does not publish issue comments. Web sign-in to
 itsaplan admits only `factory-operators` and authentik admins, with a second
-factor. Dispatched agents have no itsaplan access. The connector also keeps
-the reply in its `outbox` table, which the `factory_sql` readers can read
-([HOME-1366](https://factory-plan.jomcgi.dev/factory/issue/HOME-1366)).
+factor. Dispatched agents have no itsaplan access. The connector stores the
+reply in its outbox payload. Both Bosun SQL readers can query delivery
+metadata only.
 
 ## Human handoff
 
@@ -466,7 +466,7 @@ when its row applies.
 
 | When | Read |
 |------|------|
-| Working under `projects/jomcgi-site/web/` or `projects/factory-landing/web/` | that directory's `AGENTS.md` |
+| Working under `projects/jomcgi-site/web/`, `projects/factory-landing/web/` or `projects/grimoire/web/friends/` | that directory's `AGENTS.md` |
 | Factory: connector, broker, reviewer, agents, chart | [factory architecture](../../projects/factory/ARCHITECTURE.md); `projects/factory/REVIEW.md` for its review rules |
 | Factory home cluster request path, authentication and storage | [Platform §1, Clusters](../../projects/home-cluster/platform/ARCHITECTURE.md#1-clusters) · [Factory cluster architecture](../../projects/home-cluster/ARCHITECTURE.md) |
 | Factory home cluster bootstrap and recovery | [Operator steps](../../projects/home-cluster/README.md) |

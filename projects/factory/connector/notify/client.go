@@ -27,18 +27,37 @@ const (
 // and statuses are a fixed vocabulary; links admit only canonical item URLs.
 // Key is never sent as text. Unknown JSON fields are discarded by decoding.
 type Text struct {
-	Key    string
-	Title  string
-	Link   string
-	Status string
-	Count  int
+	// KeyDate pins retries of a scheduled run to its admission day.
+	KeyDate  time.Time `json:"-"`
+	Key      string
+	Title    string
+	Link     string
+	Status   string
+	Count    int
+	Triage   *TriageCounts `json:",omitempty"`
+	Delivery *Delivery     `json:",omitempty"`
 }
+
+type TriageCounts struct {
+	Cards, Done, Refused, Unresolved int
+	Observe                          bool
+	PRs                              []int64
+	Applied, Rejected                []string
+}
+
+var actionLine = regexp.MustCompile(`^(file|set_priority|rank|index|move|grant_round|recut|cancel|delegate|split) HOME(-[1-9][0-9]{0,12})?$`)
 
 var itemLink = regexp.MustCompile(`^https://(github\.com/jomcgi-org/homelab/(issues|pull)/[1-9][0-9]{0,9}|factory-plan\.jomcgi\.dev/issue/([1-9][0-9]{0,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$`)
 
 func (t Text) Render() (string, error) {
 	if len(t.Key) < 1 || len(t.Key) > 256 || t.Count < 0 || t.Count > 9999 {
 		return "", errors.New("notify: invalid key or count")
+	}
+	if t.Title == "Daily delivery" && t.Delivery != nil && t.Triage == nil && t.Status == "" && t.Link == "" && t.Count == 0 {
+		return t.Delivery.Render()
+	}
+	if t.Delivery != nil {
+		return "", errors.New("unexpected delivery fields")
 	}
 	switch t.Title {
 	case "Joe: verify legacy gate explanation", "Factory itsaplan outage", "Factory notify sink is live", "Scheduled agent digest", "Scheduled agent alert":
@@ -56,6 +75,38 @@ func (t Text) Render() (string, error) {
 	text := t.Title
 	if t.Status != "" {
 		text += "\nStatus: " + t.Status
+	}
+	if c := t.Triage; c != nil {
+		if c.Unresolved < 0 || c.Cards < 0 || c.Done < 0 || c.Refused < 0 {
+			return "", errors.New("notify: negative triage count")
+		}
+		text += fmt.Sprintf("\nNew cards: %d\nActions done: %d\nActions refused: %d", c.Cards, c.Done, c.Refused)
+		if c.Unresolved > 0 {
+			text += fmt.Sprintf("\nCards awaiting verification: %d", c.Unresolved)
+		}
+		if len(c.PRs) > 4 || len(c.Applied) > 5 || len(c.Rejected) > 5 {
+			return "", errors.New("notify: too many digest entries")
+		}
+		for _, pr := range c.PRs {
+			if pr <= 0 {
+				return "", errors.New("notify: invalid pull request")
+			}
+			text += fmt.Sprintf("\nhttps://github.com/jomcgi-org/homelab/pull/%d", pr)
+		}
+		for _, group := range []struct {
+			label   string
+			entries []string
+		}{{"Done", c.Applied}, {"Refused", c.Rejected}} {
+			for _, entry := range group.entries {
+				if !actionLine.MatchString(entry) {
+					return "", errors.New("notify: invalid triage action")
+				}
+				text += "\n" + group.label + " " + entry
+			}
+		}
+		if c.Observe {
+			text += "\nDecision requested: review repeated refusals before resuming triage actions."
+		}
 	}
 	if t.Count != 0 {
 		text += fmt.Sprintf("\nCount: %d", t.Count)
@@ -138,7 +189,13 @@ func (c *Client) Notify(ctx context.Context, level string, text Text) error {
 		c.day, c.seen = day, make(map[string]bool)
 	}
 	hash := sha256.Sum256([]byte(text.Key))
-	key := "factory/" + day + "/" + hex.EncodeToString(hash[:])
+	keyDay := day
+	if !text.KeyDate.IsZero() {
+		keyDay = text.KeyDate.UTC().Format("2006-01-02")
+	} else if text.Delivery != nil {
+		keyDay = text.Delivery.Day
+	}
+	key := "factory/" + keyDay + "/" + hex.EncodeToString(hash[:])
 	if c.seen[key] {
 		return nil
 	}

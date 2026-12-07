@@ -43,6 +43,9 @@ spec:
             - name: cgroup
               mountPath: /host/cgroup
               readOnly: true
+            - name: cleanup
+              mountPath: /cleanup
+              readOnly: true
             - name: app
               mountPath: /app
               readOnly: true
@@ -55,6 +58,10 @@ spec:
           hostPath:
             path: /sys/fs/cgroup
             type: Directory
+        - name: cleanup
+          hostPath:
+            path: /var/lib/claude-scratch-gc
+            type: DirectoryOrCreate
         - name: app
           configMap:
             name: ate-exporter

@@ -117,7 +117,7 @@ func (a *issueAPI) IssueAuthor(context.Context, int64) (string, error) {
 	return a.author, nil
 }
 
-func (a *issueAPI) IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error) {
+func (a *issueAPI) IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error) {
 	if a.fail == "history" {
 		return nil, errors.New("private API failure body")
 	}
@@ -363,8 +363,8 @@ func TestEngineRetriesFailedIssueReadOnTheSameHead(t *testing.T) {
 	if c == nil || c.Conclusion != ConclusionFailure || !issuesPending(&github.CheckRun{Text: c.Text}) {
 		t.Fatal("missing evidence did not hold the head")
 	}
-	// The wait names the failed read, and its marker keeps the connector from starting a revision round.
-	if !strings.Contains(c.Summary, "`itsaplan:unverified:issue`: The referenced issue could not be read") || !strings.Contains(c.Summary, gateOnlyMarker) {
+	// The wait names the failed read, and its marker keeps the connector from starting a revision round without asking a person.
+	if !strings.Contains(c.Summary, "`itsaplan:unverified:issue`: The referenced issue could not be read") || !strings.Contains(c.Summary, reviewRetryMarker) || strings.Contains(c.Summary, gateOnlyMarker) {
 		t.Fatalf("wait summary = %q", c.Summary)
 	}
 	for range 2 {

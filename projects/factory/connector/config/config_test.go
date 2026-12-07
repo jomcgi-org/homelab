@@ -58,6 +58,20 @@ func TestLoadRequiresTheControllersAuthority(t *testing.T) {
 	}
 }
 
+func TestArmProvider(t *testing.T) {
+	input := sample + "    arms:\n      - name: trial\n"
+	f, err := Parse([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Bindings[0].Arms[0].Provider; got != "codex" {
+		t.Fatalf("default provider = %q", got)
+	}
+	if _, err := Parse([]byte(input + "        provider: unknown\n")); err == nil {
+		t.Fatal("accepted unknown provider")
+	}
+}
+
 func TestParseAppliesDefaults(t *testing.T) {
 	f, err := Parse([]byte(sample))
 	if err != nil {
@@ -511,6 +525,37 @@ recoveryAutoAttest:
 		strings.Replace(good, "http://prometheus.prometheus.svc:9090", "https://prometheus.example.com", 1),
 		strings.Replace(good, "tries: 5", "tries: 0", 1),
 		strings.Replace(good, "interval: 5m", "interval: 10s", 1),
+	} {
+		if _, err := Parse([]byte(sample + bad)); err == nil {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}
+
+func TestParseHoldArbiter(t *testing.T) {
+	const good = `
+holdArbiter:
+  kagentNamespace: factory-arbiter
+  kagentAgent: arbiter
+  timeout: 15m
+`
+	f, err := Parse([]byte(sample + good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := f.HoldArbiter; a == nil || a.KagentNamespace != "factory-arbiter" || a.KagentAgent != "arbiter" || a.Timeout != Duration(15*time.Minute) {
+		t.Fatalf("holdArbiter = %+v", a)
+	}
+	if f, err := Parse([]byte(sample)); err != nil || f.HoldArbiter != nil {
+		t.Fatalf("no holdArbiter key = %+v, %v", f.HoldArbiter, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "kagentNamespace: factory-arbiter", "kagentNamespace: Factory_Arbiter", 1),
+		strings.Replace(good, "  kagentAgent: arbiter\n", "", 1),
+		strings.Replace(good, "timeout: 15m", "timeout: 10s", 1),
+		strings.Replace(good, "timeout: 15m", "timeout: 3h", 1),
+		good + "  maxInFlight: 11\n",
+		good + "  maxInFlight: -1\n",
 	} {
 		if _, err := Parse([]byte(sample + bad)); err == nil {
 			t.Errorf("accepted:\n%s", bad)

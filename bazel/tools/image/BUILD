@@ -7,7 +7,6 @@ load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
-load(":go_tools_tar.bzl", "go_tools_tar")
 load(":multitool_tar.bzl", "multitool_tar")
 load(":node_tar.bzl", "node_tar")
 load(":python_tar.bzl", "python_tar")
@@ -40,16 +39,6 @@ multitool_tar(
         "shellcheck",
         "shfmt",
     ],
-)
-
-# Build repository-owned commands once for each target platform. rules_go's
-# goos/goarch attributes cross-compile without moving nogo off its native
-# executor, and each resulting layer stays aligned with its image manifest.
-go_tools_tar(
-    name = "source_tools_tar",
-    tools = {
-        "hf2oci": "//bazel/tools/hf2oci/cmd/hf2oci:hf2oci_lib",
-    },
 )
 
 # Per-platform Node.js binary tars.
@@ -90,7 +79,7 @@ genrule(
 # NODE_PATH so require("prettier-plugin-svelte") from the repo config resolves
 # without a full workspace node_modules tree (bootstrap / ci lint path). The
 # wrapper derives the extraction root from argv[0], so it works
-# from ~/.cache/homelab-tools rather than assuming installation at /.
+# from ~/.cache/homelab-tools-v2 rather than assuming installation at /.
 # intentional multi-package node_modules for PATH prettier plugins
 genrule(
     name = "prettier_tar",
@@ -131,7 +120,7 @@ genrule(
         cat > "$$WORK/usr/bin/prettier" << 'WRAPPER'
 #!/usr/bin/env bash
 # Resolve the extraction root from argv[0] so this
-# works from ~/.cache/homelab-tools as well as from an image rooted at /.
+# works from ~/.cache/homelab-tools-v2 as well as from an image rooted at /.
 ROOT="$$(cd "$$(dirname "$$0")/../.." && pwd)"
 # Ensure plugins packaged next to prettier resolve from any config require().
 export NODE_PATH="$$ROOT/usr/local/lib/node_modules$${NODE_PATH:+:$$NODE_PATH}"
@@ -179,7 +168,6 @@ oci_image(
     os = "linux",
     tars = [
         ":tools_tar_linux_amd64",
-        ":source_tools_tar_linux_amd64",
         ":node_tar_linux_amd64",
         ":python_tar_linux_amd64",
         ":pnpm_tar",
@@ -193,7 +181,6 @@ oci_image(
     os = "linux",
     tars = [
         ":tools_tar_linux_arm64",
-        ":source_tools_tar_linux_arm64",
         ":node_tar_linux_arm64",
         ":python_tar_linux_arm64",
         ":pnpm_tar",
@@ -207,7 +194,6 @@ oci_image(
     os = "darwin",
     tars = [
         ":tools_tar_darwin_arm64",
-        ":source_tools_tar_darwin_arm64",
         ":node_tar_darwin_arm64",
         ":python_tar_darwin_arm64",
         ":pnpm_tar",
@@ -275,9 +261,6 @@ py_test(
         ":node_tar_linux_amd64",
         ":node_tar_linux_arm64",
         ":prettier_tar",
-        ":source_tools_tar_darwin_arm64",
-        ":source_tools_tar_linux_amd64",
-        ":source_tools_tar_linux_arm64",
         ":tools_tar_darwin_arm64",
         ":tools_tar_linux_amd64",
         ":tools_tar_linux_arm64",
@@ -294,7 +277,6 @@ py_test(
     data = [
         ":node_tar_linux_arm64",
         ":prettier_tar",
-        ":source_tools_tar_linux_arm64",
         ":tools_tar_linux_arm64",
     ],
     env = {"TOOLS_IMAGE_RUNTIME_PLATFORM": "linux_arm64"},
@@ -312,7 +294,6 @@ py_test(
     data = [
         ":node_tar_darwin_arm64",
         ":prettier_tar",
-        ":source_tools_tar_darwin_arm64",
         ":tools_tar_darwin_arm64",
     ],
     env = {"TOOLS_IMAGE_RUNTIME_PLATFORM": "darwin_arm64"},
@@ -321,16 +302,6 @@ py_test(
         "@platforms//os:macos",
     ],
     deps = ["@pip//pytest"],
-)
-
-bzl_library(
-    name = "go_tools_tar",
-    srcs = ["go_tools_tar.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "@aspect_bazel_lib//lib:tar",
-        "@rules_go//go:def",
-    ],
 )
 
 bzl_library(

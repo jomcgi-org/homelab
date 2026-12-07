@@ -79,7 +79,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 automountServiceAccountToken: false
 ---
-# One worker: one session at a time.
+# One worker per session at a time (values.worker.replicas, default 1).
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
@@ -92,7 +92,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: 1
+  replicas: {{ $v.worker.replicas | default 1 | int }}
   workerImage: {{ $.Values.workers.image | quote }}
   sandboxClasses:
     - name: gvisor

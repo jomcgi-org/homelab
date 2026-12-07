@@ -106,6 +106,33 @@ func TestGoalCheckActivationStagedCriterion(t *testing.T) {
 	}
 }
 
+func TestGoalCheckSwitchlessBackfill(t *testing.T) {
+	const step = "After rollout the operator runs backfill-history and checks that zero records have a missing status."
+	h, api := issueHarness(t)
+	withComments(h)
+	api.issue.Description = "Done when:\n1. Backfill historical records after the new status column rolls out."
+	h.gh.withLock(func() {
+		pr := h.gh.prs[7]
+		pr.Commits[0].Commit.Message = "fix(history): fill missing statuses\n\nRefs HOME-58\n\nActivation: " + step
+		pr.Files = []github.PullRequestFile{{Path: "bin/backfill-history", Status: "added", Additions: 1, Patch: "+psql -c \"UPDATE history SET status='archived' WHERE status IS NULL\""}}
+	})
+	h.k.goal = goalReply(`{"criteria":[{"criterion":1,"verdict":"after_rollout"}],"overall":"after_rollout"}`)
+	r := maps.Clone(passing)
+	r["activation"] = step
+	e, ctx, _ := h.start()
+	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, r))
+	e.Wait()
+	texts := goalTexts(h)
+	if len(texts) == 0 || !strings.Contains(texts[0], "Backfill historical records after the new status column rolls out.") || !strings.Contains(texts[0], step) ||
+		!strings.Contains(texts[0], "judge that stage from the issue and the tree") || !strings.Contains(texts[0], "the step turns that switch on") {
+		t.Fatal("goal review did not receive the switchless staging rule and head step")
+	}
+	st, _ := LoadState(h.gh.check(shaA).Text)
+	if st.Goal == nil || st.Goal.Overall != goalLive || len(st.Blocking) != 0 {
+		t.Fatalf("backfill review: goal=%+v blocking=%+v", st.Goal, st.Blocking)
+	}
+}
+
 // HOME-757: an earlier answer carries forward only to a head with the same
 // Activation step. An added, changed or removed step drops it, so the goal
 // check judges every criterion again.

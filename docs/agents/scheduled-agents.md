@@ -279,12 +279,12 @@ authority text must link Joe's decision and receives the existing human gate.
 
 ### 4. Check state machines and hostile parsers
 
-Use one weekly analyst for new counterexamples and risk-weighted coverage
-gaps. The Fable reliability job owns this role on its own actor and model
-([invariant agents](invariant-agents.md), HOME-1442). It reads pinned
-main, test/model inventory, minimized failing corpora, sanitized state
-snapshots, incidents, alerts, failed deliveries and conform divergences. It
-gets no production execution tools.
+The [`state-machines` schedule](../../projects/factory/deploy/values.yaml)
+reviews pinned main every Thursday at 03:00 UTC for new counterexamples
+and coverage gaps in connector changes. It reads CI results and has no
+production execution tools. Only the isolated runner executes the
+20-minute large bound. The separate [Fable reliability job](invariant-agents.md)
+reviews the week's reliability evidence.
 The connector and reviewer defects above justify the initial scope.
 Existing regression tests already cover many individual failures; extend
 their sequences rather than proposing a rewrite
@@ -320,8 +320,9 @@ only for a novel failing case or a changed risky surface lacking coverage.
 Production snapshots can detect a violation; they cannot prove a temporal
 property. Missing traces or inconsistent capture epochs are inconclusive.
 
-Fingerprint `invariant:<subsystem>:<invariant-id>:<cause>`; two proposals
-with replayable seeds or an exact coverage gap. Success requires a reproducer
+Record `invariant:<subsystem>:<invariant-id>:<cause>` in the proposal body.
+Encode the same values as `homelab:invariants:<subsystem>/<invariant-id>:<cause>`
+in the connector fingerprint field. Propose at most two items with replayable seeds or an exact coverage gap. Success requires a reproducer
 and an accepted CI regression or model invariant. Stop the analyst after
 four runs with neither; retain CI. Prerequisites beyond #7935 are the
 remaining models, fuzz/property harnesses, redacted state collector and

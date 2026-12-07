@@ -58,6 +58,7 @@
     "name": "Planner scheduling and circuit breaker",
     "owner_paths": [
       "projects/factory/connector/dispatch/planner.go",
+      "projects/factory/connector/dispatch/planner_runs.go",
       "projects/factory/connector/store/planner.go",
       "projects/factory/connector/planner"
     ],
@@ -250,6 +251,16 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1572"
   },
   {
+    "name": "Dependency admission (Start on merge)",
+    "owner_paths": [
+      "projects/factory/connector/dispatch/admission.go",
+      "projects/factory/connector/dispatch/admission_activation.go"
+    ],
+    "spec": "projects/factory/connector/specs/admission/admission.tla",
+    "simulation": "projects/factory/connector/dispatch/admission_replay_test.go",
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1741"
+  },
+  {
     "name": "Review round classes",
     "owner_paths": [
       "projects/factory/reviewer/review/rounds.go",
@@ -258,6 +269,13 @@
     "spec": "projects/factory/reviewer/specs/review_rounds.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1519"
+  },
+  {
+    "name": "Review start order",
+    "owner_paths": ["projects/factory/reviewer/review/engine.go"],
+    "spec": "projects/factory/reviewer/specs/review_start.tla",
+    "simulation": null,
+    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1728"
   },
   {
     "name": "INTSEC finding sync and secret alert outbox",

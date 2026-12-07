@@ -2,6 +2,16 @@ load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+exports_files(
+    ["files/discovery_candidate.py"],
+    visibility = ["//projects/factory/push-guard:__pkg__"],
+)
+
+exports_files(
+    ["files/push-discovery.json"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+)
+
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
@@ -255,6 +265,9 @@ py_test(
     data = [
         "Chart.lock",
         "Chart.yaml",
+        "coder.acceptance.txt",
+        "planner.acceptance.txt",
+        "triage.acceptance.txt",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/chart/configcheck",
@@ -264,6 +277,7 @@ py_test(
         "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
+        "@nodejs_linux_amd64//:node_bin",
     ] + glob([
         "charts/**",
         "crds/**",
@@ -273,6 +287,7 @@ py_test(
     env = {
         "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
@@ -333,6 +348,58 @@ py_test(
         ":render_helper",
         "@pip//pytest",
         "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "binding_credentials_test",
+    srcs = ["binding_credentials_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "broker_admission_test",
+    srcs = ["broker_admission_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pytest",
     ],
 )
 
@@ -490,4 +557,37 @@ py_test(
 exports_files(
     ["templates/semgrep-sync.yaml"],
     visibility = ["//projects/home-cluster/platform/onepassword:__pkg__"],
+)
+
+exports_files(
+    ["files/leaderboard.sql"],
+    visibility = ["//projects/factory/tests/itsaplan:__pkg__"],
+)
+
+py_test(
+    name = "broker_ingress_test",
+    srcs = ["broker_ingress_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "//projects/home-cluster/platform/prometheus/resources:scrape-ingress.yaml",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

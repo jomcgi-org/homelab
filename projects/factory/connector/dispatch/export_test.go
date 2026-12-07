@@ -8,6 +8,11 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
+// EnqueueComment queues an issue comment under an outbox key.
+func EnqueueComment(ctx context.Context, st *store.Store, key string, issueID int64, body string) error {
+	return st.Enqueue(ctx, st.DB, store.OutboxComment, key, 0, "", commentPayload{IssueID: issueID, Body: body})
+}
+
 // HandlePlannerClaim hands a claimed itsaplan run to planner admission.
 func (e *Engine) HandlePlannerClaim(ctx context.Context, run *itsaplan.Run) error {
 	return e.handlePlannerClaim(ctx, run)
@@ -50,7 +55,7 @@ func (e *Engine) ConsumePlannerResultOffline(ctx context.Context) error {
 const OutboxMaxTries = outboxMaxTries
 
 // ActivationVerdictBrief is the verdict contract sent to activation workers.
-const ActivationVerdictBrief = activationVerdictBrief
+const ActivationVerdictBrief = activationBrief
 
 // ApplyTriageDelivery runs pending grant_round and recut actions (HOME-566).
 func (e *Engine) ApplyTriageDelivery(ctx context.Context) error { return e.applyTriageDelivery(ctx) }
@@ -71,3 +76,6 @@ func (e *Engine) FinishAdmission() error {
 	e.admissionDone = nil
 	return err
 }
+
+// ApplyTriageDelegate runs pending delegate actions (HOME-1634).
+func (e *Engine) ApplyTriageDelegate(ctx context.Context) error { return e.applyTriageDelegate(ctx) }

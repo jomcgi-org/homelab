@@ -1,0 +1,13 @@
+{
+  "graph": "max(factory_connector_session_deletes_refused{job=\"factory-connector\"})",
+  "check": "max(factory_connector_session_deletes_refused{job=\"factory-connector\"})",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Read the connector's 'sessions' phase errors, then the ate-api-server DeleteActor error for one session.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+    }
+  ]
+}

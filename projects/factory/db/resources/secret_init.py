@@ -24,6 +24,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+from urllib.parse import urlunsplit
 
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 API = "https://{}:{}".format(
@@ -161,6 +163,12 @@ LOGINS = [
         "factory-discord",
         "discord-sql-1512814732392927463-db",
     ),
+    (
+        "factory-db-discord-sql-1579434484175208529-login",
+        "factory_discord_sql_1579434484175208529",
+        "factory-discord",
+        "discord-sql-1579434484175208529-db",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -180,6 +188,7 @@ DATABASES = {
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
     "factory_discord_sql_1512814732392927463": "factory_discord_archive",
+    "factory_discord_sql_1579434484175208529": "factory_discord_archive",
 }
 
 
@@ -190,7 +199,9 @@ def call(method, path, body=None):
         data=None if body is None else json.dumps(body).encode(),
         headers={
             "Authorization": f"Bearer {TOKEN}",
-            "Content-Type": "application/json",
+            "Content-Type": "application/apply-patch+yaml"
+            if method == "PATCH"
+            else "application/json",
         },
     )
     try:
@@ -267,14 +278,24 @@ def wait_for_key():
     """Return once garage-init has written factory-db's Garage key."""
     while True:
         data = get(S3).get("data") or {}
-        if "AWS_SECRET_ACCESS_KEY" in data:
+        if "AWS_SECRET_ACCESS_KEY" in data and data.get("BUCKET"):
             print(f"{NAMESPACE}/{S3} has a key")
-            return
+            return unb64(data["BUCKET"])
         print(
             f"waiting for garage-init (CronJob garage/garage-bootstrap, every "
             f"10 minutes) to fill {NAMESPACE}/{S3}"
         )
         time.sleep(15)
+
+
+def ensure_store(bucket):
+    store = json.loads(Path(__file__).with_name("store.json").read_text())
+    store["spec"]["configuration"]["destinationPath"] = urlunsplit(
+        ("s3", bucket, "/", "", "")
+    )
+    collection = f"/apis/barmancloud.cnpg.io/v1/namespaces/{NAMESPACE}/objectstores"
+    path = f"{collection}/{store['metadata']['name']}"
+    call("PATCH", path + "?fieldManager=factory-db-init", store)
 
 
 def write_connections(passwords):
@@ -295,7 +316,7 @@ def write_connections(passwords):
 def main(mode):
     passwords = ensure_logins()
     if mode == "init":
-        wait_for_key()
+        ensure_store(wait_for_key())
     elif mode == "connections":
         write_connections(passwords)
     else:

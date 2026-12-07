@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 func (c *Client) Project(ctx context.Context, key string) (*Project, error) {
@@ -39,4 +40,10 @@ func (c *Client) StartDeferred(ctx context.Context, id int64, request DeferredRe
 	var out DeferredReceipt
 	err := c.do(ctx, c.Coordinator, http.MethodPost, "/issues/"+strconv.FormatInt(id, 10)+"/factory-deferred-start", request, &out)
 	return &out, err
+}
+
+func (c *Client) CompletedBefore(ctx context.Context, end time.Time) ([]Issue, error) {
+	var out []Issue
+	err := c.do(ctx, c.Coordinator, http.MethodGet, "/projects/HOME/factory-completed?end="+url.QueryEscape(end.UTC().Format(time.RFC3339Nano)), nil, &out)
+	return out, err
 }

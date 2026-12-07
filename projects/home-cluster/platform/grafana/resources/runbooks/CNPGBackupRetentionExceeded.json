@@ -1,0 +1,13 @@
+{
+  "graph": "(time() - min by (namespace, cluster) (cnpg_collector_first_recoverability_point{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster} > 0)) / 86400",
+  "check": "count(((time() - min by (namespace, cluster) (cnpg_collector_first_recoverability_point{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster,cluster=\"kagent-pg\"} > 0)) / 86400 > 3) or ((time() - min by (namespace, cluster) (cnpg_collector_first_recoverability_point{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster,cluster=~\"factory-db|authentik-pg|grimoire\"} > 0)) / 86400 > 5)) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Check the latest scheduled backup for the named cluster. For kagent-pg,\npruning follows the 02:30 UTC backup. Inspect the backup logs for retention\ncleanup errors and confirm the configured recovery window (1 day for\nkagent-pg, 3 days for factory-db, authentik-pg and grimoire). After the next\nsuccessful backup and prune, confirm the first recoverability point advances\nin Prometheus and the alert clears.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#cnpgbackupretentionexceeded"
+    }
+  ]
+}

@@ -11,7 +11,7 @@ The request contains Channel (homelab), Level (info, warn or error), and Text
 with Key, Title and optional Status, Count and canonical Link. Both ends validate
 the fixed vocabulary. Discord receives a Components V2 post with mentions
 disabled, a stable nonce for short-window retry deduplication and a `ref` line
-with that nonce. Before it posts, the bridge reads the channel's messages from
+with that nonce. For ordinary notices, the bridge reads the channel's messages from
 the start of the UTC day (at most 1,000) and skips a key that Bosun already
 posted there. The record is the channel itself, so a same-day restart of either
 workload posts nothing new. Bosun needs View Channel and Read Message History in
@@ -23,6 +23,25 @@ This path ships off: the deploy values set neither the channel nor
 `connector.notify.enabled`. Agent sessions have no notify tool: the hub's
 `monolith-agent-notify` went with the hub (HOME-262). HOME-228 tracks an
 entry point for them on the bridge.
+
+## Daily delivery retrospective
+
+Each retrospective covers the 24 hours up to the scheduled 00:35 UTC cutoff.
+Consecutive reports share a boundary even when the connector claims a run late.
+The connector supplies merged PR titles and HOME issues with a recorded transition into a completed column
+during that window, including issues later reopened or archived. It freezes these records for retries and resolves links
+from their positions in that snapshot. The agent supplies project names and short
+outcome sentences. A merge or Done transition alone provides no rollout evidence.
+The post includes the current count of Todo issues assigned to Joe without a delegate,
+a link to the first such issue (otherwise the HOME board), and up to ten overridden
+decisions by HOME key. A day without merges uses one summary line. On retry the bridge searches for the report marker back to the report date, including across UTC midnight. A failed or timed-out history read leaves the send pending. The connector saves the validated report when it processes the planner result. It retries delivery separately with the original report date, so a channel outage leaves the next daily run eligible.
+
+After the compatible chart is published and pinned, enable the notify sink after provisioning the channel and credential described above.
+Enabling notify transfers the 00:35 UTC slot from Delivery Health to the retrospective.
+Check the startup smoke post and the next scheduled retrospective in the same channel.
+After verifying the retrospective, disable connector.triageDigestWebhook.enabled through GitOps, remove the corresponding webhook exception from REVIEW.md in that change, and check that the next day has only the retrospective.
+For rollback, restore its review exception if removed, enable the legacy webhook and disable notify in the same GitOps change as the pin rollback. The older chart receives no retrospective cron or prompt. Reverting restores the old webhook path and preserves HOME-386 audit comments and
+previously delivered Discord messages.
 
 A sustained itsaplan outage reaches Discord without this path: the
 `FactoryItsaplanOutage` Prometheus alert reads the connector's

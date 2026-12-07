@@ -57,6 +57,12 @@ for arg in "$@"; do
 		labels="${arg#set(}"
 		labels="${labels%)}"
 		labels="${labels//\"/}"
+		if [[ "$arg" == *'"//p:notes.md"'* ]]; then
+			echo "${PROBE_TIMESTAMP:-}ERROR: Skipping '//p:notes.md': no such target '//p:notes.md': target 'notes.md' not declared in package 'p'; however, a source file of this name exists." >&2
+			echo "${PROBE_TIMESTAMP:-}WARNING: --keep_going specified, ignoring errors. Results may be inaccurate" >&2
+			[[ -z "${BROKEN_PACKAGE:-}" ]] || echo "${PROBE_TIMESTAMP:-}ERROR: error loading package 'p'" >&2
+			exit 3
+		fi
 		[[ -n "$labels" ]] && printf '%s\n' $labels
 		exit "${BAZEL_SET_EXIT:-0}"
 	elif [[ "$arg" == *"rdeps("* ]]; then
@@ -95,14 +101,16 @@ run_test() {
 
 	local out="$TMP/$name.out" err="$TMP/$name.err" log="$TMP/$name.log"
 	rm -f "$log"
-	if BAZEL="$FAKE_BAZEL" BAZEL_LOG_FILE="$log" "$SCRIPT" "origin/main" "HEAD" >"$out" 2>"$err"; then
-		check_$name "$out" "$err" "$log"
+	local rc=0
+	BAZEL="$FAKE_BAZEL" BAZEL_LOG_FILE="$log" "$SCRIPT" "origin/main" "HEAD" >"$out" 2>"$err" || rc=$?
+	if [[ "$name" != broken_probe && $rc -ne 0 ]]; then
+		fail "$name" "unexpected exit $rc"
 	else
-		check_$name "$out" "$err" "$log"
+		check_$name "$out" "$err" "$log" "$rc"
 	fi
 }
 
-# Test 1: BUILD file is fallback
+# Test 1: a package BUILD file maps to every target in its package
 setup_build_chg() {
 	mkdir -p p
 	echo "" >p/BUILD
@@ -113,7 +121,76 @@ setup_build_chg() {
 }
 
 check_build_chg() {
-	[[ "$(cat "$1")" == "//..." ]] && pass "BUILD_fallback" || fail "BUILD_fallback" "$(cat "$1")"
+	if [[ "$(cat "$1")" == "//..." ]]; then
+		fail "BUILD_package" "fell back to //..."
+	elif ! grep -q 'rdeps(.*set("//p:\*" ))' "$3"; then
+		fail "BUILD_package" "rdeps query lacks //p:*: $(cat "$3")"
+	elif grep -q '^set(' "$3"; then
+		fail "BUILD_package" "probed a package pattern: $(cat "$3")"
+	elif ! grep -Fxq '//p:all' "$1"; then
+		fail "BUILD_package" "edited package not built: $(cat "$1")"
+	else
+		pass "BUILD_package"
+	fi
+}
+
+# A moved BUILD file dissolves its old package: git must not pair it as a
+# rename, so the deleted-file fallback runs the full suite.
+setup_moved_build() {
+	mkdir -p a/p a/q
+	echo "" >a/BUILD
+	echo "" >a/p/BUILD
+	echo "x" >a/p/lib.py
+	git add .
+	git commit -q -m "base"
+	git branch origin/main
+	git mv a/p/BUILD a/q/BUILD
+	git commit -q -m "move"
+}
+check_moved_build() {
+	[[ "$(cat "$1")" == "//..." ]] && pass "moved_BUILD_fallback" || fail "moved_BUILD_fallback" "$(cat "$1")"
+}
+
+# The root BUILD file holds directives for every package: still the full gate
+setup_root_build_chg() {
+	echo "" >BUILD
+	git add .
+	git commit -q -m "base"
+	git branch origin/main
+	echo "x" >BUILD
+}
+check_root_build_chg() {
+	[[ "$(cat "$1")" == "//..." ]] && pass "root_BUILD_fallback" || fail "root_BUILD_fallback" "$(cat "$1")"
+}
+
+# A new package takes files from its parent, so both packages are queried
+setup_new_package() {
+	mkdir -p a/b
+	echo "" >a/BUILD
+	echo "x" >a/b/lib.py
+	git add .
+	git commit -q -m "base"
+	git branch origin/main
+	echo "" >a/b/BUILD
+	git add a/b/BUILD
+}
+check_new_package() {
+	if grep 'rdeps(' "$3" | grep -qF '"//a:*"' && grep 'rdeps(' "$3" | grep -qF '"//a/b:*"'; then
+		pass "new_package"
+	else
+		fail "new_package" "$(cat "$3")"
+	fi
+}
+
+# A BUILD edit that breaks a dependent package must not drop its tests
+setup_build_load_error() {
+	setup_build_chg
+	echo "//p:p_test" >"$TMP/build_load_error.rdeps"
+	export BAZEL_RDEPS_OUTPUT="$TMP/build_load_error.rdeps" BAZEL_RDEPS_EXIT=3
+}
+check_build_load_error() {
+	unset BAZEL_RDEPS_OUTPUT BAZEL_RDEPS_EXIT
+	[[ "$(cat "$1")" == "//..." ]] && pass "build_load_error" || fail "build_load_error" "$(cat "$1")"
 }
 
 setup_new_shell_script() {
@@ -439,8 +516,37 @@ check_no_change() {
 	[[ -z "$(cat "$1")" ]] && pass "no_changes" || fail "no_changes" "expected empty"
 }
 
+setup_unowned() {
+	setup_no_change
+	touch p/notes.md
+}
+
+check_unowned() {
+	if [[ ! -s "$1" ]] && ! grep -Eq 'ERROR:|--keep_going specified' "$2" && grep -q '1 files not referenced' "$2"; then
+		pass unowned
+	else
+		fail unowned "$(cat "$2")"
+	fi
+}
+
+check_broken_probe() {
+	if [[ $4 -eq 3 ]] && grep -q "ERROR: error loading package" "$2"; then
+		pass broken_probe
+	else
+		fail broken_probe "exit $4: $(cat "$2")"
+	fi
+}
+
 echo "--- Running affected-targets.sh tests ---"
+run_test unowned setup_unowned
+PROBE_TIMESTAMP='(12:34:56) ' run_test unowned setup_unowned
+BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
+PROBE_TIMESTAMP='(12:34:56) ' BROKEN_PACKAGE=1 run_test broken_probe setup_unowned
 run_test "build_chg" "setup_build_chg"
+run_test "root_build_chg" "setup_root_build_chg"
+run_test "moved_build" "setup_moved_build"
+run_test "new_package" "setup_new_package"
+run_test "build_load_error" "setup_build_load_error"
 run_test "new_shell_script" "setup_new_shell_script"
 run_test "root_label" "setup_root_label"
 run_test "deleted" "setup_deleted"

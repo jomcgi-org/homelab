@@ -59,3 +59,18 @@ def test_a_pod_without_leaves_keeps_its_counters_until_it_goes(tmp_path: Path) -
     assert f'pod_uid="{UID}"' in sandboxes.collect()
     shutil.rmtree(tmp_path / "kubepods.slice")
     assert sandboxes.collect() == ""
+
+
+def test_service_failure_overrides_previous_worker_success(tmp_path):
+    previous = (
+        "claude_scratch_removed_sessions 2\n"
+        "claude_scratch_freed_bytes 100\n"
+        "claude_scratch_cleanup_failed 0\n"
+    )
+    marker = tmp_path / "service-failed"
+    marker.touch()
+    assert ate_exporter.scratch_metrics(tmp_path) == "claude_scratch_cleanup_failed 1\n"
+    (tmp_path / "cleanup.prom").write_text(previous)
+    assert ate_exporter.scratch_metrics(tmp_path) == "claude_scratch_cleanup_failed 1\n"
+    marker.unlink()
+    assert ate_exporter.scratch_metrics(tmp_path) == previous

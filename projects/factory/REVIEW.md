@@ -134,9 +134,15 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   count. A path under a `templates/` directory, a head with docs and test
   paths together, and an empty or cut file list get no class. PR text,
   labels, commits and branch names never set it. The overall goal finding,
-  an unavailable goal check, the code review and the human gate block on
-  every head (`TestGoalClassFromPathsAndTrustedTitle`,
-  `TestGoalClassDecidesTheCheckAndItsWording`).
+  the code review and the human gate block on every head
+  (`TestGoalClassFromPathsAndTrustedTitle`,
+  `TestGoalClassDecidesTheCheckAndItsWording`). When the goal check is
+  unavailable and human gates are a head's only blockers, the service holds
+  the head and reviews it again, up to three times, and starts no revision
+  round. Then the unavailable finding is low and optional on every head: it
+  shows on the check but does not block, because no code change clears it
+  (`TestUnavailableGoalHoldsAndRetriesTheHead`, HOME-1793; Joe's decision
+  on 2026-12-05).
 - **Homelab repository reads.** This proposed exception requires Joe’s approval of the
   exact PR head. With the compatible chart and connector image, the reviewed
   homelab opt-in binds the coder and reviewer to `/repository/mcp`. Verify each actor JWT
@@ -228,12 +234,18 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   schedule's config sets the highest disposition: delegated fix, Joe task or
   Backlog. The planner can only lower it. Digests and alerts leave the
   cluster only through the notify sink (HOME-51), with titles, links and
-  fixed fields. Two exceptions
-  ([Joe's decision 2026-11-30, in session](https://github.com/jomcgi-org/homelab/pull/8878#issuecomment-7291821548)):
-  the triage digest with an applied priority override goes through the
-  alerts Discord webhook, with its summary and the planner's override
-  reason, labelled as triage's reason, escaped and clipped, with mentions
-  and link previews off. A note decision that Joe confirmed with ✅ may post
+  fixed fields. In the daily delivery retrospective the scheduled agent supplies
+  bounded, single-line project names and outcomes. The connector resolves every
+  item link from the recorded window and the notify bridge validates the fields
+  and suppresses mentions
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1791#comment-27185)).
+  During cutover, the triage digest with an applied priority override may use
+  the alerts Discord webhook while `connector.triageDigestWebhook.enabled` is true. Its summary and override reason are escaped and clipped, the reason
+  is labelled as triage’s reason, and mentions and link previews are off
+  ([decision](https://github.com/jomcgi-org/homelab/pull/8878#issuecomment-7291821548)).
+  After the delivery owner verifies the retrospective, remove this exception
+  in the change that disables the webhook.
+  A note decision that Joe confirmed with ✅ may post
   the Bosun request row's text as the issue comment; an edit between the
   proposal and the ✅ is accepted risk
   ([decision](https://github.com/jomcgi-org/homelab/pull/8878#issuecomment-7294348985)).

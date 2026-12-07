@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - upstream/barman-install.yaml
+  - network-policy.yaml
+
+images:
+  - name: ghcr.io/cloudnative-pg/plugin-barman-cloud
+    digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+
+patches:
+  - target:
+      kind: CustomResourceDefinition
+      name: objectstores.barmancloud.cnpg.io
+    patch: |-
+      - op: add
+        path: /metadata/annotations/argocd.argoproj.io~1sync-options
+        value: Prune=false,Delete=false
+  - target:
+      kind: Secret
+      name: plugin-barman-cloud-5kkd8f288d
+    patch: |-
+      - op: replace
+        path: /data/SIDECAR_IMAGE
+        value: Z2hjci5pby9jbG91ZG5hdGl2ZS1wZy9wbHVnaW4tYmFybWFuLWNsb3VkLXNpZGVjYXJAc2hhMjU2OmM2NjkyNTllMjBlZDFlMTFmYWQ4MjFmNzM1YzM5NmMxOWQ5Mjk5ODVhYTA1Yjk1NDRiMTNlY2M4YjVhMzg2ZDA=
+  - target:
+      kind: ClusterRole
+      name: plugin-barman-cloud
+    patch: |-
+      - op: test
+        path: /rules/0/resources
+        value: [secrets]
+      - op: remove
+        path: /rules/0
+      - op: test
+        path: /rules/5/resources
+        value: [rolebindings, roles]
+      - op: replace
+        path: /rules/5/verbs
+        value: [get, list, watch]

@@ -177,6 +177,15 @@ func (e *Engine) replayComment(ctx context.Context, b *Binding, pr github.PullRe
 	retry := e.resolveRetries[key]
 	due := retry != nil && retry.run == run.ID && !retry.blocked(e.cfg.Now())
 	e.commentQueueMu.Unlock()
+	if queued {
+		e.arb.mu.Lock()
+		rendered := e.arb.renderedApproval[arbiterHead{key, pr.HeadSHA}]
+		e.arb.mu.Unlock()
+		if rendered != "" {
+			current, _ := e.effectiveDecision(ctx, ArbiterAllow)
+			queued = current == rendered
+		}
+	}
 	if queued && !due {
 		return
 	}

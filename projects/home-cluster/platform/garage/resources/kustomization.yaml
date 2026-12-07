@@ -24,6 +24,7 @@ configMapGenerator:
     namespace: garage
     files:
       - garage_init.py
+      - bucket-owners.json
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "-2"

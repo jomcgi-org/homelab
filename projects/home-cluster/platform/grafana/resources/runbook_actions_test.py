@@ -39,7 +39,11 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
                     response = conn.getresponse()
                     assert response.status == 200
                     parser = Forms()
-                    parser.feed(response.read().decode())
+                    page = response.read().decode()
+                    assert "<h2>Current check</h2>" in page
+                    assert "<h2>Past hour</h2>" in page
+                    assert "Live data unavailable" not in page
+                    parser.feed(page)
                     return parser.forms
                 finally:
                     conn.close()
@@ -47,7 +51,8 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
             assert forms("KagentSuspendTimedOut") == [
                 {"method": "get", "action": "/actions/kagent-revert"}
             ]
-            assert forms("NodeDiskFilling") == []
+            for name in app.BOOKS.keys() - {"KagentSuspendTimedOut"}:
+                assert forms(name) == [], name
             available.clear()
             assert forms("KagentSuspendTimedOut") == []
         finally:
@@ -76,3 +81,25 @@ def test_argocd_links_follow_alert_labels(monkeypatch):
             in links
         )
         assert "<script>" not in links
+
+
+def test_worker_wait_queries_keep_failure_filter_on_bare_and_bound_links():
+    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
+    book = app["BOOKS"]["FactoryWorkerWaitNotHolding"]
+    for field in ("graph", "check"):
+        for params, matcher in (
+            ({}, '=~".*"'),
+            ({"outcome": ["unknown"]}, '="unknown"'),
+        ):
+            query = app["bind"](book[field], params)
+            assert 'outcome=~"timeout|unknown"' in query
+            assert "outcome" + matcher in query
+            assert "sum by (outcome)" in query
+
+
+def test_reviewer_github_queries_select_the_linked_binding():
+    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
+    book = app["BOOKS"]["FactoryReviewerGitHubFailing"]
+    for field in ("check", "graph"):
+        assert 'binding=~".*"' in app["bind"](book[field], {})
+        assert 'binding="homelab"' in app["bind"](book[field], {"binding": ["homelab"]})

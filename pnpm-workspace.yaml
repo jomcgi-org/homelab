@@ -1,6 +1,8 @@
 # See https://pnpm.io/pnpm-workspace_yaml
 packages:
   - projects/factory-landing/web
+  - projects/grimoire/web/corpus
+  - projects/grimoire/web/friends
   - projects/jomcgi-site/check
   - projects/jomcgi-site/web
   - projects/jomcgi-site/wrangler

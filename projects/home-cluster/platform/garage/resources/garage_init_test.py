@@ -18,11 +18,11 @@ def authorization():
     return {
         "metadata": {
             "namespace": "garage",
-            "name": INIT.claim_name("public", "mirror-s3"),
+            "name": INIT.claim_name("factory-public", "mirror-s3"),
             "labels": {INIT.CLAIM_LABEL: "true"},
         },
         "data": {
-            "namespace": "public",
+            "namespace": "factory-public",
             "secretName": "mirror-s3",
             "bucket": "factory-public",
             "access": "read",
@@ -50,7 +50,7 @@ def test_discovery_reads_only_protected_authorizations_and_paginates(monkeypatch
 
     monkeypatch.setattr(INIT, "k8s", k8s)
     assert list(INIT.discover_grants()) == [
-        ("factory-public", "public", "mirror-s3", "read")
+        ("factory-public", "factory-public", "mirror-s3", "read")
     ]
     assert len(calls) == 2
 
@@ -92,7 +92,7 @@ def test_invalid_authorization_cannot_reach_grant(monkeypatch, field, value):
 
 def test_consumer_namespace_or_old_labels_cannot_authorize(monkeypatch):
     claim = authorization()
-    claim["metadata"]["namespace"] = "public"
+    claim["metadata"]["namespace"] = "factory-public"
     monkeypatch.setattr(INIT, "k8s", lambda *args: {"items": [claim]})
     with pytest.raises(ValueError, match="invalid Garage authorization"):
         list(INIT.discover_grants())
@@ -104,7 +104,7 @@ def test_consumer_namespace_or_old_labels_cannot_authorize(monkeypatch):
         }
     )
     assert list(INIT.discover_grants()) == [
-        ("factory-public", "public", "mirror-s3", "read")
+        ("factory-public", "factory-public", "mirror-s3", "read")
     ]
 
 
@@ -225,6 +225,16 @@ def test_discovery_rbac_and_garage_ingress():
 
     here = Path(__file__).parent
     bootstrap = list(yaml.safe_load_all((here / "bootstrap.yaml").read_text()))
+    writers = []
+    for doc in bootstrap:
+        if doc and doc["kind"] in ("Job", "CronJob"):
+            spec = doc["spec"]
+            template = spec.get("template") or spec["jobTemplate"]["spec"]["template"]
+            if any(
+                c["command"][-1] == "bootstrap" for c in template["spec"]["containers"]
+            ):
+                writers.append((doc["kind"], spec.get("concurrencyPolicy")))
+    assert writers == [("CronJob", "Forbid")]
     assert not any(
         doc and doc["kind"] in ("ClusterRole", "ClusterRoleBinding")
         for doc in bootstrap
@@ -1262,3 +1272,41 @@ def test_a_six_hour_age_expires_an_old_snapshot_and_keeps_a_new_one(monkeypatch)
         "/ate-snapshots/factory-r-homelab/atespaces/factory-r-homelab/actors/a/old",
     ) in calls
     assert not [c for c in calls if c[0] == "DELETE" and c[1].endswith("/new")]
+
+
+# invariant: PLAT-8
+@pytest.mark.parametrize(
+    "bucket,access",
+    [("hikes-state", "read"), ("factory-public", "write"), ("unknown", "read")],
+)
+def test_owner_policy_denies_claim(monkeypatch, bucket, access):
+    claim = authorization()
+    claim["data"].update(bucket=bucket, access=access)
+    pages = iter(
+        [
+            {"items": [claim], "metadata": {"continue": "next"}},
+            {"items": [authorization()]},
+        ]
+    )
+    monkeypatch.setattr(INIT, "k8s", lambda *args: next(pages))
+    permissions = {"read": True, "write": True, "owner": False}
+
+    def garage(method, endpoint, body=None, query=None):
+        if endpoint == "ListKeys":
+            return [{"id": "existing", "name": "factory-public/mirror-s3"}]
+        if endpoint == "GetKeyInfo":
+            assert query == {"id": "existing"}
+            return {"buckets": [{"id": "previous-bucket"}]}
+        assert (method, endpoint) == ("POST", "DenyBucketKey")
+        assert body["bucketId"] == "previous-bucket"
+        assert body["accessKeyId"] == "existing"
+        for permission, revoke in body["permissions"].items():
+            if revoke:
+                permissions[permission] = False
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    grants = INIT.discover_grants()
+    assert next(grants) == ("factory-public", "factory-public", "mirror-s3", "read")
+    with pytest.raises(ValueError, match="owner policy denies"):
+        next(grants)
+    assert not any(permissions.values())

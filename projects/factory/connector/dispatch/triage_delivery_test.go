@@ -150,8 +150,12 @@ func TestHeldDelegationRequiresGrantAndTrustedEdit(t *testing.T) {
 				t.Fatal(err)
 			}
 			v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
-			v.its.add(2, "coder", 101, "HL-7", "Continue.")
+			v.its.add(3, "coder", 101, "HL-7", "Continue.")
 			v.tick(v.e)
+			if _, err := v.st.DB.Exec(`INSERT INTO run (id, agent_key, issue_id, issue_key, trigger, prompt, system_prompt, attempt, state)
+ SELECT 2, 'prior-agent', issue_id, issue_key, trigger, prompt, system_prompt, attempt, 'claimed' FROM run WHERE id=3`); err != nil {
+				t.Fatal(err)
+			}
 			edit := itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
 			wantClass := "decision"
 			if editFirst {
@@ -188,10 +192,58 @@ func TestHeldDelegationRequiresGrantAndTrustedEdit(t *testing.T) {
 			}
 			v.poll()
 			v.tick(v.e)
-			if w := v.work(101); w.State != store.WorkActive || w.BlockedClass != "" || w.ReviewRounds != 3 || v.run(2).State != store.RunDispatched {
+			if w := v.work(101); w.State != store.WorkActive || w.BlockedClass != "" || w.ReviewRounds != 3 || v.run(3).State != store.RunDispatched {
 				t.Fatalf("after release: %+v", w)
 			}
 		})
+	}
+}
+
+func TestHeldGrantAndReleaseSkipSupersededCandidate(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET state='blocked', blocked_class='round-cap', review_rounds=2 WHERE issue_id=101`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(`INSERT INTO run (id, agent_key, issue_id, trigger, prompt, system_prompt, attempt, state)
+ VALUES (2,'prior-agent',101,'delegation','','',1,'claimed'),
+ (3,'coder',101,'delegation','','',1,'closed')`); err != nil {
+		t.Fatal(err)
+	}
+	reader := &heldGrantReader{fakeGitHub: v.gh}
+	v.e.SetHoldReaders(v.its, reader)
+	id := v.triageDeliveryAction("grant_round")
+	if err := v.e.ApplyTriageDelivery(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if result := v.triageResult(id); result != "refused" || len(reader.reads) != 0 {
+		t.Fatalf("grant result = %s, GitHub reads = %v", result, reader.reads)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET blocked_class='decision', coder_hold_at=$1, coder_history_id=0, review_rounds=1 WHERE issue_id=101`, v.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+	// Finish an admission pass before release so the test covers both
+	// phases even when the admission worker wins the race with delivery.
+	v.poll()
+	if r := v.run(2); r.State != store.RunWaiting {
+		t.Fatalf("superseded delegation before release: %+v", r)
+	}
+	active, err := v.st.CountActiveRuns(v.ctx, "prior-agent")
+	if err != nil || active != 0 {
+		t.Fatalf("prior agent active runs = %d, err = %v", active, err)
+	}
+	v.its.historyEdit = itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
+	v.poll()
+	if w := v.work(101); w.State != store.WorkReview || w.ReviewRounds != 1 {
+		t.Fatalf("after release: %+v", w)
+	}
+	var rounds int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM run WHERE issue_id=101 AND trigger='review'`).Scan(&rounds); err != nil {
+		t.Fatal(err)
+	}
+	if rounds != 0 {
+		t.Fatalf("release created %d review rounds", rounds)
 	}
 }
 

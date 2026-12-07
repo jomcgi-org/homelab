@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 const (
@@ -311,5 +313,69 @@ func TestPlannerReliabilityEvidenceInput(t *testing.T) {
 	var stored bool
 	if err := v.st.DB.QueryRow(`SELECT input_snapshot ? 'reliability-evidence' FROM planner_run WHERE itsaplan_run_id=900`).Scan(&stored); err != nil || !stored {
 		t.Fatalf("stored evidence = %v: %v", stored, err)
+	}
+}
+
+func TestFableFilesReliabilityEvidence(t *testing.T) {
+	for _, tc := range []struct{ title, prefix, detail string }{
+		{"incident:apps/live/Chart.yaml:pruned", "Test seam:", "chart render test"},
+		{"conform:connector/hold:retry:wait:stop", "Confirmed bug:", "Observed retry, model predicts wait, protocol requires stop."},
+		{"conform:connector/hold:retry:stop:stop", "Confirmed bug:", "Observed retry, model predicts stop, protocol requires stop."},
+		{"conform:connector/hold:retry:stop:retry", "Model-assumption fix:", "Observed retry, model predicts stop, protocol requires retry."},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			v := fableEnv(t, func(s *planner.Schedule) { s.Inputs = []string{planner.InputReliabilityEvidence} })
+			if _, err := v.st.DB.Exec(`INSERT INTO triage_index(issue_key,issue_id,title,status,description_sha256) VALUES ('HOME-20',20,$1,'Backlog','x')`, tc.title); err != nil {
+				t.Fatal(err)
+			}
+			v.cron(900, planner.RunPromptPrefix+"fable")
+			v.tick(v.e)
+			sends := v.kg.Sends()
+			if len(sends) != 1 {
+				t.Fatalf("planner sends = %d", len(sends))
+			}
+			msg := sends[0].msg.Parts[0].Text
+			_, block, ok := strings.Cut(msg, planner.EvidenceOpen+"\n> ")
+			if !ok {
+				t.Fatal("missing evidence")
+			}
+			raw, _, _ := strings.Cut(block, "\n"+planner.EvidenceClose)
+			var snapshot map[string]store.ReliabilityEvidence
+			if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			reports := snapshot[planner.InputReliabilityEvidence].Reports
+			if len(reports) != 1 {
+				t.Fatalf("reports: %+v", reports)
+			}
+			r := reports[0]
+			body := strings.Join([]string{r.Source, r.Scope, r.Observation, r.Reason, r.Proof}, " ")
+			proposal := fableProposal("fixture:signal", fmt.Sprintf(`,"verdict":%q`, r.Verdict))
+			if r.Verdict == "CONFIRMED_BUG" {
+				proposal = fableBug("fixture:signal")
+			}
+			v.endPlannerTask(kagent.StateCompleted, "["+strings.Replace(proposal, `"quoted"`, fmt.Sprintf("%q", body), 1)+"]")
+			v.tick(v.e)
+			for _, is := range v.its.issues {
+				if strings.HasPrefix(is.Title, tc.prefix) && strings.Contains(is.Description, "HOME-20 "+strings.Split(tc.title, ":")[1]) && strings.Contains(is.Description, tc.detail) && v.its.activationCreates == 1 {
+					return
+				}
+			}
+			t.Fatal("expected one classified proposal with source, scope and evidence")
+		})
+	}
+}
+
+func TestWeeklyFableFilesAtMostTwoProposals(t *testing.T) {
+	v := fableEnv(t, func(s *planner.Schedule) { s.PerRun, s.MaxPerDay, s.MaxPerWeek, s.MaxDelegatedPerDay = 2, 2, 2, 2 })
+	v.cron(900, planner.RunPromptPrefix+"fable")
+	v.tick(v.e)
+	proposals := []string{fableBug("lease:first"), fableBug("lease:second"), fableBug("lease:third")}
+	v.endPlannerTask(kagent.StateCompleted, "["+strings.Join(proposals, ",")+"]")
+	for range 5 {
+		v.tick(v.e)
+	}
+	if v.its.activationCreates != 2 {
+		t.Fatalf("filed %d proposals, want 2", v.its.activationCreates)
 	}
 }

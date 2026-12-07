@@ -1,0 +1,13 @@
+{
+  "graph": "sum(max by (agent) (factory_connector_busy_runs{job=\"factory-connector\"}))",
+  "check": "(max(max_over_time(factory_connector_runnable_runs{job=\"factory-connector\"}[20m])) == bool 0) * (sum(max by (agent) (max_over_time(factory_connector_busy_runs{job=\"factory-connector\"}[20m]))) < bool 8)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Check the delegated Todo items, the admission holds and the planner breakers, then delegate ready Backlog items.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.md"
+    }
+  ]
+}

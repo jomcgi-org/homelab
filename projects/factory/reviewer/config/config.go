@@ -60,6 +60,11 @@ type Config struct {
 	// head with the same git tree, merge base and review inputs, and sends
 	// no review task for it.
 	ReuseUnchangedTree bool `yaml:"reuseUnchangedTree"`
+	// HoldRulings makes the goal check read the connector's Arbiter relax
+	// rulings on the goal issue as trusted decisions for the criteria they
+	// name (review/hold_ruling.go). The chart sets it with the connector's
+	// holdArbiter.
+	HoldRulings bool `yaml:"holdRulings"`
 	// Concurrency bounds the reviews in flight across all bindings.
 	Concurrency int       `yaml:"concurrency"`
 	Intervals   Intervals `yaml:"intervals"`
@@ -138,6 +143,7 @@ type Binding struct {
 	Repo            string   `yaml:"repo"`
 	BaseBranch      string   `yaml:"baseBranch"`
 	KagentNamespace string   `yaml:"kagentNamespace"`
+	InterdiffAgent  string   `yaml:"interdiffAgent"`
 	KagentAgent     string   `yaml:"kagentAgent"`
 	RequiredChecks  []Check  `yaml:"requiredChecks"`
 	SkipLabels      []string `yaml:"skipLabels"`
@@ -191,7 +197,11 @@ var (
 	// DefaultHumanGatePaths are what could weaken the gate itself: the
 	// rules, the reviewer's verdict, gate and rule-loading code, its config
 	// defaults (these lists), the Apps' permission config and CODEOWNERS
-	// (Joe, 2026-11-14: #7817 comment 6884458635). The agent reports the
+	// (Joe, 2026-11-14: #7817 comment 6884458635), and the CI scripts that
+	// choose what pr-checks runs. Busy files that only partly set the gate
+	// (deploy values, chart templates, engine.go) get normal review: chart/gate
+	// pins their rendered gate config, and verdict_boundary_test keeps passing
+	// verdicts in gated files (Joe's decision HOME-1769). The agent reports the
 	// rest of REVIEW.md "Joe decides" wherever else it is set.
 	DefaultHumanGatePaths = []string{
 		"REVIEW.md", "**/REVIEW.md", ".github/CODEOWNERS",
@@ -199,18 +209,24 @@ var (
 		"projects/factory/reviewer/review/gate.go", "projects/factory/reviewer/review/rules.go",
 		"projects/factory/reviewer/review/issues.go",
 		"projects/factory/broker/config/**",
-		"projects/factory/deploy/values.yaml",
-		"projects/factory/chart/templates/_reviewer.tpl",
-		"projects/factory/chart/templates/broker.yaml",
-		"projects/factory/chart/templates/connector.yaml",
-		"projects/factory/reviewer/review/engine.go",
+		"projects/factory/reviewer/review/verdict.go",
+		"projects/factory/reviewer/review/verdict_boundary_test.go",
+		"projects/factory/chart/gate/**",
+		".bazelrc", ".bazelignore", "bazel/tools/pytest/**",
 		"projects/factory/reviewer/review/authorapproved.go",
 		"projects/factory/reviewer/cmd/**",
 		"buildbuddy.yaml",
-		"bazel/tools/ci/**",
+		"bazel/tools/ci/local-affected-test.sh",
+		"bazel/tools/ci/affected-targets.sh",
+		"bazel/tools/ci/ratchets.sh",
 		"AGENTS.md",
-		"docs/agents/reference.md",
 		"renovate.json",
+		// The Arbiter's authority over coder holds: its contract and hard
+		// limits, the connector's caller, and the goal check's trust in a
+		// relax ruling (ARCHITECTURE.md "Arbiter first on coder holds").
+		"projects/factory/connector/holdruling/**",
+		"projects/factory/connector/dispatch/hold_arbiter.go",
+		"projects/factory/reviewer/review/hold_ruling.go",
 	}
 	DefaultHumanGateLabels        = []string{"human", "needs-human"}
 	DefaultMachineCommentMarkers  = []string{"<!-- helm-manifest-diff -->"}

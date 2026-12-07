@@ -26,3 +26,11 @@ metadata:
   name: grimoire-migration-check
   namespace: grimoire
 automountServiceAccountToken: false
+---
+# Copies the hub run's objects from R2 into grimoire-private. No database.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: grimoire-object-copy
+  namespace: grimoire
+automountServiceAccountToken: false

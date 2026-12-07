@@ -1,5 +1,8 @@
 {{- /* invariant: FACT-1 */ -}}
 {{- /* invariant: FACT-2 */ -}}
+{{- define "factory.liveObserveReads" -}}
+{{- if and .root.Values.observe.enabled .root.Values.discord.bridge.enabled (ne .binding.agent "planner") (index (.root.Values.observe.repositoryReads | default dict) (.binding.name | default "")) (or .coder (eq .binding.agent "reviewer")) -}}true{{- end -}}
+{{- end -}}
 {{/* Shared coding and review binding resources. Keep the caller's source file stable. */}}
 {{- define "factory.bindingResources" -}}
 {{- $r := .binding }}
@@ -44,7 +47,7 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $observed := and $.Values.observe.enabled $.Values.discord.bridge.enabled }}
 {{- $repoReads := and (ne $r.agent "planner") (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
 {{- $reads := list }}
-{{- if and $observed $repoReads (or .coder (eq $r.agent "reviewer")) }}
+{{- if include "factory.liveObserveReads" . }}
 {{- $reads = list "metrics" "alerts" "rollout_status" "k8s_get" "logs" }}
 {{- end }}
 {{- if and $observed .coder $r.ciLog ($.Values.observe.buildbuddy | default dict).enabled (or $repoReads (include "factory.discordToolAtespaces" $ | fromJsonArray)) }}
@@ -57,12 +60,13 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (dict "name" "observe" "url" (printf "http://factory-observe.%s.svc.%s:8080/mcp" $.Values.discord.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "factory-observe")) "tools" $reads) }}
 {{- end }}
 {{- /* factory_sql for every coder, reviewer and planner binding (HOME-1163, templates/_factory_sql.tpl). */}}
-{{- if not $repoReads }}
+{{- if and (not $repoReads) (ne $ns "factory-memory-audit") }}
 {{- with include "factory.factorySQLServer" $ }}
 {{- $servers = append $servers (fromJson .) }}
 {{- end }}
 {{- end }}
 {{- $names := dict }}
+{{- if ne $ns "factory-memory-audit" }}
 ---
 # Kept: deleting it would take the Agent's WorkerPool and the git token with
 # it; removing a binding is a deliberate cleanup.
@@ -82,6 +86,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" $ | nindent 4 }}
+{{- end }}
 ---
 # Worker pods run as this account, with no API token.
 apiVersion: v1
@@ -325,6 +330,9 @@ spec:
 {{- if .arms }}{{- $arms = .arms }}{{- end }}
 {{- end }}
 {{- end }}
+{{- if and (eq $r.agent "reviewer") (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
+{{- $arms = append $arms (dict "name" "interdiff" "model" $a.model "reasoningEffort" "high") }}
+{{- end }}
 {{- range $arm := $arms }}
 {{- $url := include "factory.brokerRelayURL" $ }}
 {{- if $arm.reasoningEffort }}{{- $url = printf "%s/effort/%s" $url $arm.reasoningEffort }}{{- end }}
@@ -367,7 +375,7 @@ metadata:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "2"
-    {{- if $suffix }}
+    {{- if and $suffix (ne $r.agent "reviewer") }}
     {{- include "factory.keep" $ | nindent 4 }}
     {{- end }}
 spec:
@@ -390,7 +398,7 @@ metadata:
     factory.jomcgi.dev/repository: {{ $r.name }}
   annotations:
     argocd.argoproj.io/sync-wave: "2"
-    {{- if $suffix }}
+    {{- if and $suffix (ne $r.agent "reviewer") }}
     {{- include "factory.keep" $ | nindent 4 }}
     {{- end }}
 spec:

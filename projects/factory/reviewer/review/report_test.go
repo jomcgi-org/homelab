@@ -652,11 +652,20 @@ func TestGlobsGatesAndBudget(t *testing.T) {
 	}
 }
 
-func TestConnectorTemplateTriggersDefaultHumanGate(t *testing.T) {
-	const path = "projects/factory/chart/templates/connector.yaml"
+// HOME-1769: busy files that only partly set the gate get normal review;
+// chart/gate pins their rendered gate config instead.
+func TestBusyFilesAreNotPathGated(t *testing.T) {
 	b := &Binding{HumanGatePaths: config.DefaultHumanGatePaths}
-	if g := humanGate(b, []string{path}, nil, nil); g == nil || !slices.Equal(g.Paths, []string{path}) {
-		t.Fatalf("gate for connector template = %+v", g)
+	busy := []string{
+		"projects/factory/chart/templates/connector.yaml", "projects/factory/deploy/values.yaml",
+		"projects/factory/reviewer/review/engine.go", "bazel/tools/ci/ci_test.sh", "docs/agents/reference.md",
+	}
+	if g := humanGate(b, busy, nil, nil); g != nil {
+		t.Fatalf("busy files gated by path: %+v", g)
+	}
+	pinned := []string{"projects/factory/chart/gate/gate_config.json", "projects/factory/reviewer/review/verdict.go", "projects/factory/reviewer/review/verdict_boundary_test.go"}
+	if g := humanGate(b, pinned, nil, nil); g == nil || len(g.Paths) != len(pinned) {
+		t.Fatalf("gate for pinned files = %+v", g)
 	}
 }
 
@@ -1672,7 +1681,48 @@ func TestModelPassRequiresEachCompletedHeadRun(t *testing.T) {
 	}
 }
 
-func TestLargeModelTraceReferencesTaskEvidence(t *testing.T) {
+// The service derives the same run set applyModelRuns requires and keeps an
+// agent receipt for a required run as a cross-check.
+func TestServiceModelRunsCoverEachRequiredRun(t *testing.T) {
+	files := []github.PullRequestFile{
+		{Path: "projects/factory/connector/specs/work_item_writer_edits.cfg"},
+		{Path: "projects/factory/connector/specs/-observed.jsonl"},
+		{Path: "projects/factory/connector/specs/gone.jsonl", Status: "removed"},
+		{Path: "README.md"},
+	}
+	var keys []string
+	for _, run := range requiredModelRuns(shaA, files) {
+		if run.Head != shaA || !validModelRun(shaA, run) {
+			t.Fatalf("invalid derived run %+v", run)
+		}
+		keys = append(keys, modelKey(run))
+	}
+	want := []string{"check/work_item_writer.cfg/", "simulate/work_item_writer.cfg/", "check/work_item_writer_edits.cfg/", "conform/work_item_writer.cfg/-observed.jsonl"}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("required runs %q, want %q", keys, want)
+	}
+	agent := modelRun{Head: shaA, Mode: "simulate", Config: "work_item_writer.cfg", Status: "complete"}
+	runs := serviceModelRuns(shaA, files, []modelRun{agent})
+	if len(runs) != len(want) || runs[0] != agent {
+		t.Fatalf("merged runs %+v", runs)
+	}
+	r := Report{SimulationHead: shaA}
+	for _, run := range runs {
+		run.Status = "complete"
+		if expectedModelViolation[run.Config] != "" {
+			run.Status = "violation"
+		}
+		r.ModelRuns = append(r.ModelRuns, run)
+	}
+	if err := r.applyModelRuns(shaA, files); err != nil {
+		t.Fatalf("the derived set does not satisfy applyModelRuns: %v", err)
+	}
+	if requiredModelRuns(shaA, []github.PullRequestFile{{Path: "README.md"}}) != nil {
+		t.Fatal("derived runs for a change outside the models")
+	}
+}
+
+func TestLargeModelTraceReferencesReplay(t *testing.T) {
 	var text strings.Builder
 	for i := range 300 {
 		fmt.Fprintf(&text, "%x", sha256.Sum256([]byte(fmt.Sprint(i))))
@@ -1684,7 +1734,8 @@ func TestLargeModelTraceReferencesTaskEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := r.Findings[0]
-	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg --trace=-observed.jsonl") || r.ModelRuns[0].Trace != run.Trace {
+	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg --trace=-observed.jsonl") || r.ModelRuns[0].Trace != run.Trace ||
+		len(r.modelFindings) != 1 || r.modelFindings[0].Detail != f.Detail {
 		t.Fatal(f)
 	}
 }

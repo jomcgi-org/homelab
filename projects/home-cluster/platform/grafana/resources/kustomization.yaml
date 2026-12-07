@@ -45,6 +45,62 @@ configMapGenerator:
     namespace: grafana
     files:
       - runbooks/server.py
+      - runbooks/BosunDiscordBridgeMissing.json
+      - runbooks/BosunDiscordGatewayDisconnected.json
+      - runbooks/CNPGBackupFailed.json
+      - runbooks/CNPGBackupStale.json
+      - runbooks/CNPGReplicaMissing.json
+      - runbooks/CNPGWALArchiveStuck.json
+      - runbooks/ContainerMemoryNearLimit.json
+      - runbooks/ContainerOOMKilled.json
+      - runbooks/EtcdSnapshotMetricsMissing.json
+      - runbooks/EtcdSnapshotStale.json
+      - runbooks/FactoryRecoveryHoldUnattested.json
+      - runbooks/FactoryReviewerGitHubFailing.json
+      - runbooks/FactoryReviewStarved.json
+      - runbooks/FactorySessionMergeUnclosed.json
+      - runbooks/GarageClusterUnhealthy.json
+      - runbooks/GarageNodeDown.json
+      - runbooks/GarageResyncErrors.json
+      - runbooks/HomeAssistantBackupStale.json
+      - runbooks/ClaudeScratchCleanupFailed.json
+      - runbooks/NodeIOStalled.json
+      - runbooks/NodeMemoryHigh.json
+      - runbooks/NodeMemoryPressure.json
+      - runbooks/NodeNotReady.json
+      - runbooks/NodePIDPressure.json
+      - runbooks/OtelExportFailing.json
+      - runbooks/OtelExportVolumeHigh.json
+      - runbooks/OtelSpansDiscarded.json
+      - runbooks/PodCrashLooping.json
+      - runbooks/WorkloadUnavailable.json
+      - runbooks/ArgoCDAppMetricsMissing.json
+      - runbooks/AteActorSuspendFailed.json
+      - runbooks/AteFilesystemCritical.json
+      - runbooks/AteFilesystemFilling.json
+      - runbooks/CNPGBackupRetentionExceeded.json
+      - runbooks/EgressScanBlockSpike.json
+      - runbooks/EgressScanCapacityLimited.json
+      - runbooks/EgressScanDetectorFailing.json
+      - runbooks/EgressScanScrapeDown.json
+      - runbooks/FactoryConnectorStalled.json
+      - runbooks/FactoryIdleRoundsParked.json
+      - runbooks/FactoryKagentSendRefused.json
+      - runbooks/FactoryMergeQueueNeedsPerson.json
+      - runbooks/FactoryPlannerBreakerOpen.json
+      - runbooks/FactoryReaperFailing.json
+      - runbooks/FactoryReaperMissing.json
+      - runbooks/FactorySessionDeletesRefused.json
+      - runbooks/FactoryStuckTurnDeleteRefused.json
+      - runbooks/FactoryUnresolvedPRCreate.json
+      - runbooks/FactoryNoRunnableWork.json
+      - runbooks/FactoryWorkerWaitNotHolding.json
+      - runbooks/GarageS3ServerErrors.json
+      - runbooks/IntsecPoolNoAcceptedSend.json
+      - runbooks/KagentSessionsWedged.json
+      - runbooks/PrometheusMemoryNearLimit.json
+      - runbooks/PrometheusRuleEvaluationFailures.json
+      - runbooks/ReviewerGitHubQuotaLow.json
       - runbooks/NodeDiskFilling.json
       - runbooks/NodeDiskCritical.json
       - runbooks/NodeDiskPressure.json
@@ -60,6 +116,8 @@ configMapGenerator:
       - runbooks/FactoryCodexQuotaReadingStale.json
       - runbooks/SemgrepSyncFailed.json
       - runbooks/AlertRelayDown.json
+      - runbooks/AlertmanagerScrapeDown.json
+      - runbooks/AlertNotificationsFailing.json
       - runbooks/FactoryHealthUnhealthy.json
       - runbooks/FactoryHealthStale.json
       - runbooks/FactoryReviewSessionDeletesFailing.json
@@ -67,3 +125,5 @@ configMapGenerator:
       - runbooks/CloudflareCredentialRefused.json
       - runbooks/ArgoCDAppStuck.json
       - runbooks/FactoryItsaplanOutage.json
+      - runbooks/FactoryConnectorNoWriter.json
+      - runbooks/FactoryConnectorWriterFlapping.json

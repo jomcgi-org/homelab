@@ -365,6 +365,10 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			bounds(where, p.Schema, 0, connector.MaxWindLimitKmh)
 		case "min_temp_c":
 			bounds(where, p.Schema, connector.MinTempLimitC, connector.MaxTempLimitC)
+		case "car_free":
+			if p.Schema.Type != "boolean" {
+				t.Fatal(p.Schema)
+			}
 		case "max_ascent_m":
 			bounds(where, p.Schema, 1, connector.MaxAscentM)
 		case "hill_class":
@@ -394,7 +398,7 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			t.Errorf("%s required = %v", where, p.Required)
 		}
 	}
-	if len(seen) != 17 {
+	if len(seen) != 18 {
 		t.Errorf("plan parameters = %v", seen)
 	}
 

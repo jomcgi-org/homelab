@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove idle Claude session scratch directories
+
+[Service]
+Type=oneshot
+NoNewPrivileges=true
+Environment=STATE_DIRECTORY=/var/lib/claude-scratch-gc
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/scratch-observer.py
+# Publish failures even if the observer could not start its worker.
+ExecStopPost=/usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups /bin/sh -ec 'cd "$$STATE_DIRECTORY"; if [ "$$SERVICE_RESULT" = success ]; then rm -f service-failed; else touch --no-dereference service-failed; fi'
+Nice=19
+IOSchedulingClass=idle

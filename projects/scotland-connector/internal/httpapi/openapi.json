@@ -448,6 +448,12 @@
             "description": "Only walks at most this long, in km."
           },
           {
+            "name": "car_free",
+            "description": "Require a scheduled bus arrival before noon and a departure at or after 18:00 UK local time, with time for the walk and both transfers.",
+            "in": "query",
+            "schema": { "type": "boolean" }
+          },
+          {
             "name": "max_ascent_m",
             "in": "query",
             "schema": { "type": "integer", "minimum": 1, "maximum": 3000 },
@@ -884,6 +890,7 @@
               }
             }
           },
+          "camping": { "$ref": "#/components/schemas/CampingNote" },
           "winter_note": { "$ref": "#/components/schemas/WinterNote" },
           "road_note": { "$ref": "#/components/schemas/RoadNote" },
           "walk_id": {
@@ -902,6 +909,17 @@
           "duration_h": {
             "type": "number",
             "description": "Walkhighlands' estimated time."
+          },
+          "access": {
+            "type": "object",
+            "required": ["stop", "services", "arrive", "depart", "note"],
+            "properties": {
+              "stop": { "type": "string" },
+              "services": { "type": "array", "items": { "type": "string" } },
+              "arrive": { "type": "string" },
+              "depart": { "type": "string" },
+              "note": { "const": "timetable, not live" }
+            }
           },
           "from_point_km": {
             "type": "number",
@@ -948,6 +966,7 @@
           "site_id": { "type": "string" },
           "lat": { "type": "number" },
           "lon": { "type": "number" },
+          "camping": { "$ref": "#/components/schemas/CampingNote" },
           "nearby_place": {
             "type": "string",
             "description": "Nearby place from OS Open Names."
@@ -1062,6 +1081,7 @@
               "max_duration_h": { "type": "number" },
               "min_length_km": { "type": "number" },
               "max_length_km": { "type": "number" },
+              "car_free": { "type": "boolean" },
               "max_ascent_m": { "type": "integer" },
               "max_rain_mm_h": { "type": "number" },
               "max_wind_kmh": { "type": "number" },
@@ -1523,6 +1543,14 @@
           "location": {
             "type": "string"
           }
+        }
+      },
+      "CampingNote": {
+        "type": "object",
+        "required": ["summary", "url"],
+        "properties": {
+          "summary": { "type": "string" },
+          "url": { "type": "string", "format": "uri" }
         }
       },
       "WinterNote": {

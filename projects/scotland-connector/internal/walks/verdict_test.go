@@ -392,6 +392,12 @@ func TestCloudAdviceFeasibleClearing(t *testing.T) {
 			if tc.prefer && !strings.Contains(a.Why, "Prefer 11:00") {
 				t.Fatal(a.Why)
 			}
+			if tc.prefer {
+				bounded := w.AssessWithin(d, ds.HourlyUntil, a.StartFrom, a.StartFrom)
+				if strings.Contains(bounded.Why, "Prefer ") {
+					t.Fatal(bounded.Why)
+				}
+			}
 			if tc.unknown && strings.Contains(a.Why, "fog up to") {
 				t.Fatal(a.Why)
 			}

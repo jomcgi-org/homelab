@@ -1056,3 +1056,109 @@ func TestAtlasCredit(t *testing.T) {
 		})
 	}
 }
+
+func TestCarFreePlan(t *testing.T) {
+	svc := fixture.Service(true)
+	date := "2026-10-20"
+	p := connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: &date, To: &date, Activities: []string{"walk"}, CarFree: true}
+	run := func() connector.PlanDay {
+		t.Helper()
+		env, err := svc.Plan(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env.Data.(connector.PlanResult).Days[0]
+	}
+	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+	snapshot := &walks.AccessSnapshot{Version: 2, Generated: fixture.Now, Walks: map[string]walks.BusStop{}}
+	svc.AccessData = func() *walks.AccessSnapshot { return snapshot }
+	if d := run(); len(d.Walks) != 0 || strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+	snapshot.Walks["wh-meall-a-bhuachaille"] = walks.BusStop{ID: "s1", Name: "Trailhead", Days: map[string]walks.BusDay{"2026-10-20": {Arrival: "07:00:00", Departure: "19:00:00", Routes: []string{"12"}}}}
+	d := run()
+	if len(d.Walks) != 1 || d.Walks[0].Access == nil || d.Walks[0].Access.Stop != "Trailhead" {
+		t.Fatal(d)
+	}
+	snapshot.Version = 0
+	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+	snapshot.Version = 2
+	snapshot.Generated = fixture.Now.AddDate(0, 0, -7)
+	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
+		t.Fatal(d)
+	}
+}
+
+func TestCampingOnPlannedAndCheckedWalks(t *testing.T) {
+	const zone = `"camping_zone":"East Loch Lomond","national_park":"Loch Lomond and The Trossachs",`
+	const permit = "https://www.lochlomond-trossachs.org/things-to-do/camping/get-a-permit/"
+	const code = "https://www.outdooraccess-scotland.scot/practical-guide-all/camping"
+	for _, tc := range []struct{ name, date, fields, url string }{
+		{"season", "2027-04-12", zone, permit},
+		{"off season", "2026-10-20", zone, code},
+		{"outside", "2027-04-12", `"camping_zone":null,"national_park":null,`, code},
+		{"legacy", "2027-04-12", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			day, err := time.Parse("2006-01-02", tc.date)
+			if err != nil {
+				t.Fatal(err)
+			}
+			yesterday := day.AddDate(0, 0, -1)
+			body := strings.ReplaceAll(fixture.Walks, "2026-10-19", yesterday.Format("2006-01-02"))
+			for h := 0; h < 6; h++ {
+				stamp := int64(1792483200 + h*3600)
+				body = strings.ReplaceAll(body, fmt.Sprint(stamp), fmt.Sprint(day.Unix()+int64(8+h)*3600))
+			}
+			body = strings.Replace(body, `"id":"wh-meall-a-bhuachaille"`, tc.fields+`"id":"wh-meall-a-bhuachaille"`, 1)
+			ds, err := walks.Parse([]byte(body), "camping")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := ds.ByID("wh-meall-a-bhuachaille")
+
+			svc := fixture.Service(true)
+			svc.Walks = fixture.WalkSource{DS: ds}
+			svc.Now = func() time.Time { return yesterday.Add(16 * time.Hour) }
+			radius := 1.0
+			p, e := svc.Plan(connector.PlanParams{RadiusKm: &radius, Lat: &w.Lat, Lon: &w.Lon, From: &tc.date, To: &tc.date, Activities: []string{"walk"}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			options := p.Data.(connector.PlanResult).Days[0].Walks
+			if len(options) != 1 || options[0].WalkID != w.ID {
+				t.Fatal(options)
+			}
+			c, e := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: tc.date, WalkID: w.ID}}})
+			if e != nil {
+				t.Fatal(e)
+			}
+
+			for _, env := range []*connector.Envelope{p, c} {
+				credits := map[string]bool{}
+				for _, src := range env.Meta.Sources {
+					credits[src.URL] = true
+				}
+				for _, archive := range []string{"SG_LochLomondTrossachsNationalPark_2002.zip", "SG_CairngormsNationalPark_2010.zip"} {
+					if credits["https://maps.gov.scot/ATOM/shapefiles/"+archive] != (tc.url != "") {
+						t.Fatalf("unexpected park credits for %s: %+v", archive, env.Meta.Sources)
+					}
+				}
+			}
+
+			for _, note := range []*connector.CampingNote{options[0].Camping, c.Data.(connector.CheckResult).Items[0].Walk.Camping} {
+				if tc.url == "" {
+					if note != nil {
+						t.Fatalf("legacy camping = %+v", note)
+					}
+				} else if note == nil || note.URL != tc.url || note.Summary == "" {
+					t.Fatalf("camping = %+v, want link %s", note, tc.url)
+				}
+			}
+		})
+	}
+}

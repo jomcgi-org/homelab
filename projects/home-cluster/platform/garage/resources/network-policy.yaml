@@ -73,6 +73,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grimoire
             io.cilium.k8s.policy.serviceaccount: grimoire-worker
+        # The on-demand copy of the hub run's objects into grimoire-private.
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: grimoire
+            io.cilium.k8s.policy.serviceaccount: grimoire-object-copy
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grimoire
             cnpg.io/cluster: grimoire

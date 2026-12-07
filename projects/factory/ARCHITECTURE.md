@@ -32,7 +32,7 @@ flowchart LR
 | itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.13.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
-| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 6d75d008f7f4 | Tasks and session messages | Controller ServiceAccount |
+| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 004cfdd39039 | Tasks and session messages | Controller ServiceAccount |
 | Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
 | browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
 | toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
@@ -41,6 +41,7 @@ flowchart LR
 | Codex CLI | Edits and checks the bound repository | `deploy/values.yaml`, `toolchain/` | 0.169.1 | Task and checkout | Gateway placeholders |
 | codex-code-mode | Runs the Codex tool-mode trial | `codex-code-mode/` | Built from this repo | Task and checkout | Gateway placeholders |
 | Claude Code | Claude harness supported by the staged relay | Upstream kagent harness | 2.1.285 | Session messages | Gateway placeholder |
+| acceptance | Reads the role criteria mounted with factory service configuration | `acceptance/` | Built from this repo | Reviewed role file | None |
 | broker | Relays model calls and mints repository credentials | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, author App private key and optional Claude OAuth token |
 | reviewer | Publishes the independent required check | `reviewer/` | Built from this repo | PR content and review replies | Projected ServiceAccount token and scoped reviewer installation token |
 | GitHub | Owns PRs, checks and the merge queue | External service | Hosted | Branches and PRs | GitHub App installations |
@@ -51,6 +52,7 @@ flowchart LR
 | discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |
 | observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504), and read-only SQL to the factory's coder, reviewer and planner agents (HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader`, `bosun_gloves_reader` and `factory_reader` logins, with SELECT on factory_connector only |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
+| arbiter-notices | Delivers arbiter decisions and reconciles post-merge vetoes | `arbiter-notices/` | Scheduled Python worker | Reviewer audit records, tracker comments and merged PR heads | Audit bucket, tracker coordinator, Discord alerts webhook and GitHub revert token |
 | harness | Private Codex and Claude harness images with Semgrep Mandoline; a slim Hermes Agent image with the kagent fork's runner, for the homelab Discord agent (HOME-907) | `harness/` | Built from this repo on the pinned Codex and Claude harness images, Hermes Agent 0.23.4 and the fork's hermes-runner | Task and checkout; Hermes gets A2A turn text | Gateway placeholders |
 | lessons | Parses and checks the optional lesson line at the end of an agent result: up to 5 `code` or `tool-usage` lessons. Builds the Hindsight retain body; the connector retains code lessons after the merge and tool lessons when the run ends ([memory.md](memory.md)) | `lessons/` | None | Agent final results | None |
 | mandoline | `factory-mandoline` runs bounded, attested analysis on a pinned, clean checkout. The `mandoline` wrapper runs the free-form CLI with Git and cache hygiene, refuses edits and checkout configuration for read-only roles, appends one line of enum-only telemetry for each call to `/tmp/mandoline-telemetry.jsonl` in the actor pod, and posts the same enums to factory-broker, which exports `factory_mandoline_*` counters (HOME-1461); `mandoline/digest/digest.py` summarizes the log (HOME-1460) | `mandoline/` | Static commands in the private Codex and Claude harnesses only | Tool output and checkout | None; sends no OTLP (HOME-544-1) |
@@ -284,7 +286,7 @@ repository from `github.com` with no credential.
 | --- | --- | --- | --- | --- |
 | INTSEC audit and triage (Mythos) | `intsecAudit`, `intsecTriage` | `factory-intsec` | `claude-mythos-5-2` | Their CronJobs |
 | Fable, reliability | `fable` | `factory-fable` | `claude-fable-5-2` | A connector planner schedule (HOME-1442) |
-| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `max` | The reviewer service, in observe mode (HOME-1445) |
+| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `xhigh` | The reviewer service, in observe mode (HOME-1445) |
 
 The render fails unless the actor's `broker.claude.modelAllowlist` entry lists
 only the agent's model. It also fails when another actor lists the Mythos or
@@ -292,7 +294,13 @@ the Fable model, or when `arbiter.model` equals `fable.model`. The broker
 admits an atespace only while its agent is enabled. The Arbiter holds no
 GitHub or itsaplan token, so the chart gives it no merge, approval or write
 authority. `fable.workersAI` and `arbiter.workersAI` add the
-[Workers AI](#workers-ai) route to that Agent. [Fable](chart/templates/fable.yaml),
+[Workers AI](#workers-ai) route to that Agent. Each worker runs one
+session. Fable's WorkerPool has one worker. The Arbiter's pool has three
+(`arbiter.worker.replicas`): one for the reviewer's session and two for the
+connector's rulings in flight. On 2026-12-05, one stuck reviewer session
+held the Arbiter's only worker for 11.5 hours. No hold ruling got a task,
+and the Agent's golden snapshot build waited for a free worker.
+[Fable](chart/templates/fable.yaml),
 [Arbiter](chart/templates/arbiter.yaml) and their
 [shared template](chart/templates/_invariant-agent.tpl).
 
@@ -874,22 +882,35 @@ to that head. The exporters batch spans outside check and delivery processing.
   Agent revision that serves that prompt, the reviewer's own prompt version
   (`reviewPromptVersion`) and a fingerprint of its task text, the PR title
   and description, the trusted comments and the rules. The saved State holds
-  that digest as `basis`. Anything that differs, is unreadable or is missing
+  that digest as `basis`. An unexplained difference, an unreadable input or a missing basis
   (a State from before this change) gives the head a full review. A new agent
   prompt or reviewer image therefore gets a full review. So does an earlier
   blocking finding that needs evidence or a hold, a commit message that
   answers a finding or names an Activation, and a retry attempt. The
   reviewer still checks again the goal check, the human gate and approval,
   labels, the issue and Semgrep evidence, CI and Joe's decisions for the
-  head. A decision clears a finding only after the agent reads Joe's comment
-  and links it (REVIEW.md "Clearing a finding without a fix"), so a new or
-  edited trusted comment changes the digest and the head is reviewed in
-  full. A pass that rests on a decision carries to later reused heads, and
-  the decision is revalidated each poll. The check summary says that no
-  review task ran. `factory_reviewer_review_sessions_total{path="reused"}`
-  counts these heads. The effort of a review is set per kagent Agent by its
-  ModelConfig URL (`/effort/<level>`), so a smaller effort for a small
-  interdiff needs a second Agent and is not built.
+  head. For a medium or high finding whose failure depends only on live rollout state,
+  the prior review of this tree must explicitly classify it under REVIEW.md,
+  “Clearing a finding without a fix”. For such a finding,
+  a configured human approver can post the following single-line decision,
+  using the exact run and result and the follow-up check specified by the prior review. Supply the RFC3339 time of the run. Other rollout evidence requires a full review.
+
+      Decision: `ID` depends only on live rollout state. I accept RUN_AND_RESULT at TIMESTAMP. After rollout, check CHECK.
+
+  For a medium finding about a behaviour choice, the reviewer can instead
+  record the implemented option. An approver selects that exact option with
+  the following comment.
+
+      Decision: for `ID`, I choose: OPTION
+
+  The service compares the earlier basis with the current inputs after
+  excluding the new decision and revalidates the linked comment during
+  assessment. Other new trusted comments trigger full review. The check summary and
+  `factory_reviewer_review_sessions_total{path="reused"}` identify reuse.
+  With an xhigh default, the first attempt on a scoped forward interdiff
+  covering up to three files and 100 added plus deleted lines requests high
+  effort through the interdiff Agent's ModelConfig. Each file must include
+  a patch. Both Agents use the same Harness and worker pool.
   ([Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-800#comment-10837): Joe chose cheaper re-reviews in his session on
   2026-11-22, after the reviewer made 71% of Codex calls over 26 hours.)
 
@@ -1105,7 +1126,7 @@ flowchart TD
   session -->|valid JSON answer| decided["record uphold or allow_weakening"]
   session -->|"another shape, or allow with no evidence"| invalid["record invalid"]
   session -->|"timeout, refused or failed send"| unavailable["unavailable, retry after 30 min"]
-  session -->|newer head| cancel["cancel the task, no record"]
+  session -->|newer head| cancel["cancel the task, delete the session, no record"]
   decided --> audit["private audit store: reply, reason, evidence_ref"]
   decided --> comment["PR comment on the next poll: decision and evidence_kind"]
 ```
@@ -1137,6 +1158,15 @@ flowchart TD
 - **Failures.** A refused send is `unavailable` at once. kagent's client
   reports a transport error and a 4xx or 5xx answer alike, so those get 3
   sends. An unavailable head is not asked about again for 30 minutes.
+- **Sessions.** When the service gives up on a task (timeout, newer head,
+  failed task lookup), it cancels the task and deletes its session. When
+  kagent refuses that delete because the turn still runs, it deletes with
+  force. At the first poll and every 10 minutes, a sweep deletes with force
+  each of the service's Arbiter sessions older than twice the timeout plus
+  15 minutes, except the session it waits on. The sweep retries a failed
+  delete, and it also removes a session that a restart left (a restart that
+  asks again finds the same task within one more timeout). kagent lists
+  only the caller's sessions, so the sweep never sees the connector's.
 - **Known limits.** The retry time, the session count and the unavailable
   outcome are in memory: a restart resets them, and the service forgets a PR
   that is no longer listed. After the 30 minutes, only a new review of the
@@ -1160,6 +1190,102 @@ still holds every weakened row. The prompt holds merge-base text only:
 and the overturn threshold are proposals in the contract for Joe to set on
 HOME-1445
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+
+### Arbiter first on coder holds
+
+A coder turn that ends with `Factory-blocked: CLASS` holds its work item.
+Before this change, only Joe's edit of the issue released a hold. On
+2026-12-05, 39 of 64 open PRs were held. With `connector.holdArbiter`
+on, a hold whose round pushed nothing goes to the Arbiter before Joe
+([contract](connector/holdruling/contract.md),
+[caller](connector/dispatch/hold_arbiter.go)). The chart default is off. The
+deploy values turn it on in enforce mode.
+
+```mermaid
+flowchart TD
+  hold["coder hold, round pushed nothing"] --> joe0{"Joe released it?"}
+  joe0 -->|yes| resume["resume round, as before"]
+  joe0 -->|no| limits{"hard limit?"}
+  limits -->|yes| esc["escalate: row and issue comment, hold waits for Joe"]
+  limits -->|no| task["one Arbiter task for the hold"]
+  task -->|"invalid, refused, 3 failed sends or 15 min"| esc
+  task -->|escalate| esc
+  task -->|narrow| narrow["row, comment, resume round with the instruction"]
+  task -->|relax| relax["row, marked comment, resume round"]
+  relax --> review["goal check: named criteria become low deferred findings"]
+  review --> follow["merge, then one follow-up issue per moved criterion"]
+```
+
+- **Rulings.** `relax` moves named open goal criteria to a `follow_up` or an
+  `activation` step. `narrow` gives the coder one scope instruction.
+  `escalate` leaves the hold for Joe. Joe's edit or PR comment still
+  releases any hold first.
+- **Hard limits, in code.** These escalate with no session: a
+  `ci-unreadable` hold, a `human` or `needs-human`
+  issue label, a changed `REVIEW.md`, `.github/CODEOWNERS`, `AGENTS.md`,
+  `INVARIANTS.yaml` or `docs/THREAT-MODEL.md`, a human gate, a blocking or
+  review-cap-deferred security, exposure, boundary, invariant or Semgrep
+  finding, a completed review with no readable state or an incomplete one,
+  and a follow-up that an earlier ruling filed. A PR hold label already
+  stops the hold poll. A review still running is no limit: the hold gets no
+  row until the review completes. The connector checks the limits again
+  before it records a relax or narrow.
+- **Holds with no PR.** A coder can hold before it opens a PR. On
+  2026-12-05, 22 of 52 rulings were such holds, and each went to Joe
+  unread. The connector now keeps the coder's explanation in
+  `work_item.blocked_reason` and quotes it to the Arbiter. With no PR there
+  is no open criterion, so a relax fails the answer check and escalates.
+  Only `narrow` (an instruction that settles the question inside the
+  issue's goal) or `escalate` applies. A narrow carries no authority to the
+  reviewer: the PR it leads to gets the full review.
+- **Scope of a relax.** The connector reads the open set from the
+  reviewer's persisted state of the held head (`factory-review:state`), never
+  from the summary's prose: only blocking findings whose ID is exactly
+  `KEY:goal:criterion-N`. A relax may name only those. It never moves the
+  stated problem, a code finding or a security finding, and the contract
+  forbids moving a criterion that restates the stated problem.
+- **Issue text.** The row keeps the digest of the issue description read
+  before the first send. The relax marker carries that digest. A changed
+  description before the send or before the ruling escalates
+  (`issue_changed`).
+- **Once per hold.** One `hold_ruling` row per work item and hold time is
+  the audit record: class, head, open criteria, issue digest, task, sends,
+  decision, cause, moves and reason. Each ruling posts one issue comment.
+  `factory_connector_hold_rulings_total{decision, cause}` counts them.
+- **A few at a time.** At most `maxInFlight` (2) rulings run at once. A
+  hold over the bound makes no row, so it keeps its one ruling for a later
+  poll. When Joe or a pushed head releases a hold while its ruling runs,
+  the row records `abandoned` and the connector cancels the task.
+- **Sessions.** A decided or abandoned ruling deletes its session without
+  force, which kagent refuses while a cancelled turn still runs. The
+  connector's session sweep (every 10 minutes) deletes with force each of
+  its Arbiter sessions that is older than `timeout` and that no pending
+  ruling records. This also retries a failed delete and removes the session
+  of an ambiguous send whose ruling timed out
+  ([sweepArbiterSessions](connector/dispatch/sessions.go)).
+- **Fail closed.** An answer in another shape, a refused send, 3 ambiguous
+  sends, a task that ends without an answer and no answer within
+  `timeout` (15 min) each escalate.
+- **How the reviewer trusts a relax.** With `holdRulings` (the chart sets it
+  with `connector.holdArbiter`), the goal check reads the issue's comments.
+  It trusts a comment only when its first line is the
+  `factory-arbiter-ruling` marker for this issue, the `factory-coordinator`
+  agent account posted it, nobody edited it, and its digest matches the
+  current issue description. The connector breaks the marker in every other
+  comment it posts. A head that touches a human-gate path, `INVARIANTS.yaml`
+  or the threat model reads no ruling. A named criterion that the goal check
+  finds `not_met` or `unclear` becomes a low deferred finding, so the merge
+  files a follow-up issue for it. The goal check's answer cannot set this.
+
+**Why.** Joe decided "Arbiter first" in session on 2026-12-05: most holds
+that pushed nothing are goal-check findings the coder cannot meet, such as
+a live rollout check or an out-of-scope criterion. The reviewer's finding
+already asks for a move "in the issue text or a linked trusted decision",
+and the coder cannot edit the issue. The Arbiter's relax is that decision,
+scoped to the criteria it names. The hard limits keep the gate, security
+and invariants with Joe (REVIEW.md "Joe decides"), and the policy files are
+human-gate paths: `connector/holdruling/**`,
+`connector/dispatch/hold_arbiter.go` and `reviewer/review/hold_ruling.go`.
 
 The connector checks for holds before enqueue. Other authors can request
 auto-merge on their own PRs. The reviewer checks the queued head again
@@ -1495,3 +1621,21 @@ printing its contents. Start a fresh coder dispatch and verify prompt validation
 passes. From that dispatch, list tools on the tracker server and confirm the
 list contains exactly `get_issue` and `list_issue_activity`. Call each with a
 HOME issue and verify both replies contain quoted data in the untrusted block.
+
+### Role acceptance criteria
+
+The three `chart/<role>.acceptance.txt` files sit beside the prompts in
+`chart/values.yaml`. Keep one stable ID and one verifiable check on each
+line, separated by a space, with at most ten lines per role. Edit these files
+through the usual chart review. The service reads the mounted ConfigMap on
+each new check. A missing file produces a warning and the run continues.
+An absent or unreadable file keeps existing role failures open. To retire a
+criterion, remove its ID from the reviewed file and keep the file mounted.
+The next live review withdraws that finding. Policy changes preserve issue history.
+
+The PR goal reviewer checks coder criteria alongside the numbered issue list.
+Each failed role check has its own finding and private reason. The issue keeps its own overall verdict. Scheduled planner
+and triage runs receive their criteria before returning results. The connector
+checks proposal format and triage actions as it processes those results and
+records the failed ID in the run and reports its reason to the tracker. Add a matching result check
+in `connector/dispatch/planner.go` when adding a scheduled-role criterion.

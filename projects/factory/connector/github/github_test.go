@@ -597,7 +597,7 @@ func TestPullRequestDetailAndEnqueue(t *testing.T) {
 			"id":"PR_5","number":5,"url":"https://github.com/example-org/homelab/pull/5","state":"MERGED","merged":true,
 			"mergedAt":"2026-11-14T12:00:00Z","headRefOid":"b","headRefName":"factory/HL-1","baseRefName":"main","baseRefOid":"base-sha",
 			"author":{"__typename":"Bot","login":"jomcgi-factory"},"headRepository":{"nameWithOwner":"example-org/homelab"},"mergeCommit":{"oid":"m"},"mergeQueueEntry":null,
-			"commits":{"nodes":[{"commit":{"oid":"b","message":"fix: ship\n\nActivation: none"}}]},
+			"commits":{"nodes":[{"commit":{"oid":"b","tree":{"oid":"tree-b"},"message":"fix: ship\n\nActivation: none"}}]},
 			"labels":{"nodes":[{"name":"human"},{"name":"factory"}]},
 			"reviews":{"nodes":[
 				{"id":"R_2","state":"APPROVED","submittedAt":"2026-11-14T11:00:00Z","author":{"login":"reviewer"},"commit":{"oid":"b"}},
@@ -616,6 +616,9 @@ func TestPullRequestDetailAndEnqueue(t *testing.T) {
 	}
 	if d.BaseSHA != "base-sha" || !d.Merged || d.State != "closed" || d.MergeCommitSHA != "m" || d.MergeQueueState != "" || d.HeadSHA != "b" || d.Author != "jomcgi-factory[bot]" || d.HeadRepo != "example-org/homelab" {
 		t.Fatalf("detail = %+v", d.PullRequest)
+	}
+	if d.HeadTree != "tree-b" {
+		t.Fatalf("head tree = %q", d.HeadTree)
 	}
 	if d.HeadMessage != "fix: ship\n\nActivation: none" {
 		t.Fatalf("head message = %q", d.HeadMessage)
@@ -976,7 +979,9 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 		case "/repos/example-org/homelab/pulls/7/reviews":
 			_, _ = w.Write([]byte(`[{"id": 80, "node_id": "PRR_80", "user": {"login": "jomcgi"}, "state": "APPROVED", "commit_id": "sha-1", "body": "ok", "submitted_at": "2026-11-14T12:00:00Z"}]`))
 		case "/repos/example-org/homelab/issues/7/comments":
-			_, _ = w.Write([]byte(`[{"user": {"login": "someone"}, "body": "hi"}]`))
+			_, _ = w.Write([]byte(`[{"node_id":"IC_1","performed_via_github_app":{"id":1},"user": {"login": "someone"}, "body": "hi"}]`))
+		case "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"nodes":[{"id":"IC_1","body":"updated","updatedAt":"now","editor":{"login":"another"},"lastEditedAt":"2026-11-14T12:00:00Z"}]}}`))
 		case "/repos/example-org/homelab/compare/sha-0...sha-1":
 			_, _ = w.Write([]byte(`{"status": "ahead", "commits": [{"parents": [{"sha": "sha-0"}]}], "files": [{"filename": "a.go", "status": "modified", "additions": 2, "deletions": 1}]}`))
 		case "/repos/example-org/homelab/compare/sha-1...sha-2":
@@ -993,7 +998,7 @@ func TestReviewsCommentsAndCompare(t *testing.T) {
 		t.Fatalf("reviews = %+v, %v", rv, err)
 	}
 	cm, err := c.PullRequestComments(ctx, "example-org/homelab", 7)
-	if err != nil || len(cm) != 1 || cm[0].Author != "someone" {
+	if err != nil || len(cm) != 1 || cm[0].Author != "someone" || !cm[0].ViaApp || cm[0].Editor != "another" || cm[0].LastEditedAt == nil || cm[0].Body != "updated" {
 		t.Fatalf("comments = %+v, %v", cm, err)
 	}
 	cmp, err := c.CompareCommits(ctx, "example-org/homelab", "sha-0", "sha-1")
@@ -1972,9 +1977,42 @@ func TestMergedReviewHistoryPages(t *testing.T) {
 	defer server.Close()
 	var pages []int
 	c := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
-	runs, err := c.ListCheckRunsWithJournal(context.Background(), "example/repo", "sha", CheckRunFilter{All: true}, func(page int) error { pages = append(pages, page); return nil })
+	runs, err := c.ListCheckRunsWithJournal(context.Background(), "example/repo", "sha", CheckRunFilter{All: true}, false, func(page int) error { pages = append(pages, page); return nil })
 	if err != nil || len(runs) != 101 || runs[100].ExternalID != "pr-101" || !slices.Equal(pages, []int{1, 2}) {
 		t.Fatalf("runs=%d pages=%v err=%v", len(runs), pages, err)
+	}
+}
+
+func TestRequiredCheckFailureOnSecondPage(t *testing.T) {
+	for _, sha := range []string{"unqueued-head", "queued-head", "merge-group"} {
+		t.Run(sha, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if !strings.HasSuffix(r.URL.Path, "/"+sha+"/check-runs") || q.Get("filter") != "all" || q.Get("check_name") != "test" || q.Get("app_id") != "100" {
+					http.NotFound(w, r)
+					return
+				}
+				first, last, result := 1, 100, "success"
+				if q.Get("page") == "2" {
+					first, last, result = 101, 101, "failure"
+				}
+				var rows []map[string]any
+				for id := first; id <= last; id++ {
+					rows = append(rows, map[string]any{"id": id, "head_sha": sha, "name": "test", "app": map[string]int{"id": 100}, "status": "completed", "conclusion": result})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 101, "check_runs": rows})
+			}))
+			defer server.Close()
+			client := Client{BaseURL: server.URL, Tokens: fixedTokens{}}
+			var pages []int
+			runs, err := client.ListCheckRunsWithJournal(context.Background(), "example/repo", sha, CheckRunFilter{Name: "test", AppID: 100, All: true}, false, func(page int) error {
+				pages = append(pages, page)
+				return nil
+			})
+			if err != nil || len(runs) != 101 || runs[100].Conclusion != "failure" || runs[100].HeadSHA != sha || !slices.Equal(pages, []int{1, 2}) {
+				t.Fatalf("runs=%d pages=%v err=%v", len(runs), pages, err)
+			}
+		})
 	}
 }
 
@@ -2016,13 +2054,13 @@ func TestCommitTreeAndMergeBaseReadTheNamedCommits(t *testing.T) {
 
 func TestStatusFromSkipsNewerForeignCreator(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`[{"context":"pr-checks","state":"failure","creator":{"login":"foreign"}},{"context":"pr-checks","state":"success","creator":{"login":"trusted"}},{"context":"pr-checks","state":"failure","creator":{"login":"trusted"}}]`))
+		_, _ = w.Write([]byte(`[{"context":"pr-checks","state":"success","creator":{"login":"foreign"}},{"context":"pr-checks","state":"failure","creator":{"login":"trusted"}},{"context":"pr-checks","state":"success","creator":{"login":"trusted"}}]`))
 	}))
 	defer gh.Close()
 	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
 	calls := 0
-	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", func(page int) error { calls++; return nil })
-	if err != nil || got != "success" || calls != 1 {
+	got, err := c.StatusFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", false, func(page int) error { calls++; return nil })
+	if err != nil || got != "failure" || calls != 1 {
 		t.Fatalf("state %s calls %d err %v", got, calls, err)
 	}
 }
@@ -2037,6 +2075,35 @@ func TestReviewedBlocking(t *testing.T) {
 	}
 	if _, _, _, _, ok := ReviewedBlocking("no state"); ok {
 		t.Fatal("text without a state passed")
+	}
+}
+
+func TestReviewedBlockingFindings(t *testing.T) {
+	encode := func(state string) string {
+		return "summary\n" + ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(state)) + ReviewStateSuffix
+	}
+	blocking, capped, gated, incomplete, ok := ReviewedBlockingFindings(encode(`{"blocking":[{"id":"HOME-7:goal:criterion-2","severity":"medium","title":"x"}]}`))
+	if !ok || capped != nil || gated || incomplete || len(blocking) != 1 || blocking[0] != (ReviewedFinding{"HOME-7:goal:criterion-2", "medium"}) {
+		t.Fatalf("plain state = %+v gated=%v incomplete=%v ok=%v", blocking, gated, incomplete, ok)
+	}
+	if _, _, gated, _, ok := ReviewedBlockingFindings(encode(`{"blocking":[],"gate":{"paths":["REVIEW.md"]}}`)); !ok || !gated {
+		t.Fatal("a gate record did not read as gated")
+	}
+	if _, _, gated, _, ok := ReviewedBlockingFindings(encode(`{"blocking":[{"id":"human-gate","severity":"high"}]}`)); !ok || !gated {
+		t.Fatal("a human-gate finding did not read as gated")
+	}
+	if _, _, _, incomplete, _ := ReviewedBlockingFindings(encode(`{"blocking":[],"incomplete":true}`)); !incomplete {
+		t.Fatal("incomplete flag lost")
+	}
+	// A finding deferred at the review cap is still unresolved.
+	_, capped, _, _, ok = ReviewedBlockingFindings(encode(`{"blocking":[],"capped":[{"id":"a.go:security","severity":"medium"}]}`))
+	if !ok || len(capped) != 1 || capped[0].ID != "a.go:security" {
+		t.Fatalf("capped = %+v, ok=%v", capped, ok)
+	}
+	for _, bad := range []string{"no state", encode(`{"deferred":[]}`), encode(`not json`)} {
+		if _, _, _, _, ok := ReviewedBlockingFindings(bad); ok {
+			t.Fatalf("read a state from %q", bad)
+		}
 	}
 }
 

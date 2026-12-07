@@ -462,6 +462,12 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 			break
 		}
 	}
+	for _, item := range res.Items {
+		if (item.Walk != nil && item.Walk.Camping != nil) || (item.Night != nil && item.Night.Camping != nil) || hasCamping(item.NearbyWalks, item.NearbyNights) {
+			sources = append(sources, sourceCampingZones, sourceLochLomondPark, sourceCairngormsPark)
+			break
+		}
+	}
 	meta := s.meta(sky, wk, now, sources)
 	meta.Notes = []string{noteVerdicts}
 	screen.annotate(&meta)

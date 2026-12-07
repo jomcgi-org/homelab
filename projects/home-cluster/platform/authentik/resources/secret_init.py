@@ -3,7 +3,8 @@
 authentik-secrets (authentik namespace) is the source of truth. Each key is
 generated only when it is absent, so reruns never rotate a value. The OIDC
 client secrets are then copied to the namespaces that present them: the edge
-Gateway's SecurityPolicy, ArgoCD, itsaplan (factory chart) and Grafana.
+Gateway's SecurityPolicy, ArgoCD, itsaplan (factory chart), Grafana and the
+Grimoire route's SecurityPolicy (also in the edge namespace).
 
 Uses only the standard library and the pod's service account token.
 """
@@ -33,6 +34,7 @@ GENERATED = {
     "ARGOCD_OIDC_CLIENT_SECRET": 48,
     "ITSAPLAN_OIDC_CLIENT_SECRET": 48,
     "GRAFANA_OIDC_CLIENT_SECRET": 48,
+    "GRIMOIRE_OIDC_CLIENT_SECRET": 48,
 }
 # (namespace, name, key in the copy, key in the source, seconds to wait for
 # it). ArgoCD creates each Secret empty; this fills it. The factory's and
@@ -54,6 +56,13 @@ COPIES = [
         900,
     ),
     ("grafana", "grafana-oidc", "client-secret", "GRAFANA_OIDC_CLIENT_SECRET", 900),
+    (
+        "edge",
+        "grimoire-oidc-client",
+        "client-secret",
+        "GRIMOIRE_OIDC_CLIENT_SECRET",
+        900,
+    ),
 ]
 
 

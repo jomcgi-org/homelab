@@ -1,0 +1,46 @@
+rule_files: [home-assistant-backups.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="backup-home-assistant"}'
+        values: "0+0x2161"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
+        values: "0+0x1439 86400+0x721"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="restore-home-assistant"}'
+        values: "0+0x2161"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="restore-zigbee2mqtt"}'
+        values: "0+0x2161"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="other",cronjob="backup-home-assistant"}'
+        values: "0+0x2161"
+      - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
+        values: "0+0x2161"
+      - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-new"}'
+        values: "0+0x2161"
+    alert_rule_test:
+      - eval_time: 35h59m
+        alertname: HomeAssistantBackupStale
+        exp_alerts: []
+      - eval_time: 36h
+        alertname: HomeAssistantBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: home-assistant
+              cronjob: backup-home-assistant
+              severity: warning
+            exp_annotations:
+              summary: "CronJob backup-home-assistant has had no successful backup for 36.0 hours (threshold 36 hours)"
+              action: "Check the latest backup Job logs and Garage availability."
+              graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="backup-home-assistant"}) or max(kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"}))) / 3600'
+              threshold: "36"
+              runbook: "https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale"
+          - exp_labels:
+              namespace: home-assistant
+              cronjob: backup-new
+              severity: warning
+            exp_annotations:
+              summary: "CronJob backup-new has had no successful backup for 36.0 hours (threshold 36 hours)"
+              action: "Check the latest backup Job logs and Garage availability."
+              graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="home-assistant",cronjob="backup-new"}) or max(kube_cronjob_created{namespace="home-assistant",cronjob="backup-new"}))) / 3600'
+              threshold: "36"
+              runbook: "https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale"

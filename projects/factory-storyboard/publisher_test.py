@@ -221,3 +221,80 @@ def test_shared_task_read_checks_session_and_completion():
     task["contextId"] = "another-session"
     with pytest.raises(ValueError, match="different task or session"):
         read()
+
+
+def test_mention_redaction_preserves_markdown():
+    texts = [
+        "see`@reader` replied",
+        "see`@scope/core` package",
+        "```text\n@reader\n```",
+        "[@reader](https://example.org)",
+        "**`reader@example.org`** replied",
+    ]
+    assert public_texts(texts, ["@reader"], lambda _: set()) == [
+        "[redacted]`[redacted]` replied",
+        "[redacted]`[redacted]/core` package",
+        "```text\n[redacted]\n```",
+        "[[redacted]](https://example.org)",
+        "**`[redacted]`** replied",
+    ]
+
+
+def test_backtick_in_email_local_part():
+    for source, expected in [
+        (
+            "Contact alice`ops@example.org` for access",
+            "Contact [redacted]`[redacted]` for access",
+        ),
+        (
+            "Contact alice`@mail` for access",
+            "Contact [redacted]`[redacted]` for access",
+        ),
+        ("See `reader@example.org example`here", "See `[redacted] example`here"),
+        (
+            r"\` then `@scope/core`@example.org",
+            r"\` then `[redacted][redacted]`[redacted]",
+        ),
+        ("See `example alice`ops@example.org", "See `example [redacted]`[redacted]"),
+        ("See `alice`@example.org", "See `[redacted]`[redacted]"),
+        ("see`reader@example.org replied`", "[redacted]`[redacted] replied`"),
+        ("See `reader@example.org`@.", "See `[redacted]`@."),
+        ("See `@scope/core`@.", "See `[redacted][redacted]`@."),
+        ("alice`ops@example.org (see `code`)", "[redacted]`[redacted] (see `code`)"),
+        ("alice`ops@example.org", "[redacted]`[redacted]"),
+        (
+            "alice`ops@example.org and bob`ops@example.org",
+            "[redacted]`[redacted] and [redacted]`[redacted]",
+        ),
+        ("see``alice`ops@example.org``", "[redacted]``[redacted]`[redacted]``"),
+    ]:
+        assert public_texts([source], [], lambda _: set()) == [expected]
+        turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
+        assert public_turns([turn], [], lambda _: set())[0]["text"] == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "- item\n ~~~\n body\n\nOutside `@scope/core`",
+            "- item\n ~~~\n body\n\nOutside `[redacted]/core`",
+        ),
+        (
+            "see`reader@example.org example` (`note`)",
+            "[redacted]`[redacted] example` (`note`)",
+        ),
+        (
+            "see`alice@example.org and `bob@example.org",
+            "[redacted]`[redacted] and `[redacted]",
+        ),
+        (
+            "```\n``\n````\nsee``@scope/core``@example.org",
+            "```\n``\n````\n[redacted]``[redacted][redacted]``[redacted]",
+        ),
+    ],
+)
+def test_code_spans_near_other_delimiters(source, expected):
+    assert public_texts([source], [], lambda _: set()) == [expected]
+    turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
+    assert public_turns([turn], [], lambda _: set())[0]["text"] == expected

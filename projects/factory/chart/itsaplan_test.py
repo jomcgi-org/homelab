@@ -230,6 +230,8 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
         "factory-itsaplan-agent-intsec-sync",
         # The scheduled TLA+ check's report key (HOME-1382).
         "factory-itsaplan-agent-factory-tla",
+        # Grimoire's feedback filing key (HOME-1859).
+        "factory-itsaplan-agent-grimoire-feedback",
     }
     for s in secrets:
         assert "data" not in s and "stringData" not in s
@@ -342,6 +344,7 @@ def test_job_roles_name_only_their_secrets() -> None:
         "factory-itsaplan-agent-homelab-planner",
         "factory-itsaplan-agent-intsec-sync",
         "factory-itsaplan-agent-factory-tla",
+        "factory-itsaplan-agent-grimoire-feedback",
     ]
     assert bootstrap[1]["verbs"] == ["get", "update"]
 
@@ -429,6 +432,7 @@ def test_bootstrap_config_lists_the_agents() -> None:
         "homelab-planner",
         "intsec-sync",
         "factory-tla",
+        "grimoire-feedback",
     ]
     read_only = {a["username"] for a in config["agents"] if a.get("readOnly")}
     assert read_only == set(_READ_ONLY)
@@ -497,6 +501,7 @@ class ReviewerBootstrapAPI:
         self.ignore_role = False
         self.wrong_identity = False
         self.effective_reads = []
+        self.labels = ["Grimoire", "deferred"]
 
     @property
     def agent(self):
@@ -566,6 +571,13 @@ class ReviewerBootstrapAPI:
             self.members[body["userId"]] = copy.deepcopy(body)
             self._agent(userId=body["userId"])["projects"] = [{"id": 3}]
             return None
+        if path == "/projects/1.HOME":
+            assert method == "GET"
+            return {"labels": [{"name": name} for name in self.labels]}
+        if path == "/projects/1.HOME/labels":
+            assert method == "POST"
+            self.labels.append(body["name"])
+            return {"id": len(self.labels), **body}
         raise AssertionError((method, path))
 
     def request(self, method, url, body=None, headers=None, ctx=None):
@@ -914,6 +926,147 @@ def test_tla_agent_cannot_be_read_only(bootstrap):
     ]
     with pytest.raises(SystemExit, match="cannot be a readOnly agent"):
         bootstrap.ensure_agents(api, 1, 3)
+
+
+def test_grimoire_agent_gets_home_read_and_create_and_its_key_copy(
+    bootstrap, monkeypatch
+):
+    # HOME-1859: the Grimoire API files feedback with this key.
+    api = ReviewerBootstrapAPI()
+    bootstrap.CONFIG["agents"] = [
+        {
+            "username": "grimoire-feedback",
+            "name": "Grimoire feedback",
+            "labels": ["feedback"],
+            "copyTo": {"namespace": "grimoire", "name": "grimoire-feedback-itsaplan"},
+        }
+    ]
+    published, copies = [], []
+    monkeypatch.setattr(
+        bootstrap, "write_secret", lambda name, data: published.append((name, data))
+    )
+
+    def k8s(method, name, body=None, namespace="factory"):
+        if namespace == "grimoire":
+            copies.append((method, name, copy.deepcopy(body)))
+            return {"metadata": {"name": name}}
+        return {"name": name}
+
+    monkeypatch.setattr(bootstrap, "k8s", k8s)
+    bootstrap.ensure_agents(api, 1, 3)
+    name, data = published[0]
+    assert name.endswith("grimoire-feedback")
+    assert data["projectKey"] == "HOME"
+    assert api.agent["projects"] == [{"id": 3}]
+    assert api.agent["triggerOnAssign"] is False
+    assert api.agent["triggerOnMention"] is False
+    assert api.role["name"] == "Grimoire feedback tickets"
+    assert api.member["roleId"] == api.role["id"]
+    assert _granted(api.role["permissions"]) == {
+        ("work_items", "read"),
+        ("work_items", "create"),
+    }
+    # The area label Grimoire exists; only feedback is created.
+    assert ("POST", "/projects/1.HOME/labels", {"name": "feedback"}) in api.writes
+    assert api.labels == ["Grimoire", "deferred", "feedback"]
+    key = base64.b64encode(data["apiKey"].encode()).decode()
+    assert copies == [
+        ("GET", "grimoire-feedback-itsaplan", None),
+        (
+            "PUT",
+            "grimoire-feedback-itsaplan",
+            {
+                "metadata": {"name": "grimoire-feedback-itsaplan"},
+                "data": {"apiKey": key},
+            },
+        ),
+    ]
+
+
+def test_disabled_grimoire_agent_drops_to_read(bootstrap):
+    api = ReviewerBootstrapAPI()
+    api.agents["grimoire-feedback"] = {"id": 9, "username": "grimoire-feedback"}
+    bootstrap.CONFIG["agents"] = []
+    bootstrap.ensure_agents(api, 1, 3)
+    assert api.role["name"] == "Grimoire feedback tickets"
+    assert _granted(api.role["permissions"]) == {("work_items", "read")}
+
+
+def test_grimoire_feedback_renders_its_key_secret_and_one_grant() -> None:
+    off = _render(["grimoireFeedback.enabled=false"])
+    config = json.loads(
+        _one(off, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    assert "grimoire-feedback" not in [a["username"] for a in config["agents"]]
+    assert not [d for d in off if d["metadata"].get("namespace") == "grimoire"]
+    docs = _render()
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    (agent,) = [a for a in config["agents"] if a["username"] == "grimoire-feedback"]
+    assert agent == {
+        "username": "grimoire-feedback",
+        "name": "Grimoire feedback",
+        "labels": ["feedback"],
+        "copyTo": {"namespace": "grimoire", "name": "grimoire-feedback-itsaplan"},
+    }
+    grimoire = {
+        (d["kind"], d["metadata"]["name"])
+        for d in docs
+        if d["metadata"].get("namespace") == "grimoire"
+    }
+    assert grimoire == {
+        ("Secret", "grimoire-feedback-itsaplan"),
+        ("Role", "grimoire-feedback-bootstrap"),
+        ("RoleBinding", "grimoire-feedback-bootstrap"),
+    }
+    secret = _one(docs, "Secret", "grimoire-feedback-itsaplan", "grimoire")
+    assert "data" not in secret and "stringData" not in secret
+    assert _KEEP.items() <= secret["metadata"]["annotations"].items()
+    role = _one(docs, "Role", "grimoire-feedback-bootstrap", "grimoire")
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["grimoire-feedback-itsaplan"],
+            "verbs": ["get", "update"],
+        }
+    ]
+    binding = _one(docs, "RoleBinding", "grimoire-feedback-bootstrap", "grimoire")
+    assert binding["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "factory-itsaplan-bootstrap",
+            "namespace": _NS,
+        }
+    ]
+    # The itsaplan api admits the Grimoire API's pods.
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-api")
+    (rule,) = [
+        r
+        for r in policy["spec"]["ingress"]
+        if any(
+            e["matchLabels"].get("k8s:io.kubernetes.pod.namespace") == "grimoire"
+            for e in r["fromEndpoints"]
+        )
+    ]
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "grimoire",
+        "io.cilium.k8s.policy.serviceaccount": "grimoire-api",
+    } in [e["matchLabels"] for e in rule["fromEndpoints"]]
+    assert rule["toPorts"] == [{"ports": [{"port": "3000", "protocol": "TCP"}]}]
+
+
+def test_grimoire_agent_name_is_reserved() -> None:
+    with pytest.raises(RuntimeError, match="reserved for Grimoire"):
+        _render(
+            [
+                "connector.enabled=false",
+                "reviewer.goalReasons.enabled=false",
+                "itsaplan.bootstrap.agents[0].username=grimoire-feedback",
+                "itsaplan.bootstrap.agents[0].name=x",
+            ]
+        )
 
 
 def test_tla_checks_provision_their_tracker_agent() -> None:

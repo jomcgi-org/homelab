@@ -314,9 +314,9 @@ func testConfirmedRecovery(t *testing.T, target revertTarget) {
 	}
 }
 
-// Evaluate the production query against scrapes. Prometheus lookback can
-// return one old sample at multiple evaluation times.
-func TestLockedClaimDiscovery(t *testing.T) {
+// promtoolPath finds promtool, or skips the test outside Bazel.
+func promtoolPath(t *testing.T) string {
+	t.Helper()
 	tool := os.Getenv("PROMTOOL")
 	if tool == "" {
 		var err error
@@ -328,6 +328,13 @@ func TestLockedClaimDiscovery(t *testing.T) {
 	if !filepath.IsAbs(tool) && os.Getenv("TEST_SRCDIR") != "" {
 		tool = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), tool)
 	}
+	return tool
+}
+
+// Evaluate the production query against scrapes. Prometheus lookback can
+// return one old sample at multiple evaluation times.
+func TestLockedClaimDiscovery(t *testing.T) {
+	tool := promtoolPath(t)
 	labels := `job="cnpg",namespace="kagent-pg",cluster="kagent-pg"`
 	suite := fmt.Sprintf(`evaluation_interval: 30s
 tests:
@@ -356,5 +363,34 @@ tests:
 	}
 	if output, err := exec.Command(tool, "test", "rules", file).CombinedOutput(); err != nil {
 		t.Fatalf("promtool: %v: %s", err, output)
+	}
+}
+
+// autoConfirm fills each creator's free journal slot once, as user "healer",
+// and leaves a busy slot alone.
+func TestAutoConfirmFillsOneFreeSlotPerCreator(t *testing.T) {
+	ctx := t.Context()
+	coder1 := revertTarget{"c1", "e", "factory-r-homelab", "homelab-codex-deadbeef-abcde", "u1", "factory-connector"}
+	coder2 := revertTarget{"c2", "e", "factory-r-homelab", "homelab-codex-deadbeef-fghij", "u2", "factory-connector"}
+	review := revertTarget{"r1", "e", "factory-r-homelab-review", "homelab-reviewer-deadbeef-abcde", "u3", "factory-reviewer"}
+	client := fake.NewSimpleClientset(
+		&v1.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: journalName("factory-connector"), Namespace: "grafana"}},
+		&v1.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: journalName("factory-reviewer"), Namespace: "grafana"}},
+	)
+	b := revertBackend{pods: client.CoreV1()}
+	list := func(context.Context) ([]revertTarget, error) { return []revertTarget{coder1, coder2, review}, nil }
+	submitted, err := b.autoConfirm(ctx, list)
+	if err != nil || len(submitted) != 2 || submitted[0] != coder1 || submitted[1] != review {
+		t.Fatalf("submitted = %v, err = %v; want c1 and r1", submitted, err)
+	}
+	for _, owner := range []string{"factory-connector", "factory-reviewer"} {
+		_, op, err := b.load(ctx, owner)
+		if err != nil || op.Phase != "confirmed" || op.User != "healer" {
+			t.Fatalf("%s journal = %+v, %v", owner, op, err)
+		}
+	}
+	// Both slots are busy now: nothing more is submitted and it is no error.
+	if submitted, err := b.autoConfirm(ctx, list); err != nil || len(submitted) != 0 {
+		t.Fatalf("busy slots: submitted = %v, err = %v", submitted, err)
 	}
 }

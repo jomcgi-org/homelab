@@ -27,7 +27,7 @@ type Itsaplan interface {
 	GetIssueByNumber(context.Context, string, int64) (*itsaplan.Issue, error)
 	FindIssue(context.Context, string) (*itsaplan.Issue, error)
 	IssueAuthor(context.Context, int64) (string, error)
-	IssueTextAuthors(context.Context, *itsaplan.Issue) ([]string, error)
+	IssueTextAuthors(context.Context, *itsaplan.Issue, func(int) error) ([]string, error)
 	LinkedComment(context.Context, int64, int64) (*itsaplan.FeedItem, error)
 	RecentComments(context.Context, int64) ([]itsaplan.FeedItem, error)
 }
@@ -55,6 +55,9 @@ type IssueContext struct {
 	FollowUps     map[string]string `json:",omitempty"`
 	GoalReply     string            `json:",omitempty"`
 	ReplyRevision int64             `json:",omitempty"`
+	// Rulings are the trusted Arbiter relax rulings on the issue
+	// (hold_ruling.go), read only with Config.HoldRulings.
+	Rulings []RulingEvidence `json:",omitempty"`
 	// Findings are evidence failures that another read cannot fix, such as
 	// text over its bound or a reference to no issue. The review goes ahead
 	// and reports each one, so the author sees what to change.
@@ -94,7 +97,7 @@ func (e *Engine) evidenceKey() ([]byte, error) {
 func (e *Engine) sealIssues(in *IssueContext) {
 	key, err := e.evidenceKey()
 	if err != nil {
-		in.Issue, in.Decisions, in.GoalReply, in.ReplyRevision = nil, nil, "", 0
+		in.Issue, in.Decisions, in.GoalReply, in.ReplyRevision, in.Rulings = nil, nil, "", 0, nil
 		in.unread("key", "The evidence key could not be read. The service will retry; no issue evidence was supplied.")
 		return
 	}
@@ -450,7 +453,7 @@ func (e *Engine) issueContext(ctx context.Context, b *Binding, pr github.PullReq
 				break
 			}
 			author, trusted := issueAccount(p, uid, b.TrustedItsaplanAuthors)
-			authors, textErr := e.cfg.Itsaplan.IssueTextAuthors(ctx, goal)
+			authors, textErr := e.cfg.Itsaplan.IssueTextAuthors(ctx, goal, nil)
 			if textErr != nil {
 				in.unread("author", "The issue's text history could not be read; no issue text was supplied. The service will retry.")
 				break
@@ -480,6 +483,11 @@ func (e *Engine) issueContext(ctx context.Context, b *Binding, pr github.PullReq
 			in.GoalReply, in.ReplyRevision, err = e.ticketGoalReply(ctx, b, pr, p, goal.ID)
 			if err != nil {
 				in.unread("goal-reply", "The ticket replies could not be read. The service will retry.")
+			}
+			if e.cfg.HoldRulings && !rulingBlocked(b, files) {
+				if in.Rulings, err = e.holdRulings(ctx, p, goal); err != nil {
+					in.unread("hold-ruling", "The issue's Arbiter rulings could not be read. The service will retry.")
+				}
 			}
 			e.readFollowUps(ctx, b.ItsaplanProject, p, goal, in)
 			in.Issue = &IssueEvidence{
@@ -562,30 +570,37 @@ func issuesPending(run *github.CheckRun) bool {
 
 // holdIssues revokes obsolete evidence before scheduling another review. Keep
 // findings and human holds; neither an evidence edit nor recovery clears them.
-// pending lists the failed reads, if any. The summary carries the gate-only
-// marker, as the duplicate-head hold does: no revision round can clear the
-// wait, so the connector starts none.
+// pending lists the failed reads, if any. The summary carries the review-retry
+// marker: no revision round can clear the wait, so the connector starts none,
+// and no person needs to act, so it is not a human gate.
 func (e *Engine) holdIssues(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, st State, pending []Finding) *github.CheckRun {
 	st.IssuesPending = true
 	// The hold replaces the summary that holds a legacy report's task
 	// reference. Keep the reference in the state, so recovery can replay it.
 	st.TaskID = e.sourceTask(b, run, st)
-	why := "The issue evidence changed after the review read it."
+	why := "The issue evidence or coder acceptance policy changed after the review read it."
 	if unauditedGoal(st) {
 		why = "The goal check's verdict names no audit record, so its reasons cannot reach the next revision round."
 	}
-	if len(pending) > 0 {
+	if len(pending) == 1 && pending[0].ID == goalRetryFinding("").ID {
+		why = "The goal check gave no valid answer. The service reviews this head again, up to " +
+			strconv.Itoa(maxGoalRetries) + " times, before it reports the goal check as unavailable."
+	} else if len(pending) > 0 {
 		why = "Issue evidence could not be read:"
 		for _, f := range pending {
 			why += "\n- `" + f.ID + "`: " + f.Detail
 		}
 	}
+	title := "Waiting for current issue evidence"
+	if len(pending) == 1 && pending[0].ID == goalRetryFinding("").ID {
+		title = "Waiting for the goal check"
+	}
 	o := Outcome{Conclusion: ConclusionFailure, Output: github.CheckRunOutput{
-		Title:   "Waiting for current issue evidence",
-		Summary: why + "\n\nThis head cannot pass on its earlier evidence. The service reads the evidence again on every poll and runs a fresh review on the same head when it can; no push is required.\n\n" + gateOnlyMarker,
+		Title:   title,
+		Summary: why + "\n\nThis head cannot pass on its earlier evidence. The service reads the evidence again on every poll and runs a fresh review on the same head when it can; no push is required.\n\n" + reviewRetryMarker,
 		Text:    encodeState(st),
 	}, Comment: &CommentUpdate{
-		Verdict: VerdictHold, Headline: "Waiting for current issue evidence", Gate: st.Gate,
+		Verdict: VerdictHold, Headline: title, Gate: st.Gate,
 		Note: "Issue evidence changed or could not be verified. The service will retry this head; no push is required.",
 	}}
 	if e.finish(ctx, b, pr, run, o, e.prLog(b, pr)) {
@@ -638,7 +653,7 @@ func (e *Engine) reconcileIssues(ctx context.Context, b *Binding, pr github.Pull
 		unread = fresh.Pending
 	}
 	ready = len(unread) == 0
-	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) {
+	if ready && !st.IssuesPending && st.IssueDigest == issueDigest(fresh) && !unauditedGoal(st) && (st.Goal == nil || e.rolePolicyCurrent(st.Goal)) {
 		return run, false, false
 	}
 	if st.IssuesPending && run.Conclusion == ConclusionFailure {

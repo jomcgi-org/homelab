@@ -9,3 +9,7 @@ def aware(value: datetime) -> datetime:
 
 def aware_iso(value: datetime | None) -> str | None:
     return aware(value).isoformat() if value is not None else None
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)

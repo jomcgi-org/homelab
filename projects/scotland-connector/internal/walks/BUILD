@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "walks",
     srcs = [
+        "access.go",
         "hills.go",
         "verdict.go",
         "walks.go",
@@ -11,6 +12,7 @@ go_library(
     visibility = ["//projects/scotland-connector:__subpackages__"],
     deps = [
         "//projects/scotland-connector/internal/astro",
+        "//projects/scotland-connector/internal/camping",
         "//projects/scotland-connector/internal/verdict",
     ],
 )

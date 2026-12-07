@@ -25,40 +25,8 @@ configMapGenerator:
     namespace: prometheus
     files:
       - prometheus.yml
-  # One key for each rule file. kustomize takes no glob here, so add a new
-  # rule file to this list in name order (stack/rollout_test.py checks it).
   - name: prometheus-rules
     namespace: prometheus
-    files:
-      - rules/argocd.yml
-      - rules/capacity-shadow.yml
-      - rules/cloudflare.yml
-      - rules/cnpg-backups.yml
-      - rules/codex.yml
-      - rules/container-memory.yml
-      - rules/cpu-requests.yml
-      - rules/cpu-scheduling.yml
-      - rules/cpu-throttle.yml
-      - rules/discord-gateway.yml
-      - rules/egress-scan.yml
-      - rules/etcd-snapshots.yml
-      - rules/factory-connector.yml
-      - rules/factory-delivery.yml
-      - rules/factory-dispatch.yml
-      - rules/factory-health.yml
-      - rules/factory-semgrep-sync.yml
-      - rules/factory-session-merge.yml
-      - rules/garage.yml
-      - rules/home-assistant-backups.yml
-      - rules/kagent.yml
-      - rules/nodes.yml
-      - rules/otel.yml
-      - rules/prometheus.yml
-      - rules/relay.yml
-      - rules/review-session-deletes.yml
-      - rules/reviewer-github.yml
-      - rules/reviewer-quota.yml
-      - rules/workloads.yml
   - name: kube-state-metrics-config
     namespace: prometheus
     files:
@@ -84,3 +52,9 @@ configMapGenerator:
     namespace: ate-system
     files:
       - ate_exporter.py
+
+components:
+  - rules/capacity-forecast
+  - rules/factory
+  - rules/home-assistant
+  - rules/home-cluster

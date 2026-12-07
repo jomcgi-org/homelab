@@ -85,7 +85,7 @@ def test_discord_sign_in_maps_only_allowlisted_servers():
     models = SimpleNamespace(Group=Mock())
     models.Group.objects.filter.return_value = marked
     expression = social["discord-properties"]["attrs"]["expression"]
-    homelab, loom = "1501965852042330302", "1512814732392927463"
+    homelab, second = "1501965852042330302", "1512814732392927463"
 
     def sign_in(status, guilds):
         client = Mock()
@@ -106,10 +106,10 @@ def test_discord_sign_in_maps_only_allowlisted_servers():
         assert headers == {"Authorization": "Bearer secret"}
         return out
 
-    out = sign_in(200, [loom, "999999999999999999", homelab])
+    out = sign_in(200, [second, "999999999999999999", homelab])
     assert out == {
         "username": "discord-7",
-        "groups": ["discord-" + homelab, "discord-" + loom],
+        "groups": ["discord-" + homelab, "discord-" + second],
     }
     models.Group.objects.filter.assert_called_with(
         attributes__has_key="discord_server_id"

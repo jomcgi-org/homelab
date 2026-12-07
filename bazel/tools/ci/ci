@@ -5,7 +5,8 @@
 #   1. lint     format only files changed vs origin/main
 #   2. regen    selective generators, Helm dependency sync and migration checks
 #               (complete guest validation also runs the image's pinned Gazelle)
-#   3. ratchet  commit titles, chart versions, source patterns
+#   3. ratchet  commit titles, chart versions, source patterns, invariant
+#               markers and the public content scan
 #   4. test     bb remote (Linux) affected Bazel tests with the pr-checks flags
 #
 # Usage:
@@ -36,8 +37,8 @@ if [[ -z "$ROOT" ]]; then
 fi
 cd "$ROOT"
 
-if [[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools/usr/bin" ]]; then
-	export PATH="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools/usr/bin:$PATH"
+if [[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2/usr/bin" ]]; then
+	export PATH="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2/usr/bin:$PATH"
 fi
 
 BASE_REF="${CI_BASE_REF:-origin/main}"
@@ -309,6 +310,12 @@ cmd_ratchet() {
 	fi
 	log "ratchet: checking commit titles, chart versions and source patterns"
 	./bazel/tools/ci/ratchets.sh "$merge_base" HEAD
+	# pr-checks runs these two outside ratchets.sh. Run them here too, so a
+	# coder finds a removed invariant marker or a private value in a new line
+	# or commit message before the push, not in a revision round (HOME-1780).
+	log "ratchet: checking invariant markers and the public content scan"
+	python3 ./bazel/tools/format/invariants/check_invariants.py --records-only --base "$merge_base" --target "$BASE_REF"
+	PYTHONPATH=projects/jomcgi-site/posts python3 ./bazel/tools/ci/pr_content_scan.py "$merge_base" HEAD
 }
 
 # ---------- test (bb remote = Workflows backend, Linux) ----------

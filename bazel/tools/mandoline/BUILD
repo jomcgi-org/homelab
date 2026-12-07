@@ -32,7 +32,7 @@ tar(
     name = "libexec_layer",
     srcs = [":mandoline"],
     compress = "gzip",
-    mtree = ["./usr/local/libexec/mandoline-bin type=file mode=0755 content=$(execpath :mandoline)"],
+    mtree = ["./usr/local/libexec/mandoline-bin type=file mode=0755 content=$(execpath :mandoline) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory:__subpackages__"],
 )
 

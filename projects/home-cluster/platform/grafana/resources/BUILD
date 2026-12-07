@@ -14,6 +14,12 @@ exports_files([
     "runbooks-route.yaml",
 ])
 
+filegroup(
+    name = "runbook_pages",
+    srcs = glob(["runbooks/*.json"]),
+    visibility = ["//projects/home-cluster/platform/prometheus/stack:__pkg__"],
+)
+
 py_test(
     name = "semgrep_runbook_test",
     srcs = ["semgrep_runbook_test.py"],

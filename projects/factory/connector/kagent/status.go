@@ -30,9 +30,9 @@ import (
 //     into the failed task's status message,
 //     https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/go/harness/runtime/a2a/executor.go#L411-L416.
 var (
-	credentialRE = regexp.MustCompile(`(?i)\b(codex_login_required|invalid_api_key|unauthorized|` +
+	credentialRE = regexp.MustCompile(`(?i)\b(codex_login_required|claude_login_required|claude_token_unavailable|invalid_api_key|unauthorized|` +
 		`(http|status|status code)[ :=]*401|token_expired|refresh_token_(expired|invalid|reused))\b`)
-	quotaRE = regexp.MustCompile(`(?i)\b(usage_?limit_?(reached|exceeded)|insufficient_quota|rate_limit_exceeded|` +
+	quotaRE = regexp.MustCompile(`(?i)\b(usage_?limit_?(reached|exceeded)|insufficient_quota|rate_limit_exceeded|rate_limit_error|` +
 		`(http|status|status code)[ :=]*429)\b`)
 )
 

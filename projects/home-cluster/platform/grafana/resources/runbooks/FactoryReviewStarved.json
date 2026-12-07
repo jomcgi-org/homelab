@@ -1,0 +1,7 @@
+{
+  "graph": "max by (binding) (factory_reviewer_oldest_starved_head_seconds{binding=~@binding})",
+  "check": "max by (binding) (factory_reviewer_oldest_starved_head_seconds{binding=~@binding})",
+  "condition": "le",
+  "limit": 7200,
+  "steps": "1. Read `factory_reviewer_reviews_in_flight` and\n   `factory_reviewer_starved_heads`. All slots busy and many starved heads\n   mean the reviewer cannot keep up. Look for long or stuck reviews\n   (`factory_reviewer_sessions_deleted_total{reason=\"stuck\"}`) and model\n   quota holds in the reviewer logs.\n2. If slots are free, read the reviewer logs for the waiting PR. A failed\n   GitHub call (`create_check`, `statuses`) or a quota hold stops its start.\n3. The wait counts from the head's push or ready time, so it includes CI\n   time. A slow CI run can make the alert fire soon after CI turns green.\n   A rebase or an empty commit starts a new wait, so do not push to make a\n   review start."
+}

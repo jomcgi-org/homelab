@@ -34,10 +34,10 @@ tar(
         "@timestral_weights//file",
     ],
     mtree = [
-        "./model/config.json type=file content=$(execpath @timestral_config//file)",
-        "./model/model.safetensors type=file content=$(execpath @timestral_weights//file)",
-        "./model/LICENSE type=file content=$(execpath @timestral_license//file)",
-        "./model/LICENSE.source type=file content=$(execpath @timestral_source//:LICENSE)",
+        "./model/config.json type=file content=$(execpath @timestral_config//file) mode=0644 uid=0 gid=0 time=1672560000",
+        "./model/model.safetensors type=file content=$(execpath @timestral_weights//file) mode=0644 uid=0 gid=0 time=1672560000",
+        "./model/LICENSE type=file content=$(execpath @timestral_license//file) mode=0644 uid=0 gid=0 time=1672560000",
+        "./model/LICENSE.source type=file content=$(execpath @timestral_source//:LICENSE) mode=0644 uid=0 gid=0 time=1672560000",
     ],
 )
 

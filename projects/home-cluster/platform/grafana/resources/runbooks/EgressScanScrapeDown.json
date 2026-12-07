@@ -1,0 +1,13 @@
+{
+  "graph": "count(up{job=\"egress-scan\"} == 1) or vector(0)",
+  "check": "count(up{job=\"egress-scan\"} == 1) or vector(0)",
+  "condition": "ge",
+  "limit": 2.0,
+  "steps": "Check that both pods in `ate-system` are ready. The port is 9090. Change the alert when the replica count changes",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/substrate/egress-scan/README.md#alerts"
+    }
+  ]
+}

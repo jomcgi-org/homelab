@@ -63,6 +63,7 @@
 #   GC_SCRATCH_DIR     Claude Code session root (default: <GC_TMP_DIR>/claude-<uid>)
 set -euo pipefail
 
+scratch_only=false
 apply=false
 go_days=3
 tmp_hours=12
@@ -86,6 +87,7 @@ number() {
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+	--scratch-only) scratch_only=true ;;
 	--apply) apply=true ;;
 	--go-days | --go-max-gib | --tmp-hours | --bazel-days | --scratch-days)
 		[[ $# -ge 2 ]] || usage
@@ -192,6 +194,28 @@ fi
 # From here on, every path in the test directories is a real path.
 [[ -z "$tmp_real" ]] || tmp_root=$tmp_real
 
+removed_bytes=0
+removed_dirs=0
+
+write_metrics() {
+	if $scratch_only && $apply && [[ -n "${STATE_DIRECTORY:-}" ]]; then
+		{
+			echo "claude_scratch_removed_sessions $removed_dirs"
+			echo "claude_scratch_freed_bytes $removed_bytes"
+			echo "claude_scratch_cleanup_failed $1"
+		} >"$STATE_DIRECTORY/cleanup.tmp"
+		mv -- "$STATE_DIRECTORY/cleanup.tmp" "$STATE_DIRECTORY/cleanup.prom"
+	fi
+}
+
+finish() {
+	local status=$?
+	if [[ -n "${scratch:-}" ]]; then rm -rf -- "$scratch"; fi
+	if ((status != 0)); then write_metrics 1; fi
+}
+scratch=
+trap finish EXIT
+
 # The checks below read /proc and the mount table. Without them the script
 # cannot tell what is in use, so it stops.
 if [[ ! -r "$mountinfo" || ! -r /proc/self/maps || ! -r /proc/net/unix ]]; then
@@ -213,7 +237,7 @@ root_usage() {
 }
 
 total_bytes=0
-removed_bytes=0
+sweep_failed=0
 
 mode=dry-run
 $apply && mode=apply
@@ -221,7 +245,6 @@ echo "node-disk-gc: $mode"
 echo "root filesystem before: $(root_usage)"
 
 scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
 
 # The total size of the files in a null separated list. A file that vanished
 # since the list was made counts as 0.
@@ -257,7 +280,7 @@ report_files() {
 # a directory that holds it.
 while [[ "$go_cache" == */ ]]; do go_cache=${go_cache%/}; done
 go_real="$(realdir "$go_cache" || true)"
-if [[ "$go_cache" == /* && -n "$go_real" && -f "$go_real/README" ]] && ! holds_home "$go_real" &&
+if ! $scratch_only && [[ "$go_cache" == /* && -n "$go_real" && -f "$go_real/README" ]] && ! holds_home "$go_real" &&
 	grep -q "cached build artifacts from the Go build system" "$go_real/README"; then
 	find "$go_real" -xdev -type f ! -name README ! -name trim.txt ! -path "$go_real/fuzz/*" \
 		-printf '%T@\t%s\t%p\0' 2>/dev/null | LC_ALL=C sort -z -n |
@@ -474,7 +497,7 @@ sweep_dir() {
 		echo "  keep (newer file): $dir"
 		return
 	fi
-	size=$(du -sb "$dir" 2>/dev/null | awk '{ print $1 }' || true)
+	size=$(du -sB1 "$dir" 2>/dev/null | awk '{ print $1 }' || true)
 	size=${size:-0}
 	echo "  $dir $(human "$size")"
 	sweep_count=$((sweep_count + 1))
@@ -487,12 +510,25 @@ sweep_dir() {
 			echo "  keep ($reason): $dir"
 			return
 		fi
+		if [[ -n "${SCRATCH_OBSERVER_FD:-}" ]]; then
+			printf '%s\n' "$dir" >&"$SCRATCH_OBSERVER_FD"
+			read -r -u "$SCRATCH_OBSERVER_FD" reply
+			if [[ "$reply" != clear ]]; then
+				if [[ "$reply" == unknown ]]; then sweep_failed=1; fi
+				restore_modes
+				echo "  keep (host observer: $reply): $dir"
+				return
+			fi
+		fi
 		# Test databases make files read-only. u+rwX also opens an
 		# unreadable subdirectory so that rm can enter it.
 		chmod -R u+rwX -- "$dir" 2>/dev/null || true
 		if rm -rf --one-file-system -- "$dir" 2>/dev/null && [[ ! -e "$dir" ]]; then
 			removed_bytes=$((removed_bytes + size))
+			removed_dirs=$((removed_dirs + 1))
+			echo "Removed $dir ($size bytes)"
 		else
+			sweep_failed=1
 			echo "  failed: $dir"
 		fi
 	fi
@@ -501,7 +537,7 @@ sweep_dir() {
 age_min=$((tmp_hours * 60))
 sweep_count=0
 sweep_total=0
-if [[ -n "$tmp_real" ]]; then
+if ! $scratch_only && [[ -n "$tmp_real" ]]; then
 	scan
 	while IFS= read -r -d '' dir; do
 		[[ "$(dirname "$dir")" == "$tmp_root" ]] || continue
@@ -522,20 +558,42 @@ scratch_real="$(realdir "$scratch_root" || true)"
 age_min=$((scratch_days * 1440))
 sweep_count=0
 sweep_total=0
-if [[ "$scratch_root" == /* && -n "$scratch_real" ]] && ! holds_home "$scratch_real" &&
+if [[ "$scratch_root" == /* && ! -L "$scratch_root" && -n "$scratch_real" ]] && ! holds_home "$scratch_real" &&
 	[[ "$(stat -c %u -- "$scratch_real")" == "$proc_euid" ]]; then
 	scan
+	find "$scratch_real" -mindepth 2 -maxdepth 2 -type d -uid "$proc_euid" \
+		-path "$scratch_real/-*/*" -regextype posix-extended \
+		-regex '.*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' -print0 >"$scratch/sessions" || sweep_failed=1
 	while IFS= read -r -d '' dir; do
 		[[ "$(dirname "$(dirname "$dir")")" == "$scratch_real" ]] || continue
 		[[ ! -L "$dir" && ! -L "$(dirname "$dir")" ]] || continue
-		sweep_dir "$dir"
-	done < <(find "$scratch_real" -mindepth 2 -maxdepth 2 -type d -uid "$proc_euid" \
-		-path "$scratch_real/-*/*" -regextype posix-extended \
-		-regex '.*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' -print0 2>/dev/null)
+		if $scratch_only; then
+			# A SessionStart waits here while removal is in progress.
+			state=${STATE_DIRECTORY:-/var/lib/claude-scratch-gc}
+			exec {lock_fd}>>"$state/completed/lock"
+			flock -x "$lock_fd"
+			marker="$state/completed/${dir##*/}"
+			if [[ -n "${SCRATCH_OBSERVER_FD:-}" && ! -e "$marker.active" ]] &&
+				{ [[ -f "$marker" ]] || [[ -f "$state/legacy-cutoff" && "$dir" -ot "$state/legacy-cutoff" ]]; }; then
+				sweep_dir "$dir"
+				if [[ ! -d "$dir" ]]; then rm -f -- "$state/completed/${dir##*/}"; fi
+			fi
+			exec {lock_fd}>&-
+		elif [[ "$scratch_real" == /tmp/claude-1000 && -f /var/lib/claude-scratch-gc/legacy-cutoff ]]; then
+			continue
+		else
+			sweep_dir "$dir"
+		fi
+	done <"$scratch/sessions"
 	echo "Session directories in $scratch_real (no change in $scratch_days days): $sweep_count, $(human "$sweep_total")"
 	total_bytes=$((total_bytes + sweep_total))
 else
 	echo "Session directories $scratch_root: skipped (missing, not owned by the caller, or it holds the home directory)"
+fi
+
+if $scratch_only; then
+	write_metrics "$sweep_failed"
+	exit "$sweep_failed"
 fi
 
 # 3. Bazel disk cache. Only ac/ and cas/ hold cache entries. The real path

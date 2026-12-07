@@ -1,0 +1,13 @@
+{
+  "graph": "max(up{job=\"factory-discord-bridge\"})",
+  "check": "count(absent(up{job=\"factory-discord-bridge\"} == 1)) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Check bridge pod status, events and logs in factory-discord, then inspect Prometheus target discovery.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#bosundiscordbridgemissing"
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+/* The models page: the dial and its controls in one column, the detail of
+ * the selection in the other. On a phone the detail follows the dial. */
+.models {
+  display: grid;
+  gap: var(--spacing-6);
+}
+
+.models-lead {
+  display: grid;
+  gap: var(--spacing-2);
+}
+
+.models-lead p {
+  max-width: 68ch;
+  margin: 0;
+}
+
+.models-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-6);
+}
+
+.models-stage,
+.models-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+.models-detail {
+  gap: var(--spacing-6);
+}
+
+.models-detail section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+/* A bug's description is a sentence: it wraps inside its row. */
+.models-wrap {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.models-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  min-height: 3.5rem;
+}
+
+.models :is(.models-kind, .models-note, .models-source, .models-changes) {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+
+.models-kind {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.models-id,
+.models-changes {
+  font-family: var(--font-family-code);
+  overflow-wrap: anywhere;
+}
+
+.models-change {
+  display: block;
+}
+
+.models-transport,
+.models-actions,
+.models-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.models-transport {
+  min-height: 2.5rem;
+}
+
+.models-run {
+  display: grid;
+  align-content: start;
+  gap: var(--spacing-2);
+  min-height: 6.5rem;
+}
+
+.models-run p {
+  margin: 0;
+}
+
+.models-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+
+.models-key li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* The owner of a model: the arc's colour as a short bar, beside its name.
+ * A hazard pack is an ink square, as on the ring. */
+.models-mark {
+  flex: none;
+  display: block;
+  width: 0.875rem;
+  height: 0.375rem;
+  background: var(--color-border-emphasized);
+}
+
+.models-mark[data-group="con"] {
+  background: var(--dial-connector);
+}
+
+.models-mark[data-group="rev"] {
+  background: var(--dial-reviewer);
+}
+
+.models-mark[data-group="sub"] {
+  background: var(--dial-substrate);
+}
+
+.models-mark[data-group="bug"] {
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--dial-bug);
+  transform: rotate(45deg);
+}
+
+.models-mark[data-group="pack"] {
+  width: 0.5625rem;
+  height: 0.5625rem;
+  background: var(--color-text-secondary);
+}
+
+.models-mark[data-group="un"] {
+  height: 0;
+  background: none;
+  border-top: 2px dashed var(--color-border-emphasized);
+}
+
+.models-fork {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-4);
+}
+
+@media (min-width: 60rem) {
+  .models-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-8);
+    align-items: start;
+  }
+
+  .models-stage {
+    position: sticky;
+    top: var(--spacing-4);
+  }
+}
+
+/* Holds the Switch's place until it mounts after hydration. */
+.models-ticks {
+  min-height: 32px;
+}

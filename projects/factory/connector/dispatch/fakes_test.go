@@ -41,7 +41,7 @@ type fakeQuota struct {
 	onRead func()
 }
 
-func (f *fakeQuota) Quota(context.Context) (github.QuotaReading, error) {
+func (f *fakeQuota) Quota(context.Context, string) (github.QuotaReading, error) {
 	if f.onRead != nil {
 		f.onRead()
 	}
@@ -66,7 +66,14 @@ func (f *fakeQuota) count() int {
 // fakeItsaplan models the v1.10.0 runner semantics the connector relies on:
 // leases, attempts, 404 for a reclaimed or finished attempt, offset-checked
 // events and terminal results.
+func (f *fakeItsaplan) CompletedBefore(_ context.Context, end time.Time) ([]itsaplan.Issue, error) {
+	f.completionWindowEnd = end
+	return f.completed, nil
+}
+
 type fakeItsaplan struct {
+	completionWindowEnd time.Time
+	completed           []itsaplan.Issue
 	// archived is the project's archive; archivedReads counts its reads.
 	archived       []itsaplan.Issue
 	archivedReads  int
@@ -401,7 +408,10 @@ func (f *fakeItsaplan) GetRun(_ context.Context, id int64) (*itsaplan.RunStatus,
 	return &itsaplan.RunStatus{ID: id, Status: r.status, Attempts: r.attempts}, nil
 }
 
-func (f *fakeItsaplan) Comment(_ context.Context, issueID int64, body string) error {
+func (f *fakeItsaplan) Comment(ctx context.Context, issueID int64, body string) error {
+	if err := itsaplan.BeforeSend(ctx); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

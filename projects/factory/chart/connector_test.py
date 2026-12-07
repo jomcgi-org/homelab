@@ -152,6 +152,11 @@ def _env(docs: list[dict[str, Any]]) -> dict[str, Any]:
     return {e["name"]: e.get("value", e.get("valueFrom")) for e in c["env"]}
 
 
+def test_exit_reason_is_kept_in_pod_status() -> None:
+    # main logs "connector stopped" last before os.Exit(1).
+    assert _container(_render())["terminationMessagePolicy"] == "FallbackToLogsOnError"
+
+
 def test_memory_token_is_optional() -> None:
     assert _env(_render())["FACTORY_MEMORY_KEY"]["secretKeyRef"] == {
         "name": "hindsight-connector",
@@ -189,18 +194,22 @@ def test_deploy_values_turn_the_connector_on() -> None:
     assert schedules == [
         {k: v for k, v in job.items() if k not in ("cron", "prompt")}
         for job in deploy_values["connector"]["plannerSchedules"]
+        + yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text())
     ]
     # The smoke job (HOME-40) files to Backlog and delegates nothing. The
     # triage job (HOME-564) only records the actions it would take. The three
     # pilots Joe approved (#7935, decision 6891325789), the delivery metrics
     # agent and the Fable job (HOME-1442) may delegate a fix.
     assert {job["name"]: job["ceiling"] for job in schedules} == {
-        "triage": "backlog",
+        "triage": "delegate",
+        "memory-audit": "backlog",
+        "delivery-retrospective": "backlog",
         "delivery-health": "delegate",
         "trust-drift": "delegate",
         "documentation-drift": "delegate",
         "delivery-metrics": "delegate",
         "fable": "delegate",
+        "state-machines": "delegate",
         "smoke": "backlog",
     }
     _in(docs, "ClusterRoleBinding", None, "kagent-kagent-invocation-auth")
@@ -325,7 +334,10 @@ def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None
         for d in yaml.safe_load_all(_helm(_CHART_DIR, ["--values", str(override)]))
         if d
     ]
-    assert _config(configured)["plannerSchedules"] == [schedule]
+    assert _config(configured)["plannerSchedules"] == [
+        schedule,
+        *yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text()),
+    ]
     assert (
         _pod(baseline)["metadata"]["annotations"]["checksum/config"]
         != _pod(configured)["metadata"]["annotations"]["checksum/config"]
@@ -390,7 +402,11 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
     docs = _render(["connector.image.digest=sha256:" + "c" * 64])
     deploy = _in(docs, "Deployment", _NS, "factory-connector")
     assert deploy["spec"]["replicas"] == 1
-    assert deploy["spec"]["strategy"] == {"type": "Recreate"}
+    # A new pod that cannot start leaves the old writer running (HOME-1748).
+    assert deploy["spec"]["strategy"] == {
+        "type": "RollingUpdate",
+        "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0},
+    }
     pod = deploy["spec"]["template"]["spec"]
     assert [c["name"] for c in pod["containers"]] == ["runbook-owner", "connector"]
     # The sidecar holds the kagent token, the fence certificate and its own
@@ -422,6 +438,9 @@ def test_one_writer_by_digest_with_the_pull_secret() -> None:
     # Health is served before migrations; a slow first one must not trip
     # liveness.
     assert c["startupProbe"]["httpGet"] == {"path": "/healthz", "port": "metrics"}
+    assert c["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "metrics"}
+    # Ready means "can take over": config, migrations and startup passed.
+    assert c["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "metrics"}
     assert (
         c["startupProbe"]["failureThreshold"] * c["startupProbe"]["periodSeconds"]
         >= 300
@@ -541,8 +560,12 @@ def test_caller_authority_tracks_the_controller_in_both_modes() -> None:
 def test_itsaplan_keys_come_from_the_bootstrap_secrets() -> None:
     docs = _render()
     (keys,) = [v for v in _pod(docs)["spec"]["volumes"] if v["name"] == "itsaplan-keys"]
-    # Optional: the PostSync bootstrap writes them only once this Deployment
-    # is healthy, and the connector waits for the files itself.
+    bootstrap = _in(docs, "Job", _NS, "factory-itsaplan-bootstrap")
+    annotations = bootstrap["metadata"]["annotations"]
+    assert annotations["argocd.argoproj.io/hook"] == "Sync"
+    connector = _in(docs, "Deployment", _NS, "factory-connector")
+    wave = "argocd.argoproj.io/sync-wave"
+    assert int(annotations[wave]) < int(connector["metadata"]["annotations"][wave])
     assert all(s["secret"]["optional"] is True for s in keys["projected"]["sources"])
     sources = {
         s["secret"]["name"]: s["secret"]["items"] for s in keys["projected"]["sources"]
@@ -642,6 +665,7 @@ def test_bindings_derive_from_repositories() -> None:
             "owner": "jomcgi-org",
             "repo": "homelab",
             "baseBranch": "main",
+            "liveObserveReads": True,
             "kagentNamespace": "factory-r-homelab",
             "kagentAgent": "homelab-codex",
             "arms": [

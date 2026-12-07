@@ -275,3 +275,16 @@ func TestNotUsedIsADependabotReasonOnly(t *testing.T) {
 		t.Fatal("sca took not_used")
 	}
 }
+
+func TestFixDescriptionRequestsLiveInvariant(t *testing.T) {
+	description := FixDescription("t-0123456789abcdef")
+	for _, want := range []string{
+		"In the fix PR, add or update a live row in the nearest INVARIANTS.yaml",
+		"Use the test that proves the fix as the row's proof",
+		"docs/runbooks/threat-model-maintenance.md#close-a-finding",
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("fix description missing %q", want)
+		}
+	}
+}

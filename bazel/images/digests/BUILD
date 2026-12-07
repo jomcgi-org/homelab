@@ -10,7 +10,6 @@ load("//bazel/tools/oci:digest_manifest.bzl", "oci_digest_manifest")
 oci_digest_manifest(
     name = "manifest",
     images = {
-        "//bazel/tools/hf2oci:image.info": "//bazel/tools/hf2oci:image.push",
         "//bazel/tools/image:image.info": "//bazel/tools/image:image.push",
         "//projects/capacity-forecast:image.info": "//projects/capacity-forecast:image.push",
         "//projects/factory-landing:image.info": "//projects/factory-landing:image.push",
@@ -30,6 +29,8 @@ oci_digest_manifest(
         "//projects/factory/push-guard/image:image.info": "//projects/factory/push-guard/image:image.push",
         "//projects/factory/reviewer/harness:image.info": "//projects/factory/reviewer/harness:image.push",
         "//projects/factory/reviewer/image:image.info": "//projects/factory/reviewer/image:image.push",
+        "//projects/grimoire/campaign:image.info": "//projects/grimoire/campaign:image.push",
+        "//projects/grimoire/corpus:image.info": "//projects/grimoire/corpus:image.push",
         "//projects/hikes:image.info": "//projects/hikes:image.push",
         "//projects/home-cluster/platform/substrate/credential-provider:image.info": "//projects/home-cluster/platform/substrate/credential-provider:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.info": "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.push",

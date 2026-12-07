@@ -1,0 +1,13 @@
+{
+  "graph": "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node=~@node}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node=~@node})",
+  "check": "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node=~@node}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node=~@node})",
+  "condition": "le",
+  "limit": 0.9,
+  "steps": "Inspect the largest pod working sets.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+    }
+  ]
+}

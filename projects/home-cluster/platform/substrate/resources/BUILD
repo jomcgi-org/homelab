@@ -45,6 +45,7 @@ py_test(
         "patches/*.yaml",
         "upstream/**",
     ]) + [
+        "//projects/factory/chart:files/push-discovery.json",
         "//projects/home-cluster/platform/cilium:values.yaml",
         "//projects/home-cluster/platform/substrate/credential-provider:image_digest",
         "//projects/home-cluster/platform/substrate/egress-scan/chart:image_values",
@@ -59,6 +60,7 @@ py_test(
     ],
     env = {
         "CILIUM_VALUES": "$(rootpath //projects/home-cluster/platform/cilium:values.yaml)",
+        "DISCOVERY_RECEIPT": "$(rootpath //projects/factory/chart:files/push-discovery.json)",
         "KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)",
         "GATE_DIGEST": "$(rootpath //projects/home-cluster/platform/substrate/egress-scan/gate/image:image_digest)",
         "PROVIDER_DIGEST": "$(rootpath //projects/home-cluster/platform/substrate/credential-provider:image_digest)",
@@ -66,7 +68,10 @@ py_test(
         "SCANNER_MANIFEST": "$(rootpath //projects/home-cluster/platform/substrate/egress-scan/deploy:manifests/all.yaml)",
         "SCANNER_VALUES": "$(rootpath //projects/home-cluster/platform/substrate/egress-scan/chart:image_values)",
     },
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 # The image audit renders this directory with kustomize
@@ -81,4 +86,19 @@ filegroup(
         ],
     ),
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+)
+
+py_test(
+    name = "worker_egress_test",
+    srcs = ["worker_egress_test.py"],
+    data = [
+        "microvm-spike.yaml",
+        "network-policy.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/baseline.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:kustomize_inputs",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

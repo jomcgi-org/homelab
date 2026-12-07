@@ -1,0 +1,13 @@
+{
+  "graph": "factory_connector:writer_held:max",
+  "check": "factory_connector:writer_held:max",
+  "condition": "gt",
+  "limit": 0,
+  "steps": "1. Read the last exit message. The connector keeps its final log line in the pod status:\n`kubectl -n factory get pod -l app.kubernetes.io/name=factory-connector -o jsonpath='{range .items[*]}{.metadata.name}{\"\\n\"}{.status.containerStatuses[?(@.name==\"connector\")].lastState.terminated.message}{\"\\n\"}{end}'`\n2. `apply <migration>: ... permission denied for table X (42501)`: another role owns X, so the connector cannot change it. List the owners with\n`SELECT c.relname, pg_get_userbyid(c.relowner) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relowner <> (SELECT relowner FROM pg_class WHERE oid = 'public.planner_run'::regclass);`\nin the connector's database on `factory-db` (the one with `planner_run`). Changing an owner needs the admin kubeconfig: ask Joe for break-glass first. Then fix the migration so it skips such relations.\n3. `config: yaml: unmarshal errors ... field X not found`: the chart config is ahead of the connector image. Wait for the image pin, or lower the config change.\n4. `store: not the current writer`: the lock session ended. One exit is normal; repeated exits point to the database or to a caller that cancels statements on the writer session (HOME-1742).\n5. Other errors: lower the connector image pin to the last good digest (the revert lever) and open a HOME issue with the message.\nThe alert clears when a connector holds the writer lock.",
+  "links": [
+    {
+      "label": "Rule group",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-connector-writer.md"
+    }
+  ]
+}

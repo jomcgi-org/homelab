@@ -6,9 +6,6 @@ py_test(
     # The chart targets carry their own Python tests; collect only this file.
     args = ["$(rootpath policies_test.py)"],
     data = [
-        "//projects:home-cluster/platform/cert-manager/resources/network-policy.yaml",
-        "//projects:home-cluster/platform/cloudnative-pg/resources/network-policy.yaml",
-        "//projects:home-cluster/platform/kargo/resources/network-policy.yaml",
         "//projects/factory/chart",
         "//projects/factory/db/resources:network-policy.yaml",
         "//projects/factory/kagent-postgres/resources:network-policy.yaml",
@@ -16,11 +13,14 @@ py_test(
         "//projects/hindsight-discord/resources:network-policy.yaml",
         "//projects/hindsight/resources:network-policy.yaml",
         "//projects/home-cluster/platform/authentik/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/cert-manager/resources:network-policy.yaml",
         "//projects/home-cluster/platform/cfgate/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/cloudnative-pg/resources:network-policy.yaml",
         "//projects/home-cluster/platform/edge/chart",
         "//projects/home-cluster/platform/external-secrets/chart",
         "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
         "//projects/home-cluster/platform/grafana/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/kargo/resources:network-policy.yaml",
         "//projects/home-cluster/platform/network-policy:resources/argocd.yaml",
         "//projects/home-cluster/platform/network-policy:resources/kube-system.yaml",
         "//projects/home-cluster/platform/network-policy:resources/onepassword.yaml",
@@ -31,6 +31,20 @@ py_test(
         "@multitool//tools/helm",
     ],
     env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "connect_ingress_test",
+    srcs = ["connect_ingress_test.py"],
+    data = [
+        "//projects/home-cluster/platform:INVARIANTS.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/argocd.yaml",
+        "//projects/home-cluster/platform/network-policy:resources/onepassword.yaml",
+    ],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

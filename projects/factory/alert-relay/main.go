@@ -126,6 +126,7 @@ func message(a alert, graph bool) embed {
 }
 
 type relay struct {
+	clock                    func() time.Time
 	mu                       sync.Mutex
 	inFlight                 map[deliveryKey]*delivery
 	delivered                map[deliveryKey]time.Time
@@ -207,7 +208,32 @@ func retryDelay(header string) time.Duration {
 
 type deliveryKey struct {
 	fingerprint, status string
-	start               time.Time
+	start, observed     time.Time
+}
+
+const scrapeFingerprint = "prometheus/AlertmanagerScrapeDown"
+
+func (r *relay) now() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
+}
+
+// A poll observes a single continuous incident from pending start through
+// observation. Its webhook firing timestamp lies inside that interval, even
+// if Prometheus missed an evaluation during the pending period.
+func (k deliveryKey) matches(other deliveryKey) bool {
+	if k.fingerprint != scrapeFingerprint || other.fingerprint != scrapeFingerprint {
+		return k == other
+	}
+	if k.observed.IsZero() == other.observed.IsZero() {
+		return k.start.Equal(other.start)
+	}
+	if k.observed.IsZero() {
+		k, other = other, k
+	}
+	return !other.start.Before(k.start) && !other.start.After(k.observed)
 }
 
 type delivery struct {
@@ -216,22 +242,35 @@ type delivery struct {
 }
 
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
-	key := deliveryKey{a.Fingerprint, a.Status, a.StartsAt.UTC()}
+	key := deliveryKey{fingerprint: a.Fingerprint, status: a.Status, start: a.StartsAt.UTC()}
+	if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
+		key.fingerprint = scrapeFingerprint
+	}
+	return r.deliverWithKey(ctx, a, key)
+}
+
+func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) error {
 	var pending *delivery
-	if a.Fingerprint != "" {
+	if key.fingerprint != "" {
 		r.mu.Lock()
-		now := time.Now()
-		for k, expiry := range r.delivered {
-			if !now.Before(expiry) {
+		now := r.now()
+		for k, sentAt := range r.delivered {
+			ttl := 15 * time.Minute
+			if k.fingerprint == scrapeFingerprint {
+				ttl = 12 * time.Hour
+			}
+			if now.Sub(sentAt) >= ttl {
 				delete(r.delivered, k)
+			} else if key.matches(k) {
+				r.mu.Unlock()
+				r.skipped.Add(1)
+				return nil
 			}
 		}
-		if _, ok := r.delivered[key]; ok {
-			r.mu.Unlock()
-			r.skipped.Add(1)
-			return nil
-		}
-		if existing := r.inFlight[key]; existing != nil {
+		for k, existing := range r.inFlight {
+			if !key.matches(k) {
+				continue
+			}
 			r.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -258,7 +297,7 @@ func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 			if r.delivered == nil {
 				r.delivered = make(map[deliveryKey]time.Time)
 			}
-			r.delivered[key] = time.Now().Add(15 * time.Minute)
+			r.delivered[key] = r.now()
 		}
 		pending.err = err
 		delete(r.inFlight, key)
@@ -310,12 +349,74 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// pollScrapeDown reads rule state directly so notification survives loss of Alertmanager.
+func (r *relay) pollScrapeDown(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.prometheus, "/")+"/api/v1/alerts", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Prometheus alerts returned %s", resp.Status)
+	}
+	var result struct {
+		Status string
+		Data   struct {
+			Alerts []struct {
+				State               string
+				ActiveAt            time.Time
+				Labels, Annotations map[string]string
+			}
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return err
+	}
+	if result.Status != "success" {
+		return errors.New("Prometheus alerts query failed")
+	}
+	for _, rule := range result.Data.Alerts {
+		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
+			// The direct Prometheus response dates the observation in the same
+			// clock domain as activeAt and the webhook firing timestamp.
+			date, err := http.ParseTime(resp.Header.Get("Date"))
+			if err != nil {
+				return fmt.Errorf("invalid Prometheus response date: %w", err)
+			}
+			// HTTP dates have whole-second precision. Include the entire second.
+			key := deliveryKey{
+				fingerprint: scrapeFingerprint, status: rule.State,
+				start: rule.ActiveAt.UTC(), observed: date.Add(time.Second - time.Nanosecond),
+			}
+			return r.deliverWithKey(ctx, alert{
+				Status:   rule.State,
+				StartsAt: rule.ActiveAt, Labels: rule.Labels, Annotations: rule.Annotations,
+			}, key)
+		}
+	}
+	return nil
+}
+
 func main() {
 	addr := flag.String("listen", ":8080", "listen address")
 	prom := flag.String("prometheus-url", "http://prometheus:9090", "Prometheus base URL")
 	file := flag.String("discord-webhook-file", "/etc/alertmanager/discord/webhook-url", "Discord webhook URL file")
 	flag.Parse()
 	r := relay{client: &http.Client{Timeout: 15 * time.Second}, prometheus: *prom, webhookFile: *file}
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := r.pollScrapeDown(context.Background()); err != nil {
+				log.Print("AlertmanagerScrapeDown poll: ", err)
+			}
+			<-ticker.C
+		}
+	}()
 	server := http.Server{Addr: *addr, Handler: &r, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

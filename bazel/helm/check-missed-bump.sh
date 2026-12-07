@@ -52,8 +52,7 @@ REPOSITORY="${REPOSITORY:?REPOSITORY env required}"
 # crane-based check resolved the identical `repo:tag` ref on both the fresh and
 # the published side, so it always got the same answer and could not detect
 # drift. Letting one of them suppress the chart would lose the real check on
-# its digest-pinned siblings, which is what oci-model-cache-operator (pinned
-# oci-model-cache alongside a tag-only hf2oci) would have done.
+# its digest-pinned siblings.
 _image_digests() {
 	"$HELM" show values "$@" 2>/dev/null | awk '
     function flush() {

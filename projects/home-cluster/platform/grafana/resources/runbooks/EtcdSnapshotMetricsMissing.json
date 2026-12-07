@@ -1,0 +1,13 @@
+{
+  "graph": "count(k3s_etcd_snapshot_creation_timestamp_seconds{job=\"kube-state-metrics\",ready=\"true\"}) or vector(0)",
+  "check": "(count(k3s_etcd_snapshot_creation_timestamp_seconds{job=\"kube-state-metrics\",ready=\"true\"}) or vector(0))",
+  "condition": "ge",
+  "limit": 1.0,
+  "steps": "Check snapshot readiness and kube-state-metrics access to ETCDSnapshotFiles.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/etcd-snapshots.md"
+    }
+  ]
+}

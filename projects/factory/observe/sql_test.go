@@ -293,6 +293,38 @@ func TestFactorySchemaListsTablesAndColumns(t *testing.T) {
 	}
 }
 
+func TestPlannerSchemaForBosunReaders(t *testing.T) {
+	f, db := factorySQL(t)
+	for _, space := range []string{homelabAtespace, glovesAtespace} {
+		t.Run(space, func(t *testing.T) {
+			listing, err := f.Schema(context.Background(), space, SchemaArgs{Database: db})
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, table := range listing.Tables {
+				if table.Schema == "public" && table.Name == "planner_run" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("planner_run missing from schema listing")
+			}
+			desc, err := f.Schema(context.Background(), space, SchemaArgs{Database: db, Table: "planner_run"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string]bool{}
+			for _, c := range desc.Columns {
+				columns[c.Name] = true
+			}
+			if !columns["run_id"] || columns["opening_message"] || columns["continuation"] {
+				t.Fatalf("planner_run columns = %v", columns)
+			}
+		})
+	}
+}
+
 // TestFactorySQLToolsFollowTheCaller drives the MCP handler: the tools are
 // listed only with a login, and the verified atespace picks the login.
 func TestFactorySQLToolsFollowTheCaller(t *testing.T) {
@@ -351,5 +383,44 @@ func TestRedactPasswordVerifiers(t *testing.T) {
 		if got := Redact("x " + s + " y"); got != "x "+Redacted+" y" {
 			t.Errorf("Redact(%q) = %q", s, got)
 		}
+	}
+}
+
+func TestFactorySchemaOutboxReaderColumns(t *testing.T) {
+	f, db := factorySQL(t)
+	for _, atespace := range []string{homelabAtespace, glovesAtespace} {
+		t.Run(atespace, func(t *testing.T) {
+			args := SchemaArgs{Database: db, Schema: "public"}
+			out, err := f.Schema(context.Background(), atespace, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, table := range out.Tables {
+				if table.Name == "outbox" {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("public.outbox missing from relation listing")
+			}
+			args.Table = "outbox"
+			out, err = f.Schema(context.Background(), atespace, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string]bool{}
+			for _, col := range out.Columns {
+				columns[col.Name] = true
+			}
+			for _, name := range []string{"id", "unavailable_since", "last_error", "delivered_at", "abandoned_at"} {
+				if !columns[name] {
+					t.Errorf("missing outbox column %q", name)
+				}
+			}
+			if columns["payload"] {
+				t.Error("schema lists outbox.payload")
+			}
+		})
 	}
 }

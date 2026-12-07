@@ -179,7 +179,7 @@ def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
         for d in docs
         if d["kind"] == "Agent"
         and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
-    ] == [(_REVIEW_NS, "homelab-reviewer")]
+    ] == [(_REVIEW_NS, "homelab-reviewer"), (_REVIEW_NS, "homelab-reviewer-interdiff")]
     agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")["spec"]
     assert agent["egressPolicyRefs"] == [{"name": "github-git"}, {"name": "workers-ai"}]
     item = _in(docs, "OnePasswordItem", _REVIEW_NS, "factory-workers-ai")
@@ -558,7 +558,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
     assert config["metricsAddr"] == ":9090"
     assert config["appId"] == 5758326
     assert config["checkName"] == "factory review"
-    assert config["concurrency"] == 8
+    assert config["concurrency"] == 12
     assert config["bindings"] == [
         {
             "name": "homelab",
@@ -567,6 +567,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
             "baseBranch": "main",
             "kagentNamespace": _REVIEW_NS,
             "kagentAgent": "homelab-reviewer",
+            "interdiffAgent": "homelab-reviewer-interdiff",
             "runtime": {
                 "model": _in(docs, "ModelConfig", _REVIEW_NS, "reviewer")["spec"][
                     "model"
@@ -878,6 +879,16 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
         },
         "actorJwt": {"audiences": ["factory-broker"]},
     }
+    alternate = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer-interdiff")["spec"]
+    assert alternate["harnessRef"] == agent["harnessRef"]
+    assert alternate["template"]["inline"]["modelConfig"] == {
+        "name": "reviewer-interdiff"
+    }
+    alternate_model = _in(docs, "ModelConfig", _REVIEW_NS, "reviewer-interdiff")["spec"]
+    assert (
+        alternate_model["openAI"]["baseUrl"]
+        == model["openAI"]["baseUrl"] + "/effort/high"
+    )
     harness = _in(docs, "Harness", _REVIEW_NS, "codex")["spec"]
     assert harness["codex"] == {}
     assert harness["substrate"] == {
@@ -888,7 +899,7 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
         "GIT_CONFIG_VALUE_0"
     ] == "Authorization: Basic factory-placeholder"
     worker = _in(docs, "WorkerPool", _REVIEW_NS, "homelab-reviewer")["spec"]
-    assert worker["replicas"] == 10
+    assert worker["replicas"] == 14
     assert worker["sandboxClasses"] == [
         {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
     ]
@@ -977,9 +988,9 @@ def test_only_the_review_harness_takes_the_workload_image() -> None:
 def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
     prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
 
-    def prompts(docs: list[dict[str, Any]]) -> dict[str, bool]:
+    def prompts(docs: list[dict[str, Any]], text: str = prompt) -> dict[str, bool]:
         return {
-            d["metadata"]["namespace"]: prompt
+            d["metadata"]["namespace"]: text
             in d["spec"]["template"]["inline"]["systemPrompt"]
             for d in docs
             if d["kind"] == "Agent"
@@ -998,6 +1009,12 @@ def test_only_mandoline_images_get_the_mandoline_prompt() -> None:
         "factory-r-homelab": True,
         "factory-r-homelab-review": True,
     }
+    coder = (_CHART / "files" / "coder-mandoline.txt").read_text()
+    assert prompts(_render(), coder) == {
+        "factory-r-homelab": True,
+        "factory-r-homelab-review": False,
+    }
+    assert not any(prompts(_render(no_coder), coder).values())
     image = (
         "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:" + "d" * 64
     )
@@ -1034,7 +1051,7 @@ def test_mandoline_prompt_rules_follow_review_image(repository: str) -> None:
     rules = (
         "Start from the PR diff and ask one concrete question",
         "at most 3 factory-mandoline calls per review",
-        'factory-mandoline --commit "$head" --base "$base" diff',
+        'factory-mandoline --commit "$head" --base "$base" diff, then callers as needed',
         "full assigned PR head SHA and its merge base with trusted main",
         "changed functions, callers,\nentry points, guards and deletion impact",
         "callers outside the changed directory",
@@ -2001,3 +2018,154 @@ def test_model_checks_require_opt_in() -> None:
     # Landlock confines the checker; it needs no_new_privs and no capabilities.
     assert verifier["securityContext"]["allowPrivilegeEscalation"] is False
     assert verifier["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+
+
+def test_role_criteria_ship_with_the_consuming_service() -> None:
+    docs = _render()
+    for service, roles in (
+        ("factory-reviewer", ["coder"]),
+        ("factory-connector", ["planner", "triage"]),
+    ):
+        config = next(
+            d["data"]
+            for d in docs
+            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == service
+        )
+        for role in roles:
+            key = f"{role}.acceptance.txt"
+            lines = config[key].strip().splitlines()
+            assert len(lines) <= 10
+            ids = [line.split()[0] for line in lines]
+            assert len(set(ids)) == len(ids)
+            assert all(
+                re.fullmatch(rf"{role.upper()}-[0-9]+ .+", line) for line in lines
+            )
+
+
+def test_empty_role_policy_keeps_configmap_key(tmp_path: Path) -> None:
+    chart = tmp_path / "chart"
+    shutil.copytree(_CHART, chart)
+    for role in ("coder", "planner", "triage"):
+        (chart / f"{role}.acceptance.txt").write_bytes(b"")
+    docs = render_chart(_helm_args(chart=chart))
+    for role, service in (
+        ("coder", "reviewer"),
+        ("planner", "connector"),
+        ("triage", "connector"),
+    ):
+        config = next(
+            d["data"]
+            for d in docs
+            if d["kind"] == "ConfigMap"
+            and d["metadata"]["name"] == f"factory-{service}"
+        )
+        assert config[f"{role}.acceptance.txt"] == ""
+
+
+def test_shared_push_binding_matches_reviewed_discovery():
+    import runpy
+
+    files = _CHART / "files"
+    candidate = runpy.run_path(str(files / "discovery_candidate.py"))["candidate"]
+    docs = render_chart(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+        ]
+    )
+    digest, (harness, policy, agent), pins = candidate(docs)
+    receipt = json.loads((files / "push-discovery.json").read_text())
+    assert digest == receipt["binding"]
+    promotion = os.environ.get("FACTORY_DISCOVERY_PROMOTION") == "1"
+    if "baseline" in receipt:
+        # The pre-existing guarded deployment predates operator receipts.
+        assert (
+            digest == "77c37df2c421471f7416dc328f7ed77e44c8306f0af0b90f5a2d6edc630f144b"
+        )
+        if promotion:
+            assert pins == [
+                "ghcr.io/jomcgi/homelab/projects/factory/push-guard@sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506",
+                [
+                    "--index-sha256",
+                    "ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed",
+                ],
+            ]
+        assert receipt["baseline"] == "332b3c018410dc4574da942da26aec8d12456f0b"
+    else:
+        subprocess.run(
+            [
+                os.environ.get("NODE_BIN", "node"),
+                str(files / "verify-discovery.mjs"),
+                str(files / "push-discovery.pem"),
+                str(files / "push-discovery.json"),
+                str(files / "push-discovery.sig"),
+            ],
+            check=True,
+        )
+        assert receipt["probes"] == {
+            "receive-pack-discovery": "passed",
+            "guarded-write": "passed",
+        }
+        revisions = receipt["revisions"]
+        if promotion:
+            assert pins == [revisions["image"], ["--index-sha256", revisions["index"]]]
+        assert all(
+            revisions.get(key)
+            for key in ("receiver", "gateway", "config", "image", "index")
+        )
+    assert harness["metadata"]["name"] == agent["spec"]["harnessRef"]["name"]
+    assert {"name": policy["metadata"]["name"]} in agent["spec"]["egressPolicyRefs"]
+    for doc in docs:
+        meta = doc["metadata"]
+        if meta.get("namespace") != "factory-r-homelab":
+            continue
+        if doc["kind"] == "Agent":
+            shared = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"]
+            for ref in ("harnessRef", "egressPolicyRefs"):
+                assert doc["spec"][ref] == shared[ref]
+        if doc["kind"] == "Agent" or (doc["kind"], meta["name"]) in {
+            ("Harness", "codex"),
+            ("EgressPolicy", "github-git"),
+        }:
+            assert meta["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+        assert not (doc["kind"] == "Job" and meta["name"].startswith("push-discovery-"))
+
+
+def test_discovery_signature_binds_receipt_bytes(tmp_path):
+    node = (
+        str(Path(os.environ["NODE_BIN"]).resolve())
+        if "NODE_BIN" in os.environ
+        else "node"
+    )
+    subprocess.run(
+        [
+            node,
+            "--input-type=module",
+            "-e",
+            """
+import {generateKeyPairSync, sign} from 'node:crypto';
+import {writeFileSync} from 'node:fs';
+const {publicKey, privateKey} = generateKeyPairSync('ed25519');
+writeFileSync('key', publicKey.export({type:'spki',format:'pem'}));
+writeFileSync('receipt', 'probe result');
+writeFileSync('signature', sign(null, Buffer.from('probe result'), privateKey).toString('base64'));
+""",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    # The Bazel tool path is relative to the runfiles workspace.
+    command = [
+        node,
+        str(_CHART / "files/verify-discovery.mjs"),
+        *(str(tmp_path / f) for f in ("key", "receipt", "signature")),
+    ]
+    subprocess.run(command, check=True)
+    (tmp_path / "receipt").write_text("changed probe result")
+    assert subprocess.run(command, capture_output=True).returncode != 0

@@ -5,3 +5,4 @@ pyproj==3.7.2
 grpcio
 protobuf
 httpx~=0.28.1
+pytest-asyncio

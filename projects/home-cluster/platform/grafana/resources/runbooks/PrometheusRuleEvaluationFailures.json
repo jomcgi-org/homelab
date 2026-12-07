@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job=\"prometheus\",rule_group=~@rule_group}[10m]))",
+  "check": "sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job=\"prometheus\",rule_group=~@rule_group}[10m]))",
+  "condition": "le",
+  "limit": 0.0,
+  "steps": "Read the Prometheus log for the failing rule. A too-many-samples error means the rule exceeds --query.max-samples. Identify the rule group in the alert and narrow the query that exceeds the sample limit.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/prometheus.yaml"
+    }
+  ]
+}

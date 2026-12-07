@@ -11,8 +11,8 @@ if [[ ! -f "$VERSION_FILE" ]]; then
 	exit 1
 fi
 TOOLS_IMAGE="$(head -1 "$VERSION_FILE" | tr -d '[:space:]')"
-TOOLS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools"
-REQUIRED_TOOLS=(hf2oci bb claude buildifier shellcheck)
+TOOLS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/homelab-tools-v2"
+REQUIRED_TOOLS=(bb claude buildifier shellcheck)
 
 tools_are_complete() {
 	local tool

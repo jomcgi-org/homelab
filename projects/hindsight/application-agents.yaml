@@ -36,6 +36,10 @@ spec:
       kind: Secret
       name: hindsight-recall
       jsonPointers: [/data]
+    - group: ""
+      kind: Secret
+      name: hindsight-auditor
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true

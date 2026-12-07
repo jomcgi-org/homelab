@@ -70,3 +70,21 @@ func (s *Store) CommentSettled(ctx context.Context, key string) (bool, error) {
 		AND (delivered_at IS NOT NULL OR abandoned_at IS NOT NULL))`, key).Scan(&settled)
 	return settled, err
 }
+
+// MergedAwaitingActivation reports whether followupID is the Activate
+// follow-up that the connector filed for a merged delivery of the parent
+// issue, and no factory work item of the parent is still delivering
+// (HOME-1741). A factory follow-up names a work item whose merge the
+// connector observed; a session follow-up names a session PR that merged
+// with a `Closes` line for the parent.
+func (s *Store) MergedAwaitingActivation(ctx context.Context, followupID, parentID int64, parentKey string) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT (
+		EXISTS (SELECT 1 FROM activation_followup f JOIN work_item w ON w.id = f.work_item_id
+			WHERE f.issue_id = $1 AND w.issue_id = $2 AND w.state = 'done')
+		OR EXISTS (SELECT 1 FROM session_merge
+			WHERE followup_id = $1 AND issue_key = $3 AND outcome IN ('pending', 'followup'))
+	) AND NOT EXISTS (SELECT 1 FROM work_item WHERE issue_id = $2 AND state NOT IN ('done', 'stopped'))`,
+		followupID, parentID, parentKey).Scan(&ok)
+	return ok, err
+}

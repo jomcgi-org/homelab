@@ -22,8 +22,8 @@ tar(
         ":ingest_amd64",
     ],
     mtree = [
-        "./usr/local/bin/ingest type=file content=$(execpath :ingest_amd64) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/export type=file content=$(execpath :export_amd64) mode=0755 uid=0 gid=0",
+        "./usr/local/bin/ingest type=file content=$(execpath :ingest_amd64) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/export type=file content=$(execpath :export_amd64) mode=0755 uid=0 gid=0 time=1672560000",
     ],
 )
 

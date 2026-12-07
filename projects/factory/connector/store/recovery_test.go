@@ -321,6 +321,12 @@ func TestWriterTransactionCannotCommitAfterConnectionTakeover(t *testing.T) {
 		t.Fatalf("old writer committed or takeover failed: %v %+v", err, next)
 	}
 	defer next.Release()
+	if err := f.w.Check(f.ctx); !errors.Is(err, store.ErrNotWriter) {
+		t.Fatalf("check after session loss: %v", err)
+	}
+	if err := next.Check(f.ctx); err != nil || next.Epoch <= f.w.Epoch {
+		t.Fatalf("takeover epoch %d after %d: %v", next.Epoch, f.w.Epoch, err)
+	}
 	work, err := f.st.GetWorkItem(f.ctx, f.work.ID)
 	f.must(err)
 	if work.EngineeringRetries != 0 {

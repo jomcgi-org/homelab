@@ -26,6 +26,7 @@ from grimoire.models import (
     Entity,
     EntityCreature,
     EntityLocation,
+    EntityNpc,
     EntitySpell,
     KnowledgeChunk,
     Relationship,
@@ -291,6 +292,24 @@ class TestAdventures:
         r = client.get("/api/grimoire/adventures/nope")
         assert r.status_code == 404
 
+    def test_detail_roster_excludes_non_global_entity(self, session, client):
+        """A campaign-private entity (is_global=False) mentioned inside the
+        adventure's chunk range must not appear in the public roster."""
+        seed = seed_adventures(session)
+        session.add(
+            Entity(id="e-secret", entity_type="npc", name="Secret NPC", is_global=False)
+        )
+        session.commit()
+        session.add(
+            ChunkEntityMention(chunk_id=seed.chunks[0].id, entity_id="e-secret")
+        )
+        session.commit()
+        r = client.get(f"/api/grimoire/adventures/{seed.adv1.id}")
+        assert r.status_code == 200
+        body = r.json()
+        assert [e["name"] for e in body["entities"]] == ["Fistandia"]
+        assert "Secret NPC" not in r.text
+
 
 class TestBooksAndSections:
     def test_no_campaign_param_needed(self, session, client):
@@ -413,6 +432,9 @@ class TestCopyrightGate:
     def test_get_chunk_403(self, session, client):
         seed = self._seed_copyrighted(session)
         r = client.get(f"/api/grimoire/chunks/{seed.text.id}")
+        assert (
+            client.get(f"/api/grimoire/chunks/{seed.image.id}/image").status_code == 403
+        )
         assert r.status_code == 403
 
     def test_missing_book_row_fails_closed(self, session, client):
@@ -431,6 +453,276 @@ class TestCopyrightGate:
         rows = {b["book_id"]: b for b in client.get("/api/grimoire/books").json()}
         assert rows["mm"]["copyrighted_content"] is False
         assert rows["cos"]["copyrighted_content"] is True
+
+    def _seed_mixed_mentions(self, session):
+        """One global entity mentioned in an open book (mm), a copyrighted
+        book (cos) and a chunk with no book row (ghost). Every chunk content
+        holds the search needle "zorblax"."""
+        session.add(
+            Book(id="mm", display_name="Monster Manual", copyrighted_content=False)
+        )
+        session.add(Book(id="cos", display_name="Curse of Strahd"))
+        open_chunk = _chunk(
+            session,
+            book_id="mm",
+            chunk_ref="r0",
+            content="Open text about zorblax.",
+            seq=0,
+            section_path="Monsters/Zorblax",
+        )
+        closed_chunk = _chunk(
+            session,
+            book_id="cos",
+            chunk_ref="r0",
+            content="Closed text about zorblax.",
+            seq=0,
+            section_path="Chapter 1",
+        )
+        orphan_chunk = _chunk(
+            session,
+            book_id="ghost",
+            chunk_ref="r0",
+            content="Unclassified text about zorblax.",
+            seq=0,
+        )
+        session.add(Entity(id="e-zorblax", entity_type="creature", name="Zorblax"))
+        session.commit()
+        session.add_all(
+            [
+                ChunkEntityMention(
+                    chunk_id=c.id, entity_id="e-zorblax", mention_text="zorblax"
+                )
+                for c in (open_chunk, closed_chunk, orphan_chunk)
+            ]
+        )
+        session.commit()
+        return SimpleNamespace(
+            open=open_chunk, closed=closed_chunk, orphan=orphan_chunk
+        )
+
+    def test_mentions_withhold_copyrighted_preview(self, session, client):
+        seed = self._seed_mixed_mentions(session)
+        r = client.get("/api/grimoire/entities/e-zorblax/mentions")
+        assert r.status_code == 200
+        by_chunk = {m["chunk_id"]: m for m in r.json()}
+        assert set(by_chunk) == {seed.open.id, seed.closed.id, seed.orphan.id}
+        assert by_chunk[seed.open.id]["preview"] == "Open text about zorblax."
+        # Copyrighted and unclassified books keep the source row (book,
+        # section) but carry no text.
+        assert by_chunk[seed.closed.id]["preview"] is None
+        assert by_chunk[seed.closed.id]["section_path"] == "Chapter 1"
+        assert by_chunk[seed.orphan.id]["preview"] is None
+        assert by_chunk[seed.open.id]["mention_text"] == "zorblax"
+        assert by_chunk[seed.closed.id]["mention_text"] is None
+        assert by_chunk[seed.orphan.id]["mention_text"] is None
+        assert "Closed text" not in r.text
+        assert "Unclassified text" not in r.text
+
+    def test_search_lore_withholds_copyrighted_preview(self, session, client):
+        seed = self._seed_mixed_mentions(session)
+        r = client.get("/api/grimoire/search?q=zorblax")
+        assert r.status_code == 200
+        by_chunk = {hit["chunk_id"]: hit for hit in r.json()["lore"]}
+        assert set(by_chunk) == {seed.open.id, seed.closed.id, seed.orphan.id}
+        assert by_chunk[seed.open.id]["preview"] == "Open text about zorblax."
+        assert by_chunk[seed.closed.id]["preview"] is None
+        assert by_chunk[seed.closed.id]["display_name"] == "Curse of Strahd"
+        assert by_chunk[seed.orphan.id]["preview"] is None
+        assert "Closed text" not in r.text
+        assert "Unclassified text" not in r.text
+
+
+class TestEntityTextGate:
+    """No public route serves the typed prose of an entity whose source books
+    are not all open. Fixture prose is synthetic."""
+
+    MARKER = "WITHHELD-SYNTHETIC-PROSE"
+    OPEN_PROSE = "Open synthetic prose."
+    OPEN_MENTION = "An open synthetic sentence about this entity."
+
+    def _seed(self, session):
+        session.add(Book(id="cos", display_name="Curse of Strahd"))
+        session.add(
+            Book(id="srd", display_name="Open Rules", copyrighted_content=False)
+        )
+        closed_chunk = _chunk(
+            session, book_id="cos", chunk_ref="r0", content="Closed chunk.", seq=0
+        )
+        open_chunk = _chunk(
+            session, book_id="srd", chunk_ref="r0", content="Open chunk.", seq=0
+        )
+        gated = {
+            "e-gated-creature": "creature",
+            "e-gated-spell": "spell",
+            "e-gated-location": "location",
+            "e-gated-npc": "npc",
+        }
+        session.add_all(
+            [
+                Entity(id=entity_id, entity_type=entity_type, name=entity_id)
+                for entity_id, entity_type in gated.items()
+            ]
+        )
+        session.add(Entity(id="e-open-spell", entity_type="spell", name="e-open-spell"))
+        session.commit()
+        blocks = {"Synthetic Strike": self.MARKER}
+        session.add_all(
+            [
+                EntityCreature(
+                    entity_id="e-gated-creature",
+                    size="Large",
+                    cr=7.0,
+                    actions=blocks,
+                    traits=blocks,
+                ),
+                EntitySpell(
+                    entity_id="e-gated-spell",
+                    level=3,
+                    school="evocation",
+                    components=f"V, S, M ({self.MARKER})",
+                    description=self.MARKER,
+                ),
+                EntityLocation(
+                    entity_id="e-gated-location",
+                    region="Northlands",
+                    description=self.MARKER,
+                ),
+                EntityNpc(
+                    entity_id="e-gated-npc",
+                    occupation="smith",
+                    disposition=self.MARKER,
+                    description=self.MARKER,
+                ),
+                EntitySpell(
+                    entity_id="e-open-spell",
+                    level=1,
+                    school="abjuration",
+                    components="V, S",
+                    description=self.OPEN_PROSE,
+                ),
+            ]
+        )
+        session.add_all(
+            [
+                ChunkEntityMention(
+                    chunk_id=closed_chunk.id,
+                    entity_id=entity_id,
+                    mention_text=f"A synthetic sentence about it. {self.MARKER}",
+                )
+                for entity_id in gated
+            ]
+        )
+        session.add(
+            ChunkEntityMention(
+                chunk_id=open_chunk.id,
+                entity_id="e-open-spell",
+                mention_text=self.OPEN_MENTION,
+            )
+        )
+        session.add_all(
+            [
+                Relationship(
+                    from_entity_id="e-gated-creature",
+                    to_entity_id=other,
+                    rel_type="knows",
+                )
+                for other in (
+                    "e-gated-spell",
+                    "e-gated-location",
+                    "e-gated-npc",
+                    "e-open-spell",
+                )
+            ]
+        )
+        adventure = Adventure(
+            book_id="cos", name="Synthetic Adventure", seq=1, start_seq=0, end_seq=0
+        )
+        session.add(adventure)
+        session.commit()
+        session.refresh(adventure)
+        return SimpleNamespace(gated=gated, adventure_id=adventure.id)
+
+    def test_no_route_serves_gated_prose(self, session, client):
+        seed = self._seed(session)
+        paths = [
+            "/books",
+            "/books/cos/sections",
+            "/books/cos/adventures",
+            "/adventures",
+            f"/adventures/{seed.adventure_id}",
+            "/entities",
+            "/entities?q=gated",
+            "/search?q=gated",
+        ]
+        for entity_id, entity_type in seed.gated.items():
+            paths += [
+                f"/entities?type={entity_type}",
+                f"/entities/{entity_id}",
+                f"/entities/{entity_id}/mentions",
+                f"/entities/{entity_id}/relationships",
+                f"/explore/ego?id={entity_id}&lens=everything",
+            ]
+        for path in paths:
+            r = client.get(f"/api/grimoire{path}")
+            assert r.status_code == 200, path
+            assert self.MARKER not in r.text, path
+
+    def test_gated_detail_keeps_keys_and_structured_fields(self, session, client):
+        self._seed(session)
+        creature = client.get("/api/grimoire/entities/e-gated-creature").json()
+        assert creature["actions"] is None
+        assert creature["traits"] is None
+        assert creature["text_withheld"] is True
+        assert (creature["size"], creature["cr"]) == ("Large", 7.0)
+        spell = client.get("/api/grimoire/entities/e-gated-spell").json()
+        assert spell["description"] is None
+        assert spell["components"] is None
+        assert spell["text_withheld"] is True
+        assert (spell["level"], spell["school"]) == (3, "evocation")
+        location = client.get("/api/grimoire/entities/e-gated-location").json()
+        assert location["description"] is None
+        assert location["region"] == "Northlands"
+        npc = client.get("/api/grimoire/entities/e-gated-npc").json()
+        assert npc["description"] is None
+        assert npc["disposition"] is None
+        assert npc["occupation"] == "smith"
+
+    def test_gated_mention_rows_keep_source_and_drop_text(self, session, client):
+        self._seed(session)
+        rows = client.get("/api/grimoire/entities/e-gated-npc/mentions").json()
+        assert len(rows) == 1
+        assert rows[0]["book_id"] == "cos"
+        assert rows[0]["mention_text"] is None
+        assert rows[0]["preview"] is None
+        assert rows[0]["text_withheld"] is True
+
+    def test_gated_entities_stay_listed_and_linked(self, session, client):
+        """The gate removes prose only: names, rosters and edges stay."""
+        seed = self._seed(session)
+        listed = client.get("/api/grimoire/entities").json()["items"]
+        assert set(seed.gated) <= {item["id"] for item in listed}
+        roster = client.get(f"/api/grimoire/adventures/{seed.adventure_id}").json()
+        assert {e["id"] for e in roster["entities"]} == set(seed.gated)
+        edges = client.get(
+            "/api/grimoire/entities/e-gated-creature/relationships"
+        ).json()
+        assert len(edges) == 4
+        ego = client.get(
+            "/api/grimoire/explore/ego?id=e-gated-creature&lens=everything"
+        ).json()
+        assert len(ego["nodes"]) == 5
+
+    def test_open_book_entity_is_unchanged(self, session, client):
+        self._seed(session)
+        spell = client.get("/api/grimoire/entities/e-open-spell").json()
+        assert spell["description"] == self.OPEN_PROSE
+        assert spell["text_withheld"] is False
+        assert spell["components"] == "V, S"
+        assert (spell["level"], spell["school"]) == (1, "abjuration")
+        rows = client.get("/api/grimoire/entities/e-open-spell/mentions").json()
+        assert [row["mention_text"] for row in rows] == [self.OPEN_MENTION]
+        assert [row["preview"] for row in rows] == ["Open chunk."]
+        assert [row["text_withheld"] for row in rows] == [False]
 
 
 class TestEntities:

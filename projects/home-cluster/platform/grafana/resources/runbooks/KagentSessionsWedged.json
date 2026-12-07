@@ -1,0 +1,13 @@
+{
+  "graph": "count(max by (session, executor) (cnpg_quiescence_pending{job=\"cnpg\",namespace=\"kagent-pg\"} == 1))",
+  "check": "count(count( max by (session, executor) (cnpg_quiescence_pending{job=\"cnpg\", namespace=\"kagent-pg\"} == 1) and on (session, executor) max by (session, executor) (cnpg_quiescence_pending{job=\"cnpg\", namespace=\"kagent-pg\"} offset 45m == 1) ) > 0) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Self-healing gave up or is down. Read factory_runbook_heal_total and the runbook owners' logs, then revert each session by hand.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut"
+    }
+  ]
+}

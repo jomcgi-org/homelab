@@ -1,0 +1,13 @@
+{
+  "graph": "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"PIDPressure\",status=\"true\",node=~@node})",
+  "check": "max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"PIDPressure\",status=\"true\",node=~@node})",
+  "condition": "lt",
+  "limit": 1.0,
+  "steps": "Check process counts on the node and its pods.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+    }
+  ]
+}

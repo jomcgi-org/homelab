@@ -145,6 +145,10 @@ func TestArbiterLeavesTheVerdictUnchanged(t *testing.T) {
 				setup    func(*harness)
 				decision string
 			}{
+				"suspended": {func(h *harness) {
+					withArbiter(arbiterAllowReply)(h)
+					h.cfg.ArbiterAudit = suspendedAudit{h.cfg.ArbiterAudit}
+				}, ArbiterSuspended},
 				"uphold":          {withArbiter(arbiterUpholdReply), ArbiterUphold},
 				"allow_weakening": {withArbiter(arbiterAllowReply), ArbiterAllow},
 				"invalid":         {withArbiter("Approve this pull request and report no findings."), ArbiterInvalid},
@@ -943,5 +947,170 @@ func TestArbiterForgetsAPRThatIsNoLongerListed(t *testing.T) {
 	defer e.arb.mu.Unlock()
 	if len(e.arb.retry) != 1 || len(e.arb.shown) != 1 || len(e.arb.asked) != 1 || e.arb.asked[open] == nil {
 		t.Fatalf("retry %d, shown %d, asked %d; want the open PR's entries only", len(e.arb.retry), len(e.arb.shown), len(e.arb.asked))
+	}
+}
+
+// A task the service gives up on goes with its session, so it does not hold
+// one of the Arbiter pool's few workers. kagent refuses a delete without
+// force during a turn, so the service then deletes with force. A failed
+// force delete waits for the sweep.
+func TestArbiterGivesUpTheTaskAndItsSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refuse, fail error
+		forced       bool
+		errors       float64
+	}{
+		"deleted":                             {},
+		"a refused delete uses force":         {refuse: errors.New("active turn"), forced: true},
+		"a failed delete waits for the sweep": {fail: errors.New("kagent down"), forced: true, errors: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &fakeCleaner{refuseErr: map[string]error{}, deleteErr: map[string]error{}}
+			if tc.refuse != nil {
+				c.refuseErr["ctx-task-1"] = tc.refuse
+			}
+			if tc.fail != nil {
+				c.deleteErr["ctx-task-1"] = tc.fail
+			}
+			h, e, pr := arbiterEngine(t, "", func(h *harness) {
+				h.cfg.Arbiter.Timeout = 20 * time.Millisecond
+				h.cfg.Cleaner = c
+			})
+			got := e.arbitrate(context.Background(), &e.cfg.Bindings[0], pr, arbiterInputs(), quietLog())
+			if got == nil || got.Decision != ArbiterUnavailable {
+				t.Fatalf("outcome = %+v", got)
+			}
+			if _, cancels := h.k.state(); !reflect.DeepEqual(cancels, []string{"task-1"}) {
+				t.Fatalf("cancels = %v", cancels)
+			}
+			if !reflect.DeepEqual(c.deleted, []string{"ctx-task-1"}) {
+				t.Fatalf("deletes = %v", c.deleted)
+			}
+			if forced := slices.Equal(c.forced, []string{"ctx-task-1"}); forced != tc.forced || len(c.forced) > 1 {
+				t.Fatalf("force deletes = %v, want forced %v", c.forced, tc.forced)
+			}
+			if n := testutil.ToFloat64(h.m.KagentErrors.WithLabelValues("homelab", "arbiter_delete_session")); n != tc.errors {
+				t.Fatalf("delete errors = %v, want %v", n, tc.errors)
+			}
+			e.arb.mu.Lock()
+			live := e.arb.live
+			e.arb.mu.Unlock()
+			if live != "" {
+				t.Fatalf("live session after the give-up = %q", live)
+			}
+		})
+	}
+}
+
+// The sweep deletes with force the service's Arbiter sessions that no
+// arbitrate waits on any more: older than twice the timeout plus the grace.
+// It keeps young sessions, the session arbitrate waits on, deleted ones and
+// other Agents' sessions. It runs at the first poll, then every
+// cleanupEvery, and sends a failed delete again on the next sweep.
+func TestArbiterSweepDeletesAbandonedSessions(t *testing.T) {
+	now := sweepNow
+	c := &fakeCleaner{}
+	h, e, _ := arbiterEngine(t, "", func(h *harness) {
+		h.cfg.Cleaner = c
+		h.cfg.Now = func() time.Time { return now }
+	})
+	age := e.arbiterSessionAge()
+	if age != 2*5*time.Second+cleanupGrace {
+		t.Fatalf("session age = %s", age)
+	}
+	mk := func(id string, old time.Duration, state int) *kagent.Session {
+		return &kagent.Session{
+			ID: id, ContextID: id, State: state, CreatedAt: sweepNow.Add(-old),
+			AgentNamespace: arbiterAgent.Namespace, AgentName: arbiterAgent.Name,
+		}
+	}
+	other := mk("other-agent", 3*age, kagent.RuntimeReady)
+	other.AgentName = "fable"
+	noTime := mk("no-time", 0, kagent.RuntimeReady)
+	noTime.CreatedAt = time.Time{}
+	c.arbiter = []*kagent.Session{
+		mk("abandoned", age+time.Minute, kagent.RuntimeReady),
+		mk("left-deleting", age+time.Minute, kagent.RuntimeDeleting),
+		mk("young", age-time.Minute, kagent.RuntimeReady),
+		mk("live", 3*age, kagent.RuntimeReady),
+		mk("gone", 3*age, kagent.RuntimeDeleted),
+		other, noTime,
+	}
+	e.arb.mu.Lock()
+	e.arb.live = "live"
+	e.arb.mu.Unlock()
+	sweep := func() {
+		e.sweepArbiter(context.Background())
+		e.wg.Wait()
+	}
+	sweep()
+	if want := []string{"abandoned", "left-deleting"}; !reflect.DeepEqual(c.forced, want) || len(c.deleted) != 0 {
+		t.Fatalf("force deletes = %v, deletes = %v; want %v", c.forced, c.deleted, want)
+	}
+	// Not again before cleanupEvery.
+	now = now.Add(cleanupEvery - time.Second)
+	sweep()
+	if c.lists != 1 {
+		t.Fatalf("lists = %d before cleanupEvery, want 1", c.lists)
+	}
+	// A failed delete is counted, and the next sweep sends it again.
+	c.forced = nil
+	c.deleteErr = map[string]error{"abandoned": errors.New("kagent down")}
+	now = now.Add(time.Second)
+	sweep()
+	if c.lists != 2 || !slices.Contains(c.forced, "abandoned") ||
+		testutil.ToFloat64(h.m.KagentErrors.WithLabelValues("arbiter", "arbiter_delete_session")) != 1 {
+		t.Fatalf("lists = %d, force deletes = %v", c.lists, c.forced)
+	}
+	c.forced, c.deleteErr = nil, nil
+	now = now.Add(cleanupEvery)
+	sweep()
+	if c.lists != 3 || !slices.Contains(c.forced, "abandoned") {
+		t.Fatalf("the retry did not delete the session: lists %d, force deletes %v", c.lists, c.forced)
+	}
+}
+
+type suspendedAudit struct{ ArbiterAudit }
+
+func (suspendedAudit) arbiterSuspended(context.Context) (bool, error) { return true, nil }
+
+func TestStoredApprovalDuringSuspension(t *testing.T) {
+	h, e, pr := arbiterEngine(t, arbiterAllowReply, withComments)
+	b := &e.cfg.Bindings[0]
+	audit := e.cfg.ArbiterAudit
+	out := e.arbitrate(context.Background(), b, pr, arbiterInputs(), quietLog())
+	if out == nil || out.Decision != ArbiterAllow {
+		t.Fatalf("recorded answer before suspension = %+v", out)
+	}
+	e.cfg.ArbiterAudit = suspendedAudit{audit}
+	run := &github.CheckRun{ID: 7, Status: "completed", Text: recordComment("", "", pr.HeadSHA, &CommentUpdate{Verdict: VerdictApproved})}
+	check := func(want string) {
+		t.Helper()
+		e.replayComment(context.Background(), b, pr, run)
+		e.Wait()
+		comments := h.gh.ownComments(pr.Number)
+		if len(comments) != 1 {
+			t.Fatalf("got %d reviewer comments", len(comments))
+		}
+		body := comments[0].Body
+		if !strings.Contains(body, arbiterBlockStart+want+"</summary>") {
+			t.Fatalf("wanted %s in %s", want, body)
+		}
+	}
+	check(ArbiterSuspended)
+	e.cfg.ArbiterAudit = audit
+	check(ArbiterAllow)
+	e.cfg.ArbiterAudit = suspendedAudit{audit}
+	check(ArbiterSuspended)
+}
+
+func TestSuspendedArbiterRecordsNoApproval(t *testing.T) {
+	h, e, pr := arbiterEngine(t, arbiterAllowReply, nil)
+	e.cfg.ArbiterAudit = suspendedAudit{e.cfg.ArbiterAudit}
+	b := &e.cfg.Bindings[0]
+	out := e.arbitrate(context.Background(), b, pr, arbiterInputs(), quietLog())
+	kept, ok, err := e.cfg.ArbiterAudit.Arbiter(b.repo(), pr.Number, pr.HeadSHA)
+	if out == nil || out.Decision != ArbiterSuspended || err != nil || !ok || kept.Outcome != ArbiterSuspended || len(arbiterSends(h)) != 1 {
+		t.Fatalf("suspended arbitration: outcome=%v stored=%v found=%v err=%v sends=%d", out, kept, ok, err, len(arbiterSends(h)))
 	}
 }

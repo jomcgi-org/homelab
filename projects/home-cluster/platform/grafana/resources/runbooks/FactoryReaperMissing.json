@@ -1,0 +1,13 @@
+{
+  "graph": "max(up{job=\"factory-reaper\"})",
+  "check": "max(up{job=\"factory-reaper\"}) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "Check the factory-reaper Deployment in namespace factory: pod status, events and log. Confirm the Prometheus target is up after restoring the pod.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/ARCHITECTURE.md#worker-reaper"
+    }
+  ]
+}

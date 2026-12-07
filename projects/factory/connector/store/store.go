@@ -20,7 +20,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
-	_ "github.com/lib/pq" // registers the postgres driver
+	"github.com/lib/pq"
 )
 
 // ErrNotWriter means this process no longer holds the writer lock at its
@@ -32,7 +32,11 @@ const writerLockKey = 0x666163746f7279 // "factory"
 
 // Store wraps the connector database.
 type Store struct {
-	DB           *sql.DB
+	DB *sql.DB
+	// WriterDB opens the writer lock's session. Its driver calls ignore
+	// context cancellation: lib/pq closes a connection whose query context
+	// ends, and that drops the advisory lock (see detachedConn). Nil uses DB.
+	WriterDB     *sql.DB
 	CurrentCrash func(context.Context, string, string, string, int64) (bool, error)
 	// Now stamps the one column the dispatch loop compares with its own
 	// clock, an outbox item's first due time. Nil is time.Now. A database
@@ -54,8 +58,63 @@ func Open(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{DB: db}, nil
+	c, err := pq.NewConnector(dsn)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{DB: db, WriterDB: sql.OpenDB(detachedConnector{c})}, nil
 }
+
+// writerStatementTimeout bounds one statement on the writer session. The
+// session ignores caller cancellation, so this server-side limit is what ends
+// a stuck statement; PostgreSQL then fails only that statement and the
+// session, with its lock, stays.
+const writerStatementTimeout = "5min"
+
+// detachedConnector makes connections whose driver calls never see the
+// caller's cancellation. When a query context ends, lib/pq sends a cancel
+// request and then closes the connection. On the writer session that
+// released the advisory lock, and the next check exited the connector
+// ("connection is already closed"). A statement then runs to completion even
+// after its caller gives up; writerStatementTimeout bounds it.
+type detachedConnector struct{ driver.Connector }
+
+func (c detachedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return detachedConn{conn}, nil
+}
+
+type detachedConn struct{ driver.Conn }
+
+func (c detachedConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.Conn.(driver.QueryerContext).QueryContext(context.WithoutCancel(ctx), q, args)
+}
+
+func (c detachedConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	return c.Conn.(driver.ExecerContext).ExecContext(context.WithoutCancel(ctx), q, args)
+}
+
+func (c detachedConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	return c.Conn.(driver.ConnPrepareContext).PrepareContext(context.WithoutCancel(ctx), q)
+}
+
+func (c detachedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	return c.Conn.(driver.ConnBeginTx).BeginTx(context.WithoutCancel(ctx), opts)
+}
+
+func (c detachedConn) CheckNamedValue(nv *driver.NamedValue) error {
+	return c.Conn.(driver.NamedValueChecker).CheckNamedValue(nv)
+}
+
+func (c detachedConn) ResetSession(ctx context.Context) error {
+	return c.Conn.(driver.SessionResetter).ResetSession(ctx)
+}
+
+func (c detachedConn) IsValid() bool { return c.Conn.(driver.Validator).IsValid() }
 
 // Writer is a held writer lock. The lock lives on conn's session, so the
 // epoch check runs there: a lost connection fails the check.
@@ -69,8 +128,16 @@ type Writer struct {
 // it, increments the writer epoch. It returns nil when another process holds
 // the lock.
 func (s *Store) TryAcquireWriter(ctx context.Context, holder string) (*Writer, error) {
-	conn, err := s.DB.Conn(ctx)
+	db := s.WriterDB
+	if db == nil {
+		db = s.DB
+	}
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT set_config('statement_timeout', $1, false)`, writerStatementTimeout); err != nil {
+		conn.Close()
 		return nil, err
 	}
 	var ok bool
@@ -88,6 +155,9 @@ func (s *Store) TryAcquireWriter(ctx context.Context, holder string) (*Writer, e
 		ON CONFLICT (id) DO UPDATE SET epoch = writer.epoch + 1, holder = $1, acquired_at = now()
 		RETURNING epoch`, holder).Scan(&epoch)
 	if err != nil {
+		// The session already holds the advisory lock. Discard it before
+		// retrying so the pool cannot retain a lock without a writer.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		conn.Close()
 		return nil, err
 	}
@@ -136,7 +206,11 @@ func (w *Writer) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		}
 		return fmt.Errorf("%w: %v", ErrNotWriter, err)
 	}
-	tx, err := w.conn.BeginTx(ctx, nil)
+	// A transaction bound to ctx is rolled back from another goroutine when
+	// ctx ends, while a statement may still run on the session. Begin it
+	// detached: fn's own statements still see ctx and fail once it ends, and
+	// the deferred Rollback then runs in order on this goroutine.
+	tx, err := w.conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return lost(err)
 	}
@@ -196,6 +270,13 @@ type Binding struct {
 	MaxEngineeringRetries int
 }
 
+func (b Binding) AgentForArm(arm string) string {
+	if arm == "" || arm == "control" {
+		return b.KagentAgent
+	}
+	return b.KagentAgent + "-" + arm
+}
+
 // UpsertBinding records a binding from configuration.
 func (s *Store) UpsertBinding(ctx context.Context, b Binding) error {
 	_, err := s.DB.ExecContext(ctx, `
@@ -249,6 +330,10 @@ type Run struct {
 
 	CreatedAt time.Time // claim time; admission order uses it as wait age
 
+	// HoldRebase marks a rebase-only round on a work item that waits for a
+	// person. It may send while the item stays blocked (HOME-1817).
+	HoldRebase bool
+
 	// Historical runs remain unknown; new runs snapshot their first dispatch.
 	Provenance         provenance.Record
 	ProvenanceRequired bool
@@ -269,7 +354,7 @@ const runCols = `id, agent_key, coalesce(work_item_id, 0), coalesce(issue_id, 0)
 	trigger, prompt, system_prompt, attempt, state, coalesce(event_attempt, 0), event_offset,
 	coalesce(event_task_id, ''), event_task_base, coalesce(last_heartbeat_at, 'epoch'::timestamptz), seen_visible, coalesce(closed_reason, ''),
 	origin, stopped_reason IS NOT NULL, coalesce(stopped_reason, ''), hold_reason, admission_stops, coalesce(model, ''), coalesce(reasoning_effort, ''),
-	coalesce(arm, ''), coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), provenance_required, created_at`
+	coalesce(arm, ''), coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), provenance_required, created_at, hold_rebase`
 
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	r := &Run{}
@@ -277,7 +362,7 @@ func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 		&r.Prompt, &r.SystemPrompt, &r.Attempt, &r.State, &r.EventAttempt, &r.EventOffset,
 		&r.EventTaskID, &r.EventTaskBase, &r.LastHeartbeatAt, &r.SeenVisible, &r.ClosedReason, &r.Origin,
 		&r.StopRequested, &r.StoppedReason, &r.HoldReason, &r.AdmissionStops,
-		&r.Provenance.Model, &r.Provenance.ReasoningEffort, &r.Provenance.Arm, &r.Provenance.BaseSHA, &r.Provenance.PromptHash, &r.Provenance.TaskClass, &r.ProvenanceRequired, &r.CreatedAt)
+		&r.Provenance.Model, &r.Provenance.ReasoningEffort, &r.Provenance.Arm, &r.Provenance.BaseSHA, &r.Provenance.PromptHash, &r.Provenance.TaskClass, &r.ProvenanceRequired, &r.CreatedAt, &r.HoldRebase)
 	return r, err
 }
 
@@ -551,6 +636,7 @@ type WorkItem struct {
 	BlockedClass       string
 	BlockedReason      string
 	ReviewRounds       int
+	IdleUnusedRounds   int
 	RebaseRounds       int
 	SplitRounds        int
 	// TurnAttemptID is the completed turn the PR must reflect, and
@@ -565,7 +651,7 @@ type WorkItem struct {
 
 const workCols = `id, binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent,
 	coalesce(session_id, ''), session_generation, epoch, engineering_retries, state,
-	coalesce(blocked_class, ''), coalesce(blocked_reason, ''), review_rounds, rebase_rounds, split_rounds,
+	coalesce(blocked_class, ''), coalesce(blocked_reason, ''), review_rounds, idle_unused_rounds, rebase_rounds, split_rounds,
 	coalesce(turn_attempt_id, 0), coalesce(synced_attempt_id, 0), coalesce(stopped_reason, ''),
 	coalesce(caller_identity, ''), first_arm, escalated, recuts, recut_pr, recut_head, recut_closed, granted_rounds`
 
@@ -573,7 +659,7 @@ func scanWork(row interface{ Scan(...any) error }) (*WorkItem, error) {
 	w := &WorkItem{}
 	err := row.Scan(&w.ID, &w.BindingName, &w.IssueID, &w.IssueKey, &w.Branch, &w.AgentKey,
 		&w.KagentNamespace, &w.KagentAgent, &w.SessionID, &w.SessionGeneration, &w.Epoch,
-		&w.EngineeringRetries, &w.State, &w.BlockedClass, &w.BlockedReason, &w.ReviewRounds, &w.RebaseRounds, &w.SplitRounds,
+		&w.EngineeringRetries, &w.State, &w.BlockedClass, &w.BlockedReason, &w.ReviewRounds, &w.IdleUnusedRounds, &w.RebaseRounds, &w.SplitRounds,
 		&w.TurnAttemptID, &w.SyncedAttemptID, &w.StoppedReason, &w.CallerIdentity, &w.FirstArm, &w.Escalated,
 		&w.Recuts, &w.RecutPR, &w.RecutHead, &w.RecutClosed, &w.GrantedRounds)
 	return w, err
@@ -645,6 +731,7 @@ func (s *Store) WorkItemByIssue(ctx context.Context, issueID int64) (*WorkItem, 
 // NewWorkItem describes the work item a run creates.
 type NewWorkItem struct {
 	FirstArm             string
+	ComplexityStepDown   *bool
 	ComplexityRating     int
 	ComplexityMapVersion string
 	Binding              Binding
@@ -685,15 +772,12 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 		}
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			armAgent := n.Binding.KagentAgent
-			if n.FirstArm != "" && n.FirstArm != "control" {
-				armAgent += "-" + n.FirstArm
-			}
+			armAgent := n.Binding.AgentForArm(n.FirstArm)
 			w, err = scanWork(tx.QueryRowContext(ctx, `
-				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm, complexity_rating, complexity_source, complexity_map_version)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control'), nullif($9::integer,0), case when $9<>0 then 'label' end, nullif($10,'')) RETURNING `+workCols,
+				INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent, first_arm, complexity_rating, complexity_source, complexity_map_version, complexity_step_down)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8,''),'control'), nullif($9::integer,0), case when $9<>0 then 'label' end, nullif($10,''), $11) RETURNING `+workCols,
 				n.Binding.Name, n.IssueID, n.IssueKey, n.Binding.BranchPrefix+n.IssueKey, n.AgentKey,
-				n.Binding.KagentNamespace, armAgent, n.FirstArm, n.ComplexityRating, n.ComplexityMapVersion))
+				n.Binding.KagentNamespace, armAgent, n.FirstArm, n.ComplexityRating, n.ComplexityMapVersion, n.ComplexityStepDown))
 			if err != nil {
 				return err
 			}
@@ -783,10 +867,12 @@ func (s *Store) LockStop(ctx context.Context, tx *sql.Tx, workID, runID int64) (
 // already blocked, so the block is announced once. A credential failure
 // turns a standing quota block into a credential block and starts it: the
 // grant then needs a person, and a usable quota reading must not clear it.
+// A work item that waits for a person keeps that hold: the grant block
+// alone pauses its rebase-only round (HOME-1817).
 func (s *Store) Block(ctx context.Context, q Querier, w *WorkItem, class, reason string) (started bool, err error) {
 	if _, err := q.ExecContext(ctx, `
 		UPDATE work_item SET state = 'blocked', blocked_class = $2, blocked_reason = $3, updated_at = now()
-		WHERE id = $1`, w.ID, class, reason); err != nil {
+		WHERE id = $1 AND NOT (`+HeldForPerson+`)`, w.ID, class, reason); err != nil {
 		return false, err
 	}
 	res, err := q.ExecContext(ctx, `
@@ -880,17 +966,17 @@ func (s *Store) RecordQuotaReads(ctx context.Context, w *Writer, messageIDs []st
 // returns the cleared scopes. A credential failure needs a person: a grant
 // with a credential-blocked work item keeps its block, and that work item
 // stays blocked, until the operator's unblock (ClearGrantBlock).
-func (s *Store) ClearQuotaBlocks(ctx context.Context, writer *Writer, before time.Time) ([]string, error) {
+func (s *Store) ClearQuotaBlocks(ctx context.Context, writer *Writer, before time.Time, selected []string) ([]string, error) {
 	var scopes []string
 	err := writer.Tx(ctx, func(tx *sql.Tx) error {
 		scopes = nil
 		rows, err := tx.QueryContext(ctx, `
 			UPDATE grant_block g SET cleared_at = now()
-			WHERE g.class = 'quota' AND g.cleared_at IS NULL AND g.created_at < $1
+			WHERE g.class = 'quota' AND g.cleared_at IS NULL AND g.created_at < $1 AND g.scope = ANY($2)
 				AND NOT EXISTS (SELECT 1 FROM work_item w
 					WHERE w.state = 'blocked' AND w.blocked_class = 'credential'
 						AND 'kagent:' || w.kagent_namespace || '/' || w.kagent_agent = g.scope)
-			RETURNING g.scope`, before)
+			RETURNING g.scope`, before, pq.Array(selected))
 		if err != nil {
 			return err
 		}
@@ -1178,6 +1264,11 @@ func (s *Store) SupersededGrantFailure(ctx context.Context, tx *sql.Tx, r *Run, 
 // unattached send. Cancellation reaches that state only after non-acceptance
 // or operator-attested fencing; an uncertain cancellation keeps its send open.
 // Accepted tasks and open sends (including ambiguous ones) still fence it.
+// heldRebaseSend lets only a rebase-only round (run r) send and finish while
+// its work item (w) waits for a person (HOME-1817). Every other blocked or
+// stopped work item stays fenced.
+const heldRebaseSend = `(r.hold_rebase AND w.state = 'blocked' AND (w.coder_hold_at IS NOT NULL OR coalesce(w.blocked_class, '') = 'round-cap'))`
+
 func (s *Store) AttemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkItem, a *Attempt, fn func(*sql.Tx) error) error {
 	return s.attemptTx(ctx, writer, r, wi, a, false, fn)
 }
@@ -1196,7 +1287,7 @@ func (s *Store) attemptTx(ctx context.Context, writer *Writer, r *Run, wi *WorkI
 				AND r.stopped_reason IS NULL
 				AND w.epoch = $6 AND a.work_item_epoch = w.epoch
 				AND w.session_generation = $7 AND coalesce(w.session_id, '') = $8
-				AND w.state = $9 AND w.state NOT IN ('stopped', 'blocked')
+				AND w.state = $9 AND (w.state NOT IN ('stopped', 'blocked') OR `+heldRebaseSend+`)
 				AND w.review_rounds = $10 AND w.engineering_retries = $11
 				AND coalesce(w.turn_attempt_id, 0) = $12
 				AND a.state = $13 AND coalesce(a.task_id, '') = $14 AND coalesce(a.context_id, '') = $15
@@ -1279,7 +1370,7 @@ func (s *Store) MarkIssued(ctx context.Context, w *Writer, a *Attempt, expectedR
 				AND r.state = 'dispatched' AND a.work_item_epoch = w.epoch AND r.attempt = $3
 				AND r.stopped_reason IS NULL
 				AND a.id = (SELECT max(id) FROM delivery_attempt WHERE run_id = r.id)
-				AND w.state NOT IN ('stopped', 'blocked')
+				AND (w.state NOT IN ('stopped', 'blocked') OR `+heldRebaseSend+`)
 				AND NOT EXISTS (SELECT 1 FROM cancellation c JOIN run cr ON cr.id = c.run_id
 					WHERE cr.work_item_id = w.id AND c.state = 'pending')`, a.ID, at, expectedRunAttempt)
 		if err != nil {
@@ -1632,13 +1723,14 @@ const (
 
 // OutboxItem is a side effect waiting for delivery.
 type OutboxItem struct {
-	ID        int64
-	Kind      string
-	DedupeKey string
-	RunID     int64
-	AgentKey  string
-	Payload   json.RawMessage
-	Tries     int
+	FirstAttemptPending bool
+	ID                  int64
+	Kind                string
+	DedupeKey           string
+	RunID               int64
+	AgentKey            string
+	Payload             json.RawMessage
+	Tries               int
 	// SendStarted is set once an at-most-once item's send began.
 	SendStarted bool
 }
@@ -1677,12 +1769,42 @@ func (s *Store) OutboxKeyExists(ctx context.Context, dedupe string) (bool, error
 // PendingOutbox lists undelivered side effects that are due, in order. A
 // failing item backs off, so it does not hold newer ones back.
 func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int, includeRetain bool) ([]*OutboxItem, error) {
+	return s.DueOutboxPage(ctx, now, limit, includeRetain, 0, 9223372036854775807)
+}
+
+type OutboxDepth struct {
+	Kind          string
+	Count, LastID int64
+	OldestSeconds float64
+}
+
+func (s *Store) DueOutboxDepth(ctx context.Context, now time.Time, includeRetain bool) ([]OutboxDepth, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT kind, count(*), max(id), extract(epoch from ($1::timestamptz - min(next_attempt_at)))
+ FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
+ AND ($2 OR kind <> 'retain') GROUP BY kind`, now, includeRetain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var depths []OutboxDepth
+	for rows.Next() {
+		var d OutboxDepth
+		if err := rows.Scan(&d.Kind, &d.Count, &d.LastID, &d.OldestSeconds); err != nil {
+			return nil, err
+		}
+		depths = append(depths, d)
+	}
+	return depths, rows.Err()
+}
+
+func (s *Store) DueOutboxPage(ctx context.Context, now time.Time, limit int, includeRetain bool, after, through int64) ([]*OutboxItem, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, kind, dedupe_key, coalesce(run_id, 0), coalesce(agent_key, ''), payload, tries,
-			send_started_at IS NOT NULL
+			send_started_at IS NOT NULL, first_attempt_at IS NULL AND created_at >=
+				(SELECT applied_at FROM schema_migrations WHERE version = 'HOME-1718_outbox_first_attempt')
 		FROM outbox WHERE delivered_at IS NULL AND abandoned_at IS NULL AND next_attempt_at <= $1
-		AND ($3 OR kind <> 'retain')
-		ORDER BY id LIMIT $2`, now, limit, includeRetain)
+		AND ($3 OR kind <> 'retain') AND id > $4 AND id <= $5
+		ORDER BY id LIMIT $2`, now, limit, includeRetain, after, through)
 	if err != nil {
 		return nil, err
 	}
@@ -1690,7 +1812,7 @@ func (s *Store) PendingOutbox(ctx context.Context, now time.Time, limit int, inc
 	var out []*OutboxItem
 	for rows.Next() {
 		o := &OutboxItem{}
-		if err := rows.Scan(&o.ID, &o.Kind, &o.DedupeKey, &o.RunID, &o.AgentKey, &o.Payload, &o.Tries, &o.SendStarted); err != nil {
+		if err := rows.Scan(&o.ID, &o.Kind, &o.DedupeKey, &o.RunID, &o.AgentKey, &o.Payload, &o.Tries, &o.SendStarted, &o.FirstAttemptPending); err != nil {
 			return nil, err
 		}
 		out = append(out, o)

@@ -1,0 +1,13 @@
+{
+  "graph": "max(up{job=\"alertmanager\"}) or vector(0)",
+  "check": "max(up{job=\"alertmanager\"}) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "Inspect the alertmanager job on the Prometheus targets page. Check that the alertmanager Service has a ready endpoint on port 9093.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/relay.md"
+    }
+  ]
+}

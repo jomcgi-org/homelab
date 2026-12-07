@@ -239,8 +239,13 @@ func Scan(ctx context.Context, actors, journal *sql.DB, pods core.PodsGetter, le
 	return errors.Join(append(errs, evidence.Err())...)
 }
 
-// SuspendingWorker returns the assigned worker only while the actor is suspending.
-func SuspendingWorker(proto []byte) (string, string, string, bool) {
+// ClaimedWorker returns the assigned worker of an actor under a kagent
+// quiescence claim: always while the actor is suspending, and while it runs
+// only when stale is set. A suspend that fails before Substrate takes the
+// actor lease (for example, the Substrate database is unreachable) leaves the
+// actor running, and kagent keeps the claim with no retry. Only a claim older
+// than kagent's own suspend deadline may set stale.
+func ClaimedWorker(proto []byte, stale bool) (string, string, string, bool) {
 	p, state, _ := actorPlacement(proto)
-	return p.namespace, p.pod, p.uid, state == 3 && p.allowed()
+	return p.namespace, p.pod, p.uid, p.allowed() && (state == 3 || stale && state == StateRunning)
 }

@@ -13,10 +13,13 @@ import (
 
 // FinishTurn records a completed turn: the work item goes to review, unless
 // its merge was already observed, and its PR must reflect the attempt.
+//
+// A rebase-only round on a work item that waits for a person leaves the
+// item blocked with its hold (HOME-1817).
 func (s *Store) FinishTurn(ctx context.Context, q Querier, workID, attemptID int64) error {
 	_, err := q.ExecContext(ctx, `
 		UPDATE work_item SET turn_attempt_id = $2,
-			state = CASE WHEN state IN ('done', 'stopped') THEN state ELSE 'review' END, updated_at = now()
+			state = CASE WHEN state IN ('done', 'stopped') OR (`+HeldForPerson+`) THEN state ELSE 'review' END, updated_at = now()
 		WHERE id = $1`, workID, attemptID)
 	return err
 }
@@ -136,6 +139,10 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (work_item_id) DO UPDATE SET number = $2, node_id = $3, url = $4, head_sha = $5,
 			state = $6, updated_at = now(),
+            polled_wait = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.polled_wait END,
+            ci_failing = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.ci_failing END,
+            review_wait = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.review_wait END,
+            mergeable = CASE WHEN pull_request.node_id = EXCLUDED.node_id AND pull_request.head_sha = EXCLUDED.head_sha THEN pull_request.mergeable END,
             held_duration = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_duration ELSE interval '0' END,
             held_since = CASE WHEN pull_request.node_id = EXCLUDED.node_id THEN pull_request.held_since END
         RETURNING `+prCols, p.WorkItemID, p.Number, p.NodeID, p.URL, p.HeadSHA, p.State))
@@ -145,16 +152,19 @@ func (s *Store) RecordPullRequest(ctx context.Context, q Querier, p PullRequest)
 // synthetic commit when the queue entry disappears so its checks remain
 // available after an ejection or a connector restart. An empty title keeps
 // the recorded one.
-func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA, title string, held bool, at time.Time) error {
+func (s *Store) SetPolled(ctx context.Context, id int64, headSHA, state, queueState, mergeGroupSHA, mergeable, title string, held bool, at time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE pull_request SET head_sha = $2, state = $3, merge_queue_state = nullif($4, ''), polled_at = $5,
-			title = coalesce(nullif($8, ''), title),
+			polled_wait = NULL,
+            ci_failing = CASE WHEN head_sha=$2 THEN ci_failing END,
+            review_wait = CASE WHEN head_sha=$2 THEN review_wait END,
+            mergeable = nullif($9, ''), title = coalesce(nullif($8, ''), title),
             held_duration = held_duration + CASE WHEN NOT $7 AND held_since IS NOT NULL
                 THEN greatest($5::timestamptz - held_since, interval '0') ELSE interval '0' END,
             held_since = CASE WHEN $7 THEN coalesce(held_since, $5) END,
 			merge_group_sha = coalesce(nullif($6, ''), merge_group_sha),
 			updated_at = now()
-		WHERE id = $1`, id, headSHA, state, queueState, at, mergeGroupSHA, held, title)
+		WHERE id = $1`, id, headSHA, state, queueState, at, mergeGroupSHA, held, title, mergeable)
 	return err
 }
 
@@ -231,6 +241,7 @@ const (
 	EventStaleHead  = "stale_head"
 	EventUntrusted  = "untrusted"
 	EventDuplicate  = "duplicate"
+	EventNoProgress = "no_progress"
 	EventRoundLimit = "round_limit"
 )
 
@@ -249,6 +260,7 @@ type ReviewEvent struct {
 	CommitSHA     string
 	Author        string
 	Kind          string
+	FailureKey    string
 	// Source is the reviewer login or the check or status name.
 	Source          string
 	Disposition     string
@@ -319,27 +331,17 @@ func (s *Store) ActedOn(ctx context.Context, prID int64, commit, kind, source st
 // RecordEvent records a new event or resolves a previously round-limited event.
 func (s *Store) RecordEvent(ctx context.Context, q Querier, ev ReviewEvent) (changed bool, err error) {
 	res, err := q.ExecContext(ctx, `
-		INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, source, disposition, round_run_id, limited_by_rebase)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, 0), CASE WHEN $7 = 'round_limit' THEN $9::boolean END)
+		INSERT INTO review_event (pull_request_id, github_node_id, commit_sha, author, kind, source, disposition, round_run_id, limited_by_rebase, failure_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, 0), CASE WHEN $7 = 'round_limit' THEN $9::boolean END, $10)
 		ON CONFLICT (github_node_id) DO UPDATE SET
-			disposition = excluded.disposition, round_run_id = excluded.round_run_id, limited_by_rebase = excluded.limited_by_rebase
+			disposition = excluded.disposition, round_run_id = excluded.round_run_id, limited_by_rebase = excluded.limited_by_rebase, failure_key = excluded.failure_key
 		WHERE review_event.disposition = 'round_limit' AND (excluded.disposition <> 'round_limit' OR review_event.limited_by_rebase IS DISTINCT FROM excluded.limited_by_rebase)`,
-		ev.PullRequestID, ev.NodeID, ev.CommitSHA, ev.Author, ev.Kind, ev.Source, ev.Disposition, ev.RoundRunID, ev.LimitedByRebase)
+		ev.PullRequestID, ev.NodeID, ev.CommitSHA, ev.Author, ev.Kind, ev.Source, ev.Disposition, ev.RoundRunID, ev.LimitedByRebase, ev.FailureKey)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
-}
-
-// RecentRebase reports whether a conflict started a round for this PR in the last day.
-func (s *Store) RecentRebase(ctx context.Context, prID int64) (bool, error) {
-	var recent bool
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM review_event e JOIN run r ON r.id = e.round_run_id
-			WHERE e.pull_request_id = $1 AND e.kind = $2 AND e.disposition = $3
-			AND r.created_at > now() - interval '24 hours')`, prID, EventConflicting, EventActed).Scan(&recent)
-	return recent, err
 }
 
 // ReviewVerdict is the trusted reviewer check's result on one PR head. The
@@ -398,7 +400,7 @@ type CIHead struct {
 // the first pass after it (or the first pass), and the head's tree. The delivery-metrics snapshot reads a
 // failure followed by a pass on the same tree as a flake.
 func (s *Store) RecordCIHead(ctx context.Context, c CIHead) error {
-	if !c.Failed && !c.Passed {
+	if !c.Failed && !c.Passed && c.Tree == "" && c.Parent == "" {
 		return nil
 	}
 	_, err := s.DB.ExecContext(ctx, `
@@ -614,21 +616,36 @@ func (s *Store) RouteReviewRound(ctx context.Context, q Querier, id int64, contr
 	return err
 }
 
+// RepeatedCIFailure reports whether the previous round saw this tree and a
+// required CI failure has already started a round on it for this PR.
+func (s *Store) RepeatedCIFailure(ctx context.Context, workID, prID int64, tree, head string) (bool, error) {
+	var repeated bool
+	err := s.DB.QueryRowContext(ctx, `
+ SELECT coalesce((SELECT round_head_tree = $3 FROM run
+     WHERE work_item_id=$1 AND trigger IN ('review','split','rebase','recut')
+     ORDER BY created_at DESC,id ASC LIMIT 1), false)
+ AND EXISTS (SELECT FROM review_event ev JOIN run r ON r.id=ev.round_run_id
+     WHERE ev.pull_request_id=$2 AND r.round_head_tree=$3 AND ev.commit_sha<>$4
+       AND ev.failure_key<>''
+       AND ev.disposition='acted')`, workID, prID, tree, head).Scan(&repeated)
+	return repeated, err
+}
+
 // StartRound records a review round: a connector run in the work item's
 // session, counted against its bound. The run waits until the work item and
 // its agent key's concurrency let dispatch send it.
-func (s *Store) StartRound(ctx context.Context, q Querier, w *WorkItem, prompt, head string) (*Run, error) {
-	return s.startRound(ctx, q, w, prompt, head, "review")
+func (s *Store) StartRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	return s.startRound(ctx, q, w, prompt, head, tree, "review")
 }
 
 // StartRebaseRound uses the separate rebase budget, preserving review rounds.
-func (s *Store) StartRebaseRound(ctx context.Context, q Querier, w *WorkItem, prompt, head string) (*Run, error) {
-	return s.startRound(ctx, q, w, prompt, head, "rebase")
+func (s *Store) StartRebaseRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	return s.startRound(ctx, q, w, prompt, head, tree, "rebase")
 }
 
 // StartSplitRound uses the separate split budget, preserving review rounds.
-func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, prompt, head string) (*Run, error) {
-	return s.startRound(ctx, q, w, prompt, head, "split")
+func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	return s.startRound(ctx, q, w, prompt, head, tree, "split")
 }
 
 // startRound gives each round a fresh engineering retry budget. The budget
@@ -636,7 +653,7 @@ func (s *Store) StartSplitRound(ctx context.Context, q Querier, w *WorkItem, pro
 // the work item's life: before this, two failures in early rounds left every
 // later round with no retry, and a broker 503 or a lost session then idled
 // the PR until a person posted a review to start a new round (2026-12-01).
-func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET review_rounds = review_rounds + CASE WHEN $2 = 'review' THEN 1 ELSE 0 END,
 			rebase_rounds = rebase_rounds + CASE WHEN $2 = 'rebase' THEN 1 ELSE 0 END,
@@ -652,14 +669,50 @@ func (s *Store) startRound(ctx context.Context, q Querier, w *WorkItem, prompt, 
 		}
 		return nil, err
 	}
-	return insertRound(ctx, q, w, prompt, head, trigger)
+	return insertRound(ctx, q, w, prompt, head, tree, trigger, false)
+}
+
+// HeldForPerson matches a blocked work item that waits for a person: a coder
+// hold or the review-round cap. Credential and quota blocks clear by
+// themselves and do not match.
+const HeldForPerson = `(state = 'blocked' AND (coder_hold_at IS NOT NULL OR coalesce(blocked_class, '') = 'round-cap'))`
+
+// StartHoldRebaseRound starts a rebase-only round on a work item that waits
+// for a person (HOME-1817). It spends the rebase budget and keeps the item
+// blocked: the hold, its class and its watermark do not change. It waits
+// while a hold rebase is open or an Arbiter ruling on the hold is pending,
+// so the round cannot outlast the ruling's timeout.
+func (s *Store) StartHoldRebaseRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree string) (*Run, error) {
+	res, err := q.ExecContext(ctx, `
+		UPDATE work_item w SET rebase_rounds = rebase_rounds + 1, engineering_retries = 0, updated_at = now()
+		WHERE id = $1 AND `+HeldForPerson+`
+			AND NOT EXISTS (SELECT 1 FROM run r WHERE r.work_item_id = w.id AND r.hold_rebase AND r.state NOT IN ('closed', 'stale'))
+			AND NOT EXISTS (SELECT 1 FROM hold_ruling h WHERE h.work_item_id = w.id AND h.hold_at = w.coder_hold_at AND h.decided_at IS NULL)`, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err == nil {
+			err = ErrNotReview
+		}
+		return nil, err
+	}
+	return insertRound(ctx, q, w, prompt, head, tree, "rebase", true)
+}
+
+// HoldRebaseOpen reports an unfinished rebase-only round on a held work item.
+func (s *Store) HoldRebaseOpen(ctx context.Context, workID int64) (bool, error) {
+	var open bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM run WHERE work_item_id = $1 AND hold_rebase
+		AND state NOT IN ('closed', 'stale'))`, workID).Scan(&open)
+	return open, err
 }
 
 // StartIdleRetry starts the one retry of a round that closed without a new
 // commit. It spends no round budget and clears the session, so the retry
 // opens a new session with the issue brief. The released session is then
 // one the work item no longer records, and the session sweep deletes it.
-func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE work_item SET session_id = NULL, engineering_retries = 0, state = 'active', updated_at = now()
 		WHERE id = $1 AND state = 'review'`, w.ID)
@@ -672,15 +725,15 @@ func (s *Store) StartIdleRetry(ctx context.Context, q Querier, w *WorkItem, prom
 		}
 		return nil, err
 	}
-	return insertRound(ctx, q, w, prompt, head, trigger)
+	return insertRound(ctx, q, w, prompt, head, tree, trigger, false)
 }
 
-func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trigger string) (*Run, error) {
+func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree, trigger string, holdRebase bool) (*Run, error) {
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
-			attempt, state, seen_visible, provenance_required, round_head_sha)
-		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, $7, $5, '', 1, 'waiting', true, true, nullif($6, ''))
-		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger))
+			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree, hold_rebase)
+		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, $7, $5, '', 1, 'waiting', true, true, nullif($6, ''), nullif($8, ''), $9)
+		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger, tree, holdRebase))
 }
 
 // invariant: HOME-756-3
@@ -689,9 +742,9 @@ func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, trig
 // transaction: the close of the capped PR at head is journaled, the PR row
 // stops being the work item's, all round counters return to zero and the
 // session is cleared, so the re-cut run opens a fresh session.
-func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *PullRequest, prompt, head string) (*Run, error) {
+func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *PullRequest, prompt, head, tree string) (*Run, error) {
 	res, err := q.ExecContext(ctx, `
-		UPDATE work_item SET session_id = NULL, review_rounds = 0, rebase_rounds = 0, split_rounds = 0,
+		UPDATE work_item SET session_id = NULL, review_rounds = 0, idle_unused_rounds = 0, rebase_rounds = 0, split_rounds = 0,
 			ci_fix_rounds = 0, engineering_retries = 0, recuts = recuts + 1, recut_pr = $2, recut_head = $3,
 			recut_closed = false, state = 'active', updated_at = now()
 		WHERE id = $1 AND state = 'review'`, w.ID, pr.Number, head)
@@ -709,9 +762,9 @@ func (s *Store) StartRecut(ctx context.Context, q Querier, w *WorkItem, pr *Pull
 	}
 	return scanRun(q.QueryRowContext(ctx, `
 		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger, prompt, system_prompt,
-			attempt, state, seen_visible, provenance_required, round_head_sha)
-		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, 'recut', $5, '', 1, 'waiting', true, true, nullif($6, ''))
-		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head))
+			attempt, state, seen_visible, provenance_required, round_head_sha, round_head_tree)
+		VALUES (nextval('connector_run_id'), 'connector', $1, $2, $3, $4, 'recut', $5, '', 1, 'waiting', true, true, nullif($6, ''), nullif($7, ''))
+		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, tree))
 }
 
 // JournalCapClose records that the connector closes the capped PR at head
@@ -732,6 +785,7 @@ func (s *Store) MarkRecutClosed(ctx context.Context, workID int64) error {
 // Round is a work item's latest review round: its run, state and the head it
 // was asked to change.
 type Round struct {
+	Prompt  string
 	RunID   int64
 	State   string
 	HeadSHA string
@@ -743,9 +797,9 @@ type Round struct {
 func (s *Store) LastRound(ctx context.Context, workID int64) (*Round, error) {
 	r := &Round{}
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, state, coalesce(round_head_sha, ''), trigger FROM run
+		SELECT id, state, coalesce(round_head_sha, ''), trigger, prompt FROM run
 		WHERE work_item_id = $1 AND origin = 'connector' AND trigger IN ('review', 'rebase', 'split')
-		ORDER BY created_at DESC, id ASC LIMIT 1`, workID).Scan(&r.RunID, &r.State, &r.HeadSHA, &r.Trigger)
+		ORDER BY created_at DESC, id ASC LIMIT 1`, workID).Scan(&r.RunID, &r.State, &r.HeadSHA, &r.Trigger, &r.Prompt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

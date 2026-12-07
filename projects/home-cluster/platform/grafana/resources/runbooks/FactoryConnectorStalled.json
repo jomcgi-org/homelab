@@ -1,0 +1,13 @@
+{
+  "graph": "max(factory_connector_runnable_runs{job=\"factory-connector\"})",
+  "check": "count(factory_connector:runnable_runs:max > 0 and min_over_time(factory_connector:runnable_runs:max[30m]) > 0 and factory_connector:runnable_runs:max offset 30m > 0 unless sum(increase(factory_connector_sends_total{job=\"factory-connector\",outcome=\"accepted\"}[30m])) > 0) or vector(0)",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "Check connector logs for admission, send and tick errors. Compare\n`factory_connector_busy_runs` by agent with the configured concurrency.\nIf all slots are occupied, inspect those runs' task progress and lease\ndeadlines. If slots are free, inspect the oldest runnable run and its latest\nsend outcome. An accepted send or an empty runnable queue clears the alert.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/deploy/notify.md#factoryconnectorstalled"
+    }
+  ]
+}

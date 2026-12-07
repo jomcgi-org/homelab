@@ -55,9 +55,9 @@ case "$sub" in
     printf 'image:\n  repository: ghcr.io/jomcgi/homelab/projects/foo/backend\n  tag: %s\n' "$tag"
     # A chart published before digest pinning emits repository+tag only.
     [[ -n "$nodigest" ]] || printf '  digest: sha256:%s\n' "$digest"
-    # A sibling image pinned by a floating tag with no digest (hf2oci-style).
+    # A sibling image pinned by a floating tag with no digest.
     [[ -z "${STUB_TAG_ONLY_SIBLING:-}" ]] ||
-      printf 'sidecar:\n  image:\n    repository: ghcr.io/jomcgi/homelab/bazel/tools/hf2oci\n    tag: main\n' ;;
+      printf 'sidecar:\n  image:\n    repository: ghcr.io/jomcgi/homelab/example-sidecar\n    tag: main\n' ;;
   *) exit 0 ;;
 esac
 EOF

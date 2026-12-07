@@ -507,13 +507,35 @@ const baseInvariants = `invariants:
 
 // HOME-755: the human gate covers removed or weakened invariants, not added
 // ones or edits to mechanism files.
+// A live invariant's test still needs Joe: a weaker test there unproves it.
+func TestLiveInvariantTestChangeWeakens(t *testing.T) {
+	live := strings.Replace(baseInvariants, "unproven", "live", 1)
+	for name, head := range map[string]string{
+		"changed test":     strings.Replace(live, "//a:a_test", "//a:weak_test", 1),
+		"dropped test":     strings.Replace(live, "  test: //a:a_test\n", "", 1),
+		"back to unproven": baseInvariants,
+	} {
+		if !weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(head), true, nil) {
+			t.Errorf("%s: want weakened", name)
+		}
+	}
+	if weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(live), true, nil) {
+		t.Error("unchanged live invariant: want not weakened")
+	}
+}
+
 func TestInvariantGateOnlyForWeakening(t *testing.T) {
+	liveBase := strings.Replace(baseInvariants, "unproven", "live", 1)
+	noTest := strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1)
+	designed := strings.Replace(noTest, "unproven", "designed", 1)
+	listState := strings.Replace(baseInvariants, "state: unproven", "state: [unproven]", 1)
 	added := baseInvariants + "- id: X-2\n  statement: New.\n  mechanism: [b.go]\n  state: live\n"
 	for name, tc := range map[string]struct {
-		head  map[string]string
-		files []github.PullRequestFile
-		links map[string]bool // head paths stored as symlinks
-		gated string
+		head       map[string]string
+		mergeFiles map[string]string // files at the merge base; nil means baseInvariants
+		files      []github.PullRequestFile
+		links      map[string]bool // head paths stored as symlinks
+		gated      string
 	}{
 		"mechanism file edit": {
 			files: []github.PullRequestFile{{Status: "modified", Path: "a.go"}, {Status: "modified", Path: "src/sub/x"}},
@@ -525,6 +547,79 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 		"unproven to live": {
 			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "unproven", "live", 1)},
 			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"unproven to live with a new test": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(baseInvariants, "unproven", "live", 1), "//a:a_test", "//a:proof_test", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"unproven to live without a test": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1), "unproven", "live", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		// HOME-1769: an invariant that stays unproven claims no proof.
+		"unproven test changed without a move to live": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "//a:a_test", "//a:other_test", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"unproven test dropped without a move to live": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"test named on an unproven invariant": {
+			head:       map[string]string{"policy/INVARIANTS.yaml": strings.Replace(noTest, "state: unproven", "test: //a:a_test\n  state: unproven", 1)},
+			mergeFiles: map[string]string{"policy/INVARIANTS.yaml": noTest},
+			files:      []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"designed invariant names a test": {
+			head:       map[string]string{"policy/INVARIANTS.yaml": strings.Replace(designed, "state: designed", "test: //a:a_test\n  state: designed", 1)},
+			mergeFiles: map[string]string{"policy/INVARIANTS.yaml": designed},
+			files:      []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"mechanism added": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "[a.go]", "[a.go, b.go]", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+		},
+		"live mechanism follows a rename": {
+			head:       map[string]string{"policy/INVARIANTS.yaml": strings.Replace(liveBase, "[a.go]", "[moved/a.go]", 1)},
+			mergeFiles: map[string]string{"policy/INVARIANTS.yaml": liveBase},
+			files:      []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}, {Status: "renamed", Path: "moved/a.go", PreviousPath: "a.go"}},
+		},
+		"mechanism moved without a rename": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "[a.go]", "[moved/a.go]", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}, {Status: "added", Path: "moved/a.go"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"mechanism moved to another file's rename": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "[a.go]", "[moved/c.go]", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}, {Status: "renamed", Path: "moved/c.go", PreviousPath: "c.go"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"list state at base": {
+			head:       map[string]string{"policy/INVARIANTS.yaml": strings.Replace(listState, "//a:a_test", "//a:other_test", 1)},
+			mergeFiles: map[string]string{"policy/INVARIANTS.yaml": listState},
+			files:      []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated:      "policy/INVARIANTS.yaml",
+		},
+		"mechanism removed": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "[a.go]", "[]", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"mechanism dropped from the list": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "  mechanism: [a.go]\n", "", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"unproven to retired with a new test": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(baseInvariants, "unproven", "retired", 1), "//a:a_test", "//a:other_test", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
+		},
+		"move to live with a new test and statement": {
+			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(strings.Replace(strings.Replace(baseInvariants, "unproven", "live", 1), "//a:a_test", "//a:proof_test", 1), "one repository", "any repository", 1)},
+			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated: "policy/INVARIANTS.yaml",
 		},
 		"new invariant file": {
 			head:  map[string]string{"new/INVARIANTS.yaml": baseInvariants},
@@ -540,10 +635,11 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
 			gated: "policy/INVARIANTS.yaml",
 		},
-		"dropped test": {
-			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(baseInvariants, "  test: //a:a_test\n", "", 1)},
-			files: []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
-			gated: "policy/INVARIANTS.yaml",
+		"dropped live test": {
+			head:       map[string]string{"policy/INVARIANTS.yaml": strings.Replace(liveBase, "  test: //a:a_test\n", "", 1)},
+			mergeFiles: map[string]string{"policy/INVARIANTS.yaml": liveBase},
+			files:      []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}},
+			gated:      "policy/INVARIANTS.yaml",
 		},
 		"live to unproven": {
 			head:  map[string]string{"policy/INVARIANTS.yaml": strings.Replace(added, "state: live", "state: unproven", 1)},
@@ -589,7 +685,7 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			gh := &headRules{baseRules: baseRules{head: "base-commit", files: map[string]string{"policy/INVARIANTS.yaml": baseInvariants}}, headFiles: tc.head, headLinks: tc.links}
+			gh := &headRules{baseRules: baseRules{head: "base-commit", files: map[string]string{"policy/INVARIANTS.yaml": baseInvariants}}, headFiles: tc.head, headLinks: tc.links, mergeFiles: tc.mergeFiles}
 			policy, err := loadInvariantPolicy(context.Background(), gh, testRepo, gh.head)
 			if err != nil {
 				t.Fatal(err)
@@ -741,6 +837,9 @@ func TestModelCheckDispatch(t *testing.T) {
 		if strings.Contains(p, "factory-model "+shaA+" check") != tc.want {
 			t.Errorf("model check dispatch for %s, enabled=%v", tc.path, tc.on)
 		}
+		if strings.Contains(p, "The service runs the model checks") != tc.want {
+			t.Errorf("model check ownership for %s, enabled=%v", tc.path, tc.on)
+		}
 	}
 }
 
@@ -849,6 +948,12 @@ func FuzzLoadRules(f *testing.F) {
 			if file.Path == RulesFile {
 				listed = names
 			}
+			if n := len(listed) - maxIncludesEach; n > 0 {
+				if !strings.Contains(notes, fmt.Sprintf("%s: omitted %d include paths", clip(file.Path, 128), n)) {
+					t.Fatalf("missing omitted count for %s", file.Path)
+				}
+				listed = listed[:maxIncludesEach]
+			}
 			for _, name := range listed {
 				if !slices.Contains(paths, name) && !strings.Contains(notes, name) && !strings.Contains(notes, fmt.Sprintf("%q", clip(name, 100))) && !strings.Contains(notes, fmt.Sprintf("%q", name)) {
 					t.Fatalf("unaccounted include %q from %q: %+v", name, file.Path, r)
@@ -859,4 +964,21 @@ func FuzzLoadRules(f *testing.F) {
 			t.Fatal("missing self-include diagnostic")
 		}
 	})
+}
+
+func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
+	doc := "Includes: " + strings.Repeat("a,", maxIncludesEach) + strings.Repeat("long-skipped-path,", 10000)
+	gh := &baseRules{head: "base", files: map[string]string{RulesFile: doc, "a": "rules"}}
+	r, err := LoadRules(context.Background(), gh, testRepo, "main", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := Prompt(PromptInput{Rules: r})
+	if !strings.Contains(prompt, "REVIEW.md: omitted 10000 include paths") {
+		t.Fatal("prompt lacks the source and omitted count")
+	}
+	r.Notes = nil
+	if added := len(prompt) - len(Prompt(PromptInput{Rules: r})); added > 256 {
+		t.Fatalf("skipped-include note added %d prompt bytes", added)
+	}
 }
