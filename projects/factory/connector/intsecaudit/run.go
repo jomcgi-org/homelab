@@ -376,7 +376,7 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 		Parts:     []kagent.Part{{Text: prompt}},
 		Metadata:  map[string]any{"factory.jomcgi.dev/" + name + "-run": s.RunID},
 	}
-	answer, failure, last := s.turn(ctx, msg, false)
+	answer, failure, last := s.turn(ctx, msg)
 	if failure != "" || s.Followup == nil {
 		return answer, failure, last
 	}
@@ -389,10 +389,15 @@ func (s SessionRun) RunTask(ctx context.Context, prompt string) (string, string,
 	defer cancel()
 	msg.MessageID += "-format"
 	msg.Parts = []kagent.Part{{Text: reminder}}
-	return s.turn(retryCtx, msg, true)
+	next, failure, task := s.turn(retryCtx, msg)
+	if NotAccepted(s.Kind, failure) {
+		// Diagnose the completed turn when the reminder could not be sent.
+		return answer, "", last
+	}
+	return next, failure, task
 }
 
-func (s SessionRun) turn(ctx context.Context, msg kagent.Message, followup bool) (string, string, *kagent.Task) {
+func (s SessionRun) turn(ctx context.Context, msg kagent.Message) (string, string, *kagent.Task) {
 	ref := s.Agent
 	name := "intsec-" + s.Kind
 	var err error
@@ -405,9 +410,6 @@ func (s SessionRun) turn(ctx context.Context, msg kagent.Message, followup bool)
 		task, err = s.Tasks.Send(ctx, ref, msg)
 		if err == nil && task != nil && task.ID != "" {
 			break
-		}
-		if followup {
-			return "", "kagent did not accept the " + s.Kind + " follow-up", nil
 		}
 		// kagent dispatched nothing, so the same message may be sent again.
 		if !errors.Is(err, kagent.ErrNotAccepted) || !s.Now().Before(sendBy) {

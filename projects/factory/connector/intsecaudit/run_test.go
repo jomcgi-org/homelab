@@ -82,8 +82,9 @@ func (f *fakeTracker) Comment(_ context.Context, id int64, body string) error {
 }
 
 type fakeKagent struct {
-	secondAnswer string
-	answer       string
+	refuseReminder int
+	secondAnswer   string
+	answer         string
 	// artifacts, when set, replace the status message: the shape of a
 	// Claude harness task.
 	artifacts     []*kagent.Artifact
@@ -118,6 +119,9 @@ func (k *fakeKagent) ForceDeleteSession(_ context.Context, id string) (*kagent.S
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	k.deletedAtSend = append([]string(nil), k.deleted...)
 	k.sends = append(k.sends, msg)
+	if len(k.sends) == 2 && k.refuseReminder != 0 {
+		k.refuse = k.refuseReminder
+	}
 	if k.refuse != 0 {
 		if k.refuse > 0 {
 			k.refuse--
@@ -127,7 +131,7 @@ func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Messa
 		}
 		return nil, fmt.Errorf("%w: retry after the session becomes available", kagent.ErrPlacementWait)
 	}
-	if len(k.sends) == 2 && k.secondAnswer != "" {
+	if len(k.sends) >= 2 && k.secondAnswer != "" {
 		k.answer = k.secondAnswer
 	}
 	k.prompt = msg.Parts[0].Text
@@ -554,5 +558,26 @@ func TestFormatReminderDeadline(t *testing.T) {
 	answer, failure := run.Run(context.Background(), "prompt")
 	if len(k.sends) != 1 || answer != "missing" || failure != "" {
 		t.Fatalf("sends %d, answer %q, failure %q", len(k.sends), answer, failure)
+	}
+}
+
+func TestReminderDispatchRefusal(t *testing.T) {
+	for _, refusals := range []int{1, -1} {
+		k := &fakeKagent{answer: "first", secondAnswer: "second", refuseReminder: refusals}
+		run := sessionRun(k, stepClock())
+		run.Followup = auditFollowup
+		answer, failure, last := run.RunTask(context.Background(), "prompt")
+		want := "second"
+		if refusals == -1 {
+			want = "first"
+		}
+		if failure != "" || answer != want || last == nil || Answer(last) != want || len(k.sends) < 3 {
+			t.Fatalf("refusals %d: answer %q failure %q task %v sends %d", refusals, answer, failure, last, len(k.sends))
+		}
+		for _, msg := range k.sends[2:] {
+			if msg.MessageID != k.sends[1].MessageID || msg.ContextID != k.sends[1].ContextID {
+				t.Fatal("reminder resend changed identity")
+			}
+		}
 	}
 }

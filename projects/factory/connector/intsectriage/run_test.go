@@ -174,7 +174,9 @@ func (s *fakeSemgrep) Ignore(_ context.Context, org, kind string, id int64, reas
 }
 
 type fakeKagent struct {
-	answer string
+	secondAnswer string
+	sends        []kagent.Message
+	answer       string
 	// claude, when set, returns the answer as a Claude harness does: a
 	// text artifact after a tool call, with no status message.
 	claude   bool
@@ -200,6 +202,10 @@ func (k *fakeKagent) ForceDeleteSession(context.Context, string) (*kagent.Sessio
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	if k.refuse {
 		return nil, kagent.ErrRejected
+	}
+	k.sends = append(k.sends, msg)
+	if len(k.sends) == 2 && k.secondAnswer != "" {
+		k.answer = k.secondAnswer
 	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
@@ -765,5 +771,17 @@ func TestWithoutTheTokenDependabotFalsePositivesGetTheLabel(t *testing.T) {
 	}
 	if len(w.tr.labelled) != 1 || w.tr.labelled[0] != 4 || !strings.Contains(w.tr.comments[4][0].Body, "outcome=needs-dismissal") {
 		t.Fatalf("labelled %v", w.tr.labelled)
+	}
+}
+
+func TestTriageActsOnReminderAnswer(t *testing.T) {
+	w := newWorld()
+	w.k.answer = "Missing verdict"
+	w.k.secondAnswer = line(`{"issue":2,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`)
+	if err := w.job().Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.k.sends) != 2 || w.k.sends[0].ContextID != w.k.sends[1].ContextID || w.k.sends[0].MessageID == w.k.sends[1].MessageID || len(w.sg.ignored) != 1 {
+		t.Fatalf("sends %v, ignores %v", w.k.sends, w.sg.ignored)
 	}
 }
