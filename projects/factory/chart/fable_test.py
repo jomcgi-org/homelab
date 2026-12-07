@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
-from typing import Any
 
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.render_helper import deploy_manifest
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
@@ -42,83 +41,9 @@ def _base() -> dict:
     return models
 
 
-def _helm_args(
-    *sets: str,
-    enabled: bool = True,
-    arbiter: bool = False,
-    watch: bool = True,
-    allowlist: dict | None = None,
-) -> list[str]:
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-        # The deploy values turn the Workers AI route on (HOME-1458); these
-        # tests start from the chart's default. --set-json, so a test's
-        # --set replaces it.
-        "--set-json",
-        "fable.workersAI=false",
-    ]
-    args += ["--set", f"fable.enabled={json.dumps(enabled)}"]
-    args += ["--set", f"arbiter.enabled={json.dumps(arbiter)}"]
-    # arbiter_test.py renders the deploy values' Arbiter (HOME-1445): its
-    # Workers AI route and the reviewer's arbiter block.
-    args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
-    if not enabled:
-        # Off, the deploy values' fable schedule, its planner Agent entry,
-        # watch and model entry go too: the entry needs the Agent.
-        schedules = [
-            s for s in _deploy()["connector"]["plannerSchedules"] if not s.get("agent")
-        ]
-        unwatched = [
-            n
-            for n in _deploy()["kagent"]["rbac"]["namespaces"]
-            if n not in (_NS, _ARBITER_NS)
-        ]
-        args += ["--set-json", "connector.plannerAgents=null"]
-        args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
-        args += ["--set-json", f"kagent.rbac.namespaces={json.dumps(unwatched)}"]
-        args += ["--set-json", f"broker.claude.modelAllowlist={json.dumps(_base())}"]
-    if enabled or arbiter:
-        models = _base()
-        watched = [
-            n
-            for n in _deploy()["kagent"]["rbac"]["namespaces"]
-            if n not in (_NS, _ARBITER_NS)
-        ]
-        if enabled:
-            models[_SUBJECT] = [_MODEL]
-            if watch:
-                watched.append(_NS)
-            args += ["--set", f"fable.harnessImage={_IMAGE}"]
-        if arbiter:
-            models[_ARBITER_SUBJECT] = [_ARBITER_MODEL]
-            watched.append(_ARBITER_NS)
-            args += ["--set", f"arbiter.harnessImage={_IMAGE}"]
-        if allowlist is not None:
-            models = allowlist
-        args += [
-            "--set-json",
-            f"kagent.rbac.namespaces={json.dumps(sorted(set(watched)))}",
-            "--set-json",
-            f"broker.claude.modelAllowlist={json.dumps(models)}",
-        ]
-    for s in sets:
-        args += ["--set", s]
-    return args
-
-
-def _helm(*sets: str, **kw):
-    return subprocess.run(_helm_args(*sets, **kw), capture_output=True, text=True)
-
-
-def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    return render_chart(_helm_args(*sets, **kw))
+_cases = RenderCases("fable")
+_helm = _cases.result
+_render = _cases.documents
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
@@ -155,23 +80,9 @@ def test_off_by_default_renders_nothing():
     assert chart["fable"]["workersAI"] is False
     assert chart["fable"]["model"] == _MODEL
     # The plain deploy render, with no --set at all.
-    out = subprocess.run(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(_CHART),
-            "-n",
-            "kagent",
-            "-f",
-            str(_DEPLOY),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert out.returncode == 0, out.stderr
+    rendered = deploy_manifest()
     if not (_deploy().get("fable") or {}).get("enabled"):
-        assert _NS not in out.stdout
+        assert _NS not in rendered
     off = _helm(enabled=False)
     assert off.returncode == 0, off.stderr
     assert _NS not in off.stdout

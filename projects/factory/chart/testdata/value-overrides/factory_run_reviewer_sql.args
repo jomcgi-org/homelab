@@ -1,0 +1,6 @@
+--set
+observe.repositoryReads.homelab=false
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.reviewers={homelab}

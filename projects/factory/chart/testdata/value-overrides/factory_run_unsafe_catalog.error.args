@@ -1,0 +1,6 @@
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.discordServerAgents.unsafe=true
+--set-json
+factoryRun.catalog.discord-unsafe={"workers_ai": true, "endpoints": [{"name": "requests", "url": "http://bosun-requests.example.test:8080/mcp"}]}

@@ -1,0 +1,4 @@
+--set
+ciKick.enabled=true
+--set
+connector.buildbuddy.enabled=true

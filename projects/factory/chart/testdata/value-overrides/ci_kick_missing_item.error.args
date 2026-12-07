@@ -1,0 +1,8 @@
+--set
+ciKick.enabled=true
+--set
+connector.buildbuddy.enabled=false
+--set
+observe.buildbuddy.enabled=false
+--set
+connector.buildbuddy.host=

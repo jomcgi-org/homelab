@@ -1,0 +1,6 @@
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.reviewers={homelab}
+--set-json
+factoryRun.catalog.factory-r-homelab-review={"workers_ai": true, "endpoints": [{"name": "memory", "url": "http://hindsight-api.example.test:8888/mcp/homelab/", "tools_allowlist": ["recall"]}]}

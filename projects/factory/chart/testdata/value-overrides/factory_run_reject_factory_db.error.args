@@ -1,0 +1,6 @@
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.reviewers={homelab}
+--set-json
+factoryRun.catalog.factory-r-homelab-review={"workers_ai": true, "endpoints": [{"name": "factory-db", "url": "http://factory-observe.example.test:8080/mcp", "tools_allowlist": ["factory_schema", "factory_sql"]}]}

@@ -11,13 +11,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
-from typing import Any
 
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
@@ -28,53 +26,9 @@ _SEMGREP_SECRET = "factory-semgrep-sync"
 _JOB = "factory-intsec-triage"
 
 
-def _helm_args(*sets: str, triage: bool = True, audit: bool = True) -> list[str]:
-    deploy = yaml.safe_load(_DEPLOY.read_text())
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-        # The deploy values turn the Workers AI route on (HOME-1458); these
-        # tests start from the chart's default. --set-json, so a test's
-        # --set replaces it.
-        "--set-json",
-        "intsecAudit.workersAI=false",
-    ]
-    if not audit:
-        args += ["--set", "intsecAudit.enabled=false"]
-    if audit:
-        models = dict(deploy["broker"]["claude"]["modelAllowlist"])
-        models[_SUBJECT] = ["claude-mythos-5-2"]
-        args += [
-            "--set",
-            "intsecAudit.enabled=true",
-            "--set",
-            f"intsecAudit.harnessImage={_IMAGE}",
-            "--set-json",
-            "kagent.rbac.namespaces="
-            + json.dumps(deploy["kagent"]["rbac"]["namespaces"] + [_NS]),
-            "--set-json",
-            f"broker.claude.modelAllowlist={json.dumps(models)}",
-        ]
-    # The deploy values turn the triage on; triage=False turns it off.
-    args += ["--set", f"intsecTriage.enabled={'true' if triage else 'false'}"]
-    for s in sets:
-        args += ["--set", s]
-    return args
-
-
-def _helm(*sets: str, triage: bool = True, audit: bool = True):
-    args = _helm_args(*sets, triage=triage, audit=audit)
-    return subprocess.run(args, check=False, capture_output=True, text=True)
-
-
-def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    return render_chart(_helm_args(*sets, **kw))
+_cases = RenderCases("intsec_triage")
+_helm = _cases.result
+_render = _cases.documents
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:

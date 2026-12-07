@@ -114,15 +114,11 @@ py_test(
     srcs = ["harness_image_test.py"],
     data = [
         ":image",
-        "//:MODULE.bazel",
-        "//projects/factory/deploy:deploy_values",
         "@codex_harness_linux_amd64",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @codex_harness_linux_amd64)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
-        "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
     },
     # The offload probe creates user and mount namespaces on the Linux workflow VM.
     tags = ["no-remote-exec"],
@@ -132,6 +128,5 @@ py_test(
     ],
     deps = [
         "@pip//pytest",
-        "@pip//pyyaml",
     ],
 )

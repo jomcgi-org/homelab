@@ -18,7 +18,8 @@ from typing import Any
 
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.render_helper import deploy_documents
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
@@ -43,71 +44,9 @@ def _base() -> dict:
     return models
 
 
-def _helm_args(
-    *sets: str,
-    enabled: bool = True,
-    model: str = _MODEL,
-    watch: bool = True,
-    allowlist: dict | None = None,
-) -> list[str]:
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-    ]
-    # These tests cover the Arbiter alone; fable_test.py renders both, and
-    # the deploy values' fable schedule and its planner Agent entry.
-    schedules = [
-        s for s in _deploy()["connector"]["plannerSchedules"] if not s.get("agent")
-    ]
-    args += ["--set", "fable.enabled=false", "--set", "connector.plannerAgents=null"]
-    args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
-    args += ["--set", f"arbiter.enabled={json.dumps(enabled)}"]
-    # The deploy values turn on the Arbiter's Workers AI route and the
-    # reviewer's arbiter block (HOME-1445). Each test sets its own.
-    args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
-    watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
-    if not enabled:
-        # Off, the deploy values' watch and model entry go too.
-        args += [
-            "--set-json",
-            f"kagent.rbac.namespaces={json.dumps(watched)}",
-            "--set-json",
-            f"broker.claude.modelAllowlist={json.dumps(_base())}",
-        ]
-    if enabled:
-        models = _base()
-        models[_SUBJECT] = [model]
-        if allowlist is not None:
-            models = allowlist
-        if watch:
-            watched.append(_NS)
-        args += [
-            "--set",
-            f"arbiter.harnessImage={_IMAGE}",
-            "--set",
-            f"arbiter.model={model}",
-            "--set-json",
-            f"kagent.rbac.namespaces={json.dumps(sorted(set(watched)))}",
-            "--set-json",
-            f"broker.claude.modelAllowlist={json.dumps(models)}",
-        ]
-    for s in sets:
-        args += ["--set", s]
-    return args
-
-
-def _helm(*sets: str, **kw):
-    return subprocess.run(_helm_args(*sets, **kw), capture_output=True, text=True)
-
-
-def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    return render_chart(_helm_args(*sets, **kw))
+_cases = RenderCases("arbiter")
+_helm = _cases.result
+_render = _cases.documents
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:
@@ -427,22 +366,7 @@ def test_an_enabled_reviewer_arbiter_needs_a_proposer_entry():
 
 def _deploy_docs() -> list[dict[str, Any]]:
     """The deploy values as they are, with no override."""
-    out = subprocess.run(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(_CHART),
-            "-n",
-            "kagent",
-            "-f",
-            str(_DEPLOY),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert out.returncode == 0, out.stderr
-    return [d for d in yaml.safe_load_all(out.stdout) if d]
+    return deploy_documents()
 
 
 # The reviewer's arbiter keys (reviewer/config/config.go, Arbiter). None of

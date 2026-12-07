@@ -1,0 +1,14 @@
+--set
+itsaplan.webImage.digest=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+--set
+broker.enabled=false
+--set
+discord.operator.enabled=false
+--set
+connector.enabled=false
+--set
+reviewer.enabled=false
+--set
+repositories=null
+--set
+pushGuard.enabled=false

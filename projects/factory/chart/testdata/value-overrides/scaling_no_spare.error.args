@@ -1,0 +1,8 @@
+--set
+reviewer.concurrency=3
+--set
+agents.reviewer.autoscaling.enabled=true
+--set
+agents.reviewer.autoscaling.minReplicas=3
+--set
+agents.reviewer.autoscaling.spare=0

@@ -1,0 +1,6 @@
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.reviewers={homelab}
+--set-json
+factoryRun.catalog.factory-r-homelab-review={"workers_ai": true, "endpoints": [{"name": "observe", "url": "http://factory-observe.example.test:8080/repository/mcp", "tools_allowlist": ["metrics", "ci_log"]}]}

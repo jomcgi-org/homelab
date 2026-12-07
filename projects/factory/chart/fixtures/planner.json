@@ -1,0 +1,214 @@
+[
+  {
+    "kwargs": {
+      "planner": false
+    }
+  },
+  {},
+  {
+    "args": [
+      "agents.planner.harness=claude",
+      "agents.planner.model=claude-model-under-test",
+      "broker.claude.enabled=true",
+      "planner.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\", \"conversation\": true}, {\"name\": \"documentation-drift\", \"namespace\": \"homelab:docs\", \"ceiling\": \"delegate\", \"minInterval\": \"168h\", \"cooldown\": \"720h\", \"perRun\": 2, \"issueTitle\": \"Verify a stale homelab documentation claim\", \"instructions\": \"Check the cited claim.\"}]",
+      "broker.claude.modelAllowlist.actor/factory-r-homelab-planner/session-*=[\"claude-model-under-test\"]"
+    ]
+  },
+  {
+    "args": ["broker.claude.enabled=true"]
+  },
+  {
+    "args": ["reviewer.enabled=false"]
+  },
+  {
+    "args": ["connector.enabled=false"]
+  },
+  {
+    "args": ["planner.repository=nope"]
+  },
+  {
+    "args": ["planner.namespace=factory-r-homelab-review"]
+  },
+  {
+    "args": ["planner.namespace=factory-review-broker"]
+  },
+  {
+    "args": ["planner.namespace=factory-r-other"]
+  },
+  {
+    "args": ["planner.runTimeout=soon"]
+  },
+  {
+    "args": [
+      "agents.planner.autoscaling.enabled=true",
+      "agents.planner.autoscaling.minReplicas=1"
+    ]
+  },
+  {
+    "args": ["agents.planner.resources.cpu=\"2\""]
+  },
+  {
+    "args": ["planner.harnessImage=latest"]
+  },
+  {
+    "args": [
+      "planner.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+  },
+  {
+    "args": [
+      "agents.planner.harness=claude",
+      "agents.planner.model=claude-model-under-test",
+      "planner.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+  },
+  {
+    "args": [
+      "agents.planner.harness=claude",
+      "agents.planner.model=claude-model-under-test",
+      "broker.claude.enabled=true"
+    ]
+  },
+  {
+    "args": [
+      "agents.planner.harness=claude",
+      "agents.planner.model=claude-model-under-test",
+      "broker.claude.enabled=true",
+      "planner.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ]
+  },
+  {
+    "args": ["connector.plannerSchedules[0].conversation=true"]
+  },
+  {
+    "args": ["agents.codex.harness=claude"]
+  },
+  {
+    "args": ["agents.reviewer.harness=claude"]
+  },
+  {
+    "args": [
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\"}, {\"name\": \"documentation-drift\", \"namespace\": \"homelab:docs\", \"ceiling\": \"delegate\", \"minInterval\": \"168h\", \"cooldown\": \"720h\", \"perRun\": 2, \"issueTitle\": \"Verify a stale homelab documentation claim\", \"instructions\": \"Check the cited claim.\"}]"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\"}, {\"name\": \"documentation-drift\", \"namespace\": \"homelab:docs\", \"ceiling\": \"delegate\", \"minInterval\": \"168h\", \"cooldown\": \"720h\", \"perRun\": 2, \"issueTitle\": \"Verify a stale homelab documentation claim\", \"instructions\": \"Check the cited claim.\"}]"
+    ]
+  },
+  {
+    "kwargs": {
+      "from_values": "triage"
+    }
+  },
+  {
+    "kwargs": {
+      "from_values": "state-machines"
+    }
+  },
+  {
+    "kwargs": {
+      "from_values": "delivery-metrics"
+    }
+  },
+  {
+    "kwargs": {
+      "from_values": "delivery-metrics_unknown"
+    }
+  },
+  {
+    "kwargs": {
+      "from_values": "delivery-metrics_partial"
+    }
+  },
+  {
+    "args": ["connector.plannerAgents={}"]
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"other\": {\"kagentNamespace\": \"factory-other\", \"kagentAgent\": \"other\"}}",
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\", \"agent\": \"other\", \"reproGate\": true, \"inputs\": [\"reliability-evidence\"]}, {\"name\": \"documentation-drift\", \"namespace\": \"homelab:docs\", \"ceiling\": \"delegate\", \"minInterval\": \"168h\", \"cooldown\": \"720h\", \"perRun\": 2, \"issueTitle\": \"Verify a stale homelab documentation claim\", \"instructions\": \"Check the cited claim.\"}]"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"other\": {\"kagentNamespace\": \"factory-other\", \"kagentAgent\": \"other\"}}",
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\", \"agent\": \"other\", \"reproGate\": true, \"inputs\": [\"reliability-evidence\"]}, {\"name\": \"documentation-drift\", \"namespace\": \"homelab:docs\", \"ceiling\": \"delegate\", \"minInterval\": \"168h\", \"cooldown\": \"720h\", \"perRun\": 2, \"issueTitle\": \"Verify a stale homelab documentation claim\", \"instructions\": \"Check the cited claim.\"}]"
+    ],
+    "kwargs": {
+      "planner": false
+    }
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"fable\": {\"kagentNamespace\": \"factory-fable\", \"kagentAgent\": \"fable\"}}"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"fable\": {\"kagentNamespace\": \"factory-fable\", \"kagentAgent\": \"fable\"}}",
+      "fable.enabled=false"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\", \"agent\": \"fable\"}]"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"other\": {\"kagentNamespace\": \"factory-fable\", \"kagentAgent\": \"fable\", \"model\": \"x\"}}"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"other\":{\"kagentNamespace\":\"factory-other\"}}"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerAgents={\"Other\":{\"kagentNamespace\":\"a\",\"kagentAgent\":\"b\"}}"
+    ]
+  },
+  {
+    "args": [
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\", \"reproGates\": true}]"
+    ]
+  },
+  {
+    "args": [
+      "agents.planner.harness=claude",
+      "agents.planner.model=claude-model-under-test",
+      "broker.claude.enabled=true",
+      "planner.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "connector.plannerAgents={\"other\": {\"kagentNamespace\": \"factory-other\", \"kagentAgent\": \"other\"}}",
+      "connector.plannerSchedules=[{\"name\": \"smoke\", \"namespace\": \"homelab:smoke\", \"ceiling\": \"backlog\", \"minInterval\": \"1h\", \"cooldown\": \"24h\", \"perRun\": 2, \"issueTitle\": \"Smoke finding\", \"instructions\": \"Check the cited fixture.\", \"cron\": \"0 6 * * *\", \"prompt\": \"Read docs/agents/scheduled-agents.md and report one fixture finding.\", \"agent\": \"other\", \"conversation\": true}]"
+    ]
+  },
+  {
+    "args": ["agents.planner.egress=[\"github-git\",\"workers-ai\"]"]
+  },
+  {
+    "kwargs": {
+      "from_values": "harness"
+    }
+  },
+  {
+    "kwargs": {
+      "from_values": "memory_audit"
+    }
+  },
+  {
+    "args": ["connector.notify.enabled=false"],
+    "kwargs": {
+      "from_values": "retrospective"
+    }
+  },
+  {
+    "args": ["connector.notify.enabled=true"],
+    "kwargs": {
+      "from_values": "retrospective"
+    }
+  }
+]

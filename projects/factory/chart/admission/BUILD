@@ -5,17 +5,12 @@ go_test(
     size = "large",
     srcs = ["admission_test.go"],
     data = [
-        "//projects/factory/chart",
-        "//projects/factory/chart:Chart.yaml",
-        "//projects/factory/deploy:deploy_values",
+        "//projects/factory/chart:render_admission",
         "@envtest_1_37_0_linux_amd64//:assets",
         "@envtest_1_37_0_linux_amd64//:kube-apiserver",
-        "@multitool//tools/helm",
     ],
     env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "FACTORY_CHART": "$(rootpath //projects/factory/chart:Chart.yaml)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "ADMISSION_RENDER": "$(rootpath //projects/factory/chart:render_admission)",
         "TEST_APISERVER": "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)",
     },
     deps = [

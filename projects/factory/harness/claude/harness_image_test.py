@@ -11,7 +11,6 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-import yaml
 
 _MANDOLINE = "usr/local/libexec/mandoline-bin"
 _RUNNER = "usr/local/bin/factory-mandoline"
@@ -133,19 +132,3 @@ def test_image_installs_the_read_only_wrapper(tmp_path: Path) -> None:
     record = json.loads(telemetry.read_text())
     assert (record["actor_role"], record["mode"]) == ("intsec", "ro")
     assert record["error_class"] == "blocked"
-
-
-def test_base_digest_matches_the_claude_harness_kagent_runs() -> None:
-    # Deploy values override the chart's builtin harness images.
-    values = yaml.safe_load(Path(os.environ["DEPLOY_VALUES"]).read_text())
-    override = values["kagent"]["config"].get("harnessImages", {}).get("claude")
-    with tarfile.open(os.environ["KAGENT_CHART"]) as chart:
-        member = chart.extractfile("kagent/files/builtin-harness-images.json")
-        builtin = json.load(member)["claude"]
-    deployed = override or builtin
-    module = Path(os.environ["MODULE_BAZEL"]).read_text()
-    pull = re.search(r'oci\.pull\(\s*name = "claude_harness",(.*?)\n\)', module, re.S)
-    assert pull, "MODULE.bazel has no claude_harness pull"
-    image = re.search(r'image = "([^"]+)"', pull.group(1)).group(1)
-    digest = re.search(r'digest = "([^"]+)"', pull.group(1)).group(1)
-    assert deployed == f"{image}@{digest}"

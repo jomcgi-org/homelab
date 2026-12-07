@@ -6,16 +6,15 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.render_helper import deploy_diagnostic, deploy_documents
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
@@ -64,107 +63,8 @@ def test_toolchain_grant_stays_with_the_opted_in_coding_binding() -> None:
         ) == enabled
 
 
-def _helm_args(
-    overrides: list[str] | None = None,
-    *,
-    enable: bool = True,
-    chart: Path = _CHART,
-) -> list[str]:
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(chart),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-        # The Discord bot is chart_test.py's; these renders leave it out.
-        "--set",
-        "discord.agent.enabled=false",
-        "--set",
-        "discord.bridge.enabled=false",
-        "--set",
-        "discord.backfill.enabled=false",
-        "--set",
-        "discord.operator.enabled=false",
-        "--set",
-        "discord.serverAgents.homelab.enabled=false",
-        "--set",
-        "discord.serverAgents.unsafe.enabled=false",
-        "--set",
-        "discord.unsafe.enabled=false",
-        # Goal reasons need the connector, which many renders turn off; the
-        # tests that cover them opt in with an override.
-        "--set",
-        "reviewer.goalReasons.enabled=false",
-        # The reaper's pod access covers the two real pool namespaces; these
-        # tests rename namespaces, so they leave autoscaling to its own tests.
-        "--set",
-        "agents.codex.autoscaling.enabled=false",
-        "--set",
-        "agents.reviewer.autoscaling.enabled=false",
-        # The deploy values run the scheduled planner (HOME-40); planner_test.py
-        # covers it.
-        "--set",
-        "planner.enabled=false",
-        "--set",
-        "broker.claude.enabled=false",
-        "--set",
-        "discord.explorer.enabled=false",
-        "--set",
-        "intsecAudit.enabled=false",
-        "--set",
-        "intsecTriage.enabled=false",
-        "--set",
-        "fable.enabled=false",
-        # arbiter_test.py renders the deploy values' Arbiter and the
-        # reviewer's arbiter block (HOME-1445). --set-json, so a test's own
-        # block replaces the empty one.
-        "--set",
-        "arbiter.enabled=false",
-        "--set-json",
-        "reviewer.arbiter={}",
-        # The receiver needs Cilium, which some renders turn off;
-        # chart_test.py covers it.
-        "--set",
-        "githubReceiver.enabled=false",
-        # The deploy values give each agent the Workers AI route (HOME-1458);
-        # these tests start from the chart's default egress. --set-json, so
-        # a test's own override replaces it.
-        "--set-json",
-        'agents.codex.egress=["github-git"]',
-        "--set-json",
-        'agents.reviewer.egress=["github-git"]',
-    ]
-    if enable:
-        args += [
-            "--set",
-            "reviewer.enabled=true",
-            "--set",
-            "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review}",
-        ]
-    else:
-        args += ["--set", "reviewer.enabled=false"]
-    for override in overrides or []:
-        # JSON lists and objects; Helm's own list syntax is {a,b}.
-        value = override.split("=", 1)[1]
-        json_value = value.startswith("[") or value.startswith('{"')
-        args += ["--set-json" if json_value else "--set", override]
-    return args
-
-
-def _helm(
-    overrides: list[str] | None = None,
-    *,
-    enable: bool = True,
-    chart: Path = _CHART,
-) -> str:
-    args = _helm_args(overrides, enable=enable, chart=chart)
-    result = subprocess.run(args, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    return result.stdout
+_cases = RenderCases("reviewer")
+_helm = _cases.stdout
 
 
 def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
@@ -207,8 +107,7 @@ def test_workers_ai_opt_in_gives_only_the_reviewer_the_route() -> None:
     assert reader["roleRef"]["kind"] == "ClusterRole"
 
 
-def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
-    return render_chart(_helm_args(overrides))
+_render = _cases.documents
 
 
 def _in(
@@ -256,12 +155,7 @@ def test_off_is_absent_and_renders_as_without_the_reviewer_templates() -> None:
     assert "githubReview" not in broker
     assert "reviewBindings" not in broker
     assert "reviewerSubjects" not in broker["tokenReview"]
-    with tempfile.TemporaryDirectory() as tmp:
-        bare = Path(tmp) / "chart"
-        shutil.copytree(_CHART, bare)
-        for template in (bare / "templates").glob("reviewer*.yaml"):
-            template.unlink()
-        assert rendered == _helm(enable=False, chart=bare)
+    assert rendered == _helm(enable=False, variant="without_reviewer")
 
 
 def test_deploy_values_enable_the_reviewer() -> None:
@@ -1860,7 +1754,7 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
 
 
 def test_reviewer_trace_endpoint_configures_export_and_gateway_egress() -> None:
-    endpoint = "http://otel-collector.otel-collector.svc.cluster.local:4317"
+    endpoint = "http://collector.example:4317"
     docs = _render([f"reviewer.traceEndpoint={endpoint}"])
     containers = _pod(docs, "factory-reviewer")["containers"]
     reviewer = next(
@@ -2046,12 +1940,8 @@ def test_role_criteria_ship_with_the_consuming_service() -> None:
             )
 
 
-def test_empty_role_policy_keeps_configmap_key(tmp_path: Path) -> None:
-    chart = tmp_path / "chart"
-    shutil.copytree(_CHART, chart)
-    for role in ("coder", "planner", "triage"):
-        (chart / f"{role}.acceptance.txt").write_bytes(b"")
-    docs = render_chart(_helm_args(chart=chart))
+def test_empty_role_policy_keeps_configmap_key() -> None:
+    docs = _render(variant="empty_policy")
     for role, service in (
         ("coder", "reviewer"),
         ("planner", "connector"),
@@ -2071,18 +1961,7 @@ def test_shared_push_binding_matches_reviewed_discovery():
 
     files = _CHART / "files"
     candidate = runpy.run_path(str(files / "discovery_candidate.py"))["candidate"]
-    docs = render_chart(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(_CHART),
-            "-n",
-            "kagent",
-            "-f",
-            str(_DEPLOY),
-        ]
-    )
+    docs = deploy_documents()
     digest, (harness, policy, agent), pins = candidate(docs)
     receipt = json.loads((files / "push-discovery.json").read_text())
     assert digest == receipt["binding"]
@@ -2274,30 +2153,7 @@ def test_reviewer_claude_validation_fails_closed(
 
 
 def test_factory_run_reviewer_strict_catalog_isolation() -> None:
-    def render_full(extra: list[str]) -> list[dict[str, Any]]:
-        argv = [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(_CHART),
-            "-n",
-            "kagent",
-            "-f",
-            str(_DEPLOY),
-        ]
-        for item in extra:
-            if item.startswith("json:"):
-                argv += ["--set-json", item.removeprefix("json:")]
-            else:
-                argv += ["--set", item]
-        return render_chart(argv)
-
-    docs = render_full(
-        [
-            "factoryRun.enabled=true",
-            "factoryRun.callers.reviewers={homelab}",
-        ]
-    )
+    docs = deploy_documents("factory_run_reviewer")
     reviewer = next(
         d
         for d in docs
@@ -2344,13 +2200,7 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
     assert "ci_log" not in rev_policy["endpoints"][0]["tools_allowlist"]
 
     # Without repositoryReads, reviewer gets factory-db only (never memory or ci_log).
-    sql_docs = render_full(
-        [
-            "observe.repositoryReads.homelab=false",
-            "factoryRun.enabled=true",
-            "factoryRun.callers.reviewers={homelab}",
-        ]
-    )
+    sql_docs = deploy_documents("factory_run_reviewer_sql")
     sql_catalog = yaml.safe_load(
         next(
             d
@@ -2366,38 +2216,9 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
     ]
 
     # Reviewer catalog overrides with ci_log, memory, or factory-db (under repositoryReads) fail closed.
-    for bad_ep, err_match in (
-        (
-            {
-                "name": "observe",
-                "url": "http://factory-observe.example.test:8080/repository/mcp",
-                "tools_allowlist": ["metrics", "ci_log"],
-            },
-            "must not include ci_log",
-        ),
-        (
-            {
-                "name": "memory",
-                "url": "http://hindsight-api.example.test:8888/mcp/homelab/",
-                "tools_allowlist": ["recall"],
-            },
-            "must not include memory",
-        ),
-        (
-            {
-                "name": "factory-db",
-                "url": "http://factory-observe.example.test:8080/mcp",
-                "tools_allowlist": ["factory_schema", "factory_sql"],
-            },
-            "must not include factory-db/SQL",
-        ),
+    for profile, message in (
+        ("factory_run_reject_observe", "must not include ci_log"),
+        ("factory_run_reject_memory", "must not include memory"),
+        ("factory_run_reject_factory_db", "must not include factory-db/SQL"),
     ):
-        override = json.dumps({"workers_ai": True, "endpoints": [bad_ep]})
-        with pytest.raises(RuntimeError, match=err_match):
-            render_full(
-                [
-                    "factoryRun.enabled=true",
-                    "factoryRun.callers.reviewers={homelab}",
-                    f"json:factoryRun.catalog.{_REVIEW_NS}={override}",
-                ]
-            )
+        assert message in deploy_diagnostic(profile)

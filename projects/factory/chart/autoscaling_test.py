@@ -6,15 +6,19 @@ from __future__ import annotations
 
 import copy
 import os
-import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.fixtures.bundle import RenderCases
+
+from projects.factory.chart.render_helper import (
+    deploy_diagnostic,
+    deploy_documents,
+    deploy_manifest,
+)
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
@@ -25,44 +29,6 @@ _APPLICATION = Path(
 )
 _CODER = ("factory-r-homelab", "homelab-codex")
 _REVIEW = ("factory-r-homelab-review", "homelab-reviewer")
-
-
-def _without_autoscaling() -> Path:
-    """The deploy values with both pools' autoscaling removed, so a test
-    of the chart's behavior starts from the chart's own defaults, whatever the
-    deploy values enable. The one test of the deploy values themselves renders
-    them as they are."""
-    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
-    # Scale-to-zero scenarios use the chart's single control arm.
-    binding = values["connector"]["bindings"]["homelab"]
-    binding.pop("arms", None)
-    binding.pop("complexityMap", None)
-    for agent in ("codex", "reviewer"):
-        values["agents"][agent].pop("autoscaling", None)
-    path = Path(tempfile.mkdtemp()) / "values.yaml"
-    path.write_text(yaml.safe_dump(values))
-    return path
-
-
-_BASE_VALUES = _without_autoscaling()
-
-
-def _render(
-    sets: list[str] | None = None, defaults: bool = True
-) -> list[dict[str, Any]]:
-    argv = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "--namespace",
-        "kagent",
-        "--values",
-        str(_BASE_VALUES if defaults else _DEPLOY_VALUES),
-    ]
-    for s in sets or []:
-        argv += ["--set", s]
-    return render_chart(argv)
 
 
 def _one(docs, kind, ns, name):
@@ -104,7 +70,7 @@ def _reaper_unbound(docs) -> str | None:
 
 
 def test_off_by_default_renders_no_autoscaler_and_no_reaper_pools():
-    docs = _render()
+    docs = deploy_documents("scaling_defaults")
     assert _hpas(docs) == []
     assert _reaper_pools(docs) is None
     for ns, name in (_CODER, _REVIEW):
@@ -113,7 +79,7 @@ def test_off_by_default_renders_no_autoscaler_and_no_reaper_pools():
 
 
 def test_enabled_pool_gets_an_hpa_that_scales_the_workerpool_to_zero():
-    docs = _render(["agents.codex.autoscaling.enabled=true"])
+    docs = deploy_documents("scaling_coder_on")
     (hpa,) = _hpas(docs)
     ns, name = _CODER
     pool = _one(docs, "WorkerPool", ns, name)
@@ -158,14 +124,7 @@ def test_enabled_pool_gets_an_hpa_that_scales_the_workerpool_to_zero():
 
 
 def test_overrides():
-    docs = _render(
-        [
-            "agents.codex.autoscaling.enabled=true",
-            "agents.codex.autoscaling.minReplicas=1",
-            "agents.codex.autoscaling.spare=0",
-            "agents.codex.autoscaling.scaleDown.stabilizationSeconds=600",
-        ]
-    )
+    docs = deploy_documents("scaling_custom_bounds")
     (hpa,) = _hpas(docs)
     coder = hpa["spec"]
     assert coder["minReplicas"] == 1
@@ -183,20 +142,12 @@ def _reaper_verbs(docs, ns):
 
 def test_reaper_may_patch_pods_only_where_a_pool_autoscales():
     # The deletion cost makes a scale-down remove idle workers first.
-    off = _render()
+    off = deploy_documents("scaling_defaults")
     assert _reaper_verbs(off, _CODER[0]) == ["get", "list", "watch", "delete"]
     assert _reaper_verbs(off, _REVIEW[0]) == ["get", "list", "watch", "delete"]
-    on = _render(["agents.codex.autoscaling.enabled=true"])
+    on = deploy_documents("scaling_coder_on")
     assert _reaper_verbs(on, _CODER[0]) == ["get", "list", "watch", "delete", "patch"]
     assert _reaper_verbs(on, _REVIEW[0]) == ["get", "list", "watch", "delete"]
-
-
-_REVIEWER_ON = [
-    "agents.reviewer.autoscaling.enabled=true",
-    "agents.reviewer.autoscaling.minReplicas=3",
-    "agents.reviewer.autoscaling.spare=2",
-    "agents.reviewer.autoscaling.maxReplicas=5",
-]
 
 
 def test_the_reviewer_pool_autoscales_between_its_concurrency_and_its_workers():
@@ -204,7 +155,7 @@ def test_the_reviewer_pool_autoscales_between_its_concurrency_and_its_workers():
     # pending demand for its pool: the reaper publishes pending 0 for it
     # (FACTORY_REAPER_UNBOUND_POOLS) and the pool never starts below the
     # reviews it runs at once.
-    docs = _render(["reviewer.concurrency=3", *_REVIEWER_ON])
+    docs = deploy_documents("scaling_reviewer_on")
     (hpa,) = _hpas(docs)
     ns, name = _REVIEW
     assert hpa["metadata"]["namespace"] == ns and hpa["metadata"]["name"] == name
@@ -221,100 +172,59 @@ def test_the_reviewer_pool_autoscales_between_its_concurrency_and_its_workers():
 def test_only_the_reviewer_pool_is_unbound():
     # The connector publishes pending for the coder pool, and a second 0 from
     # the reaper would hide a failed connector read.
-    docs = _render(
-        [
-            "agents.codex.autoscaling.enabled=true",
-            "reviewer.concurrency=3",
-            *_REVIEWER_ON,
-        ]
-    )
+    docs = deploy_documents("scaling_both_on")
     assert _reaper_pools(docs) == (
         f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
     )
     assert _reaper_unbound(docs) == f"{_REVIEW[0]}/{_REVIEW[1]}"
-    coder_only = _render(["agents.codex.autoscaling.enabled=true"])
+    coder_only = deploy_documents("scaling_coder_on")
     assert _reaper_unbound(coder_only) is None
 
 
 def test_the_reviewer_pool_minimum_covers_its_concurrency():
     # A burst of reviews cannot wait for a scale-up the reviewer cannot ask for.
     for min_replicas in ("0", "2"):
-        with pytest.raises(RuntimeError, match="at least reviewer.concurrency"):
-            _render(
-                [
-                    "reviewer.concurrency=3",
-                    "agents.reviewer.autoscaling.enabled=true",
-                    f"agents.reviewer.autoscaling.minReplicas={min_replicas}",
-                ]
-            )
+        assert "at least reviewer.concurrency" in deploy_diagnostic(
+            f"scaling_minimum_{min_replicas}"
+        )
     # Without a minimum the chart's default is 0: refused.
-    with pytest.raises(RuntimeError, match="at least reviewer.concurrency"):
-        _render(["agents.reviewer.autoscaling.enabled=true"])
-    _render(["reviewer.concurrency=3", *_REVIEWER_ON])
+    assert "at least reviewer.concurrency" in deploy_diagnostic("scaling_minimum_unset")
+    deploy_documents("scaling_reviewer_on")
     # A larger reviewer concurrency raises the floor.
-    with pytest.raises(RuntimeError, match=r"concurrency \(4\), got 3"):
-        _render(["reviewer.concurrency=4", *_REVIEWER_ON])
+    assert "concurrency (4), got 3" in deploy_diagnostic("scaling_concurrency_four")
 
 
 def test_the_reviewer_pool_needs_a_spare():
     # With no spare the pool never exceeds its actors, so the goal check
     # session that follows a review would find no free worker.
-    with pytest.raises(RuntimeError, match="spare of at least 1"):
-        _render(
-            [
-                "reviewer.concurrency=3",
-                "agents.reviewer.autoscaling.enabled=true",
-                "agents.reviewer.autoscaling.minReplicas=3",
-                "agents.reviewer.autoscaling.spare=0",
-            ]
-        )
+    assert "spare of at least 1" in deploy_diagnostic("scaling_no_spare")
 
 
 def test_reviewer_autoscaling_off_changes_nothing():
-    off = _render(["agents.reviewer.autoscaling.minReplicas=0"])
+    off = deploy_documents("scaling_reviewer_off")
     assert _hpas(off) == []
     assert _reaper_pools(off) is None and _reaper_unbound(off) is None
 
 
 def test_scale_down_period_stays_within_the_hpa_maximum():
     # autoscaling/v2 allows a policy period of at most 1800 s.
-    _render(["agents.codex.autoscaling.scaleDown.periodSeconds=1800"])
-    with pytest.raises(RuntimeError, match="periodSeconds"):
-        _render(["agents.codex.autoscaling.scaleDown.periodSeconds=1801"])
+    deploy_documents("scaling_period_1800")
+    assert "periodSeconds" in deploy_diagnostic("scaling_period_1801")
 
 
 def test_minimum_above_maximum_is_refused():
-    with pytest.raises(RuntimeError, match="minReplicas 5 is above maxReplicas 3"):
-        _render(
-            [
-                "agents.codex.autoscaling.enabled=true",
-                "agents.codex.autoscaling.minReplicas=5",
-                "agents.codex.autoscaling.maxReplicas=3",
-            ]
-        )
+    assert "minReplicas 5 is above maxReplicas 3" in deploy_diagnostic(
+        "scaling_inverted_bounds"
+    )
 
 
 def test_schema_refuses_unknown_autoscaling_keys():
-    with pytest.raises(RuntimeError, match="autoscaling"):
-        _render(["agents.codex.autoscaling.surprise=1"])
+    assert "autoscaling" in deploy_diagnostic("scaling_unknown_setting")
 
 
 def test_worker_wait_is_a_connector_interval():
     # --set-string keeps "5m" a string; the schema must accept the key.
-    argv = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "--namespace",
-        "kagent",
-        "--values",
-        str(_DEPLOY_VALUES),
-        "--set-string",
-        "connector.intervals.workerWait=5m",
-    ]
-    run = subprocess.run(argv, capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
+    deploy_documents("worker_wait")
 
 
 def _unignored(docs, app):
@@ -340,7 +250,7 @@ def test_every_pool_an_hpa_scales_is_ignored_by_argo():
     # The check runs on the real render, so a chart default counts too.
     app = yaml.safe_load(_APPLICATION.read_text())
     assert "RespectIgnoreDifferences=true" in app["spec"]["syncPolicy"]["syncOptions"]
-    assert _unignored(_render(defaults=False), app) == set()
+    assert _unignored(deploy_documents(), app) == set()
 
 
 def test_the_ignore_check_catches_a_pool_with_no_entry():
@@ -349,7 +259,7 @@ def test_the_ignore_check_catches_a_pool_with_no_entry():
     app["spec"]["ignoreDifferences"] = [
         d for d in app["spec"]["ignoreDifferences"] if d.get("group") != "ate.dev"
     ]
-    on = _render(["agents.codex.autoscaling.enabled=true"])
+    on = deploy_documents("scaling_coder_on")
     assert _unignored(on, app) == {_CODER}
     # An entry for another kind or group is not enough.
     app["spec"]["ignoreDifferences"] = [
@@ -380,10 +290,8 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
     # HOME-1388 moves the coder Agent and WorkerPool from homelab-codex to
     # factory-agents in stages. repositories[].pool names both; the deploy
     # values leave it unset, and the old name set explicitly changes nothing.
-    assert _render(defaults=False) == _render(
-        ["repositories[0].pool=homelab-codex"], defaults=False
-    )
-    docs = _render(["repositories[0].pool=factory-agents"], defaults=False)
+    assert deploy_documents() == deploy_documents("coder_pool_default")
+    docs = deploy_documents("coder_pool_factory")
     ns, name = _CODER[0], "factory-agents"
     pool = _one(docs, "WorkerPool", ns, name)
     assert pool["metadata"]["labels"]["kagent.dev/worker-pool-name"] == name
@@ -413,7 +321,7 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
 
 
 def test_deploy_values_keep_a_coder_ready_for_arm_sends():
-    docs = _render(defaults=False)
+    docs = deploy_documents()
     hpas = {h["metadata"]["name"]: h for h in _hpas(docs)}
     assert set(hpas) == {_CODER[1], _REVIEW[1]}
     hpa = hpas[_CODER[1]]
@@ -436,7 +344,7 @@ def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
     # its 14 workers. Only it is "unbound": the connector
     # publishes the coder pool's pending series, and a second 0 from the reaper
     # would hide a failed connector read.
-    docs = _render(defaults=False)
+    docs = deploy_documents()
     hpa = _one(docs, "HorizontalPodAutoscaler", *_REVIEW)["spec"]
     pool = _one(docs, "WorkerPool", *_REVIEW)
     assert hpa["minReplicas"] == 12
@@ -451,49 +359,22 @@ def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
         "patch",
     ]
     # The values and the chart's concurrency floor agree.
-    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
-    assert hpa["minReplicas"] >= values["reviewer"]["concurrency"]
+    if path := os.environ.get("REVIEWER_CONCURRENCY"):
+        concurrency = int(Path(path).read_text())
+    else:
+        concurrency = yaml.safe_load(_DEPLOY_VALUES.read_text())["reviewer"][
+            "concurrency"
+        ]
+    assert hpa["minReplicas"] >= concurrency
 
 
 def test_the_reviewer_pool_needs_room_to_grow():
     # With maxReplicas at minReplicas the spare never starts.
     for max_replicas in ("3", "2"):
-        with pytest.raises(RuntimeError, match="maxReplicas above minReplicas"):
-            _render(
-                [
-                    "reviewer.concurrency=3",
-                    "agents.reviewer.autoscaling.enabled=true",
-                    "agents.reviewer.autoscaling.minReplicas=3",
-                    f"agents.reviewer.autoscaling.maxReplicas={max_replicas}",
-                ]
-            )
-    _render(
-        [
-            "reviewer.concurrency=3",
-            "agents.reviewer.autoscaling.enabled=true",
-            "agents.reviewer.autoscaling.minReplicas=3",
-            "agents.reviewer.autoscaling.maxReplicas=4",
-        ]
-    )
-
-
-def _render_with_trial(sets: list[str]) -> subprocess.CompletedProcess:
-    """The deploy values with the coder trial's arms."""
-    argv = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "--namespace",
-        "kagent",
-        "--values",
-        str(_DEPLOY_VALUES),
-        "--values",
-        str(_CHART / "files" / "coder-trial-values.yaml"),
-    ]
-    for s in sets:
-        argv += ["--set", s]
-    return subprocess.run(argv, capture_output=True, text=True, check=False)
+        assert "maxReplicas above minReplicas" in deploy_diagnostic(
+            f"scaling_maximum_{max_replicas}"
+        )
+    deploy_documents("scaling_maximum_4")
 
 
 def test_a_binding_with_a_non_control_arm_cannot_scale_to_zero():
@@ -501,15 +382,13 @@ def test_a_binding_with_a_non_control_arm_cannot_scale_to_zero():
     # The send wait reads the capacity row of that pool (none: it sends at
     # once) and the pending series names it, while the HPA scales
     # homelab-codex only. At zero such a send has no wake signal and no hold.
-    run = _render_with_trial(["agents.codex.autoscaling.minReplicas=0"])
-    assert run.returncode != 0
+    error = deploy_diagnostic("trial_zero")
     # The message names the binding and the arm's Agent, not "<nil>".
-    assert "binding homelab has the arm" in run.stderr, run.stderr
-    assert "Agent homelab-codex-sol-medium" in run.stderr, run.stderr
-    assert "cannot scale to zero" in run.stderr
+    assert "binding homelab has the arm" in error, error
+    assert "Agent homelab-codex-sol-medium" in error, error
+    assert "cannot scale to zero" in error
     # One worker or more is safe: the pool is never empty.
-    ok = _render_with_trial(["agents.codex.autoscaling.minReplicas=1"])
-    assert ok.returncode == 0, ok.stderr
+    deploy_documents("trial_one")
 
 
 def _seconds(duration: str) -> int:
@@ -519,7 +398,7 @@ def _seconds(duration: str) -> int:
 
 
 def test_retirement_waits_for_activation():
-    docs = _render(defaults=False)
+    docs = deploy_documents()
     assert _hpas(docs)
     for doc in docs:
         assert not doc["metadata"]["name"].startswith(
@@ -537,7 +416,7 @@ def test_retirement_waits_for_activation():
 
 
 def test_replica_reduction_requires_explicit_idle_cost():
-    docs = _render(["workers.drainBeforeScaleDown=true"], defaults=False)
+    docs = deploy_documents("worker_drain")
     for hpa in _hpas(docs):
         namespace = hpa["metadata"]["namespace"]
         pool = hpa["spec"]["scaleTargetRef"]["name"]
@@ -569,13 +448,10 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
             for d in docs
         }
 
-    baseline = objects(_render(defaults=False))
+    baseline = objects(deploy_documents())
     previous = baseline
 
-    def original_pool_yaml(argv):
-        rendered = subprocess.run(
-            argv, check=True, capture_output=True, text=True
-        ).stdout
+    def original_pool_yaml(rendered):
         result = {}
         for raw in rendered.split("\n---\n"):
             doc = yaml.safe_load(raw)
@@ -591,28 +467,12 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
                 result[doc["kind"], name] = raw
         return result
 
-    command = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "--namespace",
-        "kagent",
-        "-f",
-        str(_DEPLOY_VALUES),
-    ]
-    original = original_pool_yaml(command)
+    cases = RenderCases("autoscaling")
+    original = original_pool_yaml(deploy_manifest())
     assert ("Harness", "codex") in original
     for active, draining in ((old, new), (new, old), (old, new)):
-        # Helm replaces arrays on --set. Load the whole repository binding.
-        values = yaml.safe_load(_DEPLOY_VALUES.read_text())
-        values["repositories"][0].update(pool=active, drainPools=[draining])
-        with tempfile.TemporaryDirectory() as directory:
-            overlay = Path(directory) / "repositories.yaml"
-            overlay.write_text(yaml.safe_dump({"repositories": values["repositories"]}))
-            argv = [*command, "-f", str(overlay)]
-            docs = render_chart(argv)
-            assert original_pool_yaml(argv) == original
+        docs = cases.documents(active, draining)
+        assert original_pool_yaml(cases.stdout(active, draining)) == original
         current = objects(docs)
         assert _connector_binding(docs, "homelab")["kagentAgent"] == active
         assert f"{_CODER[0]}/{draining}" in _reaper_unbound(docs).split(",")
@@ -681,22 +541,6 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
         previous = current
 
 
-def test_active_pool_cannot_drain_itself(tmp_path):
-    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
-    repo = values["repositories"][0]
-    repo.update(pool="factory-agents", drainPools=["factory-agents"])
-    overlay = tmp_path / "repositories.yaml"
-    overlay.write_text(yaml.safe_dump({"repositories": values["repositories"]}))
+def test_active_pool_cannot_drain_itself():
     with pytest.raises(RuntimeError, match="active pool cannot also be a drain pool"):
-        render_chart(
-            [
-                os.environ.get("HELM_BIN", "helm"),
-                "template",
-                "factory",
-                str(_CHART),
-                "-f",
-                str(_DEPLOY_VALUES),
-                "-f",
-                str(overlay),
-            ]
-        )
+        RenderCases("autoscaling").documents("factory-agents", "factory-agents")

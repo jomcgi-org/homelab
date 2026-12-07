@@ -1,0 +1,8 @@
+--set
+clusterDomain=example.test
+--set
+repositories[0].mcpServers[0].name=tracker
+--set
+repositories[0].mcpServers[0].secret=homelab-codex-reader
+--set
+repositories[0].mcpServers[0].tools={get_issue,list_issue_activity}

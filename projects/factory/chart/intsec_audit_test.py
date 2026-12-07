@@ -11,14 +11,12 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
@@ -29,60 +27,9 @@ _SUBJECT = f"actor/{_NS}/session-*"
 _SOURCES = ["https://github.com"]
 
 
-def _watched() -> list[str]:
-    deploy = yaml.safe_load(_DEPLOY.read_text())
-    namespaces = deploy["kagent"]["rbac"]["namespaces"]
-    return namespaces if _NS in namespaces else namespaces + [_NS]
-
-
-def _helm_args(
-    *sets: str, enabled: bool = True, allowlist: dict | None = None
-) -> list[str]:
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-    ]
-    # These tests cover the audit alone; intsec_triage_test.py covers the triage.
-    args += ["--set", "intsecTriage.enabled=false"]
-    # The deploy values turn the Workers AI route on (HOME-1458); these tests
-    # start from the chart's default. --set-json, so a test's --set replaces it.
-    args += ["--set-json", "intsecAudit.workersAI=false"]
-    if not enabled:
-        args += ["--set", "intsecAudit.enabled=false"]
-    if enabled:
-        deploy = yaml.safe_load(_DEPLOY.read_text())
-        models = dict(deploy["broker"]["claude"]["modelAllowlist"])
-        models[_SUBJECT] = ["claude-mythos-5-2"]
-        if allowlist is not None:
-            models = allowlist
-        args += [
-            "--set",
-            "intsecAudit.enabled=true",
-            "--set",
-            f"intsecAudit.harnessImage={_IMAGE}",
-            "--set-json",
-            f"kagent.rbac.namespaces={json.dumps(_watched())}",
-            "--set-json",
-            f"broker.claude.modelAllowlist={json.dumps(models)}",
-        ]
-    for s in sets:
-        args += ["--set", s]
-    return args
-
-
-def _helm(*sets: str, enabled: bool = True, allowlist: dict | None = None):
-    args = _helm_args(*sets, enabled=enabled, allowlist=allowlist)
-    return subprocess.run(args, capture_output=True, text=True)
-
-
-def _render(*sets: str, **kw) -> list[dict[str, Any]]:
-    return render_chart(_helm_args(*sets, **kw))
+_cases = RenderCases("intsec_audit")
+_helm = _cases.result
+_render = _cases.documents
 
 
 def _one(docs, kind: str, name: str, namespace: str | None = None) -> dict:

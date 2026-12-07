@@ -1,0 +1,12 @@
+--set
+agents.codex.autoscaling.enabled=true
+--set
+reviewer.concurrency=3
+--set
+agents.reviewer.autoscaling.enabled=true
+--set
+agents.reviewer.autoscaling.minReplicas=3
+--set
+agents.reviewer.autoscaling.spare=2
+--set
+agents.reviewer.autoscaling.maxReplicas=5

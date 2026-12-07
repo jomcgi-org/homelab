@@ -1,0 +1,6 @@
+--set
+itsaplan.enabled=false
+--set
+connector.enabled=false
+--set
+reviewer.goalReasons.enabled=false

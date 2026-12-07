@@ -1,0 +1,5 @@
+[
+  { "args": ["homelab-codex", "factory-agents"] },
+  { "args": ["factory-agents", "homelab-codex"] },
+  { "args": ["factory-agents", "factory-agents"] }
+]

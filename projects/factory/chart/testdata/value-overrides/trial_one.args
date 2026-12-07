@@ -1,0 +1,4 @@
+-f
+files/coder-trial-values.yaml
+--set
+agents.codex.autoscaling.minReplicas=1

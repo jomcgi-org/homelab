@@ -1,0 +1,4 @@
+--set
+connector.enabled=false
+--set
+reviewer.goalReasons.enabled=false

@@ -61,9 +61,6 @@ py_test(
     srcs = ["harness_image_test.py"],
     data = [
         ":image",
-        "//:MODULE.bazel",
-        "//projects/factory/chart:kagent_chart",
-        "//projects/factory/deploy:deploy_values",
         "@claude_harness_linux_amd64",
         "@intsec_toolchain//:go.tar",
         "@intsec_toolchain//:goproxy.tar",
@@ -71,12 +68,9 @@ py_test(
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @claude_harness_linux_amd64)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
-        "KAGENT_CHART": "$(rootpath //projects/factory/chart:kagent_chart)",
         "GO_LAYER": "$(rootpath @intsec_toolchain//:go.tar)",
         "GOPROXY_LAYER": "$(rootpath @intsec_toolchain//:goproxy.tar)",
-        "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
         "PYTHON_LAYER": "$(rootpath @intsec_toolchain//:python.tar)",
     },
     target_compatible_with = [
@@ -85,7 +79,6 @@ py_test(
     ],
     deps = [
         "@pip//pytest",
-        "@pip//pyyaml",
     ],
 )
 

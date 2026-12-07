@@ -1,0 +1,6 @@
+--set-json
+connector.bindings.homelab.arms=[{"name": "control", "model": "gpt-6.2-astra", "reasoningEffort": "xhigh", "weight": 80}, {"name": "code-runner", "model": "gpt-6.2-astra", "reasoningEffort": "xhigh", "weight": 20}]
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.coderArms.homelab={code-runner}

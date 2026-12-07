@@ -1,0 +1,6 @@
+--set
+factoryRun.enabled=true
+--set
+factoryRun.callers.intsecAudit=true
+--set-json
+factoryRun.catalog.factory-intsec={"workers_ai": true, "endpoints": [{"name": "observe", "url": "http://factory-observe.example.test:8080/mcp"}]}

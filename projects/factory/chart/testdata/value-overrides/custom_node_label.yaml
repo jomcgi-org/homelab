@@ -1,0 +1,4 @@
+workers:
+  agentNodeLabel:
+    key: example.com/pool
+    value: a

@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.render_helper import deploy_diagnostic, deploy_documents
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
@@ -26,18 +26,6 @@ _APPLICATION = Path(
     os.environ.get("APPLICATION", _CHART_DIR.parent / "deploy" / "application.yaml")
 )
 _NS = "factory"
-# The factory's deploy values, with itsaplan enabled as the follow-up
-# enablement will set it.
-_ENABLE = [
-    "--set",
-    "itsaplan.enabled=true",
-    "--set-json",
-    'itsaplan.database.endpoints=[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":'
-    '"factory-db","cnpg.io/cluster":"factory-db"}}]',
-    "--set-json",
-    'itsaplan.s3.endpoints=[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":'
-    '"garage","app.kubernetes.io/name":"garage"}}]',
-]
 _KEEP = {
     "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
     "helm.sh/resource-policy": "keep",
@@ -45,7 +33,7 @@ _KEEP = {
 
 
 def test_deferred_adapter_is_mounted_only_in_api_with_rollout_checksum():
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     config = _one(docs, "ConfigMap", "factory-itsaplan-deferred")
     pod = _one(docs, "Deployment", "factory-itsaplan-api")["spec"]["template"]
     api = pod["spec"]["containers"][0]
@@ -76,49 +64,6 @@ def test_deferred_adapter_is_mounted_only_in_api_with_rollout_checksum():
         for container in pod["spec"]["initContainers"]
         for m in container["volumeMounts"]
     )
-
-
-def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
-    argv = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART_DIR),
-        "--namespace",
-        "kagent",
-        "--values",
-        str(_DEPLOY_VALUES),
-        *_ENABLE,
-        # The deploy values run the scheduled planner and its Claude relay
-        # (HOME-40); planner_test.py covers them.
-        "--set",
-        "planner.enabled=false",
-        "--set",
-        "agents.reviewer.harness=codex",
-        "--set",
-        "agents.reviewer.model=gpt-6.2-sol",
-        "--set",
-        "reviewer.harnessImage=",
-        "--set",
-        "broker.claude.enabled=false",
-        "--set",
-        "discord.explorer.enabled=false",
-        "--set",
-        "intsecAudit.enabled=false",
-        "--set",
-        "intsecTriage.enabled=false",
-        "--set",
-        "fable.enabled=false",
-        # arbiter_test.py renders the deploy values' Arbiter and the
-        # reviewer's arbiter block (HOME-1445).
-        "--set",
-        "arbiter.enabled=false",
-        "--set-json",
-        "reviewer.arbiter={}",
-    ]
-    for override in overrides or []:
-        argv += ["--set", override]
-    return render_chart(argv)
 
 
 def _ours(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -154,33 +99,25 @@ def _pods(docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def test_disabled_renders_nothing_in_factory() -> None:
-    assert not _ours(
-        _render(
-            [
-                "itsaplan.enabled=false",
-                "connector.enabled=false",
-                "reviewer.goalReasons.enabled=false",
-            ]
-        )
-    )
+    assert not _ours(deploy_documents("itsaplan_disabled"))
 
 
 def test_no_namespace_of_its_own() -> None:
     # The broker's template declares the factory namespace; itsaplan adds none.
     namespaces = [
         d
-        for d in _render()
+        for d in deploy_documents("itsaplan_enabled")
         if d["kind"] == "Namespace" and d["metadata"]["name"] == _NS
     ]
     assert len(namespaces) <= 1
 
 
 def test_images_are_upstream_by_digest() -> None:
-    for name, pod in _pods(_render()).items():
+    for name, pod in _pods(deploy_documents("itsaplan_enabled")).items():
         spec = pod["spec"]
         for c in spec.get("initContainers", []) + spec["containers"]:
             assert "@sha256:" in c["image"], f"{name}/{c['name']} is not pinned"
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     for component in ("api", "web", "worker"):
         image = _one(docs, "Deployment", f"factory-itsaplan-{component}")["spec"][
             "template"
@@ -190,17 +127,9 @@ def test_images_are_upstream_by_digest() -> None:
 
 @pytest.mark.parametrize("broker_enabled", [True, False])
 def test_rebuilt_web_has_pull_credentials(broker_enabled: bool) -> None:
-    overrides = ["itsaplan.webImage.digest=sha256:" + "c" * 64]
-    if not broker_enabled:
-        overrides += [
-            "broker.enabled=false",
-            "discord.operator.enabled=false",
-            "connector.enabled=false",
-            "reviewer.enabled=false",
-            "repositories=null",
-            "pushGuard.enabled=false",
-        ]
-    docs = _render(overrides)
+    docs = deploy_documents(
+        "itsaplan_web_image" if broker_enabled else "itsaplan_web_image_without_broker"
+    )
     web = _one(docs, "Deployment", "factory-itsaplan-web")
     assert web["spec"]["template"]["spec"]["imagePullSecrets"] == [
         {"name": "ghcr-imagepull-secret"}
@@ -218,7 +147,9 @@ def test_rebuilt_web_has_pull_credentials(broker_enabled: bool) -> None:
 def test_generated_secrets_are_kept_and_never_rendered() -> None:
     # The chart declares each Secret empty; Jobs and other namespaces fill it,
     # and nothing about it may change across upgrades (ARCHITECTURE.md).
-    secrets = [d for d in _ours(_render()) if d["kind"] == "Secret"]
+    secrets = [
+        d for d in _ours(deploy_documents("itsaplan_enabled")) if d["kind"] == "Secret"
+    ]
     assert {s["metadata"]["name"] for s in secrets} == {
         "factory-itsaplan",
         "factory-itsaplan-admin",
@@ -246,12 +177,12 @@ def test_generated_secrets_are_kept_and_never_rendered() -> None:
 
 def test_semgrep_sync_key_secret_is_declared_once_either_way() -> None:
     for enabled in ("true", "false"):
-        docs = _render([f"semgrepSync.enabled={enabled}"])
+        docs = deploy_documents(f"itsaplan_semgrep_{enabled}")
         _one(docs, "Secret", "factory-itsaplan-agent-intsec-sync", _NS)
 
 
 def test_pods_are_restricted() -> None:
-    for name, pod in _pods(_render()).items():
+    for name, pod in _pods(deploy_documents("itsaplan_enabled")).items():
         spec = pod["spec"]
         assert spec["securityContext"]["runAsNonRoot"] is True, name
         for c in spec.get("initContainers", []) + spec["containers"]:
@@ -265,7 +196,7 @@ def test_pods_are_restricted() -> None:
 
 
 def test_api_runs_migrations_first_and_web_holds_no_secret() -> None:
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     api = _one(docs, "Deployment", "factory-itsaplan-api")["spec"]["template"]
     assert api["spec"]["initContainers"][0]["command"][-1] == (
         "packages/db/src/migrate.ts"
@@ -288,7 +219,7 @@ def test_api_runs_migrations_first_and_web_holds_no_secret() -> None:
 
 
 def test_route_strips_the_api_prefix() -> None:
-    route = _one(_render(), "HTTPRoute", "factory-itsaplan")
+    route = _one(deploy_documents("itsaplan_enabled"), "HTTPRoute", "factory-itsaplan")
     assert route["metadata"]["namespace"] == _NS
     assert route["spec"]["parentRefs"][0]["name"] == "edge"
     assert route["spec"]["parentRefs"][0]["namespace"] == "edge"
@@ -304,7 +235,11 @@ def test_route_strips_the_api_prefix() -> None:
     assert blocked["filters"][0]["extensionRef"]["name"] == (
         "factory-itsaplan-not-public"
     )
-    not_public = _one(_render(), "HTTPRouteFilter", "factory-itsaplan-not-public")
+    not_public = _one(
+        deploy_documents("itsaplan_enabled"),
+        "HTTPRouteFilter",
+        "factory-itsaplan-not-public",
+    )
     assert not_public["spec"]["directResponse"]["statusCode"] == 404
     assert api["matches"][0]["path"] == {"type": "PathPrefix", "value": "/backend"}
     assert api["filters"][0]["urlRewrite"]["path"] == {
@@ -317,7 +252,7 @@ def test_route_strips_the_api_prefix() -> None:
 
 
 def test_job_roles_name_only_their_secrets() -> None:
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     secret_init = _one(docs, "Role", "factory-itsaplan-secret-init")["rules"]
     assert secret_init == [
         {
@@ -356,7 +291,7 @@ def test_job_roles_name_only_their_secrets() -> None:
 
 
 def test_sessions_secret_is_read_by_bootstrap_and_mounted_only_by_connector() -> None:
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     name = "factory-itsaplan-joe-sessions"
     secret = _one(docs, "Secret", name)
     assert secret["metadata"]["namespace"] == _NS
@@ -427,7 +362,11 @@ def test_sessions_secret_is_read_by_bootstrap_and_mounted_only_by_connector() ->
 
 def test_bootstrap_config_lists_the_agents() -> None:
     config = json.loads(
-        _one(_render(), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+        _one(
+            deploy_documents("itsaplan_enabled"),
+            "ConfigMap",
+            "factory-itsaplan-scripts",
+        )["data"]["config.json"]
     )
     assert [a["username"] for a in config["agents"]] == [
         "task-agent",
@@ -733,19 +672,9 @@ def test_read_only_agent_cannot_be_the_coordinator(bootstrap, monkeypatch):
 def test_read_only_agent_cannot_have_triggers() -> None:
     # --set replaces the whole list, so give a complete entry, and turn off
     # the connector, which needs its own agents in that list.
-    with pytest.raises(
-        RuntimeError, match="readOnly agent reader cannot have triggers"
-    ):
-        _render(
-            [
-                "connector.enabled=false",
-                "reviewer.goalReasons.enabled=false",
-                "itsaplan.bootstrap.agents[0].username=reader",
-                "itsaplan.bootstrap.agents[0].name=Reader",
-                "itsaplan.bootstrap.agents[0].readOnly=true",
-                "itsaplan.bootstrap.agents[0].triggerOnMention=true",
-            ]
-        )
+    assert "readOnly agent reader cannot have triggers" in deploy_diagnostic(
+        "itsaplan_reader_trigger"
+    )
 
 
 def test_sync_bootstrap_grants_only_read_and_create_in_intsec(bootstrap, monkeypatch):
@@ -999,13 +928,13 @@ def test_disabled_grimoire_agent_drops_to_read(bootstrap):
 
 
 def test_grimoire_feedback_renders_its_key_secret_and_one_grant() -> None:
-    off = _render(["grimoireFeedback.enabled=false"])
+    off = deploy_documents("itsaplan_grimoire_off")
     config = json.loads(
         _one(off, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
     )
     assert "grimoire-feedback" not in [a["username"] for a in config["agents"]]
     assert not [d for d in off if d["metadata"].get("namespace") == "grimoire"]
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     config = json.loads(
         _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
     )
@@ -1064,27 +993,19 @@ def test_grimoire_feedback_renders_its_key_secret_and_one_grant() -> None:
 
 
 def test_grimoire_agent_name_is_reserved() -> None:
-    with pytest.raises(RuntimeError, match="reserved for Grimoire"):
-        _render(
-            [
-                "connector.enabled=false",
-                "reviewer.goalReasons.enabled=false",
-                "itsaplan.bootstrap.agents[0].username=grimoire-feedback",
-                "itsaplan.bootstrap.agents[0].name=x",
-            ]
-        )
+    assert "reserved for Grimoire" in deploy_diagnostic("itsaplan_reserved_grimoire")
 
 
 def test_tla_checks_provision_their_tracker_agent() -> None:
     off = json.loads(
         _one(
-            _render(["tlaChecks.enabled=false"]),
+            deploy_documents("itsaplan_tla_off"),
             "ConfigMap",
             "factory-itsaplan-scripts",
         )["data"]["config.json"]
     )
     assert "factory-tla" not in [a["username"] for a in off["agents"]]
-    docs = _render(["tlaChecks.enabled=true"])
+    docs = deploy_documents("itsaplan_tla_on")
     config = json.loads(
         _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
     )
@@ -1114,15 +1035,9 @@ def test_tla_checks_provision_their_tracker_agent() -> None:
 
 
 def test_tla_agent_name_is_reserved() -> None:
-    with pytest.raises(RuntimeError, match="reserved for the scheduled TLA"):
-        _render(
-            [
-                "connector.enabled=false",
-                "reviewer.goalReasons.enabled=false",
-                "itsaplan.bootstrap.agents[0].username=factory-tla",
-                "itsaplan.bootstrap.agents[0].name=x",
-            ]
-        )
+    assert "reserved for the scheduled TLA" in deploy_diagnostic(
+        "itsaplan_reserved_tla"
+    )
 
 
 def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypatch):
@@ -1138,7 +1053,7 @@ def test_reviewer_bootstrap_does_not_publish_when_role_fails(bootstrap, monkeypa
 def test_coordinator_grant_is_only_requested_with_connector_enabled() -> None:
     config = json.loads(
         _one(
-            _render(["connector.enabled=false", "reviewer.goalReasons.enabled=false"]),
+            deploy_documents("itsaplan_connector_off"),
             "ConfigMap",
             "factory-itsaplan-scripts",
         )["data"]["config.json"]
@@ -1147,7 +1062,7 @@ def test_coordinator_grant_is_only_requested_with_connector_enabled() -> None:
 
 
 def test_policies_select_their_pods() -> None:
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     pods = _pods(docs)
     for policy, workload in (
         ("factory-itsaplan-api", "factory-itsaplan-api"),
@@ -1163,7 +1078,11 @@ def test_policies_select_their_pods() -> None:
 
 
 def test_api_egress_is_database_s3_and_issuer() -> None:
-    spec = _one(_render(), "CiliumNetworkPolicy", "factory-itsaplan-api")["spec"]
+    spec = _one(
+        deploy_documents("itsaplan_enabled"),
+        "CiliumNetworkPolicy",
+        "factory-itsaplan-api",
+    )["spec"]
     ports = [r["toPorts"][0]["ports"][0]["port"] for r in spec["egress"]]
     assert ports == ["8085", "5432", "3900", "10443"]
     assert "toFQDNs" not in spec["egress"][3]
@@ -1187,7 +1106,7 @@ def test_api_egress_is_database_s3_and_issuer() -> None:
 
 
 def test_api_mounts_factory_auth_internal_ca() -> None:
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     pod = _one(docs, "Deployment", "factory-itsaplan-api")["spec"]["template"]["spec"]
     api = pod["containers"][0]
     env = {e["name"]: e.get("value") for e in api["env"]}
@@ -1216,8 +1135,7 @@ def test_api_mounts_factory_auth_internal_ca() -> None:
 
 
 def test_kagent_namespace_is_refused() -> None:
-    with pytest.raises(RuntimeError, match="must not be kagent's"):
-        _render(["itsaplan.namespace=kagent"])
+    assert "must not be kagent's" in deploy_diagnostic("itsaplan_wrong_namespace")
 
 
 def test_application_ignores_every_generated_secret() -> None:
@@ -1228,7 +1146,9 @@ def test_application_ignores_every_generated_secret() -> None:
     if not (deploy.get("itsaplan") or {}).get("enabled"):
         pytest.skip("itsaplan is not enabled in the deploy values yet")
     declared = {
-        d["metadata"]["name"] for d in _ours(_render()) if d["kind"] == "Secret"
+        d["metadata"]["name"]
+        for d in _ours(deploy_documents("itsaplan_enabled"))
+        if d["kind"] == "Secret"
     }
     app = yaml.safe_load(_APPLICATION.read_text())
     ignored = {
@@ -1242,7 +1162,7 @@ def test_application_ignores_every_generated_secret() -> None:
 
 
 def test_secret_init_counts_plans_and_purges_before_it_writes() -> None:
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     job = _one(docs, "Job", "factory-itsaplan-secret-init")
     assert job["spec"]["activeDeadlineSeconds"] >= 1800
     pod = job["spec"]["template"]["spec"]
@@ -1264,7 +1184,7 @@ def test_secret_init_counts_plans_and_purges_before_it_writes() -> None:
 
 
 def test_bootstrap_defers_work_in_each_bound_project():
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     configs = [
         d
         for d in docs
@@ -1279,7 +1199,11 @@ def test_bootstrap_defers_work_in_each_bound_project():
 
 def test_bootstrap_declares_home_areas_and_factory_page():
     config = json.loads(
-        _one(_render(), "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+        _one(
+            deploy_documents("itsaplan_enabled"),
+            "ConfigMap",
+            "factory-itsaplan-scripts",
+        )["data"]["config.json"]
     )
     assert config["areaLabels"] == {
         "group": "Area",
@@ -1304,7 +1228,7 @@ def test_bootstrap_declares_home_areas_and_factory_page():
 
 
 def test_session_forward_has_one_fixed_upstream():
-    docs = _render()
+    docs = deploy_documents("itsaplan_enabled")
     name = "factory-itsaplan-session-forward"
     relay = _one(docs, "StatefulSet", name)
     assert relay["metadata"]["namespace"] == "factory"
@@ -1332,9 +1256,9 @@ def test_session_forward_has_one_fixed_upstream():
 
 
 def test_semgrep_sync_schedule_and_token():
-    docs = _render(["semgrepSync.enabled=true"])
+    docs = deploy_documents("itsaplan_semgrep_true")
     name = "factory-semgrep-sync"
-    for manifests in (_render(), docs):
+    for manifests in (deploy_documents("itsaplan_enabled"), docs):
         claim = _one(manifests, "PersistentVolumeClaim", name, "factory")
         assert claim["spec"]["resources"]["requests"]["storage"] == "1Mi"
     spec = _one(docs, "CronJob", name)["spec"]
@@ -1348,11 +1272,6 @@ def test_semgrep_sync_schedule_and_token():
     )
 
 
-_DEPENDABOT_ON = [
-    "semgrepSync.dependabot.enabled=true",
-    "semgrepSync.dependabot.appId=1234567",
-    "semgrepSync.dependabot.installationId=7654321",
-]
 _DEPENDABOT_KINDS = {
     "OnePasswordItem",
     "GithubAccessToken",
@@ -1368,20 +1287,13 @@ _DEPENDABOT_KINDS = {
 def test_semgrep_sync_dependabot_flag_adds_token_and_github_egress():
     name = "factory-semgrep-sync"
     cases = (
-        ([], False),
-        # The flag without the App's ids renders nothing.
-        (["semgrepSync.dependabot.enabled=true"], False),
-        (_DEPENDABOT_ON[:2], False),
-        (_DEPENDABOT_ON, True),
+        ("itsaplan_dependabot_off", False),
+        ("itsaplan_dependabot_no_app", False),
+        ("itsaplan_dependabot_no_installation", False),
+        ("itsaplan_dependabot_on", True),
     )
-    for flag, on in cases:
-        # Start from "off": the deploy values turn Dependabot on (HOME-1161).
-        off = [
-            "semgrepSync.dependabot.enabled=false",
-            "semgrepSync.dependabot.appId=",
-            "semgrepSync.dependabot.installationId=",
-        ]
-        docs = _render(["semgrepSync.enabled=true", *off, *flag])
+    for profile, on in cases:
+        docs = deploy_documents(profile)
         spec = _one(docs, "CronJob", name)["spec"]["jobTemplate"]["spec"]
         (container,) = spec["template"]["spec"]["containers"]
         tokens = [v for v in container["env"] if v["name"] == "DEPENDABOT_TOKEN"]
@@ -1421,7 +1333,7 @@ def test_deploy_values_turn_dependabot_on():
 
 
 def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name():
-    docs = _render(["semgrepSync.enabled=true", *_DEPENDABOT_ON])
+    docs = deploy_documents("itsaplan_dependabot_credentials")
     roots = "factory-credentials"
     minted = "factory-dependabot-sync-token"
     reader = "factory-dependabot-sync-reader"
@@ -1543,13 +1455,7 @@ def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name()
 
 
 def test_semgrep_sync_key_limit_without_connector():
-    docs = _render(
-        [
-            "semgrepSync.enabled=true",
-            "connector.enabled=false",
-            "reviewer.goalReasons.enabled=false",
-        ]
-    )
+    docs = deploy_documents("itsaplan_semgrep_without_connector")
     bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
     pod = bootstrap["spec"]["template"]["spec"]
     assert pod["initContainers"][0]["name"] == "bootstrap"
@@ -1569,15 +1475,8 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
     ns = "factory-r-homelab"
     reader = "homelab-codex-reader"
     for enabled in (False, True):
-        docs = _render(
-            [
-                "clusterDomain=example.test",
-                "repositories[0].mcpServers[0].name=tracker",
-                f"repositories[0].mcpServers[0].secret={reader}",
-                "repositories[0].mcpServers[0].tools={get_issue,list_issue_activity}",
-            ]
-            if enabled
-            else []
+        docs = deploy_documents(
+            "itsaplan_tracker_reader" if enabled else "itsaplan_enabled"
         )
         scripts = _one(docs, "ConfigMap", "factory-itsaplan-scripts")
         agents = json.loads(scripts["data"]["config.json"])["agents"]

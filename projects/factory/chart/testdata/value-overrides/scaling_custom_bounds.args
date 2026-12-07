@@ -1,0 +1,8 @@
+--set
+agents.codex.autoscaling.enabled=true
+--set
+agents.codex.autoscaling.minReplicas=1
+--set
+agents.codex.autoscaling.spare=0
+--set
+agents.codex.autoscaling.scaleDown.stabilizationSeconds=600

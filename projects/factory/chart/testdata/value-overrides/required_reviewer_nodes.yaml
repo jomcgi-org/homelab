@@ -1,0 +1,4 @@
+agents:
+  reviewer:
+    worker:
+      agentNodes: required

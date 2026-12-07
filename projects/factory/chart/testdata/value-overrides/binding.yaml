@@ -1,0 +1,3 @@
+clusterDomain: example.test
+broker:
+  operatorServiceAccount: factory-operator

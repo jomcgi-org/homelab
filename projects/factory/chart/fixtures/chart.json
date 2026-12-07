@@ -1,0 +1,1864 @@
+[
+  {
+    "args": [["repositories[0].harnessImage="]]
+  },
+  {
+    "args": [
+      [
+        "codexTrial.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repositories[0].codexCodeMode=false",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "codexTrial.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repositories[0].codexCodeMode=true",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {},
+  {
+    "args": [["networkPolicy.t3AteBridge.enabled=false"]]
+  },
+  {
+    "args": [["agents.codex.egress={github-git,workers-ai}"]]
+  },
+  {
+    "args": [["agents.codex.egress={github-git,workers}"]]
+  },
+  {
+    "args": [["kagent.mode=existing", "kagent.enabled=false"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["kagent.enabled=false"]]
+  },
+  {
+    "args": [["itsaplan.enabled=false"]]
+  },
+  {
+    "args": [["kagent.config.server.auth.serviceAccount.authority="]]
+  },
+  {
+    "args": [["providers.openai.kind=x"]]
+  },
+  {
+    "args": [["repositories[0].agent=missing"]]
+  },
+  {
+    "args": [["repositories[0].namespace=kagent"]]
+  },
+  {
+    "args": [["kagent.rbac.namespaces={kagent}"]]
+  },
+  {
+    "args": [["broker.enabled=false"]]
+  },
+  {
+    "args": [["kagent.config.runtimeDefaults.cpu=2"]]
+  },
+  {
+    "args": [["agents.codex.provider=openai"]]
+  },
+  {
+    "args": [["postgres.mode=install"]]
+  },
+  {
+    "args": [
+      [
+        "broker.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "broker.githubApp.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [["broker.enabled=true", "broker.githubApp.enabled=true"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.githubApp.enabled=true"]]
+  },
+  {
+    "args": [["broker.enabled=true"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.enabled=true"]],
+    "kwargs": {
+      "binding": true
+    }
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "broker.claude.modelAllowlist.actor/factory-r-homelab/audit={claude-test-model}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.enabled=true",
+        "broker.claude.enabled=true",
+        "broker.claude.modelAllowlist.actor/homelab-planner/session-*={claude-test-model}"
+      ]
+    ],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.enabled=true", "broker.claude.enabled=true"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.claude.enabled=true"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.config.claude.enabled=true"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.claude.modelAllowlist.actor/ns/*={claude}"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.claude.modelAllowlist.actor/*/session-*={claude}"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.claude.modelAllowlist.actor/ns/session-*-x={claude}"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.claude.modelAllowlist.actor/ns/audit-*={claude}"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.claude.modelAllowlist.actor/ns/name={*}"]],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [
+      [
+        "broker.enabled=true",
+        "repositories[0].name=example",
+        "repositories[0].owner=example",
+        "repositories[0].repo=example",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-example",
+        "repositories[0].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-example}",
+        "kagent.config.runtimeDefaults.cpu=4",
+        "kagent.config.runtimeDefaults.memory=8Gi"
+      ]
+    ],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [
+      ["repositories[0].guardedPush=false", "repositories[0].harnessImage="]
+    ]
+  },
+  {
+    "args": [["repositories[0].toolchain=homelab"]]
+  },
+  {
+    "kwargs": {
+      "variant": "no_toolchain"
+    }
+  },
+  {
+    "args": [["repositories[0].toolchain=unknown"]]
+  },
+  {
+    "args": [["repositories[0].toolchain=homelab", "agents.codex.egress={}"]]
+  },
+  {
+    "args": [
+      ["workers.image=ghcr.io/kagent-dev/substrate/ateworker-gvisor:latest"]
+    ]
+  },
+  {
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [["broker.operatorServiceAccount="]]
+  },
+  {
+    "args": [
+      [
+        "broker.operatorServiceAccount=factory-operator",
+        "broker.adminSubjects={system:serviceaccount:factory:factory-operator}"
+      ]
+    ]
+  },
+  {
+    "args": [["broker.operatorServiceAccount=default"]]
+  },
+  {
+    "args": [["broker.operatorServiceAccount=factory-broker"]]
+  },
+  {
+    "args": [["broker.operatorServiceAccount=factory-connector"]]
+  },
+  {
+    "args": [["broker.operatorServiceAccount=factory-itsaplan-bootstrap"]]
+  },
+  {
+    "args": [["substrate.credentialProvider.secretReaderBinding=false"]]
+  },
+  {
+    "kwargs": {
+      "variant": "no_memory"
+    }
+  },
+  {
+    "args": [
+      [
+        "repositories[0].memory.url=https://memory.example/mcp/homelab/",
+        "repositories[0].memory.secret=hindsight-mcp",
+        "repositories[0].memory.tools={recall}",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].memory.url=https://memory.example/mcp/homelab/",
+        "repositories[0].memory.secret=hindsight-mcp",
+        "repositories[0].memory.tools={recall}",
+        "repositories[0].harnessImage=",
+        "repositories[0].memory.tools={recall,reflect}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].memory.url=https://memory.example/mcp/homelab/",
+        "repositories[0].memory.secret=hindsight-mcp",
+        "repositories[0].memory.tools={recall}",
+        "repositories[0].harnessImage=",
+        "reviewer.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "string:discord.bridge.policy.guilds.123.channels={456}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.bridge.enforceAgentPath=false"
+      ]
+    ]
+  },
+  {
+    "args": [["discord.bridge.enabled=true"]]
+  },
+  {
+    "args": [["discord.agent.enabled=true"]]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.agent.namespace=factory-discord",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.agent.namespace=kagent",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,kagent}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.agent.namespace=factory",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "discord.agent.resources.memory=1Gi"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "discord.bridge.policy.guilds.123.channels={1234567890123456789}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.backfill.enabled=true",
+        "discord.backfill.interval=3h",
+        "discord.backfill.rate=0.5"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "discord.backfill.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "string:discord.operator.channels={457}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "string:discord.operator.channels={457}",
+        "string:discord.operator.guild=999"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "discord.operator.channels={1234567890123456789}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "discord.operator.channels=null"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "string:discord.operator.channels={457}",
+        "discord.operator.namespace=factory-discord-other"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "string:discord.operator.channels={457}",
+        "discord.operator.namespace=factory-discord-agent"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,factory-discord-operator}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.operator.enabled=true",
+        "string:discord.operator.guild=123",
+        "string:discord.operator.channels={457}",
+        "discord.bridge.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].name=keyed",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://keyed.example.com/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].secret=keyed-token",
+        "discord.serverAgents.homelab.mcpServers[0].tools={read}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.github.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.browser.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.browser.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.browser.enabled=true",
+        "discord.browser.tools={browser_navigate,browser_evaluate}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.serverTools.webSearch.maxUses=5",
+        "discord.serverAgents.homelab.serverTools.webFetch.maxUses=3"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers=null",
+        "discord.serverAgents.homelab.serverTools=null"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.provider=openAI",
+        "discord.serverAgents.homelab.cacheTTL="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].name=memory"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].name=discord_admin"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].name=onboarding"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].name=mcp-scotland"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].name=hermes-x"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[1].secret=x"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers[0].tools=null"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-999}",
+        "string:discord.serverAgents.homelab.guild=999"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.provider=openAI",
+        "discord.serverAgents.homelab.model=deepseek/deepseek-v4.1-flash-1017",
+        "discord.serverAgents.homelab.baseUrl=https://openrouter.ai/api/v1",
+        "discord.serverAgents.homelab.serverTools=null",
+        "discord.serverAgents.homelab.cacheTTL="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.cacheTTL="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.provider=gemini"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.provider=openAI",
+        "discord.serverAgents.homelab.model=deepseek/deepseek-v4.1-flash-1017",
+        "discord.serverAgents.homelab.baseUrl=https://openrouter.ai/api/v1",
+        "discord.serverAgents.homelab.serverTools=null",
+        "discord.serverAgents.homelab.cacheTTL=1h"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.serverAgents.homelab.servers=all",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "string:discord.bridge.policy.guilds.185442367703220224.ingest=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.serverAgents.homelab.servers=all",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "string:discord.bridge.policy.guilds.185442367703220224.ingest=true",
+        "discord.serverAgents.homelab.servers=some"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}"
+      ]
+    ]
+  },
+  {
+    "args": [["discord.serverAgents.homelab.enabled=true"]]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.guild=12345"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.resources.cpu=2"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.llmItemPath="
+      ]
+    ]
+  },
+  {
+    "args": [
+      ["codexAdminRouteEnabled=false", "edge.codexAdminRouteEnabled=false"]
+    ]
+  },
+  {
+    "args": [["codexAdminRouteEnabled=true"]]
+  },
+  {
+    "args": [["edge.codexAdminRouteEnabled=true"]]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].mcpServers[0].name=grafana",
+        "repositories[0].mcpServers[0].url=http://grafana:8000/mcp",
+        "repositories[0].mcpServers[0].secret=grafana-mcp",
+        "repositories[0].mcpServers[0].tools={query_prometheus,search_dashboards}"
+      ]
+    ]
+  },
+  {
+    "kwargs": {
+      "variant": "generic_memory"
+    }
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.artifacts.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.artifacts.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.artifacts.enabled=true",
+        "discord.serverAgents.homelab.route=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.artifacts.enabled=true",
+        "discord.notes.enabled=false",
+        "discord.requests.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.notes.viewer.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.serverAgents.homelab.serverTools.codeExecution=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.serverAgents.homelab.serverTools.codeExecution=true",
+        "discord.serverAgents.homelab.mcpServers=null"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.serverAgents.homelab.serverTools.codeExecution=true",
+        "discord.serverAgents.homelab.mcpServers={}",
+        "discord.serverAgents.homelab.mcpServers[0].name=notes",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://notes.example/notes/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].actorJwt.audiences={bosun-artifacts}",
+        "discord.serverAgents.homelab.mcpServers[0].tools={notes_list,notes_read}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.serverAgents.homelab.serverTools.codeExecution=true",
+        "discord.serverAgents.homelab.mcpServers={}",
+        "discord.serverAgents.homelab.mcpServers[0].name=notes",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://notes.example/notes/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].actorJwt.audiences={bosun-artifacts}",
+        "discord.serverAgents.homelab.mcpServers[0].tools={notes_list,notes_read}",
+        "discord.serverAgents.homelab.memory="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers={}",
+        "discord.serverAgents.homelab.mcpServers[0].name=notes",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://notes.example/notes/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].actorJwt.audiences={bosun-artifacts}",
+        "discord.serverAgents.homelab.mcpServers[0].tools={notes_read,memory_read}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers={}",
+        "discord.serverAgents.homelab.mcpServers[0].name=notes",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://notes.example/notes/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].actorJwt.audiences={bosun-artifacts}",
+        "discord.serverAgents.homelab.mcpServers[0].tools={notes_read,memory_write}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers={}",
+        "discord.serverAgents.homelab.mcpServers[0].name=notes",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://notes.example/notes/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].actorJwt.audiences={bosun-artifacts}",
+        "discord.serverAgents.homelab.mcpServers[0].tools={notes_read,handoff_read}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.mcpServers={}",
+        "discord.serverAgents.homelab.mcpServers[0].name=notes",
+        "discord.serverAgents.homelab.mcpServers[0].url=https://notes.example/notes/mcp",
+        "discord.serverAgents.homelab.mcpServers[0].actorJwt.audiences={bosun-artifacts}",
+        "discord.serverAgents.homelab.mcpServers[0].tools={notes_read,handoff_write}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.memory=github"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.archive.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.archive.enabled=true",
+        "discord.archive.purge={999999999999999999}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.requests.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.requests.enabled=true",
+        "discord.requests.assignee=",
+        "discord.requests.decisions=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.requests.enabled=true",
+        "discord.requests.assignee=joe"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "discord.requests.enabled=true",
+        "discord.requests.decisions=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe,factory-discord}",
+        "discord.serverAgents.unsafe.namespace=discord-1501965852042330302"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe,factory-discord}",
+        "discord.serverAgents.unsafe.namespace=factory-r-homelab"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe,factory-discord}",
+        "discord.serverAgents.unsafe.namespace=factory-discord"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe,factory-discord}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom=",
+        "discord.serverAgents.unsafe.route=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom=",
+        "discord.serverAgents.unsafe.memory=notes"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom=",
+        "discord.serverAgents.unsafe.serverTools.codeExecution=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom=",
+        "discord.serverAgents.unsafe.mcpServers[0].name=notes",
+        "discord.serverAgents.unsafe.mcpServers[0].url=http://x",
+        "discord.serverAgents.unsafe.mcpServers[0].tools={notes_list}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "discord.serverAgents.homelab.toolsFrom=unsafe"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "discord.serverAgents.homelab.mcpServers[{next_server}].name=requests",
+        "discord.serverAgents.homelab.mcpServers[{next_server}].url=https://bosun-requests.example/mcp",
+        "discord.serverAgents.homelab.mcpServers[{next_server}].tools={create_request}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom=",
+        "discord.serverAgents.unsafe.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "string:discord.serverAgents.unsafe.toolsFrom=",
+        "discord.bridge.policy.users=all"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.bridge.enabled=true",
+        "discord.agent.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "observe.enabled=true",
+        "observe.factoryAgents.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.bridge.enabled=true",
+        "discord.agent.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "observe.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "repositories[0].ciLog=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "repositories[0].ciLog=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.buildbuddy.enabled=true",
+        "connector.buildbuddy.host="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "observe.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.sql.databases={factory_connector,itsaplan}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.sql.databases={factory_connector,factory_discord_archive}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.bridge.enforceAgentPath=true",
+        "discord.bridge.policy.users=operator",
+        "string:discord.bridge.policy.guilds.1501965852042330302.ingest=true",
+        "discord.serverAgents.unsafe.enabled=true",
+        "discord.unsafe.enabled=true",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-unsafe}",
+        "discord.serverAgents.homelab.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302,discord-unsafe}",
+        "observe.enabled=true",
+        "observe.namespaces={factory,discord-unsafe}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "discord.serverAgents.homelab.mcpServers[{next_server}].name=observe",
+        "discord.serverAgents.homelab.mcpServers[{next_server}].url=https://example.org/mcp",
+        "discord.serverAgents.homelab.mcpServers[{next_server}].tools={metrics}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "githubReceiver.enabled=true",
+        "githubReceiver.webhookItem=example",
+        "string:githubReceiver.repositoryIds[0]=123",
+        "githubReceiver.image.digest=sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "githubReceiver.enabled=true",
+        "githubReceiver.webhookItem=example",
+        "string:githubReceiver.repositoryIds[0]=123"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "githubReceiver.enabled=true",
+        "githubReceiver.reviewSigningItem=example",
+        "githubReceiver.webhookItem=example",
+        "string:githubReceiver.repositoryIds[0]=123"
+      ]
+    ]
+  },
+  {
+    "kwargs": {
+      "variant": "numeric_ids"
+    }
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.hindsightRecall=true",
+        "discord.serverAgents.homelab.servers=all"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "discord.serverAgents.homelab.hindsightRecall=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      ["coderExplorer.enabled=true", "coderExplorer.url=https://relay.test/v1"]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent}",
+        "string:discord.bridge.policy.guilds.123.channels={456}",
+        "discord.bridge.escalationButtons=true"
+      ]
+    ]
+  },
+  {
+    "args": [["homelabGitToken.injectable=false"]]
+  },
+  {
+    "args": [["homelabGitToken.injectable=true"]]
+  },
+  {
+    "args": [
+      [
+        "homelabGitToken.injectable=false",
+        "homelabGitToken.enabled=true",
+        "broker.githubApp.itemPath={test_item}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "homelabGitToken.injectable=true",
+        "homelabGitToken.enabled=true",
+        "broker.githubApp.itemPath={test_item}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.traces.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "discord.serverAgents.homelab.enabled=true",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,discord-1501965852042330302}",
+        "discord.hermesImage.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-discord-agent,discord-1501965852042330302}",
+        "discord.agent.enabled=true",
+        "discord.bridge.enabled=true",
+        "discord.serverAgents.homelab.route=true",
+        "observe.enabled=true",
+        "observe.traces.enabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "broker.claude.apiKeyItemPath=example-item-reference",
+        "broker.claude.provisionApiKey=false",
+        "broker.claude.apiKeyMode=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "broker.claude.apiKeyItemPath=example-item-reference",
+        "broker.claude.provisionApiKey=true",
+        "broker.claude.apiKeyMode=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "broker.claude.apiKeyItemPath=example-item-reference",
+        "broker.claude.provisionApiKey=false",
+        "broker.claude.apiKeyMode=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "broker.claude.apiKeyItemPath=example-item-reference",
+        "broker.claude.provisionApiKey=true",
+        "broker.claude.apiKeyMode=true"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.enabled=true",
+        "broker.claude.enabled=true",
+        "broker.claude.shedOnWarningAtespaces={factory-*}"
+      ]
+    ],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [
+      [
+        "broker.enabled=true",
+        "broker.claude.enabled=true",
+        "broker.claude.shedOnWarningAtespaces={actor/factory-intsec}"
+      ]
+    ],
+    "kwargs": {
+      "binding": false
+    }
+  },
+  {
+    "args": [
+      [
+        "broker.enabled=true",
+        "broker.claude.enabled=true",
+        "broker.claude.shedOnWarningAtespaces={factory-r-homelab-review,factory-intsec}"
+      ]
+    ],
+    "kwargs": {
+      "binding": false
+    }
+  }
+]

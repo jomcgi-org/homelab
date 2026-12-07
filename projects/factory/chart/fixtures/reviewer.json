@@ -1,0 +1,678 @@
+[
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "repositories[0].toolchain=homelab"
+      ]
+    ]
+  },
+  {},
+  {
+    "args": [["agents.reviewer.egress={github-git,workers-ai}"]]
+  },
+  {
+    "kwargs": {
+      "enable": false
+    }
+  },
+  {
+    "kwargs": {
+      "enable": false,
+      "variant": "without_reviewer"
+    }
+  },
+  {
+    "args": [["reviewer.commentAuthor="]]
+  },
+  {
+    "args": [["reviewer.commentAuthor=jomcgi-factory-review[bot]"]]
+  },
+  {
+    "args": [["reviewer.commentContentsWrite=false"]]
+  },
+  {
+    "args": [["reviewer.commentContentsWrite=true"]]
+  },
+  {
+    "args": [["reviewer.reuseUnchangedTree=false"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.image.digest=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "reviewer.modelChecks=false"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.goalAudit.storage=mirror"]]
+  },
+  {
+    "args": [["reviewer.intervals.poll=10s"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.image.digest=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "reviewer.goalAudit.storage=mirror"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.goalAudit.storage=local"]]
+  },
+  {
+    "args": [["reviewer.goalAudit.storage=nfs"]]
+  },
+  {
+    "args": [["reviewer.goalAudit.bucket=elsewhere"]]
+  },
+  {
+    "args": [
+      [
+        "itsaplan.bootstrap.agents[0].username=factory-reviewer",
+        "itsaplan.bootstrap.agents[0].name=Impostor"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=",
+        "reviewer.modelChecks=false",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "reviewer.harnessImage=",
+        "reviewer.modelChecks=false",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [["repositories[0].harnessImage="]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=ghcr.io/example/ordinary-harness@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=",
+        "reviewer.mandolineCallBudget=3",
+        "reviewer.modelChecks=false",
+        "reviewer.modelVerifierImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=ghcr.io/example/reviewer@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reviewer.mandolineCallBudget=3",
+        "reviewer.modelChecks=true",
+        "reviewer.modelVerifierImage=ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reviewer.mandolineCallBudget=3",
+        "reviewer.modelChecks=true",
+        "reviewer.modelVerifierImage=ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].harnessImage=ghcr.io/example/ordinary-harness@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "repositories[0].guardedPush=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].harnessImage=ghcr.io/example/ordinary-harness@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "repositories[0].guardedPush=false",
+        "pushGuard.enabled=true",
+        "pushGuard.image.digest=sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "pushGuard.indexSHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "repositories[0].guardedPush=false"
+      ]
+    ]
+  },
+  {
+    "args": [["repositories[0].guardedPush=true", "pushGuard.enabled=false"]]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "reviewer.harnessImage=",
+        "reviewer.modelChecks=false",
+        "repositories[0].harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "repositories[0].guardedPush=true",
+        "pushGuard.enabled=true",
+        "pushGuard.image.digest=sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "pushGuard.indexSHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].harnessImage=ghcr.io/example/ordinary-harness@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "repositories[0].codexCodeMode=true"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.harnessImage=ghcr.io/x/y:latest"]]
+  },
+  {
+    "args": [["reviewer.harnessImage=ghcr.io/x/y@sha256:abc"]]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].workloadImage=ghcr.io/x/y@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ]
+    ]
+  },
+  {
+    "args": [["repositories[0].harnessImage=ghcr.io/x/y:latest"]]
+  },
+  {
+    "args": [["broker.githubApp.enabled=false", "connector.enabled=false"]]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].guardedPush=false",
+        "repositories[0].harnessImage=",
+        "networkPolicy.cilium=false",
+        "connector.triageDigestWebhook.enabled=false",
+        "pushGuard.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.goalReasons.enabled=true"]]
+  },
+  {
+    "args": [
+      ["reviewer.goalReasons.enabled=true", "networkPolicy.cilium=false"]
+    ]
+  },
+  {
+    "args": [["reviewer.goalReasons.enabled=true", "connector.enabled=false"]]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "itsaplan.enabled=false",
+        "broker.namespace=other-factory",
+        "broker.adminPort=8181",
+        "kagent.namespaceOverride=other-kagent",
+        "kagent.fullnameOverride=other-kagent",
+        "kagent.controller.service.ports.port=8183",
+        "kagent.controller.service.ports.targetPort=8183",
+        "kagent.rbac.namespaces={other-kagent,factory-r-homelab,factory-r-homelab-review}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "reviewer.bindings.homelab.namespace=custom-review",
+        "reviewer.bindings.homelab.requiredChecks[0].name=pr-checks",
+        "reviewer.bindings.homelab.requiredChecks[0].statusCreator=buildbuddy-io[bot]",
+        "reviewer.bindings.homelab.enqueueAuthors=[]",
+        "reviewer.bindings.second.humanApprovers={another-human}",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,custom-review,factory-r-second,factory-r-second-review}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "reviewer.bindings.homelab.namespace=factory-r-second"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "reviewer.bindings.second.namespace=factory-r-homelab-review"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "repositories[0].agent=codex",
+        "kagent.rbac.namespaces={kagent,rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr,short-review}",
+        "pushGuard.enabled=false",
+        "repositories[0].guardedPush=false",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "repositories[0].agent=codex",
+        "kagent.rbac.namespaces={kagent,rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr,short-review}",
+        "pushGuard.enabled=false",
+        "repositories[0].guardedPush=false",
+        "repositories[0].harnessImage=",
+        "reviewer.bindings.homelab.namespace=short-review"
+      ]
+    ]
+  },
+  {
+    "args": [["broker.enabled=false"]]
+  },
+  {
+    "args": [["repositories=null"]]
+  },
+  {
+    "args": [["kagent.config.server.auth.serviceAccount=null"]]
+  },
+  {
+    "args": [["kagent.rbac.namespaces={kagent,factory-r-homelab}"]]
+  },
+  {
+    "args": [["reviewer.bindings.homelab.namespace=factory-r-homelab"]]
+  },
+  {
+    "args": [["reviewer.bindings.homelab.namespace=factory"]]
+  },
+  {
+    "args": [["reviewer.bindings.homelab.namespace=kagent"]]
+  },
+  {
+    "args": [["reviewer.bindings.missing.namespace=review"]]
+  },
+  {
+    "args": [["reviewer.bindings.homelab.kagentAgent=homelab-codex"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.bindings.homelab.requiredChecks=[{\"name\": \"factory review\", \"appId\": 5758326}]"
+      ]
+    ]
+  },
+  {
+    "args": [["agents.reviewer.resources.memory=1Gi"]]
+  },
+  {
+    "args": [["reviewer.commentAuthor=some one"]]
+  },
+  {
+    "args": [["broker.operatorServiceAccount=factory-reviewer"]]
+  },
+  {
+    "args": [
+      [
+        "semgrepSync.enabled=false",
+        "reviewer.semgrep.appId=4746654",
+        "reviewer.semgrep.checkName=semgrep-cloud-platform/scan",
+        "reviewer.semgrep.wait=2m"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "semgrepSync.enabled=false",
+        "reviewer.semgrep.appId=4746654",
+        "reviewer.semgrep.checkName=semgrep-cloud-platform/scan",
+        "reviewer.semgrep.wait=2m",
+        "reviewer.semgrepTriageEnabled=true"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.semgrep.appId=4746654"]]
+  },
+  {
+    "args": [["reviewer.semgrep.checkName=scan"]]
+  },
+  {
+    "args": [["reviewer.semgrep.appId=0", "reviewer.semgrep.checkName=scan"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.semgrep.appId=4746654",
+        "reviewer.semgrep.checkName=scan",
+        "reviewer.semgrep.tokenFile=secret"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.enabled=false",
+        "repositories[0].name=homelab",
+        "repositories[0].owner=jomcgi-org",
+        "repositories[0].repo=homelab",
+        "repositories[0].baseBranch=main",
+        "repositories[0].namespace=factory-r-homelab",
+        "repositories[0].agent=codex",
+        "repositories[1].name=second",
+        "repositories[1].owner=example",
+        "repositories[1].repo=second",
+        "repositories[1].baseBranch=trunk",
+        "repositories[1].namespace=factory-r-second",
+        "repositories[1].agent=codex",
+        "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-second,factory-r-second-review}",
+        "repositories[0].codexCodeMode=true",
+        "codexTrial.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reviewer.harnessImage=",
+        "reviewer.modelChecks=false",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.traceEndpoint=http://collector.example:4317"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.maxRecuts=0"]]
+  },
+  {
+    "args": [["broker.githubApp.appId=5758326"]]
+  },
+  {
+    "args": [["reviewer.githubStateWakeups=false"]]
+  },
+  {
+    "args": [["reviewer.githubStateWakeups=true"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.arbiter={\"enabled\": false, \"kagentNamespace\": \"factory-arbiter\", \"kagentAgent\": \"arbiter\", \"timeout\": \"10m\", \"vetoWindow\": \"24h\", \"overturnThreshold\": 2, \"overturnWindow\": 10, \"proposerLogins\": [\"jomcgi-factory[bot]\"], \"proposerBranchPrefixes\": [\"factory/\"], \"proposerIssueAuthors\": [\"homelab-planner\"]}"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.arbiter.enabled=true"]]
+  },
+  {
+    "args": [["reviewer.arbiter.enabled=true", "arbiter.enabled=false"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.arbiter.overturnThreshold=3",
+        "reviewer.arbiter.overturnWindow=2"
+      ]
+    ]
+  },
+  {
+    "args": [["reviewer.arbiter.overturnThreshold=11"]]
+  },
+  {
+    "args": [["reviewer.arbiter.overturnWindow=1"]]
+  },
+  {
+    "args": [["reviewer.arbiter.model=claude-opus-5-5"]]
+  },
+  {
+    "args": [["reviewer.arbiter.timeout=soon"]]
+  },
+  {
+    "args": [["reviewer.arbiter.overturnThreshold=0"]]
+  },
+  {
+    "args": [["reviewer.arbiter.proposerLogins=[\" \"]"]]
+  },
+  {
+    "args": [["reviewer.modelChecks=true", "reviewer.modelVerifierImage="]]
+  },
+  {
+    "args": [["reviewer.modelChecks=false"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.modelChecks=true",
+        "reviewer.modelVerifierImage=ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ]
+    ]
+  },
+  {
+    "args": [[]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.bindings.homelab.enqueueAuthors=[]",
+        "reviewer.bindings.homelab.requiredChecks[0].name=pr-checks",
+        "reviewer.bindings.homelab.requiredChecks[0].statusCreator=buildbuddy-io[bot]",
+        "reviewer.intervals.poll=10s",
+        "reviewer.intervals.taskPoll=5s",
+        "reviewer.intervals.reissue=20s",
+        "reviewer.intervals.timeout=30m",
+        "reviewer.intervals.retryBackoff=1m",
+        "reviewer.metricsPort=9191"
+      ]
+    ]
+  },
+  {
+    "kwargs": {
+      "variant": "empty_policy"
+    }
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "agents.reviewer.harness=claude",
+        "agents.reviewer.model=claude-sonnet-4-6",
+        "agents.reviewer.effort=high",
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "broker.claude.modelAllowlist.actor/factory-r-homelab-review/session-*={claude-sonnet-4-6}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "agents.reviewer.harness=claude",
+        "agents.reviewer.model=claude-sonnet-4-6",
+        "agents.reviewer.effort=high",
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "broker.claude.modelAllowlist.actor/factory-r-homelab-review/session-*={claude-sonnet-4-6}",
+        "broker.claude.shedOnWarningAtespaces={factory-r-homelab-review}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=false",
+        "agents.reviewer.harness=claude",
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "agents.reviewer.harness=claude",
+        "reviewer.harnessImage="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.claude.enabled=true",
+        "agents.reviewer.harness=claude",
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "agents.reviewer.model=claude-sonnet-4-6"
+      ]
+    ]
+  },
+  {
+    "args": [["agents.reviewer.effort=high"]]
+  },
+  {
+    "args": [
+      [
+        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ]
+    ]
+  }
+]

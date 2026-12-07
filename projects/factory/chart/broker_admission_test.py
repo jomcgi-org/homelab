@@ -1,11 +1,10 @@
 """Check the rendered broker admission policies for FACT-7 and FACT-8."""
 
-import os
 from pathlib import Path
 
 import pytest
 
-from projects.factory.chart.render_helper import render
+from projects.factory.chart.render_helper import rendered_template
 
 
 def test_review_binding_documents_admission_test():
@@ -20,23 +19,7 @@ def test_review_binding_documents_admission_test():
 
 
 def _policy(name):
-    chart = Path(__file__).resolve().parent
-    docs = render(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(chart),
-            "-n",
-            "kagent",
-            "-f",
-            os.environ.get("DEPLOY_VALUES", str(chart.parent / "deploy/values.yaml")),
-            "--set",
-            "broker.operatorServiceAccount=factory-operator",
-            "-s",
-            "templates/broker-admission.yaml",
-        ]
-    )
+    docs = rendered_template("broker-admission", binding=True)
     return {doc["kind"]: doc for doc in docs if doc["metadata"]["name"] == name}
 
 

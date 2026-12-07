@@ -1,0 +1,8 @@
+--set
+discord.explorer.enabled=true
+--set
+discord.explorer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+--set
+discord.explorer.namespace=discord-explorer-2
+--set
+kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review,factory-r-homelab-planner,factory-discord-agent,discord-explorer-2}

@@ -1,12 +1,13 @@
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from projects.factory.chart.render_helper import render
+from projects.factory.chart.render_helper import deploy_documents
 
-CHART = Path(__file__).parent
 PLATFORM = Path("projects/home-cluster/platform")
 NS = "k8s:io.kubernetes.pod.namespace"
 NAME = "app.kubernetes.io/name"
@@ -73,20 +74,7 @@ def broker_ingress_policies(documents):
 
 @pytest.mark.parametrize("leaderboard", [True, False])
 def test_broker_ingress(leaderboard):
-    documents = render(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(CHART),
-            "-n",
-            "kagent",
-            "-f",
-            os.environ.get("DEPLOY_VALUES", str(CHART.parent / "deploy/values.yaml")),
-            "--set",
-            f"leaderboard.enabled={str(leaderboard).lower()}",
-        ]
-    )
+    documents = deploy_documents("leaderboard_on" if leaderboard else "leaderboard_off")
     (policy,) = broker_ingress_policies(documents)
     assert policy["kind"] == "CiliumNetworkPolicy"
     assert policy["metadata"]["namespace"] == "factory"
@@ -112,10 +100,13 @@ def test_broker_ingress(leaderboard):
 
 
 def platform_policies(path):
-    documents = render(
-        [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", str(PLATFORM / path)]
+    result = subprocess.run(
+        [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", str(PLATFORM / path)],
+        check=True,
+        capture_output=True,
+        text=True,
     )
-    return list(broker_ingress_policies(documents))
+    return list(broker_ingress_policies(yaml.safe_load_all(result.stdout)))
 
 
 def assert_no_platform_broker_ingress(resources):

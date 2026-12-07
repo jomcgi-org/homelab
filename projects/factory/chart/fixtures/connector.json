@@ -1,0 +1,456 @@
+[
+  {},
+  {
+    "args": [
+      [
+        "connector.memoryRetainURL=http://memory.example.test:8888/ext/connector/retain"
+      ]
+    ]
+  },
+  {
+    "kwargs": {
+      "enable": false
+    }
+  },
+  {
+    "args": [["connector.triageQueue=-1"]]
+  },
+  {
+    "args": [["connector.triageQueue=20"]]
+  },
+  {
+    "args": [["discord.requests.decisions=false"]]
+  },
+  {
+    "args": [["discord.requests.decisions=true"]]
+  },
+  {
+    "args": [["broker.accounting.secretName="]]
+  },
+  {
+    "kwargs": {
+      "enable": true
+    }
+  },
+  {
+    "args": [["connector.traceEndpoint="]]
+  },
+  {
+    "args": [
+      [
+        "connector.image.digest=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ]
+    ]
+  },
+  {
+    "args": [["broker.githubApp.enabled=false"]]
+  },
+  {
+    "args": [["broker.githubApp.enabled=true"]]
+  },
+  {
+    "args": [
+      [
+        "broker.connectorSubjects={system:serviceaccount:factory:factory-connector}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "kagent.mode=install",
+        "kagent.enabled=true",
+        "kagent.controller.service.ports.port=8083",
+        "kagent.config.server.auth.serviceAccount.authority=kept-controller"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "kagent.mode=install",
+        "kagent.enabled=true",
+        "kagent.controller.service.ports.port=8083",
+        "kagent.config.server.auth.serviceAccount=null"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "kagent.mode=existing",
+        "kagent.enabled=false",
+        "kagent.controller.service.ports.port=8083",
+        "kagent.config.server.auth.serviceAccount.authority=kept-controller"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "kagent.mode=existing",
+        "kagent.enabled=false",
+        "kagent.controller.service.ports.port=8083",
+        "kagent.config.server.auth.serviceAccount=null"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.agents[0].username=task-agent",
+        "connector.agents[0].concurrency=codexWorkers",
+        "agents.codex.concurrency=6"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.agents[0].username=task-agent",
+        "connector.agents[0].concurrency=codexWorkers",
+        "agents.codex.concurrency=9"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.githubApp.enabled=false",
+        "connector.traceEndpoint=http://collector.example:4317"
+      ]
+    ]
+  },
+  {
+    "args": [["itsaplan.enabled=false,reviewer.goalReasons.enabled=false"]]
+  },
+  {
+    "args": [["kagent.config.server.auth.serviceAccount=null"]]
+  },
+  {
+    "args": [["connector.bindings=null"]]
+  },
+  {
+    "args": [
+      [
+        "connector.bindings.other.itsaplanProject=X,connector.bindings.other.agents={task-agent}"
+      ]
+    ]
+  },
+  {
+    "args": [["connector.bindings.homelab.agents={nobody}"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.agents={factory-coordinator}"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.agents={task-agent,homelab-codex}"]]
+  },
+  {
+    "args": [["connector.coordinator=stranger"]]
+  },
+  {
+    "args": [["connector.coordinator=factory-storyboard"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.owner=x"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.maxRebaseRounds=-1"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.maxSplitRounds=-1"]]
+  },
+  {
+    "args": [["connector.bindings.homelab.reviewerCheck.statusCreator=someone"]]
+  },
+  {
+    "args": [["connector.intervals.poll=soon"]]
+  },
+  {
+    "args": [["networkPolicy.connector.namespace=elsewhere"]]
+  },
+  {
+    "args": [
+      ["networkPolicy.connector.matchLabels.app\\.kubernetes\\.io/name=other"]
+    ]
+  },
+  {
+    "args": [
+      [
+        "broker.enabled=false",
+        "discord.operator.enabled=false",
+        "repositories=null",
+        "connector.bindings=null"
+      ]
+    ]
+  },
+  {
+    "args": [["connector.notify.enabled=true"]]
+  },
+  {
+    "args": [["connector.notify.enabled=true", "networkPolicy.cilium=false"]]
+  },
+  {
+    "args": [["connector.notify.enabled=true", "connector.notify.secretName="]]
+  },
+  {
+    "args": [["connector.notify.enabled=true", "connector.notify.itemPath="]]
+  },
+  {
+    "args": [["connector.triageDigestWebhook.enabled=false"]]
+  },
+  {
+    "args": [["connector.triageDigestWebhook.enabled=true"]]
+  },
+  {
+    "args": [
+      [
+        "connector.triageDigestWebhook.enabled=true",
+        "networkPolicy.cilium=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.triageDigestWebhook.enabled=true",
+        "connector.triageDigestWebhook.secretName="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.triageDigestWebhook.enabled=true",
+        "connector.triageDigestWebhook.item="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.alertTickets.enabled=false",
+        "connector.recoveryAutoAttest.enabled=false",
+        "runbookRevert.enabled=false"
+      ]
+    ]
+  },
+  {
+    "args": [
+      ["connector.alertTickets.prometheusURL=http://prometheus.example.com"]
+    ]
+  },
+  {
+    "args": [["connector.fixVerdicts.enabled=false"]]
+  },
+  {
+    "args": [
+      ["connector.alertTickets.enabled=false", "runbookRevert.enabled=false"]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.recoveryAutoAttest.prometheusURL=http://prometheus.example.com"
+      ]
+    ]
+  },
+  {
+    "args": [[]]
+  },
+  {
+    "args": [["connector.sessionMerges.enabled=false"]]
+  },
+  {
+    "args": [["connector.buildbuddy.enabled=false"]]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "connector.buildbuddy.itemPath={chart_default}"
+      ]
+    ]
+  },
+  {
+    "args": [
+      ["connector.buildbuddy.enabled=true", "connector.buildbuddy.host="]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "connector.buildbuddy.itemPath="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.itemPath={chart_default}",
+        "connector.buildbuddy.host="
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "connector.buildbuddy.itemPath={chart_default}",
+        "connector.buildbuddy.host=https://example.buildbuddy.io"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "connector.buildbuddy.itemPath={chart_default}",
+        "connector.buildbuddy.host=example.buildbuddy.io/x"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "connector.buildbuddy.itemPath={chart_default}",
+        "connector.buildbuddy.itemPath=bad-path"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.buildbuddy.enabled=true",
+        "connector.buildbuddy.host=example.buildbuddy.io",
+        "connector.buildbuddy.itemPath={chart_default}",
+        "connector.buildbuddy.key=a b"
+      ]
+    ]
+  },
+  {
+    "args": [["runbookRevert.enabled=true"]]
+  },
+  {
+    "args": [["leaderboard.enabled=true"]]
+  },
+  {
+    "args": [["connector.githubStateWakeups=false"]]
+  },
+  {
+    "args": [["connector.githubStateWakeups=true"]]
+  },
+  {
+    "kwargs": {
+      "schedule": {
+        "name": "delivery-health",
+        "namespace": "homelab:factory",
+        "ceiling": "backlog",
+        "minInterval": "3h",
+        "cooldown": "72h",
+        "perRun": 2,
+        "issueTitle": "Check delivery health",
+        "instructions": "Verify the finding."
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "raw": [
+        "--set",
+        "connector.enabled=false",
+        "--set",
+        "reviewer.goalReasons.enabled=false",
+        "--set",
+        "planner.enabled=false",
+        "--set",
+        "agents.reviewer.harness=codex",
+        "--set",
+        "agents.reviewer.model=gpt-6.2-sol",
+        "--set",
+        "reviewer.harnessImage=",
+        "--set",
+        "broker.claude.enabled=false",
+        "--set",
+        "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
+        "--set",
+        "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}"
+      ]
+    }
+  },
+  {
+    "kwargs": {
+      "raw": [
+        "--set",
+        "connector.enabled=false",
+        "--set",
+        "reviewer.goalReasons.enabled=false",
+        "--set",
+        "planner.enabled=false",
+        "--set",
+        "agents.reviewer.harness=codex",
+        "--set",
+        "agents.reviewer.model=gpt-6.2-sol",
+        "--set",
+        "reviewer.harnessImage=",
+        "--set",
+        "broker.claude.enabled=false",
+        "--set",
+        "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
+        "--set",
+        "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}"
+      ],
+      "without_templates": true
+    }
+  },
+  {
+    "args": [
+      [
+        "connector.bindings.homelab.trustedReviewers={reviewer-bot}",
+        "connector.bindings.homelab.reviewerCheck.name=semgrep",
+        "connector.bindings.homelab.reviewerCheck.appId=12345",
+        "connector.bindings.homelab.maxRebaseRounds=5",
+        "connector.bindings.homelab.stoppedPRGrace=72h",
+        "connector.bindings.homelab.maxSplitRounds=2",
+        "connector.intervals.poll=10s",
+        "connector.intervals.quotaStall=15m",
+        "connector.intervals.progressLease=25m",
+        "connector.intervals.toolLease=90m"
+      ]
+    ]
+  },
+  {
+    "args": [
+      [
+        "connector.fixVerdicts.enabled=false",
+        "repositories[0].guardedPush=false",
+        "repositories[0].harnessImage="
+      ]
+    ]
+  }
+]

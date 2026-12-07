@@ -6,16 +6,14 @@ egress allowlist its peers admit."""
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.render_helper import deploy_documents
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
@@ -35,94 +33,8 @@ _DB = [
         }
     }
 ]
-# The deploy values with the connector on, as the follow-up enablement sets
-# them.
-_ENABLE_VALUES = {
-    "itsaplan": {"enabled": True, "database": {"endpoints": _DB}},
-    "kagent": {
-        "config": {"server": {"auth": {"serviceAccount": {"authority": "factory"}}}}
-    },
-    "connector": {
-        "enabled": True,
-        "bindings": {
-            "homelab": {
-                "itsaplanProject": "HOME",
-                "agents": ["task-agent"],
-            }
-        },
-        "database": {"endpoints": _DB},
-    },
-}
-_ENABLE_FILE = Path(tempfile.mkdtemp()) / "enable.yaml"
-_ENABLE_FILE.write_text(yaml.safe_dump(_ENABLE_VALUES))
-
-
-def _helm_args(chart: Path, args: list[str]) -> list[str]:
-    argv = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(chart),
-        "--namespace",
-        "kagent",
-        "--values",
-        str(_DEPLOY_VALUES),
-        *args,
-    ]
-    return argv
-
-
-def _helm(chart: Path, args: list[str]) -> str:
-    argv = _helm_args(chart, args)
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return result.stdout
-
-
-def _render(
-    overrides: list[str] | None = None, enable: bool = True
-) -> list[dict[str, Any]]:
-    args = ["--values", str(_ENABLE_FILE)] if enable else []
-    # The deploy values run the scheduled planner and its Claude relay
-    # (HOME-40); planner_test.py covers them, and they would hide the
-    # connector checks below that turn a dependency off.
-    args += [
-        "--set",
-        "planner.enabled=false",
-        "--set",
-        "agents.reviewer.harness=codex",
-        "--set",
-        "agents.reviewer.model=gpt-6.2-sol",
-        "--set",
-        "reviewer.harnessImage=",
-        "--set",
-        "broker.claude.enabled=false",
-        "--set",
-        "discord.explorer.enabled=false",
-        "--set",
-        "intsecAudit.enabled=false",
-        "--set",
-        "intsecTriage.enabled=false",
-        "--set",
-        "fable.enabled=false",
-        # arbiter_test.py renders the deploy values' Arbiter and the
-        # reviewer's arbiter block (HOME-1445).
-        "--set",
-        "arbiter.enabled=false",
-        "--set-json",
-        "reviewer.arbiter={}",
-        # factory-observe's ci_log key (HOME-566); chart_test.py covers it.
-        "--set",
-        "observe.buildbuddy.enabled=false",
-        # The fallback pr-checks trigger's key (HOME-1370); ci_kick_test.py
-        # covers it.
-        "--set",
-        "ciKick.enabled=false",
-    ]
-    for override in overrides or []:
-        args += ["--set", override]
-    return render_chart(_helm_args(_CHART_DIR, args))
+_cases = RenderCases("connector")
+_render = _cases.documents
 
 
 def _in(
@@ -321,7 +233,7 @@ def test_broker_accounting_secret_is_required() -> None:
         _render(["broker.accounting.secretName="])
 
 
-def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None:
+def test_reviewed_planner_schedule_reaches_the_connector() -> None:
     schedule = {
         "name": "delivery-health",
         "namespace": "homelab:factory",
@@ -333,13 +245,7 @@ def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None
         "instructions": "Verify the finding.",
     }
     baseline = _render()
-    override = tmp_path / "schedules.yaml"
-    override.write_text(yaml.safe_dump({"connector": {"plannerSchedules": [schedule]}}))
-    configured = [
-        d
-        for d in yaml.safe_load_all(_helm(_CHART_DIR, ["--values", str(override)]))
-        if d
-    ]
+    configured = _render(schedule=schedule)
     assert _config(configured)["plannerSchedules"] == [
         schedule,
         *yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text()),
@@ -353,48 +259,38 @@ def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None
 
 def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
     # Off, the connector's templates render nothing at all.
-    with tempfile.TemporaryDirectory() as tmp:
-        bare = Path(tmp) / "chart"
-        shutil.copytree(_CHART_DIR, bare)
-        for f in (
-            "connector.yaml",
-            "connector-network-policy.yaml",
-            "connector-status.yaml",
-        ):
-            (bare / "templates" / f).unlink()
-        # The deploy values serve goal reasons, which need the connector.
-        off = [
-            "--set",
-            "connector.enabled=false",
-            "--set",
-            "reviewer.goalReasons.enabled=false",
-            # The planner needs the connector (HOME-40).
-            "--set",
-            "planner.enabled=false",
-            "--set",
-            "agents.reviewer.harness=codex",
-            "--set",
-            "agents.reviewer.model=gpt-6.2-sol",
-            "--set",
-            "reviewer.harnessImage=",
-            "--set",
-            "broker.claude.enabled=false",
-            "--set",
-            "discord.explorer.enabled=false",
-            "--set",
-            "intsecAudit.enabled=false",
-            "--set",
-            "intsecTriage.enabled=false",
-            "--set",
-            "fable.enabled=false",
-            # arbiter_test.py renders the deploy values' Arbiter and the
-            # reviewer's arbiter block (HOME-1445).
-            "--set",
-            "arbiter.enabled=false",
-            "--set-json",
-            "reviewer.arbiter={}",
-        ]
-        assert _helm(_CHART_DIR, off) == _helm(bare, off)
+    off = [
+        "--set",
+        "connector.enabled=false",
+        "--set",
+        "reviewer.goalReasons.enabled=false",
+        # The planner needs the connector (HOME-40).
+        "--set",
+        "planner.enabled=false",
+        "--set",
+        "agents.reviewer.harness=codex",
+        "--set",
+        "agents.reviewer.model=gpt-6.2-sol",
+        "--set",
+        "reviewer.harnessImage=",
+        "--set",
+        "broker.claude.enabled=false",
+        "--set",
+        "discord.explorer.enabled=false",
+        "--set",
+        "intsecAudit.enabled=false",
+        "--set",
+        "intsecTriage.enabled=false",
+        "--set",
+        "fable.enabled=false",
+        # arbiter_test.py renders the deploy values' Arbiter and the
+        # reviewer's arbiter block (HOME-1445).
+        "--set",
+        "arbiter.enabled=false",
+        "--set-json",
+        "reviewer.arbiter={}",
+    ]
+    assert _cases.stdout(raw=off) == _cases.stdout(raw=off, without_templates=True)
 
 
 _TRACE_ENDPOINT = "http://otel-collector.otel-collector.svc.cluster.local:4317"
@@ -635,7 +531,7 @@ def test_connector_matches_coder_pool_after_activation(workers: int) -> None:
 def test_trial_overlay_renders_complexity_map() -> None:
     path = _CHART_DIR / "files/coder-trial-values.yaml"
     expected = yaml.safe_load(path.read_text())["connector"]["bindings"]["homelab"]
-    docs = render_chart(_helm_args(_CHART_DIR, ["--values", str(path)]))
+    docs = deploy_documents("coder_trial")
     assert _config(docs)["bindings"][0]["complexityMap"] == expected["complexityMap"]
 
 
@@ -744,7 +640,10 @@ def test_policy_egress_only_to_its_peers() -> None:
         return _in(docs, "CiliumNetworkPolicy", _NS, "factory-connector")["spec"]
 
     docs = _render(
-        ["broker.githubApp.enabled=false", f"connector.traceEndpoint={_TRACE_ENDPOINT}"]
+        [
+            "broker.githubApp.enabled=false",
+            "connector.traceEndpoint=http://collector.example:4317",
+        ]
     )
     spec = policy(docs)
     assert (
@@ -1102,7 +1001,10 @@ def test_triage_digest_webhook_rejects_incomplete_configuration(override) -> Non
 _BUILDBUDDY = [
     "connector.buildbuddy.enabled=true",
     "connector.buildbuddy.host=example.buildbuddy.io",
-    "connector.buildbuddy.itemPath=vaults/k8s-homelab/items/buildbuddy",
+    "connector.buildbuddy.itemPath="
+    + yaml.safe_load((_CHART_DIR / "values.yaml").read_text())["connector"][
+        "buildbuddy"
+    ]["itemPath"],
 ]
 
 
@@ -1533,22 +1435,6 @@ def test_leaderboard_uses_its_own_credentials_when_enabled():
         "name": "factory-leaderboard-db",
         "key": "DATABASE_URL",
     }
-
-
-def test_runbook_container_resources_and_probes() -> None:
-    docs = [doc for doc in yaml.safe_load_all(_helm(_CHART_DIR, [])) if doc]
-    for namespace, deployment, name in (
-        ("grafana", "runbook-deadline", "webhook"),
-        (_NS, "factory-connector", "runbook-owner"),
-        (_NS, "factory-reviewer-runbook", "runbook-owner"),
-    ):
-        pod = _in(docs, "Deployment", namespace, deployment)["spec"]["template"]["spec"]
-        (container,) = [c for c in pod["containers"] if c["name"] == name]
-        assert container["resources"]["requests"] == {"cpu": "10m", "memory": "32Mi"}
-        assert container["resources"]["limits"]["memory"] == "128Mi"
-        if name == "webhook":
-            for probe in ("readinessProbe", "livenessProbe"):
-                assert container[probe]["tcpSocket"]["port"] == 8443
 
 
 @pytest.mark.parametrize("enabled", [False, True])

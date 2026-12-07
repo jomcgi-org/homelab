@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import os
 import runpy
-import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.render_helper import deploy_documents
+from projects.factory.chart.render_helper import deploy_diagnostic
 
 _CHART = Path(__file__).resolve().parent
-_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 module = runpy.run_path(os.getenv("CI_KICK_SCRIPT", _CHART / "files/ci_kick.py"))
 
 REPO = "jomcgi-org/homelab"
@@ -168,22 +167,6 @@ def test_one_failure_does_not_stop_the_rest_and_fails_the_job():
     assert [k["commit_sha"] for k in fake.kicks] == ["b" * 40]
 
 
-def _docs(*sets: str) -> list[dict]:
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-    ]
-    for s in sets:
-        args += ["--set", s]
-    return render_chart(args)
-
-
 def _named(docs, name):
     return [d for d in docs if d["metadata"]["name"].startswith(name)]
 
@@ -191,13 +174,13 @@ def _named(docs, name):
 def test_off_in_chart_defaults_and_on_in_deploy_values():
     values = yaml.safe_load((_CHART / "values.yaml").read_text())
     assert values["ciKick"]["enabled"] is False
-    assert _named(_docs("ciKick.enabled=false"), "factory-ci-kick") == []
-    kinds = sorted(d["kind"] for d in _named(_docs(), "factory-ci-kick"))
+    assert _named(deploy_documents("ci_kick_off"), "factory-ci-kick") == []
+    kinds = sorted(d["kind"] for d in _named(deploy_documents(), "factory-ci-kick"))
     assert kinds == ["CiliumNetworkPolicy", "ConfigMap", "CronJob", "OnePasswordItem"]
 
 
 def test_job_alone_holds_the_key_and_reaches_two_hosts():
-    docs = _docs("ciKick.enabled=true", "connector.buildbuddy.enabled=true")
+    docs = deploy_documents("ci_kick_buildbuddy")
     kinds = {d["kind"]: d for d in _named(docs, "factory-ci-kick")}
     assert set(kinds) == {
         "OnePasswordItem",
@@ -235,24 +218,6 @@ def test_job_alone_holds_the_key_and_reaches_two_hosts():
 
 
 def test_needs_a_buildbuddy_item():
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-        "--set",
-        "ciKick.enabled=true",
-        "--set",
-        "connector.buildbuddy.enabled=false",
-        "--set",
-        "observe.buildbuddy.enabled=false",
-        "--set",
-        "connector.buildbuddy.host=",
-    ]
-    out = subprocess.run(args, check=False, capture_output=True, text=True)
-    assert out.returncode != 0
-    assert "ciKick.enabled needs connector.buildbuddy" in out.stderr
+    assert "ciKick.enabled needs connector.buildbuddy" in deploy_diagnostic(
+        "ci_kick_missing_item"
+    )

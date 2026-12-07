@@ -1,0 +1,54 @@
+[
+  {
+    "kwargs": {
+      "triage": false,
+      "audit": false
+    }
+  },
+  {
+    "kwargs": {
+      "triage": false
+    }
+  },
+  {},
+  {
+    "args": ["intsecTriage.dismissLabel=joe-dismisses"]
+  },
+  {
+    "args": ["intsecAudit.enabled=false"],
+    "kwargs": {
+      "audit": false
+    }
+  },
+  {
+    "args": ["intsecTriage.fixProject=INTSEC"]
+  },
+  {
+    "args": ["intsecTriage.fixProject=OTHER"]
+  },
+  {
+    "args": ["intsecTriage.name=intsec-audit"]
+  },
+  {
+    "args": ["intsecTriage.semgrepSecret="]
+  },
+  {
+    "args": [
+      "itsaplan.bootstrap.agents[0].username=homelab-intsec-fix",
+      "itsaplan.bootstrap.agents[0].name=x"
+    ],
+    "kwargs": {
+      "triage": false,
+      "audit": false
+    }
+  },
+  {
+    "args": ["intsecAudit.workersAI=true"]
+  },
+  {
+    "args": ["intsecTriage.dependabot.enabled=false"]
+  },
+  {
+    "args": ["semgrepSync.dependabot.enabled=false"]
+  }
+]

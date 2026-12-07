@@ -16,21 +16,11 @@ from typing import Any
 import pytest
 import yaml
 
-from projects.factory.chart.render_helper import render as render_chart
+from projects.factory.chart.fixtures.bundle import RenderCases
 
 _CHART = Path(__file__).resolve().parent
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
 _NS = "factory-r-homelab-planner"
-_NAMESPACES = [
-    "kagent",
-    "factory-r-homelab",
-    "factory-r-homelab-review",
-    "factory-discord-agent",
-    "factory-discord-operator",
-    "discord-1501965852042330302",
-    "discord-unsafe",
-    _NS,
-]
 _SCHEDULES = [
     {
         "name": "smoke",
@@ -58,71 +48,7 @@ _SCHEDULES = [
 ]
 
 
-def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict]:
-    args = [
-        os.environ.get("HELM_BIN", "helm"),
-        "template",
-        "factory",
-        str(_CHART),
-        "-n",
-        "kagent",
-        "-f",
-        str(_DEPLOY),
-        # Start from the chart's default Codex fixture and turn Claude on where
-        # needed.
-        "--set",
-        "agents.planner.harness=codex",
-        "--set",
-        "agents.planner.model=gpt-6-astra",
-        "--set",
-        "planner.harnessImage=",
-        "--set",
-        "agents.reviewer.harness=codex",
-        "--set",
-        "agents.reviewer.model=gpt-6.2-sol",
-        "--set",
-        "reviewer.harnessImage=",
-        "--set",
-        "broker.claude.enabled=false",
-        "--set",
-        "discord.explorer.enabled=false",
-        "--set",
-        "intsecAudit.enabled=false",
-        "--set",
-        "intsecTriage.enabled=false",
-        # fable_test.py renders the deploy values' Fable Agent and its
-        # planner Agent entry.
-        "--set",
-        "fable.enabled=false",
-        # arbiter_test.py renders the deploy values' Arbiter and the
-        # reviewer's arbiter block (HOME-1445).
-        "--set",
-        "arbiter.enabled=false",
-        "--set-json",
-        "reviewer.arbiter={}",
-        # --set-json, so a test's own --set-json map replaces it.
-        "--set-json",
-        "connector.plannerAgents=null",
-        # The deploy values give each agent the Workers AI route (HOME-1458);
-        # these tests start from the chart's default egress.
-        "--set-json",
-        'agents.codex.egress=["github-git"]',
-        "--set-json",
-        'agents.planner.egress=["github-git"]',
-        "--set-json",
-        'agents.reviewer.egress=["github-git"]',
-        "--set",
-        f"planner.enabled={str(planner).lower()}",
-    ]
-    # Off, the controller does not watch the planner namespace either.
-    namespaces = _NAMESPACES if planner else [n for n in _NAMESPACES if n != _NS]
-    args += ["--set-json", f"kagent.rbac.namespaces={json.dumps(namespaces)}"]
-    if schedules:
-        args += ["--set-json", f"connector.plannerSchedules={json.dumps(_SCHEDULES)}"]
-    for override in sets:
-        key, value = override.split("=", 1)
-        args += ["--set-json" if value[:1] in '[{"' else "--set", override]
-    return render_chart(args)
+_helm = RenderCases("planner").documents
 
 
 def _in(docs: list[dict], kind: str, ns: str | None, name: str) -> dict[str, Any]:

@@ -1,0 +1,6 @@
+--set
+agents.codex.autoscaling.enabled=true
+--set
+agents.codex.autoscaling.minReplicas=5
+--set
+agents.codex.autoscaling.maxReplicas=3

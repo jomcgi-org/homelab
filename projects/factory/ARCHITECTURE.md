@@ -222,6 +222,12 @@ Agents can run `ci lint`, `ci regen`, `ci ratchet`, `helm template` and scoped
 `python3 -m pytest` checks. PR CI owns BUILD generation and remote tests;
 these local checks do not establish a passing `ci test` or full `ci` run.
 
+Chart value tests read manifests and expected Helm diagnostics from
+`//projects/factory/chart:render_value_tests`. Add a named override under
+`chart/testdata/value-overrides/` or a parameterized case in the suite’s
+`chart/fixtures/<suite>.json`. The matching Python plan builds its Helm
+arguments. Scoped pytest in a source checkout uses the same inputs with local Helm.
+
 ### Additional MCP servers
 
 Each coding repository can set `mcpServers` to a list of objects with `name`,

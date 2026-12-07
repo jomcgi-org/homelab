@@ -1,0 +1,2 @@
+--set-string
+connector.intervals.workerWait=5m

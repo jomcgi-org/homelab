@@ -1,32 +1,13 @@
 """Credential boundaries in the shared repository binding."""
 
-import os
-from pathlib import Path
-
 import pytest
 
-from projects.factory.chart.render_helper import render
+from projects.factory.chart.render_helper import deploy_documents, rendered_template
 
 
 @pytest.fixture(params=["repositories", "reviewer-repositories", "planner"])
 def binding(request):
-    chart = Path(__file__).resolve().parent
-    return render(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(chart),
-            "-n",
-            "kagent",
-            "-f",
-            os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
-            "--set",
-            "clusterDomain=example.test",
-            "--show-only",
-            f"templates/{request.param}.yaml",
-        ]
-    )
+    return rendered_template(request.param, binding=True)
 
 
 def resources(binding, kind):
@@ -114,29 +95,7 @@ def test_rejects_default_token_mount(binding):
 
 
 def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
-    chart = Path(__file__).resolve().parent
-    docs = render(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(chart),
-            "-n",
-            "kagent",
-            "-f",
-            os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
-            "--set",
-            "clusterDomain=example.test",
-            "--set",
-            "factoryRun.enabled=true",
-            "--set",
-            "factoryRun.callers.coders={homelab}",
-            "--set",
-            "factoryRun.callers.reviewers={homelab}",
-            "--set",
-            "factoryRun.callers.planner=true",
-        ]
-    )
+    docs = deploy_documents("factory_run_credentials")
     (dep,) = [
         d
         for d in docs

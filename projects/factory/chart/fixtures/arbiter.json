@@ -1,0 +1,144 @@
+[
+  {
+    "kwargs": {
+      "enabled": false
+    }
+  },
+  {},
+  {
+    "kwargs": {
+      "model": "claude-fable-5-2"
+    }
+  },
+  {
+    "args": ["fable.model=claude-opus-5-5"]
+  },
+  {
+    "args": ["fable.model=claude-sonnet-5-5"]
+  },
+  {
+    "kwargs": {
+      "allowlist": {}
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-arbiter/session-*": [
+          "claude-opus-5-5",
+          "claude-sonnet-5-5"
+        ]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-arbiter/session-*": ["claude-fable-5-2"]
+      }
+    }
+  },
+  {
+    "args": ["arbiter.harnessImage="]
+  },
+  {
+    "args": ["arbiter.harnessImage=ghcr.io/x/claude:latest"]
+  },
+  {
+    "kwargs": {
+      "watch": false
+    }
+  },
+  {
+    "args": ["arbiter.effort=extreme"]
+  },
+  {
+    "args": ["arbiter.namespace=x"]
+  },
+  {
+    "args": ["arbiter.worker.replicas=2"]
+  },
+  {
+    "args": ["arbiter.worker.replicas=0"]
+  },
+  {
+    "args": ["arbiter.worker.replicas=6"]
+  },
+  {
+    "args": ["arbiter.workersAI=true"]
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-arbiter/session-*": ["claude-opus-5-5"],
+        "actor/factory-arbiter/session-x": ["claude-sonnet-5-5"]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-arbiter/session-*": ["claude-opus-5-5"],
+        "actor/factory-arbiter/session-x": [
+          "claude-opus-5-5",
+          "claude-sonnet-5-5"
+        ]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-arbiter/session-*": ["claude-opus-5-5"],
+        "actor/factory-arbiter/session-x": []
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-arbiter/session-*": ["claude-opus-5-5"],
+        "actor/factory-arbiter/session-x": ["claude-opus-5-5"]
+      }
+    }
+  },
+  {
+    "args": [
+      "reviewer.arbiter.enabled=true",
+      "reviewer.arbiter.kagentNamespace=factory-arbiter",
+      "reviewer.arbiter.kagentAgent=arbiter",
+      "reviewer.arbiter.timeout=10m",
+      "reviewer.arbiter.vetoWindow=24h",
+      "reviewer.arbiter.overturnThreshold=2",
+      "reviewer.arbiter.overturnWindow=10",
+      "reviewer.arbiter.proposerLogins={fable-bot}",
+      "reviewer.arbiter.proposerBranchPrefixes={factory/fable-}",
+      "reviewer.arbiter.proposerIssueAuthors={homelab-planner}"
+    ]
+  },
+  {
+    "args": [
+      "reviewer.arbiter.enabled=true",
+      "reviewer.arbiter.proposerIssueAuthors={homelab-planner}"
+    ]
+  },
+  {
+    "args": ["reviewer.arbiter.enabled=true"]
+  },
+  {
+    "args": [
+      "reviewer.arbiter.enabled=true",
+      "reviewer.arbiter.kagentAgent=arbiter",
+      "reviewer.arbiter.overturnWindow=10"
+    ]
+  },
+  {
+    "args": ["connector.holdArbiter.enabled=false"]
+  },
+  {
+    "args": ["connector.holdArbiter.enabled=true"],
+    "kwargs": {
+      "enabled": false
+    }
+  }
+]

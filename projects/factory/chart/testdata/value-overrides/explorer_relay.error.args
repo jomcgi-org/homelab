@@ -1,0 +1,6 @@
+--set
+discord.explorer.enabled=true
+--set
+discord.explorer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+--set
+broker.claude.enabled=false

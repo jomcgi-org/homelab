@@ -1,0 +1,8 @@
+--set
+connector.enabled=false
+--set
+reviewer.goalReasons.enabled=false
+--set
+itsaplan.bootstrap.agents[0].username=factory-tla
+--set
+itsaplan.bootstrap.agents[0].name=x

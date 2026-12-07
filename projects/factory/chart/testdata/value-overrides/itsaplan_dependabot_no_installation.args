@@ -1,0 +1,12 @@
+--set
+semgrepSync.enabled=true
+--set
+semgrepSync.dependabot.enabled=false
+--set
+semgrepSync.dependabot.appId=
+--set
+semgrepSync.dependabot.installationId=
+--set
+semgrepSync.dependabot.enabled=true
+--set
+semgrepSync.dependabot.appId=1234567

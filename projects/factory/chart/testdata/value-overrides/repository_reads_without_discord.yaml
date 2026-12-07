@@ -1,0 +1,11 @@
+observe:
+  repositoryReads:
+    homelab: true
+discord:
+  serverAgents:
+    homelab:
+      enabled: false
+    unsafe:
+      enabled: false
+  unsafe:
+    enabled: false

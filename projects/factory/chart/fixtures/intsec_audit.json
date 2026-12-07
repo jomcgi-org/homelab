@@ -1,0 +1,61 @@
+[
+  {
+    "kwargs": {
+      "enabled": false
+    }
+  },
+  {},
+  {
+    "kwargs": {
+      "allowlist": {}
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-intsec/session-*": [
+          "claude-mythos-5-2",
+          "claude-opus-5-5"
+        ]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-intsec/session-*": ["claude-mythos-5-2"],
+        "actor/discord-explorer/session-*": [
+          "claude-opus-5-5",
+          "claude-mythos-5-2"
+        ]
+      }
+    }
+  },
+  {
+    "args": ["intsecAudit.harnessImage=ghcr.io/x/claude:latest"]
+  },
+  {
+    "args": ["intsecAudit.project=HOME"]
+  },
+  {
+    "args": ["intsecAudit.namespace=discord-explorer"]
+  },
+  {
+    "args": ["intsecAudit.resources.cpu=2"]
+  },
+  {
+    "args": ["broker.claude.enabled=false", "discord.explorer.enabled=false"]
+  },
+  {
+    "args": [
+      "itsaplan.bootstrap.agents[0].username=homelab-intsec",
+      "itsaplan.bootstrap.agents[0].name=x"
+    ],
+    "kwargs": {
+      "enabled": false
+    }
+  },
+  {
+    "args": ["intsecAudit.workersAI=true"]
+  }
+]

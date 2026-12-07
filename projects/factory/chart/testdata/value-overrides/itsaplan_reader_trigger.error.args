@@ -1,0 +1,12 @@
+--set
+connector.enabled=false
+--set
+reviewer.goalReasons.enabled=false
+--set
+itsaplan.bootstrap.agents[0].username=reader
+--set
+itsaplan.bootstrap.agents[0].name=Reader
+--set
+itsaplan.bootstrap.agents[0].readOnly=true
+--set
+itsaplan.bootstrap.agents[0].triggerOnMention=true

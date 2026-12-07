@@ -1,0 +1,2 @@
+--set
+repositories[0].pool=homelab-codex

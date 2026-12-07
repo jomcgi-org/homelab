@@ -1,0 +1,112 @@
+[
+  {
+    "kwargs": {
+      "enabled": false
+    }
+  },
+  {},
+  {
+    "kwargs": {
+      "allowlist": {}
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2", "claude-opus-5-5"]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/discord-explorer/session-*": [
+          "claude-opus-5-5",
+          "claude-fable-5-2"
+        ]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/discord-explorer/session-*": ["claude-opus-5-5"]
+      }
+    }
+  },
+  {
+    "args": ["fable.harnessImage="]
+  },
+  {
+    "args": ["fable.harnessImage=ghcr.io/x/claude:latest"]
+  },
+  {
+    "kwargs": {
+      "watch": false
+    }
+  },
+  {
+    "args": ["fable.namespace=x"]
+  },
+  {
+    "args": ["fable.effort=x"]
+  },
+  {
+    "args": ["fable.workersAI=true"]
+  },
+  {
+    "kwargs": {
+      "arbiter": true
+    }
+  },
+  {
+    "kwargs": {
+      "arbiter": true,
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/factory-arbiter/session-*": ["claude-opus-5-5"],
+        "actor/discord-explorer/session-*": [
+          "claude-opus-5-5",
+          "claude-mythos-5-2"
+        ]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/factory-fable/session-x": ["claude-sonnet-5-5"]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/factory-fable/session-x": [
+          "claude-fable-5-2",
+          "claude-sonnet-5-5"
+        ]
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/factory-fable/session-x": []
+      }
+    }
+  },
+  {
+    "kwargs": {
+      "allowlist": {
+        "actor/factory-fable/session-*": ["claude-fable-5-2"],
+        "actor/factory-fable/session-x": ["claude-fable-5-2"]
+      }
+    }
+  }
+]
