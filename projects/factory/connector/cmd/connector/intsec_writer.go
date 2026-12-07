@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/intsecaudit"
@@ -21,13 +23,8 @@ import (
 // Each service owns one ConfigMap. Callers receive opaque handles for the
 // claim and its individual release, never the map or its resourceVersion.
 type reminderWriterService struct {
-	maps               core.ConfigMapInterface
-	name               string
-	mu                 sync.Mutex
-	owner, reservation string
-	reserve            intsecaudit.ReserveReminder
-	release            func(context.Context) error
-	until              time.Time
+	maps core.ConfigMapInterface
+	name string
 }
 
 func serveReminderWriter(name string) error {
@@ -57,54 +54,18 @@ func (s *reminderWriterService) ServeHTTP(w http.ResponseWriter, r *http.Request
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx := r.Context()
-	var handle string
-	token := r.Header.Get("Authorization")
-	switch r.URL.Path {
-	case "/claim":
-		if s.release != nil && time.Now().Before(s.until) {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		reserve, err := claimReminderWriter(ctx, s.maps, s.name, string(data))
-		if err != nil {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		s.owner = rand.Text()
-		s.reserve = reserve
-		s.release = nil
-		handle = s.owner
-	case "/reserve":
-		if s.reserve == nil || token != "Bearer "+s.owner || s.release != nil {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		bounded, cancel := context.WithTimeout(ctx, kagent.CoderSendTimeout)
-		defer cancel()
-		release, err := s.reserve(bounded, string(data))
-		if err != nil {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		s.release = release
-		s.until = time.Now().Add(kagent.CoderSendTimeout)
-		s.reservation = rand.Text()
-		handle = s.reservation
-	case "/release":
-		if s.release == nil || token != "Bearer "+s.reservation {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		if err := s.release(ctx); err != nil {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		s.release = nil
-	default:
+	if r.URL.Path != "/claim" && r.URL.Path != "/reserve" && r.URL.Path != "/release" {
 		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if r.URL.Path != "/claim" && (!bearer || token == "") {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	handle, err := s.transition(r.Context(), r.URL.Path, token, string(data))
+	if err != nil {
+		w.WriteHeader(http.StatusConflict)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -145,48 +106,67 @@ func remoteReminderWriter(ctx context.Context, url, run string) (intsecaudit.Res
 	}, nil
 }
 
-func claimReminderWriter(ctx context.Context, maps core.ConfigMapInterface, name, runID string) (intsecaudit.ReserveReminder, error) {
-	record, err := maps.Get(ctx, name, metav1.GetOptions{})
+func (s *reminderWriterService) transition(ctx context.Context, path, token, body string) (string, error) {
+	record, err := s.maps.Get(ctx, s.name, metav1.GetOptions{})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	// Once observed, a reservation can remain live for at most the send
-	// timeout. Waiting locally avoids comparing clocks across pods. The
-	// update below still requires the observed resourceVersion.
-	if record.Data["reserved"] == "true" {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(kagent.CoderSendTimeout):
-		}
-	}
-	record.Data = map[string]string{"run": runID, "previousVersion": record.ResourceVersion}
-	record, err = maps.Update(ctx, record, metav1.UpdateOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return func(ctx context.Context, id string) (func(context.Context) error, error) {
-		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > kagent.CoderSendTimeout {
-			return nil, errors.New("reminder send requires a bounded deadline")
-		}
-		next := record.DeepCopy()
-		next.Data["reserved"] = "true"
-		next.Data["messageID"] = id
-		next.Data["previousVersion"] = record.ResourceVersion
-		updated, err := maps.Update(ctx, next, metav1.UpdateOptions{})
-		if err != nil {
-			return nil, err
-		}
-		record = updated
-		return func(ctx context.Context) error {
-			done := updated.DeepCopy()
-			delete(done.Data, "reserved")
-			released, err := maps.Update(ctx, done, metav1.UpdateOptions{})
-			if err == nil {
-				record = released
+	var handle string
+	var signer ed25519.PrivateKey
+	switch path {
+	case "/claim":
+		if record.Data["reserved"] == "true" {
+			// The timestamp only permits an early refusal. Recovery still waits a
+			// full local send timeout and compares the original resourceVersion.
+			until, _ := time.Parse(time.RFC3339Nano, record.Data["reservedUntil"])
+			if time.Now().Before(until) {
+				return "", errors.New("reservation active")
 			}
-			return err
-		}, nil
-	}, nil
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(kagent.CoderSendTimeout):
+			}
+		}
+		handle = rand.Text()
+		sum := sha256.Sum256([]byte(handle))
+		record.Data = map[string]string{"run": body, "ownerHash": hex.EncodeToString(sum[:])}
+	case "/reserve":
+		sum := sha256.Sum256([]byte(token))
+		if record.Data["ownerHash"] != hex.EncodeToString(sum[:]) || record.Data["reserved"] == "true" {
+			return "", errors.New("invalid reminder claim")
+		}
+		record.Data["reserved"] = "true"
+		record.Data["reservedUntil"] = time.Now().Add(kagent.CoderSendTimeout).UTC().Format(time.RFC3339Nano)
+		// Only the verification key survives dispatch. The handle signs
+		// the version assigned by the API, so another replica can release
+		// exactly that reservation without storing a bearer credential.
+		public, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return "", err
+		}
+		signer = private
+		record.Data["releasePublicKey"] = hex.EncodeToString(public)
+		record.Data["messageID"] = body
+	case "/release":
+		key, _ := hex.DecodeString(record.Data["releasePublicKey"])
+		signature, _ := hex.DecodeString(token)
+		if len(key) != ed25519.PublicKeySize || record.Data["reserved"] != "true" || !ed25519.Verify(key, []byte(record.ResourceVersion), signature) {
+			return "", errors.New("stale reminder reservation")
+		}
+		delete(record.Data, "reserved")
+		delete(record.Data, "reservedUntil")
+		delete(record.Data, "releasePublicKey")
+	default:
+		return "", errors.New("unknown writer operation")
+	}
+	record.Data["previousVersion"] = record.ResourceVersion
+	updated, err := s.maps.Update(ctx, record, metav1.UpdateOptions{})
+	if err != nil {
+		return "", err
+	}
+	if path == "/reserve" {
+		handle = hex.EncodeToString(ed25519.Sign(signer, []byte(updated.ResourceVersion)))
+	}
+	return handle, nil
 }

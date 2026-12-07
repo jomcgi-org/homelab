@@ -74,10 +74,22 @@ func (*reminderSession) GetTask(context.Context, kagent.AgentRef, string) (*kage
 	return &kagent.Task{Status: kagent.TaskStatus{State: kagent.StateCompleted}}, nil
 }
 
+// Every request uses a fresh handler, as when a Service routes to a
+// replacement pod. Only the Kubernetes API state survives.
+func writerTestURL(t *testing.T, maps *versionedWriterMap) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		(&reminderWriterService{maps: maps, name: "writer"}).ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
 func TestCompetingWriterFencesReminderResend(t *testing.T) {
 	ctx := context.Background()
 	maps := &versionedWriterMap{current: &v1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "writer", ResourceVersion: "1"}}}
-	record, err := claimReminderWriter(ctx, maps, "writer", "first")
+	url := writerTestURL(t, maps)
+	record, err := remoteReminderWriter(ctx, url, "first")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +103,7 @@ func TestCompetingWriterFencesReminderResend(t *testing.T) {
 	}}
 	guarded := func(sendCtx context.Context, id string) (func(context.Context) error, error) {
 		if session.sends == 2 {
-			if _, err := claimReminderWriter(ctx, maps, "writer", "second"); err != nil {
+			if _, err := remoteReminderWriter(ctx, url, "second"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -102,7 +114,7 @@ func TestCompetingWriterFencesReminderResend(t *testing.T) {
 		// Attempt takeover after the reservation update and before Tasks.Send.
 		contender, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
 		defer cancel()
-		if _, err := claimReminderWriter(contender, maps, "writer", "early"); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := remoteReminderWriter(contender, url, "early"); err == nil {
 			t.Fatalf("takeover during reservation: %v", err)
 		}
 		if maps.current.Data["run"] != "first" || maps.current.Data["messageID"] != id {
@@ -112,7 +124,7 @@ func TestCompetingWriterFencesReminderResend(t *testing.T) {
 	}
 	run := intsecaudit.SessionRun{Sessions: session, Tasks: session, Kind: "audit", RunID: "first", Log: slog.Default(), Now: time.Now, Deadline: time.Now().Add(time.Minute), Poll: time.Millisecond, Followup: func(string) string { return "reminder" }, RecordAttempt: guarded}
 	_, failure := run.Run(ctx, "prompt")
-	if failure != "the reminder attempt could not be recorded" || session.sends != 2 || maps.conflicts != 1 || maps.current.Data["run"] != "second" {
+	if failure != "the reminder attempt could not be recorded" || session.sends != 2 || maps.current.Data["run"] != "second" {
 		t.Fatalf("failure %q, sends %d, conflicts %d, writer %v", failure, session.sends, maps.conflicts, maps.current.Data)
 	}
 }
@@ -125,7 +137,7 @@ func TestReminderReleaseConflictStopsRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			maps := &versionedWriterMap{current: &v1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "writer", ResourceVersion: "1"}}}
-			reserve, err := claimReminderWriter(ctx, maps, "writer", "first")
+			reserve, err := remoteReminderWriter(ctx, writerTestURL(t, maps), "first")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,7 +153,7 @@ func TestReminderReleaseConflictStopsRun(t *testing.T) {
 			}}
 			run := intsecaudit.SessionRun{Sessions: session, Tasks: session, Kind: "audit", RunID: "first", Log: slog.Default(), Now: time.Now, Deadline: time.Now().Add(time.Minute), Poll: time.Millisecond, Followup: func(string) string { return "reminder" }, RecordAttempt: reserve}
 			_, failure := run.Run(ctx, "prompt")
-			if failure != "the reminder reservation could not be released" || session.sends != 2 || maps.conflicts != 1 || maps.current.Data["reserved"] != "true" || maps.current.Data["messageID"] != sentID {
+			if failure != "the reminder reservation could not be released" || session.sends != 2 || maps.current.Data["reserved"] != "true" || maps.current.Data["messageID"] != sentID {
 				t.Fatalf("failure %q, sends %d, conflicts %d, record %v", failure, session.sends, maps.conflicts, maps.current.Data)
 			}
 		})
@@ -152,9 +164,8 @@ func TestRemoteReminderWriterIsolatesClaims(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	maps := &versionedWriterMap{current: &v1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "writer", ResourceVersion: "1"}}}
-	srv := httptest.NewServer(&reminderWriterService{maps: maps, name: "writer"})
-	defer srv.Close()
-	first, err := remoteReminderWriter(ctx, srv.URL, "first")
+	url := writerTestURL(t, maps)
+	first, err := remoteReminderWriter(ctx, url, "first")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,11 +173,11 @@ func TestRemoteReminderWriterIsolatesClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remoteReminderWriter(ctx, srv.URL, "intruder"); err == nil {
+	if _, err := remoteReminderWriter(ctx, url, "intruder"); err == nil {
 		t.Fatal("replaced outstanding reservation")
 	}
 	for _, path := range []string{"/release", "/reserve", "/configmaps/writer"} {
-		resp, err := http.Post(srv.URL+path, "text/plain", strings.NewReader("message"))
+		resp, err := http.Post(url+path, "text/plain", strings.NewReader("message"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +189,7 @@ func TestRemoteReminderWriterIsolatesClaims(t *testing.T) {
 	if err := release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := remoteReminderWriter(ctx, srv.URL, "second"); err != nil {
+	if _, err := remoteReminderWriter(ctx, url, "second"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := first(ctx, "stale"); err == nil {

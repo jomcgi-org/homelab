@@ -212,6 +212,20 @@ def test_the_job_runs_every_15_minutes_with_its_two_itsaplan_keys():
     service_pod = _one(docs, "Deployment", writer, "factory")["spec"]["template"][
         "spec"
     ]
+    service = _one(docs, "Service", writer, "factory")
+    (port,) = service["spec"]["ports"]
+    (writer_container,) = service_pod["containers"]
+    assert writer_container["args"] == ["intsec-writer", writer]
+    assert service["spec"]["selector"] == {"app.kubernetes.io/name": writer}
+    assert writer_container["ports"] == [
+        {"name": port["targetPort"], "containerPort": 8080}
+    ]
+    writer_urls = [
+        entry["value"]
+        for entry in pod["containers"][0]["env"]
+        if entry["name"] == "INTSEC_WRITER_URL"
+    ]
+    assert writer_urls == [f"http://{service['metadata']['name']}:{port['port']}"]
     assert service_pod["serviceAccountName"] == writer
     ingress = _one(docs, "NetworkPolicy", writer, "factory")["spec"]["ingress"]
     assert ingress == [
