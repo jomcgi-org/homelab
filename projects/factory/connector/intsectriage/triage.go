@@ -406,8 +406,11 @@ func triageFollowup(answer string) string {
 func triageLines(answer string) []string {
 	var lines []string
 	for _, l := range strings.Split(answer, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(l), resultPrefix); ok {
+		l = strings.TrimSpace(l)
+		if rest, ok := strings.CutPrefix(l, resultPrefix); ok {
 			lines = append(lines, rest)
+		} else if fields := strings.Fields(l); len(fields) > 0 && fields[0]+" " == resultPrefix {
+			lines = append(lines, "")
 		}
 	}
 	return lines

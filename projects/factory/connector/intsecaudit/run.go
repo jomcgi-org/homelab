@@ -111,7 +111,7 @@ func (j *Job) Run(ctx context.Context) error {
 	for fp := range known {
 		fps = append(fps, fp)
 	}
-	answer, failure, last := j.session(ctx, deadline, j.Config.Prompt(subsystem, cursor.Head, fps))
+	answer, failure, last := j.session(ctx, deadline, subsystem, cursor.Head, j.Config.Prompt(subsystem, cursor.Head, fps))
 	var env *Envelope
 	detail := ""
 	if failure == "" {
@@ -253,11 +253,11 @@ func (j *Job) cursor(ctx context.Context, me string, parent int64) (Cursor, erro
 
 // session runs the audit in a fresh kagent session and returns the final
 // message or a fixed failure text, and the last task it read.
-func (j *Job) session(ctx context.Context, deadline time.Time, prompt string) (string, string, *kagent.Task) {
+func (j *Job) session(ctx context.Context, deadline time.Time, subsystem, base, prompt string) (string, string, *kagent.Task) {
 	return SessionRun{
 		Sessions: j.Sessions, Tasks: j.Tasks,
 		Agent:    kagent.AgentRef{Namespace: j.Config.AgentNamespace, Name: j.Config.AgentName},
-		Followup: auditFollowup, Kind: "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
+		Followup: func(answer string) string { return auditFollowup(answer, subsystem, base) }, Kind: "audit", RunID: j.RunID, Deadline: deadline, Poll: j.Poll, Now: j.Now, Log: j.Log,
 	}.RunTask(ctx, prompt)
 }
 
