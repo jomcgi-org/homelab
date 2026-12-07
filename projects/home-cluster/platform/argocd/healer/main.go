@@ -165,6 +165,15 @@ func checkedSync(path, rev string, a application) (string, error) {
 		return "", fmt.Errorf("multi-source render requires an isolated source copy")
 	}
 	q.Set("revision", rev)
+	if a.Operation != nil {
+		// Resolve the configured target before interrupting an operation. A
+		// replacement across revisions uses a separate recovery procedure.
+		target := a.Spec.Source.TargetRevision
+		if target == "" {
+			target = "HEAD"
+		}
+		q.Set("revision", target)
+	}
 	payload["revision"] = rev
 	// The server resolves the configured targets for automated applications.
 	// Admission checks the resulting operation before the controller can see it.
@@ -173,9 +182,15 @@ func checkedSync(path, rev string, a application) (string, error) {
 		delete(payload, "revision")
 	}
 	payload["infos"] = []map[string]string{{"name": "healer-resource-version", "value": a.Metadata.ResourceVersion}}
-	var render struct{ Manifests []string }
+	var render struct {
+		Revision  string
+		Manifests []string
+	}
 	if err := request("GET", path+"/manifests?"+q.Encode(), "", &render); err != nil {
 		return "", err
+	}
+	if a.Operation != nil && render.Revision != rev {
+		return "", fmt.Errorf("configured target differs from running revision")
 	}
 	if len(render.Manifests) == 0 {
 		return "", fmt.Errorf("empty manifest set")

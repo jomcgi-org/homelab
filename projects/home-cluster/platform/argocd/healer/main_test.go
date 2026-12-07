@@ -35,7 +35,7 @@ func TestSequence(t *testing.T) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
 		body := raw
 		if strings.HasSuffix(r.URL.Path, "/manifests") {
-			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+			body = `{"revision":"abc","manifests":["{\"kind\":\"ConfigMap\"}"]}`
 		}
 		switch r.Method {
 		case "DELETE":
@@ -64,7 +64,7 @@ func TestSequence(t *testing.T) {
 	if err := heal(path, "abc", &a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=HEAD", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
 	}
@@ -151,7 +151,7 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 				body = strings.Replace(body, "Running", "Failed", 1)
 			}
 		case syncAttempt && strings.HasSuffix(r.URL.Path, "/manifests"):
-			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+			body = `{"revision":"abc","manifests":["{\"kind\":\"ConfigMap\"}"]}`
 		case syncAttempt && r.Method == "POST":
 			body = "{}"
 
@@ -261,7 +261,7 @@ func TestTerminationGuard(t *testing.T) {
 		a, raw := stuck(time.Now().Add(-2 * time.Hour))
 		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(r.URL.Path, "/manifests") {
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"manifests":["{\"kind\":\"ConfigMap\"}"]}`))}, nil
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"revision":"abc","manifests":["{\"kind\":\"ConfigMap\"}"]}`))}, nil
 			}
 			if r.Method != "GET" {
 				t.Fatal("unsafe termination", tc)
@@ -301,4 +301,41 @@ func TestRenderFailurePreservesRunningOperation(t *testing.T) {
 	if err := heal(api+"app", "abc", &a, 2); err == nil || err.Error() != "HTTP 503" {
 		t.Fatal(err)
 	}
+}
+
+func TestRunningReplacementWithheld(t *testing.T) {
+	for _, advanced := range []bool{true, false} {
+		a, raw := stuck(time.Now().Add(-2 * time.Hour))
+		terminated := false
+		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			body := raw
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/manifests"):
+				if r.URL.Query().Get("revision") != "HEAD" {
+					t.Fatal(r.URL)
+				}
+				revision := "abc"
+				if advanced {
+					revision = "def"
+				}
+				body = fmt.Sprintf(`{"revision":"%s","manifests":["{\"kind\":\"ConfigMap\"}"]}`, revision)
+			case r.Method == "DELETE":
+				if advanced {
+					t.Fatal("terminated after target advanced")
+				}
+				terminated = true
+			case r.Method == "GET":
+				if terminated {
+					body = strings.Replace(raw, "Running", "Terminating", 1)
+				}
+			default:
+				t.Fatal("replacement submitted", r.Method)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		if err := heal(api+"app", "abc", &a, 2); err == nil || terminated == advanced {
+			t.Fatal(advanced, terminated, err)
+		}
+	}
+	client.Transport = nil
 }
