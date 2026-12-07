@@ -384,6 +384,21 @@ spec:
         request.namespace != 'trips' ||
         (has(object.spec.hostnames) && object.spec.hostnames == ['factory-trips.jomcgi.dev'])
       message: Trips routes must name only factory-trips.jomcgi.dev.
+    - expression: >-
+        request.namespace != 'edge' ||
+        (has(object.spec.hostnames) && size(object.spec.hostnames) > 0 &&
+         object.spec.hostnames.all(h, h in ['factory.jomcgi.dev', 'factory-argocd.jomcgi.dev',
+           'factory-auth.jomcgi.dev', 'factory-trips.jomcgi.dev', 'factory-plan.jomcgi.dev',
+           'factory-grafana.jomcgi.dev', 'factory-runbooks.jomcgi.dev', 'factory-agents.jomcgi.dev',
+           'factory-kube.jomcgi.dev', 'scotland-mcp.jomcgi.dev', 't3.jomcgi.dev', 'home.jomcgi.dev',
+           'artifact.jomcgi.dev', 'notes.jomcgi.dev', 'github-hooks.jomcgi.dev',
+           'friends.jomcgi.dev', 'grimoire.jomcgi.dev']))
+      message: Routes in edge must name only its assigned hostnames.
+    - expression: >-
+        request.namespace != 'grimoire' ||
+        (has(object.spec.hostnames) && size(object.spec.hostnames) > 0 &&
+         object.spec.hostnames.all(h, h == 'grimoire.jomcgi.dev'))
+      message: Routes in grimoire must name only its assigned hostnames.
     # itsaplan's namespace routes its own hostname and nothing else, so a
     # route there cannot take over another application's host.
     - expression: >-
