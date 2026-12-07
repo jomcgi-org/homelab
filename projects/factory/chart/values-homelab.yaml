@@ -625,6 +625,7 @@ connector:
     # "Inputs"). It runs in the 8 odd hours the drift pilots leave free, at
     # minute 35 as the other pilots do: every 2 or 4 hours.
     - name: delivery-metrics
+      initialDecay: true
       namespace: homelab:metrics
       ceiling: delegate
       # Under the shortest (2 h) cron gap, as for triage.

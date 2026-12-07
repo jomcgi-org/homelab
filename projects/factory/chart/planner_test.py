@@ -556,6 +556,7 @@ def test_deploy_delivery_metrics_schedule_gets_its_input() -> None:
     docs = _helm("connector.plannerSchedules=" + json.dumps([metrics]))
     (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
     assert schedule["inputs"] == ["delivery-metrics"]
+    assert schedule["initialDecay"] is True
     assert schedule["ceiling"] == "delegate"
     assert schedule["cron"] == "35 1,5,7,11,13,17,19,23 * * *"
     # Its own caps: 5 a run at 8 runs a day (HOME-1184).

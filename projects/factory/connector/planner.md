@@ -160,12 +160,11 @@ Migration `HOME-1176_planner_decay_pilots` enabled decay for the three pilots
 and reset the delivery-health breaker
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-993#comment-18623)).
 Migration `HOME-1634_planner_breaker_recovery` did the same for `triage`
-and `delivery-metrics`, whose breakers stayed open for over 30 hours
-until 2026-12-04, and reset both breakers once. This upgrade requires the decay column and
-an existing schedule row. On a fresh database, migrations run before the
-first schedule sync. The reviewed schedule can set `initialDecay: true` to enable
-decay on that first insert. Delivery-metrics currently omits the setting,
-so its first insert uses false. Resync and connector rollback preserve stored decay settings.
+and `delivery-metrics` and reset both breakers once. The migration requires
+the decay column and existing schedule rows. On a fresh database, migrations
+run before the first schedule sync. The delivery-metrics schedule sets
+`initialDecay: true`, so its first insert enables decay. Resync and connector
+rollback preserve stored decay settings.
 FactoryPlannerBreakerOpen fires only for a breaker open for 24 hours. The
 rule reads the gauge over 20 minutes, so a connector rollout does not
 restart the wait.
