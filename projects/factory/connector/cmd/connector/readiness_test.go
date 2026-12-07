@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -190,4 +191,74 @@ func TestStartupFailureBeforeHandoff(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDrainRoutesCLIRequiresIdleWriter(t *testing.T) {
+	binary := os.Getenv("CONNECTOR_BIN")
+	if binary == "" {
+		t.Skip("connector binary supplied by Bazel")
+	}
+	if !filepath.IsAbs(binary) {
+		binary = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), binary)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dsn := pgtest.NewDB(t)
+	t.Setenv("FACTORY_CONNECTOR_DATABASE_URL", dsn)
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	defer st.WriterDB.Close()
+	b := store.Binding{Name: "homelab", Owner: "org", Repo: "repo", BaseBranch: "main", ItsaplanProject: "HL", KagentNamespace: "factory-r-homelab", KagentAgent: "homelab-codex"}
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: 1, AgentKey: "coder", IssueID: 12, IssueKey: "HL-12", Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ResolveWorkItem(ctx, 1, store.NewWorkItem{Binding: b, IssueID: 12, IssueKey: "HL-12", AgentKey: "coder"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRunState(ctx, st.DB, 1, store.RunClosed, "finished"); err != nil {
+		t.Fatal(err)
+	}
+	b.KagentAgent = "factory-agents"
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := st.TryAcquireWriter(ctx, "connector")
+	if err != nil || writer == nil {
+		t.Fatalf("acquire connector writer: %v", err)
+	}
+	defer writer.Release()
+
+	drain := func() ([]byte, error) {
+		return exec.CommandContext(ctx, binary, "drain-routes", "homelab-codex").CombinedOutput()
+	}
+	checkRoute := func(want string) {
+		t.Helper()
+		item, err := st.WorkItemByIssue(ctx, 12)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.KagentAgent != want {
+			t.Fatalf("stored route = %q, want %q", item.KagentAgent, want)
+		}
+	}
+	output, err := drain()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(output), "stop the connector writer before draining stored routes") {
+		t.Fatalf("drain with writer: %v, %s", err, output)
+	}
+	checkRoute("homelab-codex")
+	if err := writer.Check(ctx); err != nil {
+		t.Fatalf("connector lost its lock: %v", err)
+	}
+	writer.Release()
+	if output, err := drain(); err != nil || !strings.Contains(string(output), "moved 1 stored coder routes") {
+		t.Fatalf("drain after writer release: %v, %s", err, output)
+	}
+	checkRoute("factory-agents")
 }

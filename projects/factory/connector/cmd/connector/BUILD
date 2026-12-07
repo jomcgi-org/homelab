@@ -76,11 +76,15 @@ go_test(
         "runbook_test.go",
     ],
     data = [
+        ":connector",
         "@postgres_test//:postgres",
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
     embed = [":connector_lib"],
-    env = {"PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)"},
+    env = {
+        "CONNECTOR_BIN": "$(rootpath :connector)",
+        "PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)",
+    },
     deps = [
         "//projects/factory/connector/config",
         "//projects/factory/connector/internal/pgtest",
