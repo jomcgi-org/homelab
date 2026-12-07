@@ -524,6 +524,7 @@ def test_backup_plugin(provisioning):
     (plugin,) = cluster["plugins"]
     store = api.store
     assert plugin["name"] == "barman-cloud.cloudnative-pg.io"
+    assert plugin["enabled"] is True
     assert plugin["isWALArchiver"] is True
     assert plugin["parameters"] == {
         "barmanObjectName": store["metadata"]["name"],
