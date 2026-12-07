@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -669,5 +670,26 @@ func TestUsageRequiresActiveGuidanceSession(t *testing.T) {
 	}
 	if code, _ := call(t, h, "Bearer x", body); code != http.StatusForbidden || len(api.paths) != 1 {
 		t.Fatal(code, api.paths)
+	}
+}
+
+func TestGuidanceAdmissionLookupFailure(t *testing.T) {
+	owner, observer := triageDB(t)
+	if _, err := owner.Exec("DROP FUNCTION public.active_tool_guidance_session(text)"); err != nil {
+		t.Fatal(err)
+	}
+	r, api := newReader(t, nil)
+	var logs strings.Builder
+	h := &Handler{Reader: r, Log: slog.New(slog.NewTextHandler(&logs, nil)), GuidanceOnly: true, Verifier: fakeVerifier{actor: "session-private", atespace: "factory-r-homelab-review"}}
+	for _, db := range []*sql.DB{nil, observer} {
+		r.DB = db
+		logs.Reset()
+		status, _ := call(t, h, "Bearer private-token", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"metrics","arguments":{"query":"factory_mandoline_calls_total"}}}`)
+		if status != http.StatusServiceUnavailable || len(api.paths) != 0 {
+			t.Fatal(status, api.paths)
+		}
+		if !strings.Contains(logs.String(), "guidance admission lookup failed") || strings.Contains(logs.String(), "private") || strings.Contains(logs.String(), "active_tool_guidance_session") {
+			t.Fatal("expected a sanitized admission error")
+		}
 	}
 }
