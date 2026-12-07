@@ -57,7 +57,28 @@ def test_service_checks_immutable_base_history(tmp_path, monkeypatch):
     parent = git("rev-parse", "HEAD^")
     repo = "example/repo"
     mirror = tmp_path / hashlib.sha256(repo.encode()).hexdigest()
-    git("clone", "--bare", str(source), str(mirror))
+    git("init", "--bare", str(mirror))
+
+    # Exercise the real fetch transport on a cold cache and on the next base.
+    def cached(*args):
+        return subprocess.check_output(
+            ["git", "--git-dir", str(mirror), *args], text=True
+        ).strip()
+
+    cached(
+        "config",
+        "url." + source.as_uri() + ".insteadOf",
+        "https://github.com/" + repo + ".git",
+    )
+    assert not verify_repository(repo, parent, merge, "NEW", tmp_path)
+    assert cached("rev-parse", "refs/row-history/base") == parent
+    partial = mirror / "objects/pack/tmp_pack_interrupted"
+    partial.write_bytes(b"incomplete")
+    ref_lock = mirror / "refs/row-history/base.lock"
+    ref_lock.touch()
     assert not verify_repository(repo, merge, merge, "RETIRED", tmp_path)
+    assert cached("rev-parse", "refs/row-history/base") == merge
+    assert not partial.exists()
+    assert not ref_lock.exists()
     assert verify_repository(repo, merge, merge, "NEW", tmp_path)
     assert not verify_repository(repo, parent, merge, "NEW", tmp_path)

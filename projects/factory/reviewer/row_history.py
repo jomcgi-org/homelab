@@ -82,6 +82,12 @@ def verify_repository(
     with (cache / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         os.chdir(cache)
+        # All cache writers hold this lock, including synchronous Git
+        # maintenance. A killed fetch can leave an unfinished pack or ref.
+        ref = "refs/row-history/base"
+        for partial in (cache / "objects/pack").glob("tmp_*"):
+            partial.unlink()
+        (cache / (ref + ".lock")).unlink(missing_ok=True)
         receipt = (
             cache
             / hashlib.sha256(json.dumps([base, merge, row_id]).encode()).hexdigest()
@@ -93,12 +99,19 @@ def verify_repository(
             ["git", "cat-file", "-e", base + "^{commit}"], stderr=subprocess.DEVNULL
         ).returncode:
             git(
+                "-c",
+                "gc.autoDetach=false",
+                "-c",
+                "maintenance.autoDetach=false",
                 "fetch",
                 "--quiet",
                 "--no-tags",
                 "https://github.com/" + repo + ".git",
-                base,
+                "+" + base + ":" + ref,
             )
+        elif subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode:
+            # Give existing objects a negotiation tip on the first cache hit.
+            git("update-ref", ref, base)
         if merge.encode() not in git("rev-list", "--first-parent", base).splitlines():
             return False
         if not first_introduction(merge, row_id):
