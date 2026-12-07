@@ -3,6 +3,7 @@ package dispatch_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -602,5 +603,34 @@ func TestBeforeSendGoalReplyClearsWakeForRetry(t *testing.T) {
 	var retryable, pending bool
 	if err := v.st.DB.QueryRow(`SELECT abandoned_at IS NULL AND send_started_at IS NULL AND tries > 0, EXISTS(SELECT FROM goal_reply_wake WHERE pr=1) FROM outbox WHERE dedupe_key=$1`, key).Scan(&retryable, &pending); err != nil || !retryable || pending {
 		t.Fatalf("before send: retryable=%v pending=%v err=%v", retryable, pending, err)
+	}
+}
+
+func TestPollRetiresObsoleteGoalReplyWake(t *testing.T) {
+	for _, change := range []string{"closed", "new head"} {
+		t.Run(change, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			key := fmt.Sprintf("comment/goal-reply/%d/1/sha-1/42", v.work(101).ID)
+			if err := v.st.Enqueue(v.ctx, v.st.DB, "comment", key, 0, "", map[string]any{"issueId": 101, "body": "evidence", "once": true, "goalReplyPR": 1, "goalReplyRepo": "jomcgi-org/homelab"}); err != nil {
+				t.Fatal(err)
+			}
+			v.tick(v.e)
+			checkWake := func(want bool) {
+				t.Helper()
+				var present bool
+				if err := v.st.DB.QueryRow("SELECT EXISTS(SELECT FROM goal_reply_wake w JOIN outbox o ON w.delivery_id=o.id WHERE o.dedupe_key=$1)", key).Scan(&present); err != nil || present != want {
+					t.Fatalf("wake present = %v, want %v, err = %v", present, want, err)
+				}
+			}
+			checkWake(true)
+			if change == "closed" {
+				v.gh.close(1)
+			} else {
+				v.gh.push("factory/HL-7", "sha-2", "fix(test): update head")
+			}
+			v.poll()
+			checkWake(false)
+		})
 	}
 }
