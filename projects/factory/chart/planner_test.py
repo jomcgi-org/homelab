@@ -68,14 +68,20 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         "kagent",
         "-f",
         str(_DEPLOY),
-        # The deploy values run a Claude planner; these tests start from the
-        # chart's Codex planner and turn Claude on where they need it.
+        # The deploy values run Claude for planner and reviewer; these tests
+        # start from the chart's Codex defaults and turn Claude on where needed.
         "--set",
         "agents.planner.harness=codex",
         "--set",
         "agents.planner.model=gpt-6-astra",
         "--set",
         "planner.harnessImage=",
+        "--set",
+        "agents.reviewer.harness=codex",
+        "--set",
+        "agents.reviewer.model=gpt-6.2-sol",
+        "--set",
+        "reviewer.harnessImage=",
         "--set",
         "broker.claude.enabled=false",
         "--set",

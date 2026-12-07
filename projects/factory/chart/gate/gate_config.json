@@ -135,7 +135,6 @@
           "projects/home-cluster/platform/*/resources/upstream/*.yaml"
         ],
         "humanApprovers": ["jomcgi"],
-        "interdiffAgent": "homelab-reviewer-interdiff",
         "itsaplanProject": "HOME",
         "name": "homelab",
         "owner": "jomcgi-org",

@@ -814,9 +814,11 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
     assert config["claude"] == {
         "enabled": True,
         "tokenFile": "/etc/factory-claude-cvp/token",
+        "shedOnWarningAtespaces": ["factory-r-homelab-review"],
         "modelAllowlist": {
             "actor/factory-r-homelab/audit": ["claude-test-model"],
-            # The deploy values' scheduled planner and memory audit entries.
+            # The deploy values' reviewer, scheduled planner and memory audit entries.
+            "actor/factory-r-homelab-review/session-*": ["claude-opus-5-5"],
             "actor/factory-r-homelab-planner/session-*": ["claude-opus-5-5"],
             "actor/factory-memory-audit/session-*": ["claude-opus-5-5"],
             "actor/storyboard-agent/session-*": ["claude-sonnet-5-5"],
@@ -1564,6 +1566,7 @@ def test_memory_stays_off_the_review_binding() -> None:
     docs = _render(
         [
             *_MEMORY,
+            "broker.claude.enabled=true",
             "reviewer.enabled=true",
             "kagent.rbac.namespaces={kagent,factory-r-homelab,factory-r-homelab-review}",
         ]
@@ -4179,8 +4182,6 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
         + [
             ("factory-memory-audit", "homelab-planner"),
-            # HOME-800: the high-effort interdiff reviewer shares the route.
-            ("factory-r-homelab-review", "homelab-reviewer-interdiff"),
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),
             ("factory-fable", "fable"),

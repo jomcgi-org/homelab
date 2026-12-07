@@ -42,6 +42,7 @@ def check_harness(spec):
     env = {entry["name"]: entry["value"] for entry in entries}
     assert len(env) == len(entries)
     assert set(env) <= {
+        "CLAUDE_CODE_EFFORT_LEVEL",
         "GIT_TERMINAL_PROMPT",
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_KEY_0",
