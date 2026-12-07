@@ -34,6 +34,7 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         ('storyboard_delivery', 'withheld'), ('triage_override', 'withheld'),
         ('storyboard_messages', 'withheld'), ('storyboard_prose_messages', 'withheld'),
         ('storyboard_pull_requests', 'withheld'), ('storyboard_reviews', 'withheld'),
+        ('storyboard_run_usage', 'withheld'),
         -- Discord requests: a request before it is filed has no issue, and
         -- the agent column marks gloves-off rows.
         ('bosun_request', 'withheld'),
@@ -66,7 +67,8 @@ CREATE OR REPLACE FUNCTION public.factory_reader_relations() RETURNS TABLE (reln
         -- fix text with no issue filter.
         ('escape_scan', 'withheld'), ('escaped_defect', 'withheld'),
         -- Free planner text and errors.
-        ('planner_pending', 'withheld'), ('planner_run', 'withheld'), ('planner_tracker_attempt', 'withheld'), ('triage_run', 'withheld'),
+        ('planner_pending', 'withheld'), ('planner_run', 'withheld'),
+        ('planner_tracker_attempt', 'withheld'), ('triage_run', 'withheld'),
         -- Arbiter rulings on coder holds: model reasons and work item IDs
         -- with no issue filter.
         ('hold_ruling', 'withheld'),

@@ -1512,8 +1512,11 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		state = "merged"
 	}
 	if state != "open" || pr.HeadSHA != d.HeadSHA {
-		if _, err := e.st.DB.ExecContext(ctx, `DELETE FROM goal_reply_wake w USING outbox o
-            WHERE w.delivery_id=o.id AND w.pr=$1 AND o.dedupe_key LIKE $2`, pr.Number, goalReplyKey(wi, pr, pr.HeadSHA)+"%"); err != nil {
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM goal_reply_wake w USING outbox o
+            WHERE w.delivery_id=o.id AND w.pr=$1 AND o.dedupe_key LIKE $2`, pr.Number, goalReplyKey(wi, pr, pr.HeadSHA)+"%")
+			return err
+		}); err != nil {
 			return err
 		}
 	}

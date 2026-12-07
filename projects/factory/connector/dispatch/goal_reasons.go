@@ -238,8 +238,11 @@ func (e *Engine) ticketFeedback(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		// The trusted check names the revision it read. A successful
 		// focused scan alone can have skipped an active review.
-		if _, err := e.st.DB.ExecContext(ctx, `DELETE FROM goal_reply_wake w USING outbox o
-            WHERE w.delivery_id=o.id AND w.pr=$1 AND o.dedupe_key=$2`, pr.Number, key); err != nil {
+		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM goal_reply_wake w USING outbox o
+            WHERE w.delivery_id=o.id AND w.pr=$1 AND o.dedupe_key=$2`, pr.Number, key)
+			return err
+		}); err != nil {
 			return false, false, err
 		}
 		if queued {
