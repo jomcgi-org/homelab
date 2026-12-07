@@ -465,7 +465,12 @@ def test_logins_come_from_the_chart():
     pod = grants["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "grimoire-restore"
     container = pod["containers"][0]
-    assert "--file=/scripts/grants.sql" in container["command"]
+    command = container["command"]
+    assert "--single-transaction" in command
+    # The factory's columns come first, so the grants cover them.
+    assert command.index("--file=/scripts/schema.sql") < command.index(
+        "--file=/scripts/grants.sql"
+    )
     env = {item["name"]: item.get("value") for item in container["env"]}
     assert env["PGUSER"] == "grimoire_restore"
 
@@ -626,3 +631,28 @@ def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
     # Nothing else writes.
     for word in ("DELETE", "INSERT", "ALTER", "DROP", "TRUNCATE"):
         assert word not in sql.upper().replace("UPDATE", ""), word
+
+
+def test_the_schema_step_only_adds_the_feedback_tracker_column(rendered):
+    # HOME-1859: filed feedback stores its itsaplan issue. The grants Job adds
+    # the column after every sync; a table a restore has not made is skipped.
+    (script,) = [
+        doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("grimoire-db-setup-")
+    ]
+    code = [
+        line.strip()
+        for line in script["data"]["schema.sql"].splitlines()
+        if line.strip() and not line.strip().startswith("--")
+    ]
+    assert code == [
+        "DO $schema$",
+        "BEGIN",
+        "IF to_regclass('grimoire.feedback') IS NOT NULL THEN",
+        "ALTER TABLE grimoire.feedback ADD COLUMN IF NOT EXISTS tracker_issue_id bigint;",
+        "END IF;",
+        "END",
+        "$schema$;",
+    ]

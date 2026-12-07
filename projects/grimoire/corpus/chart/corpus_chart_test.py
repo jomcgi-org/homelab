@@ -340,9 +340,7 @@ def test_the_second_switch_adds_only_the_route():
         }
     ]
     (rule,) = route["rules"]
-    assert rule["matches"] == [
-        {"path": {"type": "PathPrefix", "value": "/api/grimoire"}}
-    ]
+    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/library"}}]
     assert rule["backendRefs"] == [
         {
             "group": "",

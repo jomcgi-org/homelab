@@ -2,6 +2,16 @@ load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+exports_files(
+    ["files/discovery_candidate.py"],
+    visibility = ["//projects/factory/push-guard:__pkg__"],
+)
+
+exports_files(
+    ["files/push-discovery.json"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+)
+
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
@@ -267,6 +277,7 @@ py_test(
         "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
+        "@nodejs_linux_amd64//:node_bin",
     ] + glob([
         "charts/**",
         "crds/**",
@@ -276,6 +287,7 @@ py_test(
     env = {
         "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [

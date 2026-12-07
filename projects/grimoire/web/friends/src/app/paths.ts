@@ -21,9 +21,9 @@ export const paths = {
 
 /** The gateway serves these itself; they are full page navigations. */
 export const gateway = {
-  signOut: "/grimoire/oauth2/logout",
+  signOut: "/oauth2/logout",
   /** The anonymous landing a single-use link opens; served by the backend. */
-  joinLanding: "/grimoire/join",
+  joinLanding: "/join",
 };
 
 /** The router basename: Vite's base without its trailing slash. */

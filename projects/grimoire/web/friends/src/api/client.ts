@@ -104,7 +104,7 @@ export interface RequestOptions {
 /**
  * One request to this origin, answered with JSON. `api()` is the typed entry
  * for the Grimoire API; call this directly only for the few endpoints outside
- * it (the join landing under /grimoire/join and the account API), from a
+ * it (the join landing under /join and the account API), from a
  * module in src/api.
  */
 export async function requestJson<T>(

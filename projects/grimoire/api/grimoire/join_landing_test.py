@@ -28,14 +28,14 @@ from grimoire.models import AppUser, CampaignJoinLink, CampaignMember
 
 ISSUER = "https://auth.example.test/application/o/grimoire/"
 ORIGIN = "https://friends.example.test"
-JOIN = "/grimoire/join"
-ACCEPT = "/grimoire/join/accept/confirm"
-STATE = "/grimoire/join/accept/state"
+JOIN = "/join"
+ACCEPT = "/join/accept/confirm"
+STATE = "/join/accept/state"
 OTHER_ID = "33333333-3333-4333-8333-333333333333"
 FLOW = "https://auth.jomcgi.dev/if/flow/grimoire-link-enrollment/"
 INDEX = (
     '<!doctype html><html><head><script type="module" crossorigin '
-    'src="/grimoire/assets/index-abc123.js"></script></head>'
+    'src="/assets/index-abc123.js"></script></head>'
     '<body><div id="root"></div></body></html>'
 )
 METADATA_KEYS = {
@@ -208,7 +208,7 @@ def assert_cookie_cleared(response):
     (cookie,) = set_cookies(response)
     assert cookie.startswith((f'{JOIN_COOKIE}="";', f"{JOIN_COOKIE}=;"))
     attributes = {part.strip().lower() for part in cookie.split(";")[1:]}
-    assert {"max-age=0", "path=/grimoire/join", "httponly", "secure"} <= attributes
+    assert {"max-age=0", "path=/join", "httponly", "secure"} <= attributes
     assert "samesite=lax" in attributes
 
 
@@ -220,7 +220,7 @@ def assert_cookie_saved(response, token):
         "httponly",
         "secure",
         "samesite=lax",
-        "path=/grimoire/join",
+        "path=/join",
         "max-age=3600",
     }
 
@@ -284,7 +284,7 @@ def test_landing_is_self_contained_with_a_nonce_only_policy(table):
     assert page.count(f'<script nonce="{nonce}">') == 1
     assert page.count(f'<style nonce="{nonce}">') == 1
     assert page.count("<script") == 1 and page.count("<style") == 1
-    assert 'fetch("/grimoire/join"' in page
+    assert 'fetch("/join"' in page
     assert "Opening your invitation…" in page
 
 
@@ -311,15 +311,15 @@ def test_landing_keeps_the_ids_and_wording_existing_checks_rely_on(table):
         '<dd id="expires"></dd>',
         '<dd id="link-status"></dd>',
         '<div id="actions" hidden>',
-        '<a id="sign-in" class="button" href="/grimoire/join/accept">Sign in to accept</a>',
-        '<form id="enrollment" method="POST" action="/grimoire/join" hidden>',
+        '<a id="sign-in" class="button" href="/join/accept">Sign in to accept</a>',
+        '<form id="enrollment" method="POST" action="/join" hidden>',
         '<input type="hidden" name="action" value="enroll">',
         '<input id="enrollment-invitation" type="hidden" name="invitation_id">',
         "<button>Create account</button>",
         '<input type="hidden" name="action" value="cancel">',
         "<button>Close invitation</button>",
         "<noscript>",
-        '<a href="/grimoire/join">Return to invitation</a>',
+        '<a href="/join">Return to invitation</a>',
     ):
         assert fragment in page, fragment
 
@@ -840,7 +840,7 @@ def test_interrupted_enrollment_keeps_resume_state_and_offers_sign_in(table, pro
     )
     assert response.status_code == 400
     assert "An account may already exist" in response.text
-    assert 'href="/grimoire/join/accept">Sign in to continue' in response.text
+    assert 'href="/join/accept">Sign in to continue' in response.text
     assert "Ask the campaign owner for a new link" not in response.text
     assert "location" not in response.headers
     assert_cookie_kept(response)
@@ -1239,14 +1239,14 @@ def test_this_router_answers_no_get_for_the_accept_page():
 
 
 def test_the_accept_page_falls_through_to_the_app_shell(table):
-    shell = send(table, "GET", "/grimoire/join/accept", origin=None)
+    shell = send(table, "GET", "/join/accept", origin=None)
     assert shell.status_code == 200
     assert shell.text == INDEX
     # The landing and the state endpoint are not shadowed by the shell.
     landing = send(table, "GET", JOIN, origin=None)
     assert "Join a campaign" in landing.text and landing.text != INDEX
     assert send(table, "GET", STATE, origin=None).status_code in (401, 403)
-    assert send(table, "GET", "/grimoire/sheets", origin=None).text == INDEX
+    assert send(table, "GET", "/sheets", origin=None).text == INDEX
 
 
 def test_the_landing_is_registered_after_every_api_route():
@@ -1256,7 +1256,7 @@ def test_the_landing_is_registered_after_every_api_route():
     api = [index for index, path in enumerate(paths) if path.startswith("/api/")]
     assert len(landing) == 4
     assert api and max(api) < min(landing)
-    assert not any(path.startswith("/grimoire") for path in paths[: min(landing)])
+    assert not {"/", "/{path:path}"} & set(paths[: min(landing)])
 
 
 def test_the_anonymous_landing_answers_on_the_campaign_app(table):
@@ -1267,8 +1267,10 @@ def test_the_anonymous_landing_answers_on_the_campaign_app(table):
 
 
 def test_a_legacy_link_keeps_its_fragment(table):
-    """Hub links were /grimoire/join#<token>. The path answers in place, with
-    no redirect, and the page reads the fragment before it clears it."""
+    """Hub links were /grimoire/join#<token>. The edge sends them to /join
+    with a redirect whose Location has no fragment, so the browser keeps it
+    (edge chart, grimoire-route.yaml). /join answers in place, and the page
+    reads the fragment before it clears it."""
     response = send(table, "GET", JOIN, origin=None)
     assert response.status_code == 200
     assert "location" not in response.headers

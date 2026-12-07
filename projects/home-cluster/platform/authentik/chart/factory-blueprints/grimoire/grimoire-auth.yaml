@@ -88,7 +88,7 @@ entries:
             return False
         # The recipient cannot replace the address selected by the administrator.
         data["email"] = email
-        plan.context["redirect"] = "https://friends.jomcgi.dev/grimoire"
+        plan.context["redirect"] = "https://grimoire.jomcgi.dev/"
         return True
   - model: authentik_stages_prompt.promptstage
     id: prompt
@@ -186,7 +186,7 @@ entries:
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
       redirect_uris:
         - matching_mode: strict
-          url: https://friends.jomcgi.dev/grimoire/oauth2/callback
+          url: https://grimoire.jomcgi.dev/oauth2/callback
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
       # DISCORD_AUTHENTICATION_FLOW
       invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
@@ -205,7 +205,7 @@ entries:
     attrs:
       name: Grimoire
       provider: !KeyOf provider
-      meta_launch_url: https://friends.jomcgi.dev/grimoire
+      meta_launch_url: https://grimoire.jomcgi.dev/
       meta_description: Your campaigns and character sheets.
   # Who may sign in to Grimoire (HOME-1841, Joe 2026-12-06). Factory
   # Authentik also takes Discord sign-ups, so sign-in is not invite-only.

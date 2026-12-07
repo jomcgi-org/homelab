@@ -495,7 +495,8 @@ connector:
   # 2 delegated a day). On 2026-12-01 and 12-02 the shared delegated cap
   # dropped 11 of the 15 pilot proposals (HOME-1299).
   plannerSchedules:
-    # set_priority, index and rank apply; other ops are observed (HOME-564, HOME-386).
+    # set_priority, grant_round, recut, delegate, index and rank apply; move, cancel and
+    # split are observed (HOME-564, HOME-566, HOME-1634).
     - name: triage
       namespace: homelab:factory
       ceiling: delegate
@@ -520,7 +521,10 @@ connector:
         index action with a one or two sentence summary of what it does and why it
         matters, and a size of S, M or L. Use issue keys for action targets and
         integer PR numbers for cards. Give every action a one-line reason. Return at
-        most 10 set_priority actions, the most important first. Delivery lists work
+        most 10 set_priority actions, the most important first. Return delegate
+        actions for the highest-ranked ready Todo issues with no delegate, best first,
+        at most 4, each with a one-line reason (these apply). A ready issue is not
+        human-owned, has no open blocker and has a Done when list. Delivery lists work
         items as {key, reason, hours}. For reason round_cap or rebase_cap (at the
         review-round or rebase bound), return grant_round for one whose remaining
         findings can wait for a follow-up, and recut for one whose PR lost review
@@ -1203,5 +1207,9 @@ githubReceiver:
 # hourly at :07 for a new commit, daily at 02:37 with the large bounds.
 # Validated live on 2026-12-04: hourly 1.03M states at 1.5 GB, daily
 # 26.8M states at 5.3 GB.
+# Operators file Grimoire feedback as HOME issues (HOME-1859).
+grimoireFeedback:
+  enabled: true
+
 tlaChecks:
   enabled: true

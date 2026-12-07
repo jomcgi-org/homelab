@@ -154,9 +154,9 @@ func nullable(s string) any {
 
 // recordTriageActions audits a run's accepted actions in the caller's
 // transaction. index and rank write the index at once; set_priority waits as
-// pending for applyTriage, grant_round and recut for applyTriageDelivery;
-// every other op stays observed (HOME-564, HOME-566). It
-// returns the actions it dropped.
+// pending for applyTriage, grant_round and recut for applyTriageDelivery,
+// delegate for applyTriageDelegate; every other op stays observed (HOME-564,
+// HOME-566, HOME-1634). It returns the actions it dropped.
 func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []planner.Action, data triageSnapshot, targets map[string]json.RawMessage, now time.Time, observe bool) (int, error) {
 	dropped, ordered, ranked := 0, 0, false
 	delivery := map[string]int{}
@@ -239,13 +239,11 @@ func recordTriageActions(ctx context.Context, tx *sql.Tx, run string, actions []
 			if n, _ := res.RowsAffected(); n == 1 {
 				result = "done"
 			}
-		case a.Op == "grant_round" || a.Op == "recut":
-			// Joe chose to apply both (2026-12-01, HOME-386 comment 17328).
-			// applyTriageDelivery checks each precondition live first.
-			limit := triageGrantLimit
-			if a.Op == "recut" {
-				limit = triageRecutLimit
-			}
+		case a.Op == "grant_round" || a.Op == "recut" || a.Op == "delegate":
+			// Joe chose to apply grant_round and recut (2026-12-01, HOME-386
+			// comment 17328) and delegate (2026-12-06, HOME-1634). The apply
+			// steps check each precondition live first.
+			limit := map[string]int{"grant_round": triageGrantLimit, "recut": triageRecutLimit, "delegate": triageDelegateLimit}[a.Op]
 			delivery[a.Op]++
 			result = "pending"
 			if delivery[a.Op] > limit {
@@ -828,8 +826,11 @@ func (e *Engine) reportTriage(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// Delegate refusals do not count: most come from a full slot pool or
+		// from text authors the model cannot see, so they say nothing about
+		// the model's judgement. Pending delegates still delay the report.
 		var refused, total, pending int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE result IN ('refused','stale')),count(*) FILTER (WHERE result<>'observed'),count(*) FILTER (WHERE result='pending') FROM triage_action WHERE run_id=$1 AND (op<>'rank' OR target='HOME') AND (op<>'delegate' OR result='pending')`, run).Scan(&refused, &total, &pending); err != nil || pending > 0 {
 			return err
 		}
 		var filed, stopped, filing int

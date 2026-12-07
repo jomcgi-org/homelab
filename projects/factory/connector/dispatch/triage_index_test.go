@@ -60,7 +60,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		`{"op":"index","target":"HOME-1","args":{"summary":"Adds one so two can start.","size":"S"},"reason":"new"}`,
 		`{"op":"index","target":"HOME-4","args":{"summary":"Closed.","size":"S"},"reason":"not open"}`,
 		`{"op":"rank","target":"HOME","args":{"order":["HOME-2","HOME-1"]},"reason":"two matters most"}`,
-		`{"op":"delegate","target":"HOME-1","args":{},"reason":"observed only"}`,
+		`{"op":"delegate","target":"HOME-1","args":{},"reason":"applies; HOME-1 has no Done when list"}`,
 	}
 	v.its.issues[2].Priority = priority("high")
 	v.endPlannerTask(kagent.StateCompleted, `{"actions":[`+strings.Join(actions, ",")+`],"proposals":[],"cards":[]}`)
@@ -82,7 +82,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	rows.Close()
 	want := map[string]string{
 		"set_priority:HOME-1": "done", "set_priority:HOME-3": "refused", "set_priority:HOME-2": "stale", "set_priority:HOME-386": "observed",
-		"index:HOME-1": "done", "rank:HOME": "done", "delegate:HOME-1": "observed",
+		"index:HOME-1": "done", "rank:HOME": "done", "delegate:HOME-1": "refused",
 	}
 	if len(results) != len(want) {
 		t.Fatalf("results = %v", results)

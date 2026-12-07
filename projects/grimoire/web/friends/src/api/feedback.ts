@@ -44,7 +44,7 @@ export const sendFeedback = (input: {
     },
   });
 
-/** Publishes the given title and body, and nothing else, as a GitHub issue. */
+/** Sends the given title and body, and nothing else, as a HOME issue in itsaplan. */
 export const fileFeedback = async (input: {
   id: string;
   title: string;
@@ -65,7 +65,7 @@ export const fileFeedback = async (input: {
       throw error;
     throw new ApiError(
       502,
-      "GitHub did not confirm the issue. Check the repository before filing again.",
+      "itsaplan did not confirm the issue. Check the HOME board before filing again.",
     );
   }
 };

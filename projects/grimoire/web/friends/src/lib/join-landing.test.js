@@ -12,8 +12,8 @@ const metadata = {
 };
 beforeEach(() => {
   document.body.innerHTML =
-    '<p id="status"></p><section id="invitation"><h2 id="campaign"></h2><span id="recipient"></span><span id="expires"></span><span id="link-status"></span></section><div id="actions"><a id="sign-in" href="/grimoire/join/accept">Sign in to accept</a><form id="enrollment"><input id="enrollment-invitation" name="invitation_id" type="hidden"><button>Create account</button></form></div>';
-  window.history.replaceState(null, "", `/grimoire/join#${token}`);
+    '<p id="status"></p><section id="invitation"><h2 id="campaign"></h2><span id="recipient"></span><span id="expires"></span><span id="link-status"></span></section><div id="actions"><a id="sign-in" href="/join/accept">Sign in to accept</a><form id="enrollment"><input id="enrollment-invitation" name="invitation_id" type="hidden"><button>Create account</button></form></div>';
+  window.history.replaceState(null, "", `/join#${token}`);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,7 +43,7 @@ describe("fragment handoff", () => {
   });
 
   it("resumes from the cookie after navigation, without putting a token in the URL", async () => {
-    window.history.replaceState(null, "", "/grimoire/join");
+    window.history.replaceState(null, "", "/join");
     const fetch = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify(metadata)));
@@ -56,7 +56,7 @@ describe("fragment handoff", () => {
   });
 
   it("clears even an invalid fragment and keeps actions hidden on rejection", async () => {
-    window.history.replaceState(null, "", "/grimoire/join#wrong");
+    window.history.replaceState(null, "", "/join#wrong");
     vi.stubGlobal(
       "fetch",
       vi
@@ -105,9 +105,7 @@ describe("fragment handoff", () => {
         ),
     );
     await startJoinLanding();
-    expect(document.getElementById("sign-in").getAttribute("href")).toBe(
-      "/grimoire",
-    );
+    expect(document.getElementById("sign-in").getAttribute("href")).toBe("/");
     expect(document.getElementById("enrollment").hidden).toBe(true);
   });
 

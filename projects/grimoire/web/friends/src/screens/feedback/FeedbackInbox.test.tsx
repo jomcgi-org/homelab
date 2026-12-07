@@ -18,7 +18,11 @@ function inbox(): Routes {
     "GET /feedback": () => items,
     "POST /feedback/{feedback_id}/file": (call) => {
       resolve(call.params.feedback_id!);
-      return { issue_number: 4321, issue_url: "https://github.example.test/x" };
+      return {
+        issue_number: 4321,
+        issue_key: "HOME-4321",
+        issue_url: "https://plan.example.test/issue/HOME-4321",
+      };
     },
     "POST /feedback/{feedback_id}/dismiss": (call) => {
       resolve(call.params.feedback_id!);
@@ -60,7 +64,7 @@ describe("Feedback inbox", () => {
     await user.click(within(item).getByRole("button", { name: "File issue" }));
     const dialog = await screen.findByRole("dialog", { name: "File issue" });
     expect(
-      within(dialog).getByText(/published on the public repository/),
+      within(dialog).getByText(/can appear on the\s+public factory storyboard/),
     ).toBeTruthy();
     const submit = within(dialog).getByRole("button", { name: "File issue" });
     const body = within(dialog).getByRole<HTMLTextAreaElement>("textbox", {
@@ -83,7 +87,7 @@ describe("Feedback inbox", () => {
     await user.type(body, "Group spells by level at 390px.");
     await user.click(submit);
 
-    expect(await findToast("Filed as issue #4321.")).toBeTruthy();
+    expect(await findToast("Filed as HOME-4321.")).toBeTruthy();
     const [call] = backend.callsTo("POST /feedback/{feedback_id}/file");
     expect(call?.params).toEqual({ feedback_id: feedbackIds.sheets });
     expect(call?.body).toEqual({
@@ -95,9 +99,9 @@ describe("Feedback inbox", () => {
     expect(screen.getByRole("article", rowan)).toBeTruthy();
   });
 
-  it("keeps the item and the dialog when GitHub refuses", async () => {
+  it("keeps the item and the dialog when itsaplan refuses", async () => {
     const refusal =
-      "GitHub did not confirm the issue. Check the repository before filing again.";
+      "itsaplan did not confirm the issue. Check the HOME board before filing again.";
     const { user } = openApp(
       {
         ...inbox(),
@@ -149,7 +153,7 @@ describe("Feedback inbox", () => {
         ),
     ],
   ])(
-    "warns to reconcile GitHub after a %s without retrying",
+    "warns to reconcile itsaplan after a %s without retrying",
     async (_name, reply) => {
       const { user } = openApp(inbox(), paths.feedback);
       const item = await screen.findByRole("article", wren);
@@ -174,7 +178,7 @@ describe("Feedback inbox", () => {
         );
         expect(
           await findToast(
-            "GitHub did not confirm the issue. Check the repository before filing again.",
+            "itsaplan did not confirm the issue. Check the HOME board before filing again.",
           ),
         ).toBeTruthy();
         expect(screen.queryByText(/Nothing was lost/)).toBeNull();

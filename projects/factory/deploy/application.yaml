@@ -23,7 +23,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: factory
-      targetRevision: 0.413.22
+      targetRevision: 0.415.10
       helm:
         releaseName: factory
         # The chart's PreSync hook is the CRDs' only applier, so ArgoCD never
@@ -109,6 +109,15 @@ spec:
     - kind: Secret
       namespace: factory
       name: factory-itsaplan-agent-factory-tla
+      jsonPointers: [/data]
+    # Grimoire's feedback filing key and the bootstrap's copy (HOME-1859).
+    - kind: Secret
+      namespace: factory
+      name: factory-itsaplan-agent-grimoire-feedback
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: grimoire
+      name: grimoire-feedback-itsaplan
       jsonPointers: [/data]
     # The coder pool's HorizontalPodAutoscaler owns its replicas
     # (agents.codex.autoscaling in values.yaml). The chart keeps spec.replicas

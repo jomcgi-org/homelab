@@ -9,6 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 _HERE = Path(__file__).resolve().parent
@@ -1555,3 +1556,20 @@ def test_the_application_sets_no_semgrep_values() -> None:
     # "Decided" 10). The Application must not set them.
     app = yaml.safe_load(Path(os.environ["SCANNER_APPLICATION"]).read_text())
     assert "semgrep" not in str(app["spec"]["sources"][0]["helm"])
+
+
+@pytest.mark.skipif(
+    os.environ.get("FACTORY_DISCOVERY_PROMOTION") != "1",
+    reason="serving config is checked when a binding receipt changes",
+)
+def test_guarded_promotion_matches_rendered_gateway():
+    receipt = json.loads(Path(os.environ["DISCOVERY_RECEIPT"]).read_text())
+    deployment = _one(_docs(), "Deployment", "atenet-egress")
+    volumes = deployment["spec"]["template"]["spec"]["volumes"]
+    (config,) = [v["configMap"]["name"] for v in volumes if v["name"] == "config"]
+    expected = (
+        "atenet-egress-guard-config-h4mbkf7d96"
+        if "baseline" in receipt
+        else receipt["revisions"]["config"]
+    )
+    assert config == expected

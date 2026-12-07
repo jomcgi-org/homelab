@@ -1595,11 +1595,12 @@ FeedbackIssueState = Literal["open", "completed", "not_planned"]
 class Feedback(SQLModel, table=True):
     """In-app feedback and its roadmap state. Mirrors
     chart/migrations/20261112120000_grimoire_feedback.sql and
-    20261113090000_grimoire_feedback_roadmap.sql - keep in sync.
+    20261113090000_grimoire_feedback_roadmap.sql - keep in sync. The factory
+    adds `tracker_issue_id` (projects/grimoire/data/resources/schema.sql).
 
     `author_email`, `page` and `campaign_id` leave only through the operator
     triage API. `text` reaches the roadmap only for `shared` rows and the
-    author's own. Nothing from the row is sent to GitHub.
+    author's own. Nothing from the row is sent to itsaplan.
     """
 
     __tablename__ = "feedback"
@@ -1645,7 +1646,11 @@ class Feedback(SQLModel, table=True):
     status: FeedbackStatus = Field(
         default="new", sa_column=Column(String, nullable=False)
     )
+    # The issue's number: HOME-<n> when tracker_issue_id is set, otherwise a
+    # hub-era GitHub issue in jomcgi-org/homelab.
     issue_number: int | None = Field(default=None, sa_column=Column(Integer))
+    # The itsaplan issue's id, for reading its state (HOME-1859).
+    tracker_issue_id: int | None = Field(default=None, sa_column=Column(BigInteger))
     resolved_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True))
     )
@@ -1658,7 +1663,7 @@ class Feedback(SQLModel, table=True):
     title: str | None = Field(default=None, sa_column=Column(String))
     # Why the operator dismissed it, shown on the roadmap.
     reason: str | None = Field(default=None, sa_column=Column(String))
-    # The GitHub issue's state as last read; GitHub is the source of truth.
+    # The issue's state as last read; the tracker is the source of truth.
     issue_state: FeedbackIssueState | None = Field(
         default=None, sa_column=Column(String)
     )

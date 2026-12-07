@@ -2361,6 +2361,18 @@ coderExplorer:
   enabled: false
   url: ""
 
+# Grimoire's feedback filing (HOME-1859). On, the itsaplan bootstrap keeps the
+# agent grimoire-feedback with work_items read and create in the bootstrap
+# project only, creates the project label feedback, and copies the agent's
+# key into Secret <namespace>/<secret> (key apiKey) for the Grimoire API.
+# The itsaplan api admits the API's pods on port 3000.
+grimoireFeedback:
+  enabled: false
+  namespace: grimoire
+  secret: grimoire-feedback-itsaplan
+  # The API pods: the campaign chart's Deployment, as grimoire-api.
+  serviceAccount: grimoire-api
+
 tlaChecks:
   enabled: false
   hourly: "7 * * * *"

@@ -162,8 +162,8 @@ function Dismiss({
 }
 
 /**
- * The repository is public and the factory reads the issue, so the operator
- * writes what is published. The sender's words are shown for reference and
+ * The factory reads the HOME issue and its public storyboard can show it, so
+ * the operator writes what is sent. The sender's words are shown for reference and
  * are never the default body.
  */
 function FileIssue({
@@ -177,7 +177,7 @@ function FileIssue({
   const [body, setBody] = useState("");
   const file = useAction(fileFeedback, {
     invalidate: changed,
-    success: (issue) => `Filed as issue #${issue.issue_number}.`,
+    success: (issue) => `Filed as ${issue.issue_key}.`,
     onSuccess: onClose,
   });
   const cleanTitle = title.trim();
@@ -216,8 +216,8 @@ function FileIssue({
         width="100%"
       />
       <Text type="supporting">
-        The title and body are published on the public repository. The
-        sender&apos;s name is not.
+        The title and body go to the factory tracker and can appear on the
+        public factory storyboard. The sender&apos;s name is not sent.
       </Text>
     </FormDialog>
   );

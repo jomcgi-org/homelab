@@ -16,12 +16,13 @@ spec:
   hostnames:
     - {{ required "route.hostname is required" .Values.route.hostname | quote }}
   rules:
-    # Only the API prefix reaches the service. The views arrive with their
-    # own change.
+    # Only the library's prefix reaches the service. The campaign app holds
+    # the rest of the host, its /api/grimoire paths included, so the views
+    # and the read API must serve under this prefix before the switch is on.
     - matches:
         - path:
             type: PathPrefix
-            value: /api/grimoire
+            value: {{ required "route.pathPrefix is required" .Values.route.pathPrefix | quote }}
       backendRefs:
         - group: ""
           kind: Service

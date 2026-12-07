@@ -9,7 +9,7 @@ load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 py_venv_binary(
     name = "serve",
     srcs = ["serve.py"],
-    # The friends bundle that grimoire.web serves under /grimoire.
+    # The friends bundle that grimoire.web serves at the root.
     data = ["//projects/grimoire/web/friends:build"],
     main = "serve.py",
     deps = [
