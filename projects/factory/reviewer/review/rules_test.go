@@ -999,7 +999,10 @@ func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]by
 		}
 		return []byte("uncited"), nil
 	}
-	if h.edited && (ref == "revision" || ref == "base") {
+	if h.pr.HeadRef == "stale" && ref == "main-tip" {
+		return []byte(windowRow + "  test: revised_test.go\n"), nil
+	}
+	if h.edited && (ref == "revision" || ref == "base" || ref == "main-tip") {
 		return []byte(strings.Replace(windowRow, "completes", "terminates", 1)), nil
 	}
 	if ref == "draft" {
@@ -1066,6 +1069,7 @@ func TestAgentRowWindow(t *testing.T) {
 		age                  time.Duration
 		gated                bool
 	}{
+		{"stale", "jomcgi-factory[bot]", "", time.Hour, true},
 		{"multicommit", "jomcgi-factory[bot]", "", time.Hour, false},
 		{"preexisting", "jomcgi-factory[bot]", "", time.Hour, true},
 		{"inside", "jomcgi-factory[bot]", "", 30*24*time.Hour - time.Second, false},
@@ -1076,7 +1080,7 @@ func TestAgentRowWindow(t *testing.T) {
 		{"human", "jomcgi", "", time.Hour, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}, threat: tc.threat}
+			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main", HeadRef: tc.name}, threat: tc.threat}
 			if tc.name == "preexisting" || tc.name == "multicommit" {
 				h.pr.MergeSHA = tc.name
 			}

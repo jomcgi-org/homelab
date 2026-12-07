@@ -876,7 +876,7 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 				return false
 			}
 			tipRow, _, ok := w.historyRow(ctx, name, w.policyHead, id)
-			if !ok || (tipRow != nil && securityRow(w.b, id, tipRow, current)) {
+			if !ok || !jsonEqual(tipRow, row) {
 				return false
 			}
 		}

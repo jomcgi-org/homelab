@@ -942,6 +942,14 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		if err == nil && refErr == nil && maps.Equal(confirmed, heads) {
 			b.queueRefreshAt = now.Add(5 * time.Minute)
 			b.queuePRs, b.queueHeads, b.queueEntries = stamp, heads, entries
+		} else if refErr == nil {
+			// REST identifies live group commits even when GraphQL cannot identify
+			// their PR. Recover existing deadlines without authorizing a new pass.
+			for sha := range heads {
+				if !confirmed[sha] {
+					entries = append(entries, github.MergeQueueEntry{HeadCommit: sha})
+				}
+			}
 		}
 	}
 	if len(e.groups) > maxGroups {
@@ -974,7 +982,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 			}
 		}
 		now := e.cfg.Now().UTC()
-		unread := reviews == nil || unknown[en.Number]
+		unread := en.Number == 0 || reviews == nil || unknown[en.Number]
 		expired := posted.expiry != 0 && now.Unix() >= posted.expiry
 		if unread && !expired {
 			l.DebugContext(ctx, "merge group check deferred: the queued PR's review state is unread this poll")
@@ -1006,7 +1014,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 			next.conclusion = ConclusionFailure
 			if expired {
 				o.Title = "Queued PR waiver expired"
-				o.Summary = fmt.Sprintf("The invariant waiver for PR #%d expired at %s.", en.Number, time.Unix(posted.expiry, 0).UTC().Format(time.RFC3339))
+				o.Summary = fmt.Sprintf("The invariant waiver for merge group %s expired at %s.", short(en.HeadCommit), time.Unix(posted.expiry, 0).UTC().Format(time.RFC3339))
 				break
 			}
 			o.Title = "Queued PR no longer passes"

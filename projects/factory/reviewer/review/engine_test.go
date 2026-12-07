@@ -2800,8 +2800,8 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 }
 
 func TestUnreadMergeGroupRevokesExpiredWaiver(t *testing.T) {
-	for _, listingFailed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("listing-failed-%v", listingFailed), func(t *testing.T) {
+	for _, scenario := range []string{"unread-review", "unread-listing", "restart-queue-unavailable"} {
+		t.Run(scenario, func(t *testing.T) {
 			h := newPR7Harness(t)
 			deadline := time.Unix(2000000000, 0)
 			now := deadline.Add(-time.Second)
@@ -2817,7 +2817,12 @@ func TestUnreadMergeGroupRevokesExpiredWaiver(t *testing.T) {
 				t.Fatalf("initial group = %+v", group)
 			}
 			reviews := map[int]*github.CheckRun{}
-			if listingFailed {
+			if scenario == "restart-queue-unavailable" {
+				e, ctx, _ = h.start()
+				b = &e.cfg.Bindings[0]
+				h.gh.failGraphQL("merge_queue", true)
+			}
+			if scenario == "unread-listing" {
 				reviews = nil
 				prs = nil
 				clear(e.groups)
