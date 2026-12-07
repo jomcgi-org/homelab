@@ -985,15 +985,19 @@ func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
 
 type windowHistory struct {
 	GitHub
-	pr     github.PullRequest
-	threat string
-	edited bool
-	email  string
+	pr         github.PullRequest
+	threat     string
+	edited     bool
+	editAuthor string
+	email      string
 }
 
 func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]byte, error) {
 	if path == "docs/THREAT-MODEL.md" {
 		return []byte(h.threat), nil
+	}
+	if h.edited && (ref == "revision" || ref == "base") {
+		return []byte(strings.Replace(windowRow, "completes", "terminates", 1)), nil
 	}
 	if ref == "original" {
 		return []byte(windowRow), nil
@@ -1016,8 +1020,34 @@ func (h windowHistory) LatestPathCommit(_ context.Context, _, _, ref string) (*g
 	return step, nil
 }
 
-func (h windowHistory) CommitPullRequests(context.Context, string, string) ([]github.PullRequest, bool, error) {
-	return []github.PullRequest{h.pr}, true, nil
+func (h windowHistory) CommitPullRequests(_ context.Context, _, sha string) ([]github.PullRequest, bool, error) {
+	pr := h.pr
+	if sha == "revision" {
+		pr.Author = h.editAuthor
+		pr.MergeSHA = sha
+		pr.MergedAt = pr.MergedAt.Add(time.Hour)
+	}
+	return []github.PullRequest{pr}, true, nil
+}
+
+func (h windowHistory) Commit(_ context.Context, _, sha string, _ func() error) (*github.CommitDetail, error) {
+	parent := "parent"
+	if sha == "preexisting" {
+		parent = "original"
+	}
+	return &github.CommitDetail{SHA: sha, Parent: parent}, nil
+}
+
+func (h windowHistory) CompareCommits(_ context.Context, _, base, head string) (*github.CommitComparison, error) {
+	return &github.CommitComparison{MergeBase: base}, nil
+}
+
+func (h windowHistory) PullRequestReviews(context.Context, string, int) ([]github.PullRequestReview, error) {
+	return []github.PullRequestReview{{Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Session-authored row: INVARIANTS.yaml ROW-1"}}, nil
+}
+
+func (h windowHistory) PullRequestReviewAcknowledgement(context.Context, string, int, string) (*github.ReviewAcknowledgement, error) {
+	return &github.ReviewAcknowledgement{Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Session-authored row: INVARIANTS.yaml ROW-1"}, nil
 }
 
 func TestAgentRowWindow(t *testing.T) {
@@ -1027,7 +1057,9 @@ func TestAgentRowWindow(t *testing.T) {
 		age                  time.Duration
 		gated                bool
 	}{
+		{"preexisting", "jomcgi-factory[bot]", "", time.Hour, true},
 		{"inside", "jomcgi-factory[bot]", "", 30*24*time.Hour - time.Second, false},
+		{"attested", "jomcgi", "", time.Hour, false},
 		{"session", "jomcgi", "", time.Hour, true},
 		{"expired", "jomcgi-factory[bot]", "", 30 * 24 * time.Hour, true},
 		{"security", "jomcgi-factory[bot]", "ROW-1", time.Hour, true},
@@ -1035,7 +1067,11 @@ func TestAgentRowWindow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}, threat: tc.threat}
-			if tc.name == "session" {
+			if tc.name == "preexisting" {
+				h.pr.MergeSHA = tc.name
+			}
+			if tc.name == "session" || tc.name == "attested" {
+				h.pr.HeadSHA = tc.name
 				h.email = "codex@users.noreply.github.com"
 				h.pr.HeadRepo = "owner/repo"
 			}
@@ -1054,11 +1090,17 @@ func TestAgentRowWindow(t *testing.T) {
 
 func TestAgentRowEditedAfterIntroduction(t *testing.T) {
 	merged := time.Unix(1000, 0)
-	h := windowHistory{edited: true, pr: github.PullRequest{Author: "jomcgi-factory[bot]", Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}}
-	w := rowWindow{gh: h, b: &Binding{BaseBranch: "main"}, now: merged}
-	revised := strings.Replace(windowRow, "completes", "terminates", 1)
-	if !weakensInvariants("INVARIANTS.yaml", []byte(revised), nil, false, nil, w.exception(context.Background(), "INVARIANTS.yaml", "base")) {
-		t.Fatal("deletion of revised row escaped approval")
+	for _, author := range []string{"jomcgi", factoryAuthor} {
+		h := windowHistory{edited: true, editAuthor: author, pr: github.PullRequest{Author: factoryAuthor, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}}
+		w := rowWindow{gh: h, b: &Binding{BaseBranch: "main"}, now: merged.Add(2 * time.Hour)}
+		revised := strings.Replace(windowRow, "completes", "terminates", 1)
+		gated := weakensInvariants("INVARIANTS.yaml", []byte(revised), nil, false, nil, w.exception(context.Background(), "INVARIANTS.yaml", "base"))
+		if gated != (author == "jomcgi") {
+			t.Fatalf("edit by %s: gated=%v", author, gated)
+		}
+		if !gated && w.expiry != merged.Add(30*24*time.Hour).Unix() {
+			t.Fatal("revision changed the deadline")
+		}
 	}
 }
 

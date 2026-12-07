@@ -875,36 +875,51 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 			if err != nil {
 				return false
 			}
-			ref = step.Parents[0].SHA
-			prev, err := w.gh.FileContent(ctx, repo, name, ref)
-			newFile := errors.Is(err, github.ErrNotFound)
-			if err != nil && !newFile {
+			atStep, _, ok := w.historyRow(ctx, name, step.SHA, id)
+			if !ok || !jsonEqual(atStep, row) {
 				return false
 			}
-			rows, ok := invariantsByID(prev)
+			parent := step.Parents[0].SHA
+			before, _, ok := w.historyRow(ctx, name, parent, id)
 			if !ok {
 				return false
 			}
-			if rows[id] != nil {
-				if !jsonEqual(row, rows[id]) {
-					return false
-				}
+			if jsonEqual(before, row) {
+				ref = parent
 				continue
-			}
-			added, err := w.gh.FileContent(ctx, repo, name, step.SHA)
-			introduced, ok := invariantsByID(added)
-			if err != nil || !ok || !jsonEqual(introduced[id], row) {
-				return false
 			}
 			prs, complete, err := w.gh.CommitPullRequests(ctx, repo, step.SHA)
 			if err != nil || !complete || len(prs) != 1 {
 				return false
 			}
 			pr := prs[0]
-			if pr.MergeSHA == "" || pr.BaseRef != w.b.BaseBranch || !agentRowWithin(w.now, pr) {
+			if pr.BaseRef != w.b.BaseBranch || pr.MergeSHA == "" || !pr.Merged || pr.MergedAt.IsZero() || w.now.Before(pr.MergedAt) || !w.now.Before(pr.MergedAt.Add(30*24*time.Hour)) {
 				return false
 			}
-			if newFile {
+			if pr.MergeSHA != step.SHA {
+				cmp, err := w.gh.CompareCommits(ctx, repo, pr.MergeSHA, ref)
+				if err != nil || cmp.MergeBase != pr.MergeSHA {
+					return false
+				}
+				merge, err := w.gh.Commit(ctx, repo, pr.MergeSHA, nil)
+				if err != nil || merge.SHA != pr.MergeSHA || merge.Parent == "" {
+					return false
+				}
+				parent = merge.Parent
+			}
+			merged, _, ok := w.historyRow(ctx, name, pr.MergeSHA, id)
+			if !ok || !jsonEqual(merged, row) {
+				return false
+			}
+			prior, missing, ok := w.historyRow(ctx, name, parent, id)
+			if !ok || !jsonEqual(prior, before) || !w.agentChange(ctx, pr, name, id, row) {
+				return false
+			}
+			if prior != nil {
+				ref, row = parent, prior
+				continue
+			}
+			if missing {
 				files, err := w.gh.PullRequestFiles(ctx, repo, pr.Number)
 				if err != nil || !slices.ContainsFunc(files, func(f github.PullRequestFile) bool { return f.Path == name && f.Status == "added" }) {
 					return false
@@ -920,9 +935,36 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 	}
 }
 
-func agentRowWithin(now time.Time, pr github.PullRequest) bool {
-	if !pr.Merged || pr.MergedAt.IsZero() || now.Before(pr.MergedAt) || !now.Before(pr.MergedAt.Add(30*24*time.Hour)) {
+func (w *rowWindow) historyRow(ctx context.Context, path, ref, id string) (map[string]any, bool, bool) {
+	data, err := w.gh.FileContent(ctx, w.b.repo(), path, ref)
+	if errors.Is(err, github.ErrNotFound) {
+		return nil, true, true
+	}
+	if err != nil || ParseMechanisms(path, data, map[string]bool{}) != nil {
+		return nil, false, false
+	}
+	rows, ok := invariantsByID(data)
+	return rows[id], false, ok
+}
+
+func (w *rowWindow) agentChange(ctx context.Context, pr github.PullRequest, path, id string, row map[string]any) bool {
+	if pr.Author == factoryAuthor {
+		return true
+	}
+	if pr.Author != "jomcgi" || pr.HeadRepo != w.b.repo() || pr.HeadSHA == "" {
 		return false
 	}
-	return pr.Author == "jomcgi-factory[bot]"
+	atHead, _, ok := w.historyRow(ctx, path, pr.HeadSHA, id)
+	if !ok || !jsonEqual(atHead, row) {
+		return false
+	}
+	reviews, err := w.gh.PullRequestReviews(ctx, w.b.repo(), pr.Number)
+	marker := "Session-authored row: " + path + " " + id
+	return err == nil && slices.ContainsFunc(reviews, func(r github.PullRequestReview) bool {
+		if r.Author != "jomcgi" || r.State != "COMMENTED" || r.CommitSHA != pr.HeadSHA || strings.TrimSpace(r.Body) != marker {
+			return false
+		}
+		proof, err := w.gh.PullRequestReviewAcknowledgement(ctx, w.b.repo(), pr.Number, r.NodeID)
+		return err == nil && proof != nil && proof.Author == r.Author && proof.State == r.State && proof.CommitSHA == pr.HeadSHA && strings.TrimSpace(proof.Body) == marker && ((proof.LastEditedAt == nil && proof.Editor == "") || (proof.LastEditedAt != nil && proof.Editor == r.Author))
+	})
 }

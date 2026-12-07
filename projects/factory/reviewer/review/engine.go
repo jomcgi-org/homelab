@@ -51,6 +51,7 @@ import (
 
 // GitHub is the part of the GitHub client the reviewer uses.
 type GitHub interface {
+	Commit(context.Context, string, string, func() error) (*github.CommitDetail, error)
 	LatestPathCommit(context.Context, string, string, string) (*github.PathCommit, error)
 	GetPullRequest(ctx context.Context, repo string, number int) (*github.PullRequest, error)
 	PullRequestAppComments(ctx context.Context, repo string, number int, author string, appID int64, limit int) ([]github.AppComment, int, bool, error)
@@ -3829,7 +3830,7 @@ func (e *Engine) notifyGate(ctx context.Context, b *Binding, l *slog.Logger, by 
 func gatePathsDigest(paths []string) string {
 	data, _ := json.Marshal(paths) // A slice of strings always marshals.
 	// A rollback must also recheck verdicts issued under the row window.
-	return fmt.Sprintf("row-window-v2-%x", sha256.Sum256(data))
+	return fmt.Sprintf("row-window-v3-%x", sha256.Sum256(data))
 }
 
 // finish completes the check run, then shows the outcome in the PR comment.

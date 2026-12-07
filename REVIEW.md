@@ -340,7 +340,11 @@ finding still blocks as before.
   the adding PR’s merge. At day 30 the usual gate applies. Trace the permanent
   ID with `git log --first-parent -S'<id>' -- <path>`, compare the merge
   with its first parent, and check the associated PR’s author and merge time.
-  The exception covers the factory App and session agents. Joe’s own edits,
+  The exception covers the factory App and same-repository session PRs. For a
+  session row, Joe records a COMMENTED review on the adding or editing PR’s
+  final head with the exact body `Session-authored row: <path> <id>`. Verify
+  the row change at the merge and its first parent. Agent edits preserve the
+  original deadline. Joe’s own edits,
   uncertain provenance, and weakening a security row still require Joe’s
   approval ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1443#comment-21578)).
 - A change that could weaken the gate itself: the human gate's path, label
