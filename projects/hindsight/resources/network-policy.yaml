@@ -50,6 +50,7 @@ spec:
               protocol: TCP
     # Haiku for the LLM work, and OpenRouter for embeddings.
     - toFQDNs:
+        - matchName: api.github.com
         - matchName: api.anthropic.com
         - matchName: openrouter.ai
       toPorts:

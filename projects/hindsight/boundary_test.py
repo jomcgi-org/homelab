@@ -499,14 +499,15 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     binding = "binding:TEST_BINDING"
     fixtures = [
         {"content": "Audit eligible fact", "tags": [binding, "trust:agent"]},
-        {"content": "Audit protected fact", "tags": [binding, "trust:merged"]},
+        {"content": "Audit unbound fact", "tags": ["trust:agent"]},
+        {"content": "Audit merged fact", "tags": [binding, "trust:merged"]},
     ]
     status, _, body = request(server, "POST", path, TENANT_KEY, {"items": fixtures})
     assert status == 200, body
     status, _, body = request(server, "GET", path + "/list?q=Audit", TENANT_KEY)
     assert status == 200, body
     ids = {item["text"]: item["id"] for item in json.loads(body)["items"]}
-    eligible, protected = [ids[item["content"]] for item in fixtures]
+    eligible, protected, merged = [ids[item["content"]] for item in fixtures]
     since = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     client = MCP(server, "/mcp/homelab/", SECRET_VALUES["auditor-token"])
 
@@ -519,21 +520,58 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
             },
         )
 
+    def audit_page(q):
+        reply = client.call(
+            "tools/call", {"name": "list_memories", "arguments": {"q": q}}
+        )
+        block = reply["result"]["structuredContent"]["untrusted_memory"]
+        return json.loads(
+            block.removeprefix("<untrusted_memory>").removesuffix("</untrusted_memory>")
+        )
+
     assert "Memory outside audit window" in json.dumps(invalidate(protected))
-    record = {"binding": binding, "reason": "stale", "memory_id": eligible}
-    assert invalidate(eligible)["result"]["structuredContent"] == record
-    for id, expected in [(eligible, "invalidated"), (protected, "valid")]:
+    assert "Memory outside audit window" in json.dumps(invalidate(merged))
+    first = audit_page("sweep")
+    assert first["items"]
+    for row in first["items"]:
+        assert (
+            audit_page("checked:" + first["receipt"] + ":" + row["id"])["acknowledged"]
+            == "UPDATE 1"
+        )
+    # A later scheduled run initializes its own MCP client.
+    client = MCP(server, "/mcp/homelab/", SECRET_VALUES["auditor-token"])
+    second = audit_page("sweep")
+    assert second["items"]
+    assert {i["id"] for i in first["items"]}.isdisjoint(
+        i["id"] for i in second["items"]
+    )
+    current = second
+    for _ in range(8):
+        if protected in {row["id"] for row in current["items"]}:
+            break
+        audit_page("checked:" + current["receipt"])
+        current = audit_page("sweep")
+    assert protected in {row["id"] for row in current["items"]}
+    for id, tag in [(eligible, binding), (protected, "none")]:
+        record = {"binding": tag, "reason": "stale", "memory_id": id}
+        assert invalidate(id)["result"]["structuredContent"] == record
         status, _, body = request(server, "GET", path + "/" + id, TENANT_KEY)
         assert status == 200, body
         fact = json.loads(body)
-        assert fact["state"] == expected
-        if id == eligible:
-            assert json.loads(fact["invalidation_reason"]) == {
-                "source": "memory-audit",
-                **record,
-            }
-        else:
-            assert fact["invalidation_reason"] is None
+        assert fact["state"] == "invalidated"
+        assert json.loads(fact["invalidation_reason"]) == {
+            "source": "memory-audit",
+            **record,
+        }
+
+    for _ in range(8):
+        current = audit_page("sweep")
+        if merged in {row["id"] for row in current["items"]}:
+            assert "Memory outside audit window" in json.dumps(invalidate(merged))
+            break
+        audit_page("checked:" + current["receipt"])
+    else:
+        pytest.fail("merged fixture never reached the review page")
 
     until = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     counts_path = f"/ext/connector/audit-counts?since={since}&until={until}"
@@ -541,9 +579,86 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     status, _, body = request(server, "GET", counts_path, SECRET_VALUES["retain-token"])
     assert status == 200, body
     assert json.loads(body)["memoryIds"] == {binding: [eligible]}
+    status, _, body = request(
+        server, "GET", counts_path + "&unbound=1", SECRET_VALUES["retain-token"]
+    )
+    assert status == 200
+    for _ in range(8):
+        current = audit_page("sweep")
+        assert protected not in {row["id"] for row in current["items"]}
+        audit_page("checked:" + current["receipt"])
+    assert json.loads(body)["memoryIds"] == {binding: [eligible], "none": [protected]}
     assert json.loads(body)["counts"] == {
-        "stale": 1,
+        "stale": 2,
         "injection": 0,
         "private": 0,
         "contradiction": 0,
     }
+
+
+def test_missing_repository_path_flagged_without_model():
+    code = """
+import asyncio, httpx
+from unittest.mock import AsyncMock, patch
+from bindings import flag_missing_paths
+items = [{"text": "CI/CD uses projects/example/old.py, legacy/old.py, old.yaml and ./projects/example/current.go. See https://example.org/docs/setup.py", "context": ""}]
+response = httpx.Response(200, request=httpx.Request("GET","https://example.org"),
+    json={"truncated":False,"tree":[{"path":"projects/example/current.go"}]})
+with patch.object(httpx.AsyncClient, "get", AsyncMock(return_value=response)):
+    asyncio.run(flag_missing_paths(items))
+assert items[0].pop("paths_to_verify") == ["CI/CD", "legacy/old.py", "old.yaml"]
+assert items[0].pop("stale_paths") == ["projects/example/old.py"]
+with patch.object(httpx.AsyncClient, "get", AsyncMock(side_effect=httpx.ConnectError("offline"))):
+    asyncio.run(flag_missing_paths(items))
+assert items[0]["paths_to_verify"] == ["CI/CD", "legacy/old.py", "old.yaml", "projects/example/current.go", "projects/example/old.py"]
+assert "stale_paths" not in items[0]
+"""
+    subprocess.run(
+        [str(HINDSIGHT.parent / "python"), "-c", code],
+        check=True,
+        env={**deployed_env(), "PYTHONPATH": str(ROOT / "resources")},
+    )
+
+
+def test_sweep_target_includes_fact_due_during_next_daily_run():
+    # Exercise the production aggregate against dated rows. Bind by name
+    # because SQLite numbers positional arguments in order of appearance.
+    code = """
+import asyncio, sqlite3
+from datetime import UTC, datetime, timedelta
+from bindings import sweep_page, sweep_target
+
+now = datetime(2026, 12, 7, 4, 15, tzinfo=UTC)
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE facts(bank_id text, id int, created_at text)")
+db.execute("CREATE TABLE checks(bank_id text, id int, checked_at text)")
+db.executemany("INSERT INTO facts VALUES ('homelab', ?, ?)",
+               [(i, (now - timedelta(days=20)).isoformat()) for i in range(14)])
+# Two unchecked facts fill the ordinary 14/7 quota. The third needs
+# acknowledgement before tomorrow's run has had time to finish.
+near_deadline = now - timedelta(days=13) + timedelta(minutes=1)
+db.executemany("INSERT INTO checks VALUES ('homelab', ?, ?)",
+               [(i, (near_deadline if i == 2 else now).isoformat()) for i in range(2,14)])
+class Connection:
+    async def fetchrow(self, sql, bank, cutoff):
+        return db.execute(sql, {"1": bank, "2": cutoff.isoformat()}).fetchone()
+assert asyncio.run(sweep_target(Connection(), "facts", "checks", "homelab", now)) == 3
+# A burst of fresh facts exceeds one page. A checked fact nearing its
+# deadline must still appear immediately behind the two older unseen facts.
+db.execute("ALTER TABLE facts ADD COLUMN text")
+for column in ("context", "tags", "fact_type"):
+    db.execute("ALTER TABLE facts ADD COLUMN " + column)
+db.executemany("INSERT INTO facts(bank_id,id,created_at) VALUES ('homelab', ?, ?)",
+               [(i, now.isoformat()) for i in range(14, 34)])
+class PageConnection:
+    async def fetch(self, sql, bank, limit):
+        return db.execute(sql, {"1": bank, "2": limit}).fetchall()
+page = asyncio.run(sweep_page(PageConnection(), "facts", "checks", "homelab", 22))
+assert [row[0] for row in page[:3]] == [0, 1, 2]
+assert len(page) == 8
+"""
+    subprocess.run(
+        [str(HINDSIGHT.parent / "python"), "-c", code],
+        check=True,
+        env={**deployed_env(), "PYTHONPATH": str(ROOT / "resources")},
+    )

@@ -1168,7 +1168,10 @@ func TestTimedOutMemoryAuditUsesJournaledArchive(t *testing.T) {
 		if err != nil || !journaled || r.URL.Query().Get("until") == "" {
 			t.Errorf("missing archive attempt: %v", err)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"counts": map[string]int{"injection": 0, "stale": 6, "private": 0, "contradiction": 0}, "memoryIds": map[string][]string{"binding:TEST": ids}})
+		if r.URL.Query().Get("unbound") != "1" {
+			t.Error("archive reader did not request unbound IDs")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"counts": map[string]int{"injection": 0, "stale": 6, "private": 0, "contradiction": 0}, "memoryIds": map[string][]string{"none": ids}})
 	}))
 	defer srv.Close()
 	t.Setenv("FACTORY_MEMORY_URL", srv.URL+"/connector/retain")

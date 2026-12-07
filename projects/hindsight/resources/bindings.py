@@ -2,6 +2,8 @@
 
 import json
 import os
+import re
+from uuid import UUID, uuid4
 from datetime import UTC, datetime, timedelta
 from collections import defaultdict, deque
 from threading import Lock
@@ -166,6 +168,136 @@ def untrusted_memory(payload):
 AUDIT_REASONS = ("injection", "contradiction", "private", "stale")
 
 
+REPO_PATH = re.compile(
+    r"(?<![\w/.-])(?:\./)?("
+    r"(?:[.\w-]+/)+[.\w-]+|"
+    r"[\w-]+\.(?:py|go|md|bazel|bzl|json|ya?ml|toml|sh|ts|svelte|mod|sum)|"
+    r"BUILD|LICENSE|\.[a-z][\w-]*)(?![\w/-])"
+)
+EXTERNAL_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>]+", re.IGNORECASE)
+MAIN_TREE = "https://api.github.com/repos/jomcgi-org/homelab/git/trees/main"
+
+
+async def flag_missing_paths(items):
+    references = [
+        {
+            path.rstrip("./")
+            for path in REPO_PATH.findall(
+                EXTERNAL_URL.sub(" ", item["text"] + " " + (item["context"] or ""))
+            )
+        }
+        for item in items
+    ]
+    if not any(references):
+        return
+    # Fetch only the fixed public tree. Memory text never enters the request.
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(MAIN_TREE, params={"recursive": "1"})
+            response.raise_for_status()
+            tree = response.json()
+        if tree["truncated"] is not False:
+            raise ValueError("Incomplete repository tree")
+        paths = {entry["path"] for entry in tree["tree"]}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        for item, refs in zip(items, references):
+            if refs:
+                item["paths_to_verify"] = sorted(refs)
+        return
+    directories = {path.rpartition("/")[0] for path in paths if "/" in path}
+    for item, refs in zip(items, references):
+        missing = refs - paths
+        # A bare slash pair can describe alternatives or an acronym (CI/CD).
+        ambiguous = {
+            path
+            for path in missing
+            if path.rpartition("/")[0] not in directories
+            or "." not in path.rsplit("/", 1)[-1]
+        }
+        if ambiguous:
+            item["paths_to_verify"] = sorted(ambiguous)
+        if missing - ambiguous:
+            item["stale_paths"] = sorted(missing - ambiguous)
+
+
+async def sweep_target(conn, facts, checks, bank, now):
+    # Reserve two days for the next daily admission and completion of its
+    # pages. This includes the planner's 30-minute processing budget.
+    cutoff = now - timedelta(days=12)
+    ordinary, catch_up = await conn.fetchrow(
+        f"""SELECT (count(*)+6)/7,
+            CASE WHEN min(coalesce(c.checked_at, f.created_at)) <= $2
+                 THEN count(*) FILTER (WHERE c.checked_at IS NULL OR c.checked_at <= $2)
+                 ELSE 0 END
+            FROM {facts} f LEFT JOIN {checks} c USING (bank_id,id)
+            WHERE f.bank_id=$1""",
+        bank,
+        cutoff,
+    )
+    return max(ordinary, catch_up)
+
+
+async def sweep_page(conn, facts, checks, bank, target):
+    return await conn.fetch(
+        f"""
+        SELECT f.id, f.text, f.context, f.tags, f.fact_type FROM {facts} f
+        LEFT JOIN {checks} c USING (bank_id,id)
+        WHERE f.bank_id=$1
+        ORDER BY coalesce(c.checked_at, f.created_at), f.id
+        LIMIT $2
+    """,
+        bank,
+        min(target, 8),
+    )
+
+
+async def sweep(memory, bank, receipt=None, active_id=None):
+    schema = '"' + (get_config().database_schema or "public").replace('"', '""') + '"'
+    checks = f"{schema}.memory_audit_checks"
+    facts = f"{schema}.memory_units"
+    pool = await memory._get_pool()
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute(f"""CREATE TABLE IF NOT EXISTS {checks} (
+            bank_id text NOT NULL, id uuid NOT NULL, checked_at timestamptz,
+            receipt uuid, PRIMARY KEY (bank_id, id))""")
+        await conn.execute(
+            f"ALTER TABLE {checks} ADD COLUMN IF NOT EXISTS expires_at timestamptz"
+        )
+        if active_id is not None:
+            return await conn.fetchval(
+                f"SELECT EXISTS (SELECT FROM {checks} WHERE bank_id=$1 AND id=$2 "
+                "AND receipt IS NOT NULL AND expires_at > now())",
+                bank,
+                UUID(active_id),
+            )
+        if receipt is not None:
+            batch_id, _, fact_id = receipt.partition(":")
+            updated = await conn.execute(
+                f"UPDATE {checks} SET checked_at=now(), receipt=NULL "
+                "WHERE bank_id=$1 AND receipt=$2 AND expires_at > now() "
+                "AND ($3::uuid IS NULL OR id=$3)",
+                bank,
+                UUID(batch_id),
+                UUID(fact_id) if fact_id else None,
+            )
+            return {"acknowledged": updated}
+        await conn.execute(
+            f"UPDATE {checks} SET receipt=NULL WHERE bank_id=$1 AND receipt IS NOT NULL",
+            bank,
+        )
+        target = await sweep_target(conn, facts, checks, bank, datetime.now(UTC))
+        rows = await sweep_page(conn, facts, checks, bank, target)
+        batch = uuid4()
+        items = [dict(row, id=str(row["id"])) for row in rows]
+        await flag_missing_paths(items)
+        await conn.executemany(
+            f"INSERT INTO {checks}(bank_id,id,receipt,expires_at) VALUES ($1,$2,$3,now()+interval '23 hours') "
+            "ON CONFLICT (bank_id,id) DO UPDATE SET receipt=excluded.receipt, expires_at=excluded.expires_at",
+            [(bank, row["id"], batch) for row in rows],
+        )
+        return {"items": items, "receipt": str(batch), "daily_target": target}
+
+
 class RecallBoundary(Middleware):
     def __init__(self, memory):
         self.memory = memory
@@ -204,6 +336,10 @@ class RecallBoundary(Middleware):
             )
 
         if name == "list_memories":
+            query = arguments.get("q") or ""
+            if query == "sweep" or query.startswith("checked:"):
+                receipt = query.partition(":")[2] if query != "sweep" else None
+                return untrusted_memory(await sweep(self.memory, binding.bank, receipt))
             offset = arguments.get("offset", 0)
             if type(offset) is not int or offset < 0:
                 raise ToolError("Invalid offset")
@@ -214,31 +350,39 @@ class RecallBoundary(Middleware):
         if reason not in AUDIT_REASONS or arguments.get("restore"):
             raise ToolError("Expected an audit reason")
         memory_id = arguments.get("memory_id")
-        offset = 0
-        while True:
-            result = await page(offset)
-            for item in result["items"]:
-                if item["id"] != memory_id:
-                    continue
-                tag = next(
-                    (tag for tag in item["tags"] if tag.startswith("binding:")), None
-                )
-                if not tag:
-                    raise ToolError("Missing binding tag")
-                record = {"memory_id": memory_id, "binding": tag, "reason": reason}
-                updated = await self.memory.update_memory_unit(
-                    binding.bank,
-                    memory_id,
-                    state="invalidated",
-                    reason=json.dumps({"source": "memory-audit", **record}),
-                    request_context=ctx,
-                )
-                if updated is None:
-                    raise ToolError("Memory unavailable")
-                return ToolResult(content=json.dumps(record), structured_content=record)
-            offset += len(result["items"])
-            if not result["items"] or offset >= result["total"]:
+        item = await self.memory.get_memory_unit(
+            binding.bank, memory_id, request_context=ctx
+        )
+        if (
+            not item
+            or item["state"] != "valid"
+            or item["type"] not in ("world", "experience")
+            or "trust:agent" not in item["tags"]
+        ):
+            raise ToolError("Memory outside audit window")
+        tag = next((tag for tag in item["tags"] if tag.startswith("binding:")), "none")
+        if not await sweep(self.memory, binding.bank, active_id=memory_id):
+            if tag == "none":
                 raise ToolError("Memory outside audit window")
+            offset = 0
+            while True:
+                recent = await page(offset)
+                if any(row["id"] == memory_id for row in recent["items"]):
+                    break
+                offset += len(recent["items"])
+                if not recent["items"] or offset >= recent["total"]:
+                    raise ToolError("Memory outside audit window")
+        record = {"memory_id": memory_id, "binding": tag, "reason": reason}
+        updated = await self.memory.update_memory_unit(
+            binding.bank,
+            memory_id,
+            state="invalidated",
+            reason=json.dumps({"source": "memory-audit", **record}),
+            request_context=ctx,
+        )
+        if updated is None:
+            raise ToolError("Memory unavailable")
+        return ToolResult(content=json.dumps(record), structured_content=record)
 
     async def on_call_tool(self, context, call_next):
         if context.message.name in ("list_memories", "invalidate_memory"):
@@ -284,8 +428,6 @@ class ConnectorRetain(HttpExtension):
             authenticate_connector(request)
             if since.tzinfo is None or until.tzinfo is None or since > until:
                 raise HTTPException(status_code=400)
-            # Only one auditor run can be active. Every eligible fact was
-            # created no earlier than 24 hours before that run started.
             memory_ids = defaultdict(list)
             ctx = RequestContext(api_key=os.environ["HINDSIGHT_API_TENANT_API_KEY"])
             counts = dict.fromkeys(AUDIT_REASONS, 0)
@@ -294,11 +436,6 @@ class ConnectorRetain(HttpExtension):
                 page = await memory.list_memory_units(
                     "homelab",
                     state="invalidated",
-                    tags=["trust:agent"],
-                    tags_match="all_strict",
-                    time_field="created_at",
-                    start_date=since - timedelta(days=1),
-                    end_date=until,
                     limit=100,
                     offset=offset,
                     request_context=ctx,
@@ -318,12 +455,20 @@ class ConnectorRetain(HttpExtension):
                         isinstance(record, dict)
                         and record.get("source") == "memory-audit"
                         and record.get("memory_id") == item["id"]
-                        and record.get("binding") in item["tags"]
+                        and record.get("binding")
+                        == next(
+                            (tag for tag in item["tags"] if tag.startswith("binding:")),
+                            "none",
+                        )
                         and isinstance(record.get("reason"), str)
                         and record["reason"] in counts
                     ):
                         counts[record["reason"]] += 1
-                        memory_ids[record["binding"]].append(item["id"])
+                        if (
+                            record["binding"] != "none"
+                            or request.query_params.get("unbound") == "1"
+                        ):
+                            memory_ids[record["binding"]].append(item["id"])
                 offset += len(page["items"])
                 if not page["items"] or offset >= page["total"]:
                     return {"counts": counts, "memoryIds": memory_ids}
