@@ -5654,6 +5654,51 @@ func TestRunEndRetainsToolLesson(t *testing.T) {
 	}
 }
 
+func TestToolLessonDropReasons(t *testing.T) {
+	for _, tc := range []struct {
+		reason       string
+		matchingRepo bool
+	}{
+		{"repository", false}, {"retry_exhausted", true},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			t.Setenv("FACTORY_MEMORY_KEY", "")
+			v := newDeliveryEnv(t)
+			repo := "other/repo"
+			if tc.matchingRepo {
+				repo = v.cfg.Bindings[0].Owner + "/" + v.cfg.Bindings[0].Repo
+			}
+			t.Setenv("FACTORY_MEMORY_REPO", repo)
+			v.its.add(1, "coder", 101, "HL-8", "Check the lookup.")
+			v.tick(v.e)
+			const lesson = `{"kind":"tool-usage","tool":"mandoline","text":"Use a language filter."}`
+			result := "Please clarify.\n" + `{"lessons":[` + strings.Repeat(lesson+",", 5) + lesson + "]}"
+			v.kg.finish(v.kg.lastTask(), kagent.StateInputRequired, result, nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			if tc.matchingRepo {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+				defer server.Close()
+				t.Setenv("FACTORY_MEMORY_URL", server.URL)
+				t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+				if _, err := v.st.DB.Exec("UPDATE outbox SET tries=$1 WHERE kind='retain'", dispatch.OutboxMaxTries-1); err != nil {
+					t.Fatal(err)
+				}
+				v.clk.Advance(time.Minute)
+				_ = v.e.Tick(v.ctx) // The retain endpoint returns 503 on the last attempt.
+			}
+			for reason, want := range map[string]float64{"limit": 1, tc.reason: 5} {
+				if got := testutil.ToFloat64(v.m.ToolLessons.WithLabelValues("dropped", reason)); got != want {
+					t.Errorf("dropped %s = %v, want %v", reason, got, want)
+				}
+			}
+			if got := testutil.ToFloat64(v.m.ToolLessons.WithLabelValues("retained", "accepted")); got != 0 {
+				t.Errorf("retained %v", got)
+			}
+		})
+	}
+}
+
 // Tool-usage lessons are retained when the run ends; code lessons still
 // wait for the merge (projects/factory/lessons).
 func TestToolLessonsRetainedAtRunEndCodeLessonsAtMerge(t *testing.T) {
