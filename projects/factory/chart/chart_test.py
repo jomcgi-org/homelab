@@ -1560,6 +1560,17 @@ def test_memory_is_opt_in_and_binds_only_the_named_tools(tmp_path: Path) -> None
         _render([*_MEMORY, "repositories[0].memory.tools={recall,reflect}"])
 
 
+def test_role_secret_is_restricted_to_the_homelab_endpoint() -> None:
+    with pytest.raises(RuntimeError, match="require the homelab Hindsight endpoint"):
+        _render(
+            [
+                *_MEMORY,
+                "repositories[0].memory.secret=hindsight-coder",
+                "repositories[0].memory.url=http://example.org/mcp/homelab/",
+            ]
+        )
+
+
 def test_memory_stays_off_the_review_binding() -> None:
     docs = _render(
         [
@@ -1574,6 +1585,71 @@ def test_memory_stays_off_the_review_binding() -> None:
         if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "memory"
     ]
     assert [d["metadata"]["namespace"] for d in servers] == ["factory-r-homelab"]
+
+
+def test_deployed_memory_bindings_and_prompts() -> None:
+    docs = render_chart(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART_DIR),
+            "-f",
+            str(_DEPLOY_VALUES),
+        ]
+    )
+    prompt = (_CHART_DIR / "files/retain-prompt.txt").read_text().strip()
+    repositories = yaml.safe_load(_DEPLOY_VALUES.read_text())["repositories"]
+    endpoint = next(r["memory"]["url"] for r in repositories if r["name"] == "homelab")
+    roles = {
+        "factory-r-homelab": "coder",
+        "factory-r-homelab-review": "reviewer",
+        "factory-r-homelab-planner": "planner",
+        "factory-fable": "fable",
+    }
+    servers = {
+        d["metadata"]["namespace"]: d["spec"]
+        for d in docs
+        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "memory"
+    }
+    assert servers.keys() == roles.keys()
+    for ns, role in roles.items():
+        assert servers[ns]["url"] == endpoint
+        assert servers[ns]["headersFrom"] == [
+            {
+                "name": "Authorization",
+                "valueFrom": {
+                    "type": "Secret",
+                    "name": "hindsight-recall"
+                    if role == "coder"
+                    else f"hindsight-{role}",
+                    "key": "token",
+                },
+            }
+        ]
+    for ns in [*roles, "factory-intsec", "factory-arbiter"]:
+        agents = [
+            d["spec"]["template"]["inline"]
+            for d in docs
+            if d["kind"] == "Agent"
+            and d["metadata"]["namespace"] == ns
+            and d["metadata"]["name"] != "tool-guidance"
+        ]
+        assert agents
+        for agent in agents:
+            assert (prompt in agent["systemPrompt"]) == (ns in roles)
+            memory = [
+                t["mcp"]["tools"]
+                for t in agent.get("tools", [])
+                if t.get("mcp", {}).get("server", {}).get("name") == "memory"
+            ]
+            expected = {
+                "coder": [["recall"]],
+                "reviewer": [["recall"]],
+            }
+            assert memory == expected.get(
+                roles.get(ns), [["recall", "retain"]] if ns in roles else []
+            )
 
 
 def test_egress_gateway_reaches_hindsight() -> None:

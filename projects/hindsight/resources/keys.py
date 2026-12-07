@@ -39,14 +39,12 @@ CONSUMERS = [
     ("retain-token", "factory", "hindsight-connector"),
     ("auditor-token", "factory-memory-audit", "hindsight-auditor"),
     ("recall-token", "factory-r-homelab-review", "hindsight-recall"),
+    ("coder-token", "factory-r-homelab", "hindsight-coder"),
+    ("reviewer-token", "factory-r-homelab-review", "hindsight-reviewer"),
+    ("planner-token", "factory-r-homelab-planner", "hindsight-planner"),
+    ("fable-token", "factory-fable", "hindsight-fable"),
 ]
-FIELDS = (
-    "tenant-api-key",
-    "mcp-token",
-    "retain-token",
-    "recall-token",
-    "auditor-token",
-)
+FIELDS = ("tenant-api-key", *dict.fromkeys(field for field, _, _ in CONSUMERS))
 
 
 def call(method, path, body=None):

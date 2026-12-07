@@ -36,8 +36,9 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers := list }}
 {{- $cutover := and (not (empty $r.memory)) (eq $r.name "homelab") (eq $r.memory.secret "hindsight-mcp") }}
 {{- if $r.memory }}
+{{- $roleMemory := eq (include "factory.retainEnabled" $r) "true" }}
 {{- $secret := ternary "hindsight-recall" $r.memory.secret $cutover }}
-{{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (list "recall")) }}
+{{- $servers = append $servers (dict "name" "memory" "hindsight" true "url" $r.memory.url "secret" $secret "tools" (ternary $r.memory.tools (list "recall") $roleMemory)) }}
 {{- end }}
 {{- range $r.mcpServers }}
 {{- if or (not (hasKey . "enabled")) .enabled }}
@@ -46,6 +47,14 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (merge (dict "url" $url) .) }}
 {{- else }}
 {{- $servers = append $servers . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $roleSecrets := list "hindsight-coder" "hindsight-reviewer" "hindsight-planner" "hindsight-fable" "hindsight-arbiter" }}
+{{- range $server := $servers }}
+{{- if has ($server.secret | default "") $roleSecrets }}
+{{- if or (not $server.hindsight) (ne $server.url (printf "http://hindsight-api.hindsight.svc.%s:8888/mcp/homelab/" $.Values.clusterDomain)) }}
+{{- fail "homelab retain credentials require the homelab Hindsight endpoint" }}
 {{- end }}
 {{- end }}
 {{- end }}

@@ -8,14 +8,12 @@ atespace, for templates/fable.yaml and templates/arbiter.yaml. Takes root,
 key (the values key), namespace, name, description and values.
 
 Its model calls go through the broker's Claude relay with an actor JWT, and
-the broker must admit only `model` for this atespace. Its egress is the relay
-and github.com with no credential, so it reads the public repository and can
-push nothing. It holds no GitHub or itsaplan token and no MCP server.
+the broker must admit only `model` for this atespace. It reads the public repository from github.com without a git credential. Only Fable receives a Hindsight binding.
 
 values.workersAI adds the Workers AI route for Clef and Clairic, as
 intsecAudit.workersAI does (HOME-1458): the token item and EgressPolicy
 `workers-ai` (factory.workersAIEgress), and a Role that lets Substrate's
-credential provider read only that Secret. The egress gateway injects the
+credential provider read that Secret. The egress gateway injects the
 token; the sandbox holds a placeholder.
 */}}
 {{- define "factory.invariantAgent" -}}
@@ -177,9 +175,10 @@ spec:
     - origin: https://github.com
 {{- if $v.workersAI }}
 {{ include "factory.workersAIEgress" (dict "root" $ "namespace" $ns "granted" true) }}
-{{- if $.Values.substrate.credentialProvider.secretReaderBinding }}
+{{- end }}
+{{- if and $.Values.substrate.credentialProvider.secretReaderBinding (or $v.workersAI (eq .name "fable")) }}
 ---
-# Substrate's credential provider reads this one Secret, to inject it at the
+# Substrate's credential provider reads the listed Secrets to inject at the
 # egress gateway. The namespace also needs its entry in Substrate's
 # credentialProvider.namespacePolicies.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -194,7 +193,13 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [factory-workers-ai]
+    resourceNames:
+      {{- if eq .name "fable" }}
+      - hindsight-fable
+      {{- end }}
+      {{- if $v.workersAI }}
+      - factory-workers-ai
+      {{- end }}
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -215,6 +220,22 @@ subjects:
     name: {{ $.Values.substrate.credentialProvider.serviceAccount }}
     namespace: {{ $.Values.substrate.namespace }}
 {{- end }}
+{{- if eq .name "fable" }}
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: memory
+  namespace: {{ $ns }}
+  labels:
+    kagent.dev/discovery: disabled
+spec:
+  description: Homelab Hindsight memory for {{ .name }}
+  protocol: STREAMABLE_HTTP
+  url: http://hindsight-api.hindsight.svc.{{ $.Values.clusterDomain }}:8888/mcp/homelab/
+  headersFrom:
+    - name: Authorization
+      valueFrom: {type: Secret, name: hindsight-{{ .name }}, key: token}
 {{- end }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
@@ -233,7 +254,15 @@ spec:
       modelConfig:
         name: {{ .name }}
       {{- /* The connector reads Fable's result as a planner run, including its tool lessons. */}}
-      systemPrompt: {{ ternary (printf "%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt")) $v.systemPrompt (eq .name "fable") | quote }}
+      {{- if eq .name "fable" }}
+      tools:
+        - mcp:
+            server: {kind: RemoteMCPServer, name: memory}
+            tools: [recall, retain]
+      systemPrompt: {{ printf "%s\n%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt") ($.Files.Get "files/retain-prompt.txt") | quote }}
+      {{- else }}
+      systemPrompt: {{ $v.systemPrompt | quote }}
+      {{- end }}
   harnessRef:
     name: claude
   egressPolicyRefs:

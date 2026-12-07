@@ -23,6 +23,8 @@ def binding(request):
             os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
             "--set",
             "clusterDomain=example.test",
+            "--set-string",
+            "repositories[0].memory.url=http://hindsight-api.hindsight.svc.example.test:8888/mcp/homelab/",
             "--show-only",
             f"templates/{request.param}.yaml",
         ]

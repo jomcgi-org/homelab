@@ -1,18 +1,6 @@
 {{- if .Values.reviewer.enabled }}
 {{- range $r := .Values.repositories }}
-{{- $binding := deepCopy $r }}
-{{- $_ := unset $binding "toolchain" }}
-{{- $_ := unset $binding "codexCodeMode" }}
-{{- $_ := unset $binding "harnessImage" }}
-{{- /* Memory is for the coding binding only (HOME-130). */}}
-{{- $_ := unset $binding "memory" }}
-{{- $_ := unset $binding "mcpServers" }}
-{{- $_ := unset $binding "pool" }}
-{{- $_ := set $binding "namespace" (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) }}
-{{- $_ := set $binding "agent" "reviewer" }}
-{{- /* invariant: FACT-13 */}}
-{{- /* Only the review Harness takes a workload image (HOME-530). */}}
-{{- $_ := set $binding "workloadImage" $.Values.reviewer.harnessImage }}
+{{- $binding := include "factory.reviewAgentBinding" (dict "root" $ "repository" $r) | fromJson }}
 {{- include "factory.bindingResources" (dict "root" $ "binding" $binding "description" "Reviews pull requests in") }}
 {{- end }}
 {{- end }}
