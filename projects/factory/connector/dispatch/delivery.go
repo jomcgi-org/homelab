@@ -596,7 +596,7 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				// Keep the original turn unsynced. Delivery skips active work;
 				// a failed reminder returns it to review with its round spent.
 				var reminder *store.Run
-				err := e.st.Tx(ctx, func(tx *sql.Tx) error {
+				err := e.w.Tx(ctx, func(tx *sql.Tx) error {
 					var err error
 					reminder, err = e.st.StartRound(ctx, tx, wi, activationReminder, "", "")
 					return err

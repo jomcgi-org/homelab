@@ -1773,6 +1773,47 @@ func TestVerifiedActivationFollowupHumanTakeover(t *testing.T) {
 	}
 }
 
+func TestActivationReminderWriterFailover(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.pendingActivation()
+	v.poll()
+	v.its.moveTo(1001, 2, "")
+	v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
+	v.tick(v.e)
+	before := len(v.kg.Sends())
+	branch := v.work(1001).Branch
+	v.gh.beforeCompare = func(head string) {
+		if head != branch {
+			return
+		}
+		v.its.mu.Lock()
+		defer v.its.mu.Unlock()
+		v.its.beforeIssueRead = func(id int64) {
+			if id == 1001 {
+				v.its.beforeIssueRead = nil
+				if _, err := v.st.DB.ExecContext(v.ctx, "UPDATE writer SET epoch = epoch + 1 WHERE id = 1"); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Missing verdict", nil)
+	v.clk.Advance(61 * time.Second)
+	if err := v.e.Tick(v.ctx); !errors.Is(err, store.ErrNotWriter) {
+		t.Fatalf("stale writer tick = %v", err)
+	}
+	if len(v.rounds()) != 0 || v.work(1001).ReviewRounds != 0 || len(v.kg.Sends()) != before {
+		t.Fatal("stale writer admitted a reminder")
+	}
+	v.gh.beforeCompare = nil
+	v.e.Release()
+	v.e = v.engine("successor")
+	v.poll()
+	if len(v.rounds()) != 1 || v.work(1001).ReviewRounds != 1 || len(v.kg.Sends()) != before+1 {
+		t.Fatal("successor did not admit the pending reminder")
+	}
+}
+
 func TestActivationReminderReconciliation(t *testing.T) {
 	for _, scenario := range []string{"takeover", "canceled reminder", "completed child", "completed before admission", "canceled before admission", "completed during reminder"} {
 		t.Run(scenario, func(t *testing.T) {
