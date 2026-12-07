@@ -419,18 +419,44 @@ def test_direct_retain_rejects_repository_lessons(server, role):
         assert "Direct retain requires kind:tool-usage" in json.dumps(result)
 
 
+@pytest.mark.parametrize("role", ["coder", "reviewer", "planner", "fable"])
+def test_valid_tool_tags_cannot_publish_free_text(server, role, observed_retains):
+    client = MCP(server, "/mcp/homelab/", SECRET_VALUES[role + "-token"])
+    valid = {
+        "content": "helm template: worked",
+        "tags": ["kind:tool-usage", "tool:helm"],
+    }
+    for override in (
+        {"content": "A pending branch changes the repository"},
+        {"context": "A pending branch changes the repository"},
+        {"tags": valid["tags"] + ["trust:merged"]},
+    ):
+        result = client.call(
+            "tools/call", {"name": "retain", "arguments": {**valid, **override}}
+        )
+        assert result["result"]["isError"]
+    result = client.call("tools/call", {"name": "retain", "arguments": valid})
+    assert "accepted" in json.dumps(result), result
+    assert [
+        "kind:tool-usage",
+        "tool:helm",
+        f"binding:{role.upper()}_TOKEN",
+        f"role:{role}",
+        "trust:agent",
+        "source:mcp",
+    ] in observed_tags(observed_retains, valid["content"])
+    assert (
+        observed_tags(observed_retains, "A pending branch changes the repository") == []
+    )
+
+
 def test_retain_stamps_tags_and_caps_binding(server, observed_retains):
     client = MCP(server, "/mcp/homelab/", "b" * 64)
-    tags = [
-        "kind:tool-usage",
-        "tool:git",
-        "app:factory",
-        "role:admin",
-        "trust:checked",
-        "source:pr",
-        "binding:other",
-    ]
-    for content, supplied in [("stamp", tags), ("encoded", json.dumps(tags))]:
+    tags = ["kind:tool-usage", "tool:git"]
+    for content, supplied in [
+        ("git diff: worked", tags),
+        ("git show: no result", json.dumps(tags)),
+    ]:
         reply = client.call(
             "tools/call",
             {"name": "retain", "arguments": {"content": content, "tags": supplied}},
@@ -439,7 +465,6 @@ def test_retain_stamps_tags_and_caps_binding(server, observed_retains):
         assert observed_tags(observed_retains, content)[0] == [
             "kind:tool-usage",
             "tool:git",
-            "app:factory",
             "binding:TEST_BINDING",
             "role:test-writer",
             "trust:agent",
@@ -448,10 +473,10 @@ def test_retain_stamps_tags_and_caps_binding(server, observed_retains):
     other_session = MCP(server, "/mcp/homelab/", "b" * 64)
     reply = other_session.call(
         "tools/call",
-        {"name": "retain", "arguments": {"content": "over cap", "tags": tags}},
+        {"name": "retain", "arguments": {"content": "git log: worked", "tags": tags}},
     )
     assert reply["result"]["isError"] and "Hourly retain limit" in json.dumps(reply)
-    assert observed_tags(observed_retains, "over cap") == []
+    assert observed_tags(observed_retains, "git log: worked") == []
 
 
 def test_connector_token_only_reaches_fixed_retain_route(server, observed_retains):

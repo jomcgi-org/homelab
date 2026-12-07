@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 from datetime import UTC, datetime, timedelta
 from collections import defaultdict, deque
 from threading import Lock
@@ -122,9 +121,23 @@ _retain_times = defaultdict(deque)
 _retain_lock = Lock()
 
 
+# A closed vocabulary keeps repository text out of direct MCP writes, including
+# auxiliary retain fields and tags. The connector owns free-form code lessons.
+TOOL_OPERATIONS = {
+    "git": ("diff", "show", "log"),
+    "mandoline": ("find", "goto", "outline", "slice", "explore", "callers"),
+    "helm": ("template",),
+    "ci": ("lint", "regen", "ratchet"),
+}
+
+
 def prepare_retain(arguments, binding):
     if binding is None or "retain" not in binding.tools:
         raise ToolError("Operation outside MCP binding")
+    if arguments.get("bank_id", binding.bank) != binding.bank:
+        raise ToolError("Operation outside MCP binding")
+    if arguments.keys() - {"content", "tags", "bank_id"}:
+        raise ToolError("Direct retain accepts only a tool outcome")
     tags = arguments.get("tags")
     if tags is None:
         tags = []
@@ -135,19 +148,18 @@ def prepare_retain(arguments, binding):
             raise ToolError("Expected a list of tags") from exc
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         raise ToolError("Expected a list of tags")
-    kinds = [tag for tag in tags if tag.startswith("kind:")]
-    tools = [tag for tag in tags if tag.startswith("tool:")]
-    if (
-        kinds != ["kind:tool-usage"]
-        or len(tools) != 1
-        or not re.fullmatch(r"tool:[a-z][a-z0-9-]{0,31}", tools[0])
-    ):
-        raise ToolError("Direct retain requires kind:tool-usage and one tool name")
-    tags = [
-        tag
-        for tag in tags
-        if not tag.startswith(("binding:", "role:", "trust:", "source:"))
+    tool = next((name for name in TOOL_OPERATIONS if "tool:" + name in tags), None)
+    if not tool or sorted(tags) != sorted(["kind:tool-usage", "tool:" + tool]):
+        raise ToolError("Direct retain requires kind:tool-usage and one supported tool")
+    content = arguments.get("content")
+    allowed = [
+        f"{tool} {operation}: {outcome}"
+        for operation in TOOL_OPERATIONS[tool]
+        for outcome in ("worked", "no result")
     ]
+    if content not in allowed:
+        raise ToolError("Expected one of: " + ", ".join(allowed))
+    tags = ["kind:tool-usage", "tool:" + tool]
     tags.extend(
         [f"binding:{binding.name}", f"role:{binding.role}", "trust:agent", "source:mcp"]
     )
@@ -159,7 +171,11 @@ def prepare_retain(arguments, binding):
         if len(times) >= binding.retain_per_hour:
             raise ToolError("Hourly retain limit reached")
         times.append(now)
-    return {**arguments, "tags": tags}
+    return {
+        "content": content,
+        "tags": tags,
+        **({"bank_id": binding.bank} if "bank_id" in arguments else {}),
+    }
 
 
 def untrusted_memory(payload):

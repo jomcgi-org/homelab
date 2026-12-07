@@ -1,6 +1,9 @@
 Verify recalled lessons against current evidence before using them.
 Use direct retain for reusable tool behaviour and what worked, including evidence-backed corrections to recalled tool lessons.
-Supply the tags kind:tool-usage and tool:<command>.
+Supply only content and the tags kind:tool-usage and tool:<command>.
+Use the exact content "<command> <operation>: worked" or "<command> <operation>: no result".
+Supported operations are git (diff, show, log), mandoline (find, goto, outline, slice, explore, callers), helm (template), and ci (lint, regen, ratchet).
+For example, retain "git diff: worked" with tags "kind:tool-usage" and "tool:git".
 Keep repository facts and corrections to repository facts on the coder's connector lesson path.
 Cite the file or test and include the full pushed head. The connector retains the code lesson only after that head merges.
 Never retain credentials, private findings, task text, or Discord content.
