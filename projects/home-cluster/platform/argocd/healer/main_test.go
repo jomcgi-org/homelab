@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -167,6 +168,21 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 		output := metrics.Load().(string)
 		if i < 2 && !strings.Contains(output, `argocd_healer_covering{name="grafana"} 1`) {
 			t.Fatal("healer stopped covering with attempts left: " + output)
+		}
+		if i == 2 {
+			// Restart before the next poll and expire backoff below. Only
+			// the persisted revision budget can now prevent a fourth try.
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db = database{}
+			if err := json.Unmarshal(saved, &db); err != nil {
+				t.Fatal(err)
+			}
+			if db["grafana"] == nil || db["grafana"].Budgets["abc"].Tries != 3 {
+				t.Fatal("reserved attempts lost on restart")
+			}
 		}
 		b := db["grafana"].Budgets["abc"]
 		b.Next = time.Time{}

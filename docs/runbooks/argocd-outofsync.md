@@ -201,7 +201,12 @@ The healer runs from its own chart, `argocd/healer/chart`. Release CI
 publishes it with the healer image digest and writes the chart version back
 to `targetRevision` in `argocd/healer/deploy/application.yaml`. No values
 file pins the image. The Application `argocd-healer` is not deployed until
-activation. To activate it:
+activation. Keep the account disabled and the Application unenrolled until
+the stock credential scope is verified and the worker can recover the planted
+Running operation unattended. The current implementation requires manual
+termination. An alternative acceptance check requires a recorded decision.
+
+After these conditions are met:
 
 1. Check that release CI published `argocd-healer`: `targetRevision` in
    `healer/deploy/application.yaml` is above `0.1.0`.
@@ -212,11 +217,11 @@ activation. To activate it:
 4. Add `healer/deploy/application.yaml` to `argocd/kustomization.yaml` in a
    PR.
 5. Check `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds`.
-6. In the disposable single-source Application `default/sync-healer-test`,
-   check the operation history, the resulting healthy revision, and the
-   recovered outcome counter after a healer sync. A wedged Running operation
-   requires operator termination. Keep activation pending while the
-   unattended planted-sync check requires this manual step.
+6. Plant a Running sync with no unfinished hooks in the disposable
+   single-source Application `sync-healer-test` in namespace `argocd`,
+   project `default`. Once it is an hour old and `ArgoCDAppStuck` fires,
+   verify unattended recovery in the operation history, clearance of the
+   alert, and an increase in the app's recovered outcome counter.
 
 To roll back, remove `healer/deploy/application.yaml` from the
 kustomization and disable the account. `ArgoCDAppStuck` then pages for every
