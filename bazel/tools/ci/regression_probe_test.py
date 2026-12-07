@@ -40,7 +40,9 @@ def test_skip(repo, path):
     assert select(base, head) is None
 
 
-@pytest.mark.parametrize("expected", ["pass", "fail", "unverified", "ambiguous"])
+@pytest.mark.parametrize(
+    "expected", ["pass", "fail", "unverified", "ambiguous", "unknown_data"]
+)
 def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
     # Replace only container launch. Use real Git worktrees and the same pytest
     # node ID and options as the workflow. Exit status is observable only here.
@@ -66,6 +68,7 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
     assertion = {
         "pass": "assert value > 0",
         "fail": "assert value == 2",
+        "unknown_data": "assert open('assets/payload.json').read() == '{}'",
         "ambiguous": "from helper import check; assert check",
         "unverified": "pytest.skip() if value == 1 else None",
     }[expected]
@@ -73,6 +76,14 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         repo,
         {
             "service.py": "value = 2",
+            **(
+                {
+                    "assets/payload.json": "{}",
+                    "assets/BUILD": 'filegroup(name="runtime", data=select({":enabled": ["payload.json"], "//conditions:default": []}))',
+                }
+                if expected == "unknown_data"
+                else {}
+            ),
             **({"helper.py": "check = True"} if expected == "ambiguous" else {}),
             "BUILD": 'py_library(name="service", srcs=["service.py"])\npy_test(name="new_target", data=["sample.txt"])',
             "sample.txt": "payload",
@@ -81,7 +92,10 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         },
     )
     result = main(base, head)
-    assert observed == [0, 1 if expected in ("fail", "ambiguous") else 0]
+    assert observed == [
+        0,
+        1 if expected in ("fail", "ambiguous", "unknown_data") else 0,
+    ]
     assert result == dict(
         base=base,
         head=head,
@@ -90,7 +104,7 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         line=4,
         baseResult=(
             "unverified"
-            if expected in ("unverified", "ambiguous")
+            if expected in ("unverified", "ambiguous", "unknown_data")
             else "reported-" + expected
         ),
         headResult="reported-pass",

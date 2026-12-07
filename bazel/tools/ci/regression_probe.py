@@ -105,9 +105,15 @@ def owns(sources, relative, constants):
         return ast.literal_eval(node)
 
     if isinstance(sources, ast.List):
-        return any(
+        if any(
             getattr(item, "value", None) in (relative, ":" + relative)
             for item in sources.elts
+        ):
+            return True
+        return (
+            False
+            if all(isinstance(item, ast.Constant) for item in sources.elts)
+            else None
         )
     if (
         isinstance(sources, ast.Call)
@@ -127,6 +133,9 @@ def owns(sources, relative, constants):
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
     return None
+
+
+UNRESOLVED_OWNER = object()
 
 
 def test_only_source(path, revision):
@@ -199,7 +208,7 @@ def test_only_source(path, revision):
                 and not rule.endswith("_test")
                 and not getattr(attrs.get("testonly"), "value", default)
             ):
-                return False
+                return UNRESOLVED_OWNER
             if match:
                 label = ":" + str(getattr(attrs.get("name"), "value", ""))
                 owners.append(
@@ -253,6 +262,9 @@ def comparison_inputs(base, head, selected):
             or file.name.endswith(("_test.py", "_test.go"))
             or JS_TEST.search(path)
         )
+        if UNRESOLVED_OWNER in owners:
+            complete = False
+            continue
         if all(owners) or (conventional and False not in owners):
             overlay.append(path)
         elif conventional or (
@@ -301,7 +313,7 @@ def select(base, head):
             "fixtures",
             "__tests__",
         }
-        and not (test_only_source(Path(p), head) and test_only_source(Path(p), base))
+        and not all(test_only_source(Path(p), rev) is True for rev in (base, head))
     ]
     if not behavior:
         return
