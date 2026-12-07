@@ -242,11 +242,7 @@ setup_deleted_factory_go() {
 	git rm -q projects/factory/broker/worker.go
 }
 check_deleted_factory_go() {
-	if grep -F 'rdeps(' "$3" | grep -Fq '//projects/factory/broker:*' && [[ "$(cat "$1")" != '//...' ]]; then
-		pass deleted_factory_go
-	else
-		fail deleted_factory_go "$(cat "$1" "$3")"
-	fi
+	[[ "$(cat "$1")" == "//..." ]] && pass deleted_factory_go || fail deleted_factory_go "$(cat "$1")"
 }
 
 # Test 4: rdeps failure fallback

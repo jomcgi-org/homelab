@@ -107,7 +107,7 @@ run_case() {
 
 echo "verify-published-images.sh"
 
-# Run the factory branch with eight independent repository identities.
+# Run the factory branch with nine independent repository identities.
 setup factory
 cd "$CASE_DIR"
 mkdir -p projects/factory/chart bazel-bin/projects/factory/chart bin
@@ -123,7 +123,7 @@ exec "$YQ" "$@"
 EOF
 chmod +x bin/bazel
 factory_archive=bazel-bin/projects/factory/chart/chart.package.tgz
-for path in broker.image codexTrial.image connector.image discord.hermesImage discordRender.image githubReceiver.image itsaplan.webImage reviewer.image; do
+for path in broker.image codexTrial.image connector.image discord.hermesImage discordRender.image factoryRun.image githubReceiver.image itsaplan.webImage reviewer.image; do
 	service=${path%.*}
 	repo="ghcr.io/jomcgi/homelab/$service"
 	printf '%s:\n  %s:\n    repository: %s\n    digest: %s\n' "$service" "${path#*.}" "$repo" "$INDEX_DIGEST" >>"$factory_archive"
@@ -132,6 +132,16 @@ done
 cp "$factory_archive" projects/factory/chart/values.yaml
 cp "$factory_archive" final.values
 if out=$(PATH="$PWD/bin:$PATH" run_case); then pass "complete factory pins"; else fail "complete factory pins" "$out"; fi
+# Only the candidate broker digest changes. The published chart still
+# agrees with the same-run registry result at every key.
+sed "/^broker:/,/^codexTrial:/s/$INDEX_DIGEST/$STALE_DIGEST/" final.values >"$factory_archive"
+if out=$(PATH="$PWD/bin:$PATH" run_case); then
+	fail "factory candidate digest mismatch" "accepted a different candidate broker digest"
+elif [[ "$out" == *"per-key pin verification failed"* ]]; then
+	pass "factory candidate digest mismatch"
+else
+	fail "factory candidate digest mismatch diagnostics" "$out"
+fi
 for defect in missing swapped; do
 	case "$defect" in
 	missing) sed '/^broker:/,/^codexTrial:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;

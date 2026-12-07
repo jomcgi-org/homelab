@@ -75,7 +75,7 @@ with open(sys.argv[1]) as source:
     defaults = json.load(source)
 values = json.load(sys.stdin)
 for path in ("broker.image", "codexTrial.image", "connector.image", "discord.hermesImage",
-             "discordRender.image", "githubReceiver.image", "itsaplan.webImage", "reviewer.image"):
+             "discordRender.image", "factoryRun.image", "githubReceiver.image", "itsaplan.webImage", "reviewer.image"):
     service, key = path.split(".")
     image = values[service][key]
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("digest") or ""):
@@ -133,7 +133,7 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 			! _factory_pins "$candidate" >"$TMP/factory-candidate" ||
 			! _factory_pins "${CHART_REPOSITORY}/${chart_name}" --version "$version" >"$TMP/factory-final" ||
 			! cmp -s "$TMP/factory-candidate" "$TMP/factory-final"; then
-			_fail "$chart_name" "-" "eight matching factory image pins" "invalid" "per-key pin verification failed"
+			_fail "$chart_name" "-" "nine matching factory image pins" "invalid" "per-key pin verification failed"
 			continue
 		fi
 	fi
