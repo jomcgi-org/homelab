@@ -76,6 +76,7 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- $repoNames := list }}
 {{- $bindings := list }}
 {{- $rolloutBindings := list }}
+{{- $configWave := "-1" }}
 {{- range $r := .Values.repositories }}
 {{- $repoNames = append $repoNames $r.name }}
 {{- $b := index ($c.bindings | default dict) $r.name }}
@@ -121,6 +122,7 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- $bindings = append $bindings $binding }}
 {{- $rolloutBinding := deepCopy $binding }}
 {{- if $r.drainPools }}
+{{- $configWave = "4" }}
 {{- /* The connector observes its mounted config and restarts on routing changes. */}}
 {{- $_ := set $rolloutBinding "kagentAgent" (printf "%s-%s" $r.name $r.agent) }}
 {{- end }}
@@ -269,7 +271,7 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: {{ $configWave | quote }}
 data:
   {{- with .Files.Glob "planner.acceptance.txt" }}
     {{- .AsConfig | nindent 2 }}
@@ -288,7 +290,7 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: {{ ternary "4" "2" (eq $configWave "4") | quote }}
 spec:
   # One writer: the advisory lock fences a second process. A rollout starts
   # the new pod beside the old one and stops the old pod only once the new
