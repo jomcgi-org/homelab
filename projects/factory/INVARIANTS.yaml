@@ -140,7 +140,7 @@ invariants:
 - id: FACT-13
   statement: A reviewer harness image override affects only review Harness workloads.
   mechanism:
-  - projects/factory/chart/templates/reviewer-repositories.yaml
+  - projects/factory/chart/templates/_reviewer.tpl
   test: //projects/factory/chart:reviewer_test
   state: live
 - id: HOME-237-1
@@ -331,7 +331,7 @@ invariants:
   test: //projects/factory/chart:chart_test
   state: live
 - id: FACT-21
-  statement: Coding agents can only recall shared lessons. The connector retains a lesson for its matching merged head.
+  statement: Direct agent retains are role-stamped and rate-limited. The connector retains a lesson for its matching merged head.
   mechanism:
   - projects/factory/connector/migrations/20261125005000_merge_lesson.sql
   - projects/factory/connector/dispatch/delivery.go

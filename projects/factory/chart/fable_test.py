@@ -150,7 +150,7 @@ def _ours(docs) -> list[tuple[str, str]]:
     )
 
 
-def test_off_by_default_renders_nothing():
+def test_disabled_fable_keeps_only_its_namespace():
     chart = yaml.safe_load((_CHART / "values.yaml").read_text())
     assert chart["fable"]["enabled"] is False
     assert chart["fable"]["workersAI"] is False
@@ -171,11 +171,11 @@ def test_off_by_default_renders_nothing():
         text=True,
     )
     assert out.returncode == 0, out.stderr
-    if not (_deploy().get("fable") or {}).get("enabled"):
-        assert _NS not in out.stdout
     off = _helm(enabled=False)
     assert off.returncode == 0, off.stderr
-    assert _NS not in off.stdout
+    docs = [d for d in yaml.safe_load_all(off.stdout) if d]
+    assert any(d["kind"] == "Namespace" and d["metadata"]["name"] == _NS for d in docs)
+    assert not any(d["metadata"].get("namespace") == _NS for d in docs)
 
 
 def test_enabled_renders_one_agent_on_the_relay_and_nothing_else():
@@ -192,14 +192,23 @@ def test_enabled_renders_one_agent_on_the_relay_and_nothing_else():
         ("EgressPolicy", "fable-sources"),
         ("Harness", "claude"),
         ("ModelConfig", "fable"),
+        ("RemoteMCPServer", "memory"),
+        ("Role", "factory-fable-secret-reader"),
+        ("RoleBinding", "factory-fable-secret-reader"),
         ("ServiceAccount", "fable-worker"),
         ("WorkerPool", "fable"),
     ]
     agent = _one(docs, "Agent", "fable", _NS)["spec"]
     assert agent["harnessRef"] == {"name": "claude"}
     assert agent["template"]["inline"]["modelConfig"] == {"name": "fable"}
-    # No MCP servers and no tools beyond the harness.
-    assert "tools" not in agent["template"]["inline"]
+    assert agent["template"]["inline"]["tools"] == [
+        {
+            "mcp": {
+                "server": {"kind": "RemoteMCPServer", "name": "memory"},
+                "tools": ["recall", "retain"],
+            }
+        }
+    ]
     harness = _one(docs, "Harness", "claude", _NS)["spec"]
     assert harness["workload"] == {"image": _IMAGE}
     env = {e["name"]: e["value"] for e in harness["env"]}
@@ -257,7 +266,7 @@ def test_egress_is_the_broker_and_github_only():
         d
         for d in docs
         if d["metadata"].get("namespace") == _NS
-        and d["kind"] in ("Secret", "OnePasswordItem", "RemoteMCPServer")
+        and d["kind"] in ("Secret", "OnePasswordItem")
     ]
     assert "github-git" not in json.dumps(
         [d for d in docs if d["metadata"].get("namespace") == _NS]
@@ -341,7 +350,7 @@ def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["factory-workers-ai"],
+            "resourceNames": ["hindsight-fable", "factory-workers-ai"],
             "verbs": ["get"],
         }
     ]
@@ -374,8 +383,6 @@ def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():
         + [
             ("EgressPolicy", "workers-ai"),
             ("OnePasswordItem", "factory-workers-ai"),
-            ("Role", "factory-fable-secret-reader"),
-            ("RoleBinding", "factory-fable-secret-reader"),
         ]
     )
 

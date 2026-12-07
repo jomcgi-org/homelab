@@ -1574,6 +1574,8 @@ def test_coder_tracker_reader_is_opt_in_and_read_only():
         docs = _render(
             [
                 "clusterDomain=example.test",
+                "repositories[0].memory.url="
+                "http://hindsight-api.hindsight.svc.example.test:8888/mcp/homelab/",
                 "repositories[0].mcpServers[0].name=tracker",
                 f"repositories[0].mcpServers[0].secret={reader}",
                 "repositories[0].mcpServers[0].tools={get_issue,list_issue_activity}",

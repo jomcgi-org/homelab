@@ -4,8 +4,7 @@ The scheduled planner's kagent Agent (HOME-40): one read-only session per
 admitted run, on the Codex or Claude Code harness (agents.planner.harness), in
 its own namespace and atespace. The review broker mints its github-git
 token from the reviewer App's agent permissions (contents: read), so the
-planner can clone and read the repository and cannot push. It has no memory or
-MCP server, no itsaplan key and no coding binding's session.
+planner can clone and read the repository and cannot push. It uses its own memory credential and has no itsaplan key or coding session.
 */}}
 {{- $r := include "factory.plannerRepository" . | fromJson }}
 {{- $binding := deepCopy $r }}
@@ -17,9 +16,13 @@ MCP server, no itsaplan key and no coding binding's session.
 {{- with .Values.planner.harnessImage }}
 {{- $_ := set $binding "workloadImage" . }}
 {{- end }}
+{{- if and $r.memory (eq $r.namespace "factory-r-homelab") (eq $binding.namespace "factory-r-homelab-planner") (has "retain" $r.memory.tools) }}
+{{- $_ := set $binding "memory" (dict "url" $r.memory.url "secret" "hindsight-planner" "tools" $r.memory.tools) }}
+{{- end }}
 {{- include "factory.bindingResources" (dict "root" $ "binding" $binding "description" "Analyzes, read-only, for scheduled planning in") }}
 {{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" }}
 {{- $_ := set $binding "namespace" "factory-memory-audit" }}
+{{- $_ := unset $binding "memory" }}
 {{- $_ := set $binding "mcpServers" (list (dict "name" "audit" "url" $r.memory.url "secret" "hindsight-auditor" "tools" (list "list_memories" "invalidate_memory"))) }}
 {{- include "factory.bindingResources" (dict "root" $ "binding" $binding "description" "Audits recent Hindsight memories for") }}
 {{- end }}

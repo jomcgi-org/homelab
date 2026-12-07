@@ -15,4 +15,13 @@ Fable model allowlist entry for that actor only.
 {{- end }}
 {{- end }}
 {{- include "factory.invariantAgent" (dict "root" $ "key" "fable" "namespace" $ns "name" "fable" "values" $f "description" "Judges the week's reliability evidence for the homelab invariant catalogue (HOME-1442)") }}
+{{- else if include "factory.kagentInstall" . }}
+# The Hindsight key distributor needs its destination before Fable starts.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "factory.fableNamespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" . | nindent 4 }}
 {{- end }}

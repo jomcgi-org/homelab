@@ -6,6 +6,7 @@ py_test(
     data = [
         "BUILD",
         "agents/secrets.yaml",
+        "application-agents.yaml",
         "kustomization.yaml",
         "recovery/reembed-local.yaml",
         "//projects/hindsight/resources:keys_resources",
