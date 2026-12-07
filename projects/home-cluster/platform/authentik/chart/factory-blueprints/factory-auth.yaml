@@ -40,35 +40,35 @@ entries:
     attrs:
       is_superuser: false
       attributes:
-        discord_server_id: "185442367703220224" # NOT DEM BOYZ
+        discord_server_id: "185442367703220224"
   - model: authentik_core.group
     identifiers:
       name: discord-1290668195249917964
     attrs:
       is_superuser: false
       attributes:
-        discord_server_id: "1290668195249917964" # The gang...
+        discord_server_id: "1290668195249917964"
   - model: authentik_core.group
     identifiers:
       name: discord-1501965852042330302
     attrs:
       is_superuser: false
       attributes:
-        discord_server_id: "1501965852042330302" # homelab
+        discord_server_id: "1501965852042330302"
   - model: authentik_core.group
     identifiers:
       name: discord-1512814732392927463
     attrs:
       is_superuser: false
       attributes:
-        discord_server_id: "1512814732392927463" # Loom
+        discord_server_id: "1512814732392927463"
   - model: authentik_core.group
     identifiers:
       name: discord-1579434484175208529
     attrs:
       is_superuser: false
       attributes:
-        discord_server_id: "1579434484175208529" # new 2026-12-07
+        discord_server_id: "1579434484175208529"
 
   # The edge provider's profile scope (below): the default profile claims, with groups limited to the ones the edge
   # authorizes on (projects/home-cluster/platform/edge/chart). A member's other

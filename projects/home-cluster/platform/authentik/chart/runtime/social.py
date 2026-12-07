@@ -312,9 +312,9 @@ def exercise_server_groups():
     # Discord sign-in sets the discord-<server-id> groups to the user's
     # allowlisted servers, adds and removes them at each sign-in, and leaves
     # other groups alone.
-    homelab, loom = "1501965852042330302", "1512814732392927463"
+    homelab, second = "1501965852042330302", "1512814732392927463"
     browser = Client(HTTP_HOST="localhost")
-    joined = (homelab, loom, "999999999999999999")
+    joined = (homelab, second, "999999999999999999")
     assert (
         callback(browser, "61", "member@example.org", guilds=joined).status_code == 302
     )
@@ -322,7 +322,7 @@ def exercise_server_groups():
     user = User.objects.get(username="discord-61")
     assert sorted(user.groups.values_list("name", flat=True)) == [
         "discord-" + homelab,
-        "discord-" + loom,
+        "discord-" + second,
     ]
     edge = Application.objects.get(slug="factory-edge")
     assert PolicyEngine(edge, user).build().result.passing
@@ -337,17 +337,17 @@ def exercise_server_groups():
     url = executor("authentication")
     browser = Client(HTTP_HOST="localhost")
     assert (
-        callback(browser, "61", "member@example.org", guilds=(loom,)).status_code == 302
+        callback(browser, "61", "member@example.org", guilds=(second,)).status_code == 302
     )
     challenge = advance(browser, browser.get(url))
     assert challenge["component"] == "ak-stage-authenticator-totp"
     finish_setup(browser, url, challenge)
     assert sorted(user.groups.values_list("name", flat=True)) == [
-        "discord-" + loom,
+        "discord-" + second,
         "factory-kube-viewers",
     ]
-    marked = Group.objects.get(name="discord-" + loom)
-    assert marked.attributes["discord_server_id"] == loom
+    marked = Group.objects.get(name="discord-" + second)
+    assert marked.attributes["discord_server_id"] == second
 
 
 exercise_server_groups()
