@@ -300,6 +300,9 @@ After the change that sets `minReplicas: 0`, watch in this order:
 
 Keep the current deployment values until the pinned chart supports
 `repositories[].drainPools` and the connector includes the grant parity check.
+First stage `drainPools: [factory-agents]` in both values files with the original route.
+Wait for the destination Agents, Harness, WorkerPool and HPA to become healthy.
+The chart syncs the mounted route after the Agent and HPA waves.
 Before switching, compare open grant_block rows for
 `kagent:factory-r-homelab/homelab-codex` and
 `kagent:factory-r-homelab/factory-agents`. In either routing direction, compare each arm with the same

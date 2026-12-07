@@ -638,9 +638,28 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
         expected_config["data"]["config.yaml"] = expected_config["data"][
             "config.yaml"
         ].replace(f"kagentAgent: {old}\n", f"kagentAgent: {active}\n")
+        wave = "argocd.argoproj.io/sync-wave"
+        route_wave = int(current[config_key]["metadata"]["annotations"][wave])
+        for (kind, ns, name), obj in current.items():
+            if ns == _CODER[0] and kind in {
+                "Agent",
+                "Harness",
+                "WorkerPool",
+                "HorizontalPodAutoscaler",
+            }:
+                assert int(obj["metadata"]["annotations"][wave]) < route_wave, name
+        expected_config["metadata"]["annotations"][wave] = str(route_wave)
+        connector = ("Deployment", "factory", "factory-connector")
+        expected_connector = copy.deepcopy(baseline[connector])
+        expected_connector["metadata"]["annotations"][wave] = str(route_wave)
+        assert current[connector] == expected_connector
         assert current[config_key] == expected_config
         assert previous.keys() <= current.keys()
-        assert {key for key in previous if current[key] != previous[key]} == {
+        assert {
+            key
+            for key in previous
+            if key != connector and current[key] != previous[key]
+        } == {
             ("ConfigMap", "factory", "factory-connector"),
             ("Deployment", "factory", "factory-reaper"),
         }
