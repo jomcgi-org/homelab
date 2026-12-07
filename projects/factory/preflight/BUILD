@@ -59,6 +59,7 @@ py_test(
         "//projects/factory:INVARIANTS.yaml",
         "//projects/factory-landing:INVARIANTS.yaml",
         "//projects/factory-storyboard:INVARIANTS.yaml",
+        "//projects/factory/connector/specs:README.md",
         "//projects/factory/kagent-postgres:INVARIANTS.yaml",
         "//projects/factory/reviewer:INVARIANTS.yaml",
         "//projects/home-cluster:INVARIANTS.yaml",

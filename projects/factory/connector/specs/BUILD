@@ -2,6 +2,11 @@ load("//bazel/tla:defs.bzl", "tlc_test")
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
+exports_files(
+    ["README.md"],
+    visibility = ["//projects/factory/preflight:__pkg__"],
+)
+
 # The Go packages that tla-manifest.toml anchors.
 _ANCHORED_SRCS = [
     "//projects/factory/connector/config:tla_anchored_srcs",

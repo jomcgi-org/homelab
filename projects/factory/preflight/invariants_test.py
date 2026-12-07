@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,34 @@ def test_parser_matches_pyyaml_on_the_real_files():
         ] == expected, path
         rows += len(parsed)
     assert rows > 20
+
+
+@pytest.mark.parametrize(
+    ("ident", "name"),
+    [
+        ("HOME-1441-1", "OneActiveWriter"),
+        ("HOME-1441-2", "SendJournaled"),
+        ("HOME-1441-3", "RetransmitSameBytes"),
+        ("HOME-1441-4", "ClosedMeansStopped"),
+    ],
+)
+def test_writer_catalogue_link(ident, name):
+    factory = ROOT / "projects/factory"
+    catalogue = (factory / "INVARIANTS.yaml").read_text()
+    rows = {row.id: row for row in invariants.parse(catalogue)}
+    row = rows[ident]
+    assert row.state == "live"
+    assert row.test == "//projects/factory/connector/specs:work_item_writer_test"
+
+    readme = (factory / "connector/specs/README.md").read_text()
+    link = re.search(
+        rf"^\| \[`{name}`\]\(\.\./\.\./INVARIANTS\.yaml#L([1-9][0-9]*)\) \| (.+?) \|$",
+        readme,
+        re.MULTILINE,
+    )
+    assert link, name
+    assert catalogue.splitlines()[int(link[1]) - 1].strip() == f"- id: {ident}"
+    assert link[2] == row.statement
 
 
 def test_fact_1_row_is_read():
