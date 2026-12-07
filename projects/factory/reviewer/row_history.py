@@ -12,6 +12,7 @@ import subprocess
 import yaml
 
 
+# invariant: HOME-1444-1
 class CatalogueLoader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         mapping = super().construct_mapping(node, deep)

@@ -5,3 +5,9 @@ invariants:
   - projects/factory/reviewer/review/report.go
   test: //projects/factory/reviewer/review:review_test
   state: live
+- id: HOME-1444-1
+  statement: A row's review window starts only at its first introduction on the base branch's first-parent history, including catalogues later renamed or deleted.
+  mechanism:
+  - projects/factory/reviewer/row_history.py
+  test: //projects/factory/reviewer:row_history_test
+  state: live

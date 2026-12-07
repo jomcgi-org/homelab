@@ -82,3 +82,16 @@ def test_service_checks_immutable_base_history(tmp_path, monkeypatch):
     assert not ref_lock.exists()
     assert verify_repository(repo, merge, merge, "NEW", tmp_path)
     assert not verify_repository(repo, parent, merge, "NEW", tmp_path)
+
+    # A topic commit is reachable from the base but did not land the row.
+    base_branch = git("branch", "--show-current")
+    git("switch", "-qc", "topic")
+    catalogue = source / "new/INVARIANTS.yaml"
+    catalogue.write_text("invariants: [{id: RETIRED}, {id: NEW}, {id: SIDE}]")
+    git("commit", "-qam", "add on topic")
+    side = git("rev-parse", "HEAD")
+    git("switch", "-q", base_branch)
+    git("merge", "--no-ff", "--quiet", "-m", "land topic", side)
+    landed = git("rev-parse", "HEAD")
+    assert not verify_repository(repo, landed, side, "SIDE", tmp_path)
+    assert verify_repository(repo, landed, landed, "SIDE", tmp_path)
