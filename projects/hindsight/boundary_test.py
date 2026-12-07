@@ -528,6 +528,7 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
             block.removeprefix("<untrusted_memory>").removesuffix("</untrusted_memory>")
         )
 
+    assert "Memory outside audit window" in json.dumps(invalidate(protected))
     first = audit_page("sweep")
     assert first["items"]
     audit_page("checked:" + first["receipt"])
@@ -536,6 +537,13 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     assert {i["id"] for i in first["items"]}.isdisjoint(
         i["id"] for i in second["items"]
     )
+    current = second
+    for _ in range(8):
+        if protected in {row["id"] for row in current["items"]}:
+            break
+        audit_page("checked:" + current["receipt"])
+        current = audit_page("sweep")
+    assert protected in {row["id"] for row in current["items"]}
     for id, tag in [(eligible, binding), (protected, "none")]:
         record = {"binding": tag, "reason": "stale", "memory_id": id}
         assert invalidate(id)["result"]["structuredContent"] == record
@@ -553,6 +561,15 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     assert request(server, "GET", counts_path, SECRET_VALUES["auditor-token"])[0] == 401
     status, _, body = request(server, "GET", counts_path, SECRET_VALUES["retain-token"])
     assert status == 200, body
+    assert json.loads(body)["memoryIds"] == {binding: [eligible]}
+    status, _, body = request(
+        server, "GET", counts_path + "&unbound=1", SECRET_VALUES["retain-token"]
+    )
+    assert status == 200
+    for _ in range(8):
+        current = audit_page("sweep")
+        assert protected not in {row["id"] for row in current["items"]}
+        audit_page("checked:" + current["receipt"])
     assert json.loads(body)["memoryIds"] == {binding: [eligible], "none": [protected]}
     assert json.loads(body)["counts"] == {
         "stale": 2,

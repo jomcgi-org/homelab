@@ -748,6 +748,13 @@ def test_memory_audit_schedule_uses_isolated_auditor():
     ) == (2, 8, 1)
     assert schedule["ceiling"] == "backlog"
     assert schedule["agent"] == "memory-audit"
+    for instruction in (
+        'q="sweep"',
+        'q="checked:<receipt>"',
+        "lacks a receipt",
+        "stale_paths",
+    ):
+        assert instruction in schedule["prompt"]
     servers = [
         d
         for d in docs

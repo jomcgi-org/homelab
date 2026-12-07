@@ -771,7 +771,7 @@ func readAuditArchive(ctx context.Context, since, until time.Time) (*auditArchiv
 		return nil, errors.New("invalid memory connector endpoint")
 	}
 	endpoint.Path = strings.TrimSuffix(endpoint.Path, "/retain") + "/audit-counts"
-	endpoint.RawQuery = url.Values{"since": {since.UTC().Format(time.RFC3339Nano)}, "until": {until.UTC().Format(time.RFC3339Nano)}}.Encode()
+	endpoint.RawQuery = url.Values{"unbound": {"1"}, "since": {since.UTC().Format(time.RFC3339Nano)}, "until": {until.UTC().Format(time.RFC3339Nano)}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return nil, err

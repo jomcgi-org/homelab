@@ -197,7 +197,7 @@ async def flag_missing_paths(items):
             item["stale_paths"] = missing
 
 
-async def sweep(memory, bank, receipt=None):
+async def sweep(memory, bank, receipt=None, active_id=None):
     schema = '"' + (get_config().database_schema or "public").replace('"', '""') + '"'
     checks = f"{schema}.memory_audit_checks"
     facts = f"{schema}.memory_units"
@@ -206,21 +206,37 @@ async def sweep(memory, bank, receipt=None):
         await conn.execute(f"""CREATE TABLE IF NOT EXISTS {checks} (
             bank_id text NOT NULL, id uuid NOT NULL, checked_at timestamptz,
             receipt uuid, PRIMARY KEY (bank_id, id))""")
+        await conn.execute(
+            f"ALTER TABLE {checks} ADD COLUMN IF NOT EXISTS expires_at timestamptz"
+        )
+        if active_id is not None:
+            return await conn.fetchval(
+                f"SELECT EXISTS (SELECT FROM {checks} WHERE bank_id=$1 AND id=$2 "
+                "AND receipt IS NOT NULL AND expires_at > now())",
+                bank,
+                UUID(active_id),
+            )
         if receipt is not None:
             updated = await conn.execute(
                 f"UPDATE {checks} SET checked_at=now(), receipt=NULL "
-                "WHERE bank_id=$1 AND receipt=$2",
+                "WHERE bank_id=$1 AND receipt=$2 AND expires_at > now()",
                 bank,
                 UUID(receipt),
             )
             return {"acknowledged": updated}
+        await conn.execute(
+            f"UPDATE {checks} SET receipt=NULL WHERE bank_id=$1 AND receipt IS NOT NULL",
+            bank,
+        )
+        # Live units and invalidated units are stored in separate tables.
+        # Seven successful daily runs cover the bank, leaving seven retry days.
         rows = await conn.fetch(
             f"""
             SELECT f.id, f.text, f.context, f.tags FROM {facts} f
             LEFT JOIN {checks} c USING (bank_id,id)
             WHERE f.bank_id=$1
             ORDER BY c.checked_at NULLS FIRST, f.id
-            LIMIT (SELECT (count(*)+13)/14 FROM {facts} WHERE bank_id=$1)
+            LIMIT (SELECT (count(*)+6)/7 FROM {facts} WHERE bank_id=$1)
         """,
             bank,
         )
@@ -228,8 +244,8 @@ async def sweep(memory, bank, receipt=None):
         items = [dict(row, id=str(row["id"])) for row in rows]
         await flag_missing_paths(items)
         await conn.executemany(
-            f"INSERT INTO {checks}(bank_id,id,receipt) VALUES ($1,$2,$3) "
-            "ON CONFLICT (bank_id,id) DO UPDATE SET receipt=excluded.receipt",
+            f"INSERT INTO {checks}(bank_id,id,receipt,expires_at) VALUES ($1,$2,$3,now()+interval '23 hours') "
+            "ON CONFLICT (bank_id,id) DO UPDATE SET receipt=excluded.receipt, expires_at=excluded.expires_at",
             [(bank, row["id"], batch) for row in rows],
         )
         return {"items": items, "receipt": str(batch)}
@@ -292,6 +308,15 @@ class RecallBoundary(Middleware):
         )
         if not item or item["state"] != "valid":
             raise ToolError("Memory outside audit window")
+        if not await sweep(self.memory, binding.bank, active_id=memory_id):
+            offset = 0
+            while True:
+                recent = await page(offset)
+                if any(row["id"] == memory_id for row in recent["items"]):
+                    break
+                offset += len(recent["items"])
+                if not recent["items"] or offset >= recent["total"]:
+                    raise ToolError("Memory outside audit window")
         tag = next((tag for tag in item["tags"] if tag.startswith("binding:")), "none")
         record = {"memory_id": memory_id, "binding": tag, "reason": reason}
         updated = await self.memory.update_memory_unit(
@@ -385,7 +410,11 @@ class ConnectorRetain(HttpExtension):
                         and record["reason"] in counts
                     ):
                         counts[record["reason"]] += 1
-                        memory_ids[record["binding"]].append(item["id"])
+                        if (
+                            record["binding"] != "none"
+                            or request.query_params.get("unbound") == "1"
+                        ):
+                            memory_ids[record["binding"]].append(item["id"])
                 offset += len(page["items"])
                 if not page["items"] or offset >= page["total"]:
                     return {"counts": counts, "memoryIds": memory_ids}
