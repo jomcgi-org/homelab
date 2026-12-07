@@ -167,10 +167,13 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     include = "Includes: projects/home-cluster/platform/REVIEW.md"
     assert f"projects/sample/REVIEW.md: missing {include}" in missing.stdout
     review = project / "REVIEW.md"
+    platform = "projects/home-cluster/platform/REVIEW.md"
+    repeated = "other/REVIEW.md, , "  # Empty entries do not consume a slot.
     for content in (
         f"# Sample\n\nReview these rules.\n{include}\n",
         f"# Sample\r{include}\n",
         f"\x1c{include}\n",
+        f"Includes: {repeated * 10}{platform}\n",
     ):
         review.write_bytes(content.encode())
         misplaced = subprocess.run(
@@ -182,7 +185,7 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
             in misplaced.stdout
         )
     review.write_text(
-        "# Sample\n\nIncludes: other/REVIEW.md, projects/home-cluster/platform/REVIEW.md\n"
+        f"# Sample\n\nIncludes: {repeated * 9}{platform}, trailing/REVIEW.md\n"
     )
     subprocess.run(["git", "add", "."], cwd=checkout, check=True)
     subprocess.run(
