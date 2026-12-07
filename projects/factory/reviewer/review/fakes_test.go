@@ -433,6 +433,8 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return out[i]["updated_at"].(time.Time).After(out[j]["updated_at"].(time.Time))
 		})
 		f.get(w, r, page(out, q))
+	case r.Method == http.MethodGet && path == "/commits" && r.URL.Query().Get("path") != "":
+		json.NewEncoder(w).Encode([]any{})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/commits/") && strings.HasSuffix(path, "/pulls"):
 		sha := strings.TrimSuffix(strings.TrimPrefix(path, "/commits/"), "/pulls")
 		out := []map[string]any{}

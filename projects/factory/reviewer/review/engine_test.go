@@ -2799,6 +2799,28 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 	}
 }
 
+func TestQueuedWaiverPassesBeforeDeadline(t *testing.T) {
+	h := newPR7Harness(t)
+	deadline := time.Unix(2000000000, 0)
+	now := deadline.Add(-time.Second)
+	h.cfg.Now = func() time.Time { return now }
+	e, ctx, _ := h.start()
+	b := &e.cfg.Bindings[0]
+	h.gh.queue = []github.MergeQueueEntry{{State: "AWAITING_CHECKS", Number: 7, PRHeadSHA: shaA, HeadCommit: "mg-7"}}
+	prs := []github.PullRequest{{Number: 7, HeadSHA: shaA}}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})}
+	e.mergeGroups(ctx, b, prs, map[int]*github.CheckRun{7: run}, nil)
+	group := h.gh.check("mg-7")
+	if group == nil || group.Conclusion != ConclusionSuccess {
+		t.Fatalf("initial group = %+v", group)
+	}
+	now = deadline
+	e.mergeGroups(ctx, b, prs, map[int]*github.CheckRun{7: run}, nil)
+	if group = h.gh.check("mg-7"); group == nil || group.Conclusion != ConclusionFailure {
+		t.Fatalf("expired group = %+v", group)
+	}
+}
+
 func TestHoldOnAQueuedPRFailsItsMergeGroup(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)

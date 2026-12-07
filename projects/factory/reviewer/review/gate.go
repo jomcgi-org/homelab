@@ -421,7 +421,7 @@ type invariantReader interface {
 	CompareCommits(ctx context.Context, repo, base, head string) (*github.CommitComparison, error)
 }
 
-func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo, base, head string, files []github.PullRequestFile) ([]string, error) {
+func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo, base, head string, files []github.PullRequestFile, window *rowWindow) ([]string, error) {
 	var out []string
 	var headTree *github.Tree
 	mergeBase := ""
@@ -485,7 +485,11 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 				next = data
 			}
 			present := name == f.Path && f.Status != "removed"
-			if weakensInvariants(name, old, next, present, renamed) || (present && (f.Status == "renamed" || f.Status == "copied")) {
+			var exempt func(string, map[string]any) bool
+			if window != nil && (f.Status == "modified" || f.Status == "removed") {
+				exempt = window.exception(ctx, name, mergeBase)
+			}
+			if weakensInvariants(name, old, next, present, renamed, exempt) || (present && (f.Status == "renamed" || f.Status == "copied")) {
 				out = append(out, name)
 			}
 		}
@@ -495,9 +499,21 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 
 // weakensInvariants reports whether head removes or weakens an invariant of
 // base. renamed maps each path the PR renames to its new path.
-func weakensInvariants(name string, base, head []byte, present bool, renamed map[string]string) bool {
+func weakensInvariants(name string, base, head []byte, present bool, renamed map[string]string, exception func(string, map[string]any) bool) bool {
 	if !present {
-		return base != nil
+		if base == nil {
+			return false
+		}
+		rows, ok := invariantsByID(base)
+		if !ok || len(rows) == 0 || exception == nil || ParseMechanisms(name, base, map[string]bool{}) != nil {
+			return true
+		}
+		for id, row := range rows {
+			if !exception(id, row) {
+				return true
+			}
+		}
+		return false
 	}
 	if ParseMechanisms(name, head, map[string]bool{}) != nil {
 		return true
@@ -511,8 +527,13 @@ func weakensInvariants(name string, base, head []byte, present bool, renamed map
 		return true
 	}
 	for id, old := range before {
+		baseRow := old
+		exempt := func() bool { return exception != nil && exception(id, baseRow) }
 		cur, ok := after[id]
 		if !ok {
+			if exempt() {
+				continue
+			}
 			return true
 		}
 		old = maps.Clone(old)
@@ -539,7 +560,7 @@ func weakensInvariants(name string, base, head []byte, present bool, renamed map
 				delete(old, "mechanism")
 			}
 		}
-		if !jsonEqual(old, cur) {
+		if !jsonEqual(old, cur) && !exempt() {
 			return true
 		}
 	}
@@ -832,4 +853,155 @@ func SplitOutcome(b *Binding, d DiffSize, footer string) Outcome {
 			Note: fmt.Sprintf("%s; the budget is %d lines in %d files.", size, b.MaxDiffLines, b.MaxDiffFiles),
 		},
 	}
+}
+
+type rowWindow struct {
+	gh         GitHub
+	b          *Binding
+	now        time.Time
+	expiry     int64
+	policyHead string
+}
+
+func (w *rowWindow) exception(ctx context.Context, name, base string) func(string, map[string]any) bool {
+	return func(id string, row map[string]any) bool {
+		repo := w.b.repo()
+		threat, err := w.gh.FileContent(ctx, repo, "docs/THREAT-MODEL.md", base)
+		if err != nil || securityRow(w.b, id, row, threat) {
+			return false
+		}
+		if w.policyHead != base {
+			current, err := w.gh.FileContent(ctx, repo, "docs/THREAT-MODEL.md", w.policyHead)
+			if err != nil || securityRow(w.b, id, row, current) {
+				return false
+			}
+			tipRow, _, ok := w.historyRow(ctx, name, w.policyHead, id)
+			if !ok || !jsonEqual(tipRow, row) {
+				return false
+			}
+		}
+		ref := base
+		for range 100 {
+			step, err := w.gh.LatestPathCommit(ctx, repo, name, ref)
+			if err != nil {
+				return false
+			}
+			atStep, _, ok := w.historyRow(ctx, name, step.SHA, id)
+			if !ok || !jsonEqual(atStep, row) {
+				return false
+			}
+			parent := step.Parents[0].SHA
+			before, _, ok := w.historyRow(ctx, name, parent, id)
+			if !ok {
+				return false
+			}
+			if jsonEqual(before, row) {
+				ref = parent
+				continue
+			}
+			prs, complete, err := w.gh.CommitPullRequests(ctx, repo, step.SHA)
+			if err != nil || !complete || len(prs) != 1 {
+				return false
+			}
+			pr := prs[0]
+			if pr.BaseRef != w.b.BaseBranch || pr.MergeSHA == "" || !pr.Merged || pr.MergedAt.IsZero() || w.now.Before(pr.MergedAt) || !w.now.Before(pr.MergedAt.Add(30*24*time.Hour)) {
+				return false
+			}
+			if pr.MergeSHA != step.SHA {
+				cmp, err := w.gh.CompareCommits(ctx, repo, pr.MergeSHA, ref)
+				if err != nil || cmp.MergeBase != pr.MergeSHA {
+					return false
+				}
+				merge, err := w.gh.Commit(ctx, repo, pr.MergeSHA, nil)
+				if err != nil || merge.SHA != pr.MergeSHA || merge.Parent == "" {
+					return false
+				}
+				parent = merge.Parent
+			}
+			merged, _, ok := w.historyRow(ctx, name, pr.MergeSHA, id)
+			if !ok || !jsonEqual(merged, row) {
+				return false
+			}
+			prior, missing, ok := w.historyRow(ctx, name, parent, id)
+			if !ok || (prior != nil && !jsonEqual(prior, before)) || !w.agentChange(ctx, pr, name, id, row, step.Commit.Author.Email) {
+				return false
+			}
+			if prior != nil {
+				ref, row = parent, prior
+				continue
+			}
+			if missing {
+				files, err := w.gh.PullRequestFiles(ctx, repo, pr.Number)
+				if err != nil || !slices.ContainsFunc(files, func(f github.PullRequestFile) bool { return f.Path == name && f.Status == "added" }) {
+					return false
+				}
+			}
+			if !w.absentFromParent(ctx, parent, id) || !w.firstIntroduction(ctx, name, parent, id) {
+				return false
+			}
+			expiry := pr.MergedAt.Add(30 * 24 * time.Hour).Unix()
+			if w.expiry == 0 || expiry < w.expiry {
+				w.expiry = expiry
+			}
+			return true
+		}
+		return false
+	}
+}
+
+// A path-local addition can be a move from another catalogue, including
+// one deleted by the adding PR. Read the complete pre-merge catalogue.
+func (w *rowWindow) absentFromParent(ctx context.Context, parent, id string) bool {
+	catalogue, err := loadInvariantPolicy(ctx, w.gh, w.b.repo(), parent)
+	if err != nil {
+		return false
+	}
+	for _, data := range catalogue {
+		rows, ok := invariantsByID(data)
+		if data == nil || !ok || rows[id] != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Verify that no earlier path revision removed this permanent ID.
+func (w *rowWindow) firstIntroduction(ctx context.Context, path, ref, id string) bool {
+	for range 100 {
+		step, err := w.gh.LatestPathCommit(ctx, w.b.repo(), path, ref)
+		if errors.Is(err, github.ErrNoPathHistory) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		ref = step.Parents[0].SHA
+		row, _, ok := w.historyRow(ctx, path, ref, id)
+		if !ok || row != nil {
+			return false
+		}
+	}
+	return false
+}
+
+func (w *rowWindow) historyRow(ctx context.Context, path, ref, id string) (map[string]any, bool, bool) {
+	data, err := w.gh.FileContent(ctx, w.b.repo(), path, ref)
+	if errors.Is(err, github.ErrNotFound) {
+		return nil, true, true
+	}
+	if err != nil || ParseMechanisms(path, data, map[string]bool{}) != nil {
+		return nil, false, false
+	}
+	rows, ok := invariantsByID(data)
+	return rows[id], false, ok
+}
+
+func (w *rowWindow) agentChange(ctx context.Context, pr github.PullRequest, path, id string, row map[string]any, authorEmail string) bool {
+	session := pr.Author == "jomcgi" && pr.HeadRepo == w.b.repo() &&
+		(authorEmail == "codex@users.noreply.github.com" || authorEmail == "noreply@anthropic.com")
+	if (!session && pr.Author != factoryAuthor) || pr.HeadSHA == "" {
+		return false
+	}
+	atHead, _, ok := w.historyRow(ctx, path, pr.HeadSHA, id)
+	return ok && jsonEqual(atHead, row)
 }

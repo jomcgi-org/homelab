@@ -515,11 +515,11 @@ func TestLiveInvariantTestChangeWeakens(t *testing.T) {
 		"dropped test":     strings.Replace(live, "  test: //a:a_test\n", "", 1),
 		"back to unproven": baseInvariants,
 	} {
-		if !weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(head), true, nil) {
+		if !weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(head), true, nil, nil) {
 			t.Errorf("%s: want weakened", name)
 		}
 	}
-	if weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(live), true, nil) {
+	if weakensInvariants("INVARIANTS.yaml", []byte(live), []byte(live), true, nil, nil) {
 		t.Error("unchanged live invariant: want not weakened")
 	}
 }
@@ -690,7 +690,7 @@ func TestInvariantGateOnlyForWeakening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", tc.files)
+			weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", tc.files, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -721,13 +721,13 @@ func TestInvariantAddedOnBaseAfterBranchIsNotARemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml", Additions: 2}}
-	weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files)
+	weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files, nil)
 	if err != nil || len(weakened) != 0 {
 		t.Fatalf("weakened = %v, err %v; want none", weakened, err)
 	}
 	// Removing an invariant the merge base has is still gated.
 	gh.headFiles["policy/INVARIANTS.yaml"] = "invariants: []\n"
-	if weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files); err != nil || len(weakened) != 1 {
+	if weakened, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files, nil); err != nil || len(weakened) != 1 {
 		t.Fatalf("removal: weakened = %v, err %v", weakened, err)
 	}
 }
@@ -744,11 +744,11 @@ func TestSymlinkOnBaseGatesOnlyThatFile(t *testing.T) {
 		t.Fatalf("a base symlink stalled the policy read: %v", err)
 	}
 	unrelated := []github.PullRequestFile{{Status: "modified", Path: "src/a.go"}}
-	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", unrelated); err != nil || len(w) != 0 {
+	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", unrelated, nil); err != nil || len(w) != 0 {
 		t.Fatalf("unrelated PR: weakened = %v, err %v", w, err)
 	}
 	repair := []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}}
-	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", repair); err != nil || strings.Join(w, ",") != "policy/INVARIANTS.yaml" {
+	if w, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", repair, nil); err != nil || strings.Join(w, ",") != "policy/INVARIANTS.yaml" {
 		t.Fatalf("repair PR: weakened = %v, err %v", w, err)
 	}
 }
@@ -767,7 +767,7 @@ func TestInvariantHeadReadErrorFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []github.PullRequestFile{{Status: "modified", Path: "policy/INVARIANTS.yaml"}}
-	if _, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files); err == nil {
+	if _, err := policy.weakened(context.Background(), gh, testRepo, gh.head, "head-commit", files, nil); err == nil {
 		t.Fatal("a missing head file gave no error")
 	}
 }
@@ -980,5 +980,335 @@ func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
 	r.Notes = nil
 	if added := len(prompt) - len(Prompt(PromptInput{Rules: r})); added > 256 {
 		t.Fatalf("skipped-include note added %d prompt bytes", added)
+	}
+}
+
+type windowHistory struct {
+	GitHub
+	pr         github.PullRequest
+	threatRef  string
+	edited     bool
+	editAuthor string
+	email      string
+}
+
+func (h windowHistory) Tree(context.Context, string, string) (*github.Tree, error) {
+	files := map[string]bool{"INVARIANTS.yaml": true}
+	if h.pr.HeadRef == "moved" {
+		files["old/INVARIANTS.yaml"] = true
+	}
+	return &github.Tree{Files: files}, nil
+}
+
+func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]byte, error) {
+	if path == "old/INVARIANTS.yaml" && ref == "parent" {
+		return []byte(windowRow), nil
+	}
+	if path == "docs/THREAT-MODEL.md" {
+		if ref == h.threatRef {
+			return []byte("ROW-1"), nil
+		}
+		return []byte("uncited"), nil
+	}
+	if h.pr.HeadRef == "stale" && ref == "main-tip" {
+		return []byte(windowRow + "  test: revised_test.go\n"), nil
+	}
+	if h.edited && (ref == "revision" || ref == "base" || ref == "main-tip") {
+		return []byte(strings.Replace(windowRow, "completes", "terminates", 1)), nil
+	}
+	if ref == "draft" {
+		return []byte(strings.Replace(windowRow, "completes", "starts", 1)), nil
+	}
+	if ref == "original" {
+		return []byte(windowRow), nil
+	}
+	if ref == "parent" {
+		return []byte("invariants: []"), nil
+	}
+	return []byte(windowRow), nil
+}
+
+const windowRow = "invariants:\n- id: ROW-1\n  statement: A request completes.\n  mechanism: [worker.go]\n  state: unproven\n"
+
+func (h windowHistory) LatestPathCommit(_ context.Context, _, _, ref string) (*github.PathCommit, error) {
+	if ref == "parent" {
+		if h.pr.HeadRef == "restored" {
+			return &github.PathCommit{SHA: "removal", Parents: []struct{ SHA string }{{"original"}}}, nil
+		}
+		return nil, github.ErrNoPathHistory
+	}
+	step := &github.PathCommit{SHA: "added", Parents: []struct{ SHA string }{{"parent"}}}
+	if h.edited && ref == "base" {
+		step.SHA = "revision"
+		step.Parents[0].SHA = "original"
+	}
+	if h.pr.MergeSHA == "multicommit" {
+		step.Parents[0].SHA = "draft"
+	}
+	step.Commit.Author.Email = h.email
+	return step, nil
+}
+
+func (h windowHistory) CommitPullRequests(_ context.Context, _, sha string) ([]github.PullRequest, bool, error) {
+	pr := h.pr
+	if pr.Author == factoryAuthor {
+		pr.HeadSHA = "attested"
+	}
+	if sha == "revision" {
+		pr.Author = h.editAuthor
+		pr.HeadSHA = "revision"
+		pr.MergeSHA = sha
+		pr.MergedAt = pr.MergedAt.Add(time.Hour)
+	}
+	return []github.PullRequest{pr}, true, nil
+}
+
+func (h windowHistory) Commit(_ context.Context, _, sha string, _ func() error) (*github.CommitDetail, error) {
+	parent := "parent"
+	if sha == "preexisting" {
+		parent = "original"
+	}
+	return &github.CommitDetail{SHA: sha, Parent: parent}, nil
+}
+
+func (h windowHistory) CompareCommits(_ context.Context, _, base, head string) (*github.CommitComparison, error) {
+	return &github.CommitComparison{MergeBase: base}, nil
+}
+
+func TestAgentRowWindow(t *testing.T) {
+	merged := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name, author, threatRef string
+		age                     time.Duration
+		gated                   bool
+	}{
+		{"stale", "jomcgi-factory[bot]", "", time.Hour, true},
+		{"multicommit", "jomcgi-factory[bot]", "", time.Hour, false},
+		{"preexisting", "jomcgi-factory[bot]", "", time.Hour, true},
+		{"inside", "jomcgi-factory[bot]", "", 30*24*time.Hour - time.Second, false},
+		{"claude", "jomcgi", "", time.Hour, false},
+		{"session", "jomcgi", "", time.Hour, false},
+		{"expired", "jomcgi-factory[bot]", "", 30 * 24 * time.Hour, true},
+		{"moved", factoryAuthor, "", time.Hour, true},
+		{"restored", factoryAuthor, "", time.Hour, true},
+		{"unclassified", factoryAuthor, "", time.Hour, false},
+		{"security", factoryAuthor, "main-tip", time.Hour, true},
+		{"protected mechanism", factoryAuthor, "", time.Hour, true},
+		{"security-at-merge-base", factoryAuthor, "base", time.Hour, true},
+		{"human", "jomcgi", "", time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main", HeadRef: tc.name}, threatRef: tc.threatRef}
+			if tc.name == "preexisting" || tc.name == "multicommit" {
+				h.pr.MergeSHA = tc.name
+			}
+			if tc.author == "jomcgi" {
+				h.pr.HeadSHA = tc.name
+				switch tc.name {
+				case "session":
+					h.email = "codex@users.noreply.github.com"
+				case "claude":
+					h.email = "noreply@anthropic.com"
+				default:
+					h.email = "joe@example.com"
+				}
+				h.pr.HeadRepo = "owner/repo"
+			}
+			w := rowWindow{gh: h, policyHead: "main-tip", b: &Binding{Owner: "owner", Repo: "repo", BaseBranch: "main"}, now: merged.Add(tc.age)}
+			if tc.name == "protected mechanism" {
+				w.b.HumanGatePaths = []string{"worker.go"}
+			}
+			exempt := w.exception(context.Background(), "INVARIANTS.yaml", "base")
+			edited := strings.Replace(windowRow, "A request completes.", "A request can time out.", 1)
+			if gated := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), []byte(edited), true, nil, exempt); gated != tc.gated {
+				t.Fatalf("in-place statement edit gated = %v, want %v", gated, tc.gated)
+			}
+			got := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), []byte("invariants: []"), true, nil, exempt)
+			if deleted := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), nil, false, nil, exempt); deleted != tc.gated {
+				t.Fatalf("file deletion gated = %v, want %v", deleted, tc.gated)
+			}
+			if got != tc.gated {
+				t.Fatalf("gated = %v, want %v", got, tc.gated)
+			}
+		})
+	}
+}
+
+// Two factory PRs add rows to the same catalogue a day apart.
+type twoRowHistory struct {
+	windowHistory
+	firstMerge time.Time
+}
+
+func (h twoRowHistory) FileContent(ctx context.Context, repo, path, ref string) ([]byte, error) {
+	if path != invariantFile || ref == "parent" || ref == "older" {
+		return h.windowHistory.FileContent(ctx, repo, path, ref)
+	}
+	second := strings.Replace(strings.TrimPrefix(windowRow, "invariants:\n"), "ROW-1", "ROW-2", 1)
+	return []byte(windowRow + second), nil
+}
+
+func (h twoRowHistory) LatestPathCommit(ctx context.Context, repo, path, ref string) (*github.PathCommit, error) {
+	if ref == "parent" {
+		return nil, github.ErrNoPathHistory
+	}
+	step := &github.PathCommit{SHA: "newer", Parents: []struct{ SHA string }{{"older"}}}
+	if ref == "older" {
+		step.SHA = "older"
+		step.Parents[0].SHA = "parent"
+	}
+	return step, nil
+}
+
+func (h twoRowHistory) CommitPullRequests(_ context.Context, _, sha string) ([]github.PullRequest, bool, error) {
+	pr := github.PullRequest{Number: 1, Author: factoryAuthor, BaseRef: "main", Merged: true, MergeSHA: sha, HeadSHA: sha, MergedAt: h.firstMerge}
+	if sha == "newer" {
+		pr.Number = 2
+		pr.MergedAt = pr.MergedAt.Add(24 * time.Hour)
+	}
+	return []github.PullRequest{pr}, true, nil
+}
+
+func TestRowWindowUsesEarliestIntroductionDeadline(t *testing.T) {
+	h := twoRowHistory{firstMerge: time.Unix(1000, 0)}
+	data, err := h.FileContent(context.Background(), "", invariantFile, "base")
+	rows, ok := invariantsByID(data)
+	if err != nil || !ok || len(rows) != 2 {
+		t.Fatal("invalid two-row history")
+	}
+	for _, order := range [][]string{{"ROW-1", "ROW-2"}, {"ROW-2", "ROW-1"}} {
+		w := rowWindow{gh: h, b: &Binding{BaseBranch: "main"}, policyHead: "base", now: h.firstMerge.Add(48 * time.Hour)}
+		exempt := w.exception(context.Background(), invariantFile, "base")
+		for _, id := range order {
+			if !exempt(id, rows[id]) {
+				t.Fatalf("%s did not qualify in order %v", id, order)
+			}
+		}
+		want := h.firstMerge.Add(30 * 24 * time.Hour).Unix()
+		if w.expiry != want {
+			t.Fatalf("order %v: expiry = %d, want %d", order, w.expiry, want)
+		}
+	}
+}
+
+func TestAgentRowEditedAfterIntroduction(t *testing.T) {
+	merged := time.Unix(1000, 0)
+	for _, author := range []string{"jomcgi", factoryAuthor} {
+		h := windowHistory{edited: true, editAuthor: author, pr: github.PullRequest{Author: factoryAuthor, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}}
+		w := rowWindow{gh: h, policyHead: "main-tip", b: &Binding{BaseBranch: "main"}, now: merged.Add(2 * time.Hour)}
+		revised := strings.Replace(windowRow, "completes", "terminates", 1)
+		gated := weakensInvariants("INVARIANTS.yaml", []byte(revised), nil, false, nil, w.exception(context.Background(), "INVARIANTS.yaml", "base"))
+		if gated != (author == "jomcgi") {
+			t.Fatalf("edit by %s: gated=%v", author, gated)
+		}
+		if !gated && w.expiry != merged.Add(30*24*time.Hour).Unix() {
+			t.Fatal("revision changed the deadline")
+		}
+	}
+}
+
+func TestExpiredWindowCannotPublishOrAuthorizeGroup(t *testing.T) {
+	deadline := time.Unix(1000, 0)
+	now := deadline.Add(-time.Second)
+	e := Engine{cfg: Config{Now: func() time.Time { return now }}}
+	text := encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})
+	write := github.CheckRunWrite{Conclusion: ConclusionSuccess, Output: &github.CheckRunOutput{Text: text}}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: text}
+	if e.expiredPass(write) || !reviewPassed(run, now) {
+		t.Fatal("window closed before its deadline")
+	}
+	now = deadline
+	if !e.expiredPass(write) || reviewPassed(run, now) {
+		t.Fatal("expired exception authorized a pass")
+	}
+}
+
+func TestVerdictWritesStopAtWindowDeadline(t *testing.T) {
+	h := newPR7Harness(t)
+	deadline := time.Unix(2000000000, 0)
+	now := deadline.Add(-time.Second)
+	h.cfg.Now = func() time.Time { return now }
+	e, ctx, _ := h.start()
+	b := &e.cfg.Bindings[0]
+	write := github.CheckRunWrite{Name: e.cfg.CheckName, HeadSHA: shaA, Status: "completed", Conclusion: ConclusionSuccess, Output: &github.CheckRunOutput{Title: "Reviewed", Summary: "Passed", Text: encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})}}
+	run, err := e.createReviewVerdict(ctx, b, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.updateReviewVerdict(ctx, b, run.ID, write); err != nil {
+		t.Fatal(err)
+	}
+	path := "/repos/" + testRepo + "/check-runs"
+	posts := h.gh.countCalls("POST " + path)
+	patches := h.gh.countCalls("PATCH " + path)
+	if posts == 0 || patches == 0 {
+		t.Fatal("expected both verdict writes before expiry")
+	}
+
+	now = deadline
+	if _, err := e.createReviewVerdict(ctx, b, write); err == nil {
+		t.Fatal("created expired success")
+	}
+	if _, err := e.updateReviewVerdict(ctx, b, run.ID, write); err == nil {
+		t.Fatal("updated expired success")
+	}
+	if h.gh.countCalls("POST "+path) != posts || h.gh.countCalls("PATCH "+path) != patches {
+		t.Fatal("expired verdict reached GitHub")
+	}
+}
+
+type savedWindowHistory struct {
+	GitHub
+	origin github.PullRequest
+}
+
+func (h *savedWindowHistory) LatestPathCommit(_ context.Context, _, _, ref string) (*github.PathCommit, error) {
+	if ref == "parent" {
+		return nil, github.ErrNoPathHistory
+	}
+	return &github.PathCommit{SHA: "attested", Parents: []struct{ SHA string }{{"parent"}}}, nil
+}
+
+func (h *savedWindowHistory) CommitPullRequests(context.Context, string, string) ([]github.PullRequest, bool, error) {
+	return []github.PullRequest{h.origin}, true, nil
+}
+
+func TestReconcileSavedRowWaiver(t *testing.T) {
+	for _, reason := range []string{"expiry", "security citation"} {
+		t.Run(reason, func(t *testing.T) {
+			h := newHarness(t)
+			merged := time.Unix(1000, 0)
+			deadline := merged.Add(30 * 24 * time.Hour)
+			now := deadline.Add(-time.Second)
+			h.cfg.Now = func() time.Time { return now }
+			h.gh.addPR(&fakePR{Number: 7, Author: factoryAuthor, Head: shaA, Files: []github.PullRequestFile{{Path: invariantFile, Status: "removed"}}})
+			h.gh.baseFiles[invariantFile] = windowRow
+			h.gh.baseFiles["docs/THREAT-MODEL.md"] = "uncited"
+			h.gh.headFiles["attested:"+invariantFile] = windowRow
+			h.gh.headFiles["parent:"+invariantFile] = "invariants: []"
+			e, ctx, _ := h.start()
+			b := &e.cfg.Bindings[0]
+			history := &savedWindowHistory{GitHub: e.gh, origin: github.PullRequest{Number: 8, Author: factoryAuthor, HeadRepo: b.repo(), HeadSHA: "attested", MergeSHA: "attested", BaseRef: b.BaseBranch, Merged: true, MergedAt: merged}}
+			e.gh = history
+			pr := github.PullRequest{Number: 7, Author: factoryAuthor, CreatedAt: now, BaseSHA: h.gh.baseHead, HeadSHA: shaA}
+			run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, InvariantBase: pr.BaseSHA, GatePathsDigest: gatePathsDigest(b.HumanGatePaths), WindowExpiry: deadline.Unix()})}
+			current, held := e.reconcileGate(ctx, b, pr, run)
+			if held || current != run {
+				t.Fatal("valid waiver did not retain its passing check")
+			}
+			if reason == "expiry" {
+				now = deadline
+			} else {
+				h.gh.baseFiles["docs/THREAT-MODEL.md"] = "ROW-1"
+			}
+			current, held = e.reconcileGate(ctx, b, pr, run)
+			if !held || current == nil || current.Conclusion != ConclusionFailure {
+				t.Fatal("saved waiver survived", reason)
+			}
+			st, _ := LoadState(current.Text)
+			if st.Gate == nil || !slices.Contains(st.Gate.Paths, invariantFile) || st.WindowExpiry != 0 {
+				t.Fatalf("gate after %s: %+v", reason, st)
+			}
+		})
 	}
 }

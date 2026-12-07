@@ -94,7 +94,7 @@ func TestCommitPullRequestsFailClosed(t *testing.T) {
 				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 				out := []map[string]any{}
 				for i := (page - 1) * 100; i < min(page*100, tc.count); i++ {
-					out = append(out, map[string]any{"number": i + 1, "state": "open", "head": map[string]any{"sha": "abc"}, "base": map[string]any{"ref": "main"}})
+					out = append(out, map[string]any{"number": i + 1, "state": "closed", "merged_at": "2026-11-15T00:00:00Z", "head": map[string]any{"sha": "abc"}, "base": map[string]any{"ref": "main"}})
 				}
 				_ = json.NewEncoder(w).Encode(out)
 			}))
@@ -104,9 +104,25 @@ func TestCommitPullRequestsFailClosed(t *testing.T) {
 			if (err != nil) != tc.err || complete != tc.complete {
 				t.Fatalf("complete = %v, error = %v", complete, err)
 			}
-			if tc.complete && (len(prs) != tc.count || prs[0].BaseRef != "main" || prs[0].HeadSHA != "abc") {
+			if tc.complete && (len(prs) != tc.count || !prs[0].MergedAt.Equal(time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)) || prs[0].BaseRef != "main" || prs[0].HeadSHA != "abc") {
 				t.Fatalf("PRs = %+v", prs)
 			}
 		})
+	}
+}
+
+func TestLatestPathCommitReadsFirstParent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/repos/example-org/homelab/commits" || q.Get("sha") != "base" || q.Get("path") != "a/INVARIANTS.yaml" || q.Get("per_page") != "1" {
+			t.Errorf("unexpected history request %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`[{"sha":"merge","parents":[{"sha":"main"},{"sha":"topic"}],"commit":{"author":{"email":"noreply@anthropic.com"}}}]`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+	step, err := c.LatestPathCommit(context.Background(), "example-org/homelab", "a/INVARIANTS.yaml", "base")
+	if err != nil || step.SHA != "merge" || step.Parents[0].SHA != "main" || step.Commit.Author.Email != "noreply@anthropic.com" {
+		t.Fatalf("path history = %+v, error = %v", step, err)
 	}
 }

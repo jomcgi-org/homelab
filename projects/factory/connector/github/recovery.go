@@ -110,3 +110,30 @@ func (c *Client) CommitPullRequests(ctx context.Context, repo, sha string) (prs 
 	}
 	return prs, false, nil
 }
+
+// PathCommit is one immutable step in the history of a file.
+type PathCommit struct {
+	SHA     string
+	Parents []struct{ SHA string }
+	Commit  struct {
+		Author struct{ Email string }
+	}
+}
+
+var ErrNoPathHistory = errors.New("github: no path history")
+
+// LatestPathCommit returns the last commit touching path reachable from ref.
+func (c *Client) LatestPathCommit(ctx context.Context, repo, path, ref string) (*PathCommit, error) {
+	q := url.Values{"path": {path}, "sha": {ref}, "per_page": {"1"}}
+	var commits []PathCommit
+	if err := c.do(ctx, repo, http.MethodGet, repoPath(repo)+"/commits?"+q.Encode(), nil, &commits); err != nil {
+		return nil, err
+	}
+	if commits != nil && len(commits) == 0 {
+		return nil, ErrNoPathHistory
+	}
+	if len(commits) != 1 || commits[0].SHA == "" || len(commits[0].Parents) == 0 || commits[0].Parents[0].SHA == "" {
+		return nil, errors.New("github: incomplete path history")
+	}
+	return &commits[0], nil
+}

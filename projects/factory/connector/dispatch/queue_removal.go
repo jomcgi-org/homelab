@@ -154,7 +154,7 @@ func (e *Engine) requeueAfterRemoval(ctx context.Context, wi *store.WorkItem, b 
 	if err != nil {
 		return false, err
 	}
-	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
+	if !gateOpen(e.cfg.Now(), &b.Review, b.BaseBranch, pr, d, checks, statuses) {
 		return false, nil
 	}
 	if err := e.guard(ctx); err != nil {
