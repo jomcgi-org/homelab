@@ -1629,7 +1629,11 @@ def test_retain_prompt_rules() -> None:
     prompt = " ".join((_CHART_DIR / "files/retain-prompt.txt").read_text().split())
     assert "direct retain for reusable tool behaviour and what worked" in prompt
     assert (
-        "Keep repository facts and corrections to repository facts on the coder's connector lesson path"
+        "retain verified repository facts and corrections to recalled repository memories during the run"
+        in prompt
+    )
+    assert (
+        'kind:repo-fact or kind:repo-correction and content "path@blob:start-end"'
         in prompt
     )
     assert "Cite the file or test and include the full pushed head" in prompt

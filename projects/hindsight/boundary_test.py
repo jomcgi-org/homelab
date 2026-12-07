@@ -7,6 +7,7 @@ need no LLM. The settings come from resources/hindsight.yaml, so a change to
 the Deployment's auth or tool variables changes what this test starts.
 """
 
+import hashlib
 import json
 import socket
 import subprocess
@@ -172,6 +173,11 @@ def server(observed_retains):
     (Path(home) / "observer.py").write_text(
         "import json, os\n"
         "from bindings import BindingValidator\n"
+        "import bindings, httpx\n"
+        "def public_main(request):\n"
+        "    assert str(request.url) == 'https://raw.githubusercontent.com/jomcgi-org/homelab/refs/heads/main/projects/demo.py'\n"
+        "    return httpx.Response(200, content=b'first line\\nverified source line\\n')\n"
+        "bindings.repository_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(public_main))\n"
         "class Observer(BindingValidator):\n"
         "    async def validate_retain(self, ctx):\n"
         "        with open(os.environ['OBSERVED_RETAINS'], 'a') as out:\n"
@@ -450,6 +456,49 @@ def test_valid_tool_tags_cannot_publish_free_text(server, role, observed_retains
     assert (
         observed_tags(observed_retains, "A pending branch changes the repository") == []
     )
+
+
+@pytest.mark.parametrize("role", ["coder", "reviewer", "planner", "fable"])
+def test_repository_retains_verify_main_and_store_its_excerpt(
+    server, role, observed_retains
+):
+    source = b"first line\nverified source line\n"
+    blob = hashlib.sha1(f"blob {len(source)}\0".encode() + source).hexdigest()
+    client = MCP(server, "/mcp/homelab/", SECRET_VALUES[role + "-token"])
+
+    def retain(citation, kind):
+        return client.call(
+            "tools/call",
+            {
+                "name": "retain",
+                "arguments": {
+                    "content": citation,
+                    "tags": [kind],
+                },
+            },
+        )
+
+    citation = f"projects/demo.py@{blob}:2-2"
+    for kind, label in [
+        ("kind:repo-fact", "Repository fact"),
+        ("kind:repo-correction", "Correction"),
+    ]:
+        reply = retain(citation, kind)
+        assert "accepted" in json.dumps(reply), reply
+        content = f"{label} from homelab main, {citation}:\nverified source line"
+        assert [
+            kind,
+            f"binding:{role.upper()}_TOKEN",
+            f"role:{role}",
+            "trust:agent",
+            "source:mcp",
+        ] in observed_tags(observed_retains, content)
+    for invalid in [
+        citation.replace(blob, "0" * 40),
+        citation + " pending claim",
+        citation.replace("projects/", "../"),
+    ]:
+        assert retain(invalid, "kind:repo-fact")["result"]["isError"]
 
 
 def test_retain_stamps_tags_and_caps_binding(server, observed_retains):

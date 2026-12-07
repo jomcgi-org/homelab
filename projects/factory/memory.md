@@ -141,7 +141,7 @@ The connector receives a separate retain token. Hindsight accepts it at
 `POST /ext/connector/retain` and sends the request to the homelab bank.
 The tenant REST key stays inside Hindsight.
 
-Direct MCP retains require the sole kind tag `kind:tool-usage` and one `tool:<command>` tag. Content must match a supported operation and outcome from the shared retain prompt. Extra arguments and tags are rejected. Submit repository facts through the coder lesson line so the connector checks the merged head.
+Direct tool-outcome retains require the sole kind tag `kind:tool-usage` and one `tool:<command>` tag. Content must match a supported operation and outcome from the shared retain prompt. Extra arguments and tags are rejected. Any role can retain a repository fact or correction by citing a file path, Git blob ID and line range. Hindsight fetches the public file from homelab main, verifies the blob and stores the cited text with role provenance. The same hourly quota covers citation attempts. The connector still checks the merged head for free-form code lessons.
 
 MCP retain stamps each admitted outcome with `binding:<binding name>`, `role:<policy role>`,
 `trust:agent` and `source:mcp`. The legacy coder binding admits 10 retain

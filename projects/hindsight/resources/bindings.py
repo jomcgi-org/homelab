@@ -1,5 +1,7 @@
 """Authenticate MCP binding tokens and authorize their resolved bank operations."""
 
+import hashlib
+import re
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -131,13 +133,55 @@ TOOL_OPERATIONS = {
 }
 
 
-def prepare_retain(arguments, binding):
+# Verify citations against one public repository and branch. The caller supplies
+# a blob identity and line range. Only the server-fetched excerpt enters memory.
+def repository_client():
+    return httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False)
+
+
+async def repository_excerpt(citation, kind):
+    pattern = (
+        r"([A-Za-z0-9_./-]{1,240})@([0-9a-f]{40}):([1-9][0-9]{0,6})-([1-9][0-9]{0,6})"
+    )
+    match = re.fullmatch(pattern, citation) if isinstance(citation, str) else None
+    if not match:
+        raise ToolError("Expected path@blob:start-end")
+    path, expected, start, end = match.groups()
+    first, last = int(start), int(end)
+    if (
+        any(part in ("", ".", "..") for part in path.split("/"))
+        or not 0 <= last - first < 8
+    ):
+        raise ToolError("Invalid repository citation")
+    url = "https://raw.githubusercontent.com/jomcgi-org/homelab/refs/heads/main/" + path
+    data = bytearray()
+    try:
+        async with repository_client() as client, client.stream("GET", url) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                if len(data) + len(chunk) > 1024 * 1024:
+                    raise ToolError("Source file exceeds 1 MiB")
+                data.extend(chunk)
+        lines = data.decode("utf-8").splitlines()
+    except (httpx.HTTPError, UnicodeError) as exc:
+        raise ToolError("Cannot read cited text from main") from exc
+    digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+    if digest != expected or last > len(lines):
+        raise ToolError("Citation does not match main")
+    excerpt = "\n".join(lines[first - 1 : last])
+    if not excerpt.strip() or len(excerpt) > 2000:
+        raise ToolError("Select a nonempty excerpt of at most 2000 characters")
+    label = "Correction" if kind == "kind:repo-correction" else "Repository fact"
+    return f"{label} from homelab main, {citation}:\n{excerpt}"
+
+
+async def prepare_retain(arguments, binding):
     if binding is None or "retain" not in binding.tools:
         raise ToolError("Operation outside MCP binding")
     if arguments.get("bank_id", binding.bank) != binding.bank:
         raise ToolError("Operation outside MCP binding")
     if arguments.keys() - {"content", "tags", "bank_id"}:
-        raise ToolError("Direct retain accepts only a tool outcome")
+        raise ToolError("Direct retain accepts only content, tags and the bound bank")
     tags = arguments.get("tags")
     if tags is None:
         tags = []
@@ -148,21 +192,29 @@ def prepare_retain(arguments, binding):
             raise ToolError("Expected a list of tags") from exc
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         raise ToolError("Expected a list of tags")
-    tool = next((name for name in TOOL_OPERATIONS if "tool:" + name in tags), None)
-    if not tool or sorted(tags) != sorted(["kind:tool-usage", "tool:" + tool]):
-        raise ToolError("Direct retain requires kind:tool-usage and one supported tool")
+    repository_fact = tags in (["kind:repo-fact"], ["kind:repo-correction"])
     content = arguments.get("content")
-    allowed = [
-        f"{tool} {operation}: {outcome}"
-        for operation in TOOL_OPERATIONS[tool]
-        for outcome in ("worked", "no result")
+    if not repository_fact:
+        tool = next((name for name in TOOL_OPERATIONS if "tool:" + name in tags), None)
+        if not tool or sorted(tags) != sorted(["kind:tool-usage", "tool:" + tool]):
+            raise ToolError(
+                "Direct retain requires kind:tool-usage and one supported tool"
+            )
+        allowed = [
+            f"{tool} {operation}: {outcome}"
+            for operation in TOOL_OPERATIONS[tool]
+            for outcome in ("worked", "no result")
+        ]
+        if content not in allowed:
+            raise ToolError("Expected one of: " + ", ".join(allowed))
+        tags = ["kind:tool-usage", "tool:" + tool]
+    tags = [
+        *tags,
+        f"binding:{binding.name}",
+        f"role:{binding.role}",
+        "trust:agent",
+        "source:mcp",
     ]
-    if content not in allowed:
-        raise ToolError("Expected one of: " + ", ".join(allowed))
-    tags = ["kind:tool-usage", "tool:" + tool]
-    tags.extend(
-        [f"binding:{binding.name}", f"role:{binding.role}", "trust:agent", "source:mcp"]
-    )
     with _retain_lock:
         times = _retain_times[binding.name]
         now = monotonic()
@@ -171,6 +223,8 @@ def prepare_retain(arguments, binding):
         if len(times) >= binding.retain_per_hour:
             raise ToolError("Hourly retain limit reached")
         times.append(now)
+    if repository_fact:
+        content = await repository_excerpt(content, tags[0])
     return {
         "content": content,
         "tags": tags,
@@ -274,7 +328,7 @@ class RecallBoundary(Middleware):
             from hindsight_api.api.mcp import get_current_api_key
 
             binding = binding_for_key(get_current_api_key() or "")
-            arguments = prepare_retain(context.message.arguments or {}, binding)
+            arguments = await prepare_retain(context.message.arguments or {}, binding)
             context = context.copy(
                 message=context.message.model_copy(update={"arguments": arguments})
             )

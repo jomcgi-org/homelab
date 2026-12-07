@@ -244,8 +244,15 @@ def test_only_the_egress_gateway_reaches_hindsight():
     ]
     for rule in (gateway, connector, template):
         assert rule["toPorts"] == [{"ports": [{"port": "8888", "protocol": "TCP"}]}]
+    for rule in policy["spec"]["egress"]:
+        if rule.get("toFQDNs"):
+            assert rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
     fqdns = [f for r in policy["spec"]["egress"] for f in r.get("toFQDNs", [])]
-    assert fqdns == [{"matchName": "api.anthropic.com"}, {"matchName": "openrouter.ai"}]
+    assert fqdns == [
+        {"matchName": "api.anthropic.com"},
+        {"matchName": "openrouter.ai"},
+        {"matchName": "raw.githubusercontent.com"},
+    ]
 
 
 def test_embeddings_use_voyage_through_openrouter_without_data_retention():
