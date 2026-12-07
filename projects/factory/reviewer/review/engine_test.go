@@ -5774,6 +5774,9 @@ func (p *historyProbe) LatestHeadActivity(context.Context, string, string, strin
 }
 
 func (p *historyProbe) PullRequestsUpdatedSince(ctx context.Context, repo string, since time.Time) ([]github.UpdatedPullRequest, bool, error) {
+	if p.activityAfterScan != 0 {
+		p.activity = p.activityAfterScan
+	}
 	if p.incompleteScan {
 		return nil, false, nil
 	}
@@ -5781,9 +5784,10 @@ func (p *historyProbe) PullRequestsUpdatedSince(ctx context.Context, repo string
 }
 
 type historyProbe struct {
-	incompleteScan bool
-	activity       int64
-	heads          []github.Head
+	activityAfterScan int64
+	incompleteScan    bool
+	activity          int64
+	heads             []github.Head
 	GitHub
 	calls     int
 	failed    bool
@@ -6146,6 +6150,7 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 			pr := github.PullRequest{Number: 7, HeadSHA: shaA, CreatedAt: h.gh.prs[7].Created}
 			pr.HeadRepo, pr.HeadRef = testRepo, "topic"
 			activity := int64(1)
+			var activityAfterScan int64
 			var heads []github.Head
 			for i := range maxPreviousLookups + 1 {
 				heads = append(heads, github.Head{SHA: fmt.Sprintf("%040x", i+1)})
@@ -6154,7 +6159,7 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 			run := func(wantCalls int, want recovery) {
 				t.Helper()
 				e := h.engine()
-				reader := &historyProbe{GitHub: e.gh, incompleteScan: unknown, heads: heads, activity: activity}
+				reader := &historyProbe{GitHub: e.gh, incompleteScan: unknown, heads: heads, activity: activity, activityAfterScan: activityAfterScan}
 				e.gh = reader
 				b := &e.cfg.Bindings[0]
 				if !e.recoverPR(context.Background(), b, pr, e.recoveryScan(b, open)) || reader.calls != wantCalls || e.recoveryOf(b, pr) != want {
@@ -6188,7 +6193,14 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 			store.fail = errors.New("unreadable record")
 			run(1, want)
 			store.fail = nil
+			heads = nil
+			run(1, recoveryClear)
+			// Invalidate an actual clear record before the cache lookup.
 			activity++
+			run(1, recoveryClear)
+			// The first activity read still matches. The recent-PR scan observes
+			// another update that restores the same SHA.
+			activityAfterScan = activity + 1
 			heads = []github.Head{{SHA: sha40('c')}}
 			open = append(open, github.PullRequest{Number: 8, HeadSHA: heads[0].SHA})
 			run(1, recoveryShared)

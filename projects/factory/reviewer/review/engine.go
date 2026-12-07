@@ -1600,20 +1600,25 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	if pr.CreatedAt.IsZero() {
 		return recoveryUnknown, nil
 	}
+	var result recovery
 	var err error
 	store := e.recoveryStore()
 	path := fmt.Sprintf("state/recovery/v1/%s/%s/%d/%d", b.repo(), b.Name, e.cfg.AppID, pr.Number)
 	var hist *github.HeadHistory
 	var activity int64
-	if store != nil {
+	readActivity := func() int64 {
 		if reader, ok := e.gh.(interface {
 			LatestHeadActivity(context.Context, string, string, string, string) (github.RefActivity, error)
 		}); ok && pr.HeadRepo != "" && pr.HeadRef != "" {
 			event, readErr := reader.LatestHeadActivity(ctx, b.repo(), pr.HeadRepo, pr.HeadRef, pr.HeadSHA)
 			if readErr == nil {
-				activity = event.ID
+				return event.ID
 			}
 		}
+		return 0
+	}
+	if store != nil {
+		activity = readActivity()
 		data, readErr := store.Get(ctx, path)
 		var record recoveryRecord
 		if readErr == nil && json.Unmarshal(data, &record) == nil && record.Head == pr.HeadSHA {
@@ -1636,6 +1641,19 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 			}
 		}
 	}
+	if hist != nil {
+		result, err = e.evaluateRecovery(ctx, b, pr, scan, hist)
+		if err != nil {
+			return recoveryPending, err
+		}
+		if result == recoveryClear {
+			latest := readActivity()
+			if latest != activity {
+				activity = latest
+				hist = nil
+			}
+		}
+	}
 	if hist == nil {
 		hist, err = e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 		if err == nil && hist.HeadSHA != pr.HeadSHA {
@@ -1645,21 +1663,22 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 			e.ghError(ctx, l, b, "pull_request_heads", err)
 			return recoveryPending, err
 		}
+		result, err = e.evaluateRecovery(ctx, b, pr, scan, hist)
 	}
-	if store != nil {
-		defer func() {
-			if err != nil {
-				return
-			}
-			data, writeErr := json.Marshal(recoveryRecord{Head: pr.HeadSHA, Result: result, Activity: activity, Heads: append([]github.Head{}, hist.Heads...)})
-			if writeErr == nil {
-				writeErr = store.Put(ctx, path, data, e.cfg.Now())
-			}
-			if writeErr != nil {
-				l.WarnContext(ctx, "could not save PR recovery", "error", writeErr)
-			}
-		}()
+	if store != nil && err == nil {
+		data, writeErr := json.Marshal(recoveryRecord{Head: pr.HeadSHA, Result: result, Activity: activity, Heads: append([]github.Head{}, hist.Heads...)})
+		if writeErr == nil {
+			writeErr = store.Put(ctx, path, data, e.cfg.Now())
+		}
+		if writeErr != nil {
+			l.WarnContext(ctx, "could not save PR recovery", "error", writeErr)
+		}
 	}
+	return result, err
+}
+
+func (e *Engine) evaluateRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs, hist *github.HeadHistory) (recovery, error) {
+	l := e.prLog(b, pr)
 	if hist.Truncated {
 		return recoveryUnknown, nil
 	}
