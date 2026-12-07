@@ -227,6 +227,16 @@ actions:
           # ---- 1b. tracked Python test reachability -----------------------
           python3 ./bazel/tools/ci/test_source_reachability.py
 
+          # Check locks with sibling helper files available in the checkout.
+          bazel run --config=ci //bazel/tla:drift -- check --observe
+
+          # An edit to this unanchored source must select zero spec tests.
+          selected=$(bazel query 'let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)')
+          if [ -n "$selected" ]; then
+            echo "Unanchored dispatch source selects spec tests: $selected" >&2
+            exit 1
+          fi
+
           if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/grafana; then
             bash projects/home-cluster/platform/grafana/tests/bootstrap.sh
           fi

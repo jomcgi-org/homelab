@@ -909,7 +909,10 @@ def _check(args: argparse.Namespace) -> int:
     for path in paths:
         changes = check_manifest(tree, path, args.lock, args.anchored_files)
         if not changes:
-            print(f"{path}: the lock matches the tree")
+            scope = (
+                "supplied anchor files" if args.anchored_files is not None else "tree"
+            )
+            print(f"{path}: the lock matches the {scope}")
             continue
         drifted += len(changes)
         print(f"{path}: drift")
