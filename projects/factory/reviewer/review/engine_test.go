@@ -5794,27 +5794,46 @@ func TestWriterFixturePublishesReplay(t *testing.T) {
 	// Hold the real server's slot with a partial request body. A serialized
 	// handler cannot answer the probe before the client deadline.
 	addr := "127.0.0.1:" + strings.TrimSpace(port)
-	holder, err := net.DialTimeout("tcp", addr, time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Close()
-	fmt.Fprintf(holder, "POST / HTTP/1.0\r\nContent-Length: 2\r\n\r\n{")
-	probe := http.Client{Timeout: time.Second}
-	eventually(t, "verifier reports busy", func() bool {
-		resp, err := probe.Post(h.cfg.modelVerifierURL, "application/json", strings.NewReader("{}"))
+	// Race two partial requests. Whichever handler takes the slot first
+	// stays blocked on its body until the retry client sees a busy reply.
+	var holders []net.Conn
+	busy := make(chan bool, 2)
+	for range 2 {
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
 		if err != nil {
-			return false
+			t.Fatal(err)
 		}
-		resp.Body.Close()
-		return resp.StatusCode == 503
-	})
+		defer conn.Close()
+		holders = append(holders, conn)
+		if _, err := fmt.Fprint(conn, "POST / HTTP/1.0\r\nContent-Length: 2\r\n\r\n{"); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				busy <- false
+				return
+			}
+			resp.Body.Close()
+			busy <- resp.StatusCode == http.StatusServiceUnavailable
+		}()
+	}
+	select {
+	case ok := <-busy:
+		if !ok {
+			t.Fatal("partial request did not receive a busy reply")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for verifier reports busy")
+	}
 	attempts := 0
 	client := http.Client{Timeout: 3 * time.Second, Transport: s3RoundTrip(func(req *http.Request) (*http.Response, error) {
 		attempts++
 		resp, err := http.DefaultTransport.RoundTrip(req)
 		if attempts == 1 && err == nil && resp.StatusCode == 503 {
-			holder.Close()
+			for _, conn := range holders {
+				conn.Close()
+			}
 		}
 		return resp, err
 	})}
