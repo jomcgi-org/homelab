@@ -145,7 +145,7 @@ planner:
   apiKeyFile: /var/run/secrets/factory-itsaplan/homelab-planner
   kagentAgent: homelab-planner
   kagentNamespace: factory-r-homelab-planner
-  runTimeout: 30m
+  runTimeout: 20m
 plannerSchedules:
 - actions:
   - delegate

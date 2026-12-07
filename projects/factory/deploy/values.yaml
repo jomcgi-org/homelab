@@ -493,7 +493,7 @@ connector:
       kagentNamespace: factory-fable
       kagentAgent: fable
   # These values replace the chart's list. The connector runs one planner
-  # session at a time, and a run takes at most planner.runTimeout (30m), so
+  # session at a time, and a run takes at most planner.runTimeout (20m), so
   # triage starts on the hour and every other schedule at minute 35, each in
   # an hour of its own. Joe chose to use the Codex quota after its 2026-12-02
   # reset (2026-12-01): triage runs hourly, and the three pilots he approved

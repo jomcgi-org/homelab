@@ -24,21 +24,26 @@ flowchart TD
   O --> B["cooldown and breaker"]
 ```
 
-- **Claim.** The connector claims runs for the planner agent only when no
-  planner run is active, one session at a time. The itsaplan prompt only names
-  the schedule. The model never reads it. A run with an issue, an unknown
-  schedule, a disabled schedule or one with no prompt is refused.
+- **Claim.** The connector claims pending runs for the planner agent into
+  `planner_pending`, even while one planner session is active. The itsaplan
+  prompt only names the schedule. The model never reads it. A run with an
+  issue, an unknown schedule, a disabled schedule or one with no prompt is
+  refused. When a schedule has more than one pending run, the connector keeps
+  only the newest and reports older runs as skipped. Remaining pending runs
+  stay heartbeated until the single planner slot opens.
 - **Agent.** A schedule with `agent: <name>` runs its session on that entry
   of the connector's `planner.agents` map (`kagentNamespace`,
   `kagentAgent`). A schedule with no `agent` runs on the planner Agent. The
   config is refused when a schedule names an agent that the map lacks. All
   schedules share the itsaplan agent, the one session slot and `runTimeout`.
-- **Admission.** `admit_planner_run` runs before any model call. It refuses a
-  run during a schedule's minimum interval, while another run is active, or
-  while its low-yield score is four. A refused run gets a successful result
-  that says it was not admitted. The claim, the admission and the run's
-  itsaplan ID commit in one transaction. A redelivered claim finds its row and
-  starts nothing (invariant HOME-40-1).
+- **Admission.** When the single planner slot is free, the connector admits
+  triage schedules ahead of lower-priority analysis schedules (HOME-1880).
+  `admit_planner_run_with_decay` runs before any model call. It refuses a run
+  during a schedule's minimum interval, while another run is active, or while
+  its breaker is open. A refused run gets a successful result that says it was
+  not admitted. The claim, the admission and the run's itsaplan ID commit in
+  one transaction. A redelivered claim finds its row and starts nothing
+  (invariant HOME-40-1).
 - **Inputs.** A schedule with `inputs` gets connector data after its
   reviewed prompt, in one quoted `<untrusted-evidence>` block. The inputs are
   `delivery-metrics` and `reliability-evidence`.

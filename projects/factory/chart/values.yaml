@@ -1929,7 +1929,7 @@ planner:
   namespace: ""
   # The longest an admitted run may take before the connector ends it (Go
   # duration). The schedule's own minInterval still spaces runs.
-  runTimeout: 30m
+  runTimeout: 20m
   # The planner Harness's workload image, pinned by digest (<repo>@sha256:...),
   # of the agents.planner.harness kind. harness claude requires one, for
   # example the private Claude harness from projects/factory/harness/claude.
