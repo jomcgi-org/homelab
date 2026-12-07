@@ -27,3 +27,9 @@ def test_rendered_children_survive_parent_prune_and_delete():
             child.get("annotations", {}).get("argocd.argoproj.io/sync-options")
             == "Prune=false,Delete=false"
         ), child["name"]
+
+
+def test_healer_application_is_unenrolled_before_activation():
+    argocd = Path(__file__).parent / "home-cluster/platform/argocd"
+    resources = yaml.safe_load((argocd / "kustomization.yaml").read_text())["resources"]
+    assert Path("healer/deploy/application.yaml") not in map(Path, resources)
