@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -327,7 +328,7 @@ func parseEnvelope(line, subsystem, base string) (*Envelope, error) {
 	if err := dec.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("the result line is not JSON: %w", err)
 	}
-	if dec.More() {
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, errors.New("the result line has trailing data")
 	}
 	env := raw.Envelope
@@ -364,7 +365,10 @@ func parseEnvelope(line, subsystem, base string) (*Envelope, error) {
 	return &env, nil
 }
 
-type lineCountError struct{ results, checks int }
+type lineCountError struct {
+	results, checks int
+	malformedMarker bool
+}
 
 func (e lineCountError) Error() string {
 	return fmt.Sprintf("the answer holds %d result and %d check lines, not one each", e.results, e.checks)
@@ -381,7 +385,7 @@ func auditFollowup(answer, subsystem, base string) string {
 		return ""
 	}
 	line, check, err := resultLines(answer)
-	if counts, ok := err.(lineCountError); ok && counts.results <= 1 && counts.checks <= 1 {
+	if counts, ok := err.(lineCountError); ok && !counts.malformedMarker && counts.results <= 1 && counts.checks <= 1 {
 		if counts.results == 1 {
 			if _, err := parseEnvelope(line, subsystem, base); err != nil {
 				return ""
@@ -406,11 +410,14 @@ func resultLines(answer string) (line, check string, err error) {
 			counts.checks++
 			check = rest
 		} else if fields := strings.Fields(l); len(fields) > 0 && (fields[0]+" " == resultPrefix || fields[0]+" " == checkPrefix) {
-			return "", "", errors.New("malformed audit marker")
+			counts.malformedMarker = true
 		}
 	}
 	if counts.results != 1 || counts.checks != 1 {
 		return line, check, counts
+	}
+	if counts.malformedMarker {
+		return "", "", errors.New("malformed audit marker")
 	}
 	return line, check, nil
 }

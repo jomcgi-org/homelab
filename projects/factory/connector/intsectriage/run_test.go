@@ -793,6 +793,7 @@ func TestTriageLimitsRemindersToMissingResults(t *testing.T) {
 	}{
 		{"explicit failure", failedAnswer, "", 1},
 		{"bare marker", "INTSEC-TRIAGE", "", 1},
+		{"valid verdict with bare marker", line(`{"issue":2,"verdict":"false_positive","title":"","reason":"false_positive","note":"n"}`) + "\nINTSEC-TRIAGE", "", 1},
 		{"malformed result", resultPrefix + "{", "", 1},
 		{"duplicate result", line() + "\n" + line(), "", 1},
 		{"still missing after reminder", "no verdict", "still no verdict", 2},

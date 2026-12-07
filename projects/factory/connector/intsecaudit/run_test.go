@@ -584,11 +584,17 @@ func TestReminderDispatchRefusal(t *testing.T) {
 }
 
 func TestAuditSkipsReminderForTerminalOrDuplicateOutput(t *testing.T) {
+	valid := resultLine(t, record("intsec:a.go:authz", "high"))
+	result, _, _ := strings.Cut(valid, "\n")
 	for _, answer := range []string{
 		failedAnswer,
 		"INTSEC-EXIT 1",
 		"INTSEC-RESULT {",
 		"INTSEC-RESULT {}",
+		result + "]",
+		result + "}",
+		valid + "\nINTSEC-CHECK",
+		"INTSEC-RESULT\n" + valid,
 		"INTSEC-CHECK incomplete",
 		"INTSEC-CHECK",
 		"INTSEC-RESULT",
@@ -597,9 +603,20 @@ func TestAuditSkipsReminderForTerminalOrDuplicateOutput(t *testing.T) {
 		"INTSEC-RESULT a\nINTSEC-CHECK invalid",
 	} {
 		tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
-		k := &fakeKagent{answer: answer, secondAnswer: resultLine(t, record("intsec:a.go:authz", "high"))}
+		k := &fakeKagent{answer: answer, secondAnswer: valid}
 		if err := job(t, tr, k).Run(context.Background()); err == nil || len(k.sends) != 1 || len(tr.created) != 0 {
 			t.Errorf("input %q: error %v, sends %d, issues %d", answer, err, len(k.sends), len(tr.created))
+		}
+	}
+}
+
+func TestBareMarkerAfterReminderKeepsLineCounts(t *testing.T) {
+	for _, marker := range []string{"INTSEC-RESULT", "INTSEC-CHECK"} {
+		tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
+		k := &fakeKagent{answer: "missing output", secondAnswer: marker}
+		err := job(t, tr, k).Run(context.Background())
+		if err == nil || len(k.sends) != 2 || len(tr.created) != 0 || len(tr.posted) != 1 || !strings.Contains(tr.posted[0], "the answer holds 0 result and 0 check lines, not one each") {
+			t.Fatalf("marker %q: error %v, sends %d, issues %d, comments %q", marker, err, len(k.sends), len(tr.created), tr.posted)
 		}
 	}
 }
