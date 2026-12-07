@@ -337,6 +337,7 @@ def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None
     assert _config(configured)["plannerSchedules"] == [
         schedule,
         *yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text()),
+        *yaml.safe_load((_CHART_DIR / "files/tool-guidance.yaml").read_text()),
     ]
     assert (
         _pod(baseline)["metadata"]["annotations"]["checksum/config"]

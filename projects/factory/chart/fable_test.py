@@ -438,6 +438,10 @@ def test_a_planner_agent_entry_reaches_the_connector_exactly():
         **without,
         "agents": {
             "fable": {"kagentNamespace": _NS, "kagentAgent": "fable"},
+            "tool-guidance": {
+                "kagentNamespace": "factory-r-homelab-review",
+                "kagentAgent": "tool-guidance",
+            },
             "memory-audit": {
                 "kagentNamespace": "factory-memory-audit",
                 "kagentAgent": "homelab-planner",
