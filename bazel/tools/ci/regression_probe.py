@@ -257,7 +257,8 @@ def comparison_inputs(base, head, selected):
             overlay.append(path)
         elif conventional or (
             file.name not in ("BUILD", "BUILD.bazel")
-            and not path.endswith(IMPLEMENTATION_SUFFIXES)
+            and None in owners
+            and False not in owners
         ):
             # A changed asset without exclusive test ownership could be
             # implementation data or an input to this test. Keep the base
@@ -341,6 +342,8 @@ def run(root, path, name):
         "-w",
         "/src",
     ]
+    if container := os.environ.get("REGRESSION_CONTAINER_NAME"):
+        command.extend(["--name", container])
     if path.endswith(".py"):
         proc = subprocess.run(
             command
@@ -516,10 +519,9 @@ def main(base_tip, head):
                 )
                 receipt.update(path=path, name=name, line=line)
                 for tree in ["head", "base"]:
+                    outcome = run(tmp / tree, path, name)
                     receipt[tree + "Result"] = (
-                        "unverified"
-                        if tree == "base" and not complete
-                        else run(tmp / tree, path, name)
+                        "unverified" if tree == "base" and not complete else outcome
                     )
         finally:
             os.chdir(original)

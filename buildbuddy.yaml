@@ -310,7 +310,9 @@ actions:
           elif [[ "${GIT_BRANCH:-}" =~ ^gh-readonly-queue/ ]] || [ "${GIT_PR_NUMBER:-0}" = "0" ]; then
             bazel test //... --config=ci
           else
-            python3 bazel/tools/ci/regression_probe.py "$base_ref" || echo "Regression comparison unavailable" >&2
+            export REGRESSION_CONTAINER_NAME="regression-$(cat /proc/sys/kernel/random/uuid)"
+            timeout -k 10s 5m python3 bazel/tools/ci/regression_probe.py "$base_ref" || echo "Regression comparison unavailable" >&2
+            timeout -k 2s 10s docker rm -f "$REGRESSION_CONTAINER_NAME" >/dev/null 2>&1 || true
             ./bazel/tools/ci/local-affected-test.sh "$base_ref"
           fi
 
