@@ -337,7 +337,8 @@ def exercise_server_groups():
     url = executor("authentication")
     browser = Client(HTTP_HOST="localhost")
     assert (
-        callback(browser, "61", "member@example.org", guilds=(second,)).status_code == 302
+        callback(browser, "61", "member@example.org", guilds=(second,)).status_code
+        == 302
     )
     challenge = advance(browser, browser.get(url))
     assert challenge["component"] == "ak-stage-authenticator-totp"
