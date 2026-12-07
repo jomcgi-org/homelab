@@ -27,7 +27,7 @@ set -eu
 printf 'git %s\n' "$*" >>"$LOG"
 case "$*" in
     'diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison') exit "${BROWSER_INPUTS_CHANGED:-0}" ;;
-    'archive HEAD projects/factory/toolchain projects/factory/browser-comparison bazel/tools package.json projects/jomcgi-site/web/package.json') echo browser-archive ;;
+    'archive HEAD projects/factory/toolchain projects/factory/browser-comparison bazel/tools MODULE.bazel package.json projects/jomcgi-site/web/package.json') echo browser-archive ;;
     'diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD')
         printf '%s\n' "${DISPATCH_DIFF:-}" ;;
     'diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch' | 'diff --quiet release-base...HEAD -- projects/factory/connector/dispatch') exit "${DISPATCH_CHANGED:-0}" ;;
