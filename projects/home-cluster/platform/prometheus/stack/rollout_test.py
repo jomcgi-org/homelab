@@ -443,3 +443,27 @@ def test_collector_scrape_path():
             "toPorts": port,
         }
     ]
+
+
+def test_prometheus_healer_poll_and_scrape_paths():
+    path = Path(__file__).resolve().parent.parent / "resources" / "network-policy.yaml"
+    policy = next(
+        p
+        for p in yaml.safe_load_all(path.read_text())
+        if p["metadata"]["name"] == "prometheus"
+    )
+    healer = {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "argocd",
+            "app": "sync-healer",
+        }
+    }
+    for direction, peers, port in (
+        ("ingress", "fromEndpoints", "9090"),
+        ("egress", "toEndpoints", "9091"),
+    ):
+        assert any(
+            healer in rule.get(peers, [])
+            and rule.get("toPorts") == [{"ports": [{"port": port, "protocol": "TCP"}]}]
+            for rule in policy["spec"][direction]
+        ), direction

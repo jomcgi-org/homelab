@@ -223,8 +223,15 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 	if err := cycle(db, path); err != nil || db["grafana"].GaveUp {
 		t.Fatal("accepted final sync marked failed", err)
 	}
-	if !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 0`) {
-		t.Fatal("final attempt still covers")
+	if !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 1`) {
+		t.Fatal("accepted final sync lost coverage")
+	}
+	if err := cycle(db, path); err != nil || !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 1`) {
+		t.Fatal("observation lost coverage", err)
+	}
+	db["grafana"].ObserveUntil = time.Now().Add(-time.Second)
+	if err := cycle(db, path); err != nil || !db["grafana"].GaveUp || !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 0`) {
+		t.Fatal("expired observation still covers", err)
 	}
 	healthy = true
 	for i := 0; i < 2; i++ {
