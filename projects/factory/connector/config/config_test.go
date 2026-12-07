@@ -56,6 +56,27 @@ func TestLoadRequiresTheControllersAuthority(t *testing.T) {
 	if err != nil || c.KagentAuthority != "kept-controller" {
 		t.Fatalf("authority = %+v, %v", c, err)
 	}
+	if c.FileChanged() {
+		t.Fatal("loaded configuration reported as changed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.WatchFile(ctx, time.Millisecond, cancel)
+	cutover := strings.Replace(sample, "kagentAgent: coder", "kagentAgent: factory-agents", 1)
+	if err := os.WriteFile(path+".new", []byte(cutover), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher did not request shutdown")
+	}
+	if !c.FileChanged() {
+		t.Fatal("missed the mounted pool routing change")
+	}
 }
 
 func TestArmProvider(t *testing.T) {

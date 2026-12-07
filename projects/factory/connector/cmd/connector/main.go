@@ -181,6 +181,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	go cfg.WatchFile(ctx, 5*time.Second, func() {
+		log.Info("connector configuration changed, restarting")
+		stop()
+	})
+
 	// Serve readiness throughout migration and writer startup.
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -1478,4 +1479,35 @@ func TestWithdrawnDelegationStopsHeldRun(t *testing.T) {
 	if len(res) != 1 || res[0].Status != "failed" || !strings.Contains(res[0].Error, "no delegate") {
 		t.Fatalf("withdrawn run result = %+v", res)
 	}
+}
+
+func TestPausedCoderArmLeavesSlotForControl(t *testing.T) {
+	v := newEnv(t)
+	v.e.Release()
+	v.cfg.Agents[0].Concurrency = 1
+	b := &v.cfg.Bindings[0]
+	b.KagentNamespace, b.KagentAgent = "factory-r-homelab", "factory-agents"
+	b.Arms = []provenance.Arm{{Name: "sol-medium", Weight: 1}, {Name: "control", Weight: 1}}
+	v.e = v.engine("arm-hold")
+	scope := store.GrantScope(b.KagentNamespace, "homelab-codex-sol-medium")
+	if _, err := v.st.DB.Exec("INSERT INTO grant_block(scope, class, reason) VALUES ($1, 'credential', 'expired')", scope); err != nil {
+		t.Fatal(err)
+	}
+	v.its.add(1, "coder", 101, "HL-1", "Do it.")
+	v.tick(v.e)
+	v.held(1)
+	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {
+		t.Fatalf("paused arm uses %d slots: %v", n, err)
+	}
+	v.its.add(2, "coder", 102, "HL-2", "Do it.")
+	v.tickUntil(time.Second, 30, func() bool { return v.kg.Executions() == 1 })
+	v.held(1)
+	if v.run(2).State != store.RunDispatched {
+		t.Fatal("control run did not take the free slot")
+	}
+	if _, err := v.st.ClearGrantBlock(v.ctx, scope); err != nil {
+		t.Fatal(err)
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Done.", nil)
+	v.tickUntil(time.Second, 30, func() bool { return v.run(1).State == store.RunDispatched })
 }

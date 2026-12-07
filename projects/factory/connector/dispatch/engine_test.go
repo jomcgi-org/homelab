@@ -3933,19 +3933,32 @@ func TestQuotaBlockUsesArmProvider(t *testing.T) {
 	defer srv.Close()
 	v.cfg.Quota = &github.BrokerQuota{URL: srv.URL, Bearer: quotaTestBearer{}, HTTP: srv.Client()}
 	v.cfg.Bindings[0].Arms = []provenance.Arm{{Name: "trial", Provider: "claude"}}
+	coder := v.cfg.Bindings[0]
+	coder.Name = "draining-coder-test"
+	coder.Repo = "draining-coder-test"
+	coder.ItsaplanProject = "DRAIN"
+	coder.KagentNamespace = "factory-r-homelab"
+	coder.KagentAgent = "factory-agents"
+	v.cfg.Bindings = append(v.cfg.Bindings, coder)
 	v.e.Release()
 	v.e = v.engine("quota-provider")
-	for _, agent := range []string{"coder", "coder-trial"} {
-		_, err := v.st.DB.ExecContext(v.ctx, `INSERT INTO grant_block(scope,class,reason,created_at) VALUES ($1,'quota','exhausted','2026-01-01')`, store.GrantScope("factory-homelab", agent))
+	expected := map[string]bool{
+		store.GrantScope("factory-homelab", "coder"):                  true,
+		store.GrantScope("factory-homelab", "coder-trial"):            false,
+		store.GrantScope("factory-r-homelab", "factory-agents-trial"): false,
+		store.GrantScope("factory-r-homelab", "homelab-codex-trial"):  false,
+	}
+	for scope := range expected {
+		_, err := v.st.DB.ExecContext(v.ctx, `INSERT INTO grant_block(scope,class,reason,created_at) VALUES ($1,'quota','exhausted','2026-01-01')`, scope)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	v.tick(v.e)
-	for agent, want := range map[string]bool{"coder": true, "coder-trial": false} {
-		got, _, err := v.st.GrantBlocked(v.ctx, store.GrantScope("factory-homelab", agent))
+	for scope, want := range expected {
+		got, _, err := v.st.GrantBlocked(v.ctx, scope)
 		if err != nil || got != want {
-			t.Fatalf("%s blocked = %v, %v; want %v", agent, got, err, want)
+			t.Fatalf("%s blocked = %v, %v; want %v", scope, got, err, want)
 		}
 	}
 }

@@ -275,3 +275,7 @@ spec:
         - ports: [{port: "6443", protocol: TCP}]
 {{- end }}
 {{- end -}}
+{{/* The original pool retains its published Harness name during a drain. */}}
+{{- define "factory.poolHarness" -}}
+{{- ternary .harness .pool (or (empty .binding.drainPools) (eq .pool (printf "%s-%s" .binding.name .binding.agent))) -}}
+{{- end -}}
