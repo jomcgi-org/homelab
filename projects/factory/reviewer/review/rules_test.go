@@ -986,7 +986,7 @@ func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
 type windowHistory struct {
 	GitHub
 	pr         github.PullRequest
-	threat     string
+	threatRef  string
 	edited     bool
 	editAuthor string
 	email      string
@@ -1005,8 +1005,8 @@ func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]by
 		return []byte(windowRow), nil
 	}
 	if path == "docs/THREAT-MODEL.md" {
-		if ref == "main-tip" {
-			return []byte(h.threat), nil
+		if ref == h.threatRef {
+			return []byte("ROW-1"), nil
 		}
 		return []byte("uncited"), nil
 	}
@@ -1099,9 +1099,9 @@ func (h windowHistory) PullRequestReviewAcknowledgement(_ context.Context, _ str
 func TestAgentRowWindow(t *testing.T) {
 	merged := time.Unix(1000, 0)
 	for _, tc := range []struct {
-		name, author, threat string
-		age                  time.Duration
-		gated                bool
+		name, author, threatRef string
+		age                     time.Duration
+		gated                   bool
 	}{
 		{"stale", "jomcgi-factory[bot]", "", time.Hour, true},
 		{"multicommit", "jomcgi-factory[bot]", "", time.Hour, false},
@@ -1113,11 +1113,12 @@ func TestAgentRowWindow(t *testing.T) {
 		{"moved", factoryAuthor, "", time.Hour, true},
 		{"restored", factoryAuthor, "", time.Hour, true},
 		{"unclassified", factoryAuthor, "", time.Hour, true},
-		{"security", "jomcgi-factory[bot]", "ROW-1", time.Hour, true},
+		{"security", factoryAuthor, "main-tip", time.Hour, true},
+		{"security-at-merge-base", factoryAuthor, "base", time.Hour, true},
 		{"human", "jomcgi", "", time.Hour, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main", HeadRef: tc.name}, threat: tc.threat}
+			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main", HeadRef: tc.name}, threatRef: tc.threatRef}
 			if tc.name == "preexisting" || tc.name == "multicommit" {
 				h.pr.MergeSHA = tc.name
 			}
