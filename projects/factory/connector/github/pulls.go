@@ -685,6 +685,11 @@ type HeadHistory struct {
 	StartCursor string
 }
 
+// ReviewableConclusion reports whether a completed check counts toward prior-head replay.
+func ReviewableConclusion(conclusion string) bool {
+	return conclusion != "" && !strings.EqualFold(conclusion, "cancelled")
+}
+
 // PullRequestHeads lists commits that may have been a PR's head, oldest
 // first, from the last 100 commit and force-push events of its timeline (a
 // pushed commit, and both sides of a force push), each marked by whether it
@@ -812,7 +817,7 @@ func (c *Client) pullRequestHeadsChunk(ctx context.Context, repo string, number 
 					head.Checked = true
 				}
 				for _, r := range s.CheckRuns.Nodes {
-					if r.Name == f.Name && r.Conclusion != "" && !strings.EqualFold(r.Conclusion, "CANCELLED") {
+					if r.Name == f.Name && ReviewableConclusion(r.Conclusion) {
 						head.Checked = true
 					}
 				}

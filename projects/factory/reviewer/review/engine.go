@@ -1630,7 +1630,7 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 					if err != nil {
 						return recoveryPending, err
 					}
-					record.Heads[i].Checked = len(runs) > 0
+					record.Heads[i].Checked = slices.ContainsFunc(runs, func(run github.CheckRun) bool { return github.ReviewableConclusion(run.Conclusion) })
 				}
 				hist = &github.HeadHistory{HeadSHA: pr.HeadSHA, Heads: record.Heads}
 			}

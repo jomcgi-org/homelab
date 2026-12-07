@@ -6147,6 +6147,9 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 			pr.HeadRepo, pr.HeadRef = testRepo, "topic"
 			activity := int64(1)
 			var heads []github.Head
+			for i := range maxPreviousLookups + 1 {
+				heads = append(heads, github.Head{SHA: fmt.Sprintf("%040x", i+1)})
+			}
 			open := []github.PullRequest{pr}
 			run := func(wantCalls int, want recovery) {
 				t.Helper()
@@ -6175,7 +6178,13 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 				run(1, recoveryClear)
 			}
 			want = recoveryClear
+			for _, head := range heads {
+				seedCheck(h, head.SHA, ConclusionCancelled, "")
+			}
 			run(0, want)
+			// A completed review with missing state must still enter replay.
+			seedCheck(h, heads[0].SHA, ConclusionFailure, "")
+			run(0, recoveryUnknown)
 			store.fail = errors.New("unreadable record")
 			run(1, want)
 			store.fail = nil
