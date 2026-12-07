@@ -1649,9 +1649,9 @@ when its Bazel registration exists only on the head. A separate GitHub-hosted
 job publishes the result to the head. It checks out no repository content.
 
 The factory App cannot write GitHub workflows. Once this revision is on main,
-a workflow-authorized maintainer installs an exact copy of
-`projects/factory/reviewer/regression-comparison.workflow.yml` at
-`.github/workflows/regression-comparison.yml` through reviewed delivery.
+a workflow-authorized maintainer creates `regression-comparison.yml` in
+`.github/workflows` through reviewed delivery. Copy it from
+`projects/factory/reviewer/regression-comparison.workflow.yml`.
 Verify the two files with `cmp` before enabling the binding.
 
 Before enabling the publisher, the delivery owner installs a dedicated GitHub
