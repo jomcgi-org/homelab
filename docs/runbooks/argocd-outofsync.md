@@ -165,7 +165,7 @@ flowchart LR
   F[ArgoCDAppStuck firing] --> E{Enrolled app?}
   E -- no --> P[ArgoCDAppStuck pages]
   E -- yes --> B{Attempts left for this revision?}
-  B -- no --> G[ArgoCDHealFailed + ArgoCDAppStuck page]
+  B -- no --> G[ArgoCDHealFailed pages]
   B -- "yes: attempt 1" --> R[Hard refresh]
   B -- "yes: attempts 2-3" --> H{Termination guard passes?}
   H -- no --> X[Attempt fails]
@@ -195,7 +195,7 @@ flowchart LR
 - **Paging:** while the healer polls and has attempts left for an app,
   `ArgoCDHealerCovering` fires for it with no message, and Alertmanager holds
   back that app's `ArgoCDAppStuck`. When the healer gives up,
-  `ArgoCDHealFailed` and `ArgoCDAppStuck` page. When the healer is down or
+  `ArgoCDHealFailed` pages. When the healer is down or
   stale for 5 minutes, `ArgoCDAppStuck` pages as before.
 - **Metrics:** `argocd_healer_attempts_total`,
   `argocd_healer_outcomes_total{outcome}` (accepted, failed, recovered),

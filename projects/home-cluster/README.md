@@ -2033,7 +2033,7 @@ in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
-For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, the healer acts first and ArgoCDAppStuck pages no one. When the healer gives up, ArgoCDHealFailed fires and ArgoCDAppStuck pages. When the healer is down, ArgoCDAppStuck pages as before.
+For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, the healer acts first and ArgoCDAppStuck pages no one. When the healer gives up, ArgoCDHealFailed pages. When the healer is down, ArgoCDAppStuck pages as before.
 
 Every Application retries a failed automated sync without limit
 (`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry

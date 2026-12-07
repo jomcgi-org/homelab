@@ -177,7 +177,7 @@ def assert_inhibitions_and_quota_route(config):
             "target_matchers": ['alertname="FactoryConnectorWriterFlapping"'],
         },
         {
-            "source_matchers": ['alertname="ArgoCDHealerCovering"'],
+            "source_matchers": ['alertname=~"ArgoCDHealerCovering|ArgoCDHealFailed"'],
             "target_matchers": ['alertname="ArgoCDAppStuck"'],
             "equal": ["name"],
         },

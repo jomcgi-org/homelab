@@ -181,6 +181,8 @@ func terminable(chosen, fresh application, now time.Time) error {
 	switch {
 	case fresh.Spec.Project != project:
 		return fmt.Errorf("application project changed")
+	case chosen.revision() != fresh.revision():
+		return fmt.Errorf("target revision changed")
 	case !sameOperation(chosen, fresh):
 		return fmt.Errorf("operation changed")
 	case fresh.Status.OperationState.Phase != "Running":
@@ -374,7 +376,7 @@ func cycle(d database, pathOnDisk string) error {
 			gaveUp = 1
 		}
 		// covering holds ArgoCDAppStuck back while the healer still has
-		// attempts for this app. When it gives up, the original alert pages.
+		// attempts for this app. When it gives up, ArgoCDHealFailed pages.
 		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\nargocd_healer_covering{name=%q} %d\n", name, tries, name, gaveUp, name, 1-gaveUp)
 		for _, label := range []string{"accepted", "failed", "recovered"} {
 			count := map[string]int{"accepted": h.Accepted, "failed": h.Failed, "recovered": h.Recovered}[label]

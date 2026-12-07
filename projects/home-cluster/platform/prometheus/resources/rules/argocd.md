@@ -5,4 +5,4 @@
 | `ArgoCDAppStuck` | For 1 h, an Argo CD Application's sync is Running or Terminating, or it Failed and the app is not `Synced`, or its health is `Degraded` or `Missing` (warning). OutOfSync after a Succeeded sync is drift and does not fire. The message names the sync and health status and the last operation phase |
 | `ArgoCDAppMetricsMissing` | Prometheus has no Argo CD Application status series from kube-state-metrics for 15 min (warning), so `ArgoCDAppStuck` cannot fire |
 | `ArgoCDHealerCovering` | The healer is up, polled in the last 5 min and has attempts left for the app (severity none, no message). It holds back that app's `ArgoCDAppStuck` |
-| `ArgoCDHealFailed` | The healer used its 3 attempts for the app's revision, or could not read the revision (warning). `ArgoCDAppStuck` for the app pages too |
+| `ArgoCDHealFailed` | The healer used its 3 attempts for the app's revision, or could not read the revision (warning). It inhibits the duplicate `ArgoCDAppStuck` page for that app |

@@ -57,7 +57,7 @@ groups:
       # for each app it may heal: 1 while it has attempts left. While it
       # polls, this alert holds back that app's ArgoCDAppStuck through an
       # Alertmanager inhibition and routes to no receiver. When the healer
-      # gives up, or stops polling, ArgoCDAppStuck pages as before.
+      # gives up, ArgoCDHealFailed takes over that inhibition and pages.
       - alert: ArgoCDHealerCovering
         expr: |
           max by (name) (argocd_healer_covering{job="sync-healer"} == 1)

@@ -60,8 +60,8 @@ inhibit_rules:
     target_matchers: ['alertname="FactoryConnectorWriterFlapping"']
   # The Argo CD healer acts first on a stuck app. While it polls and has
   # attempts left for that app, the app's stuck alert pages no one. When the
-  # healer gives up or stops, the stuck alert pages with its usual context.
-  - source_matchers: ['alertname="ArgoCDHealerCovering"']
+  # healer gives up, its failure alert pages. A stopped healer leaves the fallback page.
+  - source_matchers: ['alertname=~"ArgoCDHealerCovering|ArgoCDHealFailed"']
     target_matchers: ['alertname="ArgoCDAppStuck"']
     equal: [name]
 

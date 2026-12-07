@@ -16,7 +16,7 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // stuckApp is an enrolled app whose operation has run for two hours.
-const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"abc"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
+const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"older"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
 
 func stuck(started time.Time) (application, string) {
 	raw := fmt.Sprintf(stuckApp, started.UTC().Format(time.RFC3339))
@@ -74,6 +74,7 @@ func TestTerminationGuard(t *testing.T) {
 	now := time.Now()
 	chosen, _ := stuck(now.Add(-2 * time.Hour))
 	cases := map[string]func(*application){
+		"revision":  func(a *application) { a.Status.Sync.Revision = "def" },
 		"project":   func(a *application) { a.Spec.Project = "factory" },
 		"operation": func(a *application) { op := json.RawMessage(`{"sync":{"revision":"def"}}`); a.Operation = &op },
 		"none":      func(a *application) { a.Operation = nil },
