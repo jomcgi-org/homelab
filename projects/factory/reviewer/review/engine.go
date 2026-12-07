@@ -954,6 +954,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			}
 			delete(e.waiting, prKey{b.Name, pr.Number})
 			cur, held := e.reconcileGate(ctx, b, pr, cur)
+			cur = e.reconcileRegression(ctx, b, pr, cur)
 			// A failed write returns nil; do not refetch the stale pass.
 			reviews[pr.Number] = cur
 			if !held && cur != nil && cur.Conclusion == ConclusionSuccess {

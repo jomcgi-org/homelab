@@ -56,6 +56,12 @@ func (e *Engine) regressionEvidence(ctx context.Context, b *Binding, pr github.P
 	if !slices.Contains(validResults, receipt.BaseResult) || !slices.Contains(validResults, receipt.HeadResult) {
 		return nil, errors.New("invalid regression test result")
 	}
+	if files == nil {
+		files, err = e.gh.PullRequestFiles(ctx, b.repo(), pr.Number)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if (!testIdentifier.MatchString(receipt.Name) && !(jsTestPath.MatchString(receipt.Path) && len(receipt.Name) > 0 && len(receipt.Name) <= 200 && !strings.ContainsAny(receipt.Name, "\r\n"))) || !slices.ContainsFunc(files, func(f github.PullRequestFile) bool { return f.Path == receipt.Path && f.Status != "removed" }) {
 		return nil, errors.New("comparison does not name a changed test")
 	}
@@ -119,7 +125,33 @@ func (r *regressionReceipt) apply(a *Assessment) {
 		return
 	}
 	id := r.Path + ":regression-comparison"
-	if r.BaseResult == "reported-pass" && r.HeadResult == "reported-pass" {
+	if r.bothPassed() {
 		a.Optional = append(a.Optional, Finding{ID: id, Severity: SeverityLow, Path: r.Path, Title: r.Name + " reported a pass on both revisions", Detail: r.detail()})
 	}
+}
+
+const regressionPublished = "<!-- factory-review:regression-published -->"
+
+// Publish a late notice on the completed check. The output-only PATCH leaves
+// its status and conclusion intact. Write the marker with the annotation so
+// retries after a restart cannot append the same annotation twice.
+func (e *Engine) reconcileRegression(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) *github.CheckRun {
+	if b.RegressionAppID <= 0 || run == nil || run.Status != "completed" || strings.Contains(run.Text, regressionPublished) {
+		return run
+	}
+	receipt, err := e.regressionEvidence(ctx, b, pr, nil)
+	if err != nil || !receipt.bothPassed() {
+		return run
+	}
+	output := github.CheckRunOutput{Title: run.Title, Summary: run.Summary, Text: run.Text + "\n" + regressionPublished, Annotations: []github.Annotation{{Path: receipt.Path, StartLine: receipt.Line, EndLine: receipt.Line, Level: "notice", Title: "Regression comparison (low)", Message: receipt.detail()}}}
+	updated, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{Output: &output})
+	if err != nil {
+		e.ghError(ctx, e.prLog(b, pr), b, "update_check", err)
+		return run
+	}
+	return updated
+}
+
+func (r *regressionReceipt) bothPassed() bool {
+	return r != nil && r.Name != "" && r.BaseResult == "reported-pass" && r.HeadResult == "reported-pass"
 }

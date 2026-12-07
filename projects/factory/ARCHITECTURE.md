@@ -1665,6 +1665,8 @@ ID in its `REGRESSION_APP_ID` variable and the private key in its
 After the first completed comparison, set the homelab reviewer binding's
 `regressionAppId` to the numeric publisher ID through GitOps. Missing or
 unusable receipts leave review and enqueue available under their existing gates.
+If a pass/pass receipt arrives after completion, the reviewer adds a notice
+to the selected test line on the completed check.
 Verify a pass/pass finding and a review without a receipt. To revert, remove
 the binding field, disable the workflow and revoke the key. Existing checks
 remain on their commits.

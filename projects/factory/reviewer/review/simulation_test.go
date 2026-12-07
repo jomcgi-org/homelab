@@ -182,3 +182,35 @@ func TestReviewStartsWithoutComparison(t *testing.T) {
 	h.k.finish(task, kagent.StateCompleted, report(t, passing))
 	eventually(t, "enqueue without a comparison", func() bool { e.Tick(ctx); return len(h.gh.enqueues()) == 1 })
 }
+
+func TestLateComparisonAnnotatesCompletedCheckOnce(t *testing.T) {
+	h := newHarness(t)
+	b := &h.cfg.Bindings[0]
+	b.RegressionAppID = 123
+	h.gh.addPR(&fakePR{Number: 7, Head: shaA, Files: []github.PullRequestFile{{Path: "retry_test.go", Status: "added", Additions: 1}}})
+	h.gh.mergeBases = map[string]string{shaA: h.gh.baseHead}
+	h.gh.headFiles[shaA+":retry_test.go"] = "func TestRetry(t *testing.T) {}"
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, _ := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Reviewed.", "findings": []any{}}))
+	eventually(t, "completed review", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Conclusion == ConclusionSuccess && testutil.ToFloat64(h.m.InFlight) == 0
+	})
+	before := h.gh.check(shaA)
+	receipt := regressionReceipt{Base: h.gh.baseHead, Head: shaA, Path: "retry_test.go", Line: 1, Name: "TestRetry", BaseResult: "reported-pass", HeadResult: "reported-pass"}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.gh.withLock(func() {
+		h.gh.checks = append(h.gh.checks, &fakeCheck{ID: 777, Name: regressionCheck, SHA: shaA, AppID: b.RegressionAppID, Status: "completed", Conclusion: "success", Summary: string(data)})
+	})
+	e.Tick(ctx)
+	e.Tick(ctx)
+	after := h.gh.check(shaA)
+	if after.ID != before.ID || after.Conclusion != before.Conclusion || len(after.Annotations) != 1 || after.Annotations[0].Message != receipt.detail() || after.Annotations[0].Level != "notice" || len(h.gh.enqueues()) != 1 {
+		t.Fatalf("late comparison: check %+v, enqueues %v", after, h.gh.enqueues())
+	}
+}

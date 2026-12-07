@@ -105,7 +105,10 @@ def owns(sources, relative, constants):
         return ast.literal_eval(node)
 
     if isinstance(sources, ast.List):
-        return any(getattr(item, "value", None) == relative for item in sources.elts)
+        return any(
+            getattr(item, "value", None) in (relative, ":" + relative)
+            for item in sources.elts
+        )
     if (
         isinstance(sources, ast.Call)
         and isinstance(sources.func, ast.Name)
@@ -181,42 +184,94 @@ def test_only_source(path, revision):
             if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
                 continue
             call = stmt.value
-            if not isinstance(call.func, ast.Name):
-                continue
+            rule = ast.unparse(call.func)
             attrs = {k.arg: k.value for k in call.keywords}
-            if call.func.id == "package":
+            if rule == "package":
                 default = getattr(attrs.get("default_testonly"), "value", False)
-            sources = attrs.get("srcs")
-            if sources is None:
-                continue
-            match = owns(sources, relative, constants)
+            matches = [
+                owns(attrs[attr], relative, constants)
+                for attr in ("srcs", "data")
+                if attr in attrs
+            ]
+            match = True if True in matches else None if None in matches else False
             if (
                 match is None
-                and not call.func.id.endswith("_test")
+                and not rule.endswith("_test")
                 and not getattr(attrs.get("testonly"), "value", default)
             ):
                 return False
             if match:
                 label = ":" + str(getattr(attrs.get("name"), "value", ""))
                 owners.append(
-                    (call.func.id == "js_library" and only_test_consumers(label, set()))
-                    or call.func.id.endswith("_test")
+                    (
+                        rule in ("js_library", "filegroup")
+                        and only_test_consumers(label, set())
+                    )
+                    or rule.endswith("_test")
                     or getattr(attrs.get("testonly"), "value", default)
                 )
-        return all(owners) if owners else bool(default)
-    return False
+        return all(owners) if owners else (True if default else None)
+    return None
+
+
+def changed_paths(base, head):
+    return (
+        git("diff", "--no-renames", "--name-only", "-z", base, head)
+        .decode()
+        .split("\0")[:-1]
+    )
+
+
+IMPLEMENTATION_SUFFIXES = (
+    ".go",
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".sh",
+    ".rs",
+    ".svelte",
+)
+
+
+def comparison_inputs(base, head, selected):
+    overlay = [selected]
+    complete = True
+    for path in changed_paths(base, head):
+        if path == selected:
+            continue
+        file = Path(path)
+        owners = [test_only_source(file, rev) for rev in (base, head)]
+        conventional = (
+            bool(
+                set(file.parts)
+                & {"testdata", "fixtures", "__fixtures__", "tests", "__tests__"}
+            )
+            or file.name == "conftest.py"
+            or file.name.startswith("test_")
+            or file.name.endswith(("_test.py", "_test.go"))
+            or JS_TEST.search(path)
+        )
+        if all(owners) or (conventional and False not in owners):
+            overlay.append(path)
+        elif conventional or (
+            file.name not in ("BUILD", "BUILD.bazel")
+            and not path.endswith(IMPLEMENTATION_SUFFIXES)
+        ):
+            # A changed asset without exclusive test ownership could be
+            # implementation data or an input to this test. Keep the base
+            # intact and decline to attribute a result to it.
+            complete = False
+    return overlay, complete
 
 
 def select(base, head):
-    paths = (
-        git("diff", "--no-renames", "--name-only", "-z", base, head)
-        .decode()
-        .split("\0")
-    )
+    paths = changed_paths(base, head)
     behavior = [
         Path(p)
         for p in paths
-        if p.endswith((".go", ".py", ".ts", ".tsx", ".js", ".sh", ".rs", ".svelte"))
+        if p.endswith(IMPLEMENTATION_SUFFIXES)
         and not p.endswith(
             (
                 "_test.go",
@@ -452,13 +507,20 @@ def main(base_tip, head):
                 subprocess.run(
                     ["docker", "build", "-t", image, str(context)], check=True
                 )
-                patch = git("diff", "--binary", base, head, "--", path)
+                inputs, complete = comparison_inputs(base, head, path)
+                patch = git(
+                    "diff", "--no-renames", "--binary", base, head, "--", *inputs
+                )
                 subprocess.run(
                     ["git", "apply", "-"], cwd=tmp / "base", input=patch, check=True
                 )
                 receipt.update(path=path, name=name, line=line)
                 for tree in ["head", "base"]:
-                    receipt[tree + "Result"] = run(tmp / tree, path, name)
+                    receipt[tree + "Result"] = (
+                        "unverified"
+                        if tree == "base" and not complete
+                        else run(tmp / tree, path, name)
+                    )
         finally:
             os.chdir(original)
             for tree in ["head", "base"]:

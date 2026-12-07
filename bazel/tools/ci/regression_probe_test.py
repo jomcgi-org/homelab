@@ -72,8 +72,9 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         repo,
         {
             "service.py": "value = 2",
-            "BUILD": 'py_test(name="new_target")',
-            "new_test.py": "import pytest\nfrom service import value\n@pytest.mark.parametrize('case', [1, 2])\ndef test_value(case):\n    print('test_value PASSED')\n    "
+            "BUILD": 'py_test(name="new_target", data=["sample.txt"])',
+            "sample.txt": "payload",
+            "new_test.py": "import pytest\nfrom service import value\n@pytest.mark.parametrize('case', [1, 2])\ndef test_value(case):\n    assert open('sample.txt').read() == 'payload'\n    "
             + assertion,
         },
     )
@@ -233,3 +234,20 @@ def test_fallback_entry_point_uses_workflow_at_base(repo):
         [sys.executable, driver, before], text=True
     )
     assert subprocess.check_output([sys.executable, driver, installed]) == b""
+
+
+def test_data_only_change_skips_comparison(repo):
+    build = 'py_test(name="suite", data=["helper.py"])'
+    base = commit(repo, {"BUILD": build, "helper.py": "old"})
+    head = commit(
+        repo, {"helper.py": "new", "suite_test.py": "def test_behavior(): pass"}
+    )
+    assert select(base, head) is None
+
+
+def test_ambiguous_asset_prevents_base_attribution(repo):
+    from regression_probe import comparison_inputs
+
+    base = commit(repo, {"config.json": "1"})
+    head = commit(repo, {"config.json": "2", "suite_test.py": "def test_it(): pass"})
+    assert comparison_inputs(base, head, "suite_test.py") == (["suite_test.py"], False)
