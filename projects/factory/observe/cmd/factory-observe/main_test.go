@@ -49,9 +49,9 @@ func TestRepositoryAdmission(t *testing.T) {
 	t.Setenv("REPOSITORY_CI_LOG_ATESPACES", "")
 	for _, tc := range []struct {
 		configured, space, aud string
-		status                 int
+		status, guidanceStatus int
 	}{
-		{"", actor, audience, 404}, {actor, actor, audience, 200}, {actor, actor, "factory-observe", 401}, {actor, "other", audience, 401},
+		{"", actor, audience, 404, 404}, {actor, actor, audience, 200, 403}, {actor, actor, "factory-observe", 401, 401}, {actor, "other", audience, 401, 401},
 	} {
 		t.Run(tc.configured+"/"+tc.space+"/"+tc.aud, func(t *testing.T) {
 			t.Setenv("OBSERVE_READ_ATESPACES", tc.configured)
@@ -75,6 +75,13 @@ func TestRepositoryAdmission(t *testing.T) {
 			mux.ServeHTTP(res, req)
 			if res.Code != tc.status || (res.Code == 200 && !strings.Contains(res.Body.String(), `"name":"metrics"`)) {
 				t.Fatalf("status %d body %s", res.Code, res.Body.String())
+			}
+			guidance := httptest.NewRequest("POST", "/tool-guidance/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			guidance.Header.Set("Authorization", req.Header.Get("Authorization"))
+			res = httptest.NewRecorder()
+			mux.ServeHTTP(res, guidance)
+			if res.Code != tc.guidanceStatus {
+				t.Errorf("guidance status = %d, want %d", res.Code, tc.guidanceStatus)
 			}
 		})
 	}
