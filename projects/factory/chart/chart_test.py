@@ -1230,7 +1230,8 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
         {"name": "homelab-tools"},
     ]
     prompt = agent["template"]["inline"]["systemPrompt"]
-    assert "bash projects/factory/toolchain/bootstrap.sh" in prompt
+    assert "bash projects/factory/toolchain/bootstrap.sh --require-go" in prompt
+    assert "ci lint runs go build and go vet" in prompt
     assert (
         "Run ci lint and ci regen, commit, then run\nci ratchet before pushing"
         in prompt

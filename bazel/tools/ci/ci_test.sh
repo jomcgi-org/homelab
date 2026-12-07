@@ -313,6 +313,10 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	prettier() { :; }
 	shfmt() { :; }
 	go() {
+		if [[ "$1" == list ]]; then
+			[[ ! -f a.go ]] || echo yes
+			return 0
+		fi
 		echo "${PWD##*/} $*" >>"$TMP/go-checks"
 		[[ "$1" != "${fail_command:-}" ]]
 	}
@@ -328,6 +332,14 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 		export fail_command
 		if "$CI" lint; then exit 1; fi
 	done
+	unset fail_command
+	touch pkg/a_test.go
+	git add pkg
+	git commit -qm 'fixture package'
+	rm pkg/a.go pkg/b.go
+	: >"$TMP/go-checks"
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg test -c -o /dev/null .\npkg vet .' ]]
 	rm -r pkg
 )
 pass "lint_changed_go_packages"

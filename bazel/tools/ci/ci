@@ -58,14 +58,15 @@ usage() {
 changed_files() {
 	local base
 	local diff_filter="${1:-ACMR}"
+	local -a diff_options=("${@:2}")
 	if [[ "${CI_REQUIRE_COMPLETE:-}" == 1 ]]; then
 		base="$(git merge-base HEAD "$BASE_REF")" || return 1
 		local paths
 		# -z avoids Git's quoted-path syntax (unicode, quotes and tabs). The
 		# push guard rejects embedded newlines before this line-based interface.
 		paths="$(
-			{ git diff --name-only -z --diff-filter="$diff_filter" "$base" &&
-				git diff --cached --name-only -z --diff-filter="$diff_filter" &&
+			{ git diff "${diff_options[@]}" --name-only -z --diff-filter="$diff_filter" "$base" &&
+				git diff "${diff_options[@]}" --cached --name-only -z --diff-filter="$diff_filter" &&
 				git ls-files --others --exclude-standard -z; } | tr '\0' '\n'
 		)" || return 1
 		printf '%s\n' "$paths" | sed '/^$/d' | sort -u
@@ -77,9 +78,9 @@ changed_files() {
 		base="HEAD"
 	fi
 	{
-		git diff --name-only --diff-filter="$diff_filter" "$base" 2>/dev/null || true
-		git diff --name-only --diff-filter="$diff_filter" 2>/dev/null || true
-		git diff --cached --name-only --diff-filter="$diff_filter" 2>/dev/null || true
+		git diff "${diff_options[@]}" --name-only --diff-filter="$diff_filter" "$base" 2>/dev/null || true
+		git diff "${diff_options[@]}" --name-only --diff-filter="$diff_filter" 2>/dev/null || true
+		git diff "${diff_options[@]}" --cached --name-only --diff-filter="$diff_filter" 2>/dev/null || true
 		git ls-files --others --exclude-standard 2>/dev/null || true
 	} | sed '/^$/d' | sort -u
 }
@@ -107,7 +108,7 @@ PRETTIER_CONFIG="${PRETTIER_CONFIG:-bazel/tools/format/prettier.config.cjs}"
 cmd_lint() {
 	python3 ./bazel/tools/format/invariants/check_invariants.py --records-only || return 1
 	local changed_paths
-	changed_paths="$(changed_files)" || return 1
+	changed_paths="$(changed_files ACMRD --no-renames)" || return 1
 	if [[ "${CI_REQUIRE_COMPLETE:-}" == 1 ]]; then
 		git rev-parse --verify "$BASE_REF^{commit}" >/dev/null
 		git merge-base HEAD "$BASE_REF" >/dev/null
@@ -120,13 +121,19 @@ cmd_lint() {
 		done
 	fi
 	python3 bazel/tools/format/document_bundles/check_bundles.py || return 1
+	local -A packages=()
+	local dir
 	local -a files=()
 	local f
 	while IFS= read -r f; do
+		if [[ "$f" == *.go ]]; then
+			dir="./$f"
+			packages["${dir%/*}"]=1
+		fi
 		[[ -n "$f" && -f "$f" ]] && files+=("$f")
 	done <<<"$changed_paths"
 
-	if [[ ${#files[@]} -eq 0 ]]; then
+	if [[ ${#files[@]} -eq 0 && ${#packages[@]} -eq 0 ]]; then
 		log "lint: no changed files vs $BASE_REF"
 		return 0
 	fi
@@ -167,17 +174,20 @@ cmd_lint() {
 	[[ ${#go[@]} -gt 0 ]] && {
 		dim "  gofumpt (${#go[@]})"
 		gofumpt -w "${go[@]}"
-		local -A checked=()
-		local dir
-		for f in "${go[@]}"; do
-			dir="./${f}"
-			dir="${dir%/*}"
-			[[ -z "${checked[$dir]:-}" ]] || continue
-			checked[$dir]=1
-			dim "  go build and vet ($dir)"
-			(cd "$dir" && go build -o /dev/null . && go vet .) || return 1
-		done
 	}
+	local -a sources
+	local production
+	for dir in "${!packages[@]}"; do
+		sources=("$dir"/*.go)
+		[[ -f "${sources[0]}" ]] || continue
+		production="$(cd "$dir" && go list -f '{{if or .GoFiles .CgoFiles}}yes{{end}}' .)" || return 1
+		if [[ "$production" == yes ]]; then
+			(cd "$dir" && go build -o /dev/null .) || return 1
+		else
+			(cd "$dir" && go test -c -o /dev/null .) || return 1
+		fi
+		(cd "$dir" && go vet .) || return 1
+	done
 	[[ ${#pretty[@]} -gt 0 ]] && {
 		dim "  prettier (${#pretty[@]})"
 		prettier --config "$PRETTIER_CONFIG" --write "${pretty[@]}" >/dev/null
