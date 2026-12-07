@@ -1087,3 +1087,35 @@ func TestDrainingArmWritesPairedGrantBlocks(t *testing.T) {
 		t.Fatalf("draining arm still paused: %v, %v", blocked, err)
 	}
 }
+
+func TestQuotaRecoveryPreservesBlockWithCredentialBlockedPeer(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	writer, err := st.TryAcquireWriter(ctx, "quota-recovery")
+	if err != nil || writer == nil {
+		t.Fatalf("acquire writer: %v", err)
+	}
+	defer writer.Release()
+	quota := store.GrantScope("factory-r-homelab", "factory-agents-trial")
+	peer := store.GrantScope("factory-r-homelab", "homelab-codex-trial")
+	_, err = st.DB.ExecContext(ctx, `INSERT INTO grant_block (scope, class, reason, created_at)
+		VALUES ($1, 'quota', 'exhausted', '2025-01-01'), ($2, 'credential', 'expired', '2025-01-01')`, quota, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	selected := []string{quota, peer}
+	cleared, err := st.ClearQuotaBlocks(ctx, writer, before, selected)
+	if err != nil || len(cleared) != 0 {
+		t.Fatalf("recovery cleared %v with an open credential peer: %v", cleared, err)
+	}
+	// Clear only the credential restriction. The quota row must still be
+	// open and must now qualify under the same reading and scope selection.
+	if ok, err := st.ClearGrantBlock(ctx, peer); err != nil || !ok {
+		t.Fatalf("clear credential block: %t, %v", ok, err)
+	}
+	cleared, err = st.ClearQuotaBlocks(ctx, writer, before, selected)
+	if err != nil || len(cleared) != 1 || cleared[0] != quota {
+		t.Fatalf("recovery cleared %v after operator unblock, want %s: %v", cleared, quota, err)
+	}
+}
