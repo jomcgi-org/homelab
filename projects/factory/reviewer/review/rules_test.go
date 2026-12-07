@@ -992,7 +992,18 @@ type windowHistory struct {
 	email      string
 }
 
+func (h windowHistory) Tree(context.Context, string, string) (*github.Tree, error) {
+	files := map[string]bool{"INVARIANTS.yaml": true}
+	if h.pr.HeadRef == "moved" {
+		files["old/INVARIANTS.yaml"] = true
+	}
+	return &github.Tree{Files: files}, nil
+}
+
 func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]byte, error) {
+	if path == "old/INVARIANTS.yaml" && ref == "parent" {
+		return []byte(windowRow), nil
+	}
 	if path == "docs/THREAT-MODEL.md" {
 		if ref == "main-tip" {
 			return []byte(h.threat), nil
@@ -1069,16 +1080,20 @@ func (h windowHistory) PullRequestReviews(context.Context, string, int) ([]githu
 		if h.pr.HeadRef == "unclassified" {
 			return nil, nil
 		}
-		return []github.PullRequestReview{{NodeID: "attested", Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Reliability row: INVARIANTS.yaml ROW-1"}, {NodeID: "revision", Author: "jomcgi", State: "COMMENTED", CommitSHA: "revision", Body: "Reliability row: INVARIANTS.yaml ROW-1"}}, nil
+		return []github.PullRequestReview{{NodeID: "attested", Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Reliability row: INVARIANTS.yaml ROW-1 (first introduction)"}, {NodeID: "revision", Author: "jomcgi", State: "COMMENTED", CommitSHA: "revision", Body: "Reliability row: INVARIANTS.yaml ROW-1"}}, nil
 	}
-	return []github.PullRequestReview{{Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Session-authored reliability row: INVARIANTS.yaml ROW-1"}}, nil
+	return []github.PullRequestReview{{Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Session-authored reliability row: INVARIANTS.yaml ROW-1 (first introduction)"}}, nil
 }
 
 func (h windowHistory) PullRequestReviewAcknowledgement(_ context.Context, _ string, _ int, node string) (*github.ReviewAcknowledgement, error) {
 	if h.pr.Author == factoryAuthor {
-		return &github.ReviewAcknowledgement{Author: "jomcgi", State: "COMMENTED", CommitSHA: node, Body: "Reliability row: INVARIANTS.yaml ROW-1"}, nil
+		body := "Reliability row: INVARIANTS.yaml ROW-1"
+		if node == "attested" {
+			body += " (first introduction)"
+		}
+		return &github.ReviewAcknowledgement{Author: "jomcgi", State: "COMMENTED", CommitSHA: node, Body: body}, nil
 	}
-	return &github.ReviewAcknowledgement{Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Session-authored reliability row: INVARIANTS.yaml ROW-1"}, nil
+	return &github.ReviewAcknowledgement{Author: "jomcgi", State: "COMMENTED", CommitSHA: "attested", Body: "Session-authored reliability row: INVARIANTS.yaml ROW-1 (first introduction)"}, nil
 }
 
 func TestAgentRowWindow(t *testing.T) {
@@ -1095,6 +1110,7 @@ func TestAgentRowWindow(t *testing.T) {
 		{"attested", "jomcgi", "", time.Hour, false},
 		{"session", "jomcgi", "", time.Hour, true},
 		{"expired", "jomcgi-factory[bot]", "", 30 * 24 * time.Hour, true},
+		{"moved", factoryAuthor, "", time.Hour, true},
 		{"restored", factoryAuthor, "", time.Hour, true},
 		{"unclassified", factoryAuthor, "", time.Hour, true},
 		{"security", "jomcgi-factory[bot]", "ROW-1", time.Hour, true},

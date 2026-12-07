@@ -338,11 +338,12 @@ finding still blocks as before.
   [narrowed](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-27743)).
   Normal review may change or remove an agent-added row for 30 days from
   the adding PR’s merge. At day 30 the usual gate applies. Trace the permanent
-  ID with `git log --first-parent -S'<id>' -- <path>`, compare the merge
+  ID across catalogues with `git log --first-parent -m -S'<id>' -- ':(glob)**/INVARIANTS.yaml'`, compare the merge
   with its first parent, and check the associated PR’s author and merge time.
   The exception covers the factory App and same-repository session PRs. Joe classifies the row as reliability by recording a COMMENTED review on the adding or editing PR’s
   final head with the exact body `Reliability row: <path> <id>` for factory PRs or
-  `Session-authored reliability row: <path> <id>` for session PRs. Verify
+  `Session-authored reliability row: <path> <id>` for session PRs. Append ` (first introduction)` only after verifying that the ID
+  first appeared in this PR across the repository’s catalogue history. Verify
   the row change at the merge and its first parent. Agent edits preserve the
   original deadline. GitHub queue checks cannot expire, so queued changes
   relying on this window require human approval of the exact head. Joe’s own edits,

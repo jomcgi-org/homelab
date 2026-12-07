@@ -923,7 +923,7 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 				return false
 			}
 			prior, missing, ok := w.historyRow(ctx, name, parent, id)
-			if !ok || (prior != nil && !jsonEqual(prior, before)) || !w.agentChange(ctx, pr, name, id, row) {
+			if !ok || (prior != nil && !jsonEqual(prior, before)) || !w.agentChange(ctx, pr, name, id, row, prior == nil) {
 				return false
 			}
 			if prior != nil {
@@ -936,7 +936,7 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 					return false
 				}
 			}
-			if !w.firstIntroduction(ctx, name, parent, id) {
+			if !w.absentFromParent(ctx, parent, id) || !w.firstIntroduction(ctx, name, parent, id) {
 				return false
 			}
 			expiry := pr.MergedAt.Add(30 * 24 * time.Hour).Unix()
@@ -947,6 +947,22 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 		}
 		return false
 	}
+}
+
+// A path-local addition can be a move from another catalogue, including
+// one deleted by the adding PR. Read the complete pre-merge catalogue.
+func (w *rowWindow) absentFromParent(ctx context.Context, parent, id string) bool {
+	catalogue, err := loadInvariantPolicy(ctx, w.gh, w.b.repo(), parent)
+	if err != nil {
+		return false
+	}
+	for _, data := range catalogue {
+		rows, ok := invariantsByID(data)
+		if data == nil || !ok || rows[id] != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Verify that no earlier path revision removed this permanent ID.
@@ -980,7 +996,7 @@ func (w *rowWindow) historyRow(ctx context.Context, path, ref, id string) (map[s
 	return rows[id], false, ok
 }
 
-func (w *rowWindow) agentChange(ctx context.Context, pr github.PullRequest, path, id string, row map[string]any) bool {
+func (w *rowWindow) agentChange(ctx context.Context, pr github.PullRequest, path, id string, row map[string]any, introduction bool) bool {
 	session := pr.Author == "jomcgi" && pr.HeadRepo == w.b.repo()
 	if (!session && pr.Author != factoryAuthor) || pr.HeadSHA == "" {
 		return false
@@ -993,6 +1009,9 @@ func (w *rowWindow) agentChange(ctx context.Context, pr github.PullRequest, path
 	marker := "Reliability row: " + path + " " + id
 	if session {
 		marker = "Session-authored reliability row: " + path + " " + id
+	}
+	if introduction {
+		marker += " (first introduction)"
 	}
 	return err == nil && slices.ContainsFunc(reviews, func(r github.PullRequestReview) bool {
 		if r.Author != "jomcgi" || r.State != "COMMENTED" || r.CommitSHA != pr.HeadSHA || strings.TrimSpace(r.Body) != marker {

@@ -2,6 +2,7 @@ package dispatch_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -269,5 +270,53 @@ func TestMergeQueueModelReplay(t *testing.T) {
 				h.check(v, s.action)
 			}
 		})
+	}
+}
+
+func TestConnectorWindowAdmission(t *testing.T) {
+	for _, route := range []string{"initial", "requeue"} {
+		for _, tc := range []struct {
+			name, approval string
+			remaining      time.Duration
+			admit          bool
+		}{
+			{"current", "sha-1", time.Hour, true},
+			{"missing", "", time.Hour, false},
+			{"stale", "sha-0", time.Hour, false},
+			{"expired", "sha-1", 0, false},
+		} {
+			t.Run(route+"/"+tc.name, func(t *testing.T) {
+				v := newDeliveryEnv(t)
+				v.delivered()
+				v.gh.green("sha-1")
+				prior := 0
+				if route == "requeue" {
+					enqueue.do(v)
+					queueRemove("timed_out").do(v)
+					backoff(5 * time.Minute).do(v)
+					prior = 1
+				}
+				if tc.approval != "" {
+					v.gh.review(1, "APPROVED", "jomcgi", tc.approval, "")
+				}
+				expiry := v.clk.Now().Add(tc.remaining).Unix()
+				v.gh.mu.Lock()
+				for i := range v.gh.checks["sha-1"] {
+					c := &v.gh.checks["sha-1"][i]
+					if c.Name == "semgrep-review" {
+						c.Text = reviewText(fmt.Sprintf(`{"blocking":[],"window_expiry":%d}`, expiry))
+					}
+				}
+				v.gh.mu.Unlock()
+				connector.do(v)
+				want := prior
+				if tc.admit {
+					want++
+				}
+				if got := len(v.gh.Enqueues()); got != want {
+					t.Fatalf("enqueue count = %d, want %d", got, want)
+				}
+			})
+		}
 	}
 }
