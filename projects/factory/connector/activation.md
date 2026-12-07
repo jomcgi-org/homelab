@@ -69,7 +69,10 @@ the follow-up. A verified verdict queues a move to Done if the follow-up is
 still started and its ownership permits factory delivery. The connector checks
 those conditions again before moving the issue, then records the work item as
 done. The parent follows the completion checks above.
-`partial`, `not activated` and `obsolete` leave the follow-up open. Missing
+The first `not activated` schedules one deferred start in Backlog for the next
+UTC day. Its comment gives the date. The receipt identifies the re-check run,
+which can complete the delegated follow-up from Todo on a verified verdict.
+A second `not activated`, `partial`, or `obsolete` hands off to a person. Missing
 or ambiguous verdicts retain the usual no-pull-request comment.
 
 The first session and each replacement session for a recorded activation follow-up

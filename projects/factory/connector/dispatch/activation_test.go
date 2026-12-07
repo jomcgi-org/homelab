@@ -79,6 +79,9 @@ func (f *fakeItsaplan) UpdateIssue(_ context.Context, id int64, patch itsaplan.I
 	if is == nil {
 		return itsaplan.ErrNotFound
 	}
+	if patch.ColumnID != nil {
+		is.ColumnID = *patch.ColumnID
+	}
 	if patch.StartDate != nil {
 		is.StartDate = *patch.StartDate
 	}
@@ -1545,7 +1548,6 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 	for _, tc := range []struct{ answer, verdict string }{
 		{"Observed rollout.\nVerdict: verified", "verified"},
 		{"Verdict: partial", "partial"},
-		{"Verdict: not activated", "not activated"},
 		{"Verdict: obsolete", "obsolete"},
 		{"No observations", ""},
 		{"Verdict: verified\nVerdict: partial", ""},
@@ -1637,6 +1639,64 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 				}
 			}
 			t.Fatalf("missing result in %+v", v.its.Comments())
+		})
+	}
+}
+
+func TestActivationRecheck(t *testing.T) {
+	for _, verdict := range []string{"verified", "not activated"} {
+		t.Run(verdict, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].LiveObserveReads = true
+			v.cfg.Bindings[0].HumanGateAssignee = "joe"
+			v.its.projectLabels = []itsaplan.ProjectLabel{{ID: 8, Name: "deferred"}}
+			v.its.deferredProject, _ = v.its.GetProject(v.ctx, "HL")
+			v.pendingActivation()
+			v.poll()
+			v.its.moveTo(1001, 2, "")
+			v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
+			v.tick(v.e)
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Verdict: not activated", nil)
+			tomorrow := v.clk.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+			v.poll()
+			v.poll()
+			v.tick(v.e)
+			child := v.its.issues[1001]
+			if child.StartDate != tomorrow.Format(time.DateOnly) || child.ColumnID != 5 || len(child.LabelIDs) != 1 || child.LabelIDs[0] != 8 || child.DelegateUserID != nil || child.AssigneeUserID != "" || v.its.deferredReceipt != nil {
+				t.Fatalf("scheduled child %+v", child)
+			}
+			datedComment := false
+			for _, c := range v.its.Comments() {
+				if c.issueID == child.ID && strings.Contains(c.body, "Scheduled re-check: "+child.StartDate+" (UTC)") {
+					datedComment = true
+				}
+			}
+			if !datedComment {
+				t.Fatal("missing dated re-check comment")
+			}
+			v.clk.Advance(tomorrow.Sub(v.clk.Now()))
+			v.tick(v.e)
+			receipt := v.its.deferredReceipt
+			if receipt == nil || child.ColumnID != 1 || child.DelegateUserID == nil {
+				t.Fatalf("due child %+v", child)
+			}
+			v.its.add(receipt.RunID, "coder", 1001, "HL-1001", "Observe activation again")
+			v.its.get(receipt.RunID).run.Trigger = "delegation"
+			v.tick(v.e)
+			if v.run(receipt.RunID).State != store.RunDispatched {
+				t.Fatal("re-check did not dispatch")
+			}
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Verdict: "+verdict, nil)
+			for range 4 {
+				v.poll()
+			}
+			if verdict == "verified" {
+				if child.ColumnID != 3 || v.its.issues[101].ColumnID != 3 {
+					t.Fatal("parent and follow-up must complete")
+				}
+			} else if child.AssigneeUserID != "joe-id" || child.DelegateUserID != nil || v.its.issues[101].ColumnID != 2 {
+				t.Fatalf("second verdict handoff %+v", child)
+			}
 		})
 	}
 }

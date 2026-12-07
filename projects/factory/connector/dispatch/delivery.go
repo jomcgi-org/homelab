@@ -554,6 +554,7 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		}
 		if followup {
 			eligible := false
+			var recheckTodo int64
 			need := ""
 			if a.ActivationVerdict != "" {
 				readKey := fmt.Sprintf("activation/verify/%d/%d", wi.ID, a.ID)
@@ -573,12 +574,21 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				}
 				delegate := activationDelegate(project, wi.AgentKey)
 				if a.ActivationVerdict != "verified" {
-					need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate, a.ID)
+					need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate, a.ID, a.ActivationVerdict)
 					if err != nil {
 						return nil, err
 					}
 				}
-				eligible = a.ActivationVerdict == "verified" && inProject(issue, b.ItsaplanProject) && issueState(issue, project.Columns) == "started" && delegate != "" && !activationTakenOver(issue, delegate)
+				if todo := assessmentColumn(project.Columns, "unstarted"); a.ActivationVerdict == "verified" && todo != nil && issue.ColumnID == todo.ID && delegate != "" && activationDelegateID(issue) == delegate {
+					var matched bool
+					if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(recheck_run=$2,false) FROM activation_followup WHERE issue_id=$1`, wi.IssueID, r.ID).Scan(&matched); err != nil {
+						return nil, err
+					}
+					if matched {
+						recheckTodo = todo.ID
+					}
+				}
+				eligible = a.ActivationVerdict == "verified" && inProject(issue, b.ItsaplanProject) && (issueState(issue, project.Columns) == "started" || recheckTodo != 0) && delegate != "" && !activationTakenOver(issue, delegate)
 			}
 			err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 				verdict := a.ActivationVerdict
@@ -596,7 +606,7 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				if eligible {
 					move := issueDonePayload{
 						WorkID: wi.ID, IssueID: wi.IssueID, Project: b.ItsaplanProject,
-						Column: b.Review.DoneColumn, CommentKey: key, StartedOnly: true, VerifiedFollowup: true,
+						Column: b.Review.DoneColumn, CommentKey: key, StartedOnly: true, VerifiedFollowup: true, RecheckTodo: recheckTodo,
 					}
 					if err := e.st.Enqueue(ctx, tx, store.OutboxActivation, key+"/done", 0, "", activationPayload{WorkID: wi.ID, Complete: &move}); err != nil {
 						return err
@@ -3651,6 +3661,7 @@ type issueDonePayload struct {
 	Project          string `json:"project"`
 	Column           string `json:"column,omitempty"`
 	CommentKey       string `json:"commentKey,omitempty"`
+	RecheckTodo      int64  `json:"recheckTodo,omitempty"`
 	VerifiedFollowup bool   `json:"verifiedFollowup,omitempty"`
 	StartedOnly      bool   `json:"startedOnly,omitempty"`
 }
@@ -3896,6 +3907,10 @@ func (e *Engine) deliverIssueDone(ctx context.Context, it *store.OutboxItem) err
 			// was lost, without writing the already completed issue again.
 			return e.completeIssue(ctx, it, p, is)
 		case "started":
+		case "unstarted":
+			if !p.VerifiedFollowup || p.RecheckTodo == 0 || is.ColumnID != p.RecheckTodo || activationDelegateID(is) != delegate {
+				return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "follow-up is no longer in its delegated re-check")
+			}
 		default:
 			return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, "blocked issue is no longer started; not moved to Done")
 		}
