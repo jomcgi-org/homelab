@@ -856,6 +856,42 @@ func (s *Store) ResolveWorkItem(ctx context.Context, runID int64, n NewWorkItem)
 	return w, reassigned, err
 }
 
+// DrainCoderRoutes moves idle items to their binding's current pool under the
+// exclusive writer lock. Keep arm suffixes, caller identity and delivery history.
+func (s *Store) DrainCoderRoutes(ctx context.Context, writer *Writer, source string) (int64, error) {
+	var destination string
+	switch source {
+	case "factory-agents":
+		destination = "homelab-codex"
+	case "homelab-codex":
+		destination = "factory-agents"
+	default:
+		return 0, fmt.Errorf("unknown coder pool %q", source)
+	}
+	var count int64
+	err := writer.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE work_item w
+			SET kagent_agent = $2 || substr(w.kagent_agent, length($1::text)+1),
+			    session_id = NULL, epoch = w.epoch + 1, updated_at = now()
+			FROM repo_binding b
+			WHERE b.name = w.binding_name AND b.kagent_agent = $2
+			  AND b.kagent_namespace = w.kagent_namespace AND w.kagent_namespace = 'factory-r-homelab'
+			  AND (w.kagent_agent = $1 OR starts_with(w.kagent_agent, $1 || '-'))
+			  AND (w.session_id IS NULL OR EXISTS (SELECT 1 FROM session_deletion d
+			      WHERE d.context_id = w.session_id AND d.work_item_id = w.id AND d.confirmed_at IS NOT NULL))
+			  AND NOT EXISTS (SELECT 1 FROM run r WHERE r.issue_id = w.issue_id AND r.state <> 'closed')
+			  AND NOT EXISTS (SELECT 1 FROM delivery_attempt a JOIN run r ON r.id = a.run_id
+			      WHERE r.work_item_id = w.id AND a.state IN ('sending','ambiguous','accepted'))
+			  AND NOT `+workItemGrantBlocked, source, destination)
+		if err != nil {
+			return err
+		}
+		count, err = res.RowsAffected()
+		return err
+	})
+	return count, err
+}
+
 // SetSession records the work item's kagent session.
 func (s *Store) SetSession(ctx context.Context, q Querier, workID int64, sessionID string) error {
 	_, err := q.ExecContext(ctx, `

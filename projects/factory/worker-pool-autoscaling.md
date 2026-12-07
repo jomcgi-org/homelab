@@ -300,7 +300,8 @@ After the change that sets `minReplicas: 0`, watch in this order:
 
 Keep the current deployment values until the pinned chart supports
 `repositories[].drainPools` and the connector includes the grant parity check.
-First stage `drainPools: [factory-agents]` in both values files with the original route.
+On a fresh installation, first sync the single-pool values and wait for a
+healthy connector with its configuration mounted. Then stage `drainPools: [factory-agents]` in both values files with the original route.
 Wait for the destination Agents, Harness, WorkerPool and HPA to become healthy.
 The chart syncs the mounted route after the Agent and HPA waves.
 Before switching, compare open grant_block rows for
@@ -326,13 +327,20 @@ WHERE kagent_namespace = 'factory-r-homelab'
   AND (kagent_agent = 'factory-agents' OR starts_with(kagent_agent, 'factory-agents-'));
 ```
 
-Use the retiring pool's name in both predicates. The delivery owner must
-retain both pools and the drain-capable chart pin indefinitely after rollback
-if the query returns rows, including rows for completed work. Stage 2 has no
-supported route migration. Apply the same retention rule to homelab-codex
-after forward cutover. Stage 3 must provide a supported transition for stored
-routes and verify later delegation before retiring a referenced Agent.
-[Stage 3 pool retirement (HOME-1391)](https://factory-plan.jomcgi.dev/factory/issue/HOME-1391)
+Use the retiring pool's name in both predicates. If rows remain, the delivery
+owner verifies that the active destination and its corresponding arm Agents
+are ready and that grant restrictions match. Let pending sends finish and
+the session sweep confirm deletions. Stop the connector writer through GitOps.
+With the connector database configuration, run
+`connector drain-routes factory-agents` after rollback or
+`connector drain-routes homelab-codex` after forward cutover.
+The command acquires the writer lock and moves eligible items to the
+current binding, preserving the arm, issue, branch and caller. It skips
+items with open runs, pending sends, grant restrictions or an unconfirmed
+current session. Restart the connector and repeat the query. Keep both
+pools for skipped items and retry after their dependencies clear.
+On later delegation, verify the same work item opens a session on the
+destination Agent. [Stage 3 pool retirement (HOME-1391)](https://factory-plan.jomcgi.dev/factory/issue/HOME-1391)
 
 Only after both checks clear can the owner restore
 single-pool values, revert the pin and remove the retained resources.

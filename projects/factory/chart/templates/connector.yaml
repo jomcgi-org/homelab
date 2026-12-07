@@ -290,7 +290,7 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: {{ ternary "4" "2" (eq $configWave "4") | quote }}
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   # One writer: the advisory lock fences a second process. A rollout starts
   # the new pod beside the old one and stops the old pod only once the new
