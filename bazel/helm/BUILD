@@ -29,7 +29,6 @@ exports_files([
 
 MANIFEST_SETS = [
     # First-party applications rendered with their deploy values.
-    "//projects/home-cluster/platform/argocd/healer/deploy:manifests/all.yaml",
     "//projects/home-cluster/platform/prometheus/resources/alert-relay/deploy:manifests/all.yaml",
     "//projects/home-cluster/platform/substrate/egress-scan/deploy:manifests/all.yaml",
     "//projects/scotland-connector/deploy:manifests/all.yaml",
@@ -61,6 +60,7 @@ SKIPPED_MANIFEST_SETS = {
     "projects/jomcgi-site/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/jomcgi-site/deploy:template_test and //projects/jomcgi-site/chart:site_chart_test.",
     "projects/factory": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by :template_test and :chart_test and trialled on the factory cluster.",
     "projects/factory/deploy/values.yaml": "The factory chart's values; see projects/factory.",
+    "projects/home-cluster/platform/argocd/healer/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs, and nothing without a built image digest. //projects/home-cluster/platform/argocd/healer/chart:healer_chart_test checks the digest render and the refusal.",
     "projects/home-cluster/platform/authentik/chart": "Rendered with the factory overlay by :authentik-factory and the chart's py_tests.",
     "projects/home-cluster/platform/cloudnative-pg/deploy/values.yaml": "Remote chart with no local Chart.yaml or render target.",
     "projects/home-cluster/platform/edge/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by its own :template_test and trialled on the factory cluster.",
