@@ -46,17 +46,22 @@ const (
 	plannerMaxSends = 5
 	// plannerMaxDeletes bounds the delete tries of one finished session.
 	plannerMaxDeletes = 5
+	// plannerMaxClaimsPerTick bounds claims drained into planner_pending in one tick.
+	plannerMaxClaimsPerTick = 32
 	// plannerReportBackoff spaces result reports an outage refuses.
 	plannerReportBackoff = 30 * time.Second
-	// What itsaplan shows for a refused or finished run. Neither carries
+	// What itsaplan shows for a refused, skipped or finished run. None carries
 	// model text.
 	plannerNotAdmitted = "Not admitted: "
+	plannerSkipped     = "Skipped: "
 	plannerCompleted   = "Planner run completed."
 )
 
-// stepPlannerRuns claims one planner run when none is active, then moves every
-// active run one step. A run is never started without admit_planner_run, and
-// a replayed claim, which reuses its row, never starts a second session.
+// stepPlannerRuns advances active runs, drains pending claims from itsaplan,
+// skips older pending runs of the same schedule, and admits the highest-priority
+// pending run when the single planner slot is free. A run is never started
+// without admit_planner_run_with_decay, and a replayed claim reuses its row and
+// never starts a second session.
 // invariant: HOME-40-1
 func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 	p := e.cfg.Planner
@@ -64,16 +69,58 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	if err := e.claimPlanner(ctx); err != nil {
+	record := func(err error) bool {
+		if err == nil {
+			return false
+		}
+		if fatal(err) {
+			return true
+		}
+		errs = append(errs, err)
+		return false
+	}
+	if err := e.advanceActivePlannerRuns(ctx); err != nil {
 		if fatal(err) {
 			return err
 		}
 		errs = append(errs, err)
 	}
+	if err := e.finishPlannerRuns(ctx); record(err) {
+		return err
+	}
+	replayed, err := e.drainPlannerClaims(ctx)
+	if record(err) {
+		return err
+	}
+	if err := e.reportSkippedPlanner(ctx); record(err) {
+		return err
+	}
+	admitted, err := e.admitPendingPlanner(ctx)
+	if record(err) {
+		return err
+	}
+	if err := e.heartbeatPendingPlanner(ctx); record(err) {
+		return err
+	}
+	if admitted || replayed {
+		if err := e.advanceActivePlannerRuns(ctx); record(err) {
+			return err
+		}
+	}
+	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.applyTriageDelegate, e.digestTriage} {
+		if err := step(ctx); record(err) {
+			return err
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) advanceActivePlannerRuns(ctx context.Context) error {
 	runs, err := e.activePlannerRuns(ctx)
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for i := range runs {
 		if err := e.advancePlannerRun(ctx, &runs[i]); err != nil {
 			if fatal(err) {
@@ -82,69 +129,98 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
-	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.applyTriageDelegate, e.digestTriage} {
-		if err := step(ctx); err != nil {
+	return errors.Join(errs...)
+}
+
+// drainPlannerClaims claims pending runs from itsaplan even while a planner
+// session is active so the connector can collapse duplicate pending runs per
+// schedule and admit triage ahead of lower-priority schedules when the slot
+// opens (HOME-1880).
+func (e *Engine) drainPlannerClaims(ctx context.Context) (bool, error) {
+	p := e.cfg.Planner
+	var errs []error
+	var replayed bool
+	for i := range plannerMaxClaimsPerTick {
+		if err := e.guard(ctx); err != nil {
+			return replayed, err
+		}
+		run, err := e.its.Claim(ctx, p.AgentKey)
+		if err != nil {
+			e.m.Claims.WithLabelValues(p.AgentKey, "error").Inc()
+			e.m.PlannerSessionError.WithLabelValues("claim").Inc()
+			e.countRefusal(roleAgent, "claim", err)
+			errs = append(errs, fmt.Errorf("claim %s: %w", p.AgentKey, err))
+			break
+		}
+		if run == nil {
+			if i == 0 {
+				e.m.Claims.WithLabelValues(p.AgentKey, "empty").Inc()
+			}
+			break
+		}
+		r, err := e.enqueuePlannerClaim(ctx, run)
+		if r {
+			replayed = true
+		}
+		if err != nil {
 			if fatal(err) {
-				return err
+				return replayed, err
 			}
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	return replayed, errors.Join(errs...)
 }
 
-func (e *Engine) claimPlanner(ctx context.Context) error {
-	p := e.cfg.Planner
-	// One planner session at a time: the planner shares a low-priority slot
-	// and never queues ahead of coding work.
-	var active int
-	if err := e.st.DB.QueryRowContext(ctx, `SELECT count(*) FROM planner_run
- WHERE itsaplan_run_id IS NOT NULL AND reported_at IS NULL`).Scan(&active); err != nil {
-		return err
-	}
-	if active > 0 {
-		return nil
-	}
-	if err := e.guard(ctx); err != nil {
-		return err
-	}
-	run, err := e.its.Claim(ctx, p.AgentKey)
-	if err != nil {
-		e.m.Claims.WithLabelValues(p.AgentKey, "error").Inc()
-		e.m.PlannerSessionError.WithLabelValues("claim").Inc()
-		e.countRefusal(roleAgent, "claim", err)
-		return fmt.Errorf("claim %s: %w", p.AgentKey, err)
-	}
-	if run == nil {
-		e.m.Claims.WithLabelValues(p.AgentKey, "empty").Inc()
-		return nil
-	}
-	return e.handlePlannerClaim(ctx, run)
-}
-
-// handlePlannerClaim admits a claimed run, or reports why it did not start.
-// The claim is stored with its admission in one transaction.
+// handlePlannerClaim queues a claimed run, reports any superseded pending runs,
+// and admits the next pending run if the planner slot is free.
 // invariant: HOME-40-1
 func (e *Engine) handlePlannerClaim(ctx context.Context, run *itsaplan.Run) error {
+	if _, err := e.enqueuePlannerClaim(ctx, run); err != nil {
+		return err
+	}
+	if err := e.reportSkippedPlanner(ctx); err != nil {
+		return err
+	}
+	_, err := e.admitPendingPlanner(ctx)
+	return err
+}
+
+// enqueuePlannerClaim validates a claimed run, replays an existing planner_run
+// or planner_pending row, or inserts it into planner_pending while marking any
+// older pending runs of the same schedule as skipped.
+func (e *Engine) enqueuePlannerClaim(ctx context.Context, run *itsaplan.Run) (bool, error) {
 	p := e.cfg.Planner
 	name := planner.ScheduleName(run.Prompt)
-	runID := fmt.Sprintf("itsaplan-%d", run.ID)
 	// The prompt is the schedule's name only. A person can start a cron
 	// schedule's run by hand, so accept that trigger too: admission bounds
 	// both alike.
 	selected := (run.Trigger == "schedule" || run.Trigger == "manual") && run.IssueID == nil && name != ""
 	var refusal, label string
+	var replayed bool
+	var skipped int64
 	outcome := "replay"
+	now := e.cfg.Now()
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		refusal, label, outcome = "", "unknown", "replay"
-		var replay bool
+		refusal, label, outcome, replayed, skipped = "", "unknown", "replay", false, 0
+		var exists bool
 		err := tx.QueryRowContext(ctx, `UPDATE planner_run SET itsaplan_attempt = greatest(coalesce(itsaplan_attempt, 0), $2),
  reported_at = CASE WHEN report_status IS NULL THEN reported_at END,
  report_attempts = CASE WHEN report_status IS NULL THEN report_attempts ELSE 0 END,
  report_after = NULL
- WHERE itsaplan_run_id = $1 RETURNING true`, run.ID, run.Attempts).Scan(&replay)
+ WHERE itsaplan_run_id = $1 RETURNING true`, run.ID, run.Attempts).Scan(&exists)
 		if err == nil {
 			// A transport redelivery resumes the stored run.
+			replayed = true
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE planner_pending SET itsaplan_attempt = greatest(itsaplan_attempt, $2),
+ heartbeat_at = $3, report_after = NULL
+ WHERE itsaplan_run_id = $1 RETURNING true`, run.ID, run.Attempts, now).Scan(&exists)
+		if err == nil {
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -169,43 +245,326 @@ func (e *Engine) handlePlannerClaim(ctx context.Context, run *itsaplan.Run) erro
 			refusal = "schedule is disabled or has no prompt"
 			return nil
 		}
-		var admitted bool
-		if err := tx.QueryRowContext(ctx, `SELECT admit_planner_run_with_decay($1, $2)`, name, runID).Scan(&admitted); err != nil {
+		outcome = "queued"
+		var newest sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT max(itsaplan_run_id) FROM planner_pending
+ WHERE schedule = $1 AND skipped_at IS NULL`, name).Scan(&newest); err != nil {
 			return err
 		}
-		if !admitted {
-			refusal = "admission refused by the schedule's bounds"
+		if newest.Valid && newest.Int64 > run.ID {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO planner_pending
+ (itsaplan_run_id, schedule, itsaplan_attempt, trigger, queued_at, heartbeat_at, skipped_at, superseded_by)
+ VALUES ($1, $2, $3, $4, $5, $5, $5, $6)`,
+				run.ID, name, run.Attempts, run.Trigger, now, newest.Int64); err != nil {
+				return err
+			}
+			skipped = 1
 			return nil
 		}
-		outcome = "admitted"
-		conversation := e.plannerSchedule(name).Conversation
-		message := fmt.Sprintf("planner-%x", sha256.Sum256([]byte(runID)))
-		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET itsaplan_run_id = $2, itsaplan_attempt = $3,
- trigger = $4, message_id = $5, heartbeat_at = $6, started_at = CASE WHEN $7 THEN $6 ELSE started_at END, conversation = $7 WHERE run_id = $1`, runID, run.ID, run.Attempts, run.Trigger, message, e.cfg.Now(), conversation)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO planner_pending
+ (itsaplan_run_id, schedule, itsaplan_attempt, trigger, queued_at, heartbeat_at)
+ VALUES ($1, $2, $3, $4, $5, $5)`,
+			run.ID, name, run.Attempts, run.Trigger, now); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE planner_pending
+ SET skipped_at = $3, superseded_by = $2, report_after = NULL
+ WHERE schedule = $1 AND skipped_at IS NULL AND itsaplan_run_id < $2`,
+			name, run.ID, now)
+		if err != nil {
+			return err
+		}
+		skipped, err = res.RowsAffected()
 		return err
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	e.m.Claims.WithLabelValues(p.AgentKey, map[string]string{"admitted": "new", "refused": "refused", "replay": "redelivery"}[outcome]).Inc()
-	if outcome == "replay" {
-		return nil
+	e.m.Claims.WithLabelValues(p.AgentKey, map[string]string{"queued": "new", "refused": "refused", "replay": "redelivery"}[outcome]).Inc()
+	if skipped > 0 {
+		e.m.PlannerRuns.WithLabelValues(label, "skipped").Add(float64(skipped))
 	}
-	e.m.PlannerRuns.WithLabelValues(label, outcome).Inc()
-	if refusal == "" {
-		return nil
+	if outcome != "refused" {
+		return replayed, nil
 	}
+	e.m.PlannerRuns.WithLabelValues(label, "refused").Inc()
 	// A refused run starts no session. Report it so itsaplan does not hand it
 	// out again; a lost report only redelivers the claim to the same checks.
 	if err := e.guard(ctx); err != nil {
-		return err
+		return false, err
 	}
 	err = e.its.Result(ctx, p.AgentKey, run.ID, itsaplan.Result{Attempt: run.Attempts, Status: "success", Output: plannerNotAdmitted + refusal + "."})
 	if err != nil && !errors.Is(err, itsaplan.ErrNotFound) {
 		e.countRefusal(roleAgent, "result", err)
-		return fmt.Errorf("report refused planner run %d: %w", run.ID, err)
+		return false, fmt.Errorf("report refused planner run %d: %w", run.ID, err)
 	}
-	return nil
+	return false, nil
+}
+
+type pendingPlannerRun struct {
+	ItsRun         int64
+	Schedule       string
+	Attempt        int
+	Trigger        string
+	Heartbeat      time.Time
+	SupersededBy   sql.NullInt64
+	ReportAttempts int
+	ReportAfter    sql.NullTime
+}
+
+// reportSkippedPlanner reports older pending runs that were superseded by a
+// newer run of the same schedule and deletes them once reported.
+func (e *Engine) reportSkippedPlanner(ctx context.Context) error {
+	p := e.cfg.Planner
+	now := e.cfg.Now()
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT itsaplan_run_id, schedule, itsaplan_attempt, superseded_by, report_attempts, report_after
+ FROM planner_pending
+ WHERE skipped_at IS NOT NULL AND (report_after IS NULL OR report_after <= $1)
+ ORDER BY itsaplan_run_id`, now)
+	if err != nil {
+		return err
+	}
+	var skipped []pendingPlannerRun
+	for rows.Next() {
+		var r pendingPlannerRun
+		if err := rows.Scan(&r.ItsRun, &r.Schedule, &r.Attempt, &r.SupersededBy, &r.ReportAttempts, &r.ReportAfter); err != nil {
+			rows.Close()
+			return err
+		}
+		skipped = append(skipped, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range skipped {
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		out := fmt.Sprintf("%ssuperseded by newer pending run %d.", plannerSkipped, r.SupersededBy.Int64)
+		err := e.its.Result(ctx, p.AgentKey, r.ItsRun, itsaplan.Result{Attempt: r.Attempt, Status: "success", Output: out})
+		done := err == nil || errors.Is(err, itsaplan.ErrNotFound)
+		if !done {
+			e.countRefusal(roleAgent, "result", err)
+			e.m.PlannerSessionError.WithLabelValues("report").Inc()
+			done = r.ReportAttempts+1 >= outboxMaxTries
+		}
+		if werr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			if done {
+				_, err := tx.ExecContext(ctx, `DELETE FROM planner_pending WHERE itsaplan_run_id = $1 AND skipped_at IS NOT NULL`, r.ItsRun)
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE planner_pending SET report_attempts = report_attempts + 1, report_after = $2
+ WHERE itsaplan_run_id = $1 AND skipped_at IS NOT NULL`, r.ItsRun, now.Add(plannerReportBackoff))
+			return err
+		}); werr != nil {
+			if fatal(werr) {
+				return werr
+			}
+			errs = append(errs, werr)
+			continue
+		}
+		if err != nil && !done {
+			errs = append(errs, fmt.Errorf("report skipped planner run %d: %w", r.ItsRun, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// plannerPriority orders pending schedules when the planner slot opens. Triage
+// gets priority over lower-value analysis schedules (HOME-1880).
+func (e *Engine) plannerPriority(schedule string) int {
+	if schedule == "triage" || len(e.scheduleActions(schedule)) > 0 {
+		return 1
+	}
+	return 0
+}
+
+// admitPendingPlanner admits the highest-priority unskipped pending run when
+// no planner session is active. Refused runs are reported and skipped so the
+// next pending run can use the slot.
+// invariant: HOME-40-1
+func (e *Engine) admitPendingPlanner(ctx context.Context) (bool, error) {
+	p := e.cfg.Planner
+	// One planner session at a time: the planner shares a low-priority slot
+	// and never queues ahead of coding work.
+	var active int
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT count(*) FROM planner_run
+ WHERE itsaplan_run_id IS NOT NULL AND reported_at IS NULL`).Scan(&active); err != nil {
+		return false, err
+	}
+	if active > 0 {
+		return false, nil
+	}
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT itsaplan_run_id, schedule, itsaplan_attempt, trigger
+ FROM planner_pending
+ WHERE skipped_at IS NULL
+ ORDER BY itsaplan_run_id`)
+	if err != nil {
+		return false, err
+	}
+	var pending []pendingPlannerRun
+	for rows.Next() {
+		var r pendingPlannerRun
+		if err := rows.Scan(&r.ItsRun, &r.Schedule, &r.Attempt, &r.Trigger); err != nil {
+			rows.Close()
+			return false, err
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if len(pending) == 0 {
+		return false, nil
+	}
+	sort.SliceStable(pending, func(i, j int) bool {
+		pi, pj := e.plannerPriority(pending[i].Schedule), e.plannerPriority(pending[j].Schedule)
+		if pi != pj {
+			return pi > pj
+		}
+		return pending[i].ItsRun < pending[j].ItsRun
+	})
+	var errs []error
+	for _, r := range pending {
+		runID := fmt.Sprintf("itsaplan-%d", r.ItsRun)
+		var removed, admitted bool
+		var refusal string
+		err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			removed, admitted, refusal = false, false, ""
+			var ok bool
+			err := tx.QueryRowContext(ctx, `DELETE FROM planner_pending
+ WHERE itsaplan_run_id = $1 AND skipped_at IS NULL RETURNING true`, r.ItsRun).Scan(&ok)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			removed = true
+			var ready bool
+			err = tx.QueryRowContext(ctx, `SELECT enabled AND prompt <> '' FROM planner_schedule WHERE name = $1`, r.Schedule).Scan(&ready)
+			if errors.Is(err, sql.ErrNoRows) {
+				refusal = "unknown planner schedule"
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !ready {
+				refusal = "schedule is disabled or has no prompt"
+				return nil
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT admit_planner_run_with_decay($1, $2)`, r.Schedule, runID).Scan(&admitted); err != nil {
+				return err
+			}
+			if !admitted {
+				refusal = "admission refused by the schedule's bounds"
+				return nil
+			}
+			conversation := e.plannerSchedule(r.Schedule).Conversation
+			message := fmt.Sprintf("planner-%x", sha256.Sum256([]byte(runID)))
+			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET itsaplan_run_id = $2, itsaplan_attempt = $3,
+ trigger = $4, message_id = $5, heartbeat_at = $6, started_at = CASE WHEN $7 THEN $6 ELSE started_at END, conversation = $7 WHERE run_id = $1`,
+				runID, r.ItsRun, r.Attempt, r.Trigger, message, e.cfg.Now(), conversation)
+			return err
+		})
+		if err != nil {
+			if fatal(err) {
+				return false, err
+			}
+			errs = append(errs, err)
+			continue
+		}
+		if !removed {
+			continue
+		}
+		if admitted {
+			e.m.PlannerRuns.WithLabelValues(r.Schedule, "admitted").Inc()
+			return true, errors.Join(errs...)
+		}
+		e.m.PlannerRuns.WithLabelValues(r.Schedule, "refused").Inc()
+		if err := e.guard(ctx); err != nil {
+			return false, err
+		}
+		err = e.its.Result(ctx, p.AgentKey, r.ItsRun, itsaplan.Result{Attempt: r.Attempt, Status: "success", Output: plannerNotAdmitted + refusal + "."})
+		if err != nil && !errors.Is(err, itsaplan.ErrNotFound) {
+			e.countRefusal(roleAgent, "result", err)
+			errs = append(errs, fmt.Errorf("report refused planner run %d: %w", r.ItsRun, err))
+		}
+	}
+	return false, errors.Join(errs...)
+}
+
+// heartbeatPendingPlanner renews itsaplan leases for runs waiting in
+// planner_pending and drops any run that itsaplan has already canceled.
+func (e *Engine) heartbeatPendingPlanner(ctx context.Context) error {
+	p := e.cfg.Planner
+	now := e.cfg.Now()
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT itsaplan_run_id, schedule, itsaplan_attempt, heartbeat_at
+ FROM planner_pending
+ WHERE skipped_at IS NULL
+ ORDER BY itsaplan_run_id`)
+	if err != nil {
+		return err
+	}
+	var pending []pendingPlannerRun
+	for rows.Next() {
+		var r pendingPlannerRun
+		if err := rows.Scan(&r.ItsRun, &r.Schedule, &r.Attempt, &r.Heartbeat); err != nil {
+			rows.Close()
+			return err
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range pending {
+		if now.Sub(r.Heartbeat) < e.cfg.Heartbeat {
+			continue
+		}
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+		err := e.its.Heartbeat(ctx, p.AgentKey, r.ItsRun, r.Attempt)
+		switch {
+		case err == nil:
+			if werr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE planner_pending SET heartbeat_at = $2 WHERE itsaplan_run_id = $1`, r.ItsRun, now)
+				return err
+			}); werr != nil {
+				if fatal(werr) {
+					return werr
+				}
+				errs = append(errs, werr)
+			}
+		case errors.Is(err, itsaplan.ErrNotFound):
+			if werr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `DELETE FROM planner_pending WHERE itsaplan_run_id = $1 AND skipped_at IS NULL`, r.ItsRun)
+				return err
+			}); werr != nil {
+				if fatal(werr) {
+					return werr
+				}
+				errs = append(errs, werr)
+			}
+		default:
+			e.countRefusal(roleAgent, "heartbeat", err)
+			e.log.WarnContext(ctx, "pending planner heartbeat failed", "itsaplan_run", r.ItsRun, "schedule", r.Schedule, "error", err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 type plannerRun struct {
@@ -757,7 +1116,21 @@ func (e *Engine) failPlannerRun(ctx context.Context, r *plannerRun, reason strin
 			}
 		}
 	}
-	return e.endPlannerRun(ctx, r, "failed", "", reason, nil)
+	if err := e.endPlannerRun(ctx, r, "failed", "", reason, nil); err != nil {
+		return err
+	}
+	if r.Schedule == "memory-audit" {
+		return nil
+	}
+	if err := e.guard(ctx); err != nil {
+		return err
+	}
+	var errs []error
+	if !r.Reported.Valid {
+		errs = append(errs, e.reportPlannerRun(ctx, r))
+	}
+	errs = append(errs, e.deletePlannerSession(ctx, r))
+	return errors.Join(errs...)
 }
 
 type auditArchive struct {
@@ -886,6 +1259,13 @@ func (e *Engine) endPlannerRun(ctx context.Context, r *plannerRun, status, messa
 	if err != nil {
 		return err
 	}
+	r.ReportStatus = sql.NullString{String: status, Valid: true}
+	if clipped := clip(failure, maxErrorText); clipped != "" {
+		r.Failure = sql.NullString{String: clipped, Valid: true}
+	}
+	r.InputTokens = in
+	r.OutputTokens = out
+	r.ReportAfter = sql.NullTime{}
 	if ended {
 		outcome := "completed"
 		if status != "success" {

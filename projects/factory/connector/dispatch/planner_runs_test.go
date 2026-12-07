@@ -1456,3 +1456,172 @@ func TestScheduledDeliveryWindow(t *testing.T) {
 		t.Fatalf("posts = %v", posts)
 	}
 }
+
+func multiSchedulePlannerEnv(t *testing.T) *env {
+	t.Helper()
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.Planner.RunTimeout = 20 * time.Minute
+	v.cfg.PlannerSchedules = []planner.Schedule{
+		{
+			Name: "delivery-health", Namespace: "homelab:delivery", Ceiling: "delegate",
+			MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 2,
+			IssueTitle: "Delivery health", Instructions: "Investigate.", Prompt: "Inspect delivery health.",
+		},
+		{
+			Name: "delivery-metrics", Namespace: "homelab:metrics", Ceiling: "delegate",
+			MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 2,
+			IssueTitle: "Delivery metrics", Instructions: "Investigate.", Prompt: "Inspect delivery metrics.",
+		},
+		{
+			Name: "triage", Namespace: "homelab:triage", Ceiling: "delegate",
+			MinInterval: 45 * time.Minute, Cooldown: 24 * time.Hour, PerRun: 2,
+			IssueTitle: "Triage", Instructions: "Triage.", Prompt: "Triage the board.",
+			Actions: []string{"delegate"},
+		},
+	}
+	v.e = v.engine("planner-queue")
+	return v
+}
+
+func TestPlannerTimeoutCancelsReportsAndFreesSlot(t *testing.T) {
+	v := multiSchedulePlannerEnv(t)
+	v.cron(1001, planner.RunPromptPrefix+"delivery-health")
+	v.tick(v.e)
+	firstTask := v.kg.lastTask()
+	if len(v.kg.Sends()) != 1 {
+		t.Fatalf("sends = %d, want 1", len(v.kg.Sends()))
+	}
+
+	// Queue triage while delivery-health holds the slot.
+	v.cron(1002, planner.RunPromptPrefix+"triage")
+	v.tick(v.e)
+	if len(v.kg.Sends()) != 1 {
+		t.Fatalf("triage started while slot was busy: sends = %d", len(v.kg.Sends()))
+	}
+
+	// Expire delivery-health past the 20m runTimeout: one tick cancels it,
+	// reports the timeout, deletes its session, and starts triage.
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET started_at = now() - interval '21 minutes' WHERE itsaplan_run_id = 1001`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+
+	if !v.kg.tasks[firstTask].cancelRequested {
+		t.Fatal("timed-out planner task was not canceled")
+	}
+	if got := v.lastResult(1001); got.Status != "failed" || !strings.Contains(got.Error, "timed out") {
+		t.Fatalf("timeout result = %+v", got)
+	}
+	sends := v.kg.Sends()
+	if len(sends) != 2 || sends[1].msg.Metadata["factory.jomcgi.dev/planner-schedule"] != "triage" {
+		t.Fatalf("next admitted run after timeout = %+v", sends)
+	}
+	// Once kagent finishes canceling the old task, the next tick deletes its session.
+	v.kg.finish(firstTask, kagent.StateCanceled, "", nil)
+	v.tick(v.e)
+	if len(v.kg.Deleted()) != 1 {
+		t.Fatalf("deleted sessions = %v, want 1", v.kg.Deleted())
+	}
+}
+
+func TestPlannerSkipsOlderPendingRunsForSameSchedule(t *testing.T) {
+	v := multiSchedulePlannerEnv(t)
+	v.cron(1100, planner.RunPromptPrefix+"delivery-health")
+	v.tick(v.e)
+
+	// Queue three triage runs while delivery-health occupies the slot.
+	v.cron(1101, planner.RunPromptPrefix+"triage")
+	v.cron(1102, planner.RunPromptPrefix+"triage")
+	v.cron(1103, planner.RunPromptPrefix+"triage")
+	v.tick(v.e)
+
+	for _, oldID := range []int64{1101, 1102} {
+		got := v.lastResult(oldID)
+		if got.Status != "success" || !strings.Contains(got.Output, "Skipped: superseded by newer pending run") {
+			t.Fatalf("run %d result = %+v, want skipped", oldID, got)
+		}
+	}
+	if rs := v.its.Results(1103); len(rs) != 0 {
+		t.Fatalf("newest pending run 1103 was prematurely reported: %+v", rs)
+	}
+	if got := testutil.ToFloat64(v.m.PlannerRuns.WithLabelValues("triage", "skipped")); got != 2 {
+		t.Fatalf("skipped metric = %v, want 2", got)
+	}
+
+	// Out-of-order older claim arriving after 1103 is also skipped immediately.
+	v.cron(1099, planner.RunPromptPrefix+"triage")
+	v.tick(v.e)
+	if got := v.lastResult(1099); got.Status != "success" || !strings.Contains(got.Output, "superseded by newer pending run 1103") {
+		t.Fatalf("out-of-order run 1099 result = %+v", got)
+	}
+
+	// Finish delivery-health: only triage run 1103 is admitted.
+	v.endPlannerTask(kagent.StateCompleted, "[]")
+	v.tick(v.e)
+	v.tick(v.e)
+
+	var admitted []int64
+	rows, err := v.st.DB.Query(`SELECT itsaplan_run_id FROM planner_run WHERE schedule = 'triage' ORDER BY itsaplan_run_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		admitted = append(admitted, id)
+	}
+	rows.Close()
+	if len(admitted) != 1 || admitted[0] != 1103 {
+		t.Fatalf("admitted triage runs = %v, want [1103]", admitted)
+	}
+}
+
+func TestPlannerPrioritizesTriageOverLowerValueSchedules(t *testing.T) {
+	v := multiSchedulePlannerEnv(t)
+	v.cron(1200, planner.RunPromptPrefix+"delivery-health")
+	v.tick(v.e)
+
+	// Queue delivery-metrics first, then two triage runs while delivery-health runs.
+	v.cron(1201, planner.RunPromptPrefix+"delivery-metrics")
+	v.cron(1202, planner.RunPromptPrefix+"triage")
+	v.cron(1203, planner.RunPromptPrefix+"triage")
+	v.tick(v.e)
+
+	// Older triage run 1202 is skipped; delivery-metrics (1201) and triage (1203) wait.
+	if got := v.lastResult(1202); got.Status != "success" || !strings.Contains(got.Output, "superseded by newer pending run 1203") {
+		t.Fatalf("triage 1202 result = %+v", got)
+	}
+	if len(v.kg.Sends()) != 1 {
+		t.Fatalf("sends while busy = %d, want 1", len(v.kg.Sends()))
+	}
+
+	// Advance clock past heartbeat so pending leases stay alive while delivery-health runs.
+	v.clk.Advance(2 * time.Minute)
+	v.tick(v.e)
+	var pendingCount int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM planner_pending WHERE skipped_at IS NULL`).Scan(&pendingCount); err != nil || pendingCount != 2 {
+		t.Fatalf("pending count after heartbeat = %d: %v", pendingCount, err)
+	}
+
+	// Time out delivery-health: triage (1203) must get the slot ahead of delivery-metrics (1201).
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET started_at = now() - interval '21 minutes' WHERE itsaplan_run_id = 1200`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	sends := v.kg.Sends()
+	if len(sends) != 2 || sends[1].msg.Metadata["factory.jomcgi.dev/planner-run"] != "itsaplan-1203" {
+		t.Fatalf("second send = %+v, want triage itsaplan-1203", sends)
+	}
+
+	// Once triage completes, delivery-metrics (1201) gets the slot next.
+	v.endPlannerTask(kagent.StateCompleted, `{"actions":[],"proposals":[],"cards":[]}`)
+	v.tick(v.e)
+	v.tick(v.e)
+	sends = v.kg.Sends()
+	if len(sends) != 3 || sends[2].msg.Metadata["factory.jomcgi.dev/planner-run"] != "itsaplan-1201" {
+		t.Fatalf("third send = %+v, want delivery-metrics itsaplan-1201", sends)
+	}
+}

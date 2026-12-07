@@ -324,7 +324,7 @@ def test_connector_config_carries_the_planner_contract(on: list[dict]) -> None:
         "apiKeyFile": "/var/run/secrets/factory-itsaplan/homelab-planner",
         "kagentNamespace": _NS,
         "kagentAgent": "homelab-planner",
-        "runTimeout": "30m",
+        "runTimeout": "20m",
     }
     smoke, drift = config["plannerSchedules"]
     assert smoke["cron"] == "0 6 * * *"
@@ -617,7 +617,7 @@ def test_planner_agents_reach_the_connector_exactly() -> None:
         "apiKeyFile": "/var/run/secrets/factory-itsaplan/homelab-planner",
         "kagentNamespace": _NS,
         "kagentAgent": "homelab-planner",
-        "runTimeout": "30m",
+        "runTimeout": "20m",
         "agents": other,
     }
     smoke, drift = config["plannerSchedules"]

@@ -312,7 +312,7 @@ type PlannerAgent struct {
 }
 
 // DefaultPlannerRunTimeout bounds one planner session.
-const DefaultPlannerRunTimeout = 30 * time.Minute
+const DefaultPlannerRunTimeout = 20 * time.Minute
 
 // Binding is one repository binding.
 type Binding struct {
