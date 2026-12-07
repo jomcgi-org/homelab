@@ -4786,17 +4786,25 @@ def test_tool_guidance_uses_read_only_review_binding() -> None:
     )
     job = next(j for j in config["plannerSchedules"] if j["name"] == "tool-guidance")
     assert (job["cron"], job["perRun"], job["ceiling"]) == ("35 4 * * 3", 1, "backlog")
+    for requirement in (
+        "Return [] unless the same actionable pattern",
+        "at least 5 calls or 3 distinct lessons",
+        "seven-day call and lesson counts",
+        "IDs of the lessons it supersedes",
+        "exact prompt text to insert or replace",
+    ):
+        assert requirement in job["prompt"]
     binding = config["planner"]["agents"][job["agent"]]
     ns = binding["kagentNamespace"]
     assert ns == "factory-r-homelab-review"
     agent = _in(docs, "Agent", ns, binding["kagentAgent"])["spec"]
     tools = agent["template"]["inline"]["tools"]
     assert {t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in tools} == {
-        "observe": ["metrics"],
+        "guidance-metrics": ["metrics"],
         "guidance-memory": ["recall"],
     }
-    assert _in(docs, "RemoteMCPServer", ns, "observe")["spec"]["url"].endswith(
-        "/repository/mcp"
+    assert _in(docs, "RemoteMCPServer", ns, "guidance-metrics")["spec"]["url"].endswith(
+        "/tool-guidance/mcp"
     )
     memory = _in(docs, "RemoteMCPServer", ns, "guidance-memory")["spec"]
     assert memory["url"].endswith("/mcp/homelab/")

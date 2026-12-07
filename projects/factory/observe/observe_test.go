@@ -335,12 +335,13 @@ func TestRolloutWithKargoStage(t *testing.T) {
 }
 
 type fakeVerifier struct {
+	actor    string
 	err      error
 	atespace string
 }
 
 func (f fakeVerifier) Verify(context.Context, string) (actorjwt.Identity, error) {
-	return actorjwt.Identity{Subject: "actor", Atespace: f.atespace}, f.err
+	return actorjwt.Identity{Subject: "actor", ActorName: f.actor, Atespace: f.atespace}, f.err
 }
 
 func call(t *testing.T, h *Handler, auth, body string) (int, map[string]any) {
@@ -630,7 +631,43 @@ func TestWeeklyUsageMetricsBoundary(t *testing.T) {
 			t.Fatalf("accepted arbitrary query %q", query)
 		}
 	}
+	if _, err := r.Metrics(context.Background(), MetricsArgs{Query: args.Query, Time: "2026-01-01T00:00:00Z"}, time.Now()); err == nil {
+		t.Fatal("accepted historical usage query")
+	}
 	if len(api.paths) != 3 {
 		t.Fatal(api.paths)
+	}
+}
+
+func TestUsageRequiresActiveGuidanceSession(t *testing.T) {
+	owner, observer := triageDB(t)
+	_, err := owner.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run)
+ VALUES ('tool-guidance','ns','backlog','160h','168h',1);
+ INSERT INTO planner_run(run_id,schedule,context_id) VALUES ('guide','tool-guidance','ABC')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, api := newReader(t, map[string]string{"/api/v1/query": `{"status":"success","data":{"resultType":"vector","result":[]}}`})
+	r.DB = observer
+	const ns = "factory-r-homelab-review"
+	const body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"metrics","arguments":{"query":"factory_mandoline_calls_total"}}}`
+	h := &Handler{Reader: r, Log: slog.Default(), GuidanceOnly: true, Verifier: fakeVerifier{actor: "session-ordinary", atespace: ns}}
+	if code, _ := call(t, h, "Bearer x", body); code != http.StatusForbidden {
+		t.Fatalf("ordinary session: %d", code)
+	}
+	h.Verifier = fakeVerifier{actor: "session-abc", atespace: ns}
+	if code, _ := call(t, h, "Bearer x", body); code != http.StatusOK || len(api.paths) != 1 {
+		t.Fatal(code, api.paths)
+	}
+	repo := &Handler{Reader: r, Log: slog.Default(), Verifier: h.Verifier, NamespaceLimits: map[string]Namespaces{ns: NewNamespaces([]string{"factory"})}}
+	_, reply := call(t, repo, "Bearer x", body)
+	if reply["result"].(map[string]any)["isError"] != true {
+		t.Fatal("repository route admitted aggregate")
+	}
+	if _, err := owner.Exec(`UPDATE planner_run SET finished_at=now() WHERE run_id='guide'`); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := call(t, h, "Bearer x", body); code != http.StatusForbidden || len(api.paths) != 1 {
+		t.Fatal(code, api.paths)
 	}
 }
