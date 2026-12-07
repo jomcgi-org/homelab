@@ -73,6 +73,9 @@ func (e *Engine) regressionEvidence(ctx context.Context, b *Binding, pr github.P
 		if !(strings.HasSuffix(receipt.Path, ".go") && strings.HasPrefix(line, "func "+receipt.Name+"(") || strings.HasSuffix(receipt.Path, ".py") && strings.HasPrefix(line, "def "+receipt.Name+"(")) {
 			return nil, errors.New("comparison test definition differs")
 		}
+		if strings.HasSuffix(receipt.Path, ".py") {
+			receipt.BaseResult, receipt.HeadResult = "unverified", "unverified"
+		}
 		return &receipt, nil
 	}
 	return nil, nil
@@ -100,6 +103,10 @@ func (r *regressionReceipt) detail() string {
 }
 
 func (r *regressionReceipt) apply(report *Report) {
+	if r != nil && strings.HasSuffix(r.Path, ".py") {
+		report.Findings = slices.DeleteFunc(report.Findings, func(f Finding) bool { return f.ID == r.Path+":regression-proof" })
+		return
+	}
 	if r == nil || r.BaseResult != "pass" || r.HeadResult != "pass" {
 		return
 	}

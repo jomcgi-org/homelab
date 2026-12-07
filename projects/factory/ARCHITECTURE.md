@@ -1642,10 +1642,14 @@ in `connector/dispatch/planner.go` when adding a scheduled-role criterion.
 
 ### Regression comparison publisher
 
-The Regression comparison workflow runs the base branch's driver for pull
+Before publisher installation, BuildBuddy runs the comparison and logs its
+unattested result. The reviewer accepts evidence only from the configured
+publisher. The Regression comparison workflow runs the base branch's driver for pull
 requests into main. Its pr-checks job mounts each revision read-only in a
 network-disabled container. Python runs the changed node directly, including
-when its Bazel registration exists only on the head. A separate GitHub-hosted
+when its Bazel registration exists only on the head. Python runs remain
+unverified because the test controls its interpreter and reports. Go uses
+the active test file list for each revision before accepting a test event. A separate GitHub-hosted
 job publishes the result to the head. It checks out no repository content.
 
 The factory App cannot write GitHub workflows. Once this revision is on main,

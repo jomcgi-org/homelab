@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -28,6 +27,39 @@ def definitions(path, source):
             r"^func (Test\w+)\([^\n]*\{.*?^\}", source, re.M | re.S
         )
     }
+
+
+def test_only_source(path):
+    # Inspect literal Bazel declarations without executing checkout code.
+    for build in ("BUILD.bazel", "BUILD"):
+        file = path.parent / build
+        if file.is_symlink() or not file.is_file():
+            continue
+        try:
+            declarations = ast.parse(file.read_text()).body
+        except (SyntaxError, UnicodeError):
+            return False
+        owners = []
+        default = False
+        for stmt in declarations:
+            if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+                continue
+            call = stmt.value
+            if not isinstance(call.func, ast.Name):
+                continue
+            attrs = {k.arg: k.value for k in call.keywords}
+            if call.func.id == "package":
+                default = getattr(attrs.get("default_testonly"), "value", False)
+            sources = attrs.get("srcs")
+            if isinstance(sources, ast.List) and any(
+                getattr(item, "value", None) == path.name for item in sources.elts
+            ):
+                owners.append(
+                    call.func.id.endswith("_test")
+                    or getattr(attrs.get("testonly"), "value", default)
+                )
+        return all(owners) if owners else bool(default)
+    return False
 
 
 def select(base, head):
@@ -51,6 +83,7 @@ def select(base, head):
                 ".spec.js",
             )
         )
+        and Path(p).name != "conftest.py"
         and not Path(p).name.startswith("test_")
         and not set(Path(p).parts)
         & {
@@ -63,6 +96,7 @@ def select(base, head):
             "fixtures",
             "__tests__",
         }
+        and not test_only_source(Path(p))
     ]
     if not behavior:
         return
@@ -85,7 +119,7 @@ def select(base, head):
                 return path, name, line
 
 
-def run(root, path, name, results):
+def run(root, path, name):
     # Only the test container sees the source. It has no host credentials,
     # network, Docker socket, Actions command files or writable source mount.
     command = [
@@ -103,52 +137,43 @@ def run(root, path, name, results):
         "/src",
     ]
     if path.endswith(".py"):
-        xml = results / "report.xml"
-        xml.unlink(missing_ok=True)
-        proc = subprocess.run(
+        subprocess.run(
             command
             + [
-                "-v",
-                f"{results}:/results",
                 "regression-pytest",
                 "python",
                 "-m",
                 "pytest",
                 "-q",
-                path + "::" + name,
-                "--rootdir=/src",
-                "--junitxml=/results/report.xml",
+                "./" + path + "::" + name,
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        if not xml.is_file() or xml.is_symlink() or xml.stat().st_size > 2**20:
-            return "unverified"
-        try:
-            cases = ET.parse(xml).findall(".//testcase")
-        except ET.ParseError:
-            return "unverified"
-        if (
-            len(cases) != 1
-            or cases[0].get("classname") != path[:-3].replace("/", ".")
-            or cases[0].get("name") != name
-        ):
-            return "unverified"
-        if len(cases[0]) == 0 and proc.returncode == 0:
-            return "pass"
-        return (
-            "fail"
-            if proc.returncode == 1 and cases[0].find("failure") is not None
-            else "unverified"
-        )
+        # The test shares the interpreter with pytest and controls its reports.
+        return "unverified"
     pkg = str(Path(path).parent)
+    driver = command + ["-e", "GOTOOLCHAIN=local", "regression-go", "go"]
+    listed = subprocess.run(driver + ["list", "-json", "./" + pkg], capture_output=True)
+    if listed.returncode:
+        return "unverified"
+    package_info = json.loads(listed.stdout)
+    included = package_info.get("TestGoFiles", []) + package_info.get(
+        "XTestGoFiles", []
+    )
+    if Path(path).name not in included:
+        return "unverified"
+    # Internal and external test packages can each define the same test name.
+    for filename in included:
+        if filename != Path(path).name:
+            other = root / pkg / filename
+            if other.is_symlink() or re.search(
+                r"(?m)^\s*func\s+" + re.escape(name) + r"\s*\(", other.read_text()
+            ):
+                return "unverified"
     proc = subprocess.run(
-        command
+        driver
         + [
-            "-e",
-            "GOTOOLCHAIN=local",
-            "regression-go",
-            "go",
             "test",
             "-buildvcs=false",
             "-json",
@@ -159,12 +184,7 @@ def run(root, path, name, results):
         ],
         capture_output=True,
     )
-    if (root / "go.mod").is_symlink() or not (root / "go.mod").is_file():
-        return "unverified"
-    module = re.search(r"(?m)^module\s+(\S+)", (root / "go.mod").read_text())
-    if not module:
-        return "unverified"
-    package = module[1] if pkg == "." else module[1] + "/" + pkg
+    package = package_info["ImportPath"]
     actions = []
     for line in proc.stdout.splitlines():
         try:
@@ -219,11 +239,9 @@ def main(base_tip, head):
                 subprocess.run(
                     ["git", "apply", "-"], cwd=tmp / "base", input=patch, check=True
                 )
-                results = tmp / "results"
-                results.mkdir()
                 receipt.update(path=path, name=name, line=line)
                 for tree in ["head", "base"]:
-                    receipt[tree + "Result"] = run(tmp / tree, path, name, results)
+                    receipt[tree + "Result"] = run(tmp / tree, path, name)
         finally:
             os.chdir(original)
             for tree in ["head", "base"]:
@@ -232,7 +250,18 @@ def main(base_tip, head):
 
 
 if __name__ == "__main__":
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(
-            "receipt=" + json.dumps(main(*sys.argv[1:]), ensure_ascii=True), file=output
-        )
+    if len(sys.argv) == 2:
+        base = sys.argv[1]
+        # Once installed, the base-controlled workflow owns the comparison.
+        workflow = ".github/workflows/regression-comparison.yml"
+        if subprocess.run(
+            ["git", "cat-file", "-e", f"{base}:{workflow}"], stderr=subprocess.DEVNULL
+        ).returncode:
+            head = git("rev-parse", "HEAD").decode().strip()
+            print("Unattested PR CI comparison: " + json.dumps(main(base, head)))
+    else:
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(
+                "receipt=" + json.dumps(main(*sys.argv[1:]), ensure_ascii=True),
+                file=output,
+            )

@@ -175,3 +175,12 @@ func TestRegressionEvidenceRejectsWrongPublisherRevisionOrTest(t *testing.T) {
 		}
 	}
 }
+
+func TestPythonComparisonCannotBlockReview(t *testing.T) {
+	r := regressionReceipt{Path: "retry_test.py", Name: "test_retry", BaseResult: "pass", HeadResult: "pass"}
+	report := Report{Findings: []Finding{{ID: "retry_test.py:regression-proof", Severity: SeverityMedium}, {ID: "retry.py:correctness", Severity: SeverityHigh}}}
+	r.apply(&report)
+	if len(report.Findings) != 1 || report.Findings[0].ID != "retry.py:correctness" {
+		t.Fatalf("findings: %+v", report.Findings)
+	}
+}

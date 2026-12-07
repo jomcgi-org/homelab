@@ -43,7 +43,7 @@ def test_skip(repo, path):
 @pytest.mark.parametrize("expected", ["pass", "fail", "unverified"])
 def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
     # Replace only container launch. Use real Git worktrees and the same pytest
-    # node ID, options and JUnit result reader as the workflow.
+    # node ID and options as the workflow. Exit status is observable only here.
     execute = subprocess.run
 
     def native_pytest(args, **kwargs):
@@ -52,16 +52,12 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         if args[1] == "build":
             return subprocess.CompletedProcess(args, 0)
         root = next(v.removesuffix(":/src:ro") for v in args if v.endswith(":/src:ro"))
-        results = next(
-            v.removesuffix(":/results") for v in args if v.endswith(":/results")
-        )
-        options = [
-            v.replace("--rootdir=/src", "--rootdir=" + root).replace(
-                "/results/report.xml", results + "/report.xml"
-            )
-            for v in args[args.index("python") + 1 :]
-        ]
-        return execute([sys.executable, *options], cwd=root, **kwargs)
+        options = args[args.index("python") + 1 :]
+        result = execute([sys.executable, *options], cwd=root, **kwargs)
+        observed.append(result.returncode)
+        return result
+
+    observed = []
 
     monkeypatch.setattr(subprocess, "run", native_pytest)
     base = commit(
@@ -82,14 +78,15 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         },
     )
     result = main(base, head)
+    assert observed == [0, 1 if expected == "fail" else 0]
     assert result == dict(
         base=base,
         head=head,
         path="new_test.py",
         name="test_value",
         line=3,
-        baseResult=expected,
-        headResult="pass",
+        baseResult="unverified",
+        headResult="unverified",
     )
 
 
@@ -103,15 +100,33 @@ def test_go_output_from_other_test_cannot_supply_pass(tmp_path, monkeypatch):
         '{"Action":"pass","Package":"example.org/sample/other","Test":"TestSelected"}',
         '{"Action":"skip","Package":"example.org/sample/pkg","Test":"TestSelected"}',
     ]
+    included = (
+        b'{"ImportPath":"example.org/sample/pkg","TestGoFiles":["sample_test.go"]}'
+    )
     monkeypatch.setattr(
         subprocess,
         "run",
         lambda *args, **kwargs: subprocess.CompletedProcess(
-            args, 0, "\n".join(events).encode()
+            args, 0, included if "list" in args[0] else "\n".join(events).encode()
         ),
     )
-    assert run(tmp_path, "pkg/sample_test.go", "TestSelected", tmp_path) == "unverified"
+    assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "unverified"
     events.append(
         '{"Action":"pass","Package":"example.org/sample/pkg","Test":"TestSelected"}'
     )
-    assert run(tmp_path, "pkg/sample_test.go", "TestSelected", tmp_path) == "pass"
+    assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "pass"
+    included = b'{"ImportPath":"example.org/sample/pkg","TestGoFiles":["linux_test.go"],"IgnoredGoFiles":["sample_test.go"]}'
+    assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "unverified"
+
+
+def test_only_library_does_not_trigger_comparison(repo):
+    build = 'go_library(name="helpers", testonly=True, srcs=["wire.go"])'
+    base = commit(repo, {"sim/BUILD": build, "sim/wire.go": "package sim"})
+    head = commit(
+        repo,
+        {
+            "sim/wire.go": "package sim\nvar x int",
+            "probe_test.go": "func TestProbe(t *testing.T) {\n}\n",
+        },
+    )
+    assert select(base, head) is None
