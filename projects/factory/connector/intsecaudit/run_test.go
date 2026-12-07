@@ -581,3 +581,21 @@ func TestReminderDispatchRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditSkipsReminderForTerminalOrDuplicateOutput(t *testing.T) {
+	for _, answer := range []string{
+		failedAnswer,
+		"INTSEC-EXIT 1",
+		"INTSEC-RESULT a\nINTSEC-RESULT b",
+		"INTSEC-CHECK a\nINTSEC-CHECK b",
+		"INTSEC-RESULT a\nINTSEC-CHECK invalid",
+	} {
+		k := &fakeKagent{answer: answer}
+		run := sessionRun(k, stepClock())
+		run.Followup = auditFollowup
+		got, failure := run.Run(context.Background(), "prompt")
+		if failure != "" || got != answer || len(k.sends) != 1 {
+			t.Errorf("input %q: answer %q, failure %q, sends %d", answer, got, failure, len(k.sends))
+		}
+	}
+}

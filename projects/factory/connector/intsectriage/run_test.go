@@ -785,3 +785,27 @@ func TestTriageActsOnReminderAnswer(t *testing.T) {
 		t.Fatalf("sends %v, ignores %v", w.k.sends, w.sg.ignored)
 	}
 }
+
+func TestTriageLimitsRemindersToMissingResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		sends               int
+	}{
+		{"explicit failure", failedAnswer, "", 1},
+		{"malformed result", resultPrefix + "{", "", 1},
+		{"duplicate result", line() + "\n" + line(), "", 1},
+		{"still missing after reminder", "no verdict", "still no verdict", 2},
+		{"malformed reminder answer", "no verdict", resultPrefix + "{", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.k.answer, w.k.secondAnswer = tc.first, tc.second
+			if err := w.job().Run(context.Background()); err == nil {
+				t.Fatal("accepted invalid triage answer")
+			}
+			if len(w.k.sends) != tc.sends || len(w.fix.created) != 0 || len(w.sg.ignored) != 0 {
+				t.Fatalf("sends %d, fixes %d, ignores %d", len(w.k.sends), len(w.fix.created), len(w.sg.ignored))
+			}
+		})
+	}
+}
