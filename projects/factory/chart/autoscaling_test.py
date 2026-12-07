@@ -4,6 +4,7 @@ on an external metric, and every pool an HPA owns is one Argo CD ignores."""
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import tempfile
@@ -557,3 +558,91 @@ def test_replica_reduction_requires_explicit_idle_cost():
         assert policy["validations"][0]["expression"].endswith(
             "oldObject.metadata.annotations['controller.kubernetes.io/pod-deletion-cost'] == '0'"
         )
+
+
+def test_coder_cutover_and_routing_rollback_preserve_session_resources():
+    old, new = _CODER[1], "factory-agents"
+
+    def objects(docs):
+        return {
+            (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d
+            for d in docs
+        }
+
+    baseline = objects(_render(defaults=False))
+    previous = baseline
+    for active, draining in ((new, old), (old, new)):
+        # Helm replaces arrays on --set. Load the whole repository binding.
+        values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+        values["repositories"][0].update(pool=active, drainPools=[draining])
+        with tempfile.TemporaryDirectory() as directory:
+            overlay = Path(directory) / "repositories.yaml"
+            overlay.write_text(yaml.safe_dump({"repositories": values["repositories"]}))
+            docs = render_chart(
+                [
+                    os.environ.get("HELM_BIN", "helm"),
+                    "template",
+                    "factory",
+                    str(_CHART),
+                    "--namespace",
+                    "kagent",
+                    "-f",
+                    str(_DEPLOY_VALUES),
+                    "-f",
+                    str(overlay),
+                ]
+            )
+        current = objects(docs)
+        assert _connector_binding(docs, "homelab")["kagentAgent"] == active
+        assert f"{_CODER[0]}/{draining}" in _reaper_unbound(docs).split(",")
+        assert set(_reaper_pools(docs).split(",")) == {
+            f"{namespace}/{name}=2"
+            for namespace, name in ((_CODER[0], active), (_CODER[0], draining), _REVIEW)
+        }
+        assert current.keys() - baseline.keys() == {
+            (kind, _CODER[0], name)
+            for kind, name in (
+                ("Agent", new),
+                *(
+                    ("Agent", agent.replace(old, new, 1))
+                    for kind, ns, agent in baseline
+                    if kind == "Agent"
+                    and ns == _CODER[0]
+                    and agent.startswith(f"{old}-")
+                ),
+                ("WorkerPool", new),
+                ("Harness", new),
+                ("HorizontalPodAutoscaler", new),
+                ("ServiceAccount", f"{new}-worker"),
+            )
+        }
+        for key in current.keys() - baseline.keys():
+            options = current[key]["metadata"]["annotations"][
+                "argocd.argoproj.io/sync-options"
+            ]
+            assert "Prune=false" in options.split(","), key
+        reaper_key = ("Deployment", "factory", "factory-reaper")
+        expected_reaper = copy.deepcopy(baseline[reaper_key])
+        for entry in expected_reaper["spec"]["template"]["spec"]["containers"][0][
+            "env"
+        ]:
+            if entry["name"] in (
+                "FACTORY_REAPER_POOLS",
+                "FACTORY_REAPER_UNBOUND_POOLS",
+            ):
+                entry["value"] = _reaper_env(docs, entry["name"])
+        assert current[reaper_key] == expected_reaper
+
+        config_key = ("ConfigMap", "factory", "factory-connector")
+        expected_config = copy.deepcopy(baseline[config_key])
+        expected_config["data"]["config.yaml"] = expected_config["data"][
+            "config.yaml"
+        ].replace(f"kagentAgent: {old}\n", f"kagentAgent: {active}\n")
+        assert current[config_key] == expected_config
+        assert previous.keys() <= current.keys()
+        assert {key for key in previous if current[key] != previous[key]} == {
+            ("ConfigMap", "factory", "factory-connector"),
+            ("Deployment", "factory", "factory-reaper"),
+        }
+        assert _one(docs, "Agent", _CODER[0], new)["spec"]["harnessRef"]["name"] == new
+        previous = current

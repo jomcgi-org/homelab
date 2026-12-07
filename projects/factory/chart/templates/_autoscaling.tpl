@@ -212,6 +212,9 @@ metadata:
   labels:
     {{- include "factory.labels" .root | nindent 4 }}
   annotations:
+    {{- if .retain }}
+    argocd.argoproj.io/sync-options: Prune=false
+    {{- end }}
     argocd.argoproj.io/sync-wave: "3"
 spec:
   scaleTargetRef:
@@ -271,6 +274,9 @@ reaper also publishes its pending demand, at 0.
 {{- $coder := include "factory.workerAutoscaling" (dict "agent" (index $.Values.agents $r.agent) "key" $r.agent "root" $) | fromJson -}}
 {{- if $coder.enabled -}}
 {{- $out = append $out (dict "namespace" $r.namespace "name" (include "factory.bindingAgentName" $r) "spare" $coder.spare "unbound" false) -}}
+{{- range $pool := $r.drainPools -}}
+{{- $out = append $out (dict "namespace" $r.namespace "name" $pool "spare" $coder.spare "unbound" true) -}}
+{{- end -}}
 {{- end -}}
 {{- if $.Values.reviewer.enabled -}}
 {{- $review := include "factory.workerAutoscaling" (dict "agent" (index $.Values.agents "reviewer") "key" "reviewer" "root" $) | fromJson -}}

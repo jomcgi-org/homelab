@@ -4,6 +4,7 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +26,8 @@ import (
 
 // Config is the connector's whole configuration.
 type Config struct {
+	filePath   string
+	fileDigest [sha256.Size]byte
 	// From the environment.
 	DatabaseURL      string // FACTORY_CONNECTOR_DATABASE_URL
 	ItsaplanURL      string // FACTORY_CONNECTOR_ITSAPLAN_URL
@@ -461,6 +464,8 @@ func Load(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 	c.File = *f
+	c.filePath = path
+	c.fileDigest = sha256.Sum256(b)
 	for name, v := range map[string]string{
 		"FACTORY_CONNECTOR_DATABASE_URL":     c.DatabaseURL,
 		"FACTORY_CONNECTOR_ITSAPLAN_URL":     c.ItsaplanURL,
@@ -473,6 +478,13 @@ func Load(getenv func(string) string) (*Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// FileChanged reports when the mounted file differs from the version loaded
+// at startup. A failed read leaves the running configuration in effect.
+func (c *Config) FileChanged() bool {
+	data, err := os.ReadFile(c.filePath)
+	return err == nil && sha256.Sum256(data) != c.fileDigest
 }
 
 // KnownFields checks only values that survive a YAML merge. Walk the source
@@ -935,5 +947,22 @@ func (k KeyFiles) WaitForKeys(ctx context.Context, maxWait time.Duration, report
 		case <-time.After(wait):
 		}
 		wait = min(2*wait, maxWait)
+	}
+}
+
+// WatchFile requests shutdown when kubelet replaces the loaded configuration.
+func (c *Config) WatchFile(ctx context.Context, interval time.Duration, stop func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if c.FileChanged() {
+				stop()
+				return
+			}
+		}
 	}
 }

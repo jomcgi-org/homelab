@@ -75,6 +75,7 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- end }}
 {{- $repoNames := list }}
 {{- $bindings := list }}
+{{- $rolloutBindings := list }}
 {{- range $r := .Values.repositories }}
 {{- $repoNames = append $repoNames $r.name }}
 {{- $b := index ($c.bindings | default dict) $r.name }}
@@ -118,6 +119,12 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- if or (not (hasKey $seen "control")) (eq $total 0) }}{{- fail "coder arms require control and a positive total weight" }}{{- end }}
 {{- end }}
 {{- $bindings = append $bindings $binding }}
+{{- $rolloutBinding := deepCopy $binding }}
+{{- if $r.drainPools }}
+{{- /* The connector observes its mounted config and restarts on routing changes. */}}
+{{- $_ := set $rolloutBinding "kagentAgent" (printf "%s-%s" $r.name $r.agent) }}
+{{- end }}
+{{- $rolloutBindings = append $rolloutBindings $rolloutBinding }}
 {{- end }}
 {{- range $k, $_ := $c.bindings | default dict }}
 {{- if not (has $k $repoNames) }}
@@ -304,7 +311,7 @@ spec:
         {{- include "factory.connectorSelector" . | nindent 8 }}
         app.kubernetes.io/part-of: factory
       annotations:
-        checksum/config: {{ $configYAML | sha256sum }}
+        checksum/config: {{ mustMergeOverwrite (deepCopy $config) (dict "bindings" $rolloutBindings) | toYaml | sha256sum }}
     spec:
       priorityClassName: factory-control
       serviceAccountName: {{ $name }}
