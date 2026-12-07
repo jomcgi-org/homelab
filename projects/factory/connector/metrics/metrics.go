@@ -18,6 +18,7 @@ type Metrics struct {
 	DeferredStarted         prometheus.Counter
 	Reassignments           prometheus.Counter
 	WriterEpoch             prometheus.Gauge
+	ToolLessons             *prometheus.CounterVec
 	OutboxDue, OutboxOldest *prometheus.GaugeVec
 	OutboxFirst             *prometheus.HistogramVec
 	ItsaplanUnavailable     *prometheus.GaugeVec
@@ -162,6 +163,7 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "factory_connector_writer_epoch",
 			Help: "The writer epoch this process holds, 0 when it is not the writer.",
 		}),
+		ToolLessons:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "factory_connector_tool_lessons_total", Help: "Tool-usage lessons observed by processing stage and reason."}, []string{"stage", "reason"}),
 		OutboxDue:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_outbox_due", Help: "Eligible due items at the start of the outbox phase."}, []string{"kind"}),
 		OutboxOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_outbox_oldest_due_seconds", Help: "Seconds the oldest eligible item has been due."}, []string{"kind"}),
 		OutboxFirst:  prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "factory_connector_outbox_first_attempt_seconds", Help: "Seconds from enqueue to first delivery attempt.", Buckets: []float64{1, 5, 15, 30, 60, 120, 180, 240, 300, 600, 1800, 3600}}, []string{"kind"}),
@@ -334,7 +336,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.PlannerRuns, m.PlannerProposals, m.PlannerLastRun, m.PlannerTokens, m.PlannerLastTokens, m.PlannerBreakerOpen, m.PlannerSessionError, m.Claims, m.Sends, m.Heartbeats, m.Results, m.Blocked, m.Retries,
-			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.OutboxDue, m.OutboxOldest, m.OutboxFirst, m.ItsaplanUnavailable, m.TickErrors,
+			m.DeferredStarted, m.Cancellations, m.Events, m.Reassignments, m.WriterEpoch, m.ToolLessons, m.OutboxDue, m.OutboxOldest, m.OutboxFirst, m.ItsaplanUnavailable, m.TickErrors,
 			m.ActivationVerdicts, m.PullRequests, m.ReviewEvents, m.ReviewRounds, m.RebaseRounds, m.SplitRounds, m.IdleRounds, m.IdleRetries, m.MergeQueue, m.QueueRemovals, m.QueueParks, m.CILogReads, m.GoalReasonReads, m.SessionRecoveries, m.SessionsDeleted, m.SessionDeletesRefused, m.StuckTurns, m.AutoAttest, m.WorkerWaits, m.CredentialRefusals,
 			m.HeldRuns, m.ActivationReleases, m.OldestHold, m.GitHubFacts, m.GitHubWoken, m.GitHubEventLag,
 			m.SessionMerges, m.SessionMergeScans, m.SessionMergesStuck, m.SessionMergesUnclosed, m.HoldRulings)

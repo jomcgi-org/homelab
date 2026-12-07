@@ -4070,17 +4070,35 @@ func saveLesson(ctx context.Context, tx *sql.Tx, workID int64, field lessons.Fie
 	return err
 }
 
+func (e *Engine) queueCoderToolLessons(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, a *store.Attempt, lesson lessons.Field) error {
+	repo := ""
+	if b := e.binding(wi.BindingName); b != nil {
+		repo = b.repo()
+	}
+	doc := fmt.Sprintf("tool-usage/coder/%s/a%d", wi.IssueKey, a.ID)
+	return e.queueToolLessons(ctx, tx, repo, doc, "coder", lesson, "issue:"+wi.IssueKey)
+}
+
 // queueToolLessons queues a result's tool-usage lessons for Hindsight when
 // memory is on for repo. They describe how a tool behaves, not the change,
 // so they do not wait for a merge.
 func (e *Engine) queueToolLessons(ctx context.Context, tx *sql.Tx, repo, docPrefix, role string, field lessons.Field, extra ...string) error {
+	if field.InvalidToolLessons > 0 {
+		e.m.ToolLessons.WithLabelValues("dropped", "validation").Add(float64(field.InvalidToolLessons))
+	}
+	if field.ExcessToolLessons > 0 {
+		e.m.ToolLessons.WithLabelValues("dropped", "limit").Add(float64(field.ExcessToolLessons))
+	}
+	n := len(field.Of(lessons.ToolUsage))
+	if n == 0 {
+		return nil
+	}
+	e.m.ToolLessons.WithLabelValues("parsed", "valid").Add(float64(n))
 	if repo == "" || repo != os.Getenv("FACTORY_MEMORY_REPO") {
+		e.m.ToolLessons.WithLabelValues("dropped", "repository").Add(float64(n))
 		return nil
 	}
 	body := field.ToolRetain(docPrefix, role, extra...)
-	if body == nil {
-		return nil
-	}
 	return e.st.Enqueue(ctx, tx, "retain", "retain/"+docPrefix, 0, "", body)
 }
 
@@ -4113,7 +4131,21 @@ func (e *Engine) retainLesson(ctx context.Context, it *store.OutboxItem) error {
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("retain lesson: HTTP %d", resp.StatusCode)
 	}
-	return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
+	if err := e.st.OutboxDelivered(ctx, e.st.DB, it.ID); err != nil {
+		return err
+	}
+	e.countToolDelivery(it, "retained", "accepted")
+	return nil
+}
+
+func (e *Engine) countToolDelivery(it *store.OutboxItem, stage, reason string) {
+	if it.Kind != "retain" || !strings.HasPrefix(it.DedupeKey, "retain/tool-usage/") {
+		return
+	}
+	var body struct{ Items []json.RawMessage }
+	if json.Unmarshal(it.Payload, &body) == nil {
+		e.m.ToolLessons.WithLabelValues(stage, reason).Add(float64(len(body.Items)))
+	}
 }
 
 func deferredCheck(b *Binding, pr github.PullRequest, checks []github.CheckRun) *github.CheckRun {

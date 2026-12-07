@@ -636,7 +636,7 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 		// Not Output: its 10,000-byte clip cut a valid triage answer of
 		// 10,128 bytes on 2026-12-01, so the whole run was dropped.
 		answer, lesson := splitLesson(taskAnswer(t))
-		if r.Schedule != "memory-audit" && len(lesson.Of(lessons.ToolUsage)) > 0 {
+		if r.Schedule != "memory-audit" && (len(lesson.Of(lessons.ToolUsage)) > 0 || lesson.InvalidToolLessons > 0 || lesson.ExcessToolLessons > 0) {
 			role := "planner"
 			if e.plannerSchedule(r.Schedule).Agent == "fable" {
 				role = "fable"

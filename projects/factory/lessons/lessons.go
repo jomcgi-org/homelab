@@ -53,8 +53,9 @@ type Lesson struct {
 // Field is the parsed lesson line. Lessons holds only valid lessons, at
 // most MaxItems, and code lessons only when Head is a full SHA.
 type Field struct {
-	Head    string
-	Lessons []Lesson
+	InvalidToolLessons, ExcessToolLessons int
+	Head                                  string
+	Lessons                               []Lesson
 }
 
 type line struct {
@@ -81,11 +82,16 @@ func Split(answer string) (string, Field) {
 	f := Field{Head: l.Head}
 	for _, x := range all {
 		if len(f.Lessons) == MaxItems {
-			break
+			if x.Kind == ToolUsage {
+				f.ExcessToolLessons++
+			}
+			continue
 		}
 		x.Text = strings.TrimSpace(x.Text)
 		if valid(x, headSHA.MatchString(l.Head)) {
 			f.Lessons = append(f.Lessons, x)
+		} else if x.Kind == ToolUsage {
+			f.InvalidToolLessons++
 		}
 	}
 	return strings.TrimSpace(trimmed[:start]), f
