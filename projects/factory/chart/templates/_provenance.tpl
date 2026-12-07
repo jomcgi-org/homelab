@@ -1,6 +1,6 @@
 {{/* Fable and Arbiter use their dedicated invariant-agent template. */}}
 {{- define "factory.retainEnabled" -}}
-{{- $secrets := dict "factory-r-homelab" "hindsight-coder" "factory-r-homelab-review" "hindsight-reviewer" "factory-r-homelab-planner" "hindsight-planner" -}}
+{{- $secrets := dict "factory-r-homelab" "hindsight-mcp" "factory-r-homelab-review" "hindsight-reviewer" "factory-r-homelab-planner" "hindsight-planner" -}}
 {{- if and .memory (eq .name "homelab") (eq .memory.secret (index $secrets .namespace)) (has "retain" .memory.tools) -}}true{{- end -}}
 {{- end -}}
 

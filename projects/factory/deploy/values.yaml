@@ -335,12 +335,11 @@ repositories:
     # Bootstrap instructions and public download origins for local checks
     # (#7916, ARCHITECTURE.md "Sandbox checks"). The review binding has none.
     toolchain: homelab
-    # Long-term memory in bank `homelab` (projects/hindsight,
-    # HOME-130). The hindsight-agents Job copies the MCP token into
-    # hindsight-coder, and the egress gateway injects it.
+    # Keep this selector across chart upgrades and rollbacks. Both charts
+    # use a named Secret reader. The chart selects the injected credential.
     memory:
       url: http://hindsight-api.hindsight.svc.cluster.local:8888/mcp/homelab/
-      secret: hindsight-coder
+      secret: hindsight-mcp
       tools: [recall, retain]
     # Pushes go through the private receiver (pushGuard below); only the
     # receiver route gets the write credential. On 2026-12-03 the gateway
