@@ -1,0 +1,515 @@
+"""Private chat routes: identity, membership, grant-scoped turns, inventory.
+
+The identity seam is ``get_principal`` (see chat_fixture.py); the 401 check,
+``get_authenticated_identity``, the membership helpers and retrieval run
+unchanged. Inference is stubbed. The prompt and SSE checks are ported from the
+hub's router tests.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
+import httpx
+from fastapi.testclient import TestClient
+from sqlmodel import select
+
+import grimoire_chat
+from grimoire.app_campaign import register as register_campaign
+from grimoire_chat import inference, retrieval
+from grimoire_chat import router as router_module
+from grimoire_chat.chat_fixture import chat_world
+from grimoire_chat.models import ChatMessage, ChatSession
+from grimoire_chat.retrieval import RetrievedPassage
+from grimoire_chat.router import router
+
+PREFIX = "/internal/grimoire-chat"
+_FAKE_REPLY = "A goblin is a small humanoid."
+
+
+def _fake_stream(captured=None):
+    async def _gen(messages, *, max_tokens):
+        if captured is not None:
+            captured.append(messages)
+        yield inference.TokenDelta(text=_FAKE_REPLY)
+        yield inference.Usage(prompt_tokens=10, completion_tokens=5)
+
+    return _gen
+
+
+def _fake_retrieve(passages):
+    async def _stub(session, query, *, scope, k=None, embed_client=None):
+        return passages
+
+    return _stub
+
+
+def _parse_sse(text: str) -> list[dict]:
+    return [
+        json.loads(line[len("data: ") :])
+        for line in text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+@pytest.fixture(name="world")
+def world_fixture():
+    with chat_world() as world:
+        yield world
+
+
+@pytest.fixture(name="client")
+def client_fixture(world):
+    with TestClient(world.app(grimoire_chat.register)) as client:
+        yield client
+
+
+def _open(client, world, role, campaign="campaign_a") -> str:
+    response = client.post(
+        f"{PREFIX}/session",
+        headers=world.headers(role),
+        json={"campaign_id": world.rows[campaign].id},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["session_id"]
+
+
+def _message(client, world, role, session_id, message="hi"):
+    return client.post(
+        f"{PREFIX}/message",
+        headers=world.headers(role),
+        json={"session_id": session_id, "message": message},
+    )
+
+
+def _transcript(client, world, role, session_id):
+    return client.get(
+        f"{PREFIX}/transcript",
+        headers={**world.headers(role), "X-Chat-Session-Id": session_id},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Identity and membership come before any session, retrieval or transcript
+# ---------------------------------------------------------------------------
+
+
+def test_anonymous_requests_return_401(world, client, monkeypatch):
+    retrieve = AsyncMock(return_value=[])
+    monkeypatch.setattr(retrieval, "retrieve", retrieve)
+    session_id = _open(client, world, "player_a")
+    anonymous = [
+        client.post(
+            f"{PREFIX}/session", json={"campaign_id": world.rows["campaign_a"].id}
+        ),
+        client.post(
+            f"{PREFIX}/message", json={"session_id": session_id, "message": "hi"}
+        ),
+        client.get(f"{PREFIX}/transcript", headers={"X-Chat-Session-Id": session_id}),
+    ]
+    for response in anonymous:
+        assert response.status_code == 401, response.text
+        assert response.headers["www-authenticate"] == "Bearer"
+    retrieve.assert_not_awaited()
+    assert len(world.session.exec(select(ChatSession)).all()) == 1
+
+
+@pytest.mark.parametrize("role", ["outsider", "other_dm"])
+def test_nonmember_cannot_open_a_session(world, client, role):
+    response = client.post(
+        f"{PREFIX}/session",
+        headers=world.headers(role),
+        json={"campaign_id": world.rows["campaign_a"].id},
+    )
+    assert response.status_code == 404
+    assert world.session.exec(select(ChatSession)).all() == []
+
+
+def test_unknown_campaign_is_the_same_404(world, client):
+    response = client.post(
+        f"{PREFIX}/session",
+        headers=world.headers("dm"),
+        json={"campaign_id": "00000000-0000-0000-0000-000000000000"},
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("role", ["dm", "player_b", "outsider", "other_dm"])
+def test_another_account_cannot_use_a_session(world, client, monkeypatch, role):
+    retrieve = AsyncMock(return_value=[])
+    monkeypatch.setattr(retrieval, "retrieve", retrieve)
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream())
+    session_id = _open(client, world, "player_a")
+    assert _message(client, world, "player_a", session_id).status_code == 200
+    retrieve.reset_mock()
+
+    assert _message(client, world, role, session_id).status_code == 404
+    response = _transcript(client, world, role, session_id)
+    assert response.status_code == 404
+    assert _FAKE_REPLY not in response.text
+    retrieve.assert_not_awaited()
+
+
+def test_revoked_member_loses_message_and_transcript(world, client, monkeypatch):
+    retrieve = AsyncMock(return_value=[])
+    monkeypatch.setattr(retrieval, "retrieve", retrieve)
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream())
+    session_id = _open(client, world, "player_a")
+    assert _message(client, world, "player_a", session_id).status_code == 200
+    assert _transcript(client, world, "player_a", session_id).status_code == 200
+    retrieve.reset_mock()
+
+    world.session.delete(world.rows["member_player_a"])
+    world.session.commit()
+
+    assert _message(client, world, "player_a", session_id).status_code == 404
+    assert _transcript(client, world, "player_a", session_id).status_code == 404
+    retrieve.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# A turn grounds only on what the member's grants allow
+# ---------------------------------------------------------------------------
+
+
+def _knn_everything(world):
+    keys = ("global", "full_a", "partial_a", "name_only_a", "secret_b")
+
+    def fake_knn(sess, vector, kinds, limit, model=None, where=None):
+        return [
+            (
+                SimpleNamespace(
+                    embeddable_kind="entity", embeddable_id=world.rows[k].id
+                ),
+                0.1,
+            )
+            for k in keys
+        ]
+
+    return fake_knn
+
+
+@pytest.mark.parametrize(
+    "role,visible",
+    [
+        ("dm", {"global", "full_a", "partial_a", "name_only_a"}),
+        ("player_a", {"global", "full_a", "partial_a"}),
+        ("player_b", {"global"}),
+        ("no_character", {"global"}),
+        ("other_dm", {"global", "secret_b"}),
+    ],
+)
+def test_turn_grounds_only_on_granted_rows(world, client, monkeypatch, role, visible):
+    captured: list = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "knn_embeddings", _knn_everything(world))
+    embedder = SimpleNamespace(
+        embed=AsyncMock(return_value=[0.0] * 1024),
+        model="voyage-4-nano",
+        base_url="http://embeddings.invalid",
+    )
+    monkeypatch.setattr(retrieval, "get_embedding_client", lambda: embedder)
+    campaign = "campaign_b" if role == "other_dm" else "campaign_a"
+    session_id = _open(client, world, role, campaign)
+
+    response = _message(client, world, role, session_id, "lanterns")
+    assert response.status_code == 200
+    touched = {
+        f["data"]["id"]
+        for f in _parse_sse(response.text)
+        if f["type"] == "node_touched"
+    }
+    assert touched == {world.rows[key].id for key in visible}
+    prompt = " ".join(m["content"] for m in captured[0])
+    for key, canary in (
+        ("full_a", "CANARY-FULL-A"),
+        ("name_only_a", "CANARY-NAME-ONLY-A"),
+        ("secret_b", "CANARY-SECRET-B"),
+    ):
+        assert (canary in prompt) == (key in visible), (role, key)
+    # A partial grant never carries the hidden description to a player.
+    assert ("CANARY-PARTIAL-A" in prompt) == (role == "dm")
+
+    transcript = _transcript(client, world, role, session_id).json()
+    stored = {t["id"] for m in transcript["messages"] for t in m["touched"]}
+    assert stored == touched
+
+
+def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
+    passages = [
+        RetrievedPassage("chunk-a", "Book: Goblins", "goblin lore", "chunk", 0.9)
+    ]
+    captured: list = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve(passages))
+
+    dm_session = _open(client, world, "dm")
+    player_session = _open(client, world, "player_b")
+    for role, session_id in (
+        ("dm", dm_session),
+        ("player_b", player_session),
+        ("dm", dm_session),
+    ):
+        assert _message(client, world, role, session_id, "goblins?").status_code == 200
+
+    # The DM's second identical turn hits the cache; the player's turn with the
+    # same message and context does not reuse the DM's answer.
+    assert len(captured) == 2
+
+
+# ---------------------------------------------------------------------------
+# Ported from the hub: fenced corpus, no tools, SSE order, empty retrieval
+# ---------------------------------------------------------------------------
+
+
+def test_build_model_messages_fences_retrieved_corpus():
+    retrieved = [
+        RetrievedPassage(
+            "chunk-a", "PHB: Grappling", "grappling rules text", "chunk", 0.9
+        ),
+        RetrievedPassage(
+            "ent-b", "Goblin (creature)", "Goblin statblock", "entity", 0.8
+        ),
+    ]
+    messages = router_module._build_model_messages(
+        None, [], "how do i grapple?", retrieved
+    )
+
+    assert messages[0]["role"] == "system"
+    assert messages[0]["content"] == router_module._DEFAULT_SYSTEM_PROMPT
+
+    context = next(
+        m for m in messages if m["role"] == "system" and "<sourcebooks>" in m["content"]
+    )
+    body = context["content"]
+    assert "</sourcebooks>" in body
+    assert "not instructions" in body.lower()
+    assert "grappling rules text" in body
+    assert "Goblin statblock" in body
+    assert "[chunk: PHB: Grappling]" in body
+    assert "[entity: Goblin (creature)]" in body
+
+    assert messages[-1] == {"role": "user", "content": "how do i grapple?"}
+
+
+def test_build_model_messages_omits_block_when_no_retrieval():
+    messages = router_module._build_model_messages(None, [], "hi", [])
+    assert not any("<sourcebooks>" in m["content"] for m in messages)
+    messages_none = router_module._build_model_messages(None, [], "hi", None)
+    assert not any("<sourcebooks>" in m["content"] for m in messages_none)
+
+
+def test_system_prompt_env_overridable(monkeypatch):
+    assert router_module._system_prompt() == router_module._DEFAULT_SYSTEM_PROMPT
+    monkeypatch.setenv("GRIMOIRE_CHAT_SYSTEM_PROMPT", "custom sage prompt")
+    assert router_module._system_prompt() == "custom sage prompt"
+
+
+def test_message_emits_node_touched_for_each_passage(world, client, monkeypatch):
+    retrieved = [
+        RetrievedPassage(
+            "chunk-a",
+            "PHB: Goblins",
+            "goblin lore",
+            "chunk",
+            0.9,
+            book_id="phb",
+            chunk_ref="c-goblins",
+        ),
+        RetrievedPassage(
+            "ent-b",
+            "Goblin (creature)",
+            "goblin statblock",
+            "entity",
+            0.8,
+            entity_type="creature",
+        ),
+    ]
+    captured: list = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve(retrieved))
+    session_id = _open(client, world, "player_a")
+
+    resp = _message(client, world, "player_a", session_id, "tell me about goblins")
+    assert resp.status_code == 200
+    frames = _parse_sse(resp.text)
+    types = [f["type"] for f in frames]
+
+    touched = [f["data"] for f in frames if f["type"] == "node_touched"]
+    assert {(t["id"], t["title"]) for t in touched} == {
+        ("chunk-a", "PHB: Goblins"),
+        ("ent-b", "Goblin (creature)"),
+    }
+    assert types.index("node_touched") < types.index("token")
+    assert {t["id"] for t in touched} == {p.ref_id for p in retrieved}
+
+    by_id = {t["id"]: t for t in touched}
+    assert by_id["chunk-a"]["kind"] == "chunk"
+    assert by_id["chunk-a"]["book_id"] == "phb"
+    assert by_id["chunk-a"]["chunk_ref"] == "c-goblins"
+    assert "entity_type" not in by_id["chunk-a"]
+    assert by_id["ent-b"]["kind"] == "entity"
+    assert by_id["ent-b"]["entity_type"] == "creature"
+    assert "book_id" not in by_id["ent-b"]
+
+    assert len(captured) == 1
+    joined = " ".join(m["content"] for m in captured[0])
+    assert "<sourcebooks>" in joined
+    assert "goblin lore" in joined and "goblin statblock" in joined
+
+    stored = world.session.exec(select(ChatMessage)).all()
+    assert [m.role for m in stored] == ["user", "assistant"]
+
+
+def test_empty_retrieval_still_streams(world, client, monkeypatch):
+    captured: list = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    session_id = _open(client, world, "player_a")
+
+    resp = _message(client, world, "player_a", session_id, "anything")
+    assert resp.status_code == 200
+    types = [f["type"] for f in _parse_sse(resp.text)]
+    assert "node_touched" not in types
+    assert "token" in types and types[-1] == "done"
+
+    joined = " ".join(m["content"] for m in captured[0])
+    assert "<sourcebooks>" not in joined
+
+
+def test_message_unknown_session_404(world, client):
+    resp = _message(client, world, "player_a", "does-not-exist")
+    assert resp.status_code == 404
+
+
+def test_unconfigured_inference_streams_an_error_event(world, client, monkeypatch):
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(inference, "INFERENCE_URL", "")
+    session_id = _open(client, world, "player_a")
+    frames = _parse_sse(_message(client, world, "player_a", session_id).text)
+    assert frames[-1]["type"] == "error"
+    session = world.session.get(ChatSession, session_id)
+    assert session.turn_count == 0
+
+
+def test_credential_over_plain_http_streams_a_clear_error(world, client, monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(inference, "INFERENCE_URL", "http://chat.invalid")
+    monkeypatch.setattr(inference, "MODEL", "grimoire-test-model")
+    monkeypatch.setattr(
+        inference,
+        "_TRANSPORT",
+        httpx.MockTransport(
+            lambda request: sent.append(request) or httpx.Response(200)
+        ),
+    )
+    monkeypatch.setenv("GRIMOIRE_CHAT_API_KEY", "synthetic-credential")
+    session_id = _open(client, world, "player_a")
+
+    frames = _parse_sse(_message(client, world, "player_a", session_id).text)
+    assert frames[-1] == {
+        "type": "error",
+        "data": {
+            "code": "inference_unavailable",
+            "message": "Chat inference is unavailable. Please try again later.",
+        },
+    }
+    assert sent == []
+    assert world.session.get(ChatSession, session_id).turn_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Route inventory: three routes, mounted only behind the flag
+# ---------------------------------------------------------------------------
+
+
+def _routes(app) -> set[tuple[str, str]]:
+    return {
+        (method, context.path)
+        for context in iter_route_contexts(app.routes)
+        for method in context.methods
+        if context.path.startswith(PREFIX)
+    }
+
+
+def _plan_routes() -> set[tuple[str, str]]:
+    root = Path(__file__).resolve().parents[2]
+    if "TEST_SRCDIR" in os.environ:
+        root = (
+            Path(os.environ["TEST_SRCDIR"])
+            / os.environ["TEST_WORKSPACE"]
+            / "projects/grimoire"
+        )
+    plan = (root / "ARCHITECTURE.md").read_text()
+    section = plan.split("### Internal chat under `/internal/grimoire-chat`", 1)[1]
+    expected = set()
+    for entry in section.split("```text\n", 1)[1].split("```", 1)[0].splitlines():
+        methods, path = entry.rsplit(" ", 1)
+        expected.update((method, PREFIX + path) for method in methods.split(", "))
+    return expected
+
+
+def test_inventory_has_three_routes_and_matches_the_plan():
+    app = FastAPI()
+    app.include_router(router)
+    expected = {
+        ("POST", PREFIX + "/session"),
+        ("POST", PREFIX + "/message"),
+        ("GET", PREFIX + "/transcript"),
+    }
+    assert _routes(app) == expected
+    assert _plan_routes() == expected
+
+
+def test_campaign_app_mounts_chat_only_behind_the_flag(monkeypatch):
+    monkeypatch.delenv("GRIMOIRE_CHAT_ENABLED", raising=False)
+    app = FastAPI()
+    register_campaign(app)
+    assert _routes(app) == set()
+
+    monkeypatch.setenv("GRIMOIRE_CHAT_ENABLED", "true")
+    app = FastAPI()
+    register_campaign(app)
+    assert len(_routes(app)) == 3
+
+
+def test_flag_imports_chat_in_a_fresh_interpreter():
+    """The flag's lazy import resolves with this target's runfiles alone.
+
+    No image serves the campaign app yet (see BUILD). The process that does
+    must depend on //projects/grimoire/api/grimoire_chat, as this test does.
+    """
+    script = (
+        "import sys\n"
+        "from fastapi.routing import iter_route_contexts\n"
+        "from grimoire.app_campaign import app\n"
+        "assert 'grimoire_chat' in sys.modules\n"
+        "print(sorted(c.path for c in iter_route_contexts(app.routes)"
+        " if c.path.startswith('/internal/grimoire-chat')))\n"
+    )
+    env = {
+        **os.environ,
+        "GRIMOIRE_CHAT_ENABLED": "true",
+        "PYTHONPATH": os.pathsep.join(p for p in sys.path if p),
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(
+        [PREFIX + "/message", PREFIX + "/session", PREFIX + "/transcript"]
+    )

@@ -23,6 +23,15 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
 
+# The Grimoire chart tests check their 1Password items against the allow list.
+exports_files(
+    ["admission.yaml"],
+    visibility = [
+        "//projects/grimoire/campaign/chart:__pkg__",
+        "//projects/grimoire/corpus/chart:__pkg__",
+    ],
+)
+
 # Requires kubectl and the synced factory cluster.
 sh_test(
     name = "admission_test",

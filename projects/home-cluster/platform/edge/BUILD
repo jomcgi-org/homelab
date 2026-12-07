@@ -2,6 +2,8 @@ exports_files(
     ["application.yaml"],
     visibility = [
         "//projects:__pkg__",
+        # The Grimoire lane test checks the client secret is ignored.
+        "//projects/grimoire/campaign/chart:__pkg__",
         "//projects/home-cluster/platform/image-audit:__pkg__",
     ],
 )

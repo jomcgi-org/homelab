@@ -76,3 +76,6 @@ func (e *Engine) FinishAdmission() error {
 	e.admissionDone = nil
 	return err
 }
+
+// ApplyTriageDelegate runs pending delegate actions (HOME-1634).
+func (e *Engine) ApplyTriageDelegate(ctx context.Context) error { return e.applyTriageDelegate(ctx) }

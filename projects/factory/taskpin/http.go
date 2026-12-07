@@ -65,17 +65,25 @@ func Broker(verifier Verifier, owners map[string]string) http.Handler {
 // NewOwnerServer gives the dispatcher an independent actor JWT check. It needs
 // the public issuer CA and never takes a caller-supplied task or repository.
 func NewOwnerServer(ctx context.Context, issuer string, resolve func(context.Context, string, string) (string, error), log *slog.Logger) (*http.Server, error) {
+	server, refresh, err := PrepareOwnerServer(issuer, resolve, log)
+	if err == nil {
+		go refresh(ctx)
+	}
+	return server, err
+}
+
+// PrepareOwnerServer validates configuration without starting issuer discovery.
+func PrepareOwnerServer(issuer string, resolve func(context.Context, string, string) (string, error), log *slog.Logger) (*http.Server, func(context.Context), error) {
 	verifier, err := actorjwt.New(actorjwt.Options{Issuer: issuer, Audience: audience, CAFile: caFile, Logger: log})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	go verifier.Run(ctx)
 	mux := http.NewServeMux()
 	mux.Handle(Path, ownerHandler(verifier, resolve))
 	return &http.Server{
 		Addr: ":8086", Handler: mux, ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Second,
-	}, nil
+	}, verifier.Run, nil
 }
 
 func ownerHandler(verifier Verifier, resolve func(context.Context, string, string) (string, error)) http.Handler {

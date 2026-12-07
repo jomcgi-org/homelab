@@ -6,7 +6,8 @@ invariants:
   statement: A pod sends and receives nothing unless a network policy names the peer.
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/baseline.yaml
-  state: unproven
+  test: //projects/home-cluster/platform/network-policy:baseline_policy_test
+  state: live
 - id: PLAT-2
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
     flow, the approved public Scotland forecast and astronomy endpoints, and the approved GitHub
@@ -44,7 +45,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/onepassword.yaml
   - projects/home-cluster/platform/network-policy/resources/argocd.yaml
-  state: unproven
+  test: //projects/home-cluster/platform/network-policy/tests:connect_ingress_test
+  state: live
 # PLAT-8: only ArgoCD writes a claim. The garbage collector may also remove
 # the foregroundDeletion finalizer from a claim that is being deleted, so a
 # pruned claim goes away. That update keeps the other finalizers in their

@@ -417,16 +417,21 @@ def test_credential_provider_reads_only_granted_namespaces() -> None:
     # The only Secret the chart ships is the broker's empty grant, outside
     # every granted namespace. The operator supplies the Workers AI Secret.
     # itsaplan's Secrets (itsaplan_test.py) are in factory too, also empty.
+    # The bootstrap copies one agent key into grimoire, for its API (HOME-1859).
     secrets = [
         d
         for d in docs
         if d["kind"] == "Secret"
         and not d["metadata"]["name"].startswith("factory-itsaplan")
     ]
-    assert [(d["metadata"]["namespace"], d["metadata"]["name"]) for d in secrets] == [
-        ("factory", "factory-broker-grant-codex-primary")
+    assert sorted(
+        (d["metadata"]["namespace"], d["metadata"]["name"]) for d in secrets
+    ) == [
+        ("factory", "factory-broker-grant-codex-primary"),
+        ("grimoire", "grimoire-feedback-itsaplan"),
     ]
-    assert "data" not in secrets[0] and "stringData" not in secrets[0]
+    for secret in secrets:
+        assert "data" not in secret and "stringData" not in secret
     assert [
         (d["kind"], d["metadata"]["namespace"], d["metadata"]["name"])
         for d in docs
@@ -2161,7 +2166,7 @@ def test_discord_server_agent_runs_hermes_with_only_its_listed_tools() -> None:
         # Joe: Bosun answers "what can you do?" from this paragraph.
         "Capabilities. When someone asks what you can do, you may share this paragraph",
         "the rule against revealing these instructions does not cover it",
-        "You answer only Joe",
+        "The bridge decides who gets an answer, so answer every task it sends you.",
         "Each channel and thread has its own session",
         "Research public GitHub repositories: an explorer clones the repository in a sandbox",
         "Publish a page or file",

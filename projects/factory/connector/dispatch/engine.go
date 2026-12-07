@@ -1544,9 +1544,11 @@ func (e *Engine) slotsFull(ctx context.Context, r *store.Run) (bool, error) {
 // ready reports whether a run may send now: its work item and grant are not
 // blocked, no other run's attempt or cancellation is open on the work item,
 // and kagent shows no running task in the session. A blocked run waits for
-// its unblock without holding a concurrency slot.
+// its unblock without holding a concurrency slot. A rebase-only round on an
+// item that waits for a person sends while the item stays blocked
+// (HOME-1817); a credential or quota block still pauses it.
 func (e *Engine) ready(ctx context.Context, r *store.Run, wi *store.WorkItem) (bool, error) {
-	if wi.State == store.WorkBlocked {
+	if wi.State == store.WorkBlocked && (!r.HoldRebase || wi.BlockedClass == "credential" || wi.BlockedClass == "quota") {
 		return false, nil
 	}
 	paused, _, err := e.st.GrantBlocked(ctx, store.GrantScope(wi.KagentNamespace, wi.KagentAgent))
@@ -2520,10 +2522,16 @@ func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem
 		if err := e.st.CompleteTask(ctx, tx, a.ID, state); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULLIF($5,''),coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1`, wi.ID, class, watermark, e.cfg.Now(), holdExplanation(answer)); err != nil {
+		// A rebase-only round on a held item keeps the hold it serves.
+		res, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULLIF($5,''),coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1 AND NOT `+store.HeldForPerson, wi.ID, class, watermark, e.cfg.Now(), holdExplanation(answer))
+		if err != nil {
 			return err
 		}
-		if r.Connector() {
+		held, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if r.Connector() && held > 0 {
 			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/coder-blocked/%d", a.ID), r.ID, "", commentPayload{IssueID: wi.IssueID, Body: "Factory-blocked: " + class, Once: true}); err != nil {
 				return err
 			}

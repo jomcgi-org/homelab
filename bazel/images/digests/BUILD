@@ -29,6 +29,8 @@ oci_digest_manifest(
         "//projects/factory/push-guard/image:image.info": "//projects/factory/push-guard/image:image.push",
         "//projects/factory/reviewer/harness:image.info": "//projects/factory/reviewer/harness:image.push",
         "//projects/factory/reviewer/image:image.info": "//projects/factory/reviewer/image:image.push",
+        "//projects/grimoire/campaign:image.info": "//projects/grimoire/campaign:image.push",
+        "//projects/grimoire/corpus:image.info": "//projects/grimoire/corpus:image.push",
         "//projects/hikes:image.info": "//projects/hikes:image.push",
         "//projects/home-cluster/platform/substrate/credential-provider:image.info": "//projects/home-cluster/platform/substrate/credential-provider:image.push",
         "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.info": "//projects/home-cluster/platform/substrate/egress-scan/gate/image:image.push",

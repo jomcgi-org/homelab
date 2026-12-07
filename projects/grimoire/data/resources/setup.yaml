@@ -1,7 +1,7 @@
 # The runtime logins and their grants. grimoire-db-init (before the Cluster)
 # generates each login's password once and waits for garage-init to fill the
-# backup key. grimoire-db-grants (after every sync) applies grants.sql as the
-# database owner. Both are idempotent.
+# backup key. grimoire-db-grants (after every sync) applies schema.sql, then
+# grants.sql, as the database owner. Both are idempotent.
 #
 # ArgoCD owns each login Secret as a placeholder and ignores its data.
 apiVersion: v1
@@ -30,6 +30,18 @@ stringData:
   username: grimoire_worker
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: grimoire-corpus-login
+  namespace: grimoire
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: grimoire_corpus
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: grimoire-db-setup
@@ -47,7 +59,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [grimoire-api-login, grimoire-worker-login]
+    resourceNames: [grimoire-api-login, grimoire-worker-login, grimoire-corpus-login]
     verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]
@@ -155,6 +167,8 @@ spec:
             - --no-psqlrc
             - --set=ON_ERROR_STOP=1
             - --single-transaction
+            # The factory's columns first, so grants.sql covers them too.
+            - --file=/scripts/schema.sql
             - --file=/scripts/grants.sql
           env:
             - name: PGHOST

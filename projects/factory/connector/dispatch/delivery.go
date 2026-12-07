@@ -352,6 +352,49 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 	})
 }
 
+// pollHeld polls a work item that waits for a person: a coder hold or the
+// review-round cap. The hold's own release comes first. A hold that stays
+// and whose PR conflicts with a new (head, base) pair gets a rebase-only
+// round within maxRebaseRounds, so the PR stays mergeable while it waits
+// (HOME-1817). The round keeps the item blocked: it does not answer or
+// resume the hold, and spends no review round. Its prompt carries only the
+// conflict. While it runs, the hold is not polled, so a release cannot start
+// a second round in the session.
+func (e *Engine) pollHeld(ctx context.Context, b *Binding, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail) error {
+	open, err := e.st.HoldRebaseOpen(ctx, wi.ID)
+	if err != nil || open {
+		return err
+	}
+	if err := e.pollCoderHold(ctx, b, wi, pr, d.HeadSHA, d.HeadTree); err != nil {
+		return err
+	}
+	if d.Mergeable != "CONFLICTING" {
+		return nil
+	}
+	held, err := e.st.GetWorkItem(ctx, wi.ID)
+	if err != nil || held.State != store.WorkBlocked {
+		return err
+	}
+	conflictOnly := *d
+	conflictOnly.Threads = nil
+	_, err = e.applyReviewEvents(ctx, held, b, pr, &conflictOnly,
+		[]candidate{{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)}})
+	if errors.Is(err, store.ErrNotReview) {
+		return nil // the hold changed meanwhile, or an Arbiter ruling is pending
+	}
+	return err
+}
+
+// heldRebasePrompt asks only for the rebase. The item waits for a person,
+// so the round must not resume the held work or answer the held question.
+func heldRebasePrompt(wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, base string, number int) string {
+	return fmt.Sprintf("Rebase round %d for %s. Pull request #%d (%s) at %s on %s conflicts with %s. "+
+		"The work item waits for a person, and this round does not change that: rebase only. "+
+		"Do not resume other work on the issue, change the PR's scope, or answer the question the work item waits on.\n\n%s\n\n"+
+		"Say whether you pushed a rebased head.\n",
+		number, wi.IssueKey, pr.Number, pr.URL, d.HeadSHA, wi.Branch, base, conflictFeedback(base))
+}
+
 // releasePushedHold returns a coder hold to review when the held round
 // pushed: the PR head is no longer the head the round started on. The new
 // head goes through CI and review like any other, and a failing review
@@ -361,11 +404,15 @@ func (e *Engine) pollCoderHold(ctx context.Context, b *Binding, wi *store.WorkIt
 // trusted-edit release.
 func (e *Engine) releasePushedHold(ctx context.Context, wi *store.WorkItem, pr *store.PullRequest, since time.Time, head string) (bool, error) {
 	var start sql.NullString
-	// No round starts while the item is blocked, so its latest run is the
-	// held one. A later queued delegation has no start head and keeps the hold.
-	err := e.st.DB.QueryRowContext(ctx, `SELECT round_head_sha FROM run WHERE work_item_id=$1
- ORDER BY created_at DESC, id DESC LIMIT 1`, wi.ID).Scan(&start)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (!start.Valid || start.String == "" || start.String == head) {
+	var holdRebase bool
+	// Only a rebase-only round starts while the item is blocked, so the latest
+	// run is the held one or such a round. A later queued delegation has no
+	// start head and keeps the hold. A hold rebase starts only after this check
+	// found no push by the held round, and its own push keeps the hold
+	// (HOME-1817).
+	err := e.st.DB.QueryRowContext(ctx, `SELECT round_head_sha, hold_rebase FROM run WHERE work_item_id=$1
+ ORDER BY created_at DESC, id DESC LIMIT 1`, wi.ID).Scan(&start, &holdRebase)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (holdRebase || !start.Valid || start.String == "" || start.String == head) {
 		return false, nil
 	}
 	if err != nil {
@@ -1273,7 +1320,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if b.Review.held(d.Labels) != "" {
 			return nil
 		}
-		return e.pollCoderHold(ctx, b, wi, pr, d.HeadSHA, d.HeadTree)
+		return e.pollHeld(ctx, b, wi, pr, d)
 	case wi.State == store.WorkMerging && d.MergeQueueState != "":
 		// A hold placed after the enqueue is the factory-reviewer's: it fails
 		// the merge group's required check, and the queue ejects the PR.
@@ -1797,6 +1844,9 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			kind, number = "Split", wi.SplitRounds+1
 		}
 		prompt = roundPrompt(p, wi, pr, d, acting, kind, number)
+		if wi.State == store.WorkBlocked {
+			prompt = heldRebasePrompt(wi, pr, d, b.BaseBranch, number)
+		}
 		if d.Mergeable == "CONFLICTING" && !rebase {
 			// A consumed conflict cannot start another rebase, but independent
 			// feedback can still spend a review round on this head. Keep the
@@ -1915,14 +1965,18 @@ func conflictFeedback(base string) string {
 func (e *Engine) startRebaseRound(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding,
 	pr *store.PullRequest, d *github.PullRequestDetail, prompt string,
 ) (*store.Run, error) {
-	round, err := e.st.StartRebaseRound(ctx, tx, wi, prompt, d.HeadSHA, d.HeadTree)
+	start, note := e.st.StartRebaseRound, ""
+	if wi.State == store.WorkBlocked {
+		start, note = e.st.StartHoldRebaseRound, " The work item still waits for a person: the round only rebases."
+	}
+	round, err := start(ctx, tx, wi, prompt, d.HeadSHA, d.HeadTree)
 	if err != nil {
 		return nil, err
 	}
 	err = e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/rebase/%s/%d", roundCommentScope(wi), wi.RebaseRounds+1), round.ID, "",
 		commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, to rebuild on %s, in %s.",
-			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, roundSession(wi))})
+			"The factory started rebase round %d of %d for %s on PR #%d (%s) at %s, to rebuild on %s, in %s.%s",
+			wi.RebaseRounds+1, b.Review.MaxRebaseRounds, wi.IssueKey, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, roundSession(wi), note)})
 	return round, err
 }
 

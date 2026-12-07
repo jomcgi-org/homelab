@@ -7,7 +7,7 @@ itsaplan's two Jobs, both idempotent standard-library Python from files/itsaplan
   absent. It refuses to replace lost keys for a database that has data
   unless the operator accepts the loss, and then first deletes the stored
   secrets encrypted with them.
-- bootstrap (PostSync) signs in as that admin through the api, creating it
+- bootstrap (wave 1) signs in as that admin through the api, creating it
   on a fresh database, where the first account is the instance admin; sets
   invite-only registration and the OIDC provider; and creates the team,
   project, Joe's sessions member and external agents. It generates and keeps
@@ -229,7 +229,8 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 4

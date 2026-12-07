@@ -27,11 +27,11 @@ tar(
         _BIN + "kagent-codex",
     ] + [_BIN + b for b in _NATIVE],
     mtree = [
-        "./etc/codex/trial-models.json type=file content=$(execpath :trial_catalog) mode=0444 uid=0 gid=0",
-        "./usr/local/bin/codex type=file content=$(execpath codex.sh) mode=0555 uid=0 gid=0",
-        "./usr/local/bin/kagent-codex type=file content=$(execpath " + _BIN + "kagent-codex) mode=0555 uid=0 gid=0",
+        "./etc/codex/trial-models.json type=file content=$(execpath :trial_catalog) mode=0444 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/codex type=file content=$(execpath codex.sh) mode=0555 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/kagent-codex type=file content=$(execpath " + _BIN + "kagent-codex) mode=0555 uid=0 gid=0 time=1672560000",
     ] + [
-        "./usr/local/libexec/codex/" + b + " type=file content=$(execpath " + _BIN + b + ") mode=0555 uid=0 gid=0"
+        "./usr/local/libexec/codex/" + b + " type=file content=$(execpath " + _BIN + b + ") mode=0555 uid=0 gid=0 time=1672560000"
         for b in _NATIVE
     ],
 )

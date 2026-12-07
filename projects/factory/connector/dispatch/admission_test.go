@@ -1373,6 +1373,7 @@ func TestCriteriaAdmission(t *testing.T) {
 	v.e = v.engine("connector-a")
 	v.its.add(1, "coder", 101, "HL-1", "Do it.")
 	v.its.issues[101].ProjectID = 1
+	v.its.criteriaEditor = "joe-id"
 	for desc, count := range criteriatest.Counts {
 		if count != 0 {
 			continue
@@ -1381,6 +1382,9 @@ func TestCriteriaAdmission(t *testing.T) {
 		v.tick(v.e)
 		v.held(1)
 	}
+	v.its.issues[101].Description = "Done when:\n1.     word"
+	v.tick(v.e)
+	v.held(1)
 	if reason := v.run(1).HoldReason; reason != wantReason {
 		t.Fatalf("hold reason = %q, want %q", reason, wantReason)
 	}
@@ -1390,12 +1394,8 @@ func TestCriteriaAdmission(t *testing.T) {
 	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {
 		t.Fatalf("slots with missing criteria = %d: %v", n, err)
 	}
-	for desc, count := range criteriatest.Counts {
-		if count > 0 {
-			v.its.issues[101].Description = desc
-			break
-		}
-	}
+	v.its.criteriaEditor = ""
+	v.its.issues[101].Description = "Done when:\n1.\tword"
 	v.tick(v.e)
 	v.held(1)
 	if n, err := v.st.CountActiveRuns(v.ctx, "coder"); err != nil || n != 0 {

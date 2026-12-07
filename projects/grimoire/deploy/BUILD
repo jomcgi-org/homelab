@@ -35,6 +35,7 @@ filegroup(
         "kustomization.yaml",
         "migration.sh",
         "migration-check-cronjob.yaml",
+        "object-copy-cronjob.yaml",
         "recovery.yaml",
         "restore.sh",
         "restore-cronjob.yaml",

@@ -13,7 +13,17 @@ func StartsItem(s string) bool   { return listItem.MatchString(s) }
 func ContainsHTML(s string) bool { return htmlStart.MatchString(s) }
 
 func Parse(description string, ownership bool) []string {
+	return parse(description, ownership, false)
+}
+
+// HasAdmissionItem requires at least one item with non-code content.
+func HasAdmissionItem(description string) bool {
+	return len(parse(description, false, true)) > 0
+}
+
+func parse(description string, ownership, admission bool) []string {
 	var criteria []string
+	includeItem := false
 	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
 	content := 0                    // the column where the last item's text starts
 	text := strings.ReplaceAll(strings.ReplaceAll(description, "\r\n", "\n"), "\r", "\n")
@@ -43,19 +53,27 @@ func Parse(description string, ownership bool) []string {
 		m := listItem.FindStringSubmatch(raw)
 		switch {
 		case m != nil && state == 1:
-			// The words start after the marker: m[1]+m[2] or m[3].
-			if !strings.ContainsFunc(raw[len(m[1])+len(m[2])+len(m[3]):], func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-				return nil // An item needs words; "* * *" is a thematic break.
-			}
-			// Five or more columns, or a tab, after the marker start an
-			// indented code block in the item, not a task.
 			width := len(m[1]) + len(m[2]) + len(m[3])
 			gap := raw[width:]
-			spaces := len(gap) - len(strings.TrimLeft(gap, " "))
-			if ownership && (spaces >= 5 || strings.HasPrefix(gap[spaces:], "\t")) {
+			separator := gap[:len(gap)-len(strings.TrimLeft(gap, " \t"))]
+			content = width
+			for _, ch := range separator {
+				if ch == '\t' {
+					content += 4 - content%4
+				} else {
+					content++
+				}
+			}
+			includeItem = content-width < 5
+			if !admission && !includeItem {
 				return nil
 			}
-			content = width + spaces
+			if ownership && strings.ContainsRune(separator, '\t') {
+				return nil
+			}
+			if (includeItem || strings.TrimSpace(gap) == "") && !strings.ContainsFunc(gap, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+				return nil
+			}
 			kind := m[3]
 			if m[1] != "" {
 				if m[1] != strconv.Itoa(items+1) {
@@ -68,7 +86,9 @@ func Parse(description string, ownership bool) []string {
 			}
 			style = kind
 			items++
-			criteria = append(criteria, strings.TrimSpace(listPrefix.ReplaceAllString(raw, "")))
+			if includeItem {
+				criteria = append(criteria, strings.TrimSpace(listPrefix.ReplaceAllString(raw, "")))
+			}
 		case marker:
 			return nil
 		case raw != strings.TrimLeft(raw, " \t"):
@@ -80,7 +100,9 @@ func Parse(description string, ownership bool) []string {
 			if expanded := strings.ReplaceAll(raw, "\t", "    "); ownership && len(expanded)-len(strings.TrimLeft(expanded, " ")) >= content+4 {
 				return nil
 			}
-			criteria[items-1] += " " + line
+			if includeItem {
+				criteria[len(criteria)-1] += " " + line
+			}
 		case items > 0:
 			// Unindented prose can continue a Markdown item. Do not transfer
 			// ownership based on a partial item.

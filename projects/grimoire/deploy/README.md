@@ -17,33 +17,46 @@ ci test -- //projects/grimoire/data:provisioning_test   # pin peers, keys and lo
 flowchart LR
   api[grimoire-api] -->|5432| db[(grimoire)]
   worker[grimoire-worker] -->|5432| db
-  api -->|3900, read key| private[grimoire-private]
+  api -->|3900, corpus read key, campaign readwrite key| private[grimoire-private]
+  api -->|3900, readwrite key| derivatives[grimoire-derivatives]
   worker -->|3900, readwrite key| private
   owner[grimoire-restore] -->|5432| db
   owner -->|5432| recovered[(grimoire-recovered)]
   owner -->|443, read key| r2[R2 grimoire/migration/]
   check[grimoire-migration-check] -->|443, read key| r2
+  copy[grimoire-object-copy] -->|443, read key| r2
+  copy -->|3900, readwrite key| private
   db -->|3900, WAL and base backups| backups[grimoire-backups]
   recovered -->|3900, read key| backups
 ```
 
-The four service accounts also have DNS to CoreDNS and nothing else. The
-restore and grants Jobs run as `grimoire-restore`. Both Garage buckets are
-private, and neither has a public mirror. The R2 peer is the exact host
+The five service accounts also have DNS to CoreDNS and nothing else. The
+restore and grants Jobs run as `grimoire-restore`. All Garage buckets are
+private, and none has a public mirror. The R2 peer is the exact host
 `7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`. Only the
-restore's `fetch` container and the migration check hold the R2 key. No
+restore's `fetch` container, the migration check and the object copy hold the
+R2 key. The object copy has its own Garage key and no database login. No
 identity has inference egress: the chart that configures an inference
 endpoint adds that exact peer to `grimoire-api` and `grimoire-worker`.
+
+Garage must reconcile both image claims before the API serves images. Import
+`grimoire-api-s3` into the API environment and import `grimoire-derivatives-s3`
+with the `envFrom` prefix `DERIVATIVES_`. Removing the derivatives claim leaves
+the protected Secret, Garage key, bucket and cached images in place.
+The image route returns 503 while a setting of either Secret is absent.
+The campaign API imports `grimoire-campaign-s3` in place of `grimoire-api-s3`.
+That key reads and writes `grimoire-private`, because the API writes DM
+handout uploads there.
 
 ## Inputs
 
 | Input | Where it comes from | Used for |
 | --- | --- | --- |
 | `grimoire-app` | The operator, at initdb | The owner login `grimoire_restore` |
-| `grimoire-api-login`, `grimoire-worker-login` | `grimoire-db-init` generates each password once | The runtime logins; the operator sets each role's password |
+| `grimoire-api-login`, `grimoire-worker-login`, `grimoire-corpus-login` | `grimoire-db-init` generates each password once | The runtime logins; the operator sets each role's password |
 | `grimoire-*-s3` | garage-init, from the claims in `storage.yaml` | One scoped Garage key for each user |
-| `grimoire-migration-r2` | 1Password item `grimoire-migration-r2`: an R2 API token with Object Read only on bucket `grimoire`, fields `access-key-id` and `secret-access-key` | The restore's fetch and the migration check |
-| A run under `migration/` in R2 bucket `grimoire` | The hub CronWorkflow `grimoire-migration-dump` ([HOME-484](https://factory-plan.jomcgi.dev/factory/issue/HOME-484)) | The restore and the migration check |
+| `grimoire-migration-r2` | 1Password item `grimoire-migration-r2`: an R2 API token with Object Read only on bucket `grimoire`, fields `access-key-id` and `secret-access-key` | The restore's fetch, the migration check and the object copy |
+| A run under `migration/` in R2 bucket `grimoire` | The hub CronWorkflow `grimoire-migration-dump` ([HOME-484](https://factory-plan.jomcgi.dev/factory/issue/HOME-484)) | The restore, the migration check and the object copy |
 
 ## The hub migration run
 
@@ -97,7 +110,8 @@ The `grimoire-db-grants` PostSync Job runs
 [grants.sql](../data/resources/grants.sql) as
 `grimoire_restore` after every sync. The runtime logins read and write rows
 and call `nextval`. They cannot call `setval`, own nothing and cannot create
-objects. The Job replaces a grant made by hand, so change a grant in
+objects. `grimoire_corpus`, the corpus read service's login, has SELECT on
+tables and nothing else. The Job replaces a grant made by hand, so change a grant in
 `grants.sql`.
 
 ### Restore a dump
@@ -141,9 +155,43 @@ flowchart LR
    the run ends.
 
 restore.sh compares the inventories after the commit, so a mismatch leaves
-the restored tables. On a live hub, a sequence line can differ: a writer can
-draw a value between the dump and the inventory, and sequences are outside
-the snapshot. The final transfer runs with the hub writers closed.
+the restored tables. The comparison leaves out the pgvector version line,
+because the version check accepts a later patch.
+
+### Copy the objects
+
+The CronJob `grimoire-object-copy`
+([object-copy-cronjob.yaml](object-copy-cronjob.yaml)) copies each
+`objects/<key>` of the newest complete run to `<key>` in the Garage bucket
+`grimoire-private`. The hub is retired, so the run in R2 is the only other
+copy. The CronJob is suspended, so a sync starts nothing.
+
+```mermaid
+flowchart LR
+  create[kubectl create job] --> list[SHA256SUMS lists every object of the run]
+  list --> copy[copy objects/ to grimoire-private]
+  copy --> check[read each copy back and compare its SHA-256]
+  check --> done[log line with the object count]
+```
+
+1. Start a copy and follow its log:
+
+   ```sh
+   job=grimoire-object-copy-$(date -u +%Y%m%d%H%M%S)
+   kubectl -n grimoire create job "$job" --from=cronjob/grimoire-object-copy
+   kubectl -n grimoire logs -f "job/$job"
+   kubectl -n grimoire wait "job/$job" --for=condition=Complete --timeout=6h
+   ```
+
+2. Read the log lines `run migration/<run id>` and `run migration/<run id>:
+   N objects in grimoire-private match SHA256SUMS`. N is the count of
+   `objects/` lines in the run's `SHA256SUMS`.
+
+A missing object or a wrong digest fails the Job, and the log names each key.
+The log holds keys and counts only. A second run copies only an object that
+is missing or differs, and it checks every object again. The copy deletes
+nothing: an object that a worker wrote under another key stays. An object
+that a worker changed under a hub key goes back to the hub's bytes.
 
 ### Restore a backup
 
@@ -172,6 +220,9 @@ The `grimoire` Cluster archives WAL to `s3://grimoire-backups/grimoire-v1`.
 | `no complete run under R2:grimoire/migration/` | No hub run has written `SHA256SUMS` | Start a hub run and wait for it to succeed |
 | `fetch` fails with `AccessDenied` or `CreateContainerConfigError` | Secret `grimoire-migration-r2` is missing or its token cannot read bucket `grimoire` | Check the `grimoire-migration-r2` OnePasswordItem status and the token's bucket scope |
 | `sha256sum` reports `FAILED` in `fetch` | An input differs from the run's `SHA256SUMS` | Run the migration check, then start a new hub run |
+| `the run holds F objects and SHA256SUMS lists L` | The run's `objects/` prefix and its `SHA256SUMS` differ | Run the migration check. Nothing was copied |
+| The copy logs `AccessDenied` or `Forbidden` for `GARAGE` | garage-init has not filled `grimoire-object-copy-s3`, or its key cannot write `grimoire-private` | Check CronJob `garage/garage-bootstrap`, then start the copy again |
+| After the copy, the log names a key with `file not in` or a hash error | Garage lacks that object, or its bytes differ from `SHA256SUMS` | Start the copy again. If the key fails again, run the migration check |
 | `differs from the source inventory` | The restored rows, sequences, indexes or keys differ from the hub's | Read the listed lines. Sequence lines alone come from writes during the hub run |
 | `NOT VALID foreign keys in the dump` | The source has a foreign key that was never validated | Fix the orphan rows, run `ALTER TABLE ... VALIDATE CONSTRAINT` on the source, then dump again |
-| `cmp` reports that the metadata files differ | The target's pgvector version or schema differs from the source | Change the operator's pgvector image to match the source |
+| `pgvector ... differs from the source's` | The target's pgvector schema differs, or its version is older or on another minor version than the source | Change the operator's pgvector image to the source's minor version, at the same or a later patch |

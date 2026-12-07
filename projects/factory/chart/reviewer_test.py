@@ -2060,3 +2060,112 @@ def test_empty_role_policy_keeps_configmap_key(tmp_path: Path) -> None:
             and d["metadata"]["name"] == f"factory-{service}"
         )
         assert config[f"{role}.acceptance.txt"] == ""
+
+
+def test_shared_push_binding_matches_reviewed_discovery():
+    import runpy
+
+    files = _CHART / "files"
+    candidate = runpy.run_path(str(files / "discovery_candidate.py"))["candidate"]
+    docs = render_chart(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+        ]
+    )
+    digest, (harness, policy, agent), pins = candidate(docs)
+    receipt = json.loads((files / "push-discovery.json").read_text())
+    assert digest == receipt["binding"]
+    promotion = os.environ.get("FACTORY_DISCOVERY_PROMOTION") == "1"
+    if "baseline" in receipt:
+        # The pre-existing guarded deployment predates operator receipts.
+        assert (
+            digest == "77c37df2c421471f7416dc328f7ed77e44c8306f0af0b90f5a2d6edc630f144b"
+        )
+        if promotion:
+            assert pins == [
+                "ghcr.io/jomcgi/homelab/projects/factory/push-guard@sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506",
+                [
+                    "--index-sha256",
+                    "ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed",
+                ],
+            ]
+        assert receipt["baseline"] == "332b3c018410dc4574da942da26aec8d12456f0b"
+    else:
+        subprocess.run(
+            [
+                os.environ.get("NODE_BIN", "node"),
+                str(files / "verify-discovery.mjs"),
+                str(files / "push-discovery.pem"),
+                str(files / "push-discovery.json"),
+                str(files / "push-discovery.sig"),
+            ],
+            check=True,
+        )
+        assert receipt["probes"] == {
+            "receive-pack-discovery": "passed",
+            "guarded-write": "passed",
+        }
+        revisions = receipt["revisions"]
+        if promotion:
+            assert pins == [revisions["image"], ["--index-sha256", revisions["index"]]]
+        assert all(
+            revisions.get(key)
+            for key in ("receiver", "gateway", "config", "image", "index")
+        )
+    assert harness["metadata"]["name"] == agent["spec"]["harnessRef"]["name"]
+    assert {"name": policy["metadata"]["name"]} in agent["spec"]["egressPolicyRefs"]
+    for doc in docs:
+        meta = doc["metadata"]
+        if meta.get("namespace") != "factory-r-homelab":
+            continue
+        if doc["kind"] == "Agent":
+            shared = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"]
+            for ref in ("harnessRef", "egressPolicyRefs"):
+                assert doc["spec"][ref] == shared[ref]
+        if doc["kind"] == "Agent" or (doc["kind"], meta["name"]) in {
+            ("Harness", "codex"),
+            ("EgressPolicy", "github-git"),
+        }:
+            assert meta["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
+        assert not (doc["kind"] == "Job" and meta["name"].startswith("push-discovery-"))
+
+
+def test_discovery_signature_binds_receipt_bytes(tmp_path):
+    node = (
+        str(Path(os.environ["NODE_BIN"]).resolve())
+        if "NODE_BIN" in os.environ
+        else "node"
+    )
+    subprocess.run(
+        [
+            node,
+            "--input-type=module",
+            "-e",
+            """
+import {generateKeyPairSync, sign} from 'node:crypto';
+import {writeFileSync} from 'node:fs';
+const {publicKey, privateKey} = generateKeyPairSync('ed25519');
+writeFileSync('key', publicKey.export({type:'spki',format:'pem'}));
+writeFileSync('receipt', 'probe result');
+writeFileSync('signature', sign(null, Buffer.from('probe result'), privateKey).toString('base64'));
+""",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    # The Bazel tool path is relative to the runfiles workspace.
+    command = [
+        node,
+        str(_CHART / "files/verify-discovery.mjs"),
+        *(str(tmp_path / f) for f in ("key", "receipt", "signature")),
+    ]
+    subprocess.run(command, check=True)
+    (tmp_path / "receipt").write_text("changed probe result")
+    assert subprocess.run(command, capture_output=True).returncode != 0

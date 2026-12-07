@@ -29,6 +29,12 @@ delivery, not activation, and file no follow-up:
   rollout, with or without a switch. For a backfill or a default-off flag,
   record the action, who performs it, its precondition and the check afterward.
 
+The coder brief says the same: a coder does not hold for live state or a
+rollout that it cannot reach. It pushes the code and names the live step in
+the trailer. It holds with `outside-state` only when the issue needs no code
+change. On 2026-12-05, 27 of 46 held work items were `outside-state` holds,
+and Joe chose this rule in session.
+
 A backfill trailer tracks required work. To stage a goal criterion on the
 strength of the trailer, the reviewer still requires a default-off switch.
 

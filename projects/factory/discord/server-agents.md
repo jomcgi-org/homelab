@@ -1734,7 +1734,7 @@ Each decision names the rule that needs Joe.
 | Recall as a tool | HOME-915, "Recall as a tool" | Bind the bank to the session at the gateway; one Agent per server; bind now with the prompt rule only |
 | Private channels in recall (follow-up) | HOME-904 | Tag non-public channels at ingest and leave them out of server-wide recall; keep server-wide recall as decided |
 | Session scope | HOME-162 rule 4 | One session per server; one session per channel (one actor each) |
-| First server | HOME-905 scope | homelab only; homelab and Loom together |
+| First server | HOME-905 scope | homelab only; homelab and a second server together |
 
 ## Hermes facts
 

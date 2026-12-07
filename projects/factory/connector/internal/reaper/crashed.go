@@ -8,8 +8,9 @@ import (
 
 // Substrate ActorState values (ateapi.v1).
 const (
-	StateRunning = 2
-	StateCrashed = 5
+	StateRunning   = 2
+	StateSuspended = 4
+	StateCrashed   = 5
 )
 
 // CrashedActor reads one Substrate actor row: its atespace and whether its
