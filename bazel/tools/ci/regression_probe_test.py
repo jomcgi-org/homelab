@@ -124,13 +124,16 @@ def test_go_output_from_other_test_cannot_supply_pass(tmp_path, monkeypatch):
     included = (
         b'{"ImportPath":"example.org/sample/pkg","TestGoFiles":["sample_test.go"]}'
     )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(
-            args, 0, included if "list" in args[0] else "\n".join(events).encode()
-        ),
-    )
+
+    def launch(args, **kwargs):
+        go_args = args[args.index("go") + 1 :]
+        if go_args[0] == "list":
+            return subprocess.CompletedProcess(args, 0, included)
+        assert go_args[0] == "test"
+        assert go_args[-3:] == ["-run", "^TestSelected$", "./pkg"]
+        return subprocess.CompletedProcess(args, 0, "\n".join(events).encode())
+
+    monkeypatch.setattr(subprocess, "run", launch)
     assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "unverified"
     events.append(
         '{"Action":"pass","Package":"example.org/sample/pkg","Test":"TestSelected"}'
