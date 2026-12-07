@@ -74,6 +74,7 @@ py_test(
     ],
     deps = [
         ":grimoire",
+        "//projects/grimoire/api/grimoire/testing",
         "@pip//fastapi",
         "@pip//httpx",
         "@pip//pytest",
