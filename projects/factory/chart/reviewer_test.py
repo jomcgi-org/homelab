@@ -1653,6 +1653,7 @@ def test_custom_namespaces_multiple_repositories_and_policy_overrides() -> None:
         _TWO_REPOSITORIES
         + [
             "reviewer.bindings.homelab.namespace=custom-review",
+            "reviewer.bindings.homelab.regressionAppId=123",
             "reviewer.bindings.homelab.requiredChecks[0].name=pr-checks",
             "reviewer.bindings.homelab.requiredChecks[0].statusCreator=buildbuddy-io[bot]",
             "reviewer.bindings.homelab.enqueueAuthors=[]",
@@ -1665,6 +1666,7 @@ def test_custom_namespaces_multiple_repositories_and_policy_overrides() -> None:
     first, second = config["bindings"]
     assert first["kagentNamespace"] == "custom-review"
     assert first["enqueueAuthors"] == []
+    assert first["regressionAppId"] == 123
     assert first["requiredChecks"] == [
         {"name": "pr-checks", "statusCreator": "buildbuddy-io[bot]"}
     ]

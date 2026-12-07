@@ -287,7 +287,6 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		restoreExposures(r, in.prior)
-		in.regression.apply(r)
 		validateSuggestions(r, b, in)
 		findings, verdict := codeReviewResult(r, in.prior.Previous(), b.ItsaplanProject)
 		recordFindings(code, findings)
@@ -366,6 +365,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		decisions.Carried = in.prior.Decisions
 		recordFindings(trace.SpanFromContext(ctx), r.Findings)
 		a := AssessDecided(r, prior, decisions)
+		in.regression.apply(&a)
 		a.Earlier, a.EarlierPartial = decisions.Revalidate(in.prior.Cleared), !in.prior.ClearedComplete()
 		a.Later = in.priorHead != "" && in.priorHead != pr.HeadSHA
 		capped := e.reviewCap(ctx, b, pr, l)

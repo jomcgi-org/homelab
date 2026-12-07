@@ -1,0 +1,7 @@
+invariants:
+- id: CI-REGRESSION-1
+  statement: The comparison runs at most one selected case and applies the head test patch to the merge base before attributing outcomes to that case.
+  mechanism:
+  - bazel/tools/ci/regression_probe.py
+  test: //bazel/tools/ci:regression_probe_test
+  state: live
