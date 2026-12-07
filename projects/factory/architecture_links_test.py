@@ -14,6 +14,12 @@ import pytest
         "Factory front page",
         "GitHub webhook receiver",
         "Arbiter first on coder holds",
+        "Control centre design",
+        "Authenticate before storing",
+        "State and wakeups",
+        "Reviewer wakeups",
+        "Connector wakeups",
+        "Routing and recovery",
     ],
 )
 def test_section_links_to_its_guide(section):
@@ -27,5 +33,17 @@ def test_section_links_to_its_guide(section):
     path, _, anchor = target.partition("#")
     guide = (overview.parent / path).read_text()
     assert re.search(rf"(?m)^#+ {re.escape(section)}$", guide)
-    if section == "Arbiter first on coder holds":
-        assert anchor == "arbiter-first-on-coder-holds"
+    if not guide.startswith(f"# {section}\n"):
+        assert anchor == section.lower().replace(" ", "-")
+
+
+def test_overview_has_no_line_limit_exemption():
+    overview = Path("projects/factory/ARCHITECTURE.md")
+    exemptions = Path("bazel/tools/format/document_bundles/exemptions.txt")
+    assert len(overview.read_text().splitlines()) <= 600
+    assert f"{overview}: max_lines:" not in exemptions.read_text()
+
+
+def test_connector_bookmark():
+    overview = Path("projects/factory/ARCHITECTURE.md").read_text()
+    assert '<a id="connector"></a>' in overview

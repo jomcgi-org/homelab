@@ -28,6 +28,7 @@ py_test(
         "ARCHITECTURE.md",
         "design-findings.md",
         "github-receiver/webhook-delivery.md",
+        "//bazel/tools/format/document_bundles:exemptions.txt",
         "//projects/factory-landing:front-page.md",
         "//projects/factory/reviewer:merge-authority.md",
     ],

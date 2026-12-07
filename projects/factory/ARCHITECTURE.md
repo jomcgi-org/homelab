@@ -313,6 +313,8 @@ The connector uses separate identities to claim coding work and coordinate issue
 
 ## Findings that shape the design
 
+<a id="connector"></a>
+
 The findings distinguish verified observations from inferences. See [Findings that shape the design](design-findings.md). See also the [connector architecture](connector/ARCHITECTURE.md).
 
 ## Credential broker
@@ -407,6 +409,10 @@ the connector and its repository access from the review broker.
 
 The front page shows Needs you, In flight, Shipped recently and tool links. See [Factory front page](../factory-landing/front-page.md).
 
+#### Control centre design
+
+See [Control centre design](../factory-landing/front-page.md#control-centre-design).
+
 ### Authentication
 
 **Live in the edge configuration.** Envoy checks operator group membership
@@ -426,6 +432,26 @@ See the [arbiter contract](reviewer/merge-authority.md#arbiter-first-on-coder-ho
 ## GitHub webhook receiver
 
 The receiver authenticates deliveries before storing them and waking consumers. See [GitHub webhook receiver](github-receiver/webhook-delivery.md).
+
+### Authenticate before storing
+
+See [Authenticate before storing](github-receiver/webhook-delivery.md#authenticate-before-storing).
+
+### State and wakeups
+
+See [State and wakeups](github-receiver/webhook-delivery.md#state-and-wakeups).
+
+### Reviewer wakeups
+
+See [Reviewer wakeups](github-receiver/webhook-delivery.md#reviewer-wakeups).
+
+### Connector wakeups
+
+See [Connector wakeups](github-receiver/webhook-delivery.md#connector-wakeups).
+
+### Routing and recovery
+
+See [Routing and recovery](github-receiver/webhook-delivery.md#routing-and-recovery).
 
 ## Direction
 
