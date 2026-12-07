@@ -37,7 +37,16 @@ const maxUsageEvent = 32 << 20
 type tokenObserver struct {
 	providerFailed           bool
 	traceOnly                bool
+	claude                   bool
 	claudeSpan               trace.Span
+	claudeModel              string
+	claudeID                 string
+	claudeTier               string
+	claudeInput              int64
+	claudeCached             int64
+	claudeOutput             int64
+	claudeHasInput           bool
+	claudeHasOutput          bool
 	sse                      bool
 	line, data               []byte
 	claudeKey, claudeCapture bool
@@ -63,8 +72,8 @@ func (o *tokenObserver) write(p []byte) {
 		return
 	}
 	limit := maxUsageEvent
-	if o.claudeSpan != nil {
-		// Claude observes usage for tracing on up to 64 concurrent streams.
+	if o.claude {
+		// Claude observes usage on up to 64 concurrent streams.
 		limit = 64 << 10
 	}
 	if !o.sse && !o.sniffed {
@@ -77,7 +86,7 @@ func (o *tokenObserver) write(p []byte) {
 			break
 		}
 	}
-	if !o.sse && o.claudeSpan != nil {
+	if !o.sse && o.claude {
 		o.writeClaudeJSON(p, limit)
 		return
 	}
@@ -142,7 +151,7 @@ func (o *tokenObserver) write(p []byte) {
 		// Even an oversized event must end at its own blank line so the
 		// next completion can be observed.
 		if o.lineBytes == 0 || o.lineBytes == 1 && o.lastByte == '\r' {
-			if o.event == "error" || (o.claudeSpan == nil && o.event == "response.failed") {
+			if o.event == "error" || (!o.claude && o.event == "response.failed") {
 				o.providerFailed = true
 			}
 			if !o.overflow {
@@ -150,7 +159,11 @@ func (o *tokenObserver) write(p []byte) {
 			} else {
 				// An oversized event still counts, named by its event: field.
 				o.events++
-				o.lastType = eventName(o.event)
+				if o.claude {
+					o.lastType = claudeEventName(o.event)
+				} else {
+					o.lastType = eventName(o.event)
+				}
 			}
 			o.data, o.event, o.overflow = nil, "", false
 		} else if !o.overflow {
@@ -171,8 +184,8 @@ func (o *tokenObserver) write(p []byte) {
 	}
 }
 
-// Retain only a top-level usage or count_tokens member. Depth and string
-// state span writes, so skipped content can be arbitrarily large.
+// Retain only top-level id, model, usage or count_tokens members. Depth and
+// string state span writes, so skipped content can be arbitrarily large.
 func (o *tokenObserver) writeClaudeJSON(p []byte, limit int) {
 	for _, c := range p {
 		if !o.jsonString && o.jsonDepth == 1 && (c == ',' || c == '}') {
@@ -182,9 +195,12 @@ func (o *tokenObserver) writeClaudeJSON(p []byte, limit int) {
 			o.data = nil
 			o.claudeCapture = false
 			o.claudeKey = c == ','
+			if c == '}' {
+				o.emitClaudeUsage()
+			}
 		} else if o.claudeKey && !o.jsonString && c == ':' {
 			var key string
-			if json.Unmarshal(o.data, &key) == nil && (key == "usage" || key == "input_tokens") {
+			if json.Unmarshal(o.data, &key) == nil && (key == "id" || key == "model" || key == "usage" || key == "input_tokens") {
 				o.claudeCapture = true
 				o.data = append(append([]byte{'{'}, o.data...), ':')
 			} else {
@@ -228,51 +244,130 @@ func (o *tokenObserver) writeClaudeJSON(p []byte, limit int) {
 }
 
 func (o *tokenObserver) finish() {
-	if !o.sse && o.claudeSpan == nil && !o.overflow {
+	if o.claude {
+		o.emitClaudeUsage()
+		return
+	}
+	if !o.sse && !o.overflow {
 		o.parse(o.data, false)
 	}
+}
+
+func (o *tokenObserver) emitClaudeUsage() {
+	if o.recorded || o.onUsage == nil || o.claudeID == "" || !o.claudeHasInput || !o.claudeHasOutput {
+		return
+	}
+	u := TokenUsage{
+		ResponseID:  o.claudeID,
+		Input:       o.claudeInput,
+		CachedInput: o.claudeCached,
+		Output:      o.claudeOutput,
+		Model:       o.claudeModel,
+		ServiceTier: o.claudeTier,
+	}
+	if u.Input < 0 || u.Output < 0 || u.CachedInput < 0 || u.CachedInput > u.Input {
+		return
+	}
+	o.recorded = true
+	o.onUsage(u)
 }
 
 func (o *tokenObserver) parse(data []byte, sse bool) {
 	if o.recorded {
 		return
 	}
-	if o.claudeSpan != nil {
-		// Messages streams report input at message_start and cumulative output at message_delta.
+	if o.claude {
+		// Messages streams report id, model and input at message_start,
+		// cumulative output at message_delta, and end at message_stop.
 		type usage struct {
-			Input    *int64 `json:"input_tokens"`
-			Cached   *int64 `json:"cache_read_input_tokens"`
-			Output   *int64 `json:"output_tokens"`
-			Creation int64  `json:"cache_creation_input_tokens"`
+			Input       *int64 `json:"input_tokens"`
+			Cached      *int64 `json:"cache_read_input_tokens"`
+			Output      *int64 `json:"output_tokens"`
+			Creation    int64  `json:"cache_creation_input_tokens"`
+			ServiceTier string `json:"service_tier"`
 		}
 		var msg struct {
-			Usage   usage
-			Message struct{ Usage usage }
-			Type    string
-			Input   *int64 `json:"input_tokens"`
+			ID      string `json:"id"`
+			Model   string `json:"model"`
+			Usage   usage  `json:"usage"`
+			Message struct {
+				ID    string `json:"id"`
+				Model string `json:"model"`
+				Usage usage  `json:"usage"`
+			} `json:"message"`
+			Type  string `json:"type"`
+			Input *int64 `json:"input_tokens"`
 		}
-		if json.Unmarshal(data, &msg) != nil {
+		if sse && len(data) == 0 && o.event == "" {
 			return
 		}
-		if sse && msg.Type == "error" {
-			o.providerFailed = true
+		if json.Unmarshal(data, &msg) != nil {
+			if sse {
+				o.events++
+				o.lastType = claudeEventName(o.event)
+			}
+			return
+		}
+		if sse {
+			o.events++
+			eventType := msg.Type
+			if eventType == "" {
+				eventType = o.event
+			}
+			o.lastType = claudeEventName(eventType)
+			if eventType == "error" {
+				o.providerFailed = true
+			}
+			if eventType == "message_stop" {
+				o.emitClaudeUsage()
+				return
+			}
+		}
+		if msg.ID != "" {
+			o.claudeID = msg.ID
+		}
+		if msg.Model != "" {
+			o.claudeModel = msg.Model
 		}
 		u := msg.Usage
 		if msg.Type == "message_start" {
+			if msg.Message.ID != "" {
+				o.claudeID = msg.Message.ID
+			}
+			if msg.Message.Model != "" {
+				o.claudeModel = msg.Message.Model
+			}
 			u = msg.Message.Usage
 		}
 		if msg.Input != nil {
 			u.Input = msg.Input
+		}
+		if u.ServiceTier != "" {
+			o.claudeTier = u.ServiceTier
 		}
 		if u.Input != nil {
 			cached := int64(0)
 			if u.Cached != nil {
 				cached = *u.Cached
 			}
-			o.claudeSpan.SetAttributes(attribute.Int64("gen_ai.usage.input_tokens", *u.Input+cached+u.Creation), attribute.Int64("gen_ai.usage.cache_read.input_tokens", cached))
+			if *u.Input >= 0 && cached >= 0 && u.Creation >= 0 {
+				totalInput := *u.Input + cached + u.Creation
+				o.claudeInput = totalInput
+				o.claudeCached = cached
+				o.claudeHasInput = true
+				if o.claudeSpan != nil {
+					o.claudeSpan.SetAttributes(attribute.Int64("gen_ai.usage.input_tokens", totalInput), attribute.Int64("gen_ai.usage.cache_read.input_tokens", cached))
+				}
+			}
 		}
 		if u.Output != nil {
-			o.claudeSpan.SetAttributes(attribute.Int64("gen_ai.usage.output_tokens", *u.Output))
+			if *u.Output >= 0 {
+				o.claudeOutput = *u.Output
+				o.claudeHasOutput = true
+				if o.claudeSpan != nil {
+					o.claudeSpan.SetAttributes(attribute.Int64("gen_ai.usage.output_tokens", *u.Output))
+				}
+			}
 		}
 		return
 	}
@@ -372,6 +467,59 @@ func (rl *Relay) observeTokens(ctx context.Context, id actorjwt.Identity) *token
 	}}
 }
 
+func (c *Claude) observeTokens(ctx context.Context, id actorjwt.Identity, model string) *tokenObserver {
+	span := trace.SpanFromContext(ctx)
+	var fallback *tokenObserver
+	if span.IsRecording() {
+		fallback = &tokenObserver{claude: true, claudeSpan: span, claudeModel: model, traceOnly: true}
+	}
+	if c.TokenUsage == nil {
+		return fallback
+	}
+	// Request cancellation must not discard a completion already read.
+	ctx = context.WithoutCancel(ctx)
+	start, cancel := context.WithTimeout(ctx, 5*time.Second)
+	call, err := c.TokenUsage.Begin(start, id)
+	cancel()
+	if err != nil {
+		span.AddEvent("claude token accounting start failed")
+		span.SetStatus(codes.Error, "token_accounting_start_failed")
+		logUntraced(span, c.Logger, slog.LevelWarn, "claude token accounting start failed")
+		if c.Metrics != nil {
+			c.Metrics.ClaudeTokenAccounting.WithLabelValues("start_error").Inc()
+		}
+		return fallback
+	}
+	if call == 0 {
+		return fallback
+	}
+	var claudeSpan trace.Span
+	if span.IsRecording() {
+		claudeSpan = span
+	}
+	return &tokenObserver{
+		claude:      true,
+		claudeSpan:  claudeSpan,
+		claudeModel: model,
+		onUsage: func(u TokenUsage) {
+			write, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if err := c.TokenUsage.Complete(write, call, u); err != nil {
+				span.AddEvent("claude token accounting write failed", trace.WithAttributes(attribute.Int64("call", call)))
+				span.SetStatus(codes.Error, "token_accounting_write_failed")
+				logUntraced(span, c.Logger, slog.LevelWarn, "claude token accounting write failed", "call", call)
+				if c.Metrics != nil {
+					c.Metrics.ClaudeTokenAccounting.WithLabelValues("write_error").Inc()
+				}
+				return
+			}
+			if c.Metrics != nil {
+				c.Metrics.ClaudeTokenAccounting.WithLabelValues("recorded").Inc()
+			}
+		},
+	}
+}
+
 // responseEvents are the Responses API stream event types the missing-usage
 // log may name. Any other value, which the body controls, logs as "other",
 // so the log never carries provider text or credentials.
@@ -397,6 +545,25 @@ func eventName(s string) string {
 	case s == "":
 		return ""
 	case responseEvents[s]:
+		return s
+	default:
+		return "other"
+	}
+}
+
+// claudeEvents are the Anthropic Messages API SSE event types the missing-usage
+// log may name. Any other value logs as "other".
+var claudeEvents = map[string]bool{
+	"error": true, "ping": true,
+	"message_start": true, "message_delta": true, "message_stop": true,
+	"content_block_start": true, "content_block_delta": true, "content_block_stop": true,
+}
+
+func claudeEventName(s string) string {
+	switch {
+	case s == "":
+		return ""
+	case claudeEvents[s]:
 		return s
 	default:
 		return "other"

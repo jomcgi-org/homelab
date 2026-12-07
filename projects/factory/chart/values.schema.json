@@ -533,6 +533,16 @@
                   }
                 }
               }
+            },
+            "shedOnWarningAtespaces": {
+              "description": "Atespaces whose Claude calls are refused with 429 while Anthropic reports allowed_warning.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              }
             }
           }
         },

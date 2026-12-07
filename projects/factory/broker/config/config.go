@@ -101,13 +101,14 @@ type Codex struct {
 // Claude configures the optional subscription relay for Claude Code clients.
 // Provider credentials are read only from the broker's mounted Secret.
 type Claude struct {
-	Enabled               bool                `json:"enabled"`
-	APIKeyMode            bool                `json:"apiKeyMode,omitempty"`
-	TokenFile             string              `json:"tokenFile"`
-	ModelAllowlist        map[string][]string `json:"modelAllowlist"`
-	MaxRequestBytes       int64               `json:"maxRequestBytes"`
-	MaxConcurrentRequests int                 `json:"maxConcurrentRequests"`
-	StreamIdleTimeout     Duration            `json:"streamIdleTimeout"`
+	Enabled                bool                `json:"enabled"`
+	APIKeyMode             bool                `json:"apiKeyMode,omitempty"`
+	TokenFile              string              `json:"tokenFile"`
+	ModelAllowlist         map[string][]string `json:"modelAllowlist"`
+	ShedOnWarningAtespaces []string            `json:"shedOnWarningAtespaces,omitempty"`
+	MaxRequestBytes        int64               `json:"maxRequestBytes"`
+	MaxConcurrentRequests  int                 `json:"maxConcurrentRequests"`
+	StreamIdleTimeout      Duration            `json:"streamIdleTimeout"`
 }
 
 type ActorJWT struct {
@@ -413,6 +414,11 @@ func (c Config) Validate() error {
 				if model == "" || strings.ContainsAny(model, "*? \t\r\n") {
 					errs = append(errs, errors.New("claude.modelAllowlist models must be exact nonempty model IDs"))
 				}
+			}
+		}
+		for _, atespace := range c.Claude.ShedOnWarningAtespaces {
+			if atespace == "" || strings.ContainsAny(atespace, "/*? \t\r\n") {
+				errs = append(errs, fmt.Errorf("claude.shedOnWarningAtespaces %q must be an exact nonempty atespace name", atespace))
 			}
 		}
 	}

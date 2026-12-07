@@ -5,19 +5,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -620,5 +624,294 @@ func TestClaudeAPIKeyMode(t *testing.T) {
 	h.ServeHTTP(rec, r)
 	if rec.Code != http.StatusOK || h.calls.Load() != 1 {
 		t.Fatal("request did not reach upstream")
+	}
+}
+
+type claudeTokenSink struct {
+	mu          sync.Mutex
+	actors      []actorjwt.Identity
+	usage       []TokenUsage
+	calls       []int64
+	beginErr    error
+	completeErr error
+	onComplete  func(TokenUsage)
+}
+
+func (s *claudeTokenSink) Begin(_ context.Context, id actorjwt.Identity) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.beginErr != nil {
+		return 0, s.beginErr
+	}
+	s.actors = append(s.actors, id)
+	return int64(len(s.actors)), nil
+}
+
+func (s *claudeTokenSink) Complete(_ context.Context, call int64, u TokenUsage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.completeErr != nil {
+		return s.completeErr
+	}
+	s.calls = append(s.calls, call)
+	s.usage = append(s.usage, u)
+	if s.onComplete != nil {
+		s.onComplete(u)
+	}
+	return nil
+}
+
+func TestClaudeRecordsTokenUsageForJSONAndSSE(t *testing.T) {
+	var respond func(http.ResponseWriter, *http.Request)
+	h := newClaudeHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		respond(w, r)
+	})
+	sink := &claudeTokenSink{}
+	h.TokenUsage = sink
+
+	// 1. SSE stream persists usage before forwarding message_stop to client.
+	persistedBeforeStop := false
+	const sseStart = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_sse_1\",\"model\":\"claude-opus-4-6\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":40,\"cache_creation_input_tokens\":10,\"output_tokens\":1,\"service_tier\":\"standard\"}}}\n\n"
+	const sseDelta = "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":25}}\n\n"
+	const sseStop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, sseStart+sseDelta+sseStop)
+	}
+	rec := httptest.NewRecorder()
+	sink.onComplete = func(TokenUsage) {
+		persistedBeforeStop = !strings.Contains(rec.Body.String(), "message_stop")
+	}
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	sink.onComplete = nil
+	if rec.Code != 200 || !persistedBeforeStop {
+		t.Fatalf("SSE status=%d persistedBeforeStop=%v", rec.Code, persistedBeforeStop)
+	}
+
+	// 2. SSE without message_stop still persists on EOF.
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_sse_eof\",\"model\":\"claude-opus-4-6\",\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n")
+		_, _ = io.WriteString(w, "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":9}}\n\n")
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	if rec.Code != 200 {
+		t.Fatalf("SSE EOF status=%d", rec.Code)
+	}
+
+	// 3. Non-streaming JSON with 128 KiB content preserves body and records usage.
+	largeJSON := `{"id":"msg_json_1","model":"claude-sonnet-4-6","content":[{"text":"` + strings.Repeat("x", 128<<10) + `"}],"usage":{"input_tokens":7,"cache_read_input_tokens":3,"cache_creation_input_tokens":2,"output_tokens":11,"service_tier":"priority"}}`
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, largeJSON)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	if rec.Code != 200 || rec.Body.String() != largeJSON {
+		t.Fatalf("JSON status=%d len=%d", rec.Code, rec.Body.Len())
+	}
+
+	// 4. count_tokens does not record a call or increment missing.
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"input_tokens":42}`)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages/count_tokens", claudeBody))
+	if rec.Code != 200 {
+		t.Fatalf("count_tokens status=%d", rec.Code)
+	}
+
+	// 5. Missing usage on 2xx increments missing metric.
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_no_usage"}`)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	if rec.Code != 200 {
+		t.Fatalf("missing usage status=%d", rec.Code)
+	}
+
+	// 6. Upstream 429 does not record usage or increment missing.
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"type":"error"}`)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	if rec.Code != 429 {
+		t.Fatalf("429 status=%d", rec.Code)
+	}
+
+	// 7. Begin and Complete failures do not break the response.
+	respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_err","model":"claude-test-model","usage":{"input_tokens":5,"output_tokens":2}}`)
+	}
+	sink.beginErr = errors.New("db down")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	if rec.Code != 200 {
+		t.Fatalf("begin error status=%d", rec.Code)
+	}
+	sink.beginErr = nil
+
+	sink.completeErr = errors.New("write failed")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, h.request(t, "/anthropic/v1/messages", claudeBody))
+	if rec.Code != 200 {
+		t.Fatalf("complete error status=%d", rec.Code)
+	}
+	sink.completeErr = nil
+
+	wantUsage := []TokenUsage{
+		{ResponseID: "msg_sse_1", Input: 150, CachedInput: 40, Output: 25, Model: "claude-opus-4-6", ServiceTier: "standard"},
+		{ResponseID: "msg_sse_eof", Input: 10, CachedInput: 0, Output: 9, Model: "claude-opus-4-6"},
+		{ResponseID: "msg_json_1", Input: 12, CachedInput: 3, Output: 11, Model: "claude-sonnet-4-6", ServiceTier: "priority"},
+	}
+	if !reflect.DeepEqual(sink.usage, wantUsage) || !reflect.DeepEqual(sink.calls, []int64{1, 2, 3}) {
+		t.Fatalf("recorded calls=%v usage=%+v, want %+v", sink.calls, sink.usage, wantUsage)
+	}
+	if len(sink.actors) != 6 {
+		t.Fatalf("Begin calls = %d, want 6 (excluding count_tokens and beginErr)", len(sink.actors))
+	}
+	for label, want := range map[string]float64{"recorded": 3, "missing": 1, "start_error": 1, "write_error": 1} {
+		if got := testutil.ToFloat64(h.Metrics.ClaudeTokenAccounting.WithLabelValues(label)); got != want {
+			t.Fatalf("metric outcome=%s got %v, want %v", label, got, want)
+		}
+	}
+}
+
+func TestClaudeTokenObserverChunkBoundaries(t *testing.T) {
+	sse := "event: message_start\r\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_c1\",\"model\":\"claude-test\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":2,\"output_tokens\":1}}}\r\n\r\n" +
+		"event: message_delta\r\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\r\n\r\n" +
+		"event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n\r\n"
+	js := `{"id":"msg_c2","model":"claude-test","content":[{"text":"hello"}],"usage":{"input_tokens":5,"cache_read_input_tokens":2,"output_tokens":7}}`
+	for _, tc := range []struct {
+		name, body, id string
+		sse            bool
+	}{
+		{"sse", sse, "msg_c1", true},
+		{"json", js, "msg_c2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []TokenUsage
+			obs := &tokenObserver{claude: true, sse: tc.sse, onUsage: func(u TokenUsage) { got = append(got, u) }}
+			for i := 0; i < len(tc.body); i++ {
+				obs.write([]byte{tc.body[i]})
+			}
+			obs.finish()
+			want := []TokenUsage{{ResponseID: tc.id, Input: 7, CachedInput: 2, Output: 7, Model: "claude-test"}}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestClaudeShedsConfiguredAtespacesOnWarning(t *testing.T) {
+	now := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(2 * time.Hour)
+	var statusHeader string
+	var resetHeader string
+	h := newClaudeHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		if statusHeader != "" {
+			w.Header().Set("Anthropic-Ratelimit-Unified-Status", statusHeader)
+		}
+		if resetHeader != "" {
+			w.Header().Set("Anthropic-Ratelimit-Unified-Reset", resetHeader)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","usage":{"input_tokens":1,"output_tokens":1}}`)
+	})
+	h.Quota = quota.NewStore()
+	h.Now = func() time.Time { return now }
+	h.QuotaProbeInterval = 30 * time.Minute
+	h.ShedOnWarningAtespaces = []string{"factory-r-homelab-review"}
+	h.ModelAllowlist = map[string][]string{
+		"actor/factory-r-homelab-review/session-*":  {claudeModel},
+		"actor/factory-r-homelab-planner/session-*": {claudeModel},
+	}
+	reqFor := func(atespace string) *http.Request {
+		r := h.request(t, "/anthropic/v1/messages", claudeBody)
+		r.Header.Set("X-Api-Key", h.signer.Sign(t, fakes.ActorClaims(h.idp.URL, audience, atespace, "session-1", time.Now())))
+		return r
+	}
+	quotaStatus := func() QuotaStatus {
+		rec := httptest.NewRecorder()
+		ClaudeQuotaHandler(h.Quota).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/claude/quota", nil))
+		var s QuotaStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// Upstream enters allowed_warning with a reset timestamp.
+	statusHeader = "allowed_warning"
+	resetHeader = strconv.FormatInt(reset.Unix(), 10)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-planner"))
+	if rec.Code != 200 || h.calls.Load() != 1 {
+		t.Fatalf("seed warning call = %d, upstream=%d", rec.Code, h.calls.Load())
+	}
+	if qs := quotaStatus(); !qs.Warning || qs.Exhausted {
+		t.Fatalf("quota status during warning = %+v, want Warning=true Exhausted=false", qs)
+	}
+
+	// Configured bulk atespace is shed locally with 429 and no Retry-After.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-review"))
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 429 ||
+		body["factory_error"] != ErrClaudeQuotaWarning ||
+		body["resets_at"] != reset.Format(time.RFC3339) ||
+		rec.Header().Get("Retry-After") != "" ||
+		h.calls.Load() != 1 {
+		t.Fatalf("shed response = %d %s headers=%v calls=%d", rec.Code, rec.Body, rec.Header(), h.calls.Load())
+	}
+	if got := testutil.ToFloat64(h.Metrics.ClaudeRelayRequests.WithLabelValues("quota_shed", "4xx")); got != 1 {
+		t.Fatalf("quota_shed metric = %v, want 1", got)
+	}
+
+	// Non-shed atespace continues to pass through during warning.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-planner"))
+	if rec.Code != 200 || h.calls.Load() != 2 {
+		t.Fatalf("planner call during warning = %d, calls=%d", rec.Code, h.calls.Load())
+	}
+
+	// After QuotaProbeInterval, one probe from the shed atespace passes through;
+	// a second immediate request is shed again.
+	now = now.Add(30 * time.Minute)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-review"))
+	if rec.Code != 200 || h.calls.Load() != 3 {
+		t.Fatalf("probe call = %d, calls=%d", rec.Code, h.calls.Load())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-review"))
+	if rec.Code != 429 || h.calls.Load() != 3 {
+		t.Fatalf("post-probe shed = %d, calls=%d", rec.Code, h.calls.Load())
+	}
+
+	// Once the warning reset timestamp passes, shedding lifts; a clean 200 clears warning.
+	now = reset.Add(time.Second)
+	statusHeader = ""
+	resetHeader = ""
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-review"))
+	if rec.Code != 200 || h.calls.Load() != 4 {
+		t.Fatalf("post-reset call = %d, calls=%d", rec.Code, h.calls.Load())
+	}
+	if qs := quotaStatus(); qs.Warning || qs.Exhausted {
+		t.Fatalf("quota status after clean 200 = %+v, want Warning=false Exhausted=false", qs)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqFor("factory-r-homelab-review"))
+	if rec.Code != 200 || h.calls.Load() != 5 {
+		t.Fatalf("steady-state call after clear = %d, calls=%d", rec.Code, h.calls.Load())
 	}
 }

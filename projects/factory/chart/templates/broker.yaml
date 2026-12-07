@@ -99,6 +99,9 @@ gets no planner binding.
 {{- if $b.claude.apiKeyMode }}
 {{- $_ := set $config.claude "apiKeyMode" true }}
 {{- end }}
+{{- with $b.claude.shedOnWarningAtespaces }}
+{{- $_ := set $config.claude "shedOnWarningAtespaces" . }}
+{{- end }}
 {{- end }}
 {{- if $github }}
 {{- $_ := set $config.github "expectedAppId" (printf "%d" (int64 $b.githubApp.appId)) }}

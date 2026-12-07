@@ -241,6 +241,9 @@ broker:
     # Exact JWT subjects (actor/<atespace>/<actorName>) to exact model IDs.
     # Empty denies every actor. Configure only actors running Claude Code.
     modelAllowlist: {}
+    # Atespaces whose Claude calls are refused with 429 while Anthropic reports
+    # allowed_warning, reserving remaining quota for higher-priority callers.
+    shedOnWarningAtespaces: []
   # Settings passed to the broker's config file over its defaults
   # (projects/factory/broker/config).
   # Optional codex overrides include maxConcurrentRequestsPerActor and allowedModels.
