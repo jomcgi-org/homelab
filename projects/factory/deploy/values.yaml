@@ -58,13 +58,16 @@ broker:
       memory: 256Mi
     limits:
       memory: 1Gi
-  # Claude Code relay (HOME-232) for Bosun's research explorer only
-  # (discord.explorer, HOME-909). Each explorer run is a fresh session, so the
-  # allowlist names its session actors by wildcard (#8690). The planner moved
-  # to Codex on 2026-12-01 (agents.planner).
+  # Claude Code relay (HOME-232). Each session actor is allowlisted by wildcard
+  # (#8690). The scheduled planner and daily memory audit moved back to Claude
+  # on 2026-12-07 now that personal sessions moved off Claude quota.
   claude:
     enabled: true
     modelAllowlist:
+      actor/factory-r-homelab-planner/session-*:
+        - claude-opus-5-5
+      actor/factory-memory-audit/session-*:
+        - claude-opus-5-5
       actor/storyboard-agent/session-*:
         - claude-sonnet-5-5
       actor/discord-explorer/session-*:
@@ -263,15 +266,15 @@ agents:
       minReplicas: 1
       spare: 2
       maxReplicas: 32
-  # The scheduled planner (HOME-40) runs Codex through the broker's relay on
-  # gpt-6.2-astra, which the fork's Codex 0.169.1 has in its catalogue (Joe,
-  # 2026-12-01: use the Codex quota). With no planner.harnessImage it uses
-  # kagent's Codex harness image (kagent.config.harnessImages.codex). It stays
-  # at one worker: the connector runs one planner session at a time
+  # The scheduled planner (HOME-40) and daily memory audit run Claude Code
+  # through the broker's Claude relay on claude-opus-5-5 (2026-12-07: personal
+  # sessions moved off Claude quota, freeing the subscription grant for
+  # in-cluster planning). It uses planner.harnessImage below and stays at one
+  # worker: the connector runs one planner session at a time
   # (connector/planner.md, "Claim").
   planner:
-    harness: codex
-    model: gpt-6.2-astra
+    harness: claude
+    model: claude-opus-5-5
     # As agents.codex.egress.
     egress: [github-git, workers-ai]
   # The reviewer reads and never edits, so it needs no apply_patch. It runs
@@ -1183,18 +1186,15 @@ arbiter:
   workersAI: true
 
 # The scheduled planner (HOME-40): one read-only Agent in
-# factory-r-homelab-planner, started by itsaplan cron runs, on kagent's Codex
-# harness image (agents.planner).
+# factory-r-homelab-planner (and the isolated auditor in factory-memory-audit),
+# started by itsaplan cron runs on Claude Code (agents.planner).
 planner:
   enabled: true
-  # The private Codex+mandoline image built at 297369c50 (tag
-  # 2026.12.03.21.55.25-297369c50), on the same base as
-  # kagent.config.harnessImages.codex. It adds `mandoline` and
-  # factory-mandoline; the broker counts its calls as "planner" by atespace.
-  # The planner's GitHub token is read-only, so the read-write wrapper
-  # cannot publish anything. Joe asked for it on 2026-12-03 (HOME-1460). An
-  # empty value returns the planner to kagent's Codex harness image.
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:b6a207e5b1e05b345bfd0701fd537c687a6cc575c828f942f54934128135f341 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  # The Claude+mandoline harness image (same as intsecAudit, fable, and
+  # arbiter above): Claude Code pinned to kagent's controller version plus the
+  # read-only `mandoline` wrapper and `factory-mandoline`. The broker counts
+  # its calls as "planner" by atespace.
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The GitHub webhook receiver (HOME-1096): one plain repository webhook on
 # jomcgi-org/homelab, Joe's choice on 2026-12-03. It stays private: no public
