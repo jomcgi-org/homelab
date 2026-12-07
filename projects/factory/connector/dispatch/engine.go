@@ -2542,6 +2542,10 @@ func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem
 		if err := e.st.CompleteTask(ctx, tx, a.ID, state); err != nil {
 			return err
 		}
+		_, lesson := splitLesson(answer)
+		if err := e.queueCoderToolLessons(ctx, tx, wi, a, lesson); err != nil {
+			return err
+		}
 		// A rebase-only round on a held item keeps the hold it serves.
 		res, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULLIF($5,''),coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1 AND NOT `+store.HeldForPerson, wi.ID, class, watermark, e.cfg.Now(), holdExplanation(answer))
 		if err != nil {
@@ -2619,16 +2623,11 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 			if err := e.st.CompleteTask(ctx, tx, a.ID, state); err != nil {
 				return err
 			}
+			if err := e.queueCoderToolLessons(ctx, tx, wi, a, lesson); err != nil {
+				return err
+			}
 			if state == kagent.StateCompleted {
 				if err := saveLesson(ctx, tx, wi.ID, lesson); err != nil {
-					return err
-				}
-				repo := ""
-				if b := e.binding(wi.BindingName); b != nil {
-					repo = b.repo()
-				}
-				doc := fmt.Sprintf("tool-usage/coder/%s/a%d", wi.IssueKey, a.ID)
-				if err := e.queueToolLessons(ctx, tx, repo, doc, "coder", lesson, "issue:"+wi.IssueKey); err != nil {
 					return err
 				}
 				handled, err := e.assessmentVerdict(ctx, tx, wi, r, res.Output)
@@ -3303,6 +3302,8 @@ func (e *Engine) flushOutbox(ctx context.Context) error {
 							return aerr
 						}
 						e.log.ErrorContext(ctx, "abandoning outbox item failed", "outbox", it.ID, "kind", it.Kind, "error", aerr)
+					} else {
+						e.countToolDelivery(it, "dropped", "retry_exhausted")
 					}
 				} else {
 					backoff := min(time.Duration(1<<min(it.Tries, 10))*time.Second, 10*time.Minute)
