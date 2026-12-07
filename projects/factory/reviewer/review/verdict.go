@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -879,6 +880,13 @@ func reviewPassed(run *github.CheckRun, now time.Time) bool {
 		(st.Semgrep == nil || st.Semgrep.Verified && !st.Semgrep.NoReport)
 }
 
+const groupExpiryPrefix = "Invariant waiver expires at Unix time "
+
+type groupCheck struct {
+	conclusion string
+	expiry     int64
+}
+
 // mergeGroups posts the review check on each merge group commit, whose
 // required checks GitHub evaluates again: success when this poll read a
 // pass on the queued PR's head, failure when it read a non-pass. A group
@@ -892,17 +900,14 @@ func reviewPassed(run *github.CheckRun, now time.Time) bool {
 // conclusion and the next poll tries again (HOME-751, Joe's 2026-12-03
 // decision). A group with no posted check never passes on an unread state;
 // if no poll reads it, the queue's own check timeout removes it. A group
-// that already passed keeps its pass until the next readable poll.
+// that already passed keeps its pass until the next readable poll or its recorded waiver deadline.
 func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullRequest, reviews map[int]*github.CheckRun, unknown map[int]bool) {
-	if reviews == nil {
-		return // The PR listing failed: no review state was read.
-	}
 	stamp := make(map[int]queuePollPR, len(prs))
 	for _, pr := range prs {
 		run := reviews[pr.Number]
 		if prev, ok := b.queuePRs[pr.Number]; ok && unknown[pr.Number] && prev.head == pr.HeadSHA && prev.updated.Equal(pr.UpdatedAt) {
 			// An unread PR (say outside a focused tick) keeps its last stamp,
-			// so it alone does not force a queue read. It gets no conclusion.
+			// so it alone does not force a queue read.
 			stamp[pr.Number] = prev
 			continue
 		}
@@ -922,7 +927,9 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		b.queueRefreshAt = time.Time{}
 		if err != nil {
 			e.ghError(ctx, e.log.With("binding", b.Name, "repo", repo), b, "merge_queue", err)
-			return
+			// Cached groups may still have deadlines even when queue discovery fails.
+			entries = b.queueEntries
+			reviews = nil
 		}
 		confirmed := map[string]bool{}
 		for _, entry := range entries {
@@ -932,7 +939,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		}
 		// A ref change can race the GraphQL read. Retry discovery next poll
 		// unless both snapshots agree on the group commits.
-		if refErr == nil && maps.Equal(confirmed, heads) {
+		if err == nil && refErr == nil && maps.Equal(confirmed, heads) {
 			b.queueRefreshAt = now.Add(5 * time.Minute)
 			b.queuePRs, b.queueHeads, b.queueEntries = stamp, heads, entries
 		}
@@ -942,65 +949,82 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 	}
 	for _, en := range entries {
 		key := repo + "@" + en.HeadCommit
-		if en.HeadCommit == "" || e.groups[key] == ConclusionFailure {
+		if en.HeadCommit == "" || e.groups[key].conclusion == ConclusionFailure {
 			continue // a failed group cannot merge; GitHub removes it
 		}
 		l := e.log.With("binding", b.Name, "repo", repo, "pr", en.Number, "sha", en.PRHeadSHA, "merge_group", en.HeadCommit)
 		posted := e.groups[key]
-		if posted == "" {
+		if posted.conclusion == "" {
 			existing, err := e.reviewCheck(ctx, b, en.HeadCommit)
 			if err != nil {
 				continue
 			}
 			if existing != nil {
-				posted = ConclusionFailure
+				posted.conclusion = ConclusionFailure
 				if existing.Status == "completed" && existing.Conclusion == ConclusionSuccess {
-					posted = ConclusionSuccess
+					posted.conclusion = ConclusionSuccess
+					if raw, ok := strings.CutPrefix(existing.Text, groupExpiryPrefix); ok {
+						posted.expiry, _ = strconv.ParseInt(raw, 10, 64)
+					}
 				}
 				e.groups[key] = posted
-				if posted == ConclusionFailure {
+				if posted.conclusion == ConclusionFailure {
 					continue
 				}
 			}
 		}
-		if unknown[en.Number] {
+		now := e.cfg.Now().UTC()
+		unread := reviews == nil || unknown[en.Number]
+		expired := posted.expiry != 0 && now.Unix() >= posted.expiry
+		if unread && !expired {
 			l.DebugContext(ctx, "merge group check deferred: the queued PR's review state is unread this poll")
 			continue
 		}
 		review := reviews[en.Number] // Only this poll can authorize the queued head.
-		now := e.cfg.Now().UTC()
-		passed := reviewPassed(review, now) && review.HeadSHA == en.PRHeadSHA
+		passed := !unread && reviewPassed(review, now) && review.HeadSHA == en.PRHeadSHA
 		o := github.CheckRunOutput{
 			Title:   "Reviewed in the queued PR",
 			Summary: fmt.Sprintf("This merge group commit adds PR #%d, whose head %s passed `%s`.", en.Number, short(en.PRHeadSHA), e.cfg.CheckName),
 		}
-		conclusion := ConclusionSuccess
+		next := groupCheck{conclusion: ConclusionSuccess}
+		if passed {
+			state, _ := LoadState(review.Text)
+			next.expiry = state.WindowExpiry
+			if next.expiry != 0 {
+				o.Text = groupExpiryPrefix + strconv.FormatInt(next.expiry, 10)
+			}
+		}
 		switch {
-		case posted == "" && !passed:
-			conclusion = ConclusionFailure
+		case posted.conclusion == "" && !passed:
+			next.conclusion = ConclusionFailure
 			o.Title = "Queued PR not reviewed"
 			o.Summary = fmt.Sprintf("PR #%d's head %s has no passing `%s`, so this merge group cannot merge.", en.Number, short(en.PRHeadSHA), e.cfg.CheckName)
-		case posted == "":
+		case posted.conclusion == "":
 		case !passed:
 			// The queued head stopped passing after its group's check, say
 			// for a hold label: the group must not merge on the earlier pass.
-			conclusion = ConclusionFailure
+			next.conclusion = ConclusionFailure
+			if expired {
+				o.Title = "Queued PR waiver expired"
+				o.Summary = fmt.Sprintf("The invariant waiver for PR #%d expired at %s.", en.Number, time.Unix(posted.expiry, 0).UTC().Format(time.RFC3339))
+				break
+			}
 			o.Title = "Queued PR no longer passes"
 			o.Summary = fmt.Sprintf("PR #%d's head %s no longer passes `%s` (a hold or a newer review), so this merge group cannot merge.",
 				en.Number, short(en.PRHeadSHA), e.cfg.CheckName)
-		default:
-			continue // posted and still passing
+		case posted.expiry == next.expiry:
+			continue // posted and still passing with the same deadline
 		}
 		_, err := e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
-			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: conclusion,
+			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: next.conclusion,
 			StartedAt: &now, CompletedAt: &now, Output: &o,
 		})
 		if err != nil {
 			e.ghError(ctx, l, b, "create_check", err)
 			continue
 		}
-		e.groups[key] = conclusion
-		e.m.MergeGroupChecks.WithLabelValues(b.Name, conclusion).Inc()
-		l.InfoContext(ctx, "merge group check posted", "conclusion", conclusion)
+		e.groups[key] = next
+		e.m.MergeGroupChecks.WithLabelValues(b.Name, next.conclusion).Inc()
+		l.InfoContext(ctx, "merge group check posted", "conclusion", next.conclusion)
 	}
 }

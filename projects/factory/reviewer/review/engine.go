@@ -379,8 +379,8 @@ type Engine struct {
 	goalRetries map[headKey]int
 
 	// Only the polling goroutine uses these.
-	groups       map[string]string    // merge group commit: the conclusion of its review check
-	enqueueAfter map[string]time.Time // repo#pr@sha: next enqueue attempt after a failure
+	groups       map[string]groupCheck // merge group commit: the conclusion of its review check
+	enqueueAfter map[string]time.Time  // repo#pr@sha: next enqueue attempt after a failure
 	waiting      map[prKey]*waitingHead
 	// capRechecked are the heads capRecheck sent for another review.
 	capRechecked    map[headKey]bool
@@ -544,7 +544,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		cfg:        cfg, gh: gh, tasks: tasks, m: m, log: log, rules: rules, epoch: rand.Text(),
 		cleanupRequests: make(map[int64]cleanupRequest), cleanupChecks: make(map[int64]cleanupCheck), cleanupSlots: make(chan struct{}, cfg.Concurrency),
 		inflight: map[headKey]*running{}, parked: map[headKey]*parkedRoot{}, pendingHolds: map[headKey]*github.CheckRun{}, contexts: map[string]*heldContext{}, recoveries: map[prKey]recovery{}, rootScans: map[prKey]rootScan{},
-		groups: map[string]string{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
+		groups: map[string]groupCheck{}, enqueueAfter: map[string]time.Time{}, waiting: map[prKey]*waitingHead{}, capRechecked: map[headKey]bool{},
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
 		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{}, starved: map[string]map[int]starvedHead{},

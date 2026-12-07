@@ -2799,6 +2799,43 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 	}
 }
 
+func TestUnreadMergeGroupRevokesExpiredWaiver(t *testing.T) {
+	for _, listingFailed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("listing-failed-%v", listingFailed), func(t *testing.T) {
+			h := newPR7Harness(t)
+			deadline := time.Unix(2000000000, 0)
+			now := deadline.Add(-time.Second)
+			h.cfg.Now = func() time.Time { return now }
+			e, ctx, _ := h.start()
+			b := &e.cfg.Bindings[0]
+			h.gh.queue = []github.MergeQueueEntry{{State: "AWAITING_CHECKS", Number: 7, PRHeadSHA: shaA, HeadCommit: "mg-7"}}
+			prs := []github.PullRequest{{Number: 7, HeadSHA: shaA}}
+			run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})}
+			e.mergeGroups(ctx, b, prs, map[int]*github.CheckRun{7: run}, nil)
+			group := h.gh.check("mg-7")
+			if group == nil || group.Conclusion != ConclusionSuccess {
+				t.Fatalf("initial group = %+v", group)
+			}
+			reviews := map[int]*github.CheckRun{}
+			if listingFailed {
+				reviews = nil
+				prs = nil
+				clear(e.groups)
+			} // Recover the deadline from the posted group check.
+			unread := map[int]bool{7: true}
+			e.mergeGroups(ctx, b, prs, reviews, unread)
+			if h.gh.check("mg-7").ID != group.ID {
+				t.Fatal("unread poll replaced the pass before its deadline")
+			}
+			now = deadline
+			e.mergeGroups(ctx, b, prs, reviews, unread)
+			if current := h.gh.check("mg-7"); current.ID == group.ID || current.Conclusion != ConclusionFailure {
+				t.Fatalf("group at expiry = %+v", current)
+			}
+		})
+	}
+}
+
 func TestHoldOnAQueuedPRFailsItsMergeGroup(t *testing.T) {
 	h := newHarness(t)
 	addPR7(h)
