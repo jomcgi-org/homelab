@@ -505,8 +505,14 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return nil, err
 	}
 	if reason != "" {
-		if r.Prompt == activationReminder && r.Connector() && strings.HasPrefix(reason, completedIssueReason) {
-			return nil, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
+		if strings.HasPrefix(reason, completedIssueReason) {
+			followup, err := e.st.IsActivationFollowup(ctx, wi.IssueID)
+			if err != nil {
+				return nil, err
+			}
+			if followup {
+				return nil, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
+			}
 		}
 		return nil, e.stopWork(ctx, wi, reason)
 	}
@@ -561,21 +567,6 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			eligible := false
 			var recheckTodo int64
 			need := ""
-			if a.ActivationVerdict == "" && wi.ReviewRounds == 0 && wi.ReviewRounds < b.Review.roundCap(wi) {
-				var reminder *store.Run
-				err := e.st.Tx(ctx, func(tx *sql.Tx) error {
-					var err error
-					reminder, err = e.st.StartRound(ctx, tx, wi, activationReminder, "", "")
-					if err != nil {
-						return err
-					}
-					return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
-				})
-				if err != nil {
-					return nil, err
-				}
-				return nil, e.dispatchReviewRound(ctx, wi, reminder)
-			}
 			readKey := fmt.Sprintf("activation/verify/%d/%d", wi.ID, a.ID)
 			if err := e.BeginStatusRead(ctx, readKey+"/GetProject"); err != nil {
 				return nil, err
@@ -592,6 +583,23 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				return nil, err
 			}
 			delegate := activationDelegate(project, wi.AgentKey)
+			if a.ActivationVerdict == "" && wi.ReviewRounds == 0 && wi.ReviewRounds < b.Review.roundCap(wi) {
+				if !inProject(issue, b.ItsaplanProject) || delegate == "" || activationDelegateID(issue) != delegate || activationTakenOver(issue, delegate) {
+					return nil, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
+				}
+				// Keep the original turn unsynced. Delivery skips active work;
+				// a failed reminder returns it to review with its round spent.
+				var reminder *store.Run
+				err := e.st.Tx(ctx, func(tx *sql.Tx) error {
+					var err error
+					reminder, err = e.st.StartRound(ctx, tx, wi, activationReminder, "", "")
+					return err
+				})
+				if err != nil {
+					return nil, err
+				}
+				return nil, e.dispatchReviewRound(ctx, wi, reminder)
+			}
 			if a.ActivationVerdict != "verified" {
 				need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate, a.ID, a.ActivationVerdict)
 				if err != nil {

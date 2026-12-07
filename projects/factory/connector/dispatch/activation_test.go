@@ -1772,3 +1772,61 @@ func TestVerifiedActivationFollowupHumanTakeover(t *testing.T) {
 		t.Fatal("verified verdict overrode human takeover")
 	}
 }
+
+func TestActivationReminderReconciliation(t *testing.T) {
+	for _, scenario := range []string{"takeover", "canceled reminder", "completed child"} {
+		t.Run(scenario, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.cfg.Bindings[0].HumanGateAssignee = "joe"
+			v.pendingActivation()
+			v.poll()
+			v.its.moveTo(1001, 2, "")
+			v.its.add(2, "coder", 1001, "HL-1001", "Observe activation")
+			v.tick(v.e)
+			child := v.its.issues[1001]
+			before := len(v.kg.Sends())
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Missing verdict", nil)
+			if scenario == "takeover" {
+				child.AssigneeUserID = "human-user"
+				child.DelegateUserID = nil
+			}
+			v.poll()
+			if scenario == "takeover" {
+				if len(v.kg.Sends()) != before || child.AssigneeUserID != "human-user" || child.DelegateUserID != nil {
+					t.Fatal("reminder overrode tracker takeover")
+				}
+				return
+			}
+			if len(v.kg.Sends()) != before+1 {
+				t.Fatal("expected a reminder")
+			}
+			if scenario == "completed child" {
+				v.poll() // Heartbeat while the child still wants the reminder.
+				v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Verdict: verified", nil)
+				v.its.moveTo(1001, 3, "")
+				// Collect the finished task before the next round heartbeat.
+				v.clk.Advance(5 * time.Second)
+				v.tick(v.e)
+				attempt := v.latest(v.rounds()[0].ID)
+				work := v.work(1001)
+				if attempt.ActivationVerdict != "verified" || work.SyncedAttemptID != attempt.ID || work.State == store.WorkStopped {
+					t.Fatal("finished reminder was not reconciled on the completed child")
+				}
+				v.poll()
+				v.tick(v.e)
+				if v.its.issues[101].ColumnID != 3 {
+					t.Fatal("completed child did not complete parent")
+				}
+				return
+			}
+			v.e.Release()
+			v.e = v.engine("restart")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCanceled, "canceled", nil)
+			v.poll()
+			v.poll()
+			if len(v.kg.Sends()) != before+1 || child.AssigneeUserID != "joe-id" || child.DelegateUserID != nil {
+				t.Fatal("canceled reminder did not hand off exactly once")
+			}
+		})
+	}
+}
