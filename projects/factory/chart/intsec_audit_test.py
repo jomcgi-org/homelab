@@ -391,6 +391,7 @@ def test_mythos_is_allowlisted_for_the_audit_actor_only():
                 "broker.claude.enabled=false",
                 "discord.explorer.enabled=false",
                 "planner.enabled=false",
+                "reviewer.enabled=false",
             ],
             "intsecAudit needs broker.enabled and broker.claude.enabled",
         ),

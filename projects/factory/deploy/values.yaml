@@ -59,11 +59,17 @@ broker:
     limits:
       memory: 1Gi
   # Claude Code relay (HOME-232). Each session actor is allowlisted by wildcard
-  # (#8690). The scheduled planner and daily memory audit moved back to Claude
-  # on 2026-12-07 now that personal sessions moved off Claude quota.
+  # (#8690). The scheduled planner, memory audit and reviewer moved to Claude on
+  # 2026-12-07 now that personal sessions moved off Claude quota. Bulk reviews
+  # shed on Anthropic's allowed_warning state so planner, INTSEC, Fable,
+  # Arbiter and Discord research keep quota headroom.
   claude:
     enabled: true
+    shedOnWarningAtespaces:
+      - factory-r-homelab-review
     modelAllowlist:
+      actor/factory-r-homelab-review/session-*:
+        - claude-opus-5-5
       actor/factory-r-homelab-planner/session-*:
         - claude-opus-5-5
       actor/factory-memory-audit/session-*:
@@ -277,15 +283,15 @@ agents:
     model: claude-opus-5-5
     # As agents.codex.egress.
     egress: [github-git, workers-ai]
-  # The reviewer reads and never edits, so it needs no apply_patch. It runs
-  # gpt-6.2-sol (Joe, 2026-11-17:
-  # https://github.com/jomcgi-org/homelab/pull/8193#issuecomment-6963828989),
-  # which Codex 0.169.1 has in its
-  # catalogue; before that it ran gpt-6.1-terra to spend less of the Codex
-  # quota (https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6881930021).
-  # Reviews use the broker default effort (xhigh).
+  # The reviewer reads and never edits, so it needs no apply_patch. On
+  # 2026-12-07 it moved from Codex (gpt-6.2-sol) to Claude Code
+  # (claude-opus-5-5) through the broker's Claude relay so the 12 review slots
+  # use the freed Claude subscription quota and provide cross-family review
+  # against Codex coders. The reviewer pauses on Anthropic's allowed_warning
+  # state (broker.claude.shedOnWarningAtespaces).
   reviewer:
-    model: gpt-6.2-sol
+    harness: claude
+    model: claude-opus-5-5
     # As agents.codex.egress.
     egress: [github-git, workers-ai]
     # Two more workers than reviewer.concurrency: goal check sessions and
@@ -835,12 +841,13 @@ connector:
 reviewer:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
   enabled: true
-  # The review Harness runs the private Codex+mandoline image built at
-  # b0b216e7e (tag 2026.12.04.17.50.26-b0b216e7e): the read-only `mandoline`
-  # wrapper and factory-mandoline, with call counts in factory-broker
-  # metrics (HOME-1460), and the sandboxed model checker (HOME-1384). An
-  # empty value returns the reviewer to kagent's Codex harness image.
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:ac5a99cffb03813a7f359aa743772b1bcfe78af7a9cbbc88e60ec7c2511bf74c # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  # The review Harness runs the private Claude+mandoline image (same digest as
+  # intsecAudit, fable, arbiter and planner below): Claude Code pinned to
+  # kagent's controller version plus the read-only `mandoline` wrapper, with
+  # call counts in factory-broker metrics (HOME-1460) classified as "reviewer"
+  # by atespace. The model-verifier sidecar below still runs TLA+ checks
+  # independently (HOME-1384).
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # The model-verifier sidecar reruns the TLA+ checks a review claims
   # (HOME-1384) from its own image: Python, everystate and the
   # Landlock-confined model scripts, built at db64f93d4 (tag
