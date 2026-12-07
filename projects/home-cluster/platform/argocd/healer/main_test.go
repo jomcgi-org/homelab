@@ -39,6 +39,7 @@ func TestSequence(t *testing.T) {
 		}
 		switch r.Method {
 		case "DELETE":
+			raw = strings.Replace(raw, "43", "44", 1)
 			raw = strings.Replace(strings.Replace(raw, `"operation":{"sync":{"revision":"abc"}},`, "", 1), "Running", "Failed", 1)
 		case "POST":
 			var payload struct {
@@ -46,7 +47,7 @@ func TestSequence(t *testing.T) {
 				Revision string
 				Infos    []struct{ Name, Value string }
 			}
-			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "43" {
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "44" {
 				t.Fatal("unbound sync request")
 			}
 			if payload.Prune == nil || *payload.Prune {
@@ -63,7 +64,7 @@ func TestSequence(t *testing.T) {
 	if err := heal(path, "abc", &a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=abc", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
 	}
@@ -252,6 +253,9 @@ func TestTerminationGuard(t *testing.T) {
 	} {
 		a, raw := stuck(time.Now().Add(-2 * time.Hour))
 		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/manifests") {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"manifests":["{\"kind\":\"ConfigMap\"}"]}`))}, nil
+			}
 			if r.Method != "GET" {
 				t.Fatal("unsafe termination", tc)
 			}
@@ -275,5 +279,19 @@ func TestUnsafeApplicationOptions(t *testing.T) {
 		if _, err := checkedSync(api+"app", "abc", a); err == nil || err.Error() != "destructive sync option configured" {
 			t.Fatal(option, err)
 		}
+	}
+}
+
+func TestRenderFailurePreservesRunningOperation(t *testing.T) {
+	a, _ := stuck(time.Now().Add(-2 * time.Hour))
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/manifests") {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+		}
+		return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", "abc", &a, 2); err == nil || err.Error() != "HTTP 503" {
+		t.Fatal(err)
 	}
 }

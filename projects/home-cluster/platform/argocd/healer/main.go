@@ -223,6 +223,11 @@ func stopRunning(path, rev string, a *application) error {
 	if !eligible(*a, rev) {
 		return fmt.Errorf("operation ineligible for termination")
 	}
+	// Check the replacement before interrupting the current sync. The version
+	// check below guards the Application snapshot used for this render.
+	if _, err := checkedSync(path, rev, *a); err != nil {
+		return err
+	}
 	var fresh application
 	if err := request("GET", path, "", &fresh); err != nil {
 		return err
