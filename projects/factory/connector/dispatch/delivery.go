@@ -488,6 +488,8 @@ func (e *Engine) coderReleaseSignal(ctx context.Context, b *Binding, wi *store.W
 	return release, e.abandonHoldRuling(ctx, wi, since)
 }
 
+const activationReminder = "End your response with exactly one Verdict: line using the activation verdict values from the original request."
+
 // syncPR opens or updates the work item's one PR for its latest finished
 // turn. GitHub keeps one open PR per head branch, and the connector always
 // looks the branch's PR up before opening one, so a restart or a lost
@@ -503,6 +505,9 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return nil, err
 	}
 	if reason != "" {
+		if r.Prompt == activationReminder && r.Connector() && strings.HasPrefix(reason, completedIssueReason) {
+			return nil, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
+		}
 		return nil, e.stopWork(ctx, wi, reason)
 	}
 	repo := b.repo()
@@ -560,7 +565,7 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				var reminder *store.Run
 				err := e.st.Tx(ctx, func(tx *sql.Tx) error {
 					var err error
-					reminder, err = e.st.StartRound(ctx, tx, wi, "End your response with exactly one Verdict: line using the activation verdict values from the original request.", "", "")
+					reminder, err = e.st.StartRound(ctx, tx, wi, activationReminder, "", "")
 					if err != nil {
 						return err
 					}
@@ -882,6 +887,8 @@ func (e *Engine) issueStopped(ctx context.Context, wi *store.WorkItem, b *Bindin
 	return e.readIssueStopped(ctx, wi, b, func(string) error { return e.guard(ctx) })
 }
 
+const completedIssueReason = "the issue is in the completed column "
+
 // readIssueStopped lets ejection reads record their attempt before each
 // external call, while ordinary issue polling keeps its existing guard.
 func (e *Engine) readIssueStopped(ctx context.Context, wi *store.WorkItem, b *Binding, beforeRead func(string) error) (string, error) {
@@ -914,7 +921,10 @@ func (e *Engine) readIssueStopped(ctx context.Context, wi *store.WorkItem, b *Bi
 		return "", err
 	}
 	for _, c := range cols {
-		if c.ID == is.ColumnID && (c.StateType == "completed" || c.StateType == "canceled") {
+		if c.ID == is.ColumnID && c.StateType == "completed" {
+			return fmt.Sprintf("%s%q", completedIssueReason, c.Name), nil
+		}
+		if c.ID == is.ColumnID && c.StateType == "canceled" {
 			return fmt.Sprintf("the issue is in the %s column %q", c.StateType, c.Name), nil
 		}
 	}
@@ -974,6 +984,11 @@ func (e *Engine) checkRound(ctx context.Context, r *store.Run) (result error) {
 	}
 	if reason == "" {
 		return nil
+	}
+	// Completion of the child can still propagate to its parent. Cancel
+	// the reminder without recording an operator stop on the work item.
+	if r.Prompt == activationReminder && strings.HasPrefix(reason, completedIssueReason) {
+		return e.stopRun(ctx, r, reason)
 	}
 	return e.stopWork(ctx, wi, reason)
 }
