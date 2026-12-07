@@ -93,19 +93,11 @@ func TestConnectorReviewPeer(t *testing.T) {
 
 func TestRegressionComparisonVerdict(t *testing.T) {
 	receipt := &regressionReceipt{Base: strings.Repeat("a", 40), Head: strings.Repeat("b", 40), Path: "retry_test.go", Name: "TestRetry", BaseResult: "reported-pass", HeadResult: "reported-pass"}
-	for _, severity := range []string{SeverityLow, SeverityMedium} {
-		report := &Report{}
-		if severity == SeverityMedium {
-			report.Findings = []Finding{{ID: "retry_test.go:regression-proof", Severity: severity, Path: receipt.Path, Title: "Named regression proof passes on base"}}
-		}
-		receipt.apply(report)
-		if len(report.Findings) != 1 || report.Findings[0].Severity != SeverityLow || !strings.Contains(report.Findings[0].Detail, "TestRetry") || !strings.Contains(report.Findings[0].Detail, receipt.Base+" reported-pass") || !strings.Contains(report.Findings[0].Detail, receipt.Head+" reported-pass") {
-			t.Fatalf("unexpected comparison finding: %+v", report.Findings)
-		}
-		result := Assess(report, nil)
-		if len(result.Blocking) > 0 {
-			t.Fatalf("unexpected assessment: %+v", result)
-		}
+	report := &Report{Findings: []Finding{{ID: "retry_test.go:regression-proof", Severity: SeverityMedium, Path: receipt.Path, Title: "Regression test checks no behavior"}}}
+	assessment := Assess(report, nil)
+	receipt.apply(&assessment)
+	if len(assessment.Blocking) != 1 || len(assessment.Optional) != 1 || assessment.Optional[0].Severity != SeverityLow {
+		t.Fatalf("unexpected assessment: %+v", assessment)
 	}
 }
 
@@ -116,7 +108,7 @@ func TestPublishedReviewIncludesRegressionComparison(t *testing.T) {
 	h.gh.mergeBases = map[string]string{shaA: h.gh.baseHead}
 	h.gh.headFiles[shaA+":retry.test.ts"] = "it(\"retries delivery\", () => {});"
 	check := Check{Name: regressionCheck, AppID: 123}
-	h.cfg.Bindings[0].RequiredChecks = append(h.cfg.Bindings[0].RequiredChecks, check)
+	h.cfg.Bindings[0].RegressionAppID = check.AppID
 	result := regressionReceipt{Base: h.gh.baseHead, Head: shaA, Path: "retry.test.ts", Line: 1, Name: "retries delivery", BaseResult: "reported-pass", HeadResult: "reported-pass"}
 	encoded, err := json.Marshal(result)
 	if err != nil {
@@ -126,7 +118,7 @@ func TestPublishedReviewIncludesRegressionComparison(t *testing.T) {
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
 	e, ctx, _ := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
-	if prompt := h.k.sent()[0].Parts[0].Text; !strings.Contains(prompt, result.detail()) || !strings.Contains(prompt, "Never use process-reported results to block review") {
+	if prompt := h.k.sent()[0].Parts[0].Text; !strings.Contains(prompt, result.detail()) || !strings.Contains(prompt, "service publishes the comparison note") {
 		t.Fatalf("comparison missing from review prompt: %s", prompt)
 	}
 	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Reviewed.", "findings": []any{}}))
@@ -140,7 +132,7 @@ func TestRegressionEvidenceRejectsWrongPublisherRevisionOrTest(t *testing.T) {
 	h := newHarness(t)
 	binding := &h.cfg.Bindings[0]
 	check := Check{Name: regressionCheck, AppID: 123}
-	binding.RequiredChecks = append(binding.RequiredChecks, check)
+	binding.RegressionAppID = check.AppID
 	pr := github.PullRequest{BaseSHA: h.gh.baseHead, HeadSHA: shaA}
 	h.gh.mergeBases = map[string]string{shaA: h.gh.baseHead}
 	files := []github.PullRequestFile{{Path: "retry_test.go", Status: "added"}}
@@ -179,11 +171,14 @@ func TestRegressionEvidenceRejectsWrongPublisherRevisionOrTest(t *testing.T) {
 	}
 }
 
-func TestPythonComparisonCannotBlockReview(t *testing.T) {
-	r := regressionReceipt{Path: "retry_test.py", Name: "test_retry", BaseResult: "reported-pass", HeadResult: "reported-pass"}
-	report := Report{Findings: []Finding{{ID: "retry_test.py:regression-proof", Severity: SeverityMedium}, {ID: "retry.py:correctness", Severity: SeverityHigh}}}
-	r.apply(&report)
-	if len(report.Findings) != 2 || report.Findings[0].ID != "retry.py:correctness" || report.Findings[1].Severity != SeverityLow {
-		t.Fatalf("findings: %+v", report.Findings)
-	}
+func TestReviewStartsWithoutComparison(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Bindings[0].RegressionAppID = 123
+	h.cfg.Bindings[0].ReviewAfterChecks = true
+	addPR7(h)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, _ := h.start()
+	task := runReview(t, h, e, ctx, 7, shaA)
+	h.k.finish(task, kagent.StateCompleted, report(t, passing))
+	eventually(t, "enqueue without a comparison", func() bool { e.Tick(ctx); return len(h.gh.enqueues()) == 1 })
 }

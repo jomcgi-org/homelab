@@ -144,17 +144,39 @@ def test_only_source(path, revision):
             if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)
         }
         consumers = {}
+        terminal_tests = set()
+        private_targets = set()
         for stmt in declarations:
-            if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
-                rule = ast.unparse(stmt.value.func)
-                for attr in stmt.value.keywords:
-                    if attr.arg in ("srcs", "deps", "data") and isinstance(
-                        attr.value, ast.List
-                    ):
-                        for item in attr.value.elts:
-                            consumers.setdefault(
-                                getattr(item, "value", None), []
-                            ).append(rule.endswith("_test"))
+            if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+                continue
+            call = stmt.value
+            attrs = {attr.arg: attr.value for attr in call.keywords}
+            name = getattr(attrs.get("name"), "value", None)
+            if not isinstance(name, str):
+                continue
+            label = ":" + name
+            if ast.unparse(call.func).endswith("_test"):
+                terminal_tests.add(label)
+            if "visibility" not in attrs:
+                private_targets.add(label)
+            for attr in call.keywords:
+                if attr.arg in ("srcs", "deps", "data", "targets", "tool"):
+                    for item in ast.walk(attr.value):
+                        value = getattr(item, "value", None)
+                        if isinstance(value, str) and value.startswith(":"):
+                            consumers.setdefault(value, set()).add(label)
+
+        def only_test_consumers(label, seen):
+            if label in terminal_tests:
+                return True
+            users = consumers.get(label)
+            return bool(
+                users
+                and label in private_targets
+                and label not in seen
+                and all(only_test_consumers(user, seen | {label}) for user in users)
+            )
+
         for stmt in declarations:
             if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
                 continue
@@ -175,16 +197,9 @@ def test_only_source(path, revision):
             ):
                 return False
             if match:
-                users = consumers.get(
-                    ":" + str(getattr(attrs.get("name"), "value", "")), []
-                )
+                label = ":" + str(getattr(attrs.get("name"), "value", ""))
                 owners.append(
-                    (
-                        call.func.id == "js_library"
-                        and bool(users)
-                        and all(users)
-                        and "visibility" not in attrs
-                    )
+                    (call.func.id == "js_library" and only_test_consumers(label, set()))
                     or call.func.id.endswith("_test")
                     or getattr(attrs.get("testonly"), "value", default)
                 )
@@ -387,6 +402,7 @@ def run(root, path, name):
     )
 
 
+# invariant: CI-REGRESSION-1
 def main(base_tip, head):
     base = git("merge-base", base_tip, head).decode().strip()
     receipt = dict(base=base, head=head)

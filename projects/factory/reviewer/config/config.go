@@ -145,6 +145,7 @@ type Binding struct {
 	KagentNamespace string   `yaml:"kagentNamespace"`
 	InterdiffAgent  string   `yaml:"interdiffAgent"`
 	KagentAgent     string   `yaml:"kagentAgent"`
+	RegressionAppID int64    `yaml:"regressionAppId"`
 	RequiredChecks  []Check  `yaml:"requiredChecks"`
 	SkipLabels      []string `yaml:"skipLabels"`
 	// AuthorApproved passes a new head without a model review when the PR

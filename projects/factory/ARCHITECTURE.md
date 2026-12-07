@@ -1663,8 +1663,9 @@ App with Checks write access to this repository. Restrict the
 `regression-publisher` GitHub environment to the main branch. Store the App
 ID in its `REGRESSION_APP_ID` variable and the private key in its
 `REGRESSION_APP_PRIVATE_KEY` secret. Keep the key exclusive to this publisher.
-After the first completed comparison, add `pr-checks/regression` and its
-numeric `appId` to the homelab reviewer binding's `requiredChecks` through
-GitOps. Verify a pass/pass check and the corresponding named finding on the
-same PR head. To revert, remove this required check before disabling the
-workflow and revoking its key. Existing check runs remain on their commits.
+After the first completed comparison, set the homelab reviewer binding's
+`regressionAppId` to the numeric publisher ID through GitOps. Missing or
+unusable receipts leave review and enqueue available under their existing gates.
+Verify a pass/pass finding and a review without a receipt. To revert, remove
+the binding field, disable the workflow and revoke the key. Existing checks
+remain on their commits.

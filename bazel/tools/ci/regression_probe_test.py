@@ -205,3 +205,31 @@ def test_vitest_result_names_selected_file_and_case(repo, monkeypatch):
     assert run(repo, "app.test.js", "renders a view") == "reported-pass"
     assertion["title"] = "another case"
     assert run(repo, "app.test.js", "renders a view") == "unverified"
+
+
+def test_preview_config_used_only_by_fixture_build(repo):
+    build = """js_library(name="preview_src", srcs=["vite.preview.config.ts"])
+js_run_binary(name="preview", srcs=[":preview_src"])
+build_test(name="preview_test", targets=[":preview"])
+"""
+    base = commit(repo, {"BUILD": build, "vite.preview.config.ts": "old"})
+    head = commit(
+        repo,
+        {"vite.preview.config.ts": "new", "view.test.ts": 'it("renders", () => {});'},
+    )
+    assert select(base, head) is None
+
+
+def test_fallback_entry_point_uses_workflow_at_base(repo):
+    from pathlib import Path
+    import regression_probe
+
+    driver = str(Path(regression_probe.__file__).resolve())
+    before = commit(repo, {"README.md": "before"})
+    installed = commit(
+        repo, {".github/workflows/regression-comparison.yml": "name: comparison"}
+    )
+    assert "Unattested PR CI comparison" in subprocess.check_output(
+        [sys.executable, driver, before], text=True
+    )
+    assert subprocess.check_output([sys.executable, driver, installed]) == b""

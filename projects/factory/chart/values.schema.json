@@ -752,6 +752,10 @@
                 "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
                 "maxLength": 63
               },
+              "regressionAppId": {
+                "type": "integer",
+                "minimum": 1
+              },
               "requiredChecks": {
                 "type": "array",
                 "items": {

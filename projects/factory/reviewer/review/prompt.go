@@ -538,7 +538,7 @@ func Prompt(in PromptInput) string {
 	writeUntrusted(&b, "content", in.SHA, fb.String())
 
 	if in.Regression != "" {
-		b.WriteString("The publisher identifies the selected test and revisions. Execution is unverified: test processes control their results. For two reported passes, name the test and both results as one low <path>:regression-proof finding. Never use process-reported results to block review.\n")
+		b.WriteString("The publisher identifies the selected test and revisions. Execution is unverified: test processes control their results. The service publishes the comparison note. Review the named regression proof under REVIEW.md and report any source-supported validation defect.\n")
 		writeUntrusted(&b, "regression", in.SHA, in.Regression)
 	}
 	b.WriteString(findingClasses)

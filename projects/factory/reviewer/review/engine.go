@@ -132,6 +132,7 @@ type Binding struct {
 	primary                *Binding
 	alternate              *Binding
 	Agent                  kagent.AgentRef
+	RegressionAppID        int64
 	RequiredChecks         []Check
 	SkipLabels             []string
 	AuthorApproved         bool
@@ -2320,9 +2321,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 		if in.regression == nil {
 			comparison, err := e.regressionEvidence(ctx, b, pr, in.files)
 			if err != nil {
-				l.WarnContext(ctx, "waiting for verified regression evidence", "error", err)
-				e.recordProgress(ctx, b, run, in.gate, rec, "Waiting for verified regression evidence.", l)
-				return
+				l.WarnContext(ctx, "regression comparison unavailable", "error", err)
 			}
 			in.regression = comparison
 		}

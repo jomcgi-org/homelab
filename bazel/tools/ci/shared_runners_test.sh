@@ -58,7 +58,7 @@ cat >"$tmp/bin/python3" <<'EOF'
 set -eu
 printf 'guard %s\n' "$*" >>"$LOG"
 case "$1" in
-    bazel/tools/ci/regression_probe.py) [[ $# == 2 && "$2" == frozen-base ]] ;;
+    bazel/tools/ci/regression_probe.py) [[ $# == 2 && "$2" == frozen-base ]] && exit "${PROBE_STATUS:-0}" ;;
     bazel/tools/ci/report_dispatch_shards.py)
         [[ $# == 4 && "$2" == frozen-base && -f "$3" && -f "$4" ]] ;;
     bazel/tools/ci/pr_content_scan.py) [[ "$*" == "$1 frozen-base HEAD" || "$*" == "$1 release-base HEAD" ]] ;;
@@ -153,6 +153,8 @@ run 0
 expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json\ngit diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
+PROBE_STATUS=1 run 0
+grep -qxF 'subset //p:unit_test' "$LOG"
 RECEIPT_CHANGED=1 run 0
 grep -qxF promotion "$LOG"
 RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
