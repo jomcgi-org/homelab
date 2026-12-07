@@ -10,3 +10,8 @@ js_test(
     data = ["regression-comparison.workflow.yml"],
     entry_point = "regression_publish.test.mjs",
 )
+
+exports_files(
+    ["merge-authority.md"],
+    visibility = ["//projects/factory:__pkg__"],
+)

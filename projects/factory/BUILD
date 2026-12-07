@@ -1,3 +1,5 @@
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
 exports_files(
     ["INVARIANTS.yaml"],
     visibility = [
@@ -17,4 +19,16 @@ exports_files(
 exports_files(
     ["ARCHITECTURE.md"],
     visibility = ["//projects/home-cluster/platform/garage/resources:__pkg__"],
+)
+
+py_test(
+    name = "architecture_links_test",
+    srcs = ["architecture_links_test.py"],
+    data = [
+        "ARCHITECTURE.md",
+        "design-findings.md",
+        "github-receiver/webhook-delivery.md",
+        "//projects/factory-landing:front-page.md",
+        "//projects/factory/reviewer:merge-authority.md",
+    ],
 )

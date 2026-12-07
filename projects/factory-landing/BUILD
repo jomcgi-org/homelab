@@ -56,3 +56,8 @@ exports_files(
     ["INVARIANTS.yaml"],
     visibility = ["//projects/factory/preflight:__pkg__"],
 )
+
+exports_files(
+    ["front-page.md"],
+    visibility = ["//projects/factory:__pkg__"],
+)

@@ -419,6 +419,10 @@ and [connector chart](chart/templates/connector.yaml).
 
 The reviewer reports a verdict, the connector enqueues the PR and GitHub merges it. See [Merge authority](reviewer/merge-authority.md).
 
+### Arbiter first on coder holds
+
+See the [arbiter contract](reviewer/merge-authority.md#arbiter-first-on-coder-holds).
+
 ## GitHub webhook receiver
 
 The receiver authenticates deliveries before storing them and waking consumers. See [GitHub webhook receiver](github-receiver/webhook-delivery.md).
