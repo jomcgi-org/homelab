@@ -45,8 +45,15 @@ def test_workload_pins_built_digest():
         if doc["kind"] == "ConfigMap"
     )
     assert item["spec"]["itemPath"] in admission["data"]["argocd"].splitlines()
-    for name in ("sync-healer", "sync-healer-server-ingress"):
-        assert ("CiliumNetworkPolicy", name) in docs
+    healer = {"matchLabels": {"app": "sync-healer"}}
+    server = {"matchLabels": {"app.kubernetes.io/name": "argocd-server"}}
+    api_ports = [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
+    outbound = docs["CiliumNetworkPolicy", "sync-healer"]["spec"]
+    assert outbound["endpointSelector"] == healer
+    assert {"toEndpoints": [server], "toPorts": api_ports} in outbound["egress"]
+    inbound = docs["CiliumNetworkPolicy", "sync-healer-server-ingress"]["spec"]
+    assert inbound["endpointSelector"] == server
+    assert inbound["ingress"] == [{"fromEndpoints": [healer], "toPorts": api_ports}]
 
 
 @pytest.mark.parametrize("args", [(), ("--set", "image.digest=")])
