@@ -3,7 +3,9 @@
 import json
 import os
 import runpy
+import socket
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ import yaml
 HERE = Path(__file__).parent
 NODE_FILES = HERE.parents[2] / "nodes"
 TOKEN_HELPER = str(NODE_FILES / "factory-session-token.py")
+TOKEN_CLIENT = str(NODE_FILES / "factory-session-token-client.py")
 DOCS = [
     d
     for name in yaml.safe_load((HERE / "kustomization.yaml").read_text())["resources"]
@@ -314,6 +317,7 @@ def test_session_permissions():
                 "authentication.k8s.io",
                 "authorization.k8s.io",
                 "autoscaling",
+                "barmancloud.cnpg.io",
                 "batch",
                 "cert-manager.io",
                 "certificates.k8s.io",
@@ -587,8 +591,7 @@ def test_node_session_kubeconfig_and_exec_credential(monkeypatch, capsys):
             "user": {
                 "exec": {
                     "apiVersion": version,
-                    "command": "/usr/bin/sudo",
-                    "args": ["-n", "--", "/usr/local/sbin/factory-session-token"],
+                    "command": "/usr/local/bin/factory-session-token-client",
                     "interactiveMode": "Never",
                 }
             },
@@ -633,6 +636,79 @@ def test_node_session_kubeconfig_and_exec_credential(monkeypatch, capsys):
         "kind": "ExecCredential",
         "status": credential,
     }
+
+
+def test_node_session_token_socket_units():
+    socket_unit = (NODE_FILES / "factory-session-token.socket").read_text()
+    for line in (
+        "ListenStream=/run/factory-session-token/token.sock",
+        "Accept=yes",
+        "DirectoryMode=0755",
+        "SocketMode=0660",
+        "SocketUser=root",
+        "SocketGroup=jomcgi",
+        "RemoveOnStop=yes",
+    ):
+        assert line in socket_unit
+    service_unit = (NODE_FILES / "factory-session-token@.service").read_text()
+    for line in (
+        "ExecStart=/usr/local/sbin/factory-session-token",
+        "StandardInput=socket",
+        "StandardOutput=socket",
+        "StandardError=journal",
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "ProtectHome=tmpfs",
+        "PrivateTmp=yes",
+        "RestrictAddressFamilies=AF_UNIX AF_INET",
+        "IPAddressDeny=any",
+        "IPAddressAllow=localhost",
+    ):
+        assert line in service_unit
+
+
+def test_node_session_token_client_reads_credential(tmp_path, monkeypatch, capsys):
+    version = "client.authentication.k8s.io/v1"
+    expected = {
+        "apiVersion": version,
+        "kind": "ExecCredential",
+        "status": {
+            "token": "socket-fixture-token",
+            "expirationTimestamp": "2026-12-07T16:50:00Z",
+        },
+    }
+    sock_path = tmp_path / "token.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(sock_path))
+    server.listen(1)
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.sendall(json.dumps(expected).encode("utf-8") + b"\n")
+        server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+
+    real_socket = socket.socket
+
+    class RedirectSocket(real_socket):
+        def connect(self, address):
+            assert address == "/run/factory-session-token/token.sock"
+            return super().connect(str(sock_path))
+
+    monkeypatch.setattr("socket.socket", RedirectSocket)
+    monkeypatch.setattr("sys.argv", [TOKEN_CLIENT])
+    runpy.run_path(TOKEN_CLIENT)
+    thread.join(timeout=5)
+    assert json.loads(capsys.readouterr().out) == expected
+
+
+def test_node_session_token_client_rejects_arguments(monkeypatch):
+    monkeypatch.setattr("sys.argv", [TOKEN_CLIENT, "extra"])
+    with pytest.raises(SystemExit, match="takes no arguments"):
+        runpy.run_path(TOKEN_CLIENT)
 
 
 @pytest.mark.parametrize("node,args", [("node-2", []), ("node-1", ["extra"])])

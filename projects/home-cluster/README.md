@@ -586,16 +586,26 @@ the token and its expiry to kubectl. The account reuses the
 `factory-sessions` roles. Its grants cover cluster reads, the tracker
 relay, the named tracker Secret and read-only Prometheus queries. The
 helper uses the root-only k3s kubeconfig with a fixed TokenRequest and
-takes no arguments. The kubeconfig in
-`nodes/factory-session-kubeconfig.yaml` runs the helper through a privileged
-wrapper.
+takes no arguments. Systemd exposes the helper over a root-owned Unix socket at
+`/run/factory-session-token/token.sock` (`factory-session-token.socket` and
+`factory-session-token@.service`), restricted to group `jomcgi` (`0660`). The
+kubeconfig in `nodes/factory-session-kubeconfig.yaml` invokes the unprivileged
+client `/usr/local/bin/factory-session-token-client`, which reads one
+`ExecCredential` from that socket without `sudo`, so sandboxed shells with
+`NoNewPrivs` work directly.
 [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-710#comment-9315)
 
-After the `kube-access` Application reconciles, install the helper and config
-from the reviewed revision. Run this on node-1 from the repository root:
+After the `kube-access` Application reconciles, install the helpers, systemd
+units and config from the reviewed revision. Run this on the operator host from
+the repository root:
 
 ```sh
 sudo install -o root -g root -m 0755 projects/home-cluster/nodes/factory-session-token.py /usr/local/sbin/factory-session-token
+sudo install -o root -g root -m 0755 projects/home-cluster/nodes/factory-session-token-client.py /usr/local/bin/factory-session-token-client
+sudo install -o root -g root -m 0644 projects/home-cluster/nodes/factory-session-token.socket /etc/systemd/system/factory-session-token.socket
+sudo install -o root -g root -m 0644 projects/home-cluster/nodes/factory-session-token@.service /etc/systemd/system/factory-session-token@.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now factory-session-token.socket
 sudo install -D -o root -g root -m 0644 /var/lib/rancher/k3s/server/tls/server-ca.crt /etc/factory/k3s-server-ca.crt
 sudo install -D -o root -g root -m 0644 projects/home-cluster/nodes/factory-session-kubeconfig.yaml /etc/factory/kube-session.yaml
 KUBECONFIG=/etc/factory/kube-session.yaml kubectl auth whoami

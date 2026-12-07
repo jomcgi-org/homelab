@@ -1,0 +1,16 @@
+[Unit]
+Description=Unix socket for minting factory session tokens
+
+[Socket]
+ListenStream=/run/factory-session-token/token.sock
+Accept=yes
+DirectoryMode=0755
+SocketMode=0660
+SocketUser=root
+SocketGroup=jomcgi
+RemoveOnStop=yes
+MaxConnections=16
+MaxConnectionsPerSource=8
+
+[Install]
+WantedBy=sockets.target

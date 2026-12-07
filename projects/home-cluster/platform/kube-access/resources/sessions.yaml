@@ -59,6 +59,7 @@ rules:
       - authentication.k8s.io
       - authorization.k8s.io
       - autoscaling
+      - barmancloud.cnpg.io
       - batch
       - cert-manager.io
       - certificates.k8s.io
