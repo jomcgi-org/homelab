@@ -987,12 +987,16 @@ type windowHistory struct {
 	GitHub
 	pr     github.PullRequest
 	threat string
+	edited bool
 	email  string
 }
 
 func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]byte, error) {
 	if path == "docs/THREAT-MODEL.md" {
 		return []byte(h.threat), nil
+	}
+	if ref == "original" {
+		return []byte(windowRow), nil
 	}
 	if ref == "parent" {
 		return []byte("invariants: []"), nil
@@ -1002,8 +1006,12 @@ func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]by
 
 const windowRow = "invariants:\n- id: ROW-1\n  statement: A request completes.\n  mechanism: [worker.go]\n  state: unproven\n"
 
-func (h windowHistory) LatestPathCommit(context.Context, string, string, string) (*github.PathCommit, error) {
+func (h windowHistory) LatestPathCommit(_ context.Context, _, _, ref string) (*github.PathCommit, error) {
 	step := &github.PathCommit{SHA: "added", Parents: []struct{ SHA string }{{"parent"}}}
+	if h.edited && ref == "base" {
+		step.SHA = "revision"
+		step.Parents[0].SHA = "original"
+	}
 	step.Commit.Author.Email = h.email
 	return step, nil
 }
@@ -1020,13 +1028,13 @@ func TestAgentRowWindow(t *testing.T) {
 		gated                bool
 	}{
 		{"inside", "jomcgi-factory[bot]", "", 30*24*time.Hour - time.Second, false},
-		{"session", "jomcgi", "", time.Hour, false},
+		{"session", "jomcgi", "", time.Hour, true},
 		{"expired", "jomcgi-factory[bot]", "", 30 * 24 * time.Hour, true},
 		{"security", "jomcgi-factory[bot]", "ROW-1", time.Hour, true},
 		{"human", "jomcgi", "", time.Hour, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "added", BaseRef: "main"}, threat: tc.threat}
+			h := windowHistory{pr: github.PullRequest{Author: tc.author, Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}, threat: tc.threat}
 			if tc.name == "session" {
 				h.email = "codex@users.noreply.github.com"
 				h.pr.HeadRepo = "owner/repo"
@@ -1034,9 +1042,38 @@ func TestAgentRowWindow(t *testing.T) {
 			w := rowWindow{gh: h, b: &Binding{Owner: "owner", Repo: "repo", BaseBranch: "main"}, now: merged.Add(tc.age)}
 			exempt := w.exception(context.Background(), "INVARIANTS.yaml", "base")
 			got := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), []byte("invariants: []"), true, nil, exempt)
+			if deleted := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), nil, false, nil, exempt); deleted != tc.gated {
+				t.Fatalf("file deletion gated = %v, want %v", deleted, tc.gated)
+			}
 			if got != tc.gated {
 				t.Fatalf("gated = %v, want %v", got, tc.gated)
 			}
 		})
+	}
+}
+
+func TestAgentRowEditedAfterIntroduction(t *testing.T) {
+	merged := time.Unix(1000, 0)
+	h := windowHistory{edited: true, pr: github.PullRequest{Author: "jomcgi-factory[bot]", Merged: true, MergedAt: merged, MergeSHA: "merged", BaseRef: "main"}}
+	w := rowWindow{gh: h, b: &Binding{BaseBranch: "main"}, now: merged}
+	revised := strings.Replace(windowRow, "completes", "terminates", 1)
+	if !weakensInvariants("INVARIANTS.yaml", []byte(revised), nil, false, nil, w.exception(context.Background(), "INVARIANTS.yaml", "base")) {
+		t.Fatal("deletion of revised row escaped approval")
+	}
+}
+
+func TestExpiredWindowCannotPublishOrAuthorizeGroup(t *testing.T) {
+	deadline := time.Unix(1000, 0)
+	now := deadline.Add(-time.Second)
+	e := Engine{cfg: Config{Now: func() time.Time { return now }}}
+	text := encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})
+	write := github.CheckRunWrite{Conclusion: ConclusionSuccess, Output: &github.CheckRunOutput{Text: text}}
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, Text: text}
+	if e.expiredPass(write) || !reviewPassed(run, now) {
+		t.Fatal("window closed before its deadline")
+	}
+	now = deadline
+	if !e.expiredPass(write) || reviewPassed(run, now) {
+		t.Fatal("expired exception authorized a pass")
 	}
 }

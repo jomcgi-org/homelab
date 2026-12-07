@@ -591,7 +591,6 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		*gate = *st.Gate
 	}
 	// Recompute the path decision against current base policy before trusting a saved pass.
-	const policyWait = "Waiting for invariant policy"
 	comparison, err := e.prComparison(ctx, b, pr)
 	digest := gatePathsDigest(b.HumanGatePaths)
 	refresh := err == nil && (st.InvariantBase != comparison.MergeBase || st.GatePathsDigest != digest || (st.WindowExpiry != 0 && e.cfg.Now().Unix() >= st.WindowExpiry))
@@ -729,6 +728,10 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 // human gate; the earlier run keeps the review's findings.
 func (e *Engine) gateCheck(ctx context.Context, b *Binding, pr github.PullRequest, prev *github.CheckRun, st State, conclusion, title, summary string, u *CommentUpdate, l *slog.Logger) *github.CheckRun {
 	now := e.cfg.Now().UTC()
+	if conclusion == ConclusionSuccess && st.windowExpired(now) {
+		conclusion, title, summary = ConclusionFailure, policyWait, "The row exception expired. The reviewer will recheck the invariant policy."
+		u = &CommentUpdate{Verdict: VerdictHold, Headline: title, Note: summary}
+	}
 	st.TaskID = e.sourceTask(b, prev, st)
 	text := encodeState(st)
 	if saved, _ := LoadState(text); saved.Incomplete {
@@ -821,9 +824,20 @@ func (e *Engine) complete(ctx context.Context, b *Binding, run *github.CheckRun,
 	return true
 }
 
+func (e *Engine) expiredPass(write github.CheckRunWrite) bool {
+	if write.Conclusion != ConclusionSuccess || write.Output == nil {
+		return false
+	}
+	st, ok := LoadState(write.Output.Text)
+	return ok && st.windowExpired(e.cfg.Now())
+}
+
 // Record verdicts only after GitHub accepts a PR check write. Merge-group
 // checks and output-only updates do not represent PR review transitions.
 func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, write github.CheckRunWrite) (*github.CheckRun, error) {
+	if e.expiredPass(write) {
+		return nil, errors.New("invariant window expired before check publication")
+	}
 	run, err := e.gh.CreateCheckRun(ctx, b.repo(), write)
 	if err == nil {
 		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
@@ -832,6 +846,9 @@ func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, write gith
 }
 
 func (e *Engine) updateReviewVerdict(ctx context.Context, b *Binding, id int64, write github.CheckRunWrite) (*github.CheckRun, error) {
+	if e.expiredPass(write) {
+		return nil, errors.New("invariant window expired before check publication")
+	}
 	run, err := e.gh.UpdateCheckRun(ctx, b.repo(), id, write)
 	if err == nil {
 		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
@@ -839,15 +856,21 @@ func (e *Engine) updateReviewVerdict(ctx context.Context, b *Binding, id int64, 
 	return run, err
 }
 
+const policyWait = "Waiting for invariant policy"
+
+func (st State) windowExpired(now time.Time) bool {
+	return st.WindowExpiry != 0 && now.Unix() >= st.WindowExpiry
+}
+
 // reviewPassed requires complete persisted evidence as well as a successful
 // conclusion. Callers use only this poll's reconciled check: reconcileGate
 // revalidates approval, including authorship evidence that is never persisted.
-func reviewPassed(run *github.CheckRun) bool {
+func reviewPassed(run *github.CheckRun, now time.Time) bool {
 	if run == nil || run.Status != "completed" || run.Conclusion != ConclusionSuccess {
 		return false
 	}
 	st, ok := LoadState(run.Text)
-	return ok && !st.Incomplete && !st.IssuesPending && len(st.Blocking) == 0 &&
+	return ok && !st.windowExpired(now) && !st.Incomplete && !st.IssuesPending && len(st.Blocking) == 0 &&
 		(st.Semgrep == nil || st.Semgrep.Verified && !st.Semgrep.NoReport)
 }
 
@@ -880,7 +903,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		}
 		stamp[pr.Number] = queuePollPR{
 			head: pr.HeadSHA, updated: pr.UpdatedAt,
-			passed:   reviewPassed(run),
+			passed:   reviewPassed(run, e.cfg.Now()),
 			enqueued: run != nil && strings.Contains(run.Summary, enqueuedMarker),
 		}
 	}
@@ -940,7 +963,8 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 			continue
 		}
 		review := reviews[en.Number] // Only this poll can authorize the queued head.
-		passed := reviewPassed(review) && review.HeadSHA == en.PRHeadSHA
+		now := e.cfg.Now().UTC()
+		passed := reviewPassed(review, now) && review.HeadSHA == en.PRHeadSHA
 		o := github.CheckRunOutput{
 			Title:   "Reviewed in the queued PR",
 			Summary: fmt.Sprintf("This merge group commit adds PR #%d, whose head %s passed `%s`.", en.Number, short(en.PRHeadSHA), e.cfg.CheckName),
@@ -962,7 +986,6 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		default:
 			continue // posted and still passing
 		}
-		now := e.cfg.Now().UTC()
 		_, err := e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
 			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: conclusion,
 			StartedAt: &now, CompletedAt: &now, Output: &o,

@@ -486,7 +486,7 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 			}
 			present := name == f.Path && f.Status != "removed"
 			var exempt func(string, map[string]any) bool
-			if window != nil && f.Status == "modified" {
+			if window != nil && (f.Status == "modified" || f.Status == "removed") {
 				exempt = window.exception(ctx, name, mergeBase)
 			}
 			if weakensInvariants(name, old, next, present, renamed, exempt) || (present && (f.Status == "renamed" || f.Status == "copied")) {
@@ -501,7 +501,19 @@ func (p invariantPolicy) weakened(ctx context.Context, gh invariantReader, repo,
 // base. renamed maps each path the PR renames to its new path.
 func weakensInvariants(name string, base, head []byte, present bool, renamed map[string]string, exception func(string, map[string]any) bool) bool {
 	if !present {
-		return base != nil
+		if base == nil {
+			return false
+		}
+		rows, ok := invariantsByID(base)
+		if !ok || len(rows) == 0 || exception == nil || ParseMechanisms(name, base, map[string]bool{}) != nil {
+			return true
+		}
+		for id, row := range rows {
+			if !exception(id, row) {
+				return true
+			}
+		}
+		return false
 	}
 	if ParseMechanisms(name, head, map[string]bool{}) != nil {
 		return true
@@ -874,11 +886,14 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 				return false
 			}
 			if rows[id] != nil {
+				if !jsonEqual(row, rows[id]) {
+					return false
+				}
 				continue
 			}
 			added, err := w.gh.FileContent(ctx, repo, name, step.SHA)
 			introduced, ok := invariantsByID(added)
-			if err != nil || !ok || introduced[id] == nil {
+			if err != nil || !ok || !jsonEqual(introduced[id], row) {
 				return false
 			}
 			prs, complete, err := w.gh.CommitPullRequests(ctx, repo, step.SHA)
@@ -886,7 +901,7 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 				return false
 			}
 			pr := prs[0]
-			if pr.MergeSHA != step.SHA || pr.BaseRef != w.b.BaseBranch || !agentRowWithin(w.now, pr, step.Commit.Author.Email, repo) {
+			if pr.MergeSHA == "" || pr.BaseRef != w.b.BaseBranch || !agentRowWithin(w.now, pr) {
 				return false
 			}
 			if newFile {
@@ -905,9 +920,9 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 	}
 }
 
-func agentRowWithin(now time.Time, pr github.PullRequest, email, repo string) bool {
+func agentRowWithin(now time.Time, pr github.PullRequest) bool {
 	if !pr.Merged || pr.MergedAt.IsZero() || now.Before(pr.MergedAt) || !now.Before(pr.MergedAt.Add(30*24*time.Hour)) {
 		return false
 	}
-	return pr.Author == "jomcgi-factory[bot]" || (pr.Author == "jomcgi" && pr.HeadRepo == repo && (email == "noreply@anthropic.com" || email == "codex@users.noreply.github.com"))
+	return pr.Author == "jomcgi-factory[bot]"
 }
