@@ -571,27 +571,48 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
 
     baseline = objects(_render(defaults=False))
     previous = baseline
-    for active, draining in ((new, old), (old, new)):
+
+    def original_pool_yaml(argv):
+        rendered = subprocess.run(
+            argv, check=True, capture_output=True, text=True
+        ).stdout
+        result = {}
+        for raw in rendered.split("\n---\n"):
+            doc = yaml.safe_load(raw)
+            if not doc:
+                continue
+            meta = doc["metadata"]
+            name = meta["name"]
+            if meta.get("namespace") == _CODER[0] and (
+                name == old
+                or name.startswith(old + "-")
+                or (doc["kind"], name) == ("Harness", "codex")
+            ):
+                result[doc["kind"], name] = raw
+        return result
+
+    command = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "factory",
+        str(_CHART),
+        "--namespace",
+        "kagent",
+        "-f",
+        str(_DEPLOY_VALUES),
+    ]
+    original = original_pool_yaml(command)
+    assert ("Harness", "codex") in original
+    for active, draining in ((old, new), (new, old), (old, new)):
         # Helm replaces arrays on --set. Load the whole repository binding.
         values = yaml.safe_load(_DEPLOY_VALUES.read_text())
         values["repositories"][0].update(pool=active, drainPools=[draining])
         with tempfile.TemporaryDirectory() as directory:
             overlay = Path(directory) / "repositories.yaml"
             overlay.write_text(yaml.safe_dump({"repositories": values["repositories"]}))
-            docs = render_chart(
-                [
-                    os.environ.get("HELM_BIN", "helm"),
-                    "template",
-                    "factory",
-                    str(_CHART),
-                    "--namespace",
-                    "kagent",
-                    "-f",
-                    str(_DEPLOY_VALUES),
-                    "-f",
-                    str(overlay),
-                ]
-            )
+            argv = [*command, "-f", str(overlay)]
+            docs = render_chart(argv)
+            assert original_pool_yaml(argv) == original
         current = objects(docs)
         assert _connector_binding(docs, "homelab")["kagentAgent"] == active
         assert f"{_CODER[0]}/{draining}" in _reaper_unbound(docs).split(",")
@@ -655,13 +676,12 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
         assert current[connector] == expected_connector
         assert current[config_key] == expected_config
         assert previous.keys() <= current.keys()
-        assert {
-            key
-            for key in previous
-            if key != connector and current[key] != previous[key]
-        } == {
-            ("ConfigMap", "factory", "factory-connector"),
-            ("Deployment", "factory", "factory-reaper"),
-        }
+        changed = {key for key in previous if current[key] != previous[key]}
+        expected_changes = {config_key, reaper_key}
+        if previous is baseline:
+            expected_changes.add(
+                connector
+            )  # Stage the sync wave before switching routes.
+        assert changed == expected_changes
         assert _one(docs, "Agent", _CODER[0], new)["spec"]["harnessRef"]["name"] == new
         previous = current

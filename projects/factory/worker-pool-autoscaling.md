@@ -314,7 +314,20 @@ In the homelab repository entry of deploy/values.yaml and its packaged
 values-homelab.yaml copy, set `pool: factory-agents` and
 `drainPools: [homelab-codex]` together. For a routing rollback, verify parity toward homelab-codex, keep the
 drain-capable chart pin and swap these values to `pool: homelab-codex` and
-`drainPools: [factory-agents]`. Keep this pin until every session on factory-agents has finished. The
-drain-capable reaper publishes the spare and demand series its HPA needs.
-Only then restore single-pool values with the older pin and remove the
-retained factory-agents objects.
+`drainPools: [factory-agents]`. Keep the drain-capable pin and the retired pool's Agents while any session
+or stored work item depends on them. A later delegation uses the item's
+stored Agent even after its session finishes. Before retiring either pool,
+check for live sessions and query the connector database for stored routes.
+For example, after rollback this query must return no rows:
+
+```sql
+SELECT id, kagent_agent FROM work_item
+WHERE kagent_namespace = 'factory-r-homelab'
+  AND (kagent_agent = 'factory-agents' OR starts_with(kagent_agent, 'factory-agents-'));
+```
+
+Use the retiring pool's name in both predicates. Keep both pools if the
+query returns rows. Only after both checks clear can the owner restore
+single-pool values, revert the pin and remove the retained resources.
+The session drain reaches zero actors. The coder HPA retains its configured
+one-worker minimum for non-control arm sends.
