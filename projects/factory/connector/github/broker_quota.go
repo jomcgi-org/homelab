@@ -14,11 +14,13 @@ import (
 // quota to the connector and reviewer.
 const DefaultQuotaPath = "/codex/quota"
 
-// QuotaReading is the broker's latest quota reading for its Codex grant.
+// QuotaReading is the broker's latest quota reading for one provider grant.
 type QuotaReading struct {
 	// Exhausted is true while the reading refuses calls until ResetsAt.
 	Exhausted bool
-	ResetsAt  time.Time
+	// Warning is true when the provider reported allowed_warning.
+	Warning  bool
+	ResetsAt time.Time
 	// ReceivedAt is when the broker received the reading, zero before its
 	// first one.
 	ReceivedAt time.Time
@@ -70,13 +72,14 @@ func (b *BrokerQuota) Quota(ctx context.Context, provider string) (QuotaReading,
 	}
 	var out struct {
 		Exhausted  bool   `json:"exhausted"`
+		Warning    bool   `json:"warning"`
 		ResetsAt   string `json:"resets_at"`
 		ReceivedAt string `json:"received_at"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		return QuotaReading{}, fmt.Errorf("broker: decode %s: %w", path, err)
 	}
-	r := QuotaReading{Exhausted: out.Exhausted}
+	r := QuotaReading{Exhausted: out.Exhausted, Warning: out.Warning}
 	for _, f := range []struct {
 		name, text string
 		at         *time.Time

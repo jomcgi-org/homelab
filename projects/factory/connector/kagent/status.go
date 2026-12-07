@@ -32,7 +32,7 @@ import (
 var (
 	credentialRE = regexp.MustCompile(`(?i)\b(codex_login_required|claude_login_required|claude_token_unavailable|invalid_api_key|unauthorized|` +
 		`(http|status|status code)[ :=]*401|token_expired|refresh_token_(expired|invalid|reused))\b`)
-	quotaRE = regexp.MustCompile(`(?i)\b(usage_?limit_?(reached|exceeded)|insufficient_quota|rate_limit_exceeded|rate_limit_error|` +
+	quotaRE = regexp.MustCompile(`(?i)\b(usage_?limit_?(reached|exceeded)|insufficient_quota|rate_limit_exceeded|rate_limit_error|claude_quota_warning|` +
 		`(http|status|status code)[ :=]*429)\b`)
 )
 

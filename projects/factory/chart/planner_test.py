@@ -486,8 +486,10 @@ def test_codex_planner_render_is_unchanged(on: list[dict]) -> None:
             ["connector.plannerSchedules[0].conversation=true"],
             "conversation requires the Claude planner relay",
         ),
-        (["agents.codex.harness=claude"], "supported only for agents.planner"),
-        (["agents.reviewer.harness=claude"], "supported only for agents.planner"),
+        (
+            ["agents.codex.harness=claude"],
+            "supported only for agents.planner and agents.reviewer",
+        ),
     ],
 )
 def test_enabling_the_planner_fails_closed(sets: list[str], message: str) -> None:

@@ -21,14 +21,16 @@ import (
 )
 
 type fakeQuota struct {
-	mu      sync.Mutex
-	reading github.QuotaReading
-	err     error
+	mu       sync.Mutex
+	reading  github.QuotaReading
+	err      error
+	provider string
 }
 
-func (q *fakeQuota) Quota(context.Context, string) (github.QuotaReading, error) {
+func (q *fakeQuota) Quota(_ context.Context, provider string) (github.QuotaReading, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.provider = provider
 	return q.reading, q.err
 }
 
@@ -891,4 +893,40 @@ func TestClosedScanReadsOnlyActiveHeadsAndBacksOff(t *testing.T) {
 	if c := h.gh.check(shaA); c.Status != "completed" || c.Conclusion != ConclusionCancelled {
 		t.Fatalf("check %s %s after the backoff", c.Status, c.Conclusion)
 	}
+}
+
+func TestClaudeQuotaProviderAndWarningPause(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	q := &fakeQuota{reading: github.QuotaReading{Warning: true, ReceivedAt: time.Now()}}
+	h.cfg.Quota = q
+	h.cfg.QuotaProvider = "claude"
+	h.cfg.PauseOnQuotaWarning = true
+	h.cfg.Concurrency = 1
+	e, ctx, stop := h.start()
+	defer stop()
+
+	e.Tick(ctx)
+	eventually(t, "Claude warning wait", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Title == "Waiting for Claude quota" && testutil.ToFloat64(h.m.InFlight) == 0
+	})
+	q.mu.Lock()
+	gotProvider := q.provider
+	q.mu.Unlock()
+	if gotProvider != "claude" {
+		t.Fatalf("quota provider = %q, want claude", gotProvider)
+	}
+	c := h.gh.check(shaA)
+	if !strings.Contains(c.Summary, "Claude quota warning") || len(h.k.sent()) != 0 {
+		t.Fatalf("warning check = %q, sends = %d", c.Summary, len(h.k.sent()))
+	}
+	rec := RecordedTask(c.Summary)
+	// Clearing warning with a fresh reading resumes dispatch.
+	q.set(github.QuotaReading{ReceivedAt: rec.QuotaSince.Add(time.Second)}, nil)
+	task := runReview(t, h, e, ctx, 7, shaA)
+	h.k.finish(task, kagent.StateCompleted, report(t, passing))
+	eventually(t, "review completes after warning clears", func() bool {
+		return h.gh.check(shaA).Conclusion == ConclusionSuccess
+	})
 }

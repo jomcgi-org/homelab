@@ -310,8 +310,14 @@ type Config struct {
 	// sessions no review will resume (see sweep); nil keeps every session
 	// until kagent's idle TTL.
 	Cleaner SessionCleaner
-	// Quota pauses dispatch while the shared Codex grant is exhausted.
+	// Quota pauses dispatch while the shared provider grant is exhausted.
 	Quota Quota
+	// QuotaProvider names the broker quota endpoint ("codex" or "claude");
+	// empty defaults to "codex".
+	QuotaProvider string
+	// PauseOnQuotaWarning pauses dispatch while the broker reports a
+	// provider quota warning.
+	PauseOnQuotaWarning bool
 	// GoalAudit persists private goal replies before their sessions are deleted.
 	// Without it a goal check is unavailable.
 	GoalAudit GoalAudit
@@ -1996,6 +2002,20 @@ func (e *Engine) requestSplit(ctx context.Context, b *Binding, pr github.PullReq
 	return true
 }
 
+func (e *Engine) quotaProvider() string {
+	if e.cfg.QuotaProvider != "" {
+		return e.cfg.QuotaProvider
+	}
+	return "codex"
+}
+
+func (e *Engine) quotaLabel() string {
+	if e.quotaProvider() == "claude" {
+		return "Claude"
+	}
+	return "Codex"
+}
+
 // waitForQuota leaves the check in progress and returns the worker to the
 // pool. A failed read never dispatches work; after a quota refusal, only a
 // newer usable reading can resume it, as in the connector.
@@ -2005,14 +2025,18 @@ func (e *Engine) waitForQuota(ctx context.Context, b *Binding, run *github.Check
 	}
 	note := "Waiting for a usable reading from the broker."
 	if e.cfg.Quota != nil {
-		q, err := e.cfg.Quota.Quota(ctx, "codex")
-		if err == nil && !q.Exhausted && (rec.QuotaSince.IsZero() || q.ReceivedAt.After(rec.QuotaSince)) {
+		provider := e.quotaProvider()
+		q, err := e.cfg.Quota.Quota(ctx, provider)
+		blocked := q.Exhausted || (e.cfg.PauseOnQuotaWarning && q.Warning)
+		if err == nil && !blocked && (rec.QuotaSince.IsZero() || q.ReceivedAt.After(rec.QuotaSince)) {
 			return false
 		}
 		if err != nil {
-			l.WarnContext(ctx, "could not read Codex quota", "error", err)
+			l.WarnContext(ctx, "could not read quota", "provider", provider, "error", err)
 		} else if q.Exhausted && !q.ResetsAt.IsZero() {
 			note = "The broker reports a reset at " + q.ResetsAt.UTC().Format(time.RFC3339) + "."
+		} else if e.cfg.PauseOnQuotaWarning && q.Warning {
+			note = "The broker reports a " + e.quotaLabel() + " quota warning."
 		}
 	}
 	rec.Attempt = max(rec.Attempt, 1)
@@ -3740,7 +3764,7 @@ func (e *Engine) recordProgress(ctx context.Context, b *Binding, run *github.Che
 	run.Text = encodeState(st)
 	title := "Review in progress"
 	if !rec.QuotaSince.IsZero() {
-		title = "Waiting for Codex quota"
+		title = "Waiting for " + e.quotaLabel() + " quota"
 	}
 	summary := keepEnqueueHistory(progressSummary(b, gate, rec, note), run)
 	if !rec.QuotaSince.IsZero() && run.Title == title && run.Summary == summary && previousText == run.Text {
