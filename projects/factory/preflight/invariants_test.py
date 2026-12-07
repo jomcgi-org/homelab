@@ -61,7 +61,13 @@ def test_writer_catalogue_link(ident, name):
         re.MULTILINE,
     )
     assert link, name
-    assert catalogue.splitlines()[int(link[1]) - 1].strip() == f"- id: {ident}"
+    lines = catalogue.splitlines()
+    row_line = int(link[1]) - 1
+    assert lines[row_line].strip() == f"- id: {ident}"
+    # The replay proof is a YAML comment, so inspect the linked row's source.
+    row_source = "\n".join(lines[row_line + 1 :]).partition("\n- id:")[0]
+    assert "//projects/factory/connector/dispatch:dispatch_test" in row_source
+    assert "TestWriterModelReplay" in row_source
     assert link[2] == row.statement
 
 
