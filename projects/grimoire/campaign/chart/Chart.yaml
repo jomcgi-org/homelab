@@ -2,7 +2,7 @@ apiVersion: v2
 name: grimoire-campaign
 description: Grimoire campaign API and workers, with every workload off until its values turn it on
 type: application
-version: 0.6.1
+version: 0.7.58
 dependencies:
   - name: factory-library
     version: "0.1.1"
