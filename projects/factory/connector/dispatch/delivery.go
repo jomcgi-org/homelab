@@ -572,7 +572,7 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				}
 				delegate := activationDelegate(project, wi.AgentKey)
 				if a.ActivationVerdict != "verified" {
-					need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate)
+					need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate, a.ID)
 					if err != nil {
 						return nil, err
 					}

@@ -213,6 +213,10 @@ func (e *Engine) activationStopped(ctx context.Context, workID, followupID int64
 // beginActivationCall journals every external attempt under a stable identity.
 // Reads always refresh current state; writes reconcile the recorded issue first.
 func (e *Engine) beginActivationCall(ctx context.Context, it *store.OutboxItem, workID int64, operation, resource string) error {
+	return e.beginActivationAttempt(ctx, workID, fmt.Sprintf("activation/%d/%s/%s", it.ID, operation, resource), operation, resource)
+}
+
+func (e *Engine) beginActivationAttempt(ctx context.Context, workID int64, messageID, operation, resource string) error {
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
@@ -242,7 +246,6 @@ func (e *Engine) beginActivationCall(ctx context.Context, it *store.OutboxItem, 
 	if pr == nil {
 		return errors.New("activation has no recorded PR for its external attempt")
 	}
-	messageID := fmt.Sprintf("activation/%d/%s/%s", it.ID, operation, resource)
 	if err := e.st.RecordDeliveryRead(ctx, pr.ID, e.w.Epoch, messageID, "activation/"+operation, resource); err != nil {
 		return err
 	}
@@ -732,7 +735,7 @@ func (e *Engine) deliverReviewFollowup(ctx context.Context, it *store.OutboxItem
 	return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
 }
 
-func (e *Engine) handOffActivation(ctx context.Context, wi *store.WorkItem, b *Binding, project *itsaplan.Project, issue *itsaplan.Issue, delegate string) (string, error) {
+func (e *Engine) handOffActivation(ctx context.Context, wi *store.WorkItem, b *Binding, project *itsaplan.Project, issue *itsaplan.Issue, delegate string, attemptID int64) (string, error) {
 	var need string
 	err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(o.payload->>'reviewedStep','') FROM activation_followup f
                         LEFT JOIN outbox o ON o.dedupe_key = 'activation/' || f.work_item_id::text WHERE f.issue_id=$1`, wi.IssueID).Scan(&need)
@@ -748,7 +751,8 @@ func (e *Engine) handOffActivation(ctx context.Context, wi *store.WorkItem, b *B
 		if err != nil {
 			return "", err
 		}
-		if err := e.guard(ctx); err != nil {
+		messageID := fmt.Sprintf("activation/handoff/%d/%d", wi.ID, attemptID)
+		if err := e.beginActivationAttempt(ctx, wi.ID, messageID, "handoff", fmt.Sprint(wi.IssueID)); err != nil {
 			return "", err
 		}
 		if err := e.its.UpdateIssue(ctx, wi.IssueID, itsaplan.IssueUpdate{AssigneeUserID: &owner, ClearDelegate: true}); err != nil {
