@@ -32,6 +32,7 @@ py_test(
     srcs = ["healer_chart_test.py"],
     data = [
         ":chart",
+        "//projects/home-cluster/platform/onepassword:admission.yaml",
         "@multitool//tools/helm",
     ],
     env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},

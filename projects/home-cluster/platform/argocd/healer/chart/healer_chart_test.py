@@ -34,9 +34,17 @@ def test_workload_pins_built_digest():
         == f"ghcr.io/jomcgi/homelab/projects/home-cluster/platform/argocd/healer@{digest}"
     )
     assert pod["imagePullSecrets"] == [{"name": "sync-healer-imagepull"}]
-    assert docs["OnePasswordItem", "sync-healer-imagepull"]["type"] == (
-        "kubernetes.io/dockerconfigjson"
+    item = docs["OnePasswordItem", "sync-healer-imagepull"]
+    assert item["type"] == "kubernetes.io/dockerconfigjson"
+    # The onepassword admission list must allow this item in namespace argocd.
+    admission = next(
+        doc
+        for doc in yaml.safe_load_all(
+            (CHART.parents[2] / "onepassword" / "admission.yaml").read_text()
+        )
+        if doc["kind"] == "ConfigMap"
     )
+    assert item["spec"]["itemPath"] in admission["data"]["argocd"].splitlines()
     for name in ("sync-healer", "sync-healer-server-ingress"):
         assert ("CiliumNetworkPolicy", name) in docs
 

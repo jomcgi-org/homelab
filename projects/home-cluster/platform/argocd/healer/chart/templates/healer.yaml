@@ -6,7 +6,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
-  itemPath: vaults/k8s-homelab/items/ghcr-read-permissions
+  itemPath: {{ printf "vaults/%s/items/%s" .Values.onePassword.vault .Values.onePassword.pullItem | quote }}
 ---
 apiVersion: v1
 kind: Service
