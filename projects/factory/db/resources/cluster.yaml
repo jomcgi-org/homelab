@@ -390,7 +390,10 @@ spec:
         passwordSecret:
           name: factory-db-discord-sql-1579434484175208529-login
   plugins:
+    # CNPG's mutating webhook defaults enabled to true on plugins list entries;
+    # declare it so Argo CD stays Synced.
     - name: barman-cloud.cloudnative-pg.io
+      enabled: true
       isWALArchiver: true
       parameters:
         barmanObjectName: factory-db-backups
