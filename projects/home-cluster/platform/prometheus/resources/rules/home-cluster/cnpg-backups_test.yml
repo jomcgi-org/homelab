@@ -28,7 +28,7 @@ tests:
               severity: warning
             exp_annotations:
               action: "Check the latest scheduled backup and its retention cleanup logs."
-              graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace="db",cluster="kagent-pg"} > 0)) / 86400'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="db",cluster="kagent-pg"}) / 86400'
               threshold: "3"
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
               summary: "kagent-pg first recoverability point is 3.04 days old (threshold 3 days)"
@@ -55,7 +55,7 @@ tests:
               severity: warning
             exp_annotations:
               action: "Check the latest scheduled backup and its retention cleanup logs."
-              graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace="db",cluster="factory-db"} > 0)) / 86400'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="db",cluster="factory-db"}) / 86400'
               threshold: "5"
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
               summary: "factory-db first recoverability point is 5.04 days old (threshold 5 days)"
@@ -82,7 +82,7 @@ tests:
               severity: warning
             exp_annotations:
               action: "Check the latest scheduled backup and its retention cleanup logs."
-              graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace="db",cluster="authentik-pg"} > 0)) / 86400'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="db",cluster="authentik-pg"}) / 86400'
               threshold: "5"
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
               summary: "authentik-pg first recoverability point is 5.04 days old (threshold 5 days)"
@@ -113,7 +113,7 @@ tests:
             exp_annotations:
               summary: 'The latest failed backup is newer than the latest successful backup for 1 hour on factory-db'
               action: 'Inspect the failed Backup and its object store upload logs.'
-              graph: 'max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db"}) - max by (namespace, cluster) (cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db"})'
+              graph: 'namespace_cluster:cnpg_last_failed_backup_timestamp{namespace="db",cluster="factory-db"} - namespace_cluster:cnpg_last_available_backup_timestamp{namespace="db",cluster="factory-db"}'
               threshold: '0'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupFailed"
       - eval_time: 61m
@@ -267,7 +267,170 @@ tests:
               severity: warning
             exp_annotations:
               action: "Check the latest scheduled backup and its retention cleanup logs."
-              graph: '(time() - min(cnpg_collector_first_recoverability_point{job="cnpg",namespace="grimoire",cluster="grimoire"} > 0)) / 86400'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="grimoire",cluster="grimoire"}) / 86400'
               threshold: "5"
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
               summary: "grimoire first recoverability point is 5.04 days old (threshold 5 days)"
+
+  - name: barman-cloud plugin metrics supersede frozen legacy cnpg_collector metrics
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      # Frozen legacy metrics from before barman-cloud migration (6d and 50h old).
+      - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1794614400x65"
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1794952800x65"
+      - series: 'cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1795000000x65"
+      # Live plugin metrics (3d recovery window, 10h old backup, no failed backup).
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "1794873660x65"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1794873660x65"
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "1795096800x65"
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1795096800x65"
+      - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "0x65"
+      - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "0x65"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: CNPGBackupFailed
+        exp_alerts: []
+
+  - name: barman-cloud plugin zero first recoverability point does not fall back to stale legacy metric
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1794614400x65"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "0x65"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+
+  - name: barman-cloud plugin CNPGBackupRetentionExceeded fires after one hour
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "0x62"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1794700860x62"
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: CNPGBackupRetentionExceeded
+        exp_alerts:
+          - exp_labels:
+              cluster: factory-db
+              namespace: factory-db
+              severity: warning
+            exp_annotations:
+              action: "Check the latest scheduled backup and its retention cleanup logs."
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="factory-db",cluster="factory-db"}) / 86400'
+              threshold: "5"
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
+              summary: "factory-db first recoverability point is 5.04 days old (threshold 5 days)"
+
+  - name: barman-cloud plugin CNPGBackupFailed fires and recovers
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_last_failed_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "0x61"
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "100x61"
+      - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "20x61"
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "10x60 21"
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: CNPGBackupFailed
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CNPGBackupFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'The latest failed backup is newer than the latest successful backup for 1 hour on factory-db'
+              action: 'Inspect the failed Backup and its object store upload logs.'
+              graph: 'namespace_cluster:cnpg_last_failed_backup_timestamp{namespace="factory-db",cluster="factory-db"} - namespace_cluster:cnpg_last_available_backup_timestamp{namespace="factory-db",cluster="factory-db"}'
+              threshold: '0'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupFailed"
+      - eval_time: 61m
+        alertname: CNPGBackupFailed
+        exp_alerts: []
+
+  - name: barman-cloud plugin CNPGBackupStale fires and recovers
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1795024800x1 1795132800"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'No successful backup in the last 30 hours on factory-db'
+              action: 'Check the daily ScheduledBackup and the most recent Backup status.'
+              graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="factory-db",cluster="factory-db"}'
+              threshold: '30'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
+      - eval_time: 2m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+
+  - name: barman-cloud plugin first backup is due 30 hours after cluster creation
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "0x1 1795132800"
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="factory-db",cluster="factory-db"}'
+        values: "1795024800x2"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'No successful backup in the last 30 hours on factory-db'
+              action: 'Check the daily ScheduledBackup and the most recent Backup status.'
+              graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="factory-db",cluster="factory-db"}'
+              threshold: '30'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
+      - eval_time: 2m
+        alertname: CNPGBackupStale
+        exp_alerts: []
