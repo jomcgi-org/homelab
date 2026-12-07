@@ -20,6 +20,7 @@
 {{- $ctx := . }}
 {{- $toolchain := eq ($r.toolchain | default "") "homelab" }}
 {{- $explorer := and .coder $.Values.coderExplorer.enabled }}
+{{- $readHost := printf "explorer-reads.factory.svc.%s:8080" $.Values.clusterDomain }}
 {{- $guard := and .coder $r.guardedPush }}
 {{- /* The Workers AI item and policy (HOME-926) render for the homelab coding
 binding, and for each binding whose agent lists `workers-ai` in
@@ -241,7 +242,7 @@ spec:
     {{- end }}
     {{- if and $ctx.coder $.Values.coderExplorer.enabled }}
     - name: FACTORY_EXPLORER_READ_HOST
-      value: explorer-reads.factory.svc.cluster.local:8080
+      value: {{ $readHost | quote }}
     - name: FACTORY_EXPLORER_URL
       value: {{ required "coderExplorer.url is required when enabled" $.Values.coderExplorer.url | quote }}
     {{- end }}
@@ -285,7 +286,7 @@ metadata:
   namespace: {{ $ns }}
 spec:
   destinations:
-    - origin: http://explorer-reads.factory.svc.cluster.local:8080
+    - origin: {{ printf "http://%s" $readHost | quote }}
 {{- end }}
 {{- if has "github-git" $a.egress }}
 ---

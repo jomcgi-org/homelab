@@ -4602,10 +4602,17 @@ def test_coder_explorer_url_requires_opt_in() -> None:
     key = "FACTORY_EXPLORER_URL"
     assert key not in str(_render())
     url = "https://relay.test/v1"
-    docs = _render(["coderExplorer.enabled=true", f"coderExplorer.url={url}"])
+    domain = "example.test"
+    docs = _render(
+        [
+            "coderExplorer.enabled=true",
+            f"coderExplorer.url={url}",
+            f"clusterDomain={domain}",
+        ]
+    )
     grant = _one(docs, "EgressPolicy", "explorer-reads")
     assert grant["spec"]["destinations"] == [
-        {"origin": "http://explorer-reads.factory.svc.cluster.local:8080"}
+        {"origin": f"http://explorer-reads.factory.svc.{domain}:8080"}
     ]
     policy = _one(docs, "CiliumNetworkPolicy", "explorer-reads")
     hosts = {"github.com", "api.github.com", "raw.githubusercontent.com"}
