@@ -556,52 +556,65 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			eligible := false
 			var recheckTodo int64
 			need := ""
-			if a.ActivationVerdict != "" {
-				readKey := fmt.Sprintf("activation/verify/%d/%d", wi.ID, a.ID)
-				if err := e.BeginStatusRead(ctx, readKey+"/GetProject"); err != nil {
-					return nil, err
-				}
-				project, err := e.its.GetProject(ctx, b.ItsaplanProject)
-				if err != nil {
-					return nil, err
-				}
-				if err := e.BeginStatusRead(ctx, readKey+"/GetIssue"); err != nil {
-					return nil, err
-				}
-				issue, err := e.its.GetIssue(ctx, wi.IssueID)
-				if err != nil {
-					return nil, err
-				}
-				delegate := activationDelegate(project, wi.AgentKey)
-				if a.ActivationVerdict != "verified" {
-					need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate, a.ID, a.ActivationVerdict)
+			if a.ActivationVerdict == "" && wi.ReviewRounds == 0 && wi.ReviewRounds < b.Review.roundCap(wi) {
+				var reminder *store.Run
+				err := e.st.Tx(ctx, func(tx *sql.Tx) error {
+					var err error
+					reminder, err = e.st.StartRound(ctx, tx, wi, "End your response with exactly one Verdict: line using the activation verdict values from the original request.", "", "")
 					if err != nil {
-						return nil, err
+						return err
 					}
+					return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
+				})
+				if err != nil {
+					return nil, err
 				}
-				if todo := assessmentColumn(project.Columns, "unstarted"); a.ActivationVerdict == "verified" && todo != nil && issue.ColumnID == todo.ID && delegate != "" && activationDelegateID(issue) == delegate {
-					var matched, pending bool
-					if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(f.recheck_run=$2,false),
+				return nil, e.dispatchReviewRound(ctx, wi, reminder)
+			}
+			readKey := fmt.Sprintf("activation/verify/%d/%d", wi.ID, a.ID)
+			if err := e.BeginStatusRead(ctx, readKey+"/GetProject"); err != nil {
+				return nil, err
+			}
+			project, err := e.its.GetProject(ctx, b.ItsaplanProject)
+			if err != nil {
+				return nil, err
+			}
+			if err := e.BeginStatusRead(ctx, readKey+"/GetIssue"); err != nil {
+				return nil, err
+			}
+			issue, err := e.its.GetIssue(ctx, wi.IssueID)
+			if err != nil {
+				return nil, err
+			}
+			delegate := activationDelegate(project, wi.AgentKey)
+			if a.ActivationVerdict != "verified" {
+				need, err = e.handOffActivation(ctx, wi, b, project, issue, delegate, a.ID, a.ActivationVerdict)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if todo := assessmentColumn(project.Columns, "unstarted"); a.ActivationVerdict == "verified" && todo != nil && issue.ColumnID == todo.ID && delegate != "" && activationDelegateID(issue) == delegate {
+				var matched, pending bool
+				if err := e.st.DB.QueryRowContext(ctx, `SELECT coalesce(f.recheck_run=$2,false),
                         f.recheck_run IS NULL AND EXISTS (
                             SELECT 1 FROM outbox o WHERE o.dedupe_key='deferred/' || f.issue_id::text || '/' || f.recheck_date::text
                             AND o.delivered_at IS NULL AND o.abandoned_at IS NULL)
                         FROM activation_followup f WHERE f.issue_id=$1`, wi.IssueID, r.ID).Scan(&matched, &pending); err != nil {
-						return nil, err
-					}
-					// The tracker can dispatch before its receipt reaches the outbox.
-					// Leave this attempt unsynced until the receipt settles.
-					if pending {
-						return nil, nil
-					}
-					if matched {
-						recheckTodo = todo.ID
-					}
+					return nil, err
 				}
-				eligible = a.ActivationVerdict == "verified" && inProject(issue, b.ItsaplanProject) && (issueState(issue, project.Columns) == "started" || recheckTodo != 0) && delegate != "" && !activationTakenOver(issue, delegate)
+				// The tracker can dispatch before its receipt reaches the outbox.
+				// Leave this attempt unsynced until the receipt settles.
+				if pending {
+					return nil, nil
+				}
+				if matched {
+					recheckTodo = todo.ID
+				}
 			}
+			eligible = a.ActivationVerdict == "verified" && inProject(issue, b.ItsaplanProject) && (issueState(issue, project.Columns) == "started" || recheckTodo != 0) && delegate != "" && !activationTakenOver(issue, delegate)
 			err = e.st.Tx(ctx, func(tx *sql.Tx) error {
 				verdict := a.ActivationVerdict
-				body := fmt.Sprintf("The factory's turn on %s finished without commits on %s ahead of %s, so there is no pull request yet.", wi.IssueKey, wi.Branch, b.BaseBranch)
+				body := "Activation handoff reason: no verdict."
 				if verdict != "" {
 					body = "Verdict: " + verdict + "\n\n" + mdLink(fmt.Sprintf("activation run %d", r.ID), e.expand(e.cfg.Links.Run, wi, r.ID, ""))
 				}
