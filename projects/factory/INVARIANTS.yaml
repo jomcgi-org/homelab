@@ -587,3 +587,33 @@ invariants:
   - projects/factory/reviewer/specs
   test: //projects/factory/reviewer/review:review_test
   state: live
+- id: HOME-1441-1
+  # OneActiveWriter is replayed by //projects/factory/connector/dispatch:dispatch_test (TestWriterModelReplay).
+  statement: At most one kagent task for the work item is non-quiescent, across sessions, runs and writer epochs.
+  mechanism:
+  - projects/factory/connector/store/store.go
+  test: //projects/factory/connector/specs:work_item_writer_test
+  state: live
+- id: HOME-1441-2
+  # SendJournaled is replayed by //projects/factory/connector/dispatch:dispatch_test (TestWriterModelReplay).
+  statement: Every message on the wire has a durable attempt row, committed before the call.
+  mechanism:
+  - projects/factory/connector/store/store.go
+  - projects/factory/connector/dispatch/engine.go
+  test: //projects/factory/connector/specs:work_item_writer_test
+  state: live
+- id: HOME-1441-3
+  # RetransmitSameBytes is replayed by //projects/factory/connector/dispatch:dispatch_test (TestWriterModelReplay).
+  statement: Every send of a message ID carries the bytes recorded for it, also after the issue changes.
+  mechanism:
+  - projects/factory/connector/dispatch/engine.go
+  test: //projects/factory/connector/specs:work_item_writer_test
+  state: live
+- id: HOME-1441-4
+  # ClosedMeansStopped is replayed by //projects/factory/connector/dispatch:dispatch_test (TestWriterModelReplay).
+  statement: A closed attempt has no running task, no copy in flight and no queued send. A timed-out reply or an expired reservation alone does not close an attempt.
+  mechanism:
+  - projects/factory/connector/dispatch/engine.go
+  - projects/factory/connector/dispatch/liveness.go
+  test: //projects/factory/connector/specs:work_item_writer_test
+  state: live

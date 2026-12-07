@@ -1345,6 +1345,8 @@ func (s *Store) RecordAttempt(ctx context.Context, q Querier, a Attempt) (*Attem
 // this now-ambiguous send. An unknown outcome never becomes sendable again.
 // expectedRunAttempt fences a stale dispatcher after transport redelivery;
 // a.RunAttempt retains the original delivery's authority for recovery evidence.
+// invariant: HOME-1441-1
+// invariant: HOME-1441-2
 func (s *Store) MarkIssued(ctx context.Context, w *Writer, a *Attempt, expectedRunAttempt int, at time.Time) (bool, error) {
 	issued := false
 	err := w.Tx(ctx, func(tx *sql.Tx) error {

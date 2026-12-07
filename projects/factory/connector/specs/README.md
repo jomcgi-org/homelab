@@ -55,10 +55,10 @@ to this protocol updates the model and the replay traces in the same PR.
 
 | Invariant | Plain English |
 |---|---|
-| `OneActiveWriter` | At most one kagent task for the work item is non-quiescent, across sessions, runs and writer epochs. |
-| `SendJournaled` | Every message on the wire has a durable attempt row, committed before the call. |
-| `RetransmitSameBytes` | Every send of a message ID carries the bytes recorded for it, also after the issue changes. |
-| `ClosedMeansStopped` | A closed attempt has no running task, no copy in flight and no queued send. A timed-out reply or an expired reservation alone does not close an attempt. |
+| [`OneActiveWriter`](../../INVARIANTS.yaml#L590) | At most one kagent task for the work item is non-quiescent, across sessions, runs and writer epochs. |
+| [`SendJournaled`](../../INVARIANTS.yaml#L597) | Every message on the wire has a durable attempt row, committed before the call. |
+| [`RetransmitSameBytes`](../../INVARIANTS.yaml#L605) | Every send of a message ID carries the bytes recorded for it, also after the issue changes. |
+| [`ClosedMeansStopped`](../../INVARIANTS.yaml#L612) | A closed attempt has no running task, no copy in flight and no queued send. A timed-out reply or an expired reservation alone does not close an attempt. |
 | `TypeOK` | Variables stay in their domains. |
 
 `NoReassignedTurnAfterTakeover` is a non-vacuity witness. TLC must find a

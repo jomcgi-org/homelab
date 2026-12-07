@@ -220,6 +220,7 @@ func (e *Engine) revertRefused(ctx context.Context, r *store.Run, wi *store.Work
 // engineering retry (engineeringFailure). A send kagent never admitted
 // leaves the session it named, so the retry opens a fresh one; a force
 // delete already cleared it.
+// invariant: HOME-1441-4
 func (e *Engine) abandonTx(ctx context.Context, tx *sql.Tx, r *store.Run, a *store.Attempt, outcome string, runtimeEnded bool) error {
 	switch {
 	case !a.Open():

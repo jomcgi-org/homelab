@@ -1804,6 +1804,7 @@ func (e *Engine) taskText(r *store.Run, wi *store.WorkItem, b *Binding, backgrou
 // initial send, a revision in its session, an engineering retry (retry > 0)
 // or a replacement of a lost session. brief, from issueBrief, is the context
 // of a send that opens a session.
+// invariant: HOME-1441-2
 func (e *Engine) recordNext(ctx context.Context, q store.Querier, r *store.Run, wi *store.WorkItem, retry int, brief string) (*store.Attempt, error) {
 	kind, decision := nextDecision(wi, retry)
 	if kind != "initial" {
@@ -2037,6 +2038,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, left)
 	defer cancel()
+	// invariant: HOME-1441-3
 	task, err := e.tasks.Send(sendCtx, kagent.AgentRef{Namespace: a.KagentNamespace, Name: a.KagentAgent}, kagent.Message{
 		MessageID: a.MessageID,
 		ContextID: sendContext,
@@ -2832,6 +2834,7 @@ func (e *Engine) stepCancellations(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// invariant: HOME-1441-4
 func (e *Engine) stepCancellation(ctx context.Context, c *store.Cancellation) error {
 	defer e.lockRun(c.RunID)()
 	a, err := e.st.GetAttempt(ctx, c.AttemptID)
