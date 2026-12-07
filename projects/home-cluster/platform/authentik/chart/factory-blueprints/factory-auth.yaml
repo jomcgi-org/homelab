@@ -62,6 +62,13 @@ entries:
       is_superuser: false
       attributes:
         discord_server_id: "1512814732392927463" # Loom
+  - model: authentik_core.group
+    identifiers:
+      name: discord-1579434484175208529
+    attrs:
+      is_superuser: false
+      attributes:
+        discord_server_id: "1579434484175208529" # new 2026-12-07
 
   # The edge provider's profile scope (below): the default profile claims, with groups limited to the ones the edge
   # authorizes on (projects/home-cluster/platform/edge/chart). A member's other
@@ -289,6 +296,15 @@ entries:
       target: !KeyOf edge-app
       group: !Find [authentik_core.group, [name, discord-1512814732392927463]]
       order: 23
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf edge-app
+      group: !Find [authentik_core.group, [name, discord-1579434484175208529]]
+      order: 24
     attrs:
       enabled: true
       negate: false

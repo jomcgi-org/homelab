@@ -119,6 +119,7 @@ artifacts:
     - "1290668195249917964" # The gang...
     - "1501965852042330302" # homelab
     - "1512814732392927463" # Loom
+    - "1579434484175208529" # new 2026-12-07
   # The sandbox, without allow-same-origin, allow-forms or
   # allow-top-navigation, gives a page an opaque origin. The fetch
   # directives allow inline and data: content only, so a page cannot send

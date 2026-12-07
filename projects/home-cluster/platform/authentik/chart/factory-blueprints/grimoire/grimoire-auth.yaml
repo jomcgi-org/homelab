@@ -237,6 +237,7 @@ entries:
             "discord-1290668195249917964",
             "discord-1501965852042330302",
             "discord-1512814732392927463",
+            "discord-1579434484175208529",
         ]
         return any(ak_is_group_member(user, name=name) for name in allowed)
   - model: authentik_policies.policybinding

@@ -284,6 +284,18 @@ type: kubernetes.io/basic-auth
 stringData:
   username: factory_discord_sql_1512814732392927463
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-discord-sql-1579434484175208529-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_discord_sql_1579434484175208529
+---
 # factory-db's Garage key, filled by garage-init
 # (projects/home-cluster/platform/garage). factory-db-init holds the Cluster back
 # until it is filled: an instance that starts without it never picks it up,
@@ -373,6 +385,7 @@ rules:
       - factory-db-discord-sql-1290668195249917964-login
       - factory-db-discord-sql-1501965852042330302-login
       - factory-db-discord-sql-1512814732392927463-login
+      - factory-db-discord-sql-1579434484175208529-login
     verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]
