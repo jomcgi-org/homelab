@@ -113,7 +113,7 @@ def test_the_discord_groups_are_the_synced_server_groups():
         if line.strip().startswith('"discord-')
     }
     assert named == discord_groups()
-    assert len(named) == 4
+    assert len(named) == 5
 
 
 def provider():
