@@ -1880,6 +1880,8 @@ emptyDir: a restart forgets them.
 | [AlertNotificationsFailing](https://factory-runbooks.jomcgi.dev/AlertNotificationsFailing) | [relay](platform/prometheus/resources/rules/relay.md) |
 | [ArgoCDAppMetricsMissing](https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [ArgoCDHealFailed](https://factory-runbooks.jomcgi.dev/ArgoCDHealFailed) | [argocd](platform/prometheus/resources/rules/argocd.md) |
+| [ArgoCDHealerCovering](https://factory-runbooks.jomcgi.dev/ArgoCDHealerCovering) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [AteActorSuspendFailed](https://factory-runbooks.jomcgi.dev/AteActorSuspendFailed) | [kagent](platform/prometheus/resources/rules/kagent.md) |
 | [AteFilesystemCritical](https://factory-runbooks.jomcgi.dev/AteFilesystemCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [AteFilesystemFilling](https://factory-runbooks.jomcgi.dev/AteFilesystemFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
@@ -2030,6 +2032,8 @@ successful backup and prune, confirm the first recoverability point advances
 in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
+
+For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, the healer acts first and ArgoCDAppStuck pages no one. When the healer gives up, ArgoCDHealFailed pages. When the healer is down, ArgoCDAppStuck pages as before.
 
 Every Application retries a failed automated sync without limit
 (`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry

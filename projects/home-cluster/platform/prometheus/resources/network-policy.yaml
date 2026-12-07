@@ -18,6 +18,9 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: argocd
+            app: sync-healer
+        - matchLabels:
             app.kubernetes.io/name: alert-relay
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grafana
@@ -73,6 +76,12 @@ spec:
             - port: "9090"
               protocol: TCP
   egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: argocd
+            app: sync-healer
+      toPorts:
+        - ports: [{ port: "9091", protocol: TCP }]
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: otel-collector

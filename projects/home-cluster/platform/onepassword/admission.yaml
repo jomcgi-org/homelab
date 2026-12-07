@@ -7,6 +7,7 @@ metadata:
 data:
   argocd: |-
     vaults/k8s-homelab/items/argocd-ghcr-repo-creds
+    vaults/k8s-homelab/items/ghcr-read-permissions
   ate-system: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
   authentik: |-

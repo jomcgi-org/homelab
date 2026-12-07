@@ -6,10 +6,13 @@ metadata:
   name: argocd
   namespace: argocd
 spec:
-  endpointSelector: {}
+  endpointSelector:
+    matchExpressions:
+      - { key: app, operator: NotIn, values: [sync-healer] }
   egress:
     - toEndpoints:
-        - {}
+        - matchExpressions:
+            - { key: app, operator: NotIn, values: [sync-healer] }
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -24,12 +27,14 @@ metadata:
 spec:
   endpointSelector:
     matchExpressions:
+      - { key: app, operator: NotIn, values: [sync-healer] }
       - key: app.kubernetes.io/name
         operator: NotIn
         values: [argocd-redis, argocd-repo-server]
   ingress:
     - fromEndpoints:
-        - {}
+        - matchExpressions:
+            - { key: app, operator: NotIn, values: [sync-healer] }
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

@@ -143,3 +143,85 @@ def test_factory_admin_groups():
         "g, authentik Admins, role:admin",
         "g, factory-operators, role:admin",
     }
+
+
+def test_healer_permissions(resources):
+    assert (
+        resources["ConfigMap", "argocd-cm"]["data"]["accounts.sync-healer"] == "apiKey"
+    )
+    data = resources["ConfigMap", "argocd-rbac-cm"]["data"]
+    assert not data.get("policy.default")
+    grants = {
+        tuple(field.strip() for field in line.split(","))
+        for key, policy in data.items()
+        if key.startswith("policy.") and key.endswith(".csv")
+        for line in policy.splitlines()
+        if "sync-healer" in line
+    }
+    assert grants == {
+        ("p", "sync-healer", "applications", verb, f"default/{name}", "allow")
+        for name in ("grafana", "sync-healer-test")
+        for verb in ("get", "sync")
+    }
+
+
+def test_healer_operation_admission_precedes_activation(resources):
+    name = "argocd-sync-healer"
+    policy = resources["ValidatingAdmissionPolicy", name]
+    binding = resources["ValidatingAdmissionPolicyBinding", name]
+    assert policy["spec"]["failurePolicy"] == "Fail"
+    assert binding["spec"] == {"policyName": name, "validationActions": ["Deny"]}
+    for resource in (policy, binding):
+        assert (
+            int(resource["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < 0
+        )
+    checks = [rule["expression"] for rule in policy["spec"]["validations"]]
+    assert "oldObject.metadata.resourceVersion" in checks[0]
+    assert (
+        "object.operation.sync.revisions == oldObject.status.sync.revisions"
+        in checks[1]
+    )
+    assert (
+        "object.operation.sync.revision == oldObject.status.sync.revision" in checks[1]
+    )
+
+
+def test_healer_operation_guards(resources):
+    policies = {
+        k[1]: v["spec"]
+        for k, v in resources.items()
+        if k[0] == "ValidatingAdmissionPolicy"
+    }
+    sync = " ".join(
+        rule["expression"] for rule in policies["argocd-sync-healer"]["validations"]
+    )
+    for guard in (
+        "!object.operation.sync.prune",
+        "!object.operation.sync.syncStrategy.apply.force",
+        "syncOptions.all",
+        "!has(object.operation.sync.manifests)",
+    ):
+        assert guard in sync
+    assert (
+        resources["ConfigMap", "argocd-cm"]["data"]["accounts.sync-healer.enabled"]
+        == "false"
+    )
+
+
+def test_healer_enrollment_matches_admission(resources):
+    # The account's grants are the enrollment; admission admits healer
+    # operations on the same apps only.
+    policy = resources["ConfigMap", "argocd-rbac-cm"]["data"]["policy.healer.csv"]
+    enrolled = {
+        line.split(",")[4].strip().removeprefix("default/")
+        for line in policy.splitlines()
+        if line.strip()
+    }
+    checks = " ".join(
+        rule["expression"]
+        for rule in resources["ValidatingAdmissionPolicy", "argocd-sync-healer"][
+            "spec"
+        ]["validations"]
+    )
+    names = re.search(r"request\.name in \[([^\]]*)\]", checks).group(1)
+    assert {name.strip(" '") for name in names.split(",")} == enrolled

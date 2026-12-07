@@ -83,6 +83,8 @@ argo-cd:
       # in --core mode, with the cluster kubeconfig
       # (projects/home-cluster/README.md).
       admin.enabled: "false"
+      accounts.sync-healer: apiKey
+      accounts.sync-healer.enabled: "false"
       timeout.reconciliation: "180s"
       # Job health, as ArgoCD's built-in check (Failed is Degraded, Complete
       # is Healthy, Suspended is Suspended, else Progressing), with one
@@ -152,6 +154,16 @@ argo-cd:
       # (projects/home-cluster/platform/authentik/chart/factory-blueprints/).
       scopes: "[groups]"
       policy.default: ""
+      # In stock Argo CD, sync also lets this account terminate an operation on
+      # these apps. Joe accepted that scope; the healer refuses to terminate an
+      # operation that is not the same Running one, at least 1 h old, with no
+      # running hook, in project default
+      # (https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
+      policy.healer.csv: |
+        p, sync-healer, applications, get, default/grafana, allow
+        p, sync-healer, applications, sync, default/grafana, allow
+        p, sync-healer, applications, get, default/sync-healer-test, allow
+        p, sync-healer, applications, sync, default/sync-healer-test, allow
       policy.csv: |
         g, authentik Admins, role:admin
         g, factory-operators, role:admin

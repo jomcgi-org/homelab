@@ -1,0 +1,21 @@
+{
+  "graph": "max by (name) (argocd_healer_attempts_total{name=~@name})",
+  "check": "max(argocd_healer_gave_up{job=\"sync-healer\",name=~@name} == 1) or on () vector(0)",
+  "condition": "lt",
+  "limit": 1.0,
+  "steps": "The Argo CD healer gave up on {name}. It used its three attempts for the current revision, or it could not read the revision. It does not terminate an operation while a sync hook still runs, because Argo CD deletes running hooks on termination. Inspect ArgoCDAppStuck for {name}, with the sync, health and operation phase.\n\n1. Open the last sync result and find the resource that failed or is Degraded, with its message. If a hook Job still runs, read its Pod events and logs.\n2. Land the fix on main. A new revision gets a new budget of three attempts, and the healer acts again on its next poll.\n3. If no Git fix applies, follow the ArgoCDAppStuck runbook for a manual recovery.\n\nThe check shows Pass when the healer has not given up on {name}. The alert clears when ArgoCDAppStuck for {name} clears or a new revision arrives.",
+  "links": [
+    {
+      "label": "Open {name} in Argo CD",
+      "url": "https://factory-argocd.jomcgi.dev/applications/argocd/{name}"
+    },
+    {
+      "label": "Last sync result",
+      "url": "https://factory-argocd.jomcgi.dev/applications/argocd/{name}?operation=true"
+    },
+    {
+      "label": "ArgoCDAppStuck runbook",
+      "url": "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+    }
+  ]
+}

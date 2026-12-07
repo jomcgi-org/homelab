@@ -1,0 +1,34 @@
+# The sync healer (docs/runbooks/argocd-outofsync.md, Healer). Release CI
+# writes the published chart version back to targetRevision. Activation adds
+# this file to ../../kustomization.yaml after the sync-healer token exists.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd-healer
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: argocd-healer
+    targetRevision: 0.1.0
+    helm:
+      releaseName: argocd-healer
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
