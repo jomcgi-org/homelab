@@ -786,10 +786,21 @@ def _locked_states(lock: object, path: str) -> dict[manifest_lib.Anchor, State]:
 
 
 def check_manifest(
-    tree, manifest_path: str, lock_file: str | None = None
+    tree,
+    manifest_path: str,
+    lock_file: str | None = None,
+    anchored_files: list[str] | None = None,
 ) -> list[Change]:
     """Changes between the lock of one manifest and the tree."""
     manifest = _load_manifest(tree, manifest_path)
+    if anchored_files is not None:
+        expected = set(manifest.files())
+        actual = set(anchored_files)
+        if actual != expected:
+            raise DriftError(
+                f"{manifest_path}: BUILD anchor list differs: "
+                f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+            )
     lock_file = lock_file or lock_path(manifest_path)
     text = tree.read(lock_file)
     if text is None:
@@ -804,7 +815,15 @@ def check_manifest(
         if anchor not in locked:
             changes.append(Change(anchor, STALE))
             continue
-        changes += compare(anchor, locked[anchor], hasher.state(anchor))
+        old = locked[anchor]
+        new = hasher.state(anchor)
+        if anchored_files is not None:
+            # Bazel supplies only manifest files. The full-tree check and
+            # pr-drift also cover helpers defined in other package files.
+            old = State(
+                old.body, {k: v for k, v in old.callees.items() if k in new.callees}
+            )
+        changes += compare(anchor, old, new)
     changes += [
         Change(anchor, STALE) for anchor in locked if anchor not in manifest.anchors
     ]
@@ -888,7 +907,7 @@ def _check(args: argparse.Namespace) -> int:
         raise DriftError("--lock needs one manifest")
     drifted = 0
     for path in paths:
-        changes = check_manifest(tree, path, args.lock)
+        changes = check_manifest(tree, path, args.lock, args.anchored_files)
         if not changes:
             print(f"{path}: the lock matches the tree")
             continue
@@ -935,6 +954,9 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("manifest", nargs="*", help="repo-relative manifest path")
     check.add_argument("--lock", help="lock path, for one manifest")
     check.add_argument("--observe", action="store_true", help="report, and exit 0")
+    check.add_argument(
+        "--anchored-files", nargs="*", help="source paths supplied by Bazel"
+    )
     check.set_defaults(run=_check)
     pr = commands.add_parser("pr-drift", help="JSON report between two commits")
     pr.add_argument("--base", required=True)

@@ -12,10 +12,10 @@ py_test(
     ],
 )
 
-# score.py is the AddCase anchor of the escaped-defect model (HOME-1520).
-filegroup(
-    name = "tla_anchored_srcs",
-    srcs = ["score.py"],
+exports_files(
+    [
+        "score.py",
+    ],
     visibility = ["//projects/factory/connector/specs/escaped_defects:__pkg__"],
 )
 

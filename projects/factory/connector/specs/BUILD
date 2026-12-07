@@ -2,12 +2,12 @@ load("//bazel/tla:defs.bzl", "tlc_test")
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The Go packages that tla-manifest.toml anchors.
 _ANCHORED_SRCS = [
-    "//projects/factory/connector/config:tla_anchored_srcs",
-    "//projects/factory/connector/dispatch:tla_anchored_srcs",
-    "//projects/factory/connector/kagent:tla_anchored_srcs",
-    "//projects/factory/connector/store:tla_anchored_srcs",
+    "//projects/factory/connector/config:config.go",
+    "//projects/factory/connector/dispatch:engine.go",
+    "//projects/factory/connector/dispatch:liveness.go",
+    "//projects/factory/connector/kagent:a2a.go",
+    "//projects/factory/connector/store:store.go",
 ]
 
 # TLC checks of the connector work item writer model (README.md). The CI

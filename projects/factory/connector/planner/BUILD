@@ -22,12 +22,10 @@ go_test(
     embed = [":planner"],
 )
 
-# The fix verdict model (../specs/fix_verdict.tla) anchors ClassifyFix here.
-filegroup(
-    name = "tla_anchored_srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
+exports_files(
+    [
+        "fixverdict.go",
+        "proposals.go",
+    ],
     visibility = ["//projects/factory/connector/specs:__subpackages__"],
 )

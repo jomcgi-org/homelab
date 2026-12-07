@@ -1,9 +1,9 @@
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The Go packages that tla-manifest.toml anchors.
 _ANCHORED_SRCS = [
-    "//projects/factory/reviewer/review:tla_anchored_srcs",
+    "//projects/factory/reviewer/review:goal.go",
+    "//projects/factory/reviewer/review:report.go",
 ]
 
 # TLC checks of the goal-check role verdict extraction and retry protocol.
