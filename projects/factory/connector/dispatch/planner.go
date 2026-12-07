@@ -95,6 +95,8 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			parse = func(_ []byte, namespace string) ([]planner.Proposal, int, error) {
 				return planner.AuditProposals(auditIDs, namespace, run)
 			}
+		} else if schedule == "tool-guidance" {
+			parse = planner.ParseGuidance
 		} else if e.plannerSchedule(schedule).ReproGate {
 			parse = planner.ParseGated
 		} else if fixes {

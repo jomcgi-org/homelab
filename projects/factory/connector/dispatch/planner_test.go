@@ -14,17 +14,21 @@ import (
 )
 
 func plannerFixture(t *testing.T) *env {
+	return namedPlannerFixture(t, "smoke")
+}
+
+func namedPlannerFixture(t *testing.T, name string) *env {
 	v := newEnv(t)
 	v.e.Release()
 	v.cfg.Bindings[0].ItsaplanProject = "HOME"
 	v.cfg.PlannerSchedules = []planner.Schedule{{
-		Name: "smoke", Namespace: "homelab:docs", Ceiling: "unknown",
+		Name: name, Namespace: "homelab:docs", Ceiling: "unknown",
 		MinInterval: time.Hour, Cooldown: 24 * time.Hour, PerRun: 1,
 		IssueTitle: "Check documentation", Instructions: "Verify the documented claim.",
 	}}
 	v.e = v.engine("planner-test")
 	var admitted bool
-	if err := v.st.DB.QueryRow("SELECT admit_planner_run('smoke','r')").Scan(&admitted); err != nil || !admitted {
+	if err := v.st.DB.QueryRow("SELECT admit_planner_run($1,'r')", name).Scan(&admitted); err != nil || !admitted {
 		t.Fatalf("planner admission = %v, %v", admitted, err)
 	}
 	_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message='[{"title":"excerpt","body":"quoted","evidence":["https://example.org/doc"],"priority":"low","fix":"agent","fingerprint":"homelab:docs:file:missing"}]' WHERE run_id='r'`)
@@ -245,5 +249,31 @@ func TestTriageFilesFaultOnlyOnce(t *testing.T) {
 	}
 	if err := v.st.DB.QueryRow("SELECT deduplicated FROM planner_run WHERE run_id='again'").Scan(&repeats); err != nil || repeats != 1 || v.its.activationCreates != 1 {
 		t.Fatalf("duplicates=%d creates=%d err=%v", repeats, v.its.activationCreates, err)
+	}
+}
+
+func TestGuidanceThresholdBeforeFiling(t *testing.T) {
+	for _, tc := range []struct {
+		summary string
+		creates int
+	}{
+		{`{"calls":1,"lessonIds":[]}`, 0},
+		{`{"calls":4,"lessonIds":["a","b"]}`, 0},
+		{`{"calls":0,"lessonIds":["a","a","b"]}`, 0},
+		{`{"calls":5,"lessonIds":[]}`, 1},
+		{`{"calls":0,"lessonIds":["a","b","c"]}`, 1},
+	} {
+		t.Run(tc.summary, func(t *testing.T) {
+			v := namedPlannerFixture(t, "tool-guidance")
+			_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'"quoted"',to_json($1::text)::text) WHERE run_id='r'`, tc.summary+"\nReplace the scoped find example.")
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.tick(v.e)
+			var dropped int
+			if err := v.st.DB.QueryRow("SELECT dropped FROM planner_run WHERE run_id='r'").Scan(&dropped); err != nil || dropped != 1-tc.creates || v.its.activationCreates != tc.creates {
+				t.Fatalf("dropped %d, creates %d, want %d creates: %v", dropped, v.its.activationCreates, tc.creates, err)
+			}
+		})
 	}
 }
