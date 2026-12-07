@@ -62,7 +62,7 @@ func combineQueues(parts []review.QueueSnapshot) review.QueueSnapshot {
 	q := review.QueueSnapshot{Complete: len(parts) > 0, Waiting: []review.QueueEntry{}, QuotaHeld: []review.QueueEntry{}, Active: []review.ActiveReview{}}
 	seen := map[review.ActiveReview]bool{}
 	for _, p := range parts {
-		q.Complete = q.Complete && p.Complete
+		q.Complete = q.Complete && (p.Complete || p.OnlyClaimGaps)
 		q.Capacity += p.Capacity
 		if q.ObservedAt.IsZero() || p.ObservedAt.Before(q.ObservedAt) {
 			q.ObservedAt = p.ObservedAt
@@ -91,6 +91,32 @@ func combineQueues(parts []review.QueueSnapshot) review.QueueSnapshot {
 	for _, p := range parts {
 		add(&q.Waiting, p.Waiting)
 	}
+	// Only full observations without read errors can establish an idle head.
+	// Live occupancy also establishes the owner, even between passes.
+	observedBy := map[review.ActiveReview]int{}
+	for i, p := range parts {
+		record := func(head review.ActiveReview) {
+			if prev, ok := observedBy[head]; ok && prev != i {
+				observedBy[head] = -1
+			} else {
+				observedBy[head] = i
+			}
+		}
+		for _, head := range p.Active {
+			record(head)
+		}
+		for _, head := range p.ObservedHeads {
+			record(head)
+		}
+	}
+	for i, p := range parts {
+		for _, missing := range p.SkippedClaims {
+			if peer, ok := observedBy[missing]; !ok || peer == i {
+				q.Complete = false
+			}
+		}
+	}
+
 	return q
 }
 

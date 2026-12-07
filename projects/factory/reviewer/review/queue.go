@@ -30,6 +30,11 @@ type ActiveReview struct {
 // QueueSnapshot pairs current worker occupancy with the last observed queue.
 // Candidates are ordered by the scheduling pass, including reattachments.
 type QueueSnapshot struct {
+	// Full passes distinguish peer contention from failures to observe GitHub.
+	SkippedClaims []ActiveReview `json:"skippedClaims,omitempty"`
+	ObservedHeads []ActiveReview `json:"observedHeads,omitempty"`
+	OnlyClaimGaps bool           `json:"onlyClaimGaps,omitempty"`
+
 	ObservedAt time.Time      `json:"observedAt"`
 	Complete   bool           `json:"complete"`
 	Waiting    []QueueEntry   `json:"waiting"`
@@ -43,6 +48,8 @@ func (e *Engine) QueueSnapshot() QueueSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	snapshot := e.queueSnapshot
+	snapshot.SkippedClaims = slices.Clone(snapshot.SkippedClaims)
+	snapshot.ObservedHeads = slices.Clone(snapshot.ObservedHeads)
 	snapshot.Waiting = slices.Clone(snapshot.Waiting)
 	snapshot.QuotaHeld = slices.Clone(snapshot.QuotaHeld)
 	snapshot.InFlight = len(e.inflight)

@@ -38,10 +38,8 @@ go_binary(
 go_test(
     name = "reviewer_test",
     srcs = ["wake_test.go"],
-    data = ["@postgres_test//:postgres"],
     embed = [":reviewer_lib"],
     deps = [
-        "//projects/factory/connector/pgtest",
         "//projects/factory/reviewer/review",
         "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus",

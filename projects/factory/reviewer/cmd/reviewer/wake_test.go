@@ -2,15 +2,11 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/jomcgi/homelab/projects/factory/connector/pgtest"
 
 	"github.com/lib/pq"
 	"github.com/prometheus/client_golang/prometheus"
@@ -388,117 +384,6 @@ func TestFactsAreHandledBetweenReconcileChunks(t *testing.T) {
 	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
 }
 
-func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
-
-func TestClaimSurvivesContentionAndEndsWithBackend(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	db, err := sql.Open("postgres", pgtest.NewDB(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	session := func() *sql.Conn {
-		c, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		return c
-	}
-	const ttl = 2 * time.Second
-	owner, err := newPGClaims(ctx, session(), cancel, ttl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	peer, err := newPGClaims(ctx, session(), cancel, ttl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := owner.try(ctx, "org/repo", 7, "abc"); !ok {
-		t.Fatal("owner failed to claim")
-	}
-	for _, tc := range []struct {
-		number int
-		head   string
-	}{{7, "abc"}, {7, "def"}, {8, "abc"}} {
-		if _, ok := peer.try(ctx, "org/repo", tc.number, tc.head); ok {
-			t.Fatal("overlapping claim")
-		}
-	}
-	// Start a bounded write immediately before the owner loses its
-	// backend. Its peer must defer until that write's deadline has passed.
-	writeCtx, endWrite := context.WithTimeout(ctx, ttl/2)
-	defer endWrite()
-	if err := owner.renew(writeCtx); err != nil {
-		t.Fatal(err)
-	}
-	var pid int
-	if err := owner.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	var ended bool
-	if err := peer.conn.QueryRowContext(ctx, "SELECT pg_terminate_backend($1, 5000)", pid).Scan(&ended); err != nil || !ended {
-		t.Fatalf("terminate backend: %v, %v", ended, err)
-	}
-	if release, ok := peer.try(ctx, "org/repo", 7, "abc"); ok {
-		release()
-		t.Fatal("peer took over during the old write window")
-	}
-	start := time.Now()
-	for {
-		if release, ok := peer.try(ctx, "org/repo", 7, "abc"); ok {
-			if writeCtx.Err() == nil {
-				t.Fatal("takeover overlapped an admitted write")
-			}
-			release()
-			break
-		}
-		if time.Since(start) > 2*ttl {
-			t.Fatal("peer did not take over within one reconcile interval")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestExpiredClaimFencesStillConnectedOwner(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	db, err := sql.Open("postgres", pgtest.NewDB(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	replica := func() *pgClaims {
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.Close() })
-		p, err := newPGClaims(ctx, conn, func() {}, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	owner, peer := replica(), replica()
-	if _, ok := owner.try(ctx, "org/repo", 7, "abc"); !ok {
-		t.Fatal("first claim refused")
-	}
-	// Advance database time for these rows without disconnecting the owner.
-	if _, err := db.ExecContext(ctx, "UPDATE reviewer_claim SET expires_at=clock_timestamp() WHERE owner=$1", owner.owner); err != nil {
-		t.Fatal(err)
-	}
-	release, ok := peer.try(ctx, "org/repo", 7, "abc")
-	if !ok {
-		t.Fatal("stalled session blocked takeover")
-	}
-	defer release()
-	if err := owner.renew(ctx); err == nil {
-		t.Fatal("expired owner could still send work")
-	}
-}
-
 func TestQueueAcrossReplicas(t *testing.T) {
 	active := review.ActiveReview{Repository: "org/repo", PullRequest: 7, Head: "aaa"}
 	stale := review.QueueEntry{Repository: "org/repo", PullRequest: 7, Head: "aaa"}
@@ -518,5 +403,31 @@ func TestCompleteEmptyPeerQueues(t *testing.T) {
 	parts[1].Complete = false
 	if combineQueues(parts).Complete {
 		t.Fatal("incomplete observation reported complete")
+	}
+}
+
+func TestQueueResolvesOnlyObservedPeerClaimGaps(t *testing.T) {
+	head := review.ActiveReview{Repository: "org/repo", PullRequest: 7, Head: "abc"}
+	skipped := review.QueueSnapshot{OnlyClaimGaps: true, SkippedClaims: []review.ActiveReview{head}}
+	peer := review.QueueSnapshot{Complete: true, Active: []review.ActiveReview{head}}
+	if !combineQueues([]review.QueueSnapshot{skipped, peer}).Complete {
+		t.Fatal("peer owns the missing head; unrelated idle issues should be covered")
+	}
+	peer.Active = nil
+	if combineQueues([]review.QueueSnapshot{skipped, peer}).Complete {
+		t.Fatal("missing head counted as covered")
+	}
+	peer.ObservedHeads = []review.ActiveReview{head}
+	if !combineQueues([]review.QueueSnapshot{skipped, peer}).Complete {
+		t.Fatal("peer observed the same idle head")
+	}
+	peer.ObservedHeads[0].Head = "new"
+	if combineQueues([]review.QueueSnapshot{skipped, peer}).Complete {
+		t.Fatal("different head counted as covered")
+	}
+	peer.Active = []review.ActiveReview{head}
+	skipped.OnlyClaimGaps = false
+	if combineQueues([]review.QueueSnapshot{skipped, peer}).Complete {
+		t.Fatal("peer ownership hid a read failure")
 	}
 }

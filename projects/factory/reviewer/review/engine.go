@@ -336,9 +336,10 @@ type Config struct {
 // Engine runs the reviewer.
 type Engine struct {
 	// ClaimSession stays live until the pinned backend disconnects or polling stops.
-	ClaimWriteTimeout  time.Duration
-	ClaimSession       context.Context
-	VerifyClaimSession func(context.Context) error
+	ClaimWriteTimeout    time.Duration
+	ClaimSession         context.Context
+	VerifyClaimSession   func(context.Context) error
+	retainAmbiguousClaim func(ActiveReview)
 	// ClaimPR is installed before polling when consuming shared database facts.
 	ClaimPR    func(context.Context, string, int, string) (release func(), acquired bool)
 	rolePolicy fs.FS
@@ -671,6 +672,16 @@ func (e *Engine) tick(ctx context.Context, focus *Focus) bool {
 		}
 		e.tickBinding(ctx, &e.cfg.Bindings[i], &snapshot, focus, observed, unreadQueue)
 	}
+	if ctx.Err() != nil {
+		snapshot.Complete = false
+	}
+	if len(snapshot.SkippedClaims) > 0 {
+		snapshot.OnlyClaimGaps = focus == nil && snapshot.Complete
+		snapshot.Complete = false
+	}
+	if focus != nil || (!snapshot.Complete && !snapshot.OnlyClaimGaps) {
+		snapshot.ObservedHeads = nil
+	}
 	e.startCleanupProbes(ctx)
 	if focus != nil {
 		// A partial pass replaces only its own PRs' queue entries, so a
@@ -708,8 +719,38 @@ type candidate struct {
 	run *github.CheckRun
 }
 
+type claimContextKey struct{}
+
+func withClaim(ctx context.Context, repo string, number int, head string) context.Context {
+	return context.WithValue(ctx, claimContextKey{}, ActiveReview{Repository: repo, PullRequest: number, Head: head})
+}
+
+// writeClaim identifies the database keys that protect this dispatch.
+func writeClaim(ctx context.Context) (ActiveReview, bool) {
+	id, ok := ctx.Value(claimContextKey{}).(ActiveReview)
+	return id, ok
+}
+
+// A transport failure can hide a committed mutation. A definitive client
+// rejection (except request timeout) does not require a handover delay.
+func (e *Engine) dispatchResult(ctx context.Context, err error) error {
+	if err != nil && e.retainAmbiguousClaim != nil {
+		var status *github.HTTPError
+		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != http.StatusRequestTimeout {
+			return err
+		}
+		if id, ok := writeClaim(ctx); ok {
+			e.retainAmbiguousClaim(id)
+		}
+	}
+	return err
+}
+
 func (e *Engine) commentContext(ctx context.Context) context.Context {
 	if e.ClaimSession != nil {
+		if id, ok := writeClaim(ctx); ok {
+			return context.WithValue(e.ClaimSession, claimContextKey{}, id)
+		}
 		return e.ClaimSession
 	}
 	return context.WithoutCancel(ctx)
@@ -720,6 +761,11 @@ func (e *Engine) commentContext(ctx context.Context) context.Context {
 func (e *Engine) writeContext(ctx context.Context) (context.Context, func(), error) {
 	if e.ClaimSession == nil || ctx.Err() != nil {
 		return ctx, func() {}, ctx.Err()
+	}
+	if e.retainAmbiguousClaim != nil {
+		if _, ok := writeClaim(ctx); !ok {
+			return ctx, func() {}, errors.New("reviewer write has no PR claim")
+		}
 	}
 	var write context.Context
 	var cancel context.CancelFunc
@@ -747,7 +793,8 @@ func (e *Engine) sendTask(ctx context.Context, agent kagent.AgentRef, msg kagent
 	if err != nil {
 		return nil, err
 	}
-	return e.tasks.Send(ctx, agent, msg)
+	result, err := e.tasks.Send(ctx, agent, msg)
+	return result, e.dispatchResult(ctx, err)
 }
 
 func (e *Engine) createCheckRun(ctx context.Context, repo string, w github.CheckRunWrite) (*github.CheckRun, error) {
@@ -756,7 +803,8 @@ func (e *Engine) createCheckRun(ctx context.Context, repo string, w github.Check
 	if err != nil {
 		return nil, err
 	}
-	return e.gh.CreateCheckRun(ctx, repo, w)
+	result, err := e.gh.CreateCheckRun(ctx, repo, w)
+	return result, e.dispatchResult(ctx, err)
 }
 
 func (e *Engine) updateCheckRun(ctx context.Context, repo string, id int64, w github.CheckRunWrite) (*github.CheckRun, error) {
@@ -765,7 +813,8 @@ func (e *Engine) updateCheckRun(ctx context.Context, repo string, id int64, w gi
 	if err != nil {
 		return nil, err
 	}
-	return e.gh.UpdateCheckRun(ctx, repo, id, w)
+	result, err := e.gh.UpdateCheckRun(ctx, repo, id, w)
+	return result, e.dispatchResult(ctx, err)
 }
 
 func (e *Engine) claim(ctx context.Context, b *Binding, number int, head string) (func(), bool) {
@@ -868,10 +917,12 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			unknown[pr.Number] = true
 			continue
 		}
+		ctx := withClaim(ctx, b.repo(), pr.Number, pr.HeadSHA)
 		if e.ClaimPR != nil {
+			identity := ActiveReview{Repository: repo, PullRequest: pr.Number, Head: pr.HeadSHA}
 			release, ok := e.claim(ctx, b, pr.Number, pr.HeadSHA)
 			if !ok {
-				snapshot.Complete = false
+				snapshot.SkippedClaims = append(snapshot.SkippedClaims, identity)
 				unknown[pr.Number] = true
 				continue
 			}
@@ -890,6 +941,9 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				snapshot.Complete = false
 				unknown[pr.Number] = true
 				continue
+			}
+			if focus == nil {
+				snapshot.ObservedHeads = append(snapshot.ObservedHeads, identity)
 			}
 			defer e.releaseAfterReview(b, pr.HeadSHA, previous, release)
 		}
@@ -1864,6 +1918,7 @@ func (e *Engine) startCleanupProbe(ctx context.Context, id int64, req cleanupReq
 // when the head has none. It reports true, starting nothing, when every
 // slot is taken; a head already under review starts nothing either.
 func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (full, quotaHeld, incomplete bool) {
+	ctx = withClaim(ctx, b.repo(), pr.Number, pr.HeadSHA)
 	if e.authorApproved(ctx, b, pr, run) {
 		return false, false, false
 	}
@@ -2993,6 +3048,7 @@ func (e *Engine) endClosedReviews(ctx context.Context, b *Binding) bool {
 				continue
 			}
 			seenHeads[head.SHA] = true
+			ctx := withClaim(ctx, b.repo(), pr.Number, head.SHA)
 			release, ok := e.claim(ctx, b, pr.Number, head.SHA)
 			if !ok || e.isRunning(headKey{b.Name, head.SHA}) {
 				if ok {
@@ -3053,6 +3109,7 @@ func (e *Engine) endPreviousHead(ctx context.Context, b *Binding, pr github.Pull
 			scan.revisit = true
 			continue
 		}
+		ctx := withClaim(ctx, b.repo(), pr.Number, prev)
 		release, ok := e.claim(ctx, b, pr.Number, prev)
 		if !ok {
 			readAll = false
@@ -4177,6 +4234,7 @@ func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullReq
 		return nil, true
 	}
 	state, err := e.gh.EnqueuePullRequest(write, b.repo(), q.NodeID, pr.HeadSHA)
+	err = e.dispatchResult(write, err)
 	if err != nil {
 		e.m.Enqueues.WithLabelValues(b.Name, "error").Inc()
 		e.ghError(ctx, l, b, "enqueue", err)
@@ -4361,6 +4419,7 @@ func (e *Engine) endSuperseded(ctx context.Context, b *Binding, prs []github.Pul
 	e.mu.Unlock()
 	for _, parked := range stale {
 		k := parked.key
+		ctx := withClaim(ctx, b.repo(), parked.number, k.sha)
 		release, ok := e.claim(ctx, b, parked.number, k.sha)
 		if !ok {
 			continue

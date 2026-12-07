@@ -615,6 +615,7 @@ func (e *Engine) noteCommentLimits(ctx context.Context) {
 			if key.binding != b.Name || e.isRunning(headKey{b.Name, head}) {
 				continue
 			}
+			ctx := withClaim(ctx, b.repo(), key.number, head)
 			release, ok := e.claim(ctx, b, key.number, head)
 			if !ok {
 				continue
@@ -705,6 +706,7 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 	}
 	// Retain the replica's PR and head claims before the producer
 	// releases its claim. The queued writer releases this reference after I/O.
+	ctx = withClaim(ctx, b.repo(), pr.Number, pr.HeadSHA)
 	release, claimed := e.claim(ctx, b, pr.Number, pr.HeadSHA)
 	if !claimed {
 		return
@@ -874,6 +876,9 @@ func (e *Engine) mirror(ctx context.Context, b *Binding, pr github.PullRequest, 
 			return false
 		}
 		_, err = e.cfg.Comments.UpdateIssueComment(ctx, b.repo(), cur.ID, body)
+		if !errors.Is(err, github.ErrNotFound) {
+			err = e.dispatchResult(ctx, err)
+		}
 		switch {
 		case err == nil:
 			state.comment = &github.Comment{ID: cur.ID, Author: cur.Author, Body: body}
@@ -894,6 +899,7 @@ func (e *Engine) mirror(ctx context.Context, b *Binding, pr github.PullRequest, 
 		return false
 	}
 	created, err := e.cfg.Comments.CreateIssueComment(ctx, b.repo(), pr.Number, body)
+	err = e.dispatchResult(ctx, err)
 	if err != nil {
 		// GitHub may have created it even though its response was lost.
 		// Rediscover it before another write can try to create a duplicate.
@@ -1199,7 +1205,8 @@ func (e *Engine) syncInline(w inlineWriter, ctx context.Context, repo string, nu
 	if err != nil {
 		return nil, err
 	}
-	return w.SyncInline(ctx, repo, number, head, entries, active, fixed)
+	links, err := w.SyncInline(ctx, repo, number, head, entries, active, fixed)
+	return links, e.dispatchResult(ctx, err)
 }
 func inlineKey(id string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(id))) }
 

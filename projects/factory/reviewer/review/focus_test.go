@@ -321,3 +321,17 @@ func TestClaimDeadlineCancelsDispatchedCheck(t *testing.T) {
 		t.Fatalf("pending check returned %v", err)
 	}
 }
+
+func TestFullQueueIdentifiesClaimOnlyGap(t *testing.T) {
+	h := newPR7Harness(t)
+	e, ctx, _ := h.start()
+	e.ClaimPR = func(context.Context, string, int, string) (func(), bool) { return nil, false }
+	if e.Reconcile(ctx) {
+		t.Fatal("uncovered local pass reported complete")
+	}
+	q := e.QueueSnapshot()
+	want := ActiveReview{Repository: testRepo, PullRequest: 7, Head: shaA}
+	if q.Complete || !q.OnlyClaimGaps || len(q.SkippedClaims) != 1 || q.SkippedClaims[0] != want {
+		t.Fatalf("claim coverage = %+v", q)
+	}
+}
