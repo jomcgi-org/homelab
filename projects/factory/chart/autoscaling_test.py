@@ -671,17 +671,32 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
                 assert int(obj["metadata"]["annotations"][wave]) < route_wave, name
         expected_config["metadata"]["annotations"][wave] = str(route_wave)
         connector = ("Deployment", "factory", "factory-connector")
-        expected_connector = copy.deepcopy(baseline[connector])
-        expected_connector["metadata"]["annotations"][wave] = str(route_wave)
-        assert current[connector] == expected_connector
+        assert current[connector] == baseline[connector]
         assert current[config_key] == expected_config
         assert previous.keys() <= current.keys()
         changed = {key for key in previous if current[key] != previous[key]}
         expected_changes = {config_key, reaper_key}
-        if previous is baseline:
-            expected_changes.add(
-                connector
-            )  # Stage the sync wave before switching routes.
         assert changed == expected_changes
         assert _one(docs, "Agent", _CODER[0], new)["spec"]["harnessRef"]["name"] == new
         previous = current
+
+
+def test_active_pool_cannot_drain_itself(tmp_path):
+    values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    repo = values["repositories"][0]
+    repo.update(pool="factory-agents", drainPools=["factory-agents"])
+    overlay = tmp_path / "repositories.yaml"
+    overlay.write_text(yaml.safe_dump({"repositories": values["repositories"]}))
+    with pytest.raises(RuntimeError, match="active pool cannot also be a drain pool"):
+        render_chart(
+            [
+                os.environ.get("HELM_BIN", "helm"),
+                "template",
+                "factory",
+                str(_CHART),
+                "-f",
+                str(_DEPLOY_VALUES),
+                "-f",
+                str(overlay),
+            ]
+        )

@@ -1119,3 +1119,58 @@ func TestQuotaRecoveryPreservesBlockWithCredentialBlockedPeer(t *testing.T) {
 		t.Fatalf("recovery cleared %v after operator unblock, want %s: %v", cleared, quota, err)
 	}
 }
+
+func TestRetiredArmRouteSurvivesLaterDelegation(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	b := store.Binding{Name: "homelab", Owner: "org", Repo: "repo", BaseBranch: "main", ItsaplanProject: "HL", KagentNamespace: "factory-r-homelab", KagentAgent: "homelab-codex"}
+	resolve := func(id int64) *store.WorkItem {
+		t.Helper()
+		if _, _, err := st.RecordClaim(ctx, store.ClaimedRun{ID: id, AgentKey: "coder", IssueID: 12, IssueKey: "HL-12", Attempt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		w, _, err := st.ResolveWorkItem(ctx, id, store.NewWorkItem{Binding: b, IssueID: 12, IssueKey: "HL-12", AgentKey: "coder", FirstArm: "trial"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	item := resolve(1)
+	writer, err := st.TryAcquireWriter(ctx, "retirement-test")
+	if err != nil || writer == nil {
+		t.Fatalf("writer: %v", err)
+	}
+	defer writer.Release()
+	b.KagentAgent = "factory-agents"
+	if err := st.UpsertBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	drain := func(want int64) {
+		t.Helper()
+		got, err := st.DrainCoderRoutes(ctx, writer, "homelab-codex")
+		if err != nil || got != want {
+			t.Fatalf("moved %d routes, want %d: %v", got, want, err)
+		}
+	}
+	drain(0)
+	if err := st.SetSession(ctx, st.DB, item.ID, "original-session"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRunState(ctx, st.DB, 1, store.RunClosed, "finished"); err != nil {
+		t.Fatal(err)
+	}
+	drain(0)
+	if _, err := st.DB.Exec(`INSERT INTO session_deletion(context_id, work_item_id, reason, writer_epoch, caller_identity, confirmed_at)
+		VALUES ('original-session',$1,'done',$2,'test',now())`, item.ID, writer.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	drain(1)
+	drain(0)
+	next := resolve(2)
+	if next.ID != item.ID || next.KagentAgent != "factory-agents-trial" || next.SessionID != "" || next.Epoch != item.Epoch+1 {
+		t.Fatalf("later delegation: id=%d agent=%s session=%q epoch=%d", next.ID, next.KagentAgent, next.SessionID, next.Epoch)
+	}
+}

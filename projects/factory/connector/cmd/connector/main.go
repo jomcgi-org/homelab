@@ -76,6 +76,8 @@ func main() {
 		err = runIntsecTriage(log)
 	case len(os.Args) > 1 && os.Args[1] == "recovery":
 		err = recoveryCLI(os.Args[2:])
+	case len(os.Args) == 3 && os.Args[1] == "drain-routes":
+		err = drainRoutes(os.Args[2])
 	case len(os.Args) == 3 && os.Args[1] == "unblock":
 		err = unblock(os.Args[2])
 	case len(os.Args) == 3 && os.Args[1] == "cancel":
@@ -85,7 +87,7 @@ func main() {
 	case len(os.Args) == 1:
 		err = run(context.Background(), log)
 	default:
-		err = errors.New("usage: connector [unblock SCOPE | cancel ISSUE [--by NAME] | recovery ...]")
+		err = errors.New("usage: connector [drain-routes POOL | unblock SCOPE | cancel ISSUE [--by NAME] | recovery ...]")
 	}
 	// A SIGTERM ends the loop with context.Canceled: a clean exit.
 	if err != nil && !errors.Is(err, context.Canceled) {
@@ -124,6 +126,29 @@ func cancelIssue(issueKey, by string) error {
 	}
 	fmt.Printf("stopped %s: work item %t, held runs %d\n", issueKey, stopped.WorkItem, stopped.HeldRuns)
 	return nil
+}
+
+func drainRoutes(pool string) error {
+	st, err := operatorStore()
+	if err != nil {
+		return err
+	}
+	defer st.DB.Close()
+	defer st.WriterDB.Close()
+	ctx := context.Background()
+	writer, err := st.TryAcquireWriter(ctx, "drain-routes")
+	if err != nil {
+		return err
+	}
+	if writer == nil {
+		return errors.New("stop the connector writer before draining stored routes")
+	}
+	defer writer.Release()
+	n, err := st.DrainCoderRoutes(ctx, writer, pool)
+	if err == nil {
+		fmt.Printf("moved %d stored coder routes\n", n)
+	}
+	return err
 }
 
 // unblock is the operator's action that clears a grant block.
