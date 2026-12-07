@@ -5773,9 +5773,17 @@ func (p *historyProbe) LatestHeadActivity(context.Context, string, string, strin
 	return github.RefActivity{ID: p.activity}, nil
 }
 
+func (p *historyProbe) PullRequestsUpdatedSince(ctx context.Context, repo string, since time.Time) ([]github.UpdatedPullRequest, bool, error) {
+	if p.incompleteScan {
+		return nil, false, nil
+	}
+	return p.GitHub.PullRequestsUpdatedSince(ctx, repo, since)
+}
+
 type historyProbe struct {
-	activity int64
-	heads    []github.Head
+	incompleteScan bool
+	activity       int64
+	heads          []github.Head
 	GitHub
 	calls     int
 	failed    bool
@@ -6143,7 +6151,7 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 			run := func(wantCalls int, want recovery) {
 				t.Helper()
 				e := h.engine()
-				reader := &historyProbe{GitHub: e.gh, truncated: unknown, heads: heads, activity: activity}
+				reader := &historyProbe{GitHub: e.gh, incompleteScan: unknown, heads: heads, activity: activity}
 				e.gh = reader
 				b := &e.cfg.Bindings[0]
 				if !e.recoverPR(context.Background(), b, pr, e.recoveryScan(b, open)) || reader.calls != wantCalls || e.recoveryOf(b, pr) != want {
@@ -6161,11 +6169,13 @@ func TestRecoveryRecordAcrossRestart(t *testing.T) {
 				want = recoveryUnknown
 			}
 			run(1, want)
-			run(0, want)
-			activity++
-			unknown = false
+			if unknown {
+				run(1, recoveryUnknown)
+				unknown = false
+				run(1, recoveryClear)
+			}
 			want = recoveryClear
-			run(1, want)
+			run(0, want)
 			store.fail = errors.New("unreadable record")
 			run(1, want)
 			store.fail = nil

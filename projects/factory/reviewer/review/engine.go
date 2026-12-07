@@ -1620,25 +1620,19 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 			if record.Result == recoveryShared {
 				return recoveryShared, nil
 			}
-			if activity > 0 && activity == record.Activity {
-				switch record.Result {
-				case recoveryUnknown:
-					return recoveryUnknown, nil
-				case recoveryClear:
-					if record.Heads != nil {
-						for i, h := range record.Heads {
-							if h.Checked || h.SHA == pr.HeadSHA {
-								continue
-							}
-							runs, err := e.gh.ListCheckRuns(ctx, b.repo(), h.SHA, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID, Status: "completed", All: true})
-							if err != nil {
-								return recoveryPending, err
-							}
-							record.Heads[i].Checked = len(runs) > 0
-						}
-						hist = &github.HeadHistory{HeadSHA: pr.HeadSHA, Heads: record.Heads}
+			// An unknown result can outlive a truncated scan or missing review state.
+			if activity > 0 && activity == record.Activity && record.Result == recoveryClear && record.Heads != nil {
+				for i, h := range record.Heads {
+					if h.Checked || h.SHA == pr.HeadSHA {
+						continue
 					}
+					runs, err := e.gh.ListCheckRuns(ctx, b.repo(), h.SHA, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID, Status: "completed", All: true})
+					if err != nil {
+						return recoveryPending, err
+					}
+					record.Heads[i].Checked = len(runs) > 0
 				}
+				hist = &github.HeadHistory{HeadSHA: pr.HeadSHA, Heads: record.Heads}
 			}
 		}
 	}
