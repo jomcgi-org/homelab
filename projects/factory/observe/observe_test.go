@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -637,6 +638,19 @@ func TestWeeklyUsageMetricsBoundary(t *testing.T) {
 	}
 	if len(api.paths) != 3 {
 		t.Fatal(api.paths)
+	}
+	for i, want := range []string{
+		"sum by (subcommand, outcome) (increase(factory_mandoline_calls_total[7d])) > 0",
+		"sum by (subcommand) (increase(factory_mandoline_scoped_calls_total[7d])) > 0",
+		"sum by (subcommand) (increase(factory_mandoline_empty_results_total[7d])) > 0",
+	} {
+		u, err := url.ParseRequestURI(api.paths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := u.Query().Get("query"); got != want {
+			t.Errorf("upstream query = %q, want %q", got, want)
+		}
 	}
 }
 
