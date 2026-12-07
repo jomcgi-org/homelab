@@ -2,6 +2,7 @@ package intsecaudit
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -82,7 +83,9 @@ func (f *fakeTracker) Comment(_ context.Context, id int64, body string) error {
 }
 
 type fakeKagent struct {
-	answer string
+	refuseReminder int
+	secondAnswer   string
+	answer         string
 	// artifacts, when set, replace the status message: the shape of a
 	// Claude harness task.
 	artifacts     []*kagent.Artifact
@@ -117,6 +120,9 @@ func (k *fakeKagent) ForceDeleteSession(_ context.Context, id string) (*kagent.S
 func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	k.deletedAtSend = append([]string(nil), k.deleted...)
 	k.sends = append(k.sends, msg)
+	if len(k.sends) == 2 && k.refuseReminder != 0 {
+		k.refuse = k.refuseReminder
+	}
 	if k.refuse != 0 {
 		if k.refuse > 0 {
 			k.refuse--
@@ -125,6 +131,9 @@ func (k *fakeKagent) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Messa
 			return nil, k.sendErr
 		}
 		return nil, fmt.Errorf("%w: retry after the session becomes available", kagent.ErrPlacementWait)
+	}
+	if len(k.sends) >= 2 && k.secondAnswer != "" {
+		k.answer = k.secondAnswer
 	}
 	k.prompt = msg.Parts[0].Text
 	return &kagent.Task{ID: "t1", ContextID: msg.ContextID}, nil
@@ -153,6 +162,9 @@ func (k *fakeKagent) CancelTask(context.Context, kagent.AgentRef, string) (*kage
 func job(t *testing.T, tr *fakeTracker, k *fakeKagent) *Job {
 	t.Helper()
 	return &Job{
+		RecordAttempt: func(context.Context, string) (func(context.Context) error, error) {
+			return func(context.Context) error { return nil }, nil
+		},
 		Config: testConfig(), Tracker: tr, Sessions: k, Tasks: k, RunID: "intsec-audit-1",
 		Poll: time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -411,6 +423,9 @@ func TestARejectedRunShowsTheSessionsLastEvents(t *testing.T) {
 		t.Fatalf("posted %q", tr.posted)
 	}
 	body := tr.posted[0]
+	if len(k.sends) != 2 || !strings.Contains(body, "the session's result did not pass the job's checks.") {
+		t.Fatalf("sends %d: %s", len(k.sends), body)
+	}
 	for _, want := range []string{
 		"\n    The command timed out.\n",
 		"last 4 of 4 events",
@@ -451,6 +466,9 @@ func stepClock() func() time.Time {
 
 func sessionRun(k *fakeKagent, now func() time.Time) SessionRun {
 	return SessionRun{
+		RecordAttempt: func(context.Context, string) (func(context.Context) error, error) {
+			return func(context.Context) error { return nil }, nil
+		},
 		Sessions: k, Tasks: k, Agent: kagent.AgentRef{Namespace: "factory-intsec", Name: "intsec-triage"},
 		Kind: "triage", RunID: "r1", Deadline: now().Add(2 * time.Hour), Poll: time.Millisecond, Now: now,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -521,5 +539,128 @@ func TestCleanupFailureRecordsAttempt(t *testing.T) {
 	_, failure := sessionRun(k, stepClock()).Run(context.Background(), "prompt")
 	if failure != "kagent did not clear earlier sessions" || len(k.sessions) != 1 || len(k.sends) != 0 || strings.Join(k.deleted, ",") != "s1" {
 		t.Fatalf("failure %q, sessions %v, sends %d, deletes %v", failure, k.sessions, len(k.sends), k.deleted)
+	}
+}
+
+func TestFormatReminderRecordsSecondAnswer(t *testing.T) {
+	valid := resultLine(t, record("intsec:a.go:authz", "high"))
+	result, check, _ := strings.Cut(valid, "\n")
+	for _, first := range []string{"missing both", check, result} {
+		tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
+		k := &fakeKagent{answer: first, secondAnswer: valid}
+		if err := job(t, tr, k).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(k.sends) != 2 || k.sends[0].MessageID == k.sends[1].MessageID || k.sends[0].ContextID != k.sends[1].ContextID || k.prompt != auditFollowup("", "", "") || len(tr.created) != 1 || len(tr.posted) != 1 || !strings.HasPrefix(tr.posted[0], cursorMarker) {
+			t.Fatalf("unexpected sends or result: %v %v", k.sends, tr.posted)
+		}
+	}
+}
+
+func TestFormatReminderDeadline(t *testing.T) {
+	now := stepClock()
+	k := &fakeKagent{answer: "missing"}
+	run := sessionRun(k, now)
+	run.Followup = func(answer string) string { return auditFollowup(answer, "", "") }
+	run.Deadline = now().Add(3 * time.Minute)
+	answer, failure := run.Run(context.Background(), "prompt")
+	if len(k.sends) != 1 || answer != "missing" || failure != "" {
+		t.Fatalf("sends %d, answer %q, failure %q", len(k.sends), answer, failure)
+	}
+}
+
+func TestReminderDispatchRefusal(t *testing.T) {
+	for _, refusals := range []int{1, -1} {
+		k := &fakeKagent{answer: "first", secondAnswer: "second", refuseReminder: refusals}
+		run := sessionRun(k, stepClock())
+		run.Followup = func(answer string) string { return auditFollowup(answer, "", "") }
+		answer, failure, last := run.RunTask(context.Background(), "prompt")
+		want := "second"
+		if refusals == -1 {
+			want = "first"
+		}
+		if failure != "" || answer != want || last == nil || Answer(last) != want || len(k.sends) < 3 {
+			t.Fatalf("refusals %d: answer %q failure %q task %v sends %d", refusals, answer, failure, last, len(k.sends))
+		}
+		for _, msg := range k.sends[2:] {
+			if msg.MessageID != k.sends[1].MessageID || msg.ContextID != k.sends[1].ContextID {
+				t.Fatal("reminder resend changed identity")
+			}
+		}
+	}
+}
+
+func TestAuditSkipsReminderForTerminalOrDuplicateOutput(t *testing.T) {
+	valid := resultLine(t, record("intsec:a.go:authz", "high"))
+	result, _, _ := strings.Cut(valid, "\n")
+	checked := func(suffix string) string {
+		payload := strings.TrimPrefix(result, resultPrefix) + suffix
+		return fmt.Sprintf("%s%s\n%ssha256=%x bytes=%d", resultPrefix, payload, checkPrefix, sha256.Sum256([]byte(payload)), len(payload))
+	}
+	for _, answer := range []string{
+		failedAnswer,
+		"INTSEC-EXIT 1",
+		"INTSEC-RESULT {",
+		"INTSEC-RESULT {}",
+		checked("]"),
+		checked("}"),
+		result + "]",
+		result + "}",
+		valid + "\nINTSEC-CHECK",
+		"INTSEC-RESULT\n" + valid,
+		"INTSEC-CHECK incomplete",
+		"INTSEC-CHECK",
+		"INTSEC-RESULT",
+		"INTSEC-RESULT a\nINTSEC-RESULT b",
+		"INTSEC-CHECK a\nINTSEC-CHECK b",
+		"INTSEC-RESULT a\nINTSEC-CHECK invalid",
+	} {
+		tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
+		k := &fakeKagent{answer: answer, secondAnswer: valid}
+		if err := job(t, tr, k).Run(context.Background()); err == nil || len(k.sends) != 1 || len(tr.created) != 0 {
+			t.Errorf("input %q: error %v, sends %d, issues %d", answer, err, len(k.sends), len(tr.created))
+		}
+	}
+}
+
+func TestReasonWithoutExitKeepsOriginalFailure(t *testing.T) {
+	const reason = "INTSEC-REASON git clone failed"
+	tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
+	k := &fakeKagent{answer: "command output\n" + reason, secondAnswer: resultLine(t, record("intsec:a.go:authz", "high"))}
+	err := job(t, tr, k).Run(context.Background())
+	if err == nil || len(k.sends) != 1 || len(tr.created) != 0 || len(tr.posted) != 1 || !strings.Contains(tr.posted[0], reason) {
+		t.Fatalf("err %v, sends %d, issues %d, comments %v", err, len(k.sends), len(tr.created), tr.posted)
+	}
+}
+
+func TestInvalidReminderKeepsFailureText(t *testing.T) {
+	for _, marker := range []string{"INTSEC-RESULT", "INTSEC-CHECK"} {
+		tr := &fakeTracker{authors: map[int64]string{7: me}, issues: []itsaplan.Issue{{ID: 7, Description: ParentDescription()}}, comments: map[int64][]itsaplan.FeedItem{}}
+		k := &fakeKagent{answer: "missing output", secondAnswer: marker}
+		err := job(t, tr, k).Run(context.Background())
+		if err == nil || err.Error() != "intsec-audit: the session's result did not pass the job's checks" || len(k.sends) != 2 || len(tr.created) != 0 || len(tr.posted) != 1 || !strings.Contains(tr.posted[0], "the session's result did not pass the job's checks.") {
+			t.Fatalf("marker %q: error %v, sends %d, issues %d, comments %q", marker, err, len(k.sends), len(tr.created), tr.posted)
+		}
+	}
+}
+
+func TestReminderRechecksWriterOnResend(t *testing.T) {
+	k := &fakeKagent{answer: "missing", refuseReminder: 1}
+	run := sessionRun(k, stepClock())
+	run.Followup = func(string) string { return "reminder" }
+	var ids []string
+	run.RecordAttempt = func(_ context.Context, id string) (func(context.Context) error, error) {
+		if len(k.sends) != len(ids)+1 {
+			t.Fatal("attempt recorded out of order")
+		}
+		ids = append(ids, id)
+		if len(ids) == 2 {
+			return nil, errors.New("stale writer")
+		}
+		return func(context.Context) error { return nil }, nil
+	}
+	_, failure := run.Run(context.Background(), "prompt")
+	if failure == "" || len(k.sends) != 2 || len(ids) != 2 || ids[0] != k.sends[1].MessageID || ids[0] != ids[1] {
+		t.Fatalf("failure %q sends %d attempts %v", failure, len(k.sends), ids)
 	}
 }

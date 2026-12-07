@@ -220,6 +220,8 @@ data:
       "maxIssues" (int $t.maxIssues)
     | toPrettyJson | nindent 4 }}
 ---
+{{ include "factory.intsecWriter" (dict "name" $jobName "namespace" $jobNs "root" .) }}
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -265,6 +267,8 @@ spec:
               env:
                 - name: INTSEC_TRIAGE_CONFIG
                   value: /etc/intsec-triage/config.json
+                - name: INTSEC_WRITER_URL
+                  value: {{ printf "http://%s-writer:8080" $jobName | quote }}
                 - name: INTSEC_TRIAGE_RUN
                   valueFrom:
                     fieldRef:
@@ -362,7 +366,7 @@ spec:
             {{- end }}
 {{- if .Values.networkPolicy.cilium }}
 ---
-# The job reaches only the itsaplan api, the kagent controller, Semgrep and,
+# The job reaches its writer, itsaplan, kagent, Semgrep and,
 # with intsecTriage.dependabot, the GitHub API.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -402,5 +406,10 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    - toEndpoints:
+        - matchLabels: {app.kubernetes.io/name: {{ $jobName }}-writer}
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
 {{- end }}
 {{- end }}

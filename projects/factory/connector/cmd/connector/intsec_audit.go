@@ -41,6 +41,7 @@ func runIntsecAudit(log *slog.Logger) error {
 	kagentURL := get("KAGENT_URL")
 	grpcTarget := get("KAGENT_GRPC_TARGET")
 	tokenFile := get("KAGENT_TOKEN_FILE")
+	writerURL := get("INTSEC_WRITER_URL")
 	runID := get("INTSEC_AUDIT_RUN")
 	if err := errors.Join(missing...); err != nil {
 		return err
@@ -70,13 +71,18 @@ func runIntsecAudit(log *slog.Logger) error {
 	defer sessions.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	record, err := remoteReminderWriter(ctx, writerURL, runID)
+	if err != nil {
+		return err
+	}
 	job := &intsecaudit.Job{
-		Config:   cfg,
-		Tracker:  &itsaplan.Client{BaseURL: itsaplanURL, KeyFunc: key, Coordinator: cfg.AgentKey},
-		Sessions: sessions,
-		Tasks:    &kagent.A2A{BaseURL: kagentURL, Tokens: tokens, SendTimeout: kagent.CoderSendTimeout},
-		RunID:    runID,
-		Log:      log,
+		RecordAttempt: record,
+		Config:        cfg,
+		Tracker:       &itsaplan.Client{BaseURL: itsaplanURL, KeyFunc: key, Coordinator: cfg.AgentKey},
+		Sessions:      sessions,
+		Tasks:         &kagent.A2A{BaseURL: kagentURL, Tokens: tokens, SendTimeout: kagent.CoderSendTimeout},
+		RunID:         runID,
+		Log:           log,
 	}
 	return job.Run(ctx)
 }

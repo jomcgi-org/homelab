@@ -68,6 +68,8 @@ func main() {
 		err = runRevert(log)
 	case len(os.Args) == 2 && os.Args[1] == "reaper":
 		err = runReaper(log)
+	case len(os.Args) == 3 && os.Args[1] == "intsec-writer":
+		err = serveReminderWriter(os.Args[2])
 	case len(os.Args) == 2 && os.Args[1] == "intsec-audit":
 		err = runIntsecAudit(log)
 	case len(os.Args) == 2 && os.Args[1] == "intsec-triage":

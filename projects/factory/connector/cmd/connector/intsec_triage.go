@@ -39,6 +39,7 @@ func runIntsecTriage(log *slog.Logger) error {
 	kagentURL := get("KAGENT_URL")
 	grpcTarget := get("KAGENT_GRPC_TARGET")
 	tokenFile := get("KAGENT_TOKEN_FILE")
+	writerURL := get("INTSEC_WRITER_URL")
 	runID := get("INTSEC_TRIAGE_RUN")
 	if err := errors.Join(missing...); err != nil {
 		return err
@@ -70,15 +71,20 @@ func runIntsecTriage(log *slog.Logger) error {
 	defer sessions.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	record, err := remoteReminderWriter(ctx, writerURL, runID)
+	if err != nil {
+		return err
+	}
 	job := &intsectriage.Job{
-		Config:   cfg,
-		Tracker:  &itsaplan.Client{BaseURL: itsaplanURL, KeyFunc: keyOf(cfg.AgentKey, keyFile), Coordinator: cfg.AgentKey},
-		Fixes:    &itsaplan.Client{BaseURL: itsaplanURL, KeyFunc: keyOf(cfg.FixAgentKey, fixKeyFile), Coordinator: cfg.FixAgentKey},
-		Semgrep:  &semgrepAPI{keyFile: semgrepKeyFile, slug: cfg.Deployment, client: semgreptriage.Client(nil)},
-		Sessions: sessions,
-		Tasks:    &kagent.A2A{BaseURL: kagentURL, Tokens: tokens, SendTimeout: kagent.CoderSendTimeout},
-		RunID:    runID,
-		Log:      log,
+		RecordAttempt: record,
+		Config:        cfg,
+		Tracker:       &itsaplan.Client{BaseURL: itsaplanURL, KeyFunc: keyOf(cfg.AgentKey, keyFile), Coordinator: cfg.AgentKey},
+		Fixes:         &itsaplan.Client{BaseURL: itsaplanURL, KeyFunc: keyOf(cfg.FixAgentKey, fixKeyFile), Coordinator: cfg.FixAgentKey},
+		Semgrep:       &semgrepAPI{keyFile: semgrepKeyFile, slug: cfg.Deployment, client: semgreptriage.Client(nil)},
+		Sessions:      sessions,
+		Tasks:         &kagent.A2A{BaseURL: kagentURL, Tokens: tokens, SendTimeout: kagent.CoderSendTimeout},
+		RunID:         runID,
+		Log:           log,
 	}
 	// The chart sets the token file only while intsecTriage.dependabot is on.
 	if file := os.Getenv("DEPENDABOT_TOKEN_FILE"); file != "" {
