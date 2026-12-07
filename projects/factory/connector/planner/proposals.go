@@ -63,6 +63,38 @@ func Parse(message []byte, namespace string) ([]Proposal, int, error) {
 	return parse(message, namespace, parsePlain)
 }
 
+// ParseGuidance checks the evidence summary before a proposal can be reserved.
+func ParseGuidance(message []byte, namespace string) ([]Proposal, int, error) {
+	items, dropped, err := Parse(message, namespace)
+	items = slices.DeleteFunc(items, func(p Proposal) bool {
+		if guidanceThreshold(p.Body) {
+			return false
+		}
+		dropped++
+		return true
+	})
+	return items, dropped, err
+}
+
+func guidanceThreshold(body string) bool {
+	summary, edit, ok := strings.Cut(body, "\n")
+	var counts struct {
+		Calls     *uint64  `json:"calls"`
+		LessonIDs []string `json:"lessonIds"`
+	}
+	if !ok || strings.TrimSpace(edit) == "" || json.Unmarshal([]byte(summary), &counts) != nil || counts.Calls == nil || counts.LessonIDs == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, id := range counts.LessonIDs {
+		if strings.TrimSpace(id) != id || id == "" || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return *counts.Calls >= 5 || len(seen) >= 3
+}
+
 // ParseGated is Parse for a schedule with reproGate. It also drops a
 // proposal with a missing or unknown verdict, a CONFIRMED_BUG without a
 // valid Bazel test label and 40-hex commit, and another verdict with a
