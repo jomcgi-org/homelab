@@ -141,8 +141,8 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  # There is no writer lease: two instances would review every head twice.
-  replicas: 1
+  # Database-backed consumers share PR claims. The polling fallback runs alone.
+  replicas: {{ ternary 2 1 (and $c.githubStateWakeups (eq $c.goalAudit.storage "bucket")) }}
   strategy:
     type: Recreate
   selector:

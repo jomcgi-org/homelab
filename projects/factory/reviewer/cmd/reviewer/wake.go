@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -409,6 +410,44 @@ func (p pgFacts) save(ctx context.Context, version int64) error {
 	return err
 }
 
+// Each replica pins one backend. PostgreSQL drops all its advisory locks
+// together when the process disconnects. A pooled query could unlock a
+// different backend, or accidentally reacquire another worker's lock.
+type pgClaims struct {
+	conn   *sql.Conn
+	cancel context.CancelFunc
+	log    *slog.Logger
+}
+
+func (p pgClaims) try(ctx context.Context, repo string, number int, head string) (func(), bool) {
+	var held []string
+	release := func() {
+		for _, key := range held {
+			var ok bool
+			err := p.conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&ok)
+			if err != nil || !ok {
+				p.cancel()
+				return
+			}
+		}
+	}
+	for _, key := range []string{fmt.Sprintf("reviewer/%s/pr/%d", strings.ToLower(repo), number), "reviewer/" + strings.ToLower(repo) + "/head/" + head} {
+		var ok bool
+		err := p.conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&ok)
+		if err != nil {
+			p.log.Error("reviewer claim session failed")
+			p.cancel()
+			return nil, false
+		}
+		if !ok {
+			release()
+			return nil, false
+		}
+		held = append(held, key)
+	}
+	return release, true
+}
+
 // runGitHubState replaces Engine.Run when webhook wakeups are on.
 func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll time.Duration, appID int64, commentAuthor string,
 	reg prometheus.Registerer, log *slog.Logger,
@@ -426,7 +465,40 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 		return errors.New("open reviewer database")
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(2)
+	db.SetMaxOpenConns(3)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return errors.New("open reviewer claim session")
+	}
+	defer conn.Close()
+	// Bound server-side detection when a node disappears without a TCP FIN.
+	seconds := max(1, int(poll.Seconds()/4))
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d; SET tcp_keepalives_count = 2", seconds, seconds)); err != nil {
+		return errors.New("configure reviewer claim session")
+	}
+	eng.ClaimPR = (pgClaims{conn, cancel, log}).try
+	// Detect a lost backend even while a worker runs between polling passes.
+	go func() {
+		interval := min(poll/4, 5*time.Second)
+		heartbeat := time.NewTicker(max(interval, time.Millisecond))
+		defer heartbeat.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-heartbeat.C:
+				probe, done := context.WithTimeout(ctx, 5*time.Second)
+				err := conn.PingContext(probe)
+				done()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	listener := pq.NewListener(dsn, time.Second, time.Minute, func(ev pq.ListenerEventType, err error) {
 		if err != nil {
 			log.Warn("GitHub state listener", "event", int(ev), "error", strings.TrimSpace(err.Error()))

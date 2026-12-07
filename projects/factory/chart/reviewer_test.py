@@ -354,7 +354,14 @@ def test_one_kept_identity_and_private_image() -> None:
         ["reviewer.image.digest=sha256:" + "c" * 64, "reviewer.modelChecks=false"]
     )
     deploy = _in(docs, "Deployment", "factory", "factory-reviewer")
-    assert deploy["spec"]["replicas"] == 1
+    assert deploy["spec"]["replicas"] == 2
+    polling = _in(
+        _render(["reviewer.githubStateWakeups=false"]),
+        "Deployment",
+        "factory",
+        "factory-reviewer",
+    )
+    assert polling["spec"]["replicas"] == 1
     assert deploy["spec"]["strategy"] == {"type": "Recreate"}
     pod = _pod(docs, "factory-reviewer")
     assert pod["serviceAccountName"] == "factory-reviewer"

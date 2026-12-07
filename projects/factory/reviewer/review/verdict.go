@@ -914,6 +914,11 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 			continue // a failed group cannot merge; GitHub removes it
 		}
 		l := e.log.With("binding", b.Name, "repo", repo, "pr", en.Number, "sha", en.PRHeadSHA, "merge_group", en.HeadCommit)
+		release, ok := e.claim(ctx, b, en.Number, en.PRHeadSHA)
+		if !ok {
+			continue
+		}
+		defer release()
 		posted := e.groups[key]
 		if posted == "" {
 			existing, err := e.reviewCheck(ctx, b, en.HeadCommit)

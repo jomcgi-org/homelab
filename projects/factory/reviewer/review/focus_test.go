@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,4 +243,44 @@ func TestMixedFocusedQueueReads(t *testing.T) {
 			t.Fatalf("mixed read retained %+v", group)
 		}
 	}
+}
+
+func TestConsumersRaceForPR(t *testing.T) {
+	h := newPR7Harness(t)
+	first, firstCtx, _ := h.start()
+	second, secondCtx, _ := h.start()
+	var held atomic.Bool
+	var misses atomic.Int32
+	claim := func(_ context.Context, repo string, number int, head string) (func(), bool) {
+		if repo != testRepo || number != 7 || head != shaA {
+			t.Errorf("unexpected claim %s #%d %s", repo, number, head)
+		}
+		if !held.CompareAndSwap(false, true) {
+			misses.Add(1)
+			return nil, false
+		}
+		return func() { held.Store(false) }, true
+	}
+	first.ClaimPR, second.ClaimPR = claim, claim
+	start := make(chan struct{})
+	done := make(chan struct{}, 2)
+	for e, ctx := range map[*Engine]context.Context{first: firstCtx, second: secondCtx} {
+		go func() {
+			<-start
+			e.TickFocus(ctx, Focus{PRs: map[int]bool{7: true}})
+			done <- struct{}{}
+		}()
+	}
+	close(start)
+	<-done
+	<-done
+	eventually(t, "winning review", func() bool { return h.taskOn(7, shaA, 1) != "" })
+	if !held.Load() || misses.Load() != 1 {
+		t.Fatalf("claim held = %v, misses = %d", held.Load(), misses.Load())
+	}
+	if got := h.gh.countCalls("POST /repos/" + testRepo + "/check-runs"); got != 1 {
+		t.Fatalf("created %d checks", got)
+	}
+	h.k.finish(h.taskOn(7, shaA, 1), kagent.StateCompleted, report(t, passing))
+	eventually(t, "claim released", func() bool { return !held.Load() })
 }

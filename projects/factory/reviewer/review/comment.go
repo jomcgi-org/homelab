@@ -615,6 +615,11 @@ func (e *Engine) noteCommentLimits(ctx context.Context) {
 			if key.binding != b.Name || e.isRunning(headKey{b.Name, head}) {
 				continue
 			}
+			release, ok := e.claim(ctx, b, key.number, head)
+			if !ok {
+				continue
+			}
+			defer release()
 			run, err := e.reviewCheck(ctx, b, head)
 			if err != nil || run == nil || run.Status != "completed" {
 				continue

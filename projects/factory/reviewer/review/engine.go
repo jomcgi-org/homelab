@@ -335,6 +335,8 @@ type Config struct {
 
 // Engine runs the reviewer.
 type Engine struct {
+	// ClaimPR is installed before polling when consuming shared database facts.
+	ClaimPR    func(context.Context, string, int, string) (release func(), acquired bool)
 	rolePolicy fs.FS
 	cfg        Config
 	gh         GitHub
@@ -702,6 +704,31 @@ type candidate struct {
 	run *github.CheckRun
 }
 
+func (e *Engine) claim(ctx context.Context, b *Binding, number int, head string) (func(), bool) {
+	if e.ClaimPR == nil {
+		return func() {}, true
+	}
+	return e.ClaimPR(ctx, b.repo(), number, head)
+}
+
+// Keep the claim through the asynchronous review as well as the poll's
+// merge-group writes. Only the poll goroutine starts new workers.
+func (e *Engine) releaseAfterReview(b *Binding, head string, previous *running, release func()) {
+	e.mu.Lock()
+	r := e.inflight[headKey{b.Name, head}]
+	e.mu.Unlock()
+	if r == nil || r == previous {
+		release()
+		return
+	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		<-r.done
+		release()
+	}()
+}
+
 func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSnapshot, focus *Focus, observed map[queuePR]bool, unreadQueue map[string]map[int]bool) {
 	repo := b.repo()
 	bl := e.log.With("binding", b.Name, "repo", repo)
@@ -776,6 +803,29 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			// This pass read nothing about the PR: its merge group waits.
 			unknown[pr.Number] = true
 			continue
+		}
+		if e.ClaimPR != nil {
+			release, ok := e.claim(ctx, b, pr.Number, pr.HeadSHA)
+			if !ok {
+				unknown[pr.Number] = true
+				continue
+			}
+			e.mu.Lock()
+			previous := e.inflight[headKey{b.Name, pr.HeadSHA}]
+			older := false
+			for k, r := range e.inflight {
+				if k.binding == b.Name && k.sha != pr.HeadSHA && r.number == pr.Number {
+					older = true
+					break
+				}
+			}
+			e.mu.Unlock()
+			if older {
+				release()
+				unknown[pr.Number] = true
+				continue
+			}
+			defer e.releaseAfterReview(b, pr.HeadSHA, previous, release)
 		}
 		if !complete || counts[pr.HeadSHA] > 1 || e.pendingHold(headKey{b.Name, pr.HeadSHA}) != nil {
 			if w := e.waiting[prKey{b.Name, pr.Number}]; w != nil {
