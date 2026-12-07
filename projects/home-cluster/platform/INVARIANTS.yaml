@@ -21,7 +21,7 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/edge-admission/resources/policies.yaml
   - projects/home-cluster/platform/edge/chart/templates/gateway.yaml
-  test: //projects/home-cluster/platform/edge-admission/resources:route_hostnames_test
+  test: //projects/home-cluster/platform/edge/chart:route_attachment_test
   state: live
 - id: PLAT-4
   statement: No Service exposes a pod on a node address.

@@ -62,3 +62,11 @@ py_test(
         "@pip//pyyaml",
     ],
 )
+
+test_suite(
+    name = "route_attachment_test",
+    tests = [
+        ":edge_test",
+        "//projects/home-cluster/platform/edge-admission/resources:route_hostnames_test",
+    ],
+)

@@ -10,6 +10,7 @@ py_test(
     srcs = ["route_hostnames_test.py"],
     args = ["$(rootpath route_hostnames_test.py)"],
     data = ["policies.yaml"],
+    visibility = ["//projects/home-cluster/platform/edge/chart:__pkg__"],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
