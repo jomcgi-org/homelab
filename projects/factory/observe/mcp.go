@@ -124,9 +124,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if h.GuidanceOnly && !h.activeGuidanceSession(r.Context(), id) {
-		w.WriteHeader(http.StatusForbidden)
-		return
+	if h.GuidanceOnly {
+		active, err := h.activeGuidanceSession(r.Context(), id)
+		if err != nil {
+			h.Log.Error("guidance admission lookup failed")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if !active {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
@@ -159,13 +167,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.write(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: result})
 }
 
-func (h *Handler) activeGuidanceSession(ctx context.Context, id actorjwt.Identity) bool {
-	if id.Atespace != "factory-r-homelab-review" || id.SessionID() == "" || h.Reader.DB == nil {
-		return false
+func (h *Handler) activeGuidanceSession(ctx context.Context, id actorjwt.Identity) (bool, error) {
+	if id.Atespace != "factory-r-homelab-review" || id.SessionID() == "" {
+		return false, nil
+	}
+	if h.Reader.DB == nil {
+		return false, errors.New("guidance admission database unavailable")
 	}
 	var active bool
 	err := h.Reader.DB.QueryRowContext(ctx, "SELECT public.active_tool_guidance_session($1)", id.SessionID()).Scan(&active)
-	return err == nil && active
+	return active, err
 }
 
 func (h *Handler) dispatch(ctx context.Context, id actorjwt.Identity, req request) (any, *rpcError) {
