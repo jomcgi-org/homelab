@@ -1,5 +1,7 @@
 """Run one changed Go or Python test against each implementation in PR CI."""
 
+import fnmatch
+from functools import lru_cache
 import ast
 import json
 import os
@@ -29,16 +31,73 @@ def definitions(path, source):
     }
 
 
-def test_only_source(path):
-    # Inspect literal Bazel declarations without executing checkout code.
-    for build in ("BUILD.bazel", "BUILD"):
-        file = path.parent / build
-        if file.is_symlink() or not file.is_file():
-            continue
+@lru_cache(maxsize=256)
+def build_rules(revision, directory):
+    for filename in ("BUILD.bazel", "BUILD"):
+        label = (directory / filename).as_posix()
+        blob = subprocess.run(
+            ["git", "show", f"{revision}:{label}"], capture_output=True
+        )
+        if blob.returncode == 0:
+            try:
+                return ast.parse(blob.stdout).body
+            except (SyntaxError, ValueError):
+                return []
+    return None
+
+
+@lru_cache(maxsize=1024)
+def matches_glob(pattern, path):
+    parts, _, tail = pattern.partition("/")
+    if parts == "**":
+        return (
+            not tail
+            or matches_glob(tail, path)
+            or ("/" in path and matches_glob(pattern, path.split("/", 1)[1]))
+        )
+    first, _, rest = path.partition("/")
+    return fnmatch.fnmatchcase(first, parts) and (
+        matches_glob(tail, rest) if tail else not rest
+    )
+
+
+def owns(sources, relative):
+    if isinstance(sources, ast.List):
+        return any(getattr(item, "value", None) == relative for item in sources.elts)
+    if (
+        isinstance(sources, ast.Call)
+        and isinstance(sources.func, ast.Name)
+        and sources.func.id == "glob"
+        and len(sources.args) == 1
+    ):
         try:
-            declarations = ast.parse(file.read_text()).body
-        except (SyntaxError, UnicodeError):
-            return False
+            include = ast.literal_eval(sources.args[0])
+            exclude = next(
+                (
+                    ast.literal_eval(k.value)
+                    for k in sources.keywords
+                    if k.arg == "exclude"
+                ),
+                [],
+            )
+            return any(matches_glob(p, relative) for p in include) and not any(
+                matches_glob(p, relative) for p in exclude
+            )
+        except (ValueError, TypeError, AttributeError):
+            return None
+    return None
+
+
+def test_only_source(path, revision):
+    if subprocess.run(
+        ["git", "cat-file", "-e", f"{revision}:{path}"], stderr=subprocess.DEVNULL
+    ).returncode:
+        return True  # The file cannot have a production owner in this revision.
+    for directory in path.parents:
+        declarations = build_rules(revision, directory)
+        if declarations is None:
+            continue
+        relative = path.relative_to(directory).as_posix()
         owners = []
         default = False
         for stmt in declarations:
@@ -51,9 +110,16 @@ def test_only_source(path):
             if call.func.id == "package":
                 default = getattr(attrs.get("default_testonly"), "value", False)
             sources = attrs.get("srcs")
-            if isinstance(sources, ast.List) and any(
-                getattr(item, "value", None) == path.name for item in sources.elts
+            if sources is None:
+                continue
+            match = owns(sources, relative)
+            if (
+                match is None
+                and not call.func.id.endswith("_test")
+                and not getattr(attrs.get("testonly"), "value", default)
             ):
+                return False
+            if match:
                 owners.append(
                     call.func.id.endswith("_test")
                     or getattr(attrs.get("testonly"), "value", default)
@@ -63,7 +129,11 @@ def test_only_source(path):
 
 
 def select(base, head):
-    paths = git("diff", "--name-only", "-z", base, head).decode().split("\0")
+    paths = (
+        git("diff", "--no-renames", "--name-only", "-z", base, head)
+        .decode()
+        .split("\0")
+    )
     behavior = [
         Path(p)
         for p in paths
@@ -96,7 +166,7 @@ def select(base, head):
             "fixtures",
             "__tests__",
         }
-        and not test_only_source(Path(p))
+        and not (test_only_source(Path(p), head) and test_only_source(Path(p), base))
     ]
     if not behavior:
         return
@@ -137,20 +207,28 @@ def run(root, path, name):
         "/src",
     ]
     if path.endswith(".py"):
-        subprocess.run(
+        proc = subprocess.run(
             command
             + [
                 "regression-pytest",
                 "python",
                 "-m",
                 "pytest",
-                "-q",
+                "-v",
+                "--color=no",
+                "--rootdir=.",
                 "./" + path + "::" + name,
             ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
         )
-        # The test shares the interpreter with pytest and controls its reports.
+        # Runner output can describe a pass, but cannot attest it.
+        node = re.escape(path + "::" + name)
+        for marker, code in [("PASSED", 0), ("FAILED", 1)]:
+            if proc.returncode == code and re.search(
+                r"(?m)^" + node + " " + marker + r"\b",
+                proc.stdout.decode(errors="replace"),
+            ):
+                return "reported-" + ("pass" if code == 0 else "fail")
         return "unverified"
     pkg = str(Path(path).parent)
     driver = command + ["-e", "GOTOOLCHAIN=local", "regression-go", "go"]
@@ -194,9 +272,9 @@ def run(root, path, name):
         if event.get("Package") == package and event.get("Test") == name:
             actions.append(event.get("Action"))
     if "run" in actions and actions[-1] == "pass" and proc.returncode == 0:
-        return "pass"
+        return "reported-pass"
     return (
-        "fail"
+        "reported-fail"
         if "run" in actions and actions[-1] == "fail" and proc.returncode
         else "unverified"
     )

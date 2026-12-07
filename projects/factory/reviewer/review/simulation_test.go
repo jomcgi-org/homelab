@@ -92,18 +92,18 @@ func TestConnectorReviewPeer(t *testing.T) {
 }
 
 func TestRegressionComparisonVerdict(t *testing.T) {
-	receipt := &regressionReceipt{Base: strings.Repeat("a", 40), Head: strings.Repeat("b", 40), Path: "retry_test.go", Name: "TestRetry", BaseResult: "pass", HeadResult: "pass"}
+	receipt := &regressionReceipt{Base: strings.Repeat("a", 40), Head: strings.Repeat("b", 40), Path: "retry_test.go", Name: "TestRetry", BaseResult: "reported-pass", HeadResult: "reported-pass"}
 	for _, severity := range []string{SeverityLow, SeverityMedium} {
 		report := &Report{}
 		if severity == SeverityMedium {
 			report.Findings = []Finding{{ID: "retry_test.go:regression-proof", Severity: severity, Path: receipt.Path, Title: "Named regression proof passes on base"}}
 		}
 		receipt.apply(report)
-		if len(report.Findings) != 1 || report.Findings[0].Severity != severity || !strings.Contains(report.Findings[0].Detail, "TestRetry") || !strings.Contains(report.Findings[0].Detail, receipt.Base+" pass") || !strings.Contains(report.Findings[0].Detail, receipt.Head+" pass") {
+		if len(report.Findings) != 1 || report.Findings[0].Severity != SeverityLow || !strings.Contains(report.Findings[0].Detail, "TestRetry") || !strings.Contains(report.Findings[0].Detail, receipt.Base+" reported-pass") || !strings.Contains(report.Findings[0].Detail, receipt.Head+" reported-pass") {
 			t.Fatalf("unexpected comparison finding: %+v", report.Findings)
 		}
 		result := Assess(report, nil)
-		if (len(result.Blocking) > 0) != (severity == SeverityMedium) {
+		if len(result.Blocking) > 0 {
 			t.Fatalf("unexpected assessment: %+v", result)
 		}
 	}
@@ -117,7 +117,7 @@ func TestPublishedReviewIncludesRegressionComparison(t *testing.T) {
 	h.gh.headFiles[shaA+":retry_test.go"] = "func TestRetry(t *testing.T) {}"
 	check := Check{Name: regressionCheck, AppID: 123}
 	h.cfg.Bindings[0].RequiredChecks = append(h.cfg.Bindings[0].RequiredChecks, check)
-	result := regressionReceipt{Base: h.gh.baseHead, Head: shaA, Path: "retry_test.go", Line: 1, Name: "TestRetry", BaseResult: "pass", HeadResult: "pass"}
+	result := regressionReceipt{Base: h.gh.baseHead, Head: shaA, Path: "retry_test.go", Line: 1, Name: "TestRetry", BaseResult: "reported-pass", HeadResult: "reported-pass"}
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
@@ -126,10 +126,13 @@ func TestPublishedReviewIncludesRegressionComparison(t *testing.T) {
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
 	e, ctx, _ := h.start()
 	task := runReview(t, h, e, ctx, 7, shaA)
+	if prompt := h.k.sent()[0].Parts[0].Text; !strings.Contains(prompt, result.detail()) || !strings.Contains(prompt, "Never use process-reported results to block review") {
+		t.Fatalf("comparison missing from review prompt: %s", prompt)
+	}
 	h.k.finish(task, kagent.StateCompleted, report(t, map[string]any{"summary": "Reviewed.", "findings": []any{}}))
 	eventually(t, "the published comparison finding", func() bool {
 		c := h.gh.check(shaA)
-		return c != nil && c.Status == "completed" && strings.Contains(c.Summary, "TestRetry") && strings.Contains(c.Summary, result.Base+" pass") && strings.Contains(c.Summary, shaA+" pass")
+		return c != nil && c.Status == "completed" && strings.Contains(c.Summary, "TestRetry") && strings.Contains(c.Summary, result.Base+" reported-pass") && strings.Contains(c.Summary, shaA+" reported-pass")
 	})
 }
 
@@ -142,7 +145,7 @@ func TestRegressionEvidenceRejectsWrongPublisherRevisionOrTest(t *testing.T) {
 	h.gh.mergeBases = map[string]string{shaA: h.gh.baseHead}
 	files := []github.PullRequestFile{{Path: "retry_test.go", Status: "added"}}
 	h.gh.headFiles[shaA+":retry_test.go"] = "func TestRetry(t *testing.T) {}"
-	good := regressionReceipt{Base: pr.BaseSHA, Head: shaA, Path: files[0].Path, Name: "TestRetry", Line: 1, BaseResult: "pass", HeadResult: "pass"}
+	good := regressionReceipt{Base: pr.BaseSHA, Head: shaA, Path: files[0].Path, Name: "TestRetry", Line: 1, BaseResult: "reported-pass", HeadResult: "reported-pass"}
 	e, ctx, _ := h.start()
 	for _, tc := range []string{"publisher", "merge base", "head", "test", "result"} {
 		r := good
@@ -177,10 +180,10 @@ func TestRegressionEvidenceRejectsWrongPublisherRevisionOrTest(t *testing.T) {
 }
 
 func TestPythonComparisonCannotBlockReview(t *testing.T) {
-	r := regressionReceipt{Path: "retry_test.py", Name: "test_retry", BaseResult: "pass", HeadResult: "pass"}
+	r := regressionReceipt{Path: "retry_test.py", Name: "test_retry", BaseResult: "reported-pass", HeadResult: "reported-pass"}
 	report := Report{Findings: []Finding{{ID: "retry_test.py:regression-proof", Severity: SeverityMedium}, {ID: "retry.py:correctness", Severity: SeverityHigh}}}
 	r.apply(&report)
-	if len(report.Findings) != 1 || report.Findings[0].ID != "retry.py:correctness" {
+	if len(report.Findings) != 2 || report.Findings[0].ID != "retry.py:correctness" || report.Findings[1].Severity != SeverityLow {
 		t.Fatalf("findings: %+v", report.Findings)
 	}
 }

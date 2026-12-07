@@ -54,7 +54,7 @@ func (e *Engine) regressionEvidence(ctx context.Context, b *Binding, pr github.P
 		if receipt.Name == "" && receipt.Path == "" && receipt.BaseResult == "" && receipt.HeadResult == "" {
 			return &receipt, nil
 		}
-		validResults := []string{"pass", "fail", "unverified"}
+		validResults := []string{"pass", "fail", "reported-pass", "reported-fail", "unverified"}
 		if !slices.Contains(validResults, receipt.BaseResult) || !slices.Contains(validResults, receipt.HeadResult) {
 			return nil, errors.New("invalid regression test result")
 		}
@@ -73,9 +73,9 @@ func (e *Engine) regressionEvidence(ctx context.Context, b *Binding, pr github.P
 		if !(strings.HasSuffix(receipt.Path, ".go") && strings.HasPrefix(line, "func "+receipt.Name+"(") || strings.HasSuffix(receipt.Path, ".py") && strings.HasPrefix(line, "def "+receipt.Name+"(")) {
 			return nil, errors.New("comparison test definition differs")
 		}
-		if strings.HasSuffix(receipt.Path, ".py") {
-			receipt.BaseResult, receipt.HeadResult = "unverified", "unverified"
-		}
+		// Older publishers called process-controlled results pass or fail.
+		receipt.BaseResult = reportedResult(receipt.BaseResult)
+		receipt.HeadResult = reportedResult(receipt.HeadResult)
 		return &receipt, nil
 	}
 	return nil, nil
@@ -95,28 +95,27 @@ func (r *regressionReceipt) revision(revision string) string {
 	return revision + "\n" + string(encoded)
 }
 
+func reportedResult(value string) string {
+	if value == "pass" || value == "fail" {
+		return "reported-" + value
+	}
+	return value
+}
+
 func (r *regressionReceipt) detail() string {
 	if r == nil || r.Name == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s (%s): merge base %s %s, head %s %s.", r.Name, r.Path, r.Base, r.BaseResult, r.Head, r.HeadResult)
+	return fmt.Sprintf("%s (%s): merge base %s %s, head %s %s. Test execution is unverified.", r.Name, r.Path, r.Base, r.BaseResult, r.Head, r.HeadResult)
 }
 
 func (r *regressionReceipt) apply(report *Report) {
-	if r != nil && strings.HasSuffix(r.Path, ".py") {
-		report.Findings = slices.DeleteFunc(report.Findings, func(f Finding) bool { return f.ID == r.Path+":regression-proof" })
-		return
-	}
-	if r == nil || r.BaseResult != "pass" || r.HeadResult != "pass" {
+	if r == nil || r.Name == "" {
 		return
 	}
 	id := r.Path + ":regression-proof"
-	for i := range report.Findings {
-		f := &report.Findings[i]
-		if f.ID == id {
-			f.Detail = r.detail() + " " + f.Detail
-			return
-		}
+	report.Findings = slices.DeleteFunc(report.Findings, func(f Finding) bool { return f.ID == id })
+	if r.BaseResult == "reported-pass" && r.HeadResult == "reported-pass" {
+		report.Findings = append(report.Findings, Finding{ID: id, Severity: SeverityLow, Path: r.Path, Title: r.Name + " reported a pass on both revisions", Detail: r.detail()})
 	}
-	report.Findings = append(report.Findings, Finding{ID: id, Severity: SeverityLow, Path: r.Path, Title: r.Name + " passes on both revisions", Detail: r.detail()})
 }

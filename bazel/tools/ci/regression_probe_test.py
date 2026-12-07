@@ -85,8 +85,10 @@ def test_new_python_target_on_both_revisions(repo, monkeypatch, expected):
         path="new_test.py",
         name="test_value",
         line=3,
-        baseResult="unverified",
-        headResult="unverified",
+        baseResult=(
+            "unverified" if expected == "unverified" else "reported-" + expected
+        ),
+        headResult="reported-pass",
     )
 
 
@@ -114,7 +116,7 @@ def test_go_output_from_other_test_cannot_supply_pass(tmp_path, monkeypatch):
     events.append(
         '{"Action":"pass","Package":"example.org/sample/pkg","Test":"TestSelected"}'
     )
-    assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "pass"
+    assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "reported-pass"
     included = b'{"ImportPath":"example.org/sample/pkg","TestGoFiles":["linux_test.go"],"IgnoredGoFiles":["sample_test.go"]}'
     assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "unverified"
 
@@ -130,3 +132,28 @@ def test_only_library_does_not_trigger_comparison(repo):
         },
     )
     assert select(base, head) is None
+
+
+def test_production_ownership_removed_at_head(repo):
+    prod = 'go_library(name="lib", srcs=["wire.go"])'
+    helper = 'go_library(name="testing",testonly=True,srcs=glob(["*.go"]))'
+    base = commit(
+        repo, {"sim/BUILD": prod + "\n" + helper, "sim/wire.go": "package sim"}
+    )
+    head = commit(
+        repo,
+        {
+            "sim/BUILD": helper,
+            "sim/wire.go": "package sim\nvar x int",
+            "probe_test.go": "func TestProbe(t *testing.T) {\n}\n",
+        },
+    )
+    assert select(base, head)[1] == "TestProbe"
+    later = commit(
+        repo,
+        {
+            "sim/wire.go": "package sim\nvar y int",
+            "probe_test.go": "func TestProbe(t *testing.T) {\n t.Log(1)\n}\n",
+        },
+    )
+    assert select(head, later) is None

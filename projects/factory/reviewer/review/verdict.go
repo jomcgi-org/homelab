@@ -287,6 +287,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		restoreExposures(r, in.prior)
+		in.regression.apply(r)
 		validateSuggestions(r, b, in)
 		findings, verdict := codeReviewResult(r, in.prior.Previous(), b.ItsaplanProject)
 		recordFindings(code, findings)
@@ -316,7 +317,6 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			scope = nil // A fixed finding missing from the record could be lowered.
 		}
 		r = scope.Lower(r, prior, in.prior.Cleared)
-		in.regression.apply(r)
 		// The service's own evidence findings are added after lowering, so
 		// none of them is ever lowered.
 		if e.cfg.ModelChecks && modelPaths(in.files) {
