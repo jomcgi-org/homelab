@@ -422,9 +422,11 @@ type pgClaims struct {
 func (p pgClaims) try(ctx context.Context, repo string, number int, head string) (func(), bool) {
 	var held []string
 	release := func() {
+		unlockCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer done()
 		for _, key := range held {
 			var ok bool
-			err := p.conn.QueryRowContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&ok)
+			err := p.conn.QueryRowContext(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&ok)
 			if err != nil || !ok {
 				p.cancel()
 				return
@@ -478,7 +480,12 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d; SET tcp_keepalives_count = 2", seconds, seconds)); err != nil {
 		return errors.New("configure reviewer claim session")
 	}
-	eng.ClaimPR = (pgClaims{conn, cancel, log}).try
+	claims := pgClaims{conn, cancel, log}
+	// A worker can be cancelled while retaining a claim for its comment.
+	// Only failure of the shared session should stop all workers.
+	eng.ClaimPR = func(_ context.Context, repo string, number int, head string) (func(), bool) {
+		return claims.try(ctx, repo, number, head)
+	}
 	// Detect a lost backend even while a worker runs between polling passes.
 	go func() {
 		interval := min(poll/4, 5*time.Second)

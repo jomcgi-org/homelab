@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/pgtest"
 
 	"github.com/lib/pq"
 	"github.com/prometheus/client_golang/prometheus"
@@ -382,4 +386,50 @@ func TestFactsAreHandledBetweenReconcileChunks(t *testing.T) {
 		t.Fatalf("passes %v, want chunk 1, the new fact alone, then chunk 2", focused)
 	}
 	waitFor(t, "the checkpoint", func() bool { return st.checkpointNow() == 2 })
+}
+
+func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+
+func TestClaimSurvivesContentionAndEndsWithBackend(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	session := func() *sql.Conn {
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	owner := pgClaims{session(), cancel, slog.Default()}
+	peer := pgClaims{session(), cancel, slog.Default()}
+	if _, ok := owner.try(ctx, "org/repo", 7, "abc"); !ok {
+		t.Fatal("owner failed to claim")
+	}
+	for _, tc := range []struct {
+		number int
+		head   string
+	}{{7, "abc"}, {7, "def"}, {8, "abc"}} {
+		if _, ok := peer.try(ctx, "org/repo", tc.number, tc.head); ok {
+			t.Fatal("overlapping claim")
+		}
+	}
+	var pid int
+	if err := owner.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	var ended bool
+	if err := peer.conn.QueryRowContext(ctx, "SELECT pg_terminate_backend($1, 5000)", pid).Scan(&ended); err != nil || !ended {
+		t.Fatalf("terminate backend: %v, %v", ended, err)
+	}
+	release, ok := peer.try(ctx, "org/repo", 7, "abc")
+	if !ok {
+		t.Fatal("dead backend retained claim")
+	}
+	release()
 }

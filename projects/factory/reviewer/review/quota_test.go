@@ -874,6 +874,17 @@ func TestClosedScanReadsOnlyActiveHeadsAndBacksOff(t *testing.T) {
 	h.cfg.Now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
 	e, ctx, stop = h.start()
 	defer stop()
+	// A peer owns the old head when the closure arrives. The cleanup
+	// cursor must remain retryable without reading or completing its check.
+	e.ClaimPR = func(context.Context, string, int, string) (func(), bool) { return nil, false }
+	e.Tick(ctx)
+	if reads(shaA) != before[shaA] || h.gh.check(shaA).Status != "in_progress" {
+		t.Fatal("closed scan touched a claimed check")
+	}
+	e.ClaimPR = nil
+	clockMu.Lock()
+	now = now.Add(closedScanBackoff)
+	clockMu.Unlock()
 	for range 3 {
 		e.Tick(ctx)
 	}

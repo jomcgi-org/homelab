@@ -284,3 +284,19 @@ func TestConsumersRaceForPR(t *testing.T) {
 	h.k.finish(h.taskOn(7, shaA, 1), kagent.StateCompleted, report(t, passing))
 	eventually(t, "claim released", func() bool { return !held.Load() })
 }
+
+func TestFocusedClaimContentionRetries(t *testing.T) {
+	h := newPR7Harness(t)
+	e, ctx, _ := h.start()
+	available := false
+	e.ClaimPR = func(context.Context, string, int, string) (func(), bool) { return func() {}, available }
+	f := Focus{PRs: map[int]bool{7: true}}
+	if e.TickFocus(ctx, f) || h.gh.check(shaA) != nil {
+		t.Fatal("busy PR was covered")
+	}
+	available = true
+	if !e.TickFocus(ctx, f) {
+		t.Fatal("retry did not cover the released PR")
+	}
+	eventually(t, "retried review", func() bool { return h.taskOn(7, shaA, 1) != "" })
+}

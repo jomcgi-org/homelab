@@ -576,7 +576,7 @@ type commentState struct {
 // lookupComment is called with commentMu held.
 func (e *Engine) lookupComment(ctx context.Context, b *Binding, pr github.PullRequest) *commentState {
 	key := prKey{b.Name, pr.Number}
-	if cur, ok := e.comments[key]; ok {
+	if cur, ok := e.comments[key]; ok && e.ClaimPR == nil {
 		return cur
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), github.CommentLookupTimeout)
@@ -703,8 +703,14 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 	if run != nil {
 		link = &github.CheckRun{URL: run.URL}
 	}
+	// Retain the session's reentrant PR and head locks before the producer
+	// releases its claim. The queued writer releases this reference after I/O.
+	release, claimed := e.claim(ctx, b, pr.Number, pr.HeadSHA)
+	if !claimed {
+		return
+	}
 	e.commentQueueMu.Lock()
-	defer e.commentQueueMu.Unlock()
+
 	key := prKey{b.Name, pr.Number}
 	if run != nil {
 		e.commentReplays[key] = run.ID
@@ -716,7 +722,24 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 			}
 		}
 	}
-	e.commentQueue = append(e.commentQueue, func() {
+	write := func() {
+		defer release()
+		if e.ClaimPR != nil {
+			readCtx, done := context.WithTimeout(context.WithoutCancel(ctx), github.CommentLookupTimeout)
+			current := e.commentCurrent(readCtx, b, pr, run, &update)
+			done()
+			if !current {
+				e.commentQueueMu.Lock()
+				if run != nil && e.commentReplays[key] == run.ID {
+					delete(e.commentReplays, key)
+					if retry := e.resolveRetries[key]; retry != nil {
+						retry.queued = false
+					}
+				}
+				e.commentQueueMu.Unlock()
+				return
+			}
+		}
 		ok := true
 		if update.body != "" || update.Verdict != "" || update.Findings != nil {
 			ok = e.mirror(ctx, b, pr, link, &update)
@@ -738,7 +761,9 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 			}
 			e.commentQueueMu.Unlock()
 		}
-	})
+	}
+	defer e.commentQueueMu.Unlock()
+	e.commentQueue = append(e.commentQueue, write)
 	if e.commentWorker {
 		return
 	}
@@ -760,6 +785,23 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 			write()
 		}
 	}()
+}
+
+// Re-read after waiting in the queue: the same replica may have completed
+// the check or observed a push while this write was pending.
+func (e *Engine) commentCurrent(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun, u *CommentUpdate) bool {
+	live, err := e.gh.GetPullRequest(ctx, b.repo(), pr.Number)
+	if err != nil || live == nil || live.HeadSHA != pr.HeadSHA || run == nil {
+		return false
+	}
+	current, err := e.reviewCheck(ctx, b, pr.HeadSHA)
+	if err != nil || current == nil || current.ID != run.ID {
+		return false
+	}
+	if u.Verdict == VerdictReviewing {
+		return current.Status == "in_progress"
+	}
+	return current.Status == "completed" && current.Conclusion != ConclusionCancelled && (u.body == "" || recordedComment(current.Text) == u.body)
 }
 
 // mirror shows a review check write in the PR's comment, when comments are

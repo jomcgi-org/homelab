@@ -807,6 +807,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 		if e.ClaimPR != nil {
 			release, ok := e.claim(ctx, b, pr.Number, pr.HeadSHA)
 			if !ok {
+				snapshot.Complete = false
 				unknown[pr.Number] = true
 				continue
 			}
@@ -822,6 +823,7 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			e.mu.Unlock()
 			if older {
 				release()
+				snapshot.Complete = false
 				unknown[pr.Number] = true
 				continue
 			}
@@ -1918,7 +1920,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		if err != nil {
 			e.ghError(ctx, l, b, "create_check", err)
 			cancel(nil)
-			e.release(ctx, key, usage)
+			e.release(ctx, key, pr.Number, usage)
 			e.done(key)
 			close(r.done)
 			return false, false, true
@@ -1948,7 +1950,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 			if err != nil {
 				e.ghError(ctx, l, b, "update_check", err)
 				cancel(nil)
-				e.release(ctx, key, usage)
+				e.release(ctx, key, pr.Number, usage)
 				e.done(key)
 				close(r.done)
 				return false, false, true
@@ -1969,7 +1971,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		defer e.wg.Done()
 		defer e.done(key)
 		defer cancel(nil)
-		defer e.release(ctx, key, usage)
+		defer e.release(ctx, key, pr.Number, usage)
 		if kind == "new" {
 			e.queueMirror(rctx, b, pr, run, &CommentUpdate{Verdict: VerdictReviewing})
 		}
@@ -2927,6 +2929,15 @@ func (e *Engine) endClosedReviews(ctx context.Context, b *Binding) bool {
 				continue
 			}
 			seenHeads[head.SHA] = true
+			release, ok := e.claim(ctx, b, pr.Number, head.SHA)
+			if !ok || e.isRunning(headKey{b.Name, head.SHA}) {
+				if ok {
+					release()
+				}
+				pageOK = false
+				continue
+			}
+			defer release()
 			run, err := e.reviewCheck(ctx, b, head.SHA)
 			if err != nil {
 				pageOK = false
@@ -2978,6 +2989,12 @@ func (e *Engine) endPreviousHead(ctx context.Context, b *Binding, pr github.Pull
 			scan.revisit = true
 			continue
 		}
+		release, ok := e.claim(ctx, b, pr.Number, prev)
+		if !ok {
+			readAll = false
+			continue
+		}
+		defer release()
 		var current *github.CheckRun
 		if openHeads[prev] {
 			var err error
@@ -4219,15 +4236,16 @@ const parkedLimit = 24 * time.Hour
 // its check still in progress (a quota pause or a retry on the next poll).
 // The next worker on that head continues it, so one review is one root.
 type parkedRoot struct {
-	key   headKey
-	usage *spanUsage
-	since time.Time
+	number int
+	key    headKey
+	usage  *spanUsage
+	since  time.Time
 }
 
 // release ends the review's root when its check completed or the process
 // is stopping. Otherwise the check stays in progress, so it parks the root
 // for the next worker on the same head.
-func (e *Engine) release(ctx context.Context, key headKey, usage *spanUsage) {
+func (e *Engine) release(ctx context.Context, key headKey, number int, usage *spanUsage) {
 	if usage == nil {
 		return
 	}
@@ -4245,7 +4263,7 @@ func (e *Engine) release(ctx context.Context, key headKey, usage *spanUsage) {
 	usage.span.AddEvent("review paused")
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.parked[key] = &parkedRoot{key: key, usage: usage, since: e.cfg.Now()}
+	e.parked[key] = &parkedRoot{number: number, key: key, usage: usage, since: e.cfg.Now()}
 }
 
 // endSuperseded completes the in-progress check of a parked review whose
@@ -4259,15 +4277,21 @@ func (e *Engine) endSuperseded(ctx context.Context, b *Binding, prs []github.Pul
 	for _, pr := range prs {
 		heads[pr.HeadSHA] = true
 	}
-	var stale []headKey
+	var stale []*parkedRoot
 	e.mu.Lock()
 	for k, p := range e.parked {
 		if k.binding == b.Name && p.usage.persisted && !heads[k.sha] {
-			stale = append(stale, k)
+			stale = append(stale, p)
 		}
 	}
 	e.mu.Unlock()
-	for _, k := range stale {
+	for _, parked := range stale {
+		k := parked.key
+		release, ok := e.claim(ctx, b, parked.number, k.sha)
+		if !ok {
+			continue
+		}
+		defer release()
 		l := e.log.With("binding", b.Name, "repo", b.repo(), "sha", k.sha)
 		run, err := e.reviewCheck(ctx, b, k.sha)
 		switch {
