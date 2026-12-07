@@ -1,4 +1,4 @@
-"""Check Connect ingress. HOME-1866 tracks namespace-wide access to Argo CD Redis and repo-server."""
+"""Check ingress to Connect, Argo CD Redis and repo-server."""
 
 import os
 from pathlib import Path
@@ -72,3 +72,58 @@ def test_namespace_wide_argocd_grant_precludes_live_state():
                     assert row["state"] == "unproven", (
                         "Namespace-wide callers can reach Redis and repo-server"
                     )
+
+
+@pytest.mark.parametrize(
+    ("target", "port", "clients"),
+    [
+        ("redis", "6379", ["application-controller", "repo-server", "server"]),
+        (
+            "repo-server",
+            "8081",
+            [
+                "application-controller",
+                "applicationset-controller",
+                "notifications-controller",
+                "server",
+            ],
+        ),
+    ],
+)
+def test_argocd_service_ingress(target, port, clients):
+    label = "app.kubernetes.io/name"
+    name = f"argocd-{target}"
+    grants = []
+    for doc in policies("argocd.yaml"):
+        for spec in [doc.get("spec", {}), *doc.get("specs", [])]:
+            for rule in spec.get("ingress", []):
+                selector = spec["endpointSelector"]
+                labels = selector.get("matchLabels", {})
+                if label in labels and labels[label] != name:
+                    continue
+                if any(
+                    expr["key"] == label
+                    and expr["operator"] == "NotIn"
+                    and name in expr["values"]
+                    for expr in selector.get("matchExpressions", [])
+                ):
+                    continue
+                assert doc["metadata"]["namespace"] == "argocd"
+                assert selector == {"matchLabels": {label: name}}
+                grants.append(rule)
+    assert grants == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchExpressions": [
+                        {
+                            "key": label,
+                            "operator": "In",
+                            "values": [f"argocd-{client}" for client in clients],
+                        }
+                    ]
+                }
+            ],
+            "toPorts": [{"ports": [{"port": port, "protocol": "TCP"}]}],
+        }
+    ]

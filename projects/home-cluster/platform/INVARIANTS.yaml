@@ -45,7 +45,8 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/onepassword.yaml
   - projects/home-cluster/platform/network-policy/resources/argocd.yaml
-  state: unproven
+  test: //projects/home-cluster/platform/network-policy/tests:connect_ingress_test
+  state: live
 # PLAT-8: only ArgoCD writes a claim. The garbage collector may also remove
 # the foregroundDeletion finalizer from a claim that is being deleted, so a
 # pruned claim goes away. That update keeps the other finalizers in their
