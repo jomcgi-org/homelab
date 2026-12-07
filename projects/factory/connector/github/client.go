@@ -351,6 +351,18 @@ func decodeReviewState(text string, state any) bool {
 	return err == nil && json.Unmarshal(data, state) == nil
 }
 
+// ReviewWindowExpiry reads the deadline from an authenticated check.
+func ReviewWindowExpiry(text string) (int64, bool) {
+	if !strings.Contains(text, ReviewStatePrefix) {
+		return 0, true
+	}
+	var st struct {
+		Expiry int64 `json:"window_expiry"`
+	}
+	ok := decodeReviewState(text, &st)
+	return st.Expiry, ok
+}
+
 // ReviewedCap reads a reviewer check's cap reading (HOME-756): whether the
 // review applied the cap, how many findings still block outside the human
 // gate, and the incomplete flag. ok is false without one unambiguous state.

@@ -936,6 +936,9 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 					return false
 				}
 			}
+			if !w.firstIntroduction(ctx, name, parent, id) {
+				return false
+			}
 			expiry := pr.MergedAt.Add(30 * 24 * time.Hour).Unix()
 			if w.expiry == 0 || expiry < w.expiry {
 				w.expiry = expiry
@@ -944,6 +947,25 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 		}
 		return false
 	}
+}
+
+// Verify that no earlier path revision removed this permanent ID.
+func (w *rowWindow) firstIntroduction(ctx context.Context, path, ref, id string) bool {
+	for range 100 {
+		step, err := w.gh.LatestPathCommit(ctx, w.b.repo(), path, ref)
+		if errors.Is(err, github.ErrNoPathHistory) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		ref = step.Parents[0].SHA
+		row, _, ok := w.historyRow(ctx, path, ref, id)
+		if !ok || row != nil {
+			return false
+		}
+	}
+	return false
 }
 
 func (w *rowWindow) historyRow(ctx context.Context, path, ref, id string) (map[string]any, bool, bool) {

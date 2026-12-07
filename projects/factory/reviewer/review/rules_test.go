@@ -1020,6 +1020,12 @@ func (h windowHistory) FileContent(_ context.Context, _, path, ref string) ([]by
 const windowRow = "invariants:\n- id: ROW-1\n  statement: A request completes.\n  mechanism: [worker.go]\n  state: unproven\n"
 
 func (h windowHistory) LatestPathCommit(_ context.Context, _, _, ref string) (*github.PathCommit, error) {
+	if ref == "parent" {
+		if h.pr.HeadRef == "restored" {
+			return &github.PathCommit{SHA: "removal", Parents: []struct{ SHA string }{{"original"}}}, nil
+		}
+		return nil, github.ErrNoPathHistory
+	}
 	step := &github.PathCommit{SHA: "added", Parents: []struct{ SHA string }{{"parent"}}}
 	if h.edited && ref == "base" {
 		step.SHA = "revision"
@@ -1089,6 +1095,7 @@ func TestAgentRowWindow(t *testing.T) {
 		{"attested", "jomcgi", "", time.Hour, false},
 		{"session", "jomcgi", "", time.Hour, true},
 		{"expired", "jomcgi-factory[bot]", "", 30 * 24 * time.Hour, true},
+		{"restored", factoryAuthor, "", time.Hour, true},
 		{"unclassified", factoryAuthor, "", time.Hour, true},
 		{"security", "jomcgi-factory[bot]", "ROW-1", time.Hour, true},
 		{"human", "jomcgi", "", time.Hour, true},
@@ -1154,7 +1161,10 @@ type savedWindowHistory struct {
 	withdrawn bool
 }
 
-func (h *savedWindowHistory) LatestPathCommit(context.Context, string, string, string) (*github.PathCommit, error) {
+func (h *savedWindowHistory) LatestPathCommit(_ context.Context, _, _, ref string) (*github.PathCommit, error) {
+	if ref == "parent" {
+		return nil, github.ErrNoPathHistory
+	}
 	return &github.PathCommit{SHA: "attested", Parents: []struct{ SHA string }{{"parent"}}}, nil
 }
 

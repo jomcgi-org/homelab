@@ -1416,7 +1416,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		// checks. An idle rebase need not wait for checks that cannot merge.
 		return e.idleRound(ctx, wi, b, pr, d, checks, statuses, true)
 	}
-	if !gateOpen(&b.Review, b.BaseBranch, pr, d, checks, statuses) {
+	if !gateOpen(e.cfg.Now(), &b.Review, b.BaseBranch, pr, d, checks, statuses) {
 		return e.idleRound(ctx, wi, b, pr, d, checks, statuses, settled(&b.Review, d.HeadSHA, checks, statuses))
 	}
 	if wait {
@@ -2671,7 +2671,7 @@ func writeThreads(s *strings.Builder, threads []github.ReviewThread, p *ReviewPo
 // is on the PR, every required check and the reviewer succeeded on it from
 // trusted sources, no trusted reviewer's latest decision requests changes,
 // and the queue has not already sent this head back.
-func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) bool {
+func gateOpen(now time.Time, p *ReviewPolicy, base string, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) bool {
 	if activation, ok := github.ActivationTrailer(d.HeadMessage); !ok || (activation != "none" && reviewedActivation(p, d, checks) == "") {
 		return false
 	}
@@ -2691,6 +2691,24 @@ func gateOpen(p *ReviewPolicy, base string, pr *store.PullRequest, d *github.Pul
 	}
 	if p.ReviewerCheck != nil && !succeeded(*p.ReviewerCheck, d.HeadSHA, checks, statuses) {
 		return false
+	}
+	if p.ReviewerCheck != nil && p.ReviewerCheck.AppID != 0 {
+		check := mergedReviewerCheck(p, d, checks)
+		if check == nil || check.Conclusion != "success" {
+			return false
+		}
+		expiry, ok := github.ReviewWindowExpiry(check.Text)
+		if !ok || (expiry != 0 && now.Unix() >= expiry) {
+			return false
+		}
+		if expiry != 0 {
+			human := *p
+			human.ReviewerCheck = nil
+			human.TrustedReviewers = []string{"jomcgi"}
+			if humanReviewWait(&human, d) != "" {
+				return false
+			}
+		}
 	}
 	return humanReviewWait(p, d) == ""
 }

@@ -120,12 +120,17 @@ type PathCommit struct {
 	}
 }
 
+var ErrNoPathHistory = errors.New("github: no path history")
+
 // LatestPathCommit returns the last commit touching path reachable from ref.
 func (c *Client) LatestPathCommit(ctx context.Context, repo, path, ref string) (*PathCommit, error) {
 	q := url.Values{"path": {path}, "sha": {ref}, "per_page": {"1"}}
 	var commits []PathCommit
 	if err := c.do(ctx, repo, http.MethodGet, repoPath(repo)+"/commits?"+q.Encode(), nil, &commits); err != nil {
 		return nil, err
+	}
+	if commits != nil && len(commits) == 0 {
+		return nil, ErrNoPathHistory
 	}
 	if len(commits) != 1 || commits[0].SHA == "" || len(commits[0].Parents) == 0 || commits[0].Parents[0].SHA == "" {
 		return nil, errors.New("github: incomplete path history")

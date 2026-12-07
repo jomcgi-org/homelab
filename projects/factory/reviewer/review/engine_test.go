@@ -2799,6 +2799,19 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 	}
 }
 
+func TestWaiverCannotEnqueueWithoutHeadApproval(t *testing.T) {
+	h := newPR7Harness(t)
+	e, ctx, _ := h.start()
+	b := &e.cfg.Bindings[0]
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA, Author: b.EnqueueAuthors[0]}
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, WindowExpiry: e.cfg.Now().Add(time.Hour).Unix()})}
+	e.maybeEnqueue(ctx, b, pr, run)
+	if len(h.gh.enqueues()) != 0 || h.gh.graphqlCalls("pull_request") != 0 {
+		t.Fatal("unapproved waiver reached queue admission")
+	}
+}
+
 func TestQueuedWaiverRequiresHumanBeforeDeadline(t *testing.T) {
 	h := newPR7Harness(t)
 	deadline := time.Unix(2000000000, 0)
