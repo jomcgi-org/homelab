@@ -1,0 +1,272 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/grimoire/campaign
+  digest: "" # CI supplies the content digest when packaging the chart.
+
+# The API Deployment and the worker CronJobs always render, with every
+# workload off: zero replicas and suspended schedules. Activation (HOME-396)
+# changes these values only, in the Application
+# (projects/grimoire/campaign/deploy/application.yaml).
+api:
+  replicas: 0
+workers:
+  # The default for every worker CronJob.
+  suspend: true
+  # CronJobs that run although suspend is true. Each name must be a CronJob
+  # of workloads below.
+  resume: []
+
+# The friends lane. The edge chart owns its HTTPRoutes and login policy
+# (projects/home-cluster/platform/edge/chart, values grimoire), because only
+# the edge namespace may hold a SecurityPolicy. The operator routes (alias
+# review, library reads) are never on this lane: they stay behind Cloudflare
+# Access.
+browser:
+  # GRIMOIRE_BROWSER_ORIGIN: the one origin whose pages may present the
+  # session cookie, https://grimoire.jomcgi.dev on the lane. Empty, the API
+  # never treats the cookie as a credential.
+  origin: ""
+
+# The Grimoire identity provider: the grimoire application of the factory
+# Authentik (HOME-1841). The restored accounts were rewritten to this issuer
+# (projects/grimoire/data/resources/issuer.sql).
+auth:
+  issuer: https://factory-auth.jomcgi.dev/application/o/grimoire/
+  # GRIMOIRE_AUTH_ORIGIN: the Authentik origin of the invitation provider.
+  origin: https://factory-auth.jomcgi.dev
+  clientID: grimoire-friends
+  # The public JWKS, through Cloudflare and the edge like any client. The
+  # API has no direct path to the Authentik pods, so the edge's blocks on
+  # the Authentik API and admin pages apply to it too. The API policy
+  # reaches only this host on 443 (workloads.grimoire-campaign.network).
+  jwksUri: https://factory-auth.jomcgi.dev/application/o/grimoire/jwks/
+
+# Feature switches of the campaign app. Every one is off.
+grimoire:
+  chat:
+    # Private chat (grimoire_chat).
+    enabled: false
+  factExtraction:
+    # Session end queues fact extraction. Set it after the queue table exists.
+    enabled: false
+  transcript:
+    # Off until the capture surface is ready.
+    enabled: false
+  campaignCreation:
+    # Staged only. Enable and select verified creator mailboxes separately.
+    restrictionEnabled: false
+    # Empty denies all creation when restrictionEnabled is true.
+    allowedEmails: []
+  invitationLinks:
+    enrollmentEnabled: false
+    # Set only after a separate permission and provisioning review. The chart
+    # references an existing Secret; it does not create one.
+    existingSecretName: ""
+    tokenKey: api-token
+    flowID: ""
+  feedbackFiling:
+    # An operator's "File issue" creates a HOME issue in itsaplan (HOME-1859).
+    # Only the operator's title and body and a fixed footer are sent. On, the
+    # API mounts the key of itsaplan agent grimoire-feedback and reaches the
+    # itsaplan api on port 3000, nothing else in the factory namespace.
+    enabled: false
+    url: http://factory-itsaplan-api.factory.svc:3000
+    # The issue links that operators see. itsaplan is behind Authentik, so
+    # the roadmap shows no link for a HOME issue.
+    webURL: https://factory-plan.jomcgi.dev/factory
+    project: HOME
+    # The factory chart's itsaplan bootstrap writes this Secret's apiKey
+    # (factory values grimoireFeedback). It is optional on the pod, so the API
+    # starts before the bootstrap and answers 502 until the key exists.
+    secretName: grimoire-feedback-itsaplan
+
+platformAuth:
+  # Stays off until the platform_auth tables exist on the factory database.
+  enforcementEnabled: false
+
+database:
+  # The CloudNativePG cluster label of the pods the logins reach.
+  cluster: grimoire
+
+# The Garage Secrets of projects/grimoire/data/resources/storage.yaml, which
+# garage-init fills. Each key becomes an environment variable:
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL, AWS_REGION and
+# BUCKET.
+storage:
+  # Read and write on grimoire-private, for the API: it writes DM handout
+  # uploads under campaigns/<id>/handouts/ (grimoire/handouts.py). The corpus
+  # API keeps the read-only grimoire-api-s3.
+  api: grimoire-campaign-s3
+  # Read and write on grimoire-derivatives, imported by the API with the
+  # prefix DERIVATIVES_.
+  derivatives: grimoire-derivatives-s3
+  # Read and write on grimoire-private, for the workers.
+  worker: grimoire-worker-s3
+  bucket: grimoire-private
+
+# The GHCR pull Secret of every pod in the namespace. The factory library
+# names ghcr-imagepull-secret on each pod whose image is in ghcr.io/jomcgi/.
+# This chart always renders it, so no pod waits for the corpus chart, which
+# renders none.
+onePassword:
+  vault: k8s-homelab
+  # Secret name: the item, and the Secret type when it is not Opaque.
+  items:
+    ghcr-imagepull-secret:
+      item: ghcr-read-permissions
+      type: kubernetes.io/dockerconfigjson
+
+# The pods run as these ServiceAccounts of projects/grimoire/data/resources.
+# The database and Garage admit those identities, and each has its own
+# CiliumNetworkPolicy there.
+serviceAccounts:
+  api: grimoire-api
+  worker: grimoire-worker
+
+# projects/grimoire/data/resources owns the namespace's quota and limits.
+factory-library:
+  namespacePolicy:
+    enabled: false
+
+# The library renders each workload with its own network policy. The chart
+# template sets the replicas, the suspend flags, the ServiceAccounts and the
+# database peer.
+workloads:
+  grimoire-campaign:
+    containerName: api
+    env:
+      # grimoire_api reads and writes rows (data/resources/grants.sql). The
+      # generated password is hex, so it needs no escaping in the URL.
+      - name: DATABASE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-api-login
+            key: password
+      - name: DATABASE_URL
+        value: postgresql+psycopg://grimoire_api:$(DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require
+      # The corpus explorer (grimoire/corpus_friends.py) reads as
+      # grimoire_corpus, which has SELECT only.
+      - name: CORPUS_DATABASE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: grimoire-corpus-login
+            key: password
+      - name: CORPUS_DATABASE_URL
+        value: postgresql+psycopg://grimoire_corpus:$(CORPUS_DATABASE_PASSWORD)@grimoire-rw.grimoire.svc:5432/grimoire?sslmode=require
+      - name: GRIMOIRE_S3_BUCKET
+        value: grimoire-private
+    ports:
+      - name: http
+        containerPort: 8080
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    writablePaths:
+      - name: tmp
+        mountPath: /tmp
+        sizeLimit: 64Mi
+    readinessProbe:
+      tcpSocket:
+        port: http
+    livenessProbe:
+      tcpSocket:
+        port: http
+    service:
+      ports:
+        - name: http
+          port: 8080
+          targetPort: http
+    network:
+      ingress:
+        - peer: edge
+          port: 8080
+      egress:
+        - peer: garage
+          port: 3900
+        # The signing keys of the issuer (auth.jwksUri).
+        - peer: factory-auth
+          fqdn: factory-auth.jomcgi.dev
+          port: 443
+
+  # The workers: the hub's Grimoire schedules and fact extraction. Each runs
+  # one command of grimoire.jobs_main. No inference or embedding endpoint is
+  # set: the model credentials (HOME-1836) and the embedding endpoint are
+  # open decisions. The play embedder skips its run while EMBEDDING_URL is
+  # unset, and fact extraction claims nothing while GRIMOIRE_FACT_LIMIT is 0.
+  grimoire-embed-play:
+    kind: CronJob
+    args: [jobs, grimoire-embed-play]
+    schedule: "*/5 * * * *"
+    activeDeadlineSeconds: 240
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 256Mi}
+  grimoire-redact-transcripts:
+    kind: CronJob
+    args: [jobs, grimoire-redact-transcripts]
+    schedule: "32 3 * * *"
+    activeDeadlineSeconds: 600
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 256Mi}
+  grimoire-load-chunks:
+    kind: CronJob
+    args: [jobs, grimoire-load-chunks]
+    schedule: "0 2 * * *"
+    activeDeadlineSeconds: 600
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 512Mi}
+  # The hub drained this queue from its shared routine jobs; here it is a
+  # schedule of its own.
+  grimoire-extract-facts:
+    kind: CronJob
+    args: [jobs, grimoire-extract-facts]
+    schedule: "*/10 * * * *"
+    activeDeadlineSeconds: 540
+    env:
+      - name: GRIMOIRE_FACT_LIMIT
+        value: "0"
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 256Mi}
+  # Manual only on the hub: an inert yearly schedule.
+  grimoire-extract-entities:
+    kind: CronJob
+    args: [jobs, grimoire-extract-entities]
+    schedule: "0 0 1 1 *"
+    activeDeadlineSeconds: 1500
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 1Gi}
+  grimoire-verify-entities:
+    kind: CronJob
+    args: [jobs, grimoire-verify-entities, --dry-run]
+    schedule: "0 0 1 1 *"
+    activeDeadlineSeconds: 1500
+    env:
+      - name: GRIMOIRE_VERIFY_LIMIT
+        value: "25"
+      - name: GRIMOIRE_VERIFY_EVIDENCE_LIMIT
+        value: "6"
+      - name: GRIMOIRE_VERIFIER_VERSION
+        value: v1
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 512Mi}
+  grimoire-backfill-hierarchy:
+    kind: CronJob
+    args: [jobs, grimoire-backfill-hierarchy]
+    schedule: "0 0 1 1 *"
+    activeDeadlineSeconds: 1800
+    env:
+      # Empty: every book with loaded chunks.
+      - name: GRIMOIRE_BACKFILL_BOOK
+        value: ""
+    resources:
+      # marker re-parses a book's whole raw output in memory: the largest
+      # needs more than 512Mi.
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 4Gi}

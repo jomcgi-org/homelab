@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -167,6 +168,10 @@ func (s Schedule) Validate() error {
 		return fmt.Errorf("cron must have five fields")
 	case s.BatchSize < 0 || s.BatchSize > MaxBatchSize:
 		return fmt.Errorf("batchSize must be between 0 and %d", MaxBatchSize)
+	case s.MaxPerDay > math.MaxInt32 || s.MaxPerWeek > math.MaxInt32 || s.MaxDelegatedPerDay > math.MaxInt32:
+		return fmt.Errorf("schedule caps exceed PostgreSQL integer range")
+	case strings.ContainsRune(s.Name+s.IssueTitle+s.Instructions+s.Prompt, 0):
+		return fmt.Errorf("schedule text contains NUL")
 	case s.MaxPerDay < 0 || s.MaxPerWeek < 0 || s.MaxDelegatedPerDay < 0 ||
 		(s.MaxPerDay == 0) != (s.MaxPerWeek == 0) || (s.MaxPerDay == 0) != (s.MaxDelegatedPerDay == 0):
 		return fmt.Errorf("maxPerDay, maxPerWeek and maxDelegatedPerDay must all be positive or all unset")

@@ -7,8 +7,11 @@
 #
 #   migration.sh fetch DIR  copies the restore inputs to DIR and checks them
 #   migration.sh check      checks every object of the run against SHA256SUMS
+#   migration.sh copy       copies the run's objects/ to GARAGE_BUCKET under
+#                           their original keys and checks each copy
 #
-# rclone reads the remote R2 from the RCLONE_CONFIG_R2_* variables.
+# rclone reads the remote R2 from the RCLONE_CONFIG_R2_* variables, and copy
+# reads the remote GARAGE from the RCLONE_CONFIG_GARAGE_* variables.
 set -eu
 : "${R2_BUCKET:?}" "${MIGRATION_PREFIX:?}"
 run() { rclone --config /dev/null "$@"; }
@@ -49,8 +52,40 @@ check)
 	run copyto "$root$id/missing-references.txt" "$tmp/missing"
 	echo "run $MIGRATION_PREFIX$id: $(wc -l <"$tmp/missing") referenced objects missing"
 	;;
+copy)
+	: "${GARAGE_BUCKET:?}"
+	target="GARAGE:$GARAGE_BUCKET"
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	run copyto "$root$id/SHA256SUMS" "$tmp/SHA256SUMS"
+	# The run's objects/<key> lines, with each key as the target stores it.
+	sed -n 's|^\([0-9a-f]\{64\}\)  objects/|\1  |p' "$tmp/SHA256SUMS" >"$tmp/objects.sha256"
+	listed=$(wc -l <"$tmp/objects.sha256")
+	if [ "$listed" -eq 0 ]; then
+		echo "SHA256SUMS lists no objects" >&2
+		exit 1
+	fi
+	# An object that SHA256SUMS does not list has no digest to prove its copy.
+	run lsf --recursive --files-only "$root$id/objects" >"$tmp/source.keys"
+	found=$(wc -l <"$tmp/source.keys")
+	if [ "$found" -ne "$listed" ]; then
+		echo "the run holds $found objects and SHA256SUMS lists $listed" >&2
+		exit 1
+	fi
+	# --checksum skips an object that the target already holds with the same
+	# size and MD5, so a second run copies nothing and checks everything.
+	run copy --checksum "$root$id/objects" "$target"
+	# --download reads each copy, because Garage stores no SHA-256 for it.
+	# The check requires each listed object. --files-from-raw and --one-way
+	# keep it to the listed keys: the bucket can also hold objects that the
+	# workers wrote later.
+	sed 's|^[0-9a-f]\{64\}  ||' "$tmp/objects.sha256" >"$tmp/objects.keys"
+	run checksum sha256 --download --one-way --files-from-raw "$tmp/objects.keys" \
+		"$tmp/objects.sha256" "$target"
+	echo "run $MIGRATION_PREFIX$id: $listed objects in $GARAGE_BUCKET match SHA256SUMS"
+	;;
 *)
-	echo "usage: migration.sh fetch DIR | migration.sh check" >&2
+	echo "usage: migration.sh fetch DIR | migration.sh check | migration.sh copy" >&2
 	exit 2
 	;;
 esac

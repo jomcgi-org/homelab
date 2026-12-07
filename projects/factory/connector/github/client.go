@@ -68,14 +68,15 @@ type Client struct {
 
 // PullRequest is the part of a PR the factory reads.
 type PullRequest struct {
-	Number  int
-	NodeID  string
-	URL     string
-	State   string // open | closed
-	Merged  bool
-	Draft   bool
-	HeadSHA string
-	HeadRef string
+	Number   int
+	NodeID   string
+	URL      string
+	State    string    // open | closed
+	MergedAt time.Time // Set by MergedSince for windowed reports.
+	Merged   bool
+	Draft    bool
+	HeadSHA  string
+	HeadRef  string
 	// HeadRepo is the REST head repository's full name; empty is unknown.
 	HeadRepo string
 	BaseRef  string
@@ -157,6 +158,7 @@ type PullRequestDetail struct {
 	HeadParent     string
 	MergedAt       time.Time
 	MergeCommitSHA string
+	PreviewSHA     string
 	// MergeQueueState is the merge queue entry's state, empty when the PR is
 	// not in the queue.
 	MergeQueueState string
@@ -275,6 +277,22 @@ type DeferredFinding struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
+}
+
+// BlockingIDs reads actionable findings from a completed, authenticated reviewer check.
+func BlockingIDs(text string) []string {
+	var state struct {
+		Blocking   []struct{ ID string }
+		Incomplete bool
+	}
+	if !decodeReviewState(text, &state) || state.Incomplete {
+		return nil
+	}
+	ids := make([]string, 0, len(state.Blocking))
+	for _, f := range state.Blocking {
+		ids = append(ids, f.ID)
+	}
+	return ids
 }
 
 func ReviewedDeferred(text string) []DeferredFinding {
@@ -735,11 +753,11 @@ type commitStatus struct {
 }
 
 // StatusFrom reads newest first until the requested creator and context match.
-func (c *Client) StatusFrom(ctx context.Context, repo, sha, name, creator string, before func(int) error) (string, error) {
+func (c *Client) StatusFrom(ctx context.Context, repo, sha, name, creator string, retryForbidden bool, before func(int) error) (string, error) {
 	for page := 1; ; page++ {
 		var out []commitStatus
 		path := fmt.Sprintf("%s/commits/%s/statuses?per_page=100&page=%d", repoPath(repo), url.PathEscape(sha), page)
-		err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: func() error { return before(page) }})
+		err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: func() error { return before(page) }, retryForbidden: retryForbidden})
 		if err != nil {
 			return "", err
 		}
@@ -815,6 +833,7 @@ const pullRequestQuery = `query PullRequestDetail($owner: String!, $name: String
       id number url state merged mergedAt isDraft title body headRefOid headRefName headRepository { nameWithOwner } baseRefName baseRefOid mergeable
       author { __typename login }
       mergeCommit { oid }
+      potentialMergeCommit { oid parents(first: 2) { nodes { oid } } }
       commits(last: 1) { nodes { commit { oid message tree { oid } parents(first: 2) { nodes { oid } } } } }
       mergeQueueEntry { state headCommit { oid } }
       labels(first: 100) { nodes { name } }
@@ -880,12 +899,16 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 				HeadRepository struct {
 					NameWithOwner string `json:"nameWithOwner"`
 				} `json:"headRepository"`
-				HeadRefName     string `json:"headRefName"`
-				BaseRefName     string `json:"baseRefName"`
-				BaseRefOid      string `json:"baseRefOid"`
-				Mergeable       string `json:"mergeable"`
-				Author          *login `json:"author"`
-				MergeCommit     *oid   `json:"mergeCommit"`
+				HeadRefName          string `json:"headRefName"`
+				BaseRefName          string `json:"baseRefName"`
+				BaseRefOid           string `json:"baseRefOid"`
+				Mergeable            string `json:"mergeable"`
+				Author               *login `json:"author"`
+				PotentialMergeCommit *struct {
+					OID     string
+					Parents struct{ Nodes []oid }
+				}
+				MergeCommit     *oid `json:"mergeCommit"`
 				MergeQueueEntry *struct {
 					State      string `json:"state"`
 					HeadCommit *oid   `json:"headCommit"`
@@ -960,6 +983,9 @@ func (c *Client) PullRequestDetailWithReviews(ctx context.Context, repo string, 
 	}
 	if p.MergedAt != nil {
 		d.MergedAt = *p.MergedAt
+	}
+	if preview := p.PotentialMergeCommit; preview != nil && len(preview.Parents.Nodes) == 2 && preview.Parents.Nodes[0].OID == d.BaseSHA && preview.Parents.Nodes[1].OID == d.HeadSHA {
+		d.PreviewSHA = preview.OID
 	}
 	if p.MergeCommit != nil {
 		d.MergeCommitSHA = p.MergeCommit.OID

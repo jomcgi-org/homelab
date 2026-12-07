@@ -31,7 +31,7 @@ py_test(
         "home-assistant.yaml",
         "kustomization.yaml",
         "zigbee2mqtt.yaml",
-        "//projects:home-assistant/application.yaml",
+        "//projects/home-assistant:application.yaml",
         "//projects/home-cluster/platform/garage/resources:backup_resources",
     ],
     deps = [

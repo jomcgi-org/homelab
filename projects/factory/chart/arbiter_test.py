@@ -63,9 +63,7 @@ def _helm_args(
     # These tests cover the Arbiter alone; fable_test.py renders both, and
     # the deploy values' fable schedule and its planner Agent entry.
     schedules = [
-        s
-        for s in _deploy()["connector"]["plannerSchedules"]
-        if s.get("agent") != "fable"
+        s for s in _deploy()["connector"]["plannerSchedules"] if not s.get("agent")
     ]
     args += ["--set", "fable.enabled=false", "--set", "connector.plannerAgents=null"]
     args += ["--set-json", f"connector.plannerSchedules={json.dumps(schedules)}"]
@@ -283,6 +281,20 @@ def test_render_refuses_unsafe_values():
     out = _helm("arbiter.namespace=x")
     assert out.returncode != 0
     assert "additional propert" in out.stderr.lower(), out.stderr
+
+
+def test_the_arbiter_pool_holds_more_than_one_session():
+    # One stuck session must not stop the other rulings or the Agent's
+    # golden snapshot build (HOME-1445, 2026-12-05): three workers by
+    # default, set by arbiter.worker.replicas.
+    pool = _one(_render(), "WorkerPool", "arbiter", _NS)
+    assert pool["spec"]["replicas"] == 3
+    pool = _one(_render("arbiter.worker.replicas=2"), "WorkerPool", "arbiter", _NS)
+    assert pool["spec"]["replicas"] == 2
+    for bad in ("0", "6"):
+        out = _helm(f"arbiter.worker.replicas={bad}")
+        assert out.returncode != 0
+        assert "replicas" in out.stderr, out.stderr
 
 
 def test_workers_ai_opt_in_adds_one_destination_and_one_readable_secret():

@@ -235,6 +235,15 @@ spec:
         - ports:
             - port: "6443"
               protocol: TCP
+    # The Grimoire campaign API, for the friends lane (grimoire-route.yaml).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.grimoire.service.namespace }}
+            app.kubernetes.io/name: {{ .Values.grimoire.service.name }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.grimoire.service.port | quote }}
+              protocol: TCP
     # kagent's UI proxies authenticated API calls to its controller.
     - toEndpoints:
         - matchLabels:

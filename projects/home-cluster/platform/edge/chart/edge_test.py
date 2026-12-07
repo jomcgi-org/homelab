@@ -4,6 +4,7 @@
 The kube API route validates its bearer token. The GitHub webhook route is
 the approved exception: signed POSTs from GitHub's hook ranges only."""
 
+from copy import deepcopy
 import os
 from pathlib import Path
 import subprocess
@@ -42,12 +43,38 @@ def docs():
     }
 
 
+def assert_gateway_route_namespaces(listeners):
+    assert listeners
+    for listener in listeners:
+        namespaces = listener["allowedRoutes"]["namespaces"]
+        assert namespaces["from"] == "Selector"
+        [requirement] = namespaces["selector"]["matchExpressions"]
+        assert requirement["key"] == "kubernetes.io/metadata.name"
+        assert requirement["operator"] == "In"
+        assert set(requirement["values"]) == {
+            "edge",
+            "argocd",
+            "factory",
+            "grafana",
+            "trips",
+            "factory-landing",
+            "grimoire",
+        }
+
+
+def test_gateway_route_namespaces(docs):
+    assert_gateway_route_namespaces(docs["Gateway", "edge"]["spec"]["listeners"])
+
+
+def test_extra_route_namespace_fails(docs):
+    listeners = deepcopy(docs["Gateway", "edge"]["spec"]["listeners"])
+    selector = listeners[-1]["allowedRoutes"]["namespaces"]["selector"]
+    selector["matchExpressions"][0]["values"].append("unassigned")
+    with pytest.raises(AssertionError):
+        assert_gateway_route_namespaces(listeners)
+
+
 def test_edge_guards(docs):
-    gateway = docs["Gateway", "edge"]["spec"]
-    namespaces = gateway["listeners"][0]["allowedRoutes"]["namespaces"]
-    assert namespaces["from"] == "Selector"
-    admitted = namespaces["selector"]["matchExpressions"][0]["values"]
-    assert {"factory-landing", "argocd", "grafana"} <= set(admitted)
     policy = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
     assert policy["targetRefs"] == [
         {
@@ -120,7 +147,7 @@ def test_edge_guards(docs):
         )
     )
     route = yaml.safe_load(route_path.read_text())
-    assert route["metadata"]["namespace"] in admitted
+    assert route["metadata"]["namespace"] == "grafana"
     assert route["spec"]["hostnames"] == ["factory-runbooks.jomcgi.dev"]
     # HOME-338 criterion 1: the runbook site refuses anyone without an
     # `authentik Admins` sign-in. The route attaches to the edge Gateway, so the
@@ -166,6 +193,10 @@ def test_edge_guards(docs):
         "/api/v3",
         "/if/flow/initial-setup",
         "/api/v3/flows/executor/initial-setup",
+        # A user's email is their Grimoire subject (HOME-1841): the settings
+        # flow, which can write it, is not public.
+        "/if/flow/default-user-settings-flow",
+        "/api/v3/flows/executor/default-user-settings-flow",
     } <= blocked
     assert (
         route["rules"][0]["filters"][0]["extensionRef"]["name"] == "authentik-forbidden"
@@ -208,6 +239,12 @@ def test_only_kagent_forwards_the_access_token(docs):
         *(f"notes-server-{server}" for server in SERVERS),
         "kube-api-authentik-jwt",
         "github-hooks-public",
+        # The Grimoire login, its anonymous join landing and the redirect
+        # from the old host
+        # (projects/grimoire/campaign/chart/grimoire_browser_lane_test.py).
+        "grimoire-campaign",
+        "grimoire-campaign-invitation-public",
+        "grimoire-legacy-public",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
     gateway = policies["edge-authentik-oidc"]["spec"]
@@ -865,6 +902,8 @@ def test_kagent_hostname_is_owned_and_published():
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
+        "friends.jomcgi.dev",
+        "grimoire.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -892,7 +931,16 @@ def test_kagent_hostname_is_owned_and_published():
     tunnel = Path(
         os.environ.get("EDGE_TUNNEL", platform / "edge-tunnel/resources/route.yaml")
     )
-    route = yaml.safe_load(tunnel.read_text())
+    tunnel_routes = [doc for doc in yaml.safe_load_all(tunnel.read_text()) if doc]
+    # The HTTPRoute CRD refuses more than 16 hostnames on one route.
+    for doc in tunnel_routes:
+        assert len(doc["spec"]["hostnames"]) <= 16, doc["metadata"]["name"]
+        assert doc["metadata"]["annotations"] == {"factory.jomcgi.dev/publish": "true"}
+        assert doc["spec"]["rules"] == tunnel_routes[0]["spec"]["rules"]
+        assert doc["spec"]["parentRefs"] == tunnel_routes[0]["spec"]["parentRefs"]
+    hostnames = [h for doc in tunnel_routes for h in doc["spec"]["hostnames"]]
+    assert len(hostnames) == len(set(hostnames))
+    route = tunnel_routes[0]
     assert route["metadata"]["namespace"] == "edge"
     assert any(
         rule["message"] == "Only edge/t3 and the edge tunnel may route t3.jomcgi.dev."
@@ -903,7 +951,9 @@ def test_kagent_hostname_is_owned_and_published():
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
-    } <= set(route["spec"]["hostnames"])
+        "friends.jomcgi.dev",
+        "grimoire.jomcgi.dev",
+    } <= set(hostnames)
     assert "t3.jomcgi.dev" in route["spec"]["hostnames"]
     assert route["spec"]["rules"] == [
         {

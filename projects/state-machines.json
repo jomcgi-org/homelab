@@ -58,6 +58,7 @@
     "name": "Planner scheduling and circuit breaker",
     "owner_paths": [
       "projects/factory/connector/dispatch/planner.go",
+      "projects/factory/connector/dispatch/planner_runs.go",
       "projects/factory/connector/store/planner.go",
       "projects/factory/connector/planner"
     ],

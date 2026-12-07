@@ -49,6 +49,8 @@ resources:
   - ./t3 # Relay to the node-1 T3 socket
   - ../../home-assistant # Home Assistant at home.jomcgi.dev; Zigbee2MQTT on the node with the Zigbee dongle
   - ../../grimoire/data
+  - ../../grimoire/corpus/deploy # Corpus read API chart; renders nothing until its values turn it on
+  - ../../grimoire/campaign/deploy # Campaign API chart; zero replicas, suspended workers, no route
 
 patches:
   - target:

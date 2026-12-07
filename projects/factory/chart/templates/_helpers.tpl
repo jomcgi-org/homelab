@@ -178,6 +178,9 @@ broker holds the reviewer App key (HOME-294-1).
 {{- if .Values.planner.enabled -}}
 {{- $r := include "factory.plannerRepository" . | fromJson -}}
 {{- $out = append $out (dict "name" (printf "planner-%s" $r.name) "repository" (printf "%s/%s" $r.owner $r.repo) "namespace" (include "factory.plannerNamespace" .)) -}}
+{{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" -}}
+{{- $out = append $out (dict "name" "memory-audit" "repository" (printf "%s/%s" $r.owner $r.repo) "namespace" "factory-memory-audit") -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $out -}}

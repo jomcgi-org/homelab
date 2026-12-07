@@ -60,7 +60,7 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 		`{"op":"index","target":"HOME-1","args":{"summary":"Adds one so two can start.","size":"S"},"reason":"new"}`,
 		`{"op":"index","target":"HOME-4","args":{"summary":"Closed.","size":"S"},"reason":"not open"}`,
 		`{"op":"rank","target":"HOME","args":{"order":["HOME-2","HOME-1"]},"reason":"two matters most"}`,
-		`{"op":"delegate","target":"HOME-1","args":{},"reason":"observed only"}`,
+		`{"op":"delegate","target":"HOME-1","args":{},"reason":"applies; HOME-1 has no Done when list"}`,
 	}
 	v.its.issues[2].Priority = priority("high")
 	v.endPlannerTask(kagent.StateCompleted, `{"actions":[`+strings.Join(actions, ",")+`],"proposals":[],"cards":[]}`)
@@ -81,8 +81,8 @@ func TestTriageIndexRanksAppliesPriorityAndDigests(t *testing.T) {
 	}
 	rows.Close()
 	want := map[string]string{
-		"set_priority:HOME-1": "done", "set_priority:HOME-3": "refused", "set_priority:HOME-2": "stale", "set_priority:HOME-386": "refused",
-		"index:HOME-1": "done", "rank:HOME": "done", "delegate:HOME-1": "observed",
+		"set_priority:HOME-1": "done", "set_priority:HOME-3": "refused", "set_priority:HOME-2": "stale", "set_priority:HOME-386": "observed",
+		"index:HOME-1": "done", "rank:HOME": "done", "delegate:HOME-1": "refused",
 	}
 	if len(results) != len(want) {
 		t.Fatalf("results = %v", results)
@@ -231,5 +231,69 @@ func TestTriagePriorityRetriesAreBounded(t *testing.T) {
 	}
 	if v.its.priorityWrites != 0 {
 		t.Fatal("a failed read wrote a priority")
+	}
+}
+
+func TestTriageReportsRefusalsThenObserves(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.e.Release()
+	v.cfg.PlannerSchedules[0].Actions = []string{"set_priority", "rank"}
+	v.e = v.engine("triage-report")
+	var sent []dispatch.TriageRunDigest
+	v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
+	v.its.issues[1] = &itsaplan.Issue{ID: 1, Identifier: "HOME-1", Title: "One", ColumnID: 1, Priority: priority("low")}
+	for i := -3; i < 4; i++ {
+		message := `{"actions":[{"op":"set_priority","target":"HOME-1","args":{"priority":"low"},"reason":"unchanged"}],"proposals":[],"cards":[]}`
+		if i >= 0 {
+			const rank = `{"op":"rank","target":"HOME","args":{"order":["HOME-1"]},"reason":"first"}`
+			cards := "[]"
+			if i == 2 {
+				cards = `[{"pr":1,"findings":["connector:gate"],"recommendation":"Review"}]`
+			}
+			message = fmt.Sprintf(`{"actions":[%[1]s,%[1]s,%[1]s],"proposals":[],"cards":%[2]s}`, rank, cards)
+		}
+		_, err := v.st.DB.Exec(`INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message)
+ VALUES ($1,'smoke','{"PRs":[{"Number":1,"Head":"sha-1","FindingIDs":["connector:gate"]}],"Board":{"HOME-1":{"key":"HOME-1","priority":"low"}}}',$2)`, fmt.Sprint(i), message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			// A request on an open PR still waiting for review must not block the hold.
+			if _, err := v.st.DB.Exec(`WITH w AS (
+ INSERT INTO work_item(binding_name,issue_id,issue_key,branch,agent_key,kagent_namespace,kagent_agent,state)
+ VALUES ('homelab',900,'HOME-900','factory/HOME-900','coder','factory','coder','review') RETURNING id)
+ INSERT INTO pull_request(work_item_id,number,node_id,head_sha,state) SELECT id,1,'pr1','sha-1','open' FROM w`); err != nil {
+				t.Fatal(err)
+			}
+			notify := v.e.NotifyTriageRun
+			v.e.NotifyTriageRun = nil
+			for range 3 {
+				v.tick(v.e)
+			}
+			var held bool
+			if err := v.st.DB.QueryRow("SELECT triage_observe FROM planner_schedule WHERE name='smoke'").Scan(&held); err != nil || !held {
+				t.Fatalf("disabled sink, held=%v err=%v", held, err)
+			}
+			v.e.NotifyTriageRun = notify
+		}
+		for range 3 {
+			v.tick(v.e)
+		}
+		if i < 0 {
+			var result string
+			if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE run_id=$1", fmt.Sprint(i)).Scan(&result); err != nil || result != "observed" || len(sent) != 0 {
+				t.Fatalf("no-op run %d result=%s digests=%v err=%v", i, result, sent, err)
+			}
+		}
+		if _, err := v.st.DB.Exec("UPDATE planner_run SET finished_at=now() WHERE finished_at IS NULL"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sent) != 3 || sent[0].Held || sent[1].Held || !sent[2].Held || sent[2].Cards != 1 || sent[2].Unresolved != 1 || sent[2].Refused != 2 || sent[0].Done != 1 || sent[0].Cards != 0 || sent[1].Cards != 0 {
+		t.Fatalf("digests=%+v", sent)
+	}
+	var result string
+	if err := v.st.DB.QueryRow("SELECT result FROM triage_action WHERE run_id='3'").Scan(&result); err != nil || result != "observed" {
+		t.Fatalf("fourth action=%s err=%v", result, err)
 	}
 }

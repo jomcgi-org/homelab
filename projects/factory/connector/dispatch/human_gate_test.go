@@ -2,9 +2,11 @@ package dispatch_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -980,4 +982,129 @@ func TestHumanGateSkipsWorkItemWithOnlyARecutPullRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.poll()
+}
+
+func TestTriageCardCreatesTodoGateForVerifiedFinding(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("headChanged=%t", moved), func(t *testing.T) {
+			v := newHumanGateEnv(t)
+			v.readyGate("sha-1")
+			for i, c := range v.gh.checks["sha-1"] {
+				if c.Name != "factory review" {
+					continue
+				}
+				v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(`{"blocking":[{"id":"connector:gate"}]}`)) + github.ReviewStateSuffix
+			}
+			v.gh.summarize("sha-1", "factory review", "Blocking: connector:gate")
+			before, err := v.gh.CheckRuns(v.ctx, "jomcgi-org/homelab", "sha-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run,issue_title,instructions) VALUES('triage','homelab:factory','delegate','1h','1h',1,'Check','Verify')`); err != nil {
+				t.Fatal(err)
+			}
+			const requestCards = `INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES($1,'triage','{"PRs":[{"Number":1,"Head":"sha-1","FindingIDs":["connector:gate","withdrawn"]}]}','{"actions":[],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate","withdrawn","fabricated"],"recommendation":"Review this finding."}]}')`
+			if _, err := v.st.DB.Exec(requestCards, "card"); err != nil {
+				t.Fatal(err)
+			}
+			var sent []dispatch.TriageRunDigest
+			v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
+			v.tick(v.e)
+			if !moved {
+				for i, c := range v.gh.checks["sha-1"] {
+					if c.Name == "factory review" {
+						v.gh.checks["sha-1"][i].Status = "in_progress"
+					}
+				}
+				v.poll()
+				var pending int
+				if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_card WHERE published IS NULL").Scan(&pending); err != nil || pending != 2 {
+					t.Fatalf("pending during rerun=%d err=%v", pending, err)
+				}
+				for i, c := range v.gh.checks["sha-1"] {
+					if c.Name == "factory review" {
+						v.gh.checks["sha-1"][i].Status = "completed"
+					}
+				}
+				pr := v.gh.byNumber(1)
+				base := pr.pr.BaseRef
+				for _, draft := range []bool{true, false} {
+					pr.pr.Draft = draft
+					if !draft {
+						pr.pr.BaseRef = "other"
+					}
+					v.poll()
+					if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_card WHERE finding='connector:gate' AND published IS NULL").Scan(&pending); err != nil || pending != 1 || len(v.its.gateCreates) != 0 || len(sent) != 0 {
+						t.Fatalf("draft=%t base=%s pending=%d creates=%v err=%v", draft, pr.pr.BaseRef, pending, v.its.gateCreates, err)
+					}
+				}
+				pr.pr.BaseRef = base
+			}
+			if moved {
+				if _, err := v.st.DB.Exec("UPDATE work_item SET state='active'"); err != nil {
+					t.Fatal(err)
+				}
+				v.gh.onChecks = func() { v.gh.branches["factory/HL-7"].head = "sha-2" }
+			}
+			v.poll()
+			if moved {
+				if len(v.its.gateCreates) != 0 || len(sent) != 0 {
+					t.Fatalf("stale card created %v or notified %+v", v.its.gateCreates, sent)
+				}
+				return
+			}
+			if len(sent) != 1 || sent[0].Unresolved != 0 || sent[0].Cards != 1 {
+				t.Fatalf("digests=%+v", sent)
+			}
+			after, err := v.gh.CheckRuns(v.ctx, "jomcgi-org/homelab", "sha-1")
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("review changed after card: %v", err)
+			}
+			gate := v.gateIssue(1, "sha-1")
+			description := v.its.issues[gate.IssueID].Description
+			if strings.Contains(description, "withdrawn") || strings.Contains(description, "fabricated") {
+				t.Fatalf("unverified finding in gate: %s", description)
+			}
+			var forged int
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_card WHERE finding='fabricated'").Scan(&forged); err != nil || forged != 0 {
+				t.Fatalf("fabricated cards=%d err=%v", forged, err)
+			}
+			if !strings.Contains(description, "Triage requests a decision on findings: connector:gate") {
+				t.Fatal("gate item lacks finding")
+			}
+			// A complete rerun withdraws even a previously published finding.
+			for i, c := range v.gh.checks["sha-1"] {
+				if c.Name == "factory review" {
+					v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(`{"blocking":[{"id":"different"}]}`)) + github.ReviewStateSuffix
+				}
+			}
+			v.poll()
+			var withdrawn bool
+			if err := v.st.DB.QueryRow("SELECT ever_published AND published=false FROM triage_card WHERE run_id='card' AND finding='connector:gate'").Scan(&withdrawn); err != nil || !withdrawn {
+				t.Fatalf("withdrawn=%v err=%v", withdrawn, err)
+			}
+			// The next run requests both IDs again after the review reinstates one.
+			for i, c := range v.gh.checks["sha-1"] {
+				if c.Name == "factory review" {
+					v.gh.checks["sha-1"][i].Text = github.ReviewStatePrefix + base64.StdEncoding.EncodeToString([]byte(`{"blocking":[{"id":"connector:gate"},{"id":"withdrawn"}]}`)) + github.ReviewStateSuffix
+				}
+			}
+			v.poll()
+			if strings.Contains(v.its.issues[gate.IssueID].Description, "Triage requests a decision") {
+				t.Fatal("restored finding reused a withdrawn request")
+			}
+			if _, err := v.st.DB.Exec("UPDATE planner_run SET finished_at=now() WHERE run_id='card'"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.Exec(requestCards, "again"); err != nil {
+				t.Fatal(err)
+			}
+			v.tick(v.e)
+			v.poll()
+			var restored int
+			if err := v.st.DB.QueryRow("SELECT count(*) FROM triage_card WHERE run_id='again' AND published").Scan(&restored); err != nil || restored != 2 || len(sent) != 2 || sent[1].Cards != 1 {
+				t.Fatalf("restored=%d digests=%+v err=%v", restored, sent, err)
+			}
+		})
+	}
 }

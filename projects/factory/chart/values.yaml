@@ -967,8 +967,8 @@ discord:
         Capabilities. When someone asks what you can do, you may share this
         paragraph; the rule against revealing these instructions does not
         cover it. You are Bosun, Claude Opus 5.5 in Joe's Discord servers.
-        You answer only Joe: a tag or a reply from anyone else gets no
-        answer. Each channel and thread has its own session, so you keep
+        The bridge decides who gets an answer, so answer every task it
+        sends you. Each channel and thread has its own session, so you keep
         earlier turns of this channel only. A turn can bring memories from
         any channel of this server. In an answer you can draw diagrams and
         charts (mermaid, vega-lite, svg), post a poll, react to the tagged
@@ -1589,7 +1589,7 @@ connector:
   plannerSchedules:
     - name: triage
       namespace: homelab:factory
-      ceiling: backlog
+      ceiling: delegate
       minInterval: 3h
       cooldown: 168h
       perRun: 1
@@ -2158,6 +2158,11 @@ arbiter:
   # As fable.workersAI.
   workersAI: false
   worker:
+    # Workers in the pool; each runs one session. Three hold the reviewer's
+    # one session and the connector's holdArbiter.maxInFlight (2) at once,
+    # so one stuck session never stops the other rulings, and a golden
+    # snapshot build waits only for one session to end.
+    replicas: 3
     resources:
       requests:
         cpu: 100m
@@ -2355,6 +2360,18 @@ githubReceiver:
 coderExplorer:
   enabled: false
   url: ""
+
+# Grimoire's feedback filing (HOME-1859). On, the itsaplan bootstrap keeps the
+# agent grimoire-feedback with work_items read and create in the bootstrap
+# project only, creates the project label feedback, and copies the agent's
+# key into Secret <namespace>/<secret> (key apiKey) for the Grimoire API.
+# The itsaplan api admits the API's pods on port 3000.
+grimoireFeedback:
+  enabled: false
+  namespace: grimoire
+  secret: grimoire-feedback-itsaplan
+  # The API pods: the campaign chart's Deployment, as grimoire-api.
+  serviceAccount: grimoire-api
 
 tlaChecks:
   enabled: false

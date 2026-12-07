@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"reflect"
@@ -312,6 +313,7 @@ const DefaultPlannerRunTimeout = 30 * time.Minute
 
 // Binding is one repository binding.
 type Binding struct {
+	LiveObserveReads      bool     `yaml:"liveObserveReads"`
 	Name                  string   `yaml:"name"`
 	Owner                 string   `yaml:"owner"`
 	Repo                  string   `yaml:"repo"`
@@ -747,8 +749,20 @@ func (f *File) validateAndDefault() error {
 		}
 	}
 	projects := map[string]bool{}
+	bindingNames := map[string]bool{}
+	repositories := map[[2]string]bool{}
 	for i := range f.Bindings {
 		b := &f.Bindings[i]
+		for j := range b.Arms {
+			arm := &b.Arms[j]
+			switch arm.Provider {
+			case "":
+				arm.Provider = "codex"
+			case "codex", "claude":
+			default:
+				return fmt.Errorf("binding %s arm %s: unknown provider %q", b.Name, arm.Name, arm.Provider)
+			}
+		}
 		if err := b.Runtime.Validate(); err != nil {
 			return fmt.Errorf("binding %s: %w", b.Name, err)
 		}
@@ -761,10 +775,18 @@ func (f *File) validateAndDefault() error {
 			{"kagentNamespace", b.KagentNamespace},
 			{"kagentAgent", b.KagentAgent},
 		} {
+			if strings.ContainsRune(field.value, 0) || strings.ContainsRune(b.BranchPrefix, 0) {
+				return fmt.Errorf("config: binding %d contains NUL", i)
+			}
 			if field.value == "" {
 				return fmt.Errorf("config: binding %d: %s is required", i, field.name)
 			}
 		}
+		repository := [2]string{b.Owner, b.Repo}
+		if bindingNames[b.Name] || repositories[repository] {
+			return fmt.Errorf("config: duplicate binding name or repository for %q", b.Name)
+		}
+		bindingNames[b.Name], repositories[repository] = true, true
 		if projects[b.ItsaplanProject] {
 			return fmt.Errorf("config: project %s has two bindings", b.ItsaplanProject)
 		}
@@ -775,6 +797,9 @@ func (f *File) validateAndDefault() error {
 		if b.MaxEngineeringRetries == nil {
 			two := 2
 			b.MaxEngineeringRetries = &two
+		}
+		if *b.MaxEngineeringRetries < 0 || *b.MaxEngineeringRetries > math.MaxInt32 {
+			return fmt.Errorf("config: binding %s: maxEngineeringRetries outside PostgreSQL integer range", b.Name)
 		}
 		if b.MaxReviewRounds == nil {
 			three := 3

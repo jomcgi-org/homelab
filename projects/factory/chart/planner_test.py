@@ -512,7 +512,7 @@ def test_reviewed_triage_schedule() -> None:
     agent = _in(docs, "Agent", _NS, "homelab-planner")
     assert "triage JSON object" in agent["spec"]["template"]["inline"]["systemPrompt"]
     (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
-    assert schedule["ceiling"] == "backlog"
+    assert schedule["ceiling"] == "delegate"
     assert schedule["cron"] == "0 */3 * * *"
     assert schedule["actions"] == [
         "delegate",
@@ -728,3 +728,76 @@ def test_deployed_planner_runs_the_mandoline_image() -> None:
     ]
     prompt = (_CHART / "files" / "mandoline-prompt.txt").read_text()
     assert "\n" + prompt in agent["spec"]["template"]["inline"]["systemPrompt"]
+
+
+def test_memory_audit_schedule_uses_isolated_auditor():
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    cfg = deploy["connector"]
+    assert all(s["name"] != "memory-audit" for s in cfg["plannerSchedules"])
+    agents = {"memory-audit": cfg["plannerAgents"]["memory-audit"]}
+    docs = _helm(
+        "connector.plannerAgents=" + json.dumps(agents),
+        "connector.plannerSchedules=[]",
+    )
+    (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
+    assert schedule["cron"] == "15 4 * * *"
+    assert (
+        schedule["maxPerDay"],
+        schedule["maxPerWeek"],
+        schedule["maxDelegatedPerDay"],
+    ) == (2, 8, 1)
+    assert schedule["ceiling"] == "backlog"
+    assert schedule["agent"] == "memory-audit"
+    servers = [
+        d
+        for d in docs
+        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "audit"
+    ]
+    assert [s["metadata"]["namespace"] for s in servers] == ["factory-memory-audit"]
+    assert "hindsight-auditor" in str(servers[0]["spec"])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_retrospective_cron_belongs_to_notify_capable_chart(enabled: bool) -> None:
+    jobs = {
+        j["name"]: j
+        for j in yaml.safe_load(_DEPLOY.read_text())["connector"]["plannerSchedules"]
+    }
+    job = jobs["delivery-retrospective"]
+    health = jobs["delivery-health"]
+    staged_cron = "35 0,2,6,8,10,12,14,16,18,20,22 * * *"
+    assert health["cron"] == staged_cron
+    assert "cron" not in job and "prompt" not in job
+    # Older value overrides must still obey the installed chart gate.
+    job.update(cron="1 * * * *", prompt="old configuration")
+    docs = _helm(
+        "connector.plannerSchedules=" + json.dumps([job, health]),
+        "connector.notify.enabled=" + str(enabled).lower(),
+    )
+    bootstrap = json.loads(
+        _in(docs, "ConfigMap", "factory", "factory-itsaplan-scripts")["data"][
+            "config.json"
+        ]
+    )
+    runtime_jobs = {
+        s["name"]: s for s in _config(docs, "factory-connector")["plannerSchedules"]
+    }
+    runtime = runtime_jobs["delivery-retrospective"]
+    health_runtime = runtime_jobs["delivery-health"]
+    schedules = {s["name"]: s["cron"] for s in bootstrap["plannerSchedules"]}
+    expected_health = "35 2,6,8,10,12,14,16,18,20,22 * * *" if enabled else staged_cron
+    assert (
+        schedules["planner-delivery-health"]
+        == health_runtime["cron"]
+        == expected_health
+    )
+    if enabled:
+        assert (
+            schedules["planner-delivery-retrospective"]
+            == runtime["cron"]
+            == "35 0 * * *"
+        )
+        assert runtime["prompt"]
+    else:
+        assert "planner-delivery-retrospective" not in schedules
+        assert "cron" not in runtime and "prompt" not in runtime

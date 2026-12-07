@@ -311,6 +311,8 @@ func (e *Engine) scanSessionMerges(ctx context.Context, b *Binding, now time.Tim
 	return errors.Join(errs...)
 }
 
+var numericIssuePath = regexp.MustCompile(`(?i)/issues?/([0-9]+)`)
+
 // scanSessionPR records one merged PR once and returns the "repo#N/KEY"
 // pairs it queued.
 func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRequest, now time.Time, via string, bodyOnly bool) ([]string, error) {
@@ -326,13 +328,6 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 	if err != nil {
 		return nil, err
 	}
-	if owned {
-		scanned.Reason = "factory work item"
-		return nil, e.w.Tx(ctx, func(tx *sql.Tx) error {
-			_, err := e.st.RecordSessionMerge(ctx, tx, scanned)
-			return err
-		})
-	}
 	texts := []string{pr.Title, pr.Body}
 	if !bodyOnly {
 		if err := e.BeginStatusRead(ctx, fmt.Sprintf("session-merges/commits/%s/%d", b.repo(), pr.Number)); err != nil {
@@ -341,7 +336,8 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, pr.HeadSHA)
 		switch {
 		case errors.Is(err, github.ErrTooMany):
-			// Over GitHub's listing cap: the PR body alone decides.
+			// The body still decides delivery, but cannot establish every PR link.
+			bodyOnly = true
 		case err != nil:
 			return nil, err
 		}
@@ -350,6 +346,24 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		}
 	}
 	closes, related := ClosingKeys(texts...)
+	if !bodyOnly {
+		// PR links expose the title, body and commits, including prose and code blocks.
+		text := strings.Join(texts, "\n")
+		keys := closingKey.FindAllString(strings.ToUpper(text), -1)
+		scanned.LinkedIssueIDs = []string{}
+		for _, match := range numericIssuePath.FindAllStringSubmatch(text, -1) {
+			scanned.LinkedIssueIDs = append(scanned.LinkedIssueIDs, match[1])
+		}
+		slices.Sort(keys)
+		scanned.LinkedIssueKeys = append([]string{}, slices.Compact(keys)...)
+	}
+	if owned {
+		scanned.Reason = "factory work item"
+		return nil, e.w.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := e.st.RecordSessionMerge(ctx, tx, scanned)
+			return err
+		})
+	}
 	// Every text that can close an issue can also name its step.
 	pending := SessionActivation(texts...)
 	var own []string
@@ -386,6 +400,7 @@ func (e *Engine) scanSessionPR(ctx context.Context, b *Binding, pr github.PullRe
 		if _, err := e.st.RecordSessionMerge(ctx, tx, scanned); err != nil {
 			return err
 		}
+		scanned.LinkedIssueKeys = nil // Only the scan marker carries the PR-wide list.
 		for _, k := range own {
 			row := scanned
 			row.IssueKey, row.Outcome, row.Reason, row.Activation = k, store.SessionMergePending, "", activation

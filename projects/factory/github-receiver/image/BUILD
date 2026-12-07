@@ -13,7 +13,7 @@ platform_transition_filegroup(
 tar(
     name = "github_receiver_tar_amd64",
     srcs = [":github_receiver_amd64_bin"],
-    mtree = ["./usr/local/bin/github-receiver type=file content=$(execpath :github_receiver_amd64_bin) mode=0755 uid=0 gid=0"],
+    mtree = ["./usr/local/bin/github-receiver type=file content=$(execpath :github_receiver_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000"],
 )
 
 apko_image(

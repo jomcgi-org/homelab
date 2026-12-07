@@ -8,10 +8,10 @@ py_test(
         "kustomization.yaml",
         "sessions.yaml",
         "viewers.yaml",
-        "//projects:home-cluster/platform/kube-access/check-session-access.sh",
         "//projects/home-cluster/nodes:authentication-config.yaml",
         "//projects/home-cluster/nodes:factory-session-kubeconfig.yaml",
         "//projects/home-cluster/nodes:factory-session-token.py",
+        "//projects/home-cluster/platform/kube-access:check-session-access.sh",
     ],
     deps = [
         "@pip//pytest",

@@ -111,11 +111,11 @@
       "kind": "action",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.decideFix",
-      "body": "sha256:8f02df5e18fd3c008299522dca596c4add70eca28dd47876a6fa8da552c08b97",
-      "callee_slice": "sha256:a85312ed67081e044f9577568f1a8e0284d77878b715552c8b80b01450a925b1",
+      "body": "sha256:12346b13b38771a09a04ab015674166076f355e743e91b89513224f5cde80d29",
+      "callee_slice": "sha256:b17d31f7c10205235a22c9a0751f53df78e69629eed3c8c1a4975c71fc607969",
       "callees": {
-        "Engine.readFixFacts": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
-        "Engine.writeFixVerdict": "sha256:ac8fbcc85b5050b00576bbe0014d27f5d5e5448ea18de8fbfbe8594ba496df65"
+        "Engine.readFixFacts": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
+        "Engine.writeFixVerdict": "sha256:b38830f1ddb17cf602c202acf91d327883ee135f277fb8f827f43ce1f663fdee"
       }
     },
     {
@@ -123,11 +123,11 @@
       "kind": "action",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.decideFix",
-      "body": "sha256:8f02df5e18fd3c008299522dca596c4add70eca28dd47876a6fa8da552c08b97",
-      "callee_slice": "sha256:a85312ed67081e044f9577568f1a8e0284d77878b715552c8b80b01450a925b1",
+      "body": "sha256:12346b13b38771a09a04ab015674166076f355e743e91b89513224f5cde80d29",
+      "callee_slice": "sha256:b17d31f7c10205235a22c9a0751f53df78e69629eed3c8c1a4975c71fc607969",
       "callees": {
-        "Engine.readFixFacts": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
-        "Engine.writeFixVerdict": "sha256:ac8fbcc85b5050b00576bbe0014d27f5d5e5448ea18de8fbfbe8594ba496df65"
+        "Engine.readFixFacts": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
+        "Engine.writeFixVerdict": "sha256:b38830f1ddb17cf602c202acf91d327883ee135f277fb8f827f43ce1f663fdee"
       }
     },
     {
@@ -135,7 +135,7 @@
       "kind": "action",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.readFixFacts",
-      "body": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
+      "body": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -153,7 +153,7 @@
       "kind": "action",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.writeFixVerdict",
-      "body": "sha256:ac8fbcc85b5050b00576bbe0014d27f5d5e5448ea18de8fbfbe8594ba496df65",
+      "body": "sha256:b38830f1ddb17cf602c202acf91d327883ee135f277fb8f827f43ce1f663fdee",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -182,7 +182,7 @@
       "kind": "assumption",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.readFixFacts",
-      "body": "sha256:e768f8996a794aca302ae5f8222c4bd2a048708f0befab56b73bda35916d4afb",
+      "body": "sha256:278ecb737fa4e510a2866de56b0987ef50311fa3b4963ec5944b57049c0751a4",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -203,13 +203,13 @@
       "kind": "assumption",
       "file": "projects/factory/connector/dispatch/fix_verdicts.go",
       "symbol": "Engine.stepFixVerdicts",
-      "body": "sha256:df161f2d4919e7bee0565120ff07419262f3a9718df8998ab21225b62c8126f7",
-      "callee_slice": "sha256:775d821f70693cc096af49538d9232b7f2cc7720936ba4053392852e77614b8b",
+      "body": "sha256:1f26e895a48e13d3839f9c773ed986891fa63657bd46452f844128b2d73e127d",
+      "callee_slice": "sha256:67e4a3dcb8e4225659edbbaff474aede43ff437f841e6cb6f7a306a793bcfa09",
       "callees": {
         "Engine.advanceFiledFix": "sha256:b4bc1ce62d135c5496f6a32a45359bf8485496bf9b09a07dff20c4f4afa7a41e",
         "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5",
         "Engine.commentFix": "sha256:927e9eb6edec0c171cc36d44daba29d092ff0063731fcb5adb03db0b44603cd6",
-        "Engine.decideFix": "sha256:8f02df5e18fd3c008299522dca596c4add70eca28dd47876a6fa8da552c08b97",
+        "Engine.decideFix": "sha256:12346b13b38771a09a04ab015674166076f355e743e91b89513224f5cde80d29",
         "Engine.fixChecked": "sha256:9c9fb065f101343aa3bc4bbda3b7612f083c6ca0a56eb6a45dcfc85dd2dfbc1b",
         "Engine.verifyFixRollout": "sha256:367961d7ac77d0d8c54eb04644b54610b9244d78e39c111becb1a735f9ceef58",
         "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"

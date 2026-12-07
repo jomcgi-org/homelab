@@ -56,6 +56,10 @@ https://next.jomcgi.dev/*
 /slop
   X-Robots-Tag: noindex, nofollow
 
+# The models dial is unlisted while it shows mock data (HOME-1811).
+/factory/models
+  X-Robots-Tag: noindex, nofollow
+
 # Same anonymous catalog policy as the hub; browsers revalidate.
 /scotland/marketplace.json
   Content-Type: application/json; charset=utf-8

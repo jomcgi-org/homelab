@@ -7,13 +7,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
+
+func scheduledGoalReason(checks []acceptance.Criterion, id string, dropped int) string {
+	var unknown string
+	verdicts, valid := acceptance.Judge(checks, func(c acceptance.Criterion) string {
+		if c.ID != id {
+			unknown = c.ID
+			return ""
+		}
+		if dropped > 0 {
+			return "not_met"
+		}
+		return "met"
+	})
+	if !valid {
+		return "No result check for configured criterion " + unknown
+	}
+	if verdicts[id] == "not_met" {
+		return fmt.Sprintf("%s not_met: %d rejected result entries", id, dropped)
+	}
+	return ""
+}
 
 // Consume each final message once in the same transaction as its reservations.
 // Only the schedule supplies the title and instructions. The tracker lookup
@@ -21,75 +45,127 @@ import (
 // issue already covers, and counts it as deduplicated.
 func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	var run, message, namespace, schedule string
-	var snapshot []byte
-	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot
+	var snapshot, auditIDs []byte
+	var observe bool
+	err := e.st.DB.QueryRowContext(ctx, `SELECT r.run_id,r.final_message,s.namespace,r.schedule,r.triage_snapshot,s.triage_observe,r.audit_ids
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
  WHERE r.final_message IS NOT NULL AND NOT processed AND finished_at IS NULL
- AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot)
+ AND s.issue_title <> '' AND s.instructions <> '' ORDER BY started_at LIMIT 1`).Scan(&run, &message, &namespace, &schedule, &snapshot, &observe, &auditIDs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	parse := planner.Parse
+	if schedule == deliverySchedule {
+		return e.queueDelivery(ctx, run, snapshot, message)
+	}
 	fixes := e.plannerSchedule(schedule).FixVerdicts
-	switch {
-	case e.plannerSchedule(schedule).ReproGate:
-		// A proposal the gate rejects is counted in the run's dropped total.
-		parse = planner.ParseGated
-	case fixes:
-		parse = planner.ParseMetric
+	var data triageSnapshot
+	var triage planner.TriageResult
+	var items []planner.Proposal
+	var dropped int
+	isTriage := snapshot != nil || len(e.scheduleActions(schedule)) > 0
+	role := "planner"
+	if isTriage {
+		role = "triage"
 	}
-	items, _, _ := parse([]byte(message), namespace)
-	if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
+	checks := acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log)
+	var reason string
+	if isTriage {
+		if snapshot != nil {
+			if err := json.Unmarshal(snapshot, &data); err != nil {
+				return err
+			}
+		}
+		prs := map[int]bool{}
+		for _, pr := range data.PRs {
+			prs[pr.Number] = true
+		}
+		targets := triageTargets(data)
+		triage = planner.ParseTriage([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
+		items, dropped = triage.Proposals, triage.Dropped
+		if observe {
+			items = nil
+		}
+	} else {
+		var parseErr error
+		parse := planner.Parse
+		if schedule == "memory-audit" {
+			parse = func(_ []byte, namespace string) ([]planner.Proposal, int, error) {
+				return planner.AuditProposals(auditIDs, namespace, run)
+			}
+		} else if e.plannerSchedule(schedule).ReproGate {
+			parse = planner.ParseGated
+		} else if fixes {
+			parse = planner.ParseMetric
+		}
+		items, dropped, parseErr = parse([]byte(message), namespace)
+		if parseErr != nil {
+			dropped++
+		}
+	}
+	if !isTriage {
+		reason = scheduledGoalReason(checks, "PLANNER-1", dropped)
+	}
+	covered, err := e.plannerCovered(ctx, run, items)
+	coverageRefusals := 0
+	if errors.Is(err, errTriageRefusal) {
+		coverageRefusals = len(items)
+		dropped += coverageRefusals
 		items = nil
-	}
-	covered, err := e.plannerCovered(ctx, items)
-	if err != nil {
+	} else if err != nil {
 		return err
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var title, instructions string
-		err := tx.QueryRowContext(ctx, `SELECT r.final_message,s.issue_title,s.instructions
+		err := tx.QueryRowContext(ctx, `SELECT s.issue_title,s.instructions
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
- WHERE r.run_id=$1 AND r.final_message IS NOT NULL AND NOT processed AND finished_at IS NULL FOR UPDATE OF r`, run).Scan(&message, &title, &instructions)
+ WHERE r.run_id=$1 AND r.final_message IS NOT NULL AND r.final_message=$2 AND (r.schedule <> 'memory-audit' OR r.audit_ids::text=$3) AND NOT processed AND finished_at IS NULL FOR UPDATE OF r`, run, message, string(auditIDs)).Scan(&title, &instructions)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if snapshot != nil || len(e.scheduleActions(schedule)) > 0 {
-			var data triageSnapshot
-			if snapshot != nil {
-				if err := json.Unmarshal(snapshot, &data); err != nil {
-					return err
-				}
+		if isTriage {
+			if err := tx.QueryRowContext(ctx, "SELECT triage_observe FROM planner_schedule WHERE name=$1", schedule).Scan(&observe); err != nil {
+				return err
 			}
-			prs := map[int]bool{}
-			for _, pr := range data.PRs {
-				prs[pr.Number] = true
+			if observe {
+				items = nil
 			}
 			targets := triageTargets(data)
-			actions, dropped := planner.Observe([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
-			more, err := recordTriageActions(ctx, tx, run, actions, data, targets, e.cfg.Now())
+			more, err := recordTriageActions(ctx, tx, run, triage.Actions, data, targets, e.cfg.Now(), observe)
 			if err != nil {
 				return err
 			}
 			dropped += more
+			reason = scheduledGoalReason(checks, "TRIAGE-1", triage.DroppedActions+more)
 			ops := map[string]int{}
-			for _, a := range actions {
+			for _, a := range triage.Actions {
 				ops[a.Op]++
 			}
-			// Op names are the schedule's fixed list; no model text is logged.
 			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", dropped)
-			_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2 WHERE run_id=$1`, run, dropped)
-			return err
-		}
-		items, dropped, parseErr := parse([]byte(message), namespace)
-		if parseErr != nil {
-			dropped++
+			prs := map[int]triagePR{}
+			for _, pr := range data.PRs {
+				prs[pr.Number] = pr
+			}
+			for _, c := range triage.Cards {
+				for _, id := range prs[c.PR].FindingIDs {
+					if !slices.Contains(c.Findings, id) {
+						continue
+					}
+					_, err = tx.ExecContext(ctx, `INSERT INTO triage_card(run_id,repository,number,finding,head_sha) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT DO NOTHING`, run, e.binding("homelab").repo(), c.PR, id, prs[c.PR].Head)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO triage_report(run_id,coverage_refusals) VALUES($1,$2)", run, coverageRefusals); err != nil {
+				return err
+			}
 		}
 		admissions := map[string]store.FixAdmission{}
 		if fixes {
@@ -133,7 +209,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated)
+		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,failure=nullif($4,''),report_status=CASE WHEN $4 <> '' THEN 'failed' ELSE report_status END,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated, reason)
 		return err
 	})
 }
@@ -142,7 +218,7 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 // covers: an issue that carries the fingerprint's marker, or an open issue
 // that reviewed configuration assigns the fingerprint to (HOME-4 to HOME-11).
 // Closed and rejected proposals are covered by the cooldown in Postgres.
-func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (map[string]bool, error) {
+func (e *Engine) plannerCovered(ctx context.Context, run string, items []planner.Proposal) (map[string]bool, error) {
 	covered := map[string]bool{}
 	if len(items) == 0 {
 		return covered, nil
@@ -151,17 +227,16 @@ func (e *Engine) plannerCovered(ctx context.Context, items []planner.Proposal) (
 	if b == nil || b.ItsaplanProject != "HOME" {
 		return nil, errors.New("missing HOME planner binding")
 	}
-	if err := e.guard(ctx); err != nil {
-		return nil, err
-	}
-	project, err := e.its.GetProject(ctx, b.ItsaplanProject)
+	journal := triageRead{engine: e, message: run}
+	project, err := readTriage(ctx, &journal, "coverage_project", b.ItsaplanProject, func() (*itsaplan.Project, error) {
+		return e.its.GetProject(ctx, b.ItsaplanProject)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := e.guard(ctx); err != nil {
-		return nil, err
-	}
-	issues, err := e.its.ProjectIssues(ctx, b.ItsaplanProject)
+	issues, err := readTriage(ctx, &journal, "coverage_issues", b.ItsaplanProject, func() ([]itsaplan.Issue, error) {
+		return e.its.ProjectIssues(ctx, b.ItsaplanProject)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +283,19 @@ func (e *Engine) stepPlanner(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	// These scored cases already exist in reviewer/eval/cases.json. Keep
+	// the planner's judgment without creating another case-writing issue.
+	if !started {
+		switch fp {
+		case store.EscapeFingerprint + "7970-home-134", store.EscapeFingerprint + "8280-home-317",
+			store.EscapeFingerprint + "8318-home-644", store.EscapeFingerprint + "8973-home-1089":
+			return e.w.Tx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE planner_proposal SET replay_present=true, closed_at=now()
+ WHERE run_id=$1 AND fingerprint=$2 AND NOT create_started AND issue_key IS NULL AND closed_at IS NULL`, run, fp)
+				return err
+			})
+		}
 	}
 	marker := fmt.Sprintf("factory-planner-%x", sha256.Sum256([]byte(run+"\x00"+fp)))
 	// Both lines follow the evidence block. The fingerprint line lets a later

@@ -179,9 +179,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	// Health and metrics come up first, so the pod is ready while it waits for
-	// its keys and runs migrations: on a fresh install the itsaplan bootstrap
-	// writes the keys only once the rest of the release is healthy.
+	// Serve readiness throughout migration and writer startup.
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m := metrics.New(reg)
@@ -204,15 +202,6 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	defer srv.Close()
-
-	keys := cfg.File.KeyFiles()
-	if err := keys.WaitForKeys(ctx, 30*time.Second, func(missing []string) {
-		ready.set(phaseWaitingKeys)
-		log.Info("waiting for itsaplan API keys", "missing", missing)
-	}); err != nil {
-		return err
-	}
-	ready.set(phaseStarting)
 
 	st, err := store.Open(cfg.DatabaseURL)
 	if err != nil {
@@ -289,7 +278,7 @@ func run(log *slog.Logger) error {
 	reg.MustRegister(githubRequests)
 
 	return superviseWriter(ctx, log, time.Duration(cfg.File.Intervals.AcquireRetry), func(posted digestCursor) error {
-		return runWriter(ctx, log, cfg, st, m, githubRequests, &dispatchMetrics, posted, &ready)
+		return runWriter(ctx, log, cfg, st, m, githubRequests, &dispatchMetrics, posted, &ready, rest.InClusterConfig)
 	})
 }
 
@@ -324,7 +313,7 @@ func (c digestCursor) deliver(ctx context.Context, day string, msgs []string, po
 	return nil
 }
 
-func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *store.Store, m *metrics.Metrics, githubRequests *prometheus.CounterVec, dispatchMetrics *atomic.Pointer[dispatch.Engine], posted digestCursor, ready *readiness) error {
+func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *store.Store, m *metrics.Metrics, githubRequests *prometheus.CounterVec, dispatchMetrics *atomic.Pointer[dispatch.Engine], posted digestCursor, ready *readiness, cluster func() (*rest.Config, error)) error {
 	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
 	keys := cfg.File.KeyFiles()
 	var agents []dispatch.Agent
@@ -357,6 +346,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 				MaxEngineeringRetries: *b.MaxEngineeringRetries,
 			},
 			ComplexityMap:     b.ComplexityMap,
+			LiveObserveReads:  b.LiveObserveReads,
 			CriteriaHoldFrom:  b.CriteriaHoldFrom,
 			Arms:              b.Arms,
 			Runtime:           b.Runtime,
@@ -497,22 +487,85 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		}
 		eng.Releases = releases
 	}
-	webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
-	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-		// The notify sink goes first and deduplicates per day, so a webhook
-		// failure retries only the webhook on the next poll.
-		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
-		if d.IssueID > 0 {
-			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
+	if cfg.NotifyURL != "" {
+		eng.NotifyTriageRun = func(ctx context.Context, d dispatch.TriageRunDigest) error {
+			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Unresolved: d.Unresolved, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
 		}
-		if err := notifier.Notify(ctx, "info", text); err != nil {
+	}
+	if cfg.TriageDigestWebhookFile != "" {
+		webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+		eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+			return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
+		}
+	}
+	if cfg.NotifyURL != "" {
+		eng.NotifyDelivery = func(ctx context.Context, day string, report notify.Delivery) error {
+			return notifier.Notify(ctx, "info", notify.Text{Key: "delivery/" + day, Title: "Daily delivery", Delivery: &report})
+		}
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	// Status starts only after Acquire. Each outbound request checks the same
+	// writer, and loss of it cancels every loop and in-progress read. Wait for
+	// the status loop as well as heartbeats before releasing the lock.
+	beginAttempt := func(ctx context.Context, messageID string) error {
+		err := eng.BeginStatusRead(ctx, messageID)
+		if errors.Is(err, store.ErrNotWriter) {
+			cancel(err)
+		}
+		return err
+	}
+	clusterConfig, err := cluster()
+	if err != nil {
+		return err
+	}
+	clusterConfig.NextProtos = []string{"http/1.1"}
+	clusterConfig.Wrap(func(next http.RoundTripper) http.RoundTripper {
+		return tokenReviewTransport{next: next, begin: beginAttempt}
+	})
+	kube, err := kubernetes.NewForConfig(clusterConfig)
+	if err != nil {
+		return err
+	}
+
+	var pinServer *http.Server
+	var refreshPin func(context.Context)
+	if issuer := os.Getenv("FACTORY_TASK_PIN_ACTOR_ISSUER"); issuer != "" {
+		pinServer, refreshPin, err = taskpin.PrepareOwnerServer(issuer, eng.ResolveAnalysisMain, log)
+		if err != nil {
+			return fmt.Errorf("task pin verifier: %w", err)
+		}
+	}
+
+	for _, binding := range bindings {
+		var conflict bool
+		err := st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM repo_binding WHERE name <> $1
+			AND (itsaplan_project = $2 OR (owner = $3 AND repo = $4)))`,
+			binding.Name, binding.ItsaplanProject, binding.Owner, binding.Repo).Scan(&conflict)
+		if err != nil {
 			return err
 		}
-		if webhook.File == "" {
-			return nil
+		if conflict {
+			return fmt.Errorf("binding %q conflicts with a stored repository or project", binding.Name)
 		}
-		// A retry skips the messages this process already posted for the day.
-		return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
+	}
+	if missing := keys.Missing(); len(missing) > 0 {
+		var established bool
+		if err := st.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM writer)`).Scan(&established); err != nil {
+			return err
+		}
+		if established {
+			return fmt.Errorf("missing itsaplan API keys: %v", missing)
+		}
+		if err := keys.WaitForKeys(ctx, 30*time.Second, func(missing []string) {
+			ready.set(phaseWaitingKeys)
+			log.Info("waiting for itsaplan API keys", "missing", missing)
+		}); err != nil {
+			return err
+		}
+		ready.set(phaseStarting)
 	}
 
 	// A clean contention result lets the rollout retire the old writer.
@@ -541,21 +594,9 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 	// itsaplan expire a run. Either loop ending stops this epoch.
 	// Deferred in this order, the heartbeat loop is stopped and waited for
 	// before the deferred Release closes the writer's connection.
-	ctx, cancel := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel(nil)
-
-	// Status starts only after Acquire. Each outbound request checks the same
-	// writer, and loss of it cancels every loop and in-progress read. Wait for
-	// the status loop as well as heartbeats before releasing the lock.
-	beginAttempt := func(ctx context.Context, messageID string) error {
-		err := eng.BeginStatusRead(ctx, messageID)
-		if errors.Is(err, store.ErrNotWriter) {
-			cancel(err)
-		}
-		return err
-	}
 	statusHTTP := &http.Client{Timeout: status.ReadTimeout, Transport: &status.WriterTransport{Begin: beginAttempt}}
 	statusPlan := &itsaplan.Client{
 		Limits:  limits,
@@ -588,19 +629,6 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 		defer wg.Done()
 		statusHandler.Run(ctx)
 	}()
-	clusterConfig, err := rest.InClusterConfig()
-	if err != nil {
-		return err
-	}
-	clusterConfig.NextProtos = []string{"http/1.1"}
-	clusterConfig.Wrap(func(next http.RoundTripper) http.RoundTripper {
-		return tokenReviewTransport{next: next, begin: beginAttempt}
-	})
-	kube, err := kubernetes.NewForConfig(clusterConfig)
-	if err != nil {
-		return err
-	}
-
 	decision := &itsaplan.DecisionHandler{
 		WithFence: st.WithDecisionFence,
 		Plan:      statusPlan,
@@ -690,11 +718,12 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 	}()
 	defer phaseServer.Close()
 
-	if issuer := os.Getenv("FACTORY_TASK_PIN_ACTOR_ISSUER"); issuer != "" {
-		pinServer, err := taskpin.NewOwnerServer(ctx, issuer, eng.ResolveAnalysisMain, log)
-		if err != nil {
-			return fmt.Errorf("task pin verifier: %w", err)
-		}
+	if pinServer != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			refreshPin(ctx)
+		}()
 		go func() {
 			if err := pinServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Error("task pin server", "error", err)

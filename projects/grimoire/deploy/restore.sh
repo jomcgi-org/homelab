@@ -12,11 +12,18 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/grimoire-restore.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 query() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 
-# The operator creates pgvector as a superuser. Its version and schema must
-# match the values recorded from the source.
+# The operator creates pgvector as a superuser. Its schema must match the
+# source's. Its version must be the source's, or a later patch of the same
+# minor version: the dump is logical, and the restore builds the indexes again.
 query "SELECT extversion, nspname FROM pg_extension JOIN pg_namespace ON pg_namespace.oid = extnamespace WHERE extname = 'vector'" >"$tmp/vector"
 test -s "$tmp/vector"
-cmp "$VECTOR_METADATA" "$tmp/vector"
+IFS='|' read -r source_version source_schema <"$VECTOR_METADATA"
+IFS='|' read -r target_version target_schema <"$tmp/vector"
+newest=$(printf '%s\n' "$source_version" "$target_version" | sort -V | tail -n 1)
+if [[ $source_schema != "$target_schema" || ${source_version%.*} != "${target_version%.*}" || $newest != "$target_version" ]]; then
+	echo "pgvector $target_version in $target_schema differs from the source's $source_version in $source_schema" >&2
+	exit 1
+fi
 test "$(query 'SELECT current_user')" = grimoire_restore
 tables=$(query "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%'")
 if [[ $tables != 0 ]]; then
@@ -66,7 +73,11 @@ echo "restored with $keys valid foreign keys and $indexes valid pgvector indexes
 if [[ -n ${SOURCE_INVENTORY:-} ]]; then
 	: "${INVENTORY_SQL:?}"
 	psql -XqAt -v ON_ERROR_STOP=1 -f "$INVENTORY_SQL" >"$tmp/inventory"
-	if ! diff "$SOURCE_INVENTORY" "$tmp/inventory" >&2; then
+	# The inventory holds the pgvector version on its own line. The check
+	# above accepts a later patch, so compare the two files without it.
+	sed "s/^${source_version//./\\.}\$/pgvector/" "$SOURCE_INVENTORY" >"$tmp/source-inventory"
+	sed -i "s/^${target_version//./\\.}\$/pgvector/" "$tmp/inventory"
+	if ! diff "$tmp/source-inventory" "$tmp/inventory" >&2; then
 		echo "the restored database differs from the source inventory (lines above)" >&2
 		exit 1
 	fi

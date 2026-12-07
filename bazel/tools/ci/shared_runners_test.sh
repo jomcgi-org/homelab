@@ -30,6 +30,8 @@ case "$*" in
     'archive HEAD projects/factory/toolchain projects/factory/browser-comparison bazel/tools package.json projects/jomcgi-site/web/package.json') echo browser-archive ;;
     'diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD')
         printf '%s\n' "${DISPATCH_DIFF:-}" ;;
+    'diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch' | 'diff --quiet release-base...HEAD -- projects/factory/connector/dispatch') exit "${DISPATCH_CHANGED:-0}" ;;
+    'diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json') exit "${RECEIPT_CHANGED:-0}" ;;
     'diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http') exit "${HTTP_INPUTS_CHANGED:-0}" ;;
     'fetch origin main --quiet' | 'fetch --quiet origin refs/heads/release') ;;
     'rev-parse HEAD') echo fixture-head ;;
@@ -89,6 +91,8 @@ if [[ "$1" == run ]]; then
     exit "${INVARIANT_STATUS:-0}"
 fi
 if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $* " == *' --test_arg=-test.count=200 '* ]]; then
+    echo dispatch-repeat >>"$LOG"
+    if [[ "${REPEAT_STATUS:-0}" != 0 ]]; then exit "$REPEAT_STATUS"; fi
     target=projects/factory/connector/dispatch/dispatch_test
     log="$target/shard_1_of_6/test.log"
     for arg in "$@"; do
@@ -112,6 +116,8 @@ fi
 case "$*" in
     'test --config=ci --nocache_test_results --test_arg=-test.v --test_output=all --build_event_json_file='*' //projects/factory/connector/dispatch:dispatch_test')
         echo dispatch-test >>"$LOG"; exit "${DISPATCH_STATUS:-0}" ;;
+    'test --config=ci --test_env=FACTORY_DISCOVERY_PROMOTION=1 --test_arg=-k --test_arg=shared_push_binding_matches_reviewed_discovery or guarded_promotion_matches_rendered_gateway //projects/factory/chart:reviewer_test //projects/home-cluster/platform/substrate/resources:resources_test')
+        echo promotion >>"$LOG"; exit "${PROMOTION_STATUS:-0}" ;;
     'build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64')
         echo goose-build >>"$LOG"; exit "${GOOSE_BUILD_STATUS:-0}" ;;
     'test --config=ci //bazel/tools/http/test:archive_mode_test')
@@ -143,16 +149,22 @@ run() {
 }
 export GIT_BASE_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=7455 GIT_BRANCH=factory/test PATTERNS=//p:unit_test WRITE_BACK_ONLY=false
 run 0
-expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
+expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json\ngit diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
-GIT_BRANCH=factory/HOME-1278 run 0
+RECEIPT_CHANGED=1 run 0
+grep -qxF promotion "$LOG"
+RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
+[[ "$(tail -n 1 "$LOG")" == promotion ]]
+DISPATCH_CHANGED=1 run 0
 for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
 	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
 done
 short=TestLegacyPlaceholderWaitsForIssueBeforeRetry
-GIT_BRANCH=factory/HOME-1278 SHORT_TEST="$short" run 1
+DISPATCH_CHANGED=1 SHORT_TEST="$short" run 1
 grep -qxF "fixture-head $short: 199/200 passed" "$tmp/out"
+DISPATCH_CHANGED=1 REPEAT_STATUS=3 run 3
+[[ "$(tail -n 1 "$LOG")" == dispatch-repeat ]]
 BROWSER_INPUTS_CHANGED=1 run 0
 grep -qxF browser-test "$LOG"
 BROWSER_INPUTS_CHANGED=1 BROWSER_STATUS=3 run 3

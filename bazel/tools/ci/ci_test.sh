@@ -595,10 +595,18 @@ for guard in chart_version_guard.py source_ratchet.py; do
 		run_guard_case "guard_failure_${guard}_${skip}" "" "$skip" "$guard" 0 7 "$guard_calls"
 	done
 done
-run_guard_case guards_default_base "" 0 "" 0 0 "$guard_calls"
-run_guard_case explicit_ratchet "" 1 "" 0 0 "$guard_calls" ratchet
-run_guard_case guards_custom_base origin/release 0 "" 0 0 "$guard_calls"
-run_guard_case guards_skip_remote "" 1 "" 0 0 "$guard_calls"
+# After ratchets.sh, ci ratchet checks invariant markers and runs the content
+# scan against the same merge base.
+scan_calls() {
+	printf '%s\n%s\n%s' "$guard_calls" \
+		"./bazel/tools/format/invariants/check_invariants.py --records-only --base resolved-merge-base --target $1" \
+		"./bazel/tools/ci/pr_content_scan.py resolved-merge-base HEAD"
+}
+run_guard_case guards_default_base "" 0 "" 0 0 "$(scan_calls origin/main)"
+run_guard_case explicit_ratchet "" 1 "" 0 0 "$(scan_calls origin/main)" ratchet
+run_guard_case guards_custom_base origin/release 0 "" 0 0 "$(scan_calls origin/release)"
+run_guard_case guards_skip_remote "" 1 "" 0 0 "$(scan_calls origin/main)"
+run_guard_case content_scan_failure "" 0 pr_content_scan.py 0 7 "$(scan_calls origin/main)"
 run_guard_case guards_missing_base origin/missing 0 "" 1 1 ""
 if grep -qF 'ratchet: cannot find the merge base of origin/missing and HEAD' "$TMP/guards_missing_base.out"; then
 	pass "missing base diagnostic"

@@ -21,7 +21,8 @@ stateDiagram-v2
   a `metric` (one of `planner.FixMetrics`) and a one-line `cause`. When the
   connector files the issue, it records the fingerprint, the metric, the
   cause and the baseline: the metric over the 72 hours before filing, from
-  the same code as the `delivery-metrics` input (`Store.MeasureFix`).
+  the same code as the `delivery-metrics` input (`Store.MeasureFix`). At decision time it measures both windows again
+  with the current definition and saves the values used for the verdict.
 - **Refiling.** The connector drops a proposal whose fingerprint has a fix
   that is filed, merged or observing. It drops a proposal for a rejected
   fingerprint unless its cause differs from each rejected cause, after case

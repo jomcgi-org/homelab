@@ -26,6 +26,7 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 		{project: "HOME", key: "HOME-1", state: "done", age: 3 * day, merged: day, reviews: 4},
 		{project: "HOME", key: "HOME-2", state: "done", age: 12 * day, merged: 9 * day, reviews: 1},
 		{project: "OTHER", key: "OTHER-1", state: "done", age: 2 * day, merged: day, reviews: 1},
+		{project: "HOME", key: "HOME-3", state: "done", age: 2 * day, merged: day},
 	})
 	prID := func(number int) int64 {
 		var id int64
@@ -35,6 +36,9 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 		return id
 	}
 	home1, home2, other := prID(100), prID(101), prID(102)
+	if err := st.RecordCITargets(ctx, prID(103), sha('8'), []string{"//a:test"}); err != nil {
+		t.Fatal(err)
+	}
 	t0 := now.Add(-2 * day)
 	verdict := func(pr int64, head string, at time.Time, rounds string) {
 		t.Helper()
@@ -95,12 +99,13 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 	}
 
 	// HOME-2 (prior window): head 1 fails, its child head 2 changes code
-	// and passes.
+	// and stays pending; its child passes.
 	t2 := now.Add(-10 * day)
 	verdict(home2, sha('a'), t2, rec(sha('a'), false, false, "", ""))
 	ci(home2, sha('a'), "tree-a", "", true, false, t2.Add(time.Minute))
 	verdict(home2, sha('b'), t2.Add(time.Hour), rec(sha('b'), true, false, "", ""))
-	ci(home2, sha('b'), "tree-b", sha('a'), false, true, t2.Add(61*time.Minute))
+	ci(home2, sha('b'), "tree-b", sha('a'), false, false, t2.Add(61*time.Minute))
+	ci(home2, sha('c'), "tree-c", sha('b'), false, true, t2.Add(62*time.Minute))
 
 	// OTHER is another project.
 	verdict(other, sha('c'), t0, rec(sha('c'), false, false, "", ""))
@@ -138,7 +143,7 @@ func TestDeliveryMetricsRoundCauses(t *testing.T) {
 	if len(c.FlakyTargets) != 2 || c.FlakyTargets[0] != (store.TargetCount{Target: "//a:test", Heads: 2}) || c.FlakyTargets[1].Target != "//b:test" {
 		t.Errorf("flaky targets = %+v", c.FlakyTargets)
 	}
-	if c.RecordedPRs != 1 || c.UnrecordedPRs != 0 {
+	if c.RecordedPRs != 1 || c.UnrecordedPRs != 1 {
 		t.Errorf("ci PRs = %d recorded, %d unrecorded", c.RecordedPRs, c.UnrecordedPRs)
 	}
 	if prior.CI.RealFixes != 1 || prior.CI.Flakes != 0 || prior.RecordedHeads != 1 || *prior.PerLaterHead["late"] != 0 {

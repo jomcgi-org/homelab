@@ -123,6 +123,13 @@ type Finding struct {
 	// Kind is what clears a service finding: KindEvidence or KindHold. The
 	// agent cannot set it (ParseReport); findingKind derives the rest.
 	Kind string `json:"kind,omitempty"`
+	// LiveOnly records the current review's independent outside-state classification.
+	LiveOnly bool `json:"live_only,omitempty"`
+	// RolloutEvidence and RolloutCheck pin what the prior review judged sufficient.
+	RolloutEvidence string `json:"rollout_evidence,omitempty"`
+	RolloutCheck    string `json:"rollout_check,omitempty"`
+	// DecisionOption is a reviewed behaviour choice that resolves a medium finding.
+	DecisionOption string `json:"decision_option,omitempty"`
 	// Lowered is the severity the agent gave a finding Scope lowered; the
 	// agent cannot set it.
 	Lowered string `json:"-"`
@@ -800,6 +807,11 @@ func AssessDecided(r *Report, prior []Finding, d Decisions) Assessment {
 			a.Accepted = append(a.Accepted, Blocked{Finding: p, Carried: true, Note: note, Decision: cid})
 			continue
 		}
+		// An omitted finding has no current assessment of its outside-state basis.
+		p.LiveOnly = false
+		p.RolloutEvidence = ""
+		p.RolloutCheck = ""
+		p.DecisionOption = ""
 		b := Blocked{Finding: p, Carried: true, Note: note}
 		switch {
 		case !ok:
@@ -1232,7 +1244,8 @@ type State struct {
 	IssuesPending bool   `json:"issuesPending,omitempty"`
 	// Basis digests what the code review read besides the tree (reviewBasis).
 	// A head with the same tree and the same basis keeps this review.
-	Basis string `json:"basis,omitempty"`
+	Basis         string `json:"basis,omitempty"`
+	InterdiffTask bool   `json:"interdiff_task,omitempty"`
 	// Goal caches the goal check for this head and IssueDigest's evidence.
 	Goal *GoalCheck `json:"goal,omitempty"`
 	// GoalKey lets recovery account for goal findings without private text.
@@ -1851,7 +1864,7 @@ func encodeState(st State) string {
 			gate = &c
 		}
 		checkpoint := State{
-			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, ModelFindings: st.ModelFindings, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
+			Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, ModelFindings: st.ModelFindings, Cleanup: st.Cleanup, PendingResolutions: st.PendingResolutions, InterdiffTask: st.InterdiffTask, TaskID: st.TaskID, LegacyTask: st.LegacyTask,
 			IssueDigest: st.IssueDigest, IssuesPending: st.IssuesPending, Goal: st.Goal, GoalKey: st.GoalKey, Semgrep: st.Semgrep,
 			Decisions: st.Decisions, Gate: gate, ReviewCap: st.ReviewCap,
 		}
@@ -1864,7 +1877,7 @@ func encodeState(st State) string {
 		}
 		if len(out) > maxState {
 			// Malformed metadata is not a recoverable task checkpoint.
-			return enc(State{Incomplete: true, Overflow: true, Cleanup: st.Cleanup, Gate: gate})
+			return enc(State{Incomplete: true, Overflow: true, ModelDigest: st.ModelDigest, Cleanup: st.Cleanup, Gate: gate})
 		}
 		return out
 	}

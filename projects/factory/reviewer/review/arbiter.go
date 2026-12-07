@@ -45,6 +45,7 @@ const (
 	ArbiterAllow        = "allow_weakening"
 	ArbiterInvalid      = "invalid"
 	ArbiterSelfProposal = "self_proposal"
+	ArbiterSuspended    = "suspended"
 	ArbiterLeftToJoe    = "left_to_joe"
 	ArbiterUnavailable  = "unavailable"
 
@@ -60,7 +61,7 @@ const (
 	arbiterBadState        = "task_state"
 )
 
-var arbiterOutcomes = []string{ArbiterUphold, ArbiterAllow, ArbiterInvalid, ArbiterSelfProposal, ArbiterLeftToJoe, ArbiterUnavailable}
+var arbiterOutcomes = []string{ArbiterUphold, ArbiterAllow, ArbiterInvalid, ArbiterSelfProposal, ArbiterLeftToJoe, ArbiterSuspended, ArbiterUnavailable}
 
 // Bounds on the proposal, the answer and the sessions.
 const (
@@ -414,9 +415,17 @@ type arbiterState struct {
 	retry map[arbiterHead]time.Time
 	// shown is the outcome the PR comment shows for a head; a nil entry
 	// records that the audit store has none.
-	shown map[arbiterHead]*ArbiterOutcome
+	shown            map[arbiterHead]*ArbiterOutcome
+	renderedApproval map[arbiterHead]string
 	// asked lists the heads of a PR that got a session.
 	asked map[prKey][]string
+	// live is the session of the task arbitrate waits on, which the
+	// session sweep keeps (sweepArbiter).
+	live string
+	// swept is when the last session sweep started; sweeping is true while
+	// one runs.
+	swept    time.Time
+	sweeping bool
 }
 
 type arbiterHead struct {
@@ -507,6 +516,7 @@ func (e *Engine) pruneArbiter() {
 	for key := range e.arb.shown {
 		if !open[key.prKey] {
 			delete(e.arb.shown, key)
+			delete(e.arb.renderedApproval, key)
 		}
 	}
 	for key := range e.arb.asked {
@@ -531,6 +541,22 @@ func (e *Engine) superseded(b *Binding, pr github.PullRequest) bool {
 	return head != "" && head != pr.HeadSHA
 }
 
+// effectiveDecision consults current authority even for previously recorded approvals.
+func (e *Engine) effectiveDecision(ctx context.Context, outcome string) (string, error) {
+	if authority, ok := e.cfg.ArbiterAudit.(interface {
+		arbiterSuspended(context.Context) (bool, error)
+	}); ok && outcome == ArbiterAllow {
+		blocked, err := authority.arbiterSuspended(ctx)
+		if err != nil {
+			return ArbiterUnavailable, err
+		}
+		if blocked {
+			return ArbiterSuspended, nil
+		}
+	}
+	return outcome, nil
+}
+
 // arbitrate asks the arbiter about a head with weakening deltas and returns
 // the public part of its record, or nil when there is nothing to record: the
 // arbiter is off, the head is not one it may be asked about, the head
@@ -544,13 +570,13 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 	}
 	e.keepRootIfUnset()
 	key := arbiterHead{prKey{b.Name, pr.Number}, pr.HeadSHA}
-	decided := false
+	countDecision := ""
 	defer func() {
 		if recover() != nil {
-			out, decided = &ArbiterOutcome{Decision: ArbiterUnavailable}, true
+			out, countDecision = &ArbiterOutcome{Decision: ArbiterUnavailable}, ArbiterUnavailable
 		}
-		if out != nil && decided {
-			e.m.ArbiterDecisions.WithLabelValues(b.Name, out.Decision).Inc()
+		if countDecision != "" {
+			e.m.ArbiterDecisions.WithLabelValues(b.Name, countDecision).Inc()
 		}
 	}()
 	if !mayWeaken(in) {
@@ -570,7 +596,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 		e.arb.mu.Lock()
 		e.arb.retry[key] = e.cfg.Now().Add(arbiterRetryAfter)
 		e.arb.mu.Unlock()
-		decided = true
+		countDecision = ArbiterUnavailable
 		return &ArbiterOutcome{Decision: ArbiterUnavailable}
 	}
 	if e.cfg.ArbiterAudit == nil {
@@ -597,7 +623,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 		l.InfoContext(ctx, "arbiter recorded", "mode", "observe", "decision", record.Outcome, "evidence_kind", record.EvidenceKind,
 			"invalid", record.Invalid, "task", record.TaskID, "fidelity_deltas", len(proposal.Fidelity), "invariant_rows", len(proposal.Rows),
 			"left_to_joe", left)
-		decided = true
+		countDecision = record.Outcome
 		return &ArbiterOutcome{Decision: record.Outcome, EvidenceKind: record.EvidenceKind}
 	}
 	if proposal.empty() {
@@ -628,30 +654,29 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 	}
 	record.MessageID = msg.MessageID
 	var t *kagent.Task
-	cancel := func() {
-		if t == nil {
-			return
-		}
-		cctx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer done()
-		if _, err := e.tasks.CancelTask(cctx, a.Agent, t.ID); err != nil {
-			e.kagentError(ctx, l, b, "arbiter_cancel", err)
-		}
-	}
+	// release ends a task the service gave up on, with its session: the
+	// Arbiter pool has few workers, and a session left open holds one.
+	release := func() { e.releaseArbiter(ctx, l, b, t) }
+	defer func() {
+		e.arb.mu.Lock()
+		e.arb.live = ""
+		e.arb.mu.Unlock()
+	}()
 	sends := 0
 	for deadline := e.cfg.Now().Add(a.Timeout); ; e.sleep(ctx, e.cfg.TaskPoll) {
 		if ctx.Err() != nil {
-			// A restart sends the same message, which finds its task.
+			// A restart sends the same message, which finds its task. When
+			// no restart asks again, sweepArbiter deletes the session.
 			l.InfoContext(ctx, "arbiter stopped", "mode", "observe")
 			return nil
 		}
 		if e.superseded(b, pr) {
-			cancel()
+			release()
 			l.InfoContext(ctx, "arbiter stopped", "mode", "observe", "reason", "superseded")
 			return nil
 		}
 		if !e.cfg.Now().Before(deadline) {
-			cancel()
+			release()
 			return unavailable("timeout")
 		}
 		var next *kagent.Task
@@ -677,6 +702,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 			continue
 		}
 		if next == nil || next.ID == "" {
+			release()
 			return unavailable("task_lookup")
 		}
 		if t == nil {
@@ -685,6 +711,7 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 			if asked := e.arb.asked[key.prKey]; !slices.Contains(asked, pr.HeadSHA) {
 				e.arb.asked[key.prKey] = append(asked, pr.HeadSHA)
 			}
+			e.arb.live = next.ContextID
 			e.arb.mu.Unlock()
 		}
 		if t = next; kagent.Quiescent(t.Status.State) {
@@ -699,7 +726,11 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 	record.TaskID, record.SessionID, record.State, record.Reply = t.ID, t.ContextID, t.Status.State, reply
 	record.Outcome, record.Invalid = ArbiterInvalid, invalid
 	if invalid == "" {
-		record.Outcome, record.EvidenceKind, record.EvidenceRef, record.Reason = answer.Decision, answer.EvidenceKind, answer.EvidenceRef, answer.Reason
+		decision, err := e.effectiveDecision(ctx, answer.Decision)
+		if err != nil {
+			return unavailable("authority_read")
+		}
+		record.Outcome, record.EvidenceKind, record.EvidenceRef, record.Reason = decision, answer.EvidenceKind, answer.EvidenceRef, answer.Reason
 	}
 	// Keep the whole reply before its session goes. Never log it.
 	out = save()
@@ -709,6 +740,127 @@ func (e *Engine) arbitrate(ctx context.Context, b *Binding, pr github.PullReques
 		}
 	}
 	return out
+}
+
+// releaseArbiter cancels a task the service gave up on and deletes its
+// session. When kagent refuses the delete, as during a turn that the cancel
+// did not end, it deletes again with force. A failure is logged, and
+// sweepArbiter deletes the session on a later pass.
+func (e *Engine) releaseArbiter(ctx context.Context, l *slog.Logger, b *Binding, t *kagent.Task) {
+	if t == nil {
+		return
+	}
+	cctx, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer done()
+	if _, err := e.tasks.CancelTask(cctx, e.cfg.Arbiter.Agent, t.ID); err != nil {
+		e.kagentError(ctx, l, b, "arbiter_cancel", err)
+	}
+	if e.cfg.Cleaner == nil || !contextIDPattern.MatchString(t.ContextID) {
+		return
+	}
+	if _, err := e.cfg.Cleaner.DeleteSession(cctx, t.ContextID); err == nil || errors.Is(err, kagent.ErrSessionNotFound) {
+		return
+	}
+	if _, err := e.cfg.Cleaner.ForceDeleteSession(cctx, t.ContextID); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+		e.kagentError(ctx, l, b, "arbiter_delete_session", err)
+	}
+}
+
+// arbiterSessionAge is how old an Arbiter session of the service must be
+// before sweepArbiter deletes it: twice the timeout, plus cleanupGrace. A
+// restart that asks about the same head again finds the same task and
+// waits at most one more timeout.
+func (e *Engine) arbiterSessionAge() time.Duration { return 2*e.cfg.Arbiter.Timeout + cleanupGrace }
+
+// sweepArbiter starts a sweep of the service's Arbiter sessions at the first
+// poll, then every cleanupEvery, when no sweep runs.
+func (e *Engine) sweepArbiter(ctx context.Context) {
+	if e.cfg.Arbiter == nil || e.cfg.Cleaner == nil {
+		return
+	}
+	now := e.cfg.Now()
+	e.arb.mu.Lock()
+	if e.arb.sweeping || (!e.arb.swept.IsZero() && now.Sub(e.arb.swept) < cleanupEvery) {
+		e.arb.mu.Unlock()
+		return
+	}
+	e.arb.sweeping, e.arb.swept = true, now
+	e.arb.mu.Unlock()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer func() {
+			e.arb.mu.Lock()
+			e.arb.sweeping = false
+			e.arb.mu.Unlock()
+		}()
+		e.sweepArbiterSessions(ctx)
+	}()
+}
+
+// sweepArbiterSessions deletes with force each Arbiter session of the
+// service that is older than arbiterSessionAge, except the session that
+// arbitrate waits on. No arbitrate waits that long, so the service gave up
+// on such a session: releaseArbiter failed, or the process stopped and no
+// restart asked again. kagent lists only the caller's sessions, so the
+// connector's hold rulings never show here. A session left DELETING is
+// deleted again.
+func (e *Engine) sweepArbiterSessions(ctx context.Context) {
+	a := e.cfg.Arbiter
+	l := e.log.With("agent", a.Agent.Namespace+"/"+a.Agent.Name)
+	now := e.cfg.Now()
+	var all []*kagent.Session
+	token := ""
+	for page := 0; ; page++ {
+		if page == maxSessionPages {
+			l.WarnContext(ctx, "too many arbiter sessions to list; sweeping the listed ones", "listed", len(all))
+			break
+		}
+		ss, next, err := e.cfg.Cleaner.ListSessions(ctx, a.Agent, token)
+		if err != nil {
+			e.arbiterSweepError(ctx, l, "arbiter_list_sessions", err)
+			return
+		}
+		all = append(all, ss...)
+		if next == "" {
+			break
+		}
+		token = next
+	}
+	e.arb.mu.Lock()
+	live := e.arb.live
+	e.arb.mu.Unlock()
+	deleted, failed := 0, 0
+	for _, s := range all {
+		if ctx.Err() != nil {
+			return
+		}
+		if s == nil || s.State == kagent.RuntimeDeleted || !contextIDPattern.MatchString(s.ID) || s.ID == live ||
+			(s.AgentNamespace != "" && (s.AgentNamespace != a.Agent.Namespace || s.AgentName != a.Agent.Name)) ||
+			s.CreatedAt.IsZero() || now.Sub(s.CreatedAt) < e.arbiterSessionAge() {
+			continue
+		}
+		if _, err := e.cfg.Cleaner.ForceDeleteSession(ctx, s.ID); err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+			e.arbiterSweepError(ctx, l, "arbiter_delete_session", err)
+			failed++
+			continue
+		}
+		deleted++
+		l.InfoContext(ctx, "deleted an abandoned arbiter session", "context_id", s.ID, "created", s.CreatedAt)
+	}
+	if deleted+failed > 0 {
+		l.InfoContext(ctx, "arbiter sessions swept", "listed", len(all), "deleted", deleted, "failed", failed)
+	}
+}
+
+// arbiterSweepError records a failed kagent call of the sweep, which is
+// part of no binding.
+func (e *Engine) arbiterSweepError(ctx context.Context, l *slog.Logger, call string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	e.m.KagentErrors.WithLabelValues("arbiter", call).Inc()
+	l.WarnContext(ctx, "kagent call failed", "call", call, "error", err)
 }
 
 // arbiterComment is the collapsed block the PR comment shows for a head the
@@ -756,6 +908,18 @@ func (e *Engine) withArbiterBlock(b *Binding, pr github.PullRequest, body string
 			}
 			e.arb.mu.Unlock()
 		}
+	}
+	if out != nil {
+		decision, _ := e.effectiveDecision(context.Background(), out.Decision)
+		if out.Decision == ArbiterAllow {
+			e.arb.mu.Lock()
+			if e.arb.renderedApproval == nil {
+				e.arb.renderedApproval = make(map[arbiterHead]string)
+			}
+			e.arb.renderedApproval[key] = decision
+			e.arb.mu.Unlock()
+		}
+		out = &ArbiterOutcome{Decision: decision, EvidenceKind: out.EvidenceKind}
 	}
 	block := arbiterComment(out)
 	if block == "" || len(body)+len(block)+1 > maxComment {

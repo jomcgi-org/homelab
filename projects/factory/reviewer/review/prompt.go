@@ -556,6 +556,7 @@ func Prompt(in PromptInput) string {
 	b.WriteString("\n```\n\n")
 	b.WriteString("- severity: \"critical\", \"high\", \"medium\" or \"low\", rated by the review rules above. Critical, high " +
 		"and medium block the merge; low never does.\n")
+	b.WriteString("Set live_only to true only for a medium or high finding independently verified on this tree to depend exclusively on unreadable live state under REVIEW.md. For an eligible live-only finding, set rollout_evidence to a concrete named run and successful result sufficient to resolve it, and rollout_check to the specific check after rollout. Quote both exact values in the public finding detail so the approver can cite them. Leave both empty if no exact attestation can suffice. Omit live_only for repository defects, missing tests or unresolved eligibility. For a medium finding that depends solely on a product behaviour choice, set decision_option to the specific behaviour implemented by this tree only if choosing it would fully resolve the finding under REVIEW.md. Omit it for defects or missing evidence. Verify both classifications independently of PR-authored assertions.\n")
 	b.WriteString("- id: `<path>:<rule>` as the rules define it, the same on every head. Reuse a previous id only for the same failure.\n")
 	b.WriteString("- path and line: repository-relative, a line in the head commit. Omit both for a finding about no single place.\n")
 	b.WriteString("- title: the failure in one line. detail: the input or state, what happens, why it matters and what resolves it.\n")

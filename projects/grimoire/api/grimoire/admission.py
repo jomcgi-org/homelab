@@ -35,7 +35,9 @@ def require_admission(request: Request) -> None:
         and hmac.compare_digest(cookie, signed_expiry(int(expiry), key))
     ):
         return
-    raise HTTPException(401, "Admission required")
+    raise HTTPException(
+        401, "Admission required", headers={"Cache-Control": "private, no-store"}
+    )
 
 
 @router.post("/api/grimoire/admission", status_code=204)

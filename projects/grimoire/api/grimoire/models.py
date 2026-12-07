@@ -798,6 +798,12 @@ class Campaign(SQLModel, table=True):
         default=None,
         sa_column=_uuid_column(fk="grimoire.app_user.id"),
     )
+    # The book adventure the campaign starts from, or None. The factory adds
+    # this column to the restored schema (data/resources/schema.sql, HOME-1861).
+    adventure_id: str | None = Field(
+        default=None,
+        sa_column=_uuid_column(fk="grimoire.adventure.id"),
+    )
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True)),
@@ -1595,11 +1601,12 @@ FeedbackIssueState = Literal["open", "completed", "not_planned"]
 class Feedback(SQLModel, table=True):
     """In-app feedback and its roadmap state. Mirrors
     chart/migrations/20261112120000_grimoire_feedback.sql and
-    20261113090000_grimoire_feedback_roadmap.sql - keep in sync.
+    20261113090000_grimoire_feedback_roadmap.sql - keep in sync. The factory
+    adds `tracker_issue_id` (projects/grimoire/data/resources/schema.sql).
 
     `author_email`, `page` and `campaign_id` leave only through the operator
     triage API. `text` reaches the roadmap only for `shared` rows and the
-    author's own. Nothing from the row is sent to GitHub.
+    author's own. Nothing from the row is sent to itsaplan.
     """
 
     __tablename__ = "feedback"
@@ -1645,7 +1652,11 @@ class Feedback(SQLModel, table=True):
     status: FeedbackStatus = Field(
         default="new", sa_column=Column(String, nullable=False)
     )
+    # The issue's number: HOME-<n> when tracker_issue_id is set, otherwise a
+    # hub-era GitHub issue in jomcgi-org/homelab.
     issue_number: int | None = Field(default=None, sa_column=Column(Integer))
+    # The itsaplan issue's id, for reading its state (HOME-1859).
+    tracker_issue_id: int | None = Field(default=None, sa_column=Column(BigInteger))
     resolved_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True))
     )
@@ -1658,7 +1669,7 @@ class Feedback(SQLModel, table=True):
     title: str | None = Field(default=None, sa_column=Column(String))
     # Why the operator dismissed it, shown on the roadmap.
     reason: str | None = Field(default=None, sa_column=Column(String))
-    # The GitHub issue's state as last read; GitHub is the source of truth.
+    # The issue's state as last read; the tracker is the source of truth.
     issue_state: FeedbackIssueState | None = Field(
         default=None, sa_column=Column(String)
     )
@@ -1687,6 +1698,59 @@ class FeedbackVote(SQLModel, table=True):
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class FactExtractionJob(SQLModel, table=True):
+    """One queued fact extraction for one viewer of one ended session.
+
+    The Grimoire-owned replacement for the hub's shared routine-jobs table.
+    A row holds identities only, never campaign text. No hub migration made
+    this table: ``grimoire-create-fact-queue`` creates it from this model.
+    """
+
+    __tablename__ = "fact_extraction_job"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'done', 'failed')",
+            name="fact_extraction_job_status_chk",
+        ),
+        Index("fact_extraction_job_status_idx", "status", "created_at"),
+        {"schema": "grimoire", "extend_existing": True},
+    )
+
+    name: str = Field(sa_column=Column(String, primary_key=True))
+    campaign_id: str = Field(
+        sa_column=_uuid_column(
+            nullable=False, fk="grimoire.campaign.id", ondelete="CASCADE"
+        )
+    )
+    session_id: str = Field(
+        sa_column=_uuid_column(
+            nullable=False, fk="grimoire.game_session.id", ondelete="CASCADE"
+        )
+    )
+    viewer_key: str = Field(sa_column=Column(String, nullable=False))
+    status: Literal["queued", "done", "failed"] = Field(
+        default="queued",
+        sa_column=Column(String, nullable=False, server_default=text("'queued'")),
+    )
+    attempts: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default=text("0"))
+    )
+    claimed_by: str | None = Field(default=None, sa_column=Column(String))
+    claimed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    finished_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    summary: str | None = Field(default=None, sa_column=Column(String))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(
+            DateTime(timezone=True), nullable=False, server_default=func.now()
+        ),
     )
 
 

@@ -74,6 +74,9 @@ routeNamespaces:
   - grafana
   - trips
   - factory-landing
+  # Grimoire (projects/grimoire). Its friends lane is routed from edge
+  # (templates/grimoire-route.yaml); the corpus chart's route attaches here.
+  - grimoire
 
 # Host of the permanent route that keeps the OIDC filter on the listener
 # (templates/oidc-sentinel.yaml).
@@ -173,6 +176,41 @@ githubHooks:
     - 192.30.252.0/22
     - 2606:50c0::/32
     - 2a0a:a440::/29
+
+# The Grimoire friends lane (templates/grimoire-route.yaml, HOME-1841): the
+# campaign API of projects/grimoire/campaign behind the grimoire application
+# of Authentik (projects/home-cluster/platform/authentik/chart/factory-blueprints/grimoire/).
+# Turning enabled off removes the routes; the data stays.
+grimoire:
+  enabled: true
+  # The app answers at the root of this host (Joe, 2026-12-06, HOME-1841).
+  # The public library takes /library here later.
+  hostname: grimoire.jomcgi.dev
+  # The old host: /grimoire/<path> redirects to /<path> on hostname.
+  legacyHostname: friends.jomcgi.dev
+  service:
+    name: grimoire-campaign
+    namespace: grimoire
+    port: 8080
+  applicationSlug: grimoire
+  clientID: grimoire-friends
+  # Written by authentik-secret-init (projects/home-cluster/platform/authentik/resources/).
+  clientSecretName: grimoire-oidc-client
+  # API path prefixes the friends UI calls from the browser. Must equal
+  # BROWSER_API_PREFIXES in grimoire/browser_lane.py. Never add a prefix
+  # whose routes do not all enforce a verified identity.
+  apiPrefixes:
+    - /api/grimoire/lobby
+    - /api/grimoire/campaigns
+    - /api/grimoire/invitations
+    - /api/grimoire/feedback
+    - /api/grimoire/corpus
+    # The account pages. Never /api/auth/platform whole: its enrollment
+    # routes are capability callbacks with no identity check.
+    - /api/auth/platform/commands
+    - /api/auth/platform/invitations
+    - /api/auth/platform/management
+    - /api/auth/platform/self
 
 # kubectl at factory-kube.jomcgi.dev (templates/kube-api-route.yaml).
 kubeAPI:

@@ -26,7 +26,7 @@ type fakeQuota struct {
 	err     error
 }
 
-func (q *fakeQuota) Quota(context.Context) (github.QuotaReading, error) {
+func (q *fakeQuota) Quota(context.Context, string) (github.QuotaReading, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.reading, q.err

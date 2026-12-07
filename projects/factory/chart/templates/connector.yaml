@@ -98,6 +98,10 @@ GitHub tokens the broker mints for that ServiceAccount.
   "kagentAgent" (include "factory.bindingAgentName" $r)
 }}
 {{- $binding = mustMergeOverwrite $binding (deepCopy $b) }}
+{{- $_ := unset $binding "liveObserveReads" }}
+{{- if include "factory.liveObserveReads" (dict "root" $ "binding" $r "coder" true) }}
+{{- $_ := set $binding "liveObserveReads" true }}
+{{- end }}
 {{- $_ := set $binding "runtime" (include "factory.runRuntime" (dict "root" $ "binding" $r) | fromJson) }}
 {{- if $b.arms }}
 {{- $seen := dict }}
@@ -134,7 +138,7 @@ GitHub tokens the broker mints for that ServiceAccount.
 }}
 {{- /* cron and prompt belong to the planner runtime (planner.enabled); without it the config carries only the filing keys. */}}
 {{- $plannerSchedules := list }}
-{{- range $c.plannerSchedules | default list }}
+{{- range include "factory.effectivePlannerSchedules" . | fromJsonArray }}
 {{- $schedule := deepCopy . }}
 {{- if not $.Values.planner.enabled }}
 {{- $_ := unset $schedule "cron" }}
@@ -247,7 +251,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" . | nindent 4 }}
-# It calls no Kubernetes API; kagent and the broker get audience-bound tokens.
+# Projected tokens provide scoped access to the Kubernetes API, kagent and the broker.
 automountServiceAccountToken: false
 ---
 apiVersion: v1
@@ -260,6 +264,12 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 data:
+  {{- with .Files.Glob "planner.acceptance.txt" }}
+    {{- .AsConfig | nindent 2 }}
+  {{- end }}
+  {{- with .Files.Glob "triage.acceptance.txt" }}
+    {{- .AsConfig | nindent 2 }}
+  {{- end }}
   config.yaml: |
     {{- $configYAML | nindent 4 }}
 ---
@@ -271,7 +281,7 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   # One writer: the advisory lock fences a second process. A rollout starts
   # the new pod beside the old one and stops the old pod only once the new
@@ -534,12 +544,7 @@ spec:
         - name: config
           configMap:
             name: {{ $name }}
-        # Each itsaplan agent's key, from the Secret the itsaplan bootstrap
-        # writes. The bootstrap is a PostSync hook that runs only once this
-        # Deployment is healthy, so on a fresh install or a restore the keys
-        # are optional here: the connector starts, reports ready and waits
-        # for the files, and reads each key per call, so a rotation needs no
-        # restart.
+        # Bootstrap provisions these keys in the preceding sync wave.
         - name: itsaplan-keys
           projected:
             sources:

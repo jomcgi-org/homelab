@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+configMapGenerator:
+  - name: prometheus-rules
+    namespace: prometheus
+    behavior: merge
+    files:
+      - argocd.yml
+      - cloudflare.yml
+      - cnpg-backups.yml
+      - container-memory.yml
+      - cpu-requests.yml
+      - cpu-scheduling.yml
+      - cpu-throttle.yml
+      - egress-scan.yml
+      - etcd-snapshots.yml
+      - garage.yml
+      - nodes.yml
+      - otel.yml
+      - prometheus.yml
+      - relay.yml
+      - workloads.yml

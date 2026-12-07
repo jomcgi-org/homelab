@@ -605,7 +605,10 @@ func RejectedKey(body string) (string, bool) {
 func FixDescription(ref string) string {
 	return "A hardening task from the daily INTSEC triage (HOME-86). The title names " +
 		"the component and the change. The private INTSEC project keeps the " +
-		"detail; ask Joe if the title is not enough.\n\n" + RefLine(ref) + "\n"
+		"detail; ask Joe if the title is not enough.\n\n" +
+		"In the fix PR, add or update a live row in the nearest INVARIANTS.yaml. " +
+		"Use the test that proves the fix as the row's proof. See " +
+		"https://github.com/jomcgi-org/homelab/blob/main/docs/runbooks/threat-model-maintenance.md#close-a-finding.\n\n" + RefLine(ref) + "\n"
 }
 
 // RotateTitle is the fixed title of a rotation task.

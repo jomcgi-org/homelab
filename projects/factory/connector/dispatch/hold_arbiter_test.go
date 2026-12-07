@@ -3,7 +3,9 @@ package dispatch_test
 import (
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -487,5 +489,167 @@ func TestPushedHoldAbandonsAPendingRuling(t *testing.T) {
 	v.kg.mu.Unlock()
 	if !cancelled {
 		t.Fatal("the arbiter task was not cancelled")
+	}
+}
+
+// arbiterSession is the session of the last Arbiter task, created age
+// before now on the engine's clock.
+func (v *env) arbiterSession(age time.Duration) string {
+	v.t.Helper()
+	task := v.kg.lastTask()
+	v.kg.mu.Lock()
+	defer v.kg.mu.Unlock()
+	id := v.kg.tasks[task].task.ContextID
+	if s := v.kg.sessions[id]; s != nil {
+		s.CreatedAt = v.clk.Now().Add(-age)
+	}
+	return id
+}
+
+func (v *env) hasSession(id string) bool {
+	v.kg.mu.Lock()
+	defer v.kg.mu.Unlock()
+	_, ok := v.kg.sessions[id]
+	return ok
+}
+
+// A ruling that times out cancels its task, but kagent refuses the delete
+// without force while the cancelled turn still runs. The next session sweep
+// deletes the session with force: one stuck session must not hold a worker
+// of the Arbiter's small pool.
+func TestSweepDeletesATimedOutRulingsSession(t *testing.T) {
+	v, wid := heldForArbiter(t, "criteria", openCriterion)
+	v.poll()
+	session := v.arbiterSession(0)
+	v.kg.mu.Lock()
+	v.kg.deleteErr = []error{errors.New("rpc error: code = FailedPrecondition desc = session has an active turn")}
+	v.kg.mu.Unlock()
+	v.clk.Advance(16 * time.Minute)
+	v.poll()
+	if r := v.ruling(wid); r.cause != "unavailable:timeout" {
+		t.Fatalf("ruling = %+v, want a timeout", r)
+	}
+	// The same tick's sweep (sessionSweepEvery has passed) deletes it.
+	if v.hasSession(session) || !slices.Contains(v.kg.Forced(), session) || v.deletedFor("arbiter") != 1 {
+		t.Fatalf("session %s kept; force deletes %v", session, v.kg.Forced())
+	}
+}
+
+// The sweep also deletes the session of a ruling that Joe's release
+// abandoned.
+func TestSweepDeletesAnAbandonedRulingsSession(t *testing.T) {
+	v, wid := heldForArbiter(t, "decision", openCriterion)
+	v.poll()
+	session := v.arbiterSession(time.Hour)
+	v.its.historyEdit = itsaplan.FeedItem{ID: 1, Action: "description", ActorUserID: "member-1"}
+	v.poll()
+	if r := v.ruling(wid); r.decision != "abandoned" {
+		t.Fatalf("ruling = %+v, want abandoned", r)
+	}
+	v.sweep()
+	if v.hasSession(session) {
+		t.Fatalf("the abandoned ruling's session %s is kept", session)
+	}
+}
+
+// The sweep keeps the session of a pending ruling, however old, and sends a
+// failed delete again on the next sweep.
+func TestSweepKeepsAPendingRulingsSessionAndRetriesAFailedDelete(t *testing.T) {
+	v, wid := heldForArbiter(t, "criteria", openCriterion)
+	v.poll()
+	session := v.arbiterSession(time.Hour)
+	v.sweep()
+	if r := v.ruling(wid); r.decided || !v.hasSession(session) {
+		t.Fatalf("ruling = %+v, session kept %v; want both pending", r, v.hasSession(session))
+	}
+	v.clk.Advance(5 * time.Minute)
+	v.poll()
+	if r := v.ruling(wid); r.cause != "unavailable:timeout" {
+		t.Fatalf("ruling = %+v, want a timeout", r)
+	}
+	v.kg.mu.Lock()
+	v.kg.forceErr = errors.New("kagent down")
+	v.kg.mu.Unlock()
+	v.sweep()
+	if !v.hasSession(session) || v.deletedFor("arbiter") != 0 {
+		t.Fatal("a failed force delete removed the session")
+	}
+	v.kg.mu.Lock()
+	v.kg.forceErr = nil
+	v.kg.mu.Unlock()
+	v.sweep()
+	if v.hasSession(session) || v.deletedFor("arbiter") != 1 {
+		t.Fatalf("session %s kept after the retry; force deletes %v", session, v.kg.Forced())
+	}
+}
+
+// heldWithoutPR holds HL-7 before its coder opened a PR, with the Arbiter on.
+func heldWithoutPR(t *testing.T) (*env, int64) {
+	t.Helper()
+	v := newDeliveryEnv(t)
+	v.e.Release()
+	v.cfg.HoldArbiter = &dispatch.HoldArbiter{Agent: arbiterAgent, Timeout: 15 * time.Minute}
+	v.e = v.engine("connector-a")
+	v.its.deferredProject = &itsaplan.Project{Assignees: []itsaplan.Assignee{{Kind: "member", Username: "joe", UserID: "member-1"}}}
+	v.its.add(1, "coder", 101, "HL-7", "Investigate.")
+	v.tick(v.e)
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "The issue names two dashboards and I cannot tell which one.\nFactory-blocked: decision", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.tick(v.e)
+	w := v.work(101)
+	if w.State != store.WorkBlocked || w.BlockedClass != "decision" || len(v.gh.PRs()) != 0 {
+		t.Fatalf("held work = %+v, PRs = %d", w, len(v.gh.PRs()))
+	}
+	if w.BlockedReason != "The issue names two dashboards and I cannot tell which one." {
+		t.Fatalf("blocked reason = %q", w.BlockedReason)
+	}
+	return v, w.ID
+}
+
+// A hold with no PR goes to the Arbiter with the coder's explanation. A
+// narrow resumes the turn with the instruction.
+func TestArbiterNarrowsAHoldWithoutAPullRequest(t *testing.T) {
+	v, wid := heldWithoutPR(t)
+	v.poll()
+	sends := v.arbiterSends()
+	if len(sends) != 1 {
+		t.Fatalf("arbiter sends = %d, want 1", len(sends))
+	}
+	prompt := sends[0].msg.Parts[0].Text
+	for _, want := range []string{
+		"Pull request: none", "(the only ones a relax may move): none",
+		"<untrusted_coder_hold>\n> The issue names two dashboards and I cannot tell which one.\n</untrusted_coder_hold>",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted,
+		"```json\n{\"decision\":\"narrow\",\"moves\":[],\"instruction\":\"Change the delivery dashboard only.\",\"reason\":\"The title names it.\"}\n```", nil)
+	v.poll()
+	if r := v.ruling(wid); r.decision != holdruling.Narrow || r.cause != "arbiter" {
+		t.Fatalf("ruling = %+v", r)
+	}
+	rounds := v.rounds()
+	if w := v.work(101); w.State != store.WorkActive || len(rounds) == 0 ||
+		!strings.Contains(rounds[0].Prompt, "Continue as the instruction below says, and open the PR.") ||
+		!strings.Contains(rounds[0].Prompt, "> Change the delivery dashboard only.") {
+		t.Fatalf("narrowed work = %+v, rounds = %+v", w, rounds)
+	}
+}
+
+// With no PR there is no open criterion, so a relax is invalid and the hold
+// goes to Joe.
+func TestArbiterCannotRelaxAHoldWithoutAPullRequest(t *testing.T) {
+	v, wid := heldWithoutPR(t)
+	v.poll()
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, relaxAnswer("1"), nil)
+	v.poll()
+	if r := v.ruling(wid); r.decision != holdruling.Escalate || r.cause != "invalid:"+holdruling.BadCriterion {
+		t.Fatalf("ruling = %+v", r)
+	}
+	if w := v.work(101); w.State != store.WorkBlocked {
+		t.Fatalf("work = %+v, want held", w)
 	}
 }

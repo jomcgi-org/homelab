@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Use Git's effective push URL and binding-provided HTTP configuration.
+# The caller gives the receiver's homelab repository URL from the binding.
+receiver=${1:-${PUSH_GUARD_RECEIVER_URL:-}}
+if [[ -z $receiver ]]; then
+	echo 'Usage: check-discovery <receiver repository URL>' >&2
+	echo '(or set PUSH_GUARD_RECEIVER_URL)' >&2
+	exit 2
+fi
+if [[ $# -ge 2 && ${FACTORY_PUSH_CANDIDATE:-} != "$2" ]]; then
+	echo 'Run discovery in the staged candidate workspace' >&2
+	exit 1
+fi
+receiver=${receiver%.git}
+url=$(git remote get-url --push --all origin)
+if [[ ${url%.git} != "$receiver" ]]; then
+	echo 'Expected a single guarded homelab push URL on origin' >&2
+	exit 1
+fi
+
+# A fresh destination makes Git read the advertised refs even if HEAD
+# already exists upstream. Dry-run stops before the receive-pack POST.
+GIT_TERMINAL_PROMPT=0 git -c http.followRedirects=false \
+	-c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 \
+	push --dry-run --no-verify --porcelain origin "HEAD:refs/heads/factory/discovery-$(cat /proc/sys/kernel/random/uuid)" >&2

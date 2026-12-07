@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
+	"github.com/jomcgi/homelab/projects/factory/connector/notify"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -40,6 +41,7 @@ type Itsaplan interface {
 	HistorySince(context.Context, int64, int64, func(itsaplan.FeedItem) bool) (int64, bool, error)
 	HasComment(ctx context.Context, issueID int64, body string, beforePage func(int) error) (bool, error)
 	Project(context.Context, string) (*itsaplan.Project, error)
+	CompletedBefore(context.Context, time.Time) ([]itsaplan.Issue, error)
 	ProjectIssues(context.Context, string) ([]itsaplan.Issue, error)
 	ArchivedIssues(context.Context, string) ([]itsaplan.Issue, error)
 	StartDeferred(context.Context, int64, itsaplan.DeferredRequest) (*itsaplan.DeferredReceipt, error)
@@ -102,6 +104,7 @@ type Agent struct {
 // Binding is a repository binding, the agent keys that may deliver it and
 // its review policy.
 type Binding struct {
+	LiveObserveReads bool
 	ComplexityMap    provenance.ComplexityMap
 	CriteriaHoldFrom time.Time
 	Arms             []provenance.Arm
@@ -215,9 +218,9 @@ type Config struct {
 	Planner *PlannerRuntime
 }
 
-// QuotaSource reads the broker's quota reading for its Codex grant.
+// QuotaSource reads the broker's quota reading for the requested provider.
 type QuotaSource interface {
-	Quota(ctx context.Context) (github.QuotaReading, error)
+	Quota(ctx context.Context, provider string) (github.QuotaReading, error)
 }
 
 // MinDispatchWindow is the smallest uncertainty window that covers a send's
@@ -239,6 +242,9 @@ type Engine struct {
 
 	NotifyGateReconciliation func(context.Context, int64) error
 	NotifyOutage             func(context.Context, string) error
+	NotifyTriageRun          func(context.Context, TriageRunDigest) error
+	NotifyDelivery           func(context.Context, string, notify.Delivery) error
+
 	// NotifyTriageDigest sends the day's applied triage priority changes
 	// to the notify sink and the alert Discord webhook (HOME-386).
 	NotifyTriageDigest func(ctx context.Context, d TriageDigest) error
@@ -580,7 +586,9 @@ func (e *Engine) Tick(ctx context.Context) (result error) {
 		{"human_gates", e.stepHumanGates},
 		{"planner_runs", e.stepPlannerRuns},
 		{"planner", e.stepPlanner},
+		{"delivery_notifications", e.sendPendingDelivery},
 		{"fix_verdicts", e.stepFixVerdicts},
+		{"triage_report", e.reportTriage},
 		{"bosun_requests", e.stepBosunRequests},
 		{"joe_decisions", e.stepJoeDecisions},
 		{"outbox", e.flushOutbox},
@@ -659,11 +667,54 @@ func (e *Engine) checkQuota(ctx context.Context) error {
 	if err != nil || (len(blocks) == 0 && len(quiet) == 0) {
 		return err
 	}
+	providers := map[string]string{}
+	for _, b := range e.cfg.Bindings {
+		for _, arm := range b.Arms {
+			if arm.Provider != "" {
+				agent := b.Binding.AgentForArm(arm.Name)
+				providers[store.GrantScope(b.KagentNamespace, agent)] = arm.Provider
+			}
+		}
+	}
+	e.quotaRead = e.cfg.Now()
+	var errs []error
+	for _, provider := range []string{"codex", "claude"} {
+		matches := func(scope string) bool {
+			if p := providers[scope]; p != "" {
+				return p == provider
+			}
+			return provider == "codex"
+		}
+		var selected []store.QuotaBlock
+		for _, block := range blocks {
+			if matches(block.Scope) {
+				selected = append(selected, block)
+			}
+		}
+		var attempts []*store.Attempt
+		for _, a := range quiet {
+			if matches(store.GrantScope(a.KagentNamespace, a.KagentAgent)) {
+				attempts = append(attempts, a)
+			}
+		}
+		if len(selected)+len(attempts) == 0 {
+			continue
+		}
+		if err := e.checkProviderQuota(ctx, provider, selected, attempts); err != nil {
+			if fatal(err) {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) checkProviderQuota(ctx context.Context, provider string, blocks []store.QuotaBlock, quiet []*store.Attempt) error {
 	if err := e.st.RecordQuotaReads(ctx, e.w, quotaReadIDs(blocks, quiet)); err != nil {
 		return err
 	}
-	e.quotaRead = e.cfg.Now()
-	q, err := e.cfg.Quota.Quota(ctx)
+	q, err := e.cfg.Quota.Quota(ctx, provider)
 	if err != nil {
 		return err
 	}
@@ -673,7 +724,19 @@ func (e *Engine) checkQuota(ctx context.Context) error {
 	if len(blocks) == 0 || q.ReceivedAt.IsZero() {
 		return nil
 	}
-	scopes, err := e.st.ClearQuotaBlocks(ctx, e.w, q.ReceivedAt)
+	before := q.ReceivedAt
+	if provider == "claude" && !q.ResetsAt.IsZero() && !q.ResetsAt.After(e.cfg.Now()) {
+		// A failed task can report the block after the reset itself. Give
+		// each such block a poll interval before readmitting its work.
+		if retryBefore := e.cfg.Now().Add(-e.cfg.QuotaPoll); retryBefore.After(before) {
+			before = retryBefore
+		}
+	}
+	var selected []string
+	for _, b := range blocks {
+		selected = append(selected, b.Scope)
+	}
+	scopes, err := e.st.ClearQuotaBlocks(ctx, e.w, before, selected)
 	for _, scope := range scopes {
 		e.log.InfoContext(ctx, "quota block cleared", "scope", scope, "reading_received_at", q.ReceivedAt)
 	}
@@ -1481,9 +1544,11 @@ func (e *Engine) slotsFull(ctx context.Context, r *store.Run) (bool, error) {
 // ready reports whether a run may send now: its work item and grant are not
 // blocked, no other run's attempt or cancellation is open on the work item,
 // and kagent shows no running task in the session. A blocked run waits for
-// its unblock without holding a concurrency slot.
+// its unblock without holding a concurrency slot. A rebase-only round on an
+// item that waits for a person sends while the item stays blocked
+// (HOME-1817); a credential or quota block still pauses it.
 func (e *Engine) ready(ctx context.Context, r *store.Run, wi *store.WorkItem) (bool, error) {
-	if wi.State == store.WorkBlocked {
+	if wi.State == store.WorkBlocked && (!r.HoldRebase || wi.BlockedClass == "credential" || wi.BlockedClass == "quota") {
 		return false, nil
 	}
 	paused, _, err := e.st.GrantBlocked(ctx, store.GrantScope(wi.KagentNamespace, wi.KagentAgent))
@@ -1702,21 +1767,34 @@ func agentRef(wi *store.WorkItem) kagent.AgentRef {
 // binding, never from the prompt. It is deterministic, so a resend of the
 // same message carries the same input: a replacement's context is recorded
 // with its attempt.
-func (e *Engine) taskText(r *store.Run, wi *store.WorkItem, b *Binding, a *store.Attempt) string {
+func (e *Engine) taskText(r *store.Run, wi *store.WorkItem, b *Binding, background string, followup bool) string {
+	prompt := r.Prompt
+	if followup {
+		instructions := b.activationInstructions()
+		var inPrompt, inContext bool
+		if r.Connector() {
+			// A held turn can store the rendered issue in the round prompt.
+			prompt, inPrompt = refreshActivationBrief(prompt, wi.IssueKey, instructions)
+		}
+		background, inContext = refreshActivationBrief(background, wi.IssueKey, instructions)
+		if !inPrompt && !inContext {
+			background += "\n\n" + instructions
+		}
+	}
 	var s strings.Builder
 	if r.SystemPrompt != "" {
 		s.WriteString(r.SystemPrompt)
 		s.WriteString("\n\n")
 	}
-	s.WriteString(r.Prompt)
-	if e.gh != nil && a.Context == "" {
+	s.WriteString(prompt)
+	if !followup && e.gh != nil && background == "" {
 		s.WriteString("\n" + blockedBrief)
 	}
 	fmt.Fprintf(&s, "\n\n## Factory delivery\nRepository: %s/%s\nBase branch: %s\nWork branch: %s\n",
 		b.Owner, b.Repo, b.BaseBranch, wi.Branch)
-	if a.Context != "" {
+	if background != "" {
 		s.WriteString("\n")
-		s.WriteString(a.Context)
+		s.WriteString(background)
 	}
 	return s.String()
 }
@@ -1776,7 +1854,7 @@ func (e *Engine) issueBrief(ctx context.Context, r *store.Run, wi *store.WorkIte
 		})
 		return "", errors.Join(fmt.Errorf("issue brief required before opening a session: %w", err), noticeErr)
 	}
-	return renderIssueBrief(e.gh != nil, issueBriefIntro, wi.IssueKey, issue, attachments), nil
+	return e.sessionBrief(ctx, e.binding(wi.BindingName), issueBriefIntro, wi.IssueKey, issue, attachments)
 }
 
 // hasIssueBrief distinguishes recorded issue text from legacy unavailable
@@ -2145,7 +2223,7 @@ type commentPayload struct {
 // as a 401 or 403 while a coordinator key rotates. A 5xx or a lost response
 // proves neither.
 func notCreated(err error) bool {
-	if errors.Is(err, itsaplan.ErrBackoff) {
+	if errors.Is(err, itsaplan.ErrBeforeSend) || errors.Is(err, itsaplan.ErrBackoff) {
 		return true
 	}
 	var op *net.OpError
@@ -2429,7 +2507,10 @@ func coderBlocked(text string) string {
 	return ""
 }
 
-func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, state, class string) error {
+// holdCoder parks the work item. blocked_reason keeps the coder's
+// explanation, the answer without its Factory-blocked and lesson lines, so
+// that the Arbiter can rule on a hold that has no PR yet.
+func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem, a *store.Attempt, state, class, answer string) error {
 	if err := e.guard(ctx); err != nil {
 		return err
 	}
@@ -2441,16 +2522,43 @@ func (e *Engine) holdCoder(ctx context.Context, r *store.Run, wi *store.WorkItem
 		if err := e.st.CompleteTask(ctx, tx, a.ID, state); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULL,coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1`, wi.ID, class, watermark, e.cfg.Now()); err != nil {
+		// A rebase-only round on a held item keeps the hold it serves.
+		res, err := tx.ExecContext(ctx, `UPDATE work_item SET state='blocked',blocked_class=$2,blocked_reason=NULLIF($5,''),coder_hold_at=$4,coder_history_id=$3,coder_hold_polled_at=NULL,updated_at=$4 WHERE id=$1 AND NOT `+store.HeldForPerson, wi.ID, class, watermark, e.cfg.Now(), holdExplanation(answer))
+		if err != nil {
 			return err
 		}
-		if r.Connector() {
+		held, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if r.Connector() && held > 0 {
 			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/coder-blocked/%d", a.ID), r.ID, "", commentPayload{IssueID: wi.IssueID, Body: "Factory-blocked: " + class, Once: true}); err != nil {
 				return err
 			}
 		}
 		return e.finishRun(ctx, tx, r, itsaplan.Result{Status: "success", Output: "Factory-blocked: " + class})
 	})
+}
+
+// maxHoldExplanation bounds the coder's hold explanation that the
+// connector keeps.
+const maxHoldExplanation = 8000
+
+// holdExplanation is a held answer without its lesson and Factory-blocked
+// lines, clipped from the end, where the coder states the hold.
+func holdExplanation(answer string) string {
+	text, _ := splitLesson(answer)
+	text = strings.TrimRight(text, "\r\n")
+	text = strings.TrimSpace(text[:max(0, strings.LastIndexByte(text, '\n'))])
+	text = itsaplanText(text)
+	if len(text) > maxHoldExplanation {
+		cut := len(text) - maxHoldExplanation
+		for cut < len(text) && !utf8Start(text[cut]) {
+			cut++
+		}
+		text = text[cut:]
+	}
+	return text
 }
 
 // complete handles a quiescent task: the turn finished, failed or waits.
@@ -2460,7 +2568,7 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 	case kagent.StateCompleted, kagent.StateInputRequired:
 		raw := taskAnswer(t)
 		if class := coderBlocked(raw); e.gh != nil && class != "" {
-			return e.holdCoder(ctx, r, wi, a, state, class)
+			return e.holdCoder(ctx, r, wi, a, state, class, raw)
 		}
 		answer, lesson := splitLesson(raw)
 		res := itsaplan.Result{Status: "success", Output: clip(itsaplanText(answer), maxOutput)}
@@ -2512,6 +2620,20 @@ func (e *Engine) complete(ctx context.Context, r *store.Run, wi *store.WorkItem,
 				}
 				// Capture the complete answer before the tracker output limit can hide a second verdict.
 				if verdict := activationOutcome(answer); verdict != "" {
+					b := e.binding(wi.BindingName)
+					if r.Connector() && verdict == "not activated" && b != nil && !b.LiveObserveReads {
+						parentID, _, err := e.st.ActivationParent(ctx, tx, wi.IssueID)
+						if err != nil {
+							return err
+						}
+						if parentID != 0 {
+							body := fmt.Sprintf("Delivery owner: route the activation check recorded on this follow-up for parent issue ID %d to a verifier with factory-observe access.", parentID)
+							key := fmt.Sprintf("comment/activation-handoff/%d", a.ID)
+							if err := e.st.Enqueue(ctx, tx, store.OutboxComment, key, r.ID, "", commentPayload{IssueID: wi.IssueID, Body: body, Once: true}); err != nil {
+								return err
+							}
+						}
+					}
 					if _, err := tx.ExecContext(ctx, "UPDATE delivery_attempt SET activation_verdict=$1 WHERE id=$2", verdict, a.ID); err != nil {
 						return err
 					}
@@ -3103,47 +3225,78 @@ const (
 	outboxAuthMaxTries = 12
 )
 
+// The old one-page limit let due queue depth delay new rows by whole ticks.
+// With 700 older due IDs and four minutes between polls, seven pages add
+// 28 minutes even when every attempt succeeds. Page through the due IDs
+// seen at tick start so new arrivals cannot extend the drain indefinitely.
+//
 // flushOutbox delivers due results and comments in order. A failing item
 // backs off without holding back newer ones and is abandoned after
 // outboxMaxTries.
 // invariant: FACT-16
 func (e *Engine) flushOutbox(ctx context.Context) error {
-	items, err := e.st.PendingOutbox(ctx, e.cfg.Now(), outboxBatch, os.Getenv("FACTORY_MEMORY_KEY") != "")
+	now := e.cfg.Now()
+	retain := os.Getenv("FACTORY_MEMORY_KEY") != ""
+	depths, err := e.st.DueOutboxDepth(ctx, now, retain)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, it := range items {
-		if err := e.deliver(ctx, it); err != nil {
-			if fatal(err) {
-				return err
+	var after, through int64
+	e.m.OutboxDue.Reset()
+	e.m.OutboxOldest.Reset()
+	for _, d := range depths {
+		through = max(through, d.LastID)
+		e.m.OutboxDue.WithLabelValues(d.Kind).Set(float64(d.Count))
+		e.m.OutboxOldest.WithLabelValues(d.Kind).Set(d.OldestSeconds)
+	}
+	for after < through {
+		items, err := e.st.DueOutboxPage(ctx, now, outboxBatch, retain, after, through)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if len(items) == 0 {
+			break
+		}
+		after = items[len(items)-1].ID
+		for _, it := range items {
+			itemCtx := ctx
+			if it.FirstAttemptPending {
+				itemCtx = itsaplan.WithBeforeSend(ctx, func(ctx context.Context) error {
+					return e.recordFirstAttempt(ctx, it)
+				})
 			}
-			if errors.Is(err, itsaplan.ErrBackoff) {
-				now := e.cfg.Now()
-				if saveErr := e.w.Tx(ctx, func(tx *sql.Tx) error {
-					return e.st.OutboxCooldown(ctx, tx, it.ID, clip(err.Error(), maxErrorText), now, now.Add(time.Minute))
-				}); saveErr != nil {
-					return errors.Join(err, saveErr)
+			if err := e.deliver(itemCtx, it); err != nil {
+				if fatal(err) {
+					return err
 				}
-			} else if it.Tries+1 >= outboxMaxTries {
-				if aerr := e.abandonItem(ctx, it, err); aerr != nil {
-					if fatal(aerr) {
-						return aerr
+				if errors.Is(err, itsaplan.ErrBackoff) {
+					now := e.cfg.Now()
+					if saveErr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+						return e.st.OutboxCooldown(ctx, tx, it.ID, clip(err.Error(), maxErrorText), now, now.Add(time.Minute))
+					}); saveErr != nil {
+						return errors.Join(err, saveErr)
 					}
-					e.log.ErrorContext(ctx, "abandoning outbox item failed", "outbox", it.ID, "kind", it.Kind, "error", aerr)
+				} else if it.Tries+1 >= outboxMaxTries {
+					if aerr := e.abandonItem(ctx, it, err); aerr != nil {
+						if fatal(aerr) {
+							return aerr
+						}
+						e.log.ErrorContext(ctx, "abandoning outbox item failed", "outbox", it.ID, "kind", it.Kind, "error", aerr)
+					}
+				} else {
+					backoff := min(time.Duration(1<<min(it.Tries, 10))*time.Second, 10*time.Minute)
+					now := e.cfg.Now()
+					var since *time.Time
+					if itsaplan.IsUnavailable(err) {
+						since = &now
+					}
+					if saveErr := e.recordOutboxFailure(ctx, it.ID, clip(err.Error(), maxErrorText), now.Add(backoff), since); saveErr != nil {
+						return errors.Join(err, saveErr)
+					}
 				}
-			} else {
-				backoff := min(time.Duration(1<<min(it.Tries, 10))*time.Second, 10*time.Minute)
-				now := e.cfg.Now()
-				var since *time.Time
-				if itsaplan.IsUnavailable(err) {
-					since = &now
-				}
-				if saveErr := e.recordOutboxFailure(ctx, it.ID, clip(err.Error(), maxErrorText), now.Add(backoff), since); saveErr != nil {
-					return errors.Join(err, saveErr)
-				}
+				errs = append(errs, fmt.Errorf("outbox %d: %w", it.ID, err))
 			}
-			errs = append(errs, fmt.Errorf("outbox %d: %w", it.ID, err))
 		}
 	}
 	since, readErr := e.st.PendingOutage(ctx)
@@ -3306,6 +3459,10 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 	switch {
 	case err == nil:
 		return e.st.OutboxDelivered(ctx, e.st.DB, it.ID)
+	case p.Once && errors.Is(err, itsaplan.ErrBeforeSend):
+		if clearErr := e.st.OutboxSendCleared(ctx, it.ID); clearErr != nil {
+			return errors.Join(err, clearErr)
+		}
 	case e.refused(ctx, it, err):
 		return e.st.OutboxAbandon(ctx, e.st.DB, it.ID, clip(err.Error(), maxErrorText))
 	case p.Once && notCreated(err):
@@ -3319,6 +3476,25 @@ func (e *Engine) sendComment(ctx context.Context, it *store.OutboxItem, p commen
 			clip("send outcome unknown; not resent: "+err.Error(), maxErrorText))
 	}
 	return err
+}
+
+func (e *Engine) recordFirstAttempt(ctx context.Context, it *store.OutboxItem) error {
+	if !it.FirstAttemptPending {
+		return nil
+	}
+	var seconds float64
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `UPDATE outbox SET first_attempt_at=clock_timestamp()
+			WHERE id=$1 AND first_attempt_at IS NULL
+			RETURNING extract(epoch from first_attempt_at-created_at)`, it.ID).Scan(&seconds)
+	})
+	if err == nil {
+		e.m.OutboxFirst.WithLabelValues(it.Kind).Observe(seconds)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	it.FirstAttemptPending = false
+	return nil
 }
 
 func (e *Engine) deliver(ctx context.Context, it *store.OutboxItem) error {

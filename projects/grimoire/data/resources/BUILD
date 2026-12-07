@@ -3,7 +3,10 @@
 # gazelle:exclude secret_init.py
 
 exports_files(
-    ["grants.sql"],
+    [
+        "grants.sql",
+        "schema.sql",
+    ],
     visibility = ["//projects/grimoire/deploy:__pkg__"],
 )
 
@@ -12,10 +15,13 @@ filegroup(
     srcs = [
         "database.yaml",
         "grants.sql",
+        "issuer.sql",
+        "issuer.yaml",
         "kustomization.yaml",
         "namespace-policy.yaml",
         "policy.yaml",
         "runtime.yaml",
+        "schema.sql",
         "secret_init.py",
         "setup.yaml",
         "storage.yaml",
@@ -28,10 +34,29 @@ filegroup(
 
 exports_files(
     ["policy.yaml"],
-    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+    visibility = [
+        "//projects/grimoire/campaign/chart:__pkg__",
+        "//projects/grimoire/corpus/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
+    ],
 )
 
 exports_files(
     ["database.yaml"],
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+)
+
+# The chart tests check the Secrets their pods import against the claims.
+exports_files(
+    ["storage.yaml"],
+    visibility = [
+        "//projects/grimoire/campaign/chart:__pkg__",
+        "//projects/grimoire/corpus/chart:__pkg__",
+    ],
+)
+
+# The campaign chart test checks the ServiceAccounts its pods run as.
+exports_files(
+    ["runtime.yaml"],
+    visibility = ["//projects/grimoire/campaign/chart:__pkg__"],
 )

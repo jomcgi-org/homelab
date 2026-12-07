@@ -23,7 +23,7 @@ py_test(
     data = [
         "application.yaml",
         "chart-mirror.json",
-        "//projects:home-cluster/bootstrap-gitops.sh",
+        "//projects/home-cluster:bootstrap-gitops.sh",
     ],
     deps = ["@pip//pyyaml"],
 )

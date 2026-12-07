@@ -6,6 +6,10 @@ repo=https://github.com/jomcgi-org/homelab.git
 receiver_origin=${1:?supply the receiver HTTPS origin from the candidate EgressPolicy}
 [[ $receiver_origin =~ ^https://[a-zA-Z0-9.-]+$ && $receiver_origin != https://github.com ]]
 receiver=$receiver_origin/jomcgi-org/homelab.git
+if [[ $# -ge 2 && ${FACTORY_PUSH_CANDIDATE:-} != "$2" ]]; then
+	echo "Run the write probe in the staged candidate workspace" >&2
+	exit 1
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp"

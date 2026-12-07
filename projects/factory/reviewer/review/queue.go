@@ -89,11 +89,20 @@ type queuePR struct {
 // focused pass, including an older head's entry of a PR the pass reports.
 // The merged order is not the scheduling order, so the merged snapshot is
 // never complete and its positions are not shown; a full pass restores both.
-func mergeSnapshot(old, part QueueSnapshot, focus *Focus, observed map[queuePR]bool) QueueSnapshot {
+func mergeSnapshot(old, part QueueSnapshot, focus *Focus, observed map[queuePR]bool, unread map[string]map[int]bool) QueueSnapshot {
+	reported := map[queuePR]bool{}
+	for _, en := range append(slices.Clone(part.Waiting), part.QuotaHeld...) {
+		reported[queuePR{en.Repository, en.PullRequest}] = true
+	}
 	keep := func(entries []QueueEntry) []QueueEntry {
 		out := make([]QueueEntry, 0, len(entries))
 		for _, en := range entries {
-			if !focus.PRs[en.PullRequest] && !focus.Heads[en.Head] && !observed[queuePR{en.Repository, en.PullRequest}] {
+			// A failed read can omit a waiting PR. Keep its last observation
+			// until the retry can account for it.
+			focused := observed[queuePR{en.Repository, en.PullRequest}] || focus.PRs[en.PullRequest] || focus.Heads[en.Head]
+			missing, listed := unread[en.Repository]
+			accounted := part.Complete || (listed && !missing[en.PullRequest])
+			if !reported[queuePR{en.Repository, en.PullRequest}] && !(accounted && focused) {
 				out = append(out, en)
 			}
 		}

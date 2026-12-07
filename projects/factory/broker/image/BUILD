@@ -12,7 +12,7 @@ platform_transition_filegroup(
 tar(
     name = "broker_tar_amd64",
     srcs = [":broker_amd64_bin"],
-    mtree = ["./usr/local/bin/broker type=file content=$(execpath :broker_amd64_bin) mode=0755 uid=0 gid=0"],
+    mtree = ["./usr/local/bin/broker type=file content=$(execpath :broker_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000"],
 )
 
 apko_image(

@@ -74,16 +74,16 @@ tar(
         ":factory_observe_amd64_bin",
     ] + LIBS.values(),
     mtree = [
-        "./usr/local/bin/connector type=file content=$(execpath :connector_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/discord-bridge type=file content=$(execpath :discord_bridge_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/bosun-artifacts type=file content=$(execpath :bosun_artifacts_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/bosun-history type=file content=$(execpath :bosun_history_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/bosun-libs type=file content=$(execpath :bosun_libs_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/bosun-requests type=file content=$(execpath :bosun_requests_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/bosun-notes-view type=file content=$(execpath :bosun_notes_view_amd64_bin) mode=0755 uid=0 gid=0",
-        "./usr/local/bin/factory-observe type=file content=$(execpath :factory_observe_amd64_bin) mode=0755 uid=0 gid=0",
+        "./usr/local/bin/connector type=file content=$(execpath :connector_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/discord-bridge type=file content=$(execpath :discord_bridge_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/bosun-artifacts type=file content=$(execpath :bosun_artifacts_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/bosun-history type=file content=$(execpath :bosun_history_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/bosun-libs type=file content=$(execpath :bosun_libs_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/bosun-requests type=file content=$(execpath :bosun_requests_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/bosun-notes-view type=file content=$(execpath :bosun_notes_view_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/factory-observe type=file content=$(execpath :factory_observe_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
     ] + [
-        "./usr/share/bosun-libs/%s type=file content=$(execpath %s) mode=0644 uid=0 gid=0" % (name, label)
+        "./usr/share/bosun-libs/%s type=file content=$(execpath %s) mode=0644 uid=0 gid=0 time=1672560000" % (name, label)
         for name, label in LIBS.items()
     ],
 )

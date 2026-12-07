@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -78,7 +82,7 @@ func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("planner run %s: %w", runs[i].ID, err))
 		}
 	}
-	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.digestTriage} {
+	for _, step := range []func(context.Context) error{e.applyTriage, e.applyTriageDelivery, e.applyTriageDelegate, e.digestTriage} {
 		if err := step(ctx); err != nil {
 			if fatal(err) {
 				return err
@@ -214,6 +218,8 @@ type plannerRun struct {
 	SendAttempts                    int
 	Heartbeat                       sql.NullTime
 	ReportStatus, Failure           sql.NullString
+	AuditCounts                     sql.NullString
+	AuditReadExhausted              bool
 	Reported, ReportAfter, Deleted  sql.NullTime
 	ReportAttempts, DeleteAttempts  int
 	Conversation                    bool
@@ -227,11 +233,12 @@ type plannerRun struct {
 func (e *Engine) activePlannerRuns(ctx context.Context) ([]plannerRun, error) {
 	rows, err := e.st.DB.QueryContext(ctx, `SELECT r.run_id, r.schedule, s.namespace, s.prompt, s.per_run,
  r.itsaplan_run_id, coalesce(r.itsaplan_attempt, 0), r.message_id, coalesce(r.context_id, ''), coalesce(r.task_id, ''),
- r.send_started_at, r.send_attempts, r.heartbeat_at, r.report_status, r.failure,
+ r.send_started_at, r.send_attempts, r.heartbeat_at, r.report_status, r.failure, r.audit_counts::text, r.audit_read_exhausted,
  r.reported_at, r.report_after, r.session_deleted_at, r.report_attempts, r.delete_attempts,
  r.started_at, r.started_at <= (CASE WHEN r.conversation THEN $2::timestamptz ELSE now() END) - make_interval(secs => $1), r.input_tokens, r.output_tokens, r.conversation, r.reply_deadline, r.continuation
  FROM planner_run r JOIN planner_schedule s ON s.name = r.schedule
  WHERE r.itsaplan_run_id IS NOT NULL
+ AND (r.report_status IS NULL OR r.processed OR r.final_message IS NULL)
  AND (r.reported_at IS NULL OR (r.context_id IS NOT NULL AND r.session_deleted_at IS NULL AND r.report_status IS NOT NULL))
  ORDER BY r.started_at, r.run_id`, e.cfg.Planner.RunTimeout.Seconds(), e.cfg.Now())
 	if err != nil {
@@ -242,7 +249,7 @@ func (e *Engine) activePlannerRuns(ctx context.Context) ([]plannerRun, error) {
 	for rows.Next() {
 		var r plannerRun
 		if err := rows.Scan(&r.ID, &r.Schedule, &r.Namespace, &r.Prompt, &r.PerRun, &r.ItsRun, &r.Attempt, &r.MessageID, &r.ContextID, &r.TaskID,
-			&r.SendStarted, &r.SendAttempts, &r.Heartbeat, &r.ReportStatus, &r.Failure,
+			&r.SendStarted, &r.SendAttempts, &r.Heartbeat, &r.ReportStatus, &r.Failure, &r.AuditCounts, &r.AuditReadExhausted,
 			&r.Reported, &r.ReportAfter, &r.Deleted, &r.ReportAttempts, &r.DeleteAttempts,
 			&r.Started, &r.Expired, &r.InputTokens, &r.OutputTokens, &r.Conversation, &r.Deadline, &r.Continuation); err != nil {
 			return nil, err
@@ -290,6 +297,9 @@ func (e *Engine) advancePlannerRun(ctx context.Context, r *plannerRun) error {
 		return err
 	}
 	if r.ReportStatus.Valid {
+		if r.Schedule == "memory-audit" && !r.AuditCounts.Valid && !r.AuditReadExhausted {
+			return e.collectAuditResult(ctx, r)
+		}
 		var errs []error
 		if !r.Reported.Valid {
 			errs = append(errs, e.reportPlannerRun(ctx, r))
@@ -374,6 +384,16 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 		return e.failPlannerRun(ctx, r, "schedule names no configured planner agent")
 	}
 	prompt := plannerTask(r)
+	if r.Schedule == deliverySchedule && !r.SendStarted.Valid {
+		window, err := e.deliverySnapshot(ctx, r)
+		if errors.Is(err, errTriageRefusal) {
+			return e.failPlannerRun(ctx, r, "delivery snapshot credential refusal limit")
+		}
+		if err != nil {
+			return err
+		}
+		prompt = r.Prompt + planner.QuotedEvidence(json.RawMessage(window))
+	}
 	if e.plannerSchedule(r.Schedule).ReproGate {
 		prompt += " " + planner.ReproFormat
 	}
@@ -439,6 +459,13 @@ func (e *Engine) sendPlanner(ctx context.Context, r *plannerRun) error {
 	}
 	if r.Conversation && !r.Continuation.Valid {
 		prompt += "\nReturn an opening plan as one JSON string containing a nonempty summary. Return the scheduled result on the next turn."
+	}
+	role := "planner"
+	if len(e.scheduleActions(r.Schedule)) > 0 {
+		role = "triage"
+	}
+	for _, c := range acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log) {
+		prompt += "\nCheck before returning the scheduled result: " + c.ID + " " + c.Check
 	}
 	if r.ContextID == "" {
 		if err := e.guard(ctx); err != nil {
@@ -541,8 +568,20 @@ func (e *Engine) attachPlanner(ctx context.Context, r *plannerRun, t *kagent.Tas
 		return errors.New("planner task is not in the run's session")
 	}
 	if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE planner_run SET task_id = $2 WHERE run_id = $1 AND task_id IS NULL`, r.ID, t.ID)
-		return err
+		var snapshot []byte
+		err := tx.QueryRowContext(ctx, `UPDATE planner_run SET task_id=$2 WHERE run_id=$1 AND task_id IS NULL
+ RETURNING input_snapshot -> $3::text`, r.ID, t.ID, planner.InputDeliveryMetrics).Scan(&snapshot)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || len(snapshot) == 0 || r.Continuation.Valid {
+			return err
+		}
+		keys, err := store.EscapeKeysToJudge(snapshot)
+		if err != nil {
+			return err
+		}
+		return store.MarkEscapesShown(ctx, tx, keys, e.cfg.Now())
 	}); err != nil {
 		return err
 	}
@@ -550,11 +589,40 @@ func (e *Engine) attachPlanner(ctx context.Context, r *plannerRun, t *kagent.Tas
 	return nil
 }
 
-func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
-	if err := e.guard(ctx); err != nil {
-		return err
+// An unanswered poll keeps its number across attempts and writer takeovers.
+func (e *Engine) pollPlannerTask(ctx context.Context, r *plannerRun) (*kagent.Task, error) {
+	var replies int64
+	var attempt int
+	audit := r.Schedule == "memory-audit"
+	if audit {
+		err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `UPDATE planner_run SET audit_task_reads=audit_task_reads+1,
+ audit_task_read_at=now(), audit_task_read_epoch=$3 WHERE run_id=$1 AND task_id=$2 AND report_status IS NULL
+ RETURNING audit_poll_replies,audit_task_reads`, r.ID, r.TaskID, e.w.Epoch).Scan(&replies, &attempt)
+		})
+		if err != nil {
+			return nil, err
+		}
+		ctx = kagent.WithRequestID(ctx, fmt.Sprintf("%s/%s/poll/%d", r.MessageID, r.TaskID, replies+1))
 	}
-	t, err := e.tasks.GetTask(ctx, e.plannerRef(r.Schedule), r.TaskID)
+	if err := e.guard(ctx); err != nil {
+		return nil, err
+	}
+	task, err := e.tasks.GetTask(ctx, e.plannerRef(r.Schedule), r.TaskID)
+	if audit && (err == nil || errors.Is(err, kagent.ErrTaskNotFound)) {
+		if recordErr := e.w.Tx(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `UPDATE planner_run SET audit_poll_replies=audit_poll_replies+1
+ WHERE run_id=$1 AND task_id=$2 AND report_status IS NULL AND audit_task_read_epoch=$3
+ AND audit_task_reads=$4 AND audit_poll_replies=$5 RETURNING audit_poll_replies`, r.ID, r.TaskID, e.w.Epoch, attempt, replies).Scan(&replies)
+		}); recordErr != nil {
+			return nil, recordErr
+		}
+	}
+	return task, err
+}
+
+func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
+	t, err := e.pollPlannerTask(ctx, r)
 	if errors.Is(err, kagent.ErrTaskNotFound) {
 		return e.failPlannerRun(ctx, r, "planner task is gone")
 	}
@@ -568,7 +636,7 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 		// Not Output: its 10,000-byte clip cut a valid triage answer of
 		// 10,128 bytes on 2026-12-01, so the whole run was dropped.
 		answer, lesson := splitLesson(taskAnswer(t))
-		if len(lesson.Of(lessons.ToolUsage)) > 0 {
+		if r.Schedule != "memory-audit" && len(lesson.Of(lessons.ToolUsage)) > 0 {
 			role := "planner"
 			if e.plannerSchedule(r.Schedule).Agent == "fable" {
 				role = "fable"
@@ -610,8 +678,78 @@ func (e *Engine) readPlanner(ctx context.Context, r *plannerRun) error {
 	return nil
 }
 
+// The stable operation key survives writer takeover and a lost cancel reply.
+// Once kagent acknowledges cancellation, subsequent polls only observe the task.
+func (e *Engine) beginAuditTaskAttempt(ctx context.Context, r *plannerRun, op string) (int, error) {
+	var query string
+	switch op {
+	case "GetTask":
+		query = `UPDATE planner_run SET audit_task_reads=audit_task_reads+1,
+ audit_task_read_at=now(),audit_task_read_epoch=$3 WHERE run_id=$1 AND task_id=$2
+ AND report_status IS NULL RETURNING audit_task_reads`
+	case "CancelTask":
+		query = `UPDATE planner_run SET audit_task_cancels=audit_task_cancels+1,
+ audit_task_cancel_at=now(),audit_task_cancel_epoch=$3 WHERE run_id=$1 AND task_id=$2
+ AND report_status IS NULL AND NOT audit_task_cancel_ack RETURNING audit_task_cancels`
+	default:
+		return 0, errors.New("unknown audit task operation")
+	}
+	var attempt int
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, query, r.ID, r.TaskID, e.w.Epoch).Scan(&attempt)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return attempt, e.guard(ctx)
+}
+
 func (e *Engine) failPlannerRun(ctx context.Context, r *plannerRun, reason string) error {
-	if r.TaskID != "" {
+	if r.Schedule == "memory-audit" && r.TaskID != "" {
+		// A cancel acknowledgement may still say working. Close the archive
+		// window only once the actor can no longer invalidate memories.
+		caller, err := e.plannerCaller(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := e.beginAuditTaskAttempt(ctx, r, "GetTask"); err != nil {
+			return err
+		}
+		// Keep the wire identity tied to the journaled task across attempts
+		// and writer epochs. Reads and cancellations are distinct operations.
+		taskKey := r.MessageID + "/" + r.TaskID
+		readCtx := kagent.WithRequestID(caller, taskKey+"/GetTask")
+		task, err := e.tasks.GetTask(readCtx, e.plannerRef(r.Schedule), r.TaskID)
+		if err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
+			return err
+		}
+		if err == nil && !kagent.Quiescent(task.Status.State) {
+			attempt, err := e.beginAuditTaskAttempt(ctx, r, "CancelTask")
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			cancelCtx := kagent.WithRequestID(caller, taskKey+"/CancelTask")
+			task, err = e.tasks.CancelTask(cancelCtx, e.plannerRef(r.Schedule), r.TaskID)
+			if err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
+				return err
+			}
+			if err == nil {
+				if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `UPDATE planner_run SET audit_task_cancel_ack=true
+ WHERE run_id=$1 AND task_id=$2 AND audit_task_cancel_epoch=$3 AND audit_task_cancels=$4`, r.ID, r.TaskID, e.w.Epoch, attempt)
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+			if err == nil && !kagent.Quiescent(task.Status.State) {
+				return nil
+			}
+		}
+	} else if r.TaskID != "" {
 		// Stop a task that may still run. Its outcome no longer matters.
 		if ctx, err := e.plannerCaller(ctx); err == nil {
 			if _, err := e.tasks.CancelTask(ctx, e.plannerRef(r.Schedule), r.TaskID); err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
@@ -622,10 +760,102 @@ func (e *Engine) failPlannerRun(ctx context.Context, r *plannerRun, reason strin
 	return e.endPlannerRun(ctx, r, "failed", "", reason, nil)
 }
 
+type auditArchive struct {
+	Counts    map[string]int      `json:"counts"`
+	MemoryIDs map[string][]string `json:"memoryIds"`
+}
+
+func readAuditArchive(ctx context.Context, since, until time.Time) (*auditArchive, error) {
+	endpoint, err := url.Parse(os.Getenv("FACTORY_MEMORY_URL"))
+	if err != nil || !strings.HasSuffix(endpoint.Path, "/connector/retain") {
+		return nil, errors.New("invalid memory connector endpoint")
+	}
+	endpoint.Path = strings.TrimSuffix(endpoint.Path, "/retain") + "/audit-counts"
+	endpoint.RawQuery = url.Values{"since": {since.UTC().Format(time.RFC3339Nano)}, "until": {until.UTC().Format(time.RFC3339Nano)}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("FACTORY_MEMORY_KEY"))
+	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("read audit counts: HTTP %d", res.StatusCode)
+	}
+	var archive auditArchive
+	if err := json.NewDecoder(res.Body).Decode(&archive); err != nil {
+		return nil, err
+	}
+	if len(archive.Counts) != 4 || archive.MemoryIDs == nil {
+		return nil, errors.New("incomplete audit archive")
+	}
+	for _, reason := range []string{"injection", "contradiction", "private", "stale"} {
+		if n, ok := archive.Counts[reason]; !ok || n < 0 {
+			return nil, errors.New("invalid archive reason count")
+		}
+	}
+	return &archive, nil
+}
+
+// Persist the attempt under the writer fence before sending. All retries
+// query the same closed interval. Only the current attempt can publish it.
+func (e *Engine) collectAuditResult(ctx context.Context, r *plannerRun) error {
+	var until time.Time
+	var attempt int
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		// Also catches a writer crash after the last permitted send.
+		result, err := tx.ExecContext(ctx, `UPDATE planner_run SET audit_read_exhausted=true,
+ report_status='failed',failure=concat_ws('; ',nullif(failure,''),'audit archive retry limit reached'),processed=true
+ WHERE run_id=$1 AND audit_counts IS NULL AND NOT audit_read_exhausted AND audit_read_attempts >= $2
+ AND audit_read_at <= now()-interval '15 seconds'`, r.ID, outboxMaxTries)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n > 0 {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `UPDATE planner_run SET audit_read_attempts=audit_read_attempts+1,
+ audit_read_epoch=$2, audit_read_at=now() WHERE run_id=$1 AND audit_counts IS NULL AND audit_until IS NOT NULL AND NOT audit_read_exhausted AND audit_read_attempts < $3 AND (audit_read_at IS NULL OR audit_read_at < now() - interval '15 seconds')
+ RETURNING audit_until,audit_read_attempts`, r.ID, e.w.Epoch, outboxMaxTries).Scan(&until, &attempt)
+	})
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && attempt == 0) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = e.guard(ctx); err != nil {
+		return err
+	}
+	archive, err := readAuditArchive(ctx, r.Started, until)
+	if err != nil {
+		return err
+	}
+	counts, err := json.Marshal(archive.Counts)
+	if err != nil {
+		return err
+	}
+	ids, err := json.Marshal(archive.MemoryIDs)
+	if err != nil {
+		return err
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE planner_run SET audit_counts=$4::jsonb,audit_ids=$5::jsonb,final_message='[]'
+ WHERE run_id=$1 AND audit_read_epoch=$2 AND audit_read_attempts=$3 AND audit_counts IS NULL AND NOT audit_read_exhausted`,
+			r.ID, e.w.Epoch, attempt, string(counts), string(ids))
+		return err
+	})
+}
+
 // endPlannerRun records the run's end once. A completed run stores its final
 // message for filing; either end sets the report that tells itsaplan.
-// A failed run counts as processed, so finish_planner_run closes it and the
-// breaker sees it.
+// Audits on either outcome remain unprocessed until the archived result is
+// collected. Other failed runs can close immediately.
 func (e *Engine) endPlannerRun(ctx context.Context, r *plannerRun, status, message, failure string, t *kagent.Task) error {
 	var in, out sql.NullInt64
 	if r.ContextID != "" {
@@ -642,8 +872,8 @@ func (e *Engine) endPlannerRun(ctx context.Context, r *plannerRun, status, messa
 	}
 	var ended bool
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE planner_run SET report_status = $2, failure = nullif($4, ''),
- final_message = CASE WHEN $2 = 'success' THEN $3 END, processed = ($2 <> 'success'),
+		res, err := tx.ExecContext(ctx, `UPDATE planner_run SET audit_until=CASE WHEN schedule='memory-audit' THEN now() END, report_status = $2, failure = nullif($4, ''),
+ final_message = CASE WHEN schedule <> 'memory-audit' AND $2 = 'success' THEN $3 END, processed = (schedule <> 'memory-audit' AND $2 <> 'success'),
  input_tokens = $5, output_tokens = $6, report_after = NULL
  WHERE run_id = $1 AND report_status IS NULL AND finished_at IS NULL`, r.ID, status, message, clip(failure, maxErrorText), in, out)
 		if err != nil {
@@ -675,8 +905,14 @@ func (e *Engine) reportPlannerRun(ctx context.Context, r *plannerRun) error {
 	res := itsaplan.Result{Attempt: r.Attempt, Status: r.ReportStatus.String}
 	if res.Status == "success" {
 		res.Output = plannerCompleted
+		if r.AuditCounts.Valid {
+			res.Output = "Invalidations by reason: " + r.AuditCounts.String
+		}
 	} else {
 		res.Error = clip(r.Failure.String, maxErrorText)
+		if r.AuditCounts.Valid {
+			res.Error += "\nInvalidations by reason: " + r.AuditCounts.String
+		}
 	}
 	if r.InputTokens.Valid && r.OutputTokens.Valid {
 		res.Usage = &itsaplan.Usage{InputTokens: r.InputTokens.Int64, OutputTokens: r.OutputTokens.Int64}
@@ -768,11 +1004,13 @@ func taskUsage(t *kagent.Task) (in, out int64, ok bool) {
 }
 
 type triagePR struct {
-	Issue  string
-	Number int
-	Head   string
-	Review string
-	Checks string
+	Issue         string
+	Number        int
+	Head          string
+	Review        string
+	FindingIDs    []string `json:",omitempty"`
+	ReviewSummary string   `json:",omitempty"`
+	Checks        string
 }
 
 const triageFormatVersion = 1
@@ -970,24 +1208,9 @@ func (e *Engine) plannerInputs(ctx context.Context, r *plannerRun, inputs []stri
 		if raw, err = json.Marshal(data); err != nil {
 			return "", err
 		}
-		// The snapshot's to_judge rows start their judgment window in the
-		// same transaction (HOME-1520), so a candidate lapses only after the
-		// planner was shown it.
-		var shown []string
-		if enc, ok := data[planner.InputDeliveryMetrics]; ok {
-			if shown, err = store.EscapeKeysToJudge(enc); err != nil {
-				return "", err
-			}
-		}
 		if err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-			res, err := tx.ExecContext(ctx, "UPDATE planner_run SET input_snapshot=$2 WHERE run_id=$1 AND input_snapshot IS NULL", r.ID, string(raw))
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil || n == 0 {
-				return err
-			}
-			return store.MarkEscapesShown(ctx, tx, shown, e.cfg.Now())
+			return tx.QueryRowContext(ctx, `UPDATE planner_run SET input_snapshot=coalesce(input_snapshot,$2::jsonb)
+ WHERE run_id=$1 RETURNING input_snapshot`, r.ID, string(raw)).Scan(&raw)
 		}); err != nil {
 			return "", err
 		}
@@ -1180,7 +1403,7 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 		p := &s.PRs[i]
 		target := fmt.Sprintf("%s#%d@%s", b.repo(), p.Number, p.Head)
 		if check := b.Review.ReviewerCheck; check != nil {
-			checks, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), p.Head, github.CheckRunFilter{Name: check.Name, AppID: check.AppID}, journal.pages(ctx, "check", target))
+			checks, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), p.Head, github.CheckRunFilter{Name: check.Name, AppID: check.AppID}, false, journal.pages(ctx, "check", target))
 			if err := journal.finish(ctx, err); err != nil {
 				return s, err
 			}
@@ -1188,13 +1411,18 @@ func (e *Engine) triageSnapshot(ctx context.Context, message string, batch int) 
 			for _, c := range checks {
 				if c.Name == check.Name && c.AppID == check.AppID && c.ID > newest {
 					newest = c.ID
+					p.FindingIDs = nil
+					if c.HeadSHA == p.Head && c.Status == "completed" && failedConclusion(c.Conclusion) {
+						p.FindingIDs = github.BlockingIDs(c.Text)
+					}
 					p.Review = c.Conclusion
+					p.ReviewSummary = truncateDescription(c.Summary, triageDescriptionBytes)
 				}
 			}
 		}
 		for _, want := range b.Review.RequiredChecks {
 			if want.Name == "pr-checks" && want.StatusCreator != "" {
-				state, err := e.gh.StatusFrom(ctx, b.repo(), p.Head, want.Name, want.StatusCreator, journal.pages(ctx, "status", target))
+				state, err := e.gh.StatusFrom(ctx, b.repo(), p.Head, want.Name, want.StatusCreator, false, journal.pages(ctx, "status", target))
 				if err := journal.finish(ctx, err); err != nil {
 					return s, err
 				}

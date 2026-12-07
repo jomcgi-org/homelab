@@ -59,20 +59,20 @@ go_binary(
 tar(
     name = "rw_layer",
     srcs = [":mandoline-wrapper-rw"],
-    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-rw)"],
+    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-rw) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory/harness/codex:__pkg__"],
 )
 
 tar(
     name = "ro_layer",
     srcs = [":mandoline-wrapper-ro"],
-    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-ro)"],
+    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-ro) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory/reviewer/harness:__pkg__"],
 )
 
 tar(
     name = "ro_intsec_layer",
     srcs = [":mandoline-wrapper-ro-intsec"],
-    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-ro-intsec)"],
+    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-ro-intsec) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory/harness/claude:__pkg__"],
 )

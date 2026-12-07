@@ -48,17 +48,20 @@ invariants:
   statement: The broker's token and admin port admits only the edge gateway, the connector, the reviewer, the enabled leaderboard publisher and Prometheus.
   mechanism:
   - projects/factory/chart/templates/broker-network-policy.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_ingress_test
+  state: live
 - id: FACT-7
   statement: The broker writes only its grant Secret and github-git Secrets.
   mechanism:
   - projects/factory/chart/templates/broker-admission.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_admission_test
+  state: live
 - id: FACT-8
   statement: No pod runs as the broker operator ServiceAccount.
   mechanism:
   - projects/factory/chart/templates/broker-admission.yaml
-  state: unproven
+  test: //projects/factory/chart:broker_admission_test
+  state: live
 - id: FACT-9
   statement: The reviewer reads rules and context documents from the base commit. Initial review and reconciliation read invariant policy at the PR merge base.
   mechanism:
@@ -369,7 +372,7 @@ invariants:
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
   - projects/factory/connector/dispatch/admission.go
-  - projects/home-cluster/platform/prometheus/resources/rules/factory-dispatch.yml
+  - projects/home-cluster/platform/prometheus/resources/rules/factory/factory-dispatch.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: HOME-119-1

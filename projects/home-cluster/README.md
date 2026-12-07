@@ -689,7 +689,15 @@ For node loss, unhealthy membership, or resync errors, see the
 
 ```bash
 KUBECONFIG=~/.kube/factory.yaml kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml status
-KUBECONFIG=~/.kube/factory.yaml kubectl -n garage logs job/garage-bootstrap
+job=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n garage get jobs -o json | python3 -c '
+import json, sys
+jobs = [j["metadata"] for j in json.load(sys.stdin)["items"]
+        if any(o["kind"] == "CronJob" and o["name"] == "garage-bootstrap"
+               and o.get("controller") for o in j["metadata"].get("ownerReferences", []))]
+if not jobs:
+    sys.exit("No garage-bootstrap Job yet. Check again after the next ten-minute schedule.")
+print(max(jobs, key=lambda j: j["creationTimestamp"])["name"])
+') && KUBECONFIG=~/.kube/factory.yaml kubectl -n garage logs "job/$job"
 ```
 
 If the log reports a key that exists in Garage with a different secret,
@@ -832,8 +840,8 @@ the missing credentials and archives nothing until it restarts, so
 `kagent-pg-wait-for-key` (wave -1) holds the Cluster back until garage-init
 has filled `kagent-pg-s3`, at most one 10-minute run on a fresh install.
 If it gives up after 30 minutes (garage-init failing, say), the sync fails
-and Argo CD retries with backoff. Once
-`kubectl -n garage logs job/garage-bootstrap` shows the key, check kagent-postgres. If it is Synced and Healthy, skip
+and Argo CD retries with backoff. Use the [object storage procedure](#object-storage) to read the latest scheduled
+bootstrap Job log. Once the log shows the key, check kagent-postgres. If it is Synced and Healthy, skip
 the manual sync. If a new sync is needed, terminate any running operation
 and wait until no operation is active. Recheck the app and run the following
 command only if it still needs a sync:
@@ -2476,6 +2484,7 @@ Wedged sessions heal themselves (HOME-1536) once a claim is older than 10 min:
 | Actor state | Who acts | Action |
 | --- | --- | --- |
 | CRASHED | Creator's runbook owner | Revert as the session's creator, up to 3 tries 5 and 10 min apart |
+| SUSPENDED | Creator's runbook owner | Revert as the session's creator: kagent finishes the claim with the Actor's snapshot ([kagent#19](https://github.com/jomcgi-org/kagent/pull/19)). Count `cleared_stale` when the claim leaves a fresh `cnpg_quiescence_pending` sample, or try again on the CRASHED schedule |
 | RUNNING | Runbook front (`autoConfirm`, every 30 s) | Confirm the runbook action as user `healer`: the creator authorizes, the front deletes the worker, the creator reverts, Discord gets the audit |
 | SUSPENDING | Reaper | Delete the worker after 5 min; the Actor is then CRASHED |
 
@@ -2486,7 +2495,14 @@ took the actor lease. kagent never retries it. On 2026-12-04 at 22:25Z,
 front confirm, so the front, not the creator, submits these. Each creator
 has one journal slot, so the front submits one session per creator at a
 time. `factory_runbook_heal_total{outcome}` counts the creator's reverted,
-failed, skipped and gave_up.
+cleared_stale, failed, skipped and gave_up.
+
+A SUSPENDED Actor under a claim had a suspend that took effect in Substrate
+after kagent stopped waiting for it. The worker keeps a claim whose outcome it
+does not know, and never retries it. On 2026-12-05 one such claim wedged a
+session for about 11 h after the 12-04 DNS outage (HOME-1842). A kagent
+controller older than kagent#19 returns READY and leaves the claim, so each
+try counts `failed` until `gave_up`.
 `KagentSessionsWedged` fires when a claim stays for more than 50 min, past
 that schedule: self-healing gave up or is down. The summary gives the count. It uses the same claims as step 1
 (`cnpg_quiescence_pending` from kagent-pg). `AteActorSuspendFailed` fires
@@ -2500,6 +2516,7 @@ A crashed suspend leaves no SUSPENDING Actor. `RevertSession` alone clears
 its claim, with no worker pod delete: run only step 4 for each session from
 step 1. Delete the worker pod (steps 2 and 3) only for an Actor that stays
 SUSPENDING or RUNNING. `RevertSession` returns a RUNNING session unchanged.
+For a SUSPENDED Actor, step 4 alone finishes the claim (kagent#19).
 
 ### Measure recovery after a busy coder pod disappears
 

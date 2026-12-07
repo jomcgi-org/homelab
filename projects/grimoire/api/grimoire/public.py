@@ -30,9 +30,16 @@ from typing import Any
 from sqlalchemy import and_, func, or_, union_all
 from sqlmodel import Session, select
 
-from grimoire.library import _PREVIEW_LEN, _chunk_neighbours, _chunk_payload
+from grimoire import library
+from grimoire.library import (
+    _PREVIEW_LEN,
+    _adventure_chunk_join,
+    _chunk_neighbours,
+    _chunk_payload,
+)
 from grimoire.models import (
     ENTITY_DETAIL_MODELS,
+    Adventure,
     Book,
     ChunkEntityMention,
     Entity,
@@ -66,6 +73,158 @@ def _encode_cursor(entity: Entity) -> str:
 def _decode_cursor(cursor: str) -> tuple[str, str]:
     name, _, ident = cursor.partition(_CURSOR_SEP)
     return name, ident
+
+
+def _open_book_ids(session: Session, book_ids: set[str]) -> set[str]:
+    """The subset of ``book_ids`` whose text may be served publicly.
+
+    Batch form of ``not library.is_book_copyrighted``: only a book row with
+    ``copyrighted_content`` explicitly False is open. A missing row or a NULL
+    flag stays closed, so an unclassified upload never leaks text.
+    """
+    if not book_ids:
+        return set()
+    return set(
+        session.exec(
+            select(Book.id).where(
+                Book.id.in_(book_ids), Book.copyrighted_content.is_(False)
+            )
+        ).all()
+    )
+
+
+def _public_preview(chunk: KnowledgeChunk, open_book_ids: set[str]) -> str | None:
+    """Preview text for a search or mention result, or None for a chunk of a
+    copyrighted book: the result still names the book and section, but
+    carries none of the book's text (the same gate as the public Reader)."""
+    if chunk.book_id not in open_book_ids:
+        return None
+    return chunk.content[:_PREVIEW_LEN]
+
+
+# Typed detail columns that extraction fills with prose from the book, keyed
+# by entity_type. Measured on the restored corpus (HOME-1843): a verbatim run
+# of 100 characters or more from a copyrighted book's chunk is in 712 of 1,329
+# long spell descriptions, 427 of 2,322 location descriptions and 34 of 593
+# NPC descriptions. The other gated columns were not measured and are held to
+# the same rule for what extraction puts in them: creature actions and traits
+# are stat-block prose, spell components carries the book's material-component
+# text, and NPC disposition is unconstrained free text. The typed columns that
+# stay open are stats and short labels: creature size, creature_type, ac,
+# hp_avg, cr, speed and ability_scores; spell level, school, casting_time,
+# range, duration and classes; location location_type and region; NPC race and
+# occupation.
+_BOOK_TEXT_FIELDS: dict[str, tuple[str, ...]] = {
+    "creature": ("actions", "traits"),
+    "spell": ("description", "components"),
+    "location": ("description",),
+    "npc": ("description", "disposition"),
+}
+
+
+def _entity_text_is_open(session: Session, entity: Entity) -> bool:
+    """Whether ``entity``'s extracted free text may be served publicly.
+
+    The text is open only when the entity has at least one known source book
+    and every source book is open (see _open_book_ids: a NULL flag or a
+    missing book row is closed). The source books are the books of every chunk
+    that mentions the entity, plus ``entity.source_book``. source_book alone
+    is not enough: it names only the book whose chunk first created the
+    entity, and extraction enriches the same row from later chunks of other
+    books. An entity with no known source book stays closed.
+    """
+    book_ids = set(
+        session.exec(
+            select(KnowledgeChunk.book_id)
+            .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+            .where(ChunkEntityMention.entity_id == entity.id)
+            .distinct()
+        ).all()
+    )
+    if entity.source_book:
+        book_ids.add(entity.source_book)
+    return bool(book_ids) and _open_book_ids(session, book_ids) == book_ids
+
+
+def _withhold_book_text(entity_type: str, detail: dict[str, Any]) -> bool:
+    """Null the book-prose fields of a flattened typed detail, in place.
+
+    The keys stay so the payload shape does not change. Returns True when a
+    non-empty value was removed, so the caller can tell the client that text
+    exists but the licence withholds it.
+    """
+    withheld = False
+    for field in _BOOK_TEXT_FIELDS.get(entity_type, ()):
+        if field in detail:
+            withheld = withheld or bool(detail[field])
+            detail[field] = None
+    return withheld
+
+
+def adventure_entities_public(
+    session: Session, adventure_id: str
+) -> dict[str, Any] | None:
+    """One adventure with its is_global entity roster. None -> 404.
+
+    library.adventure_entities builds the roster from every mention in the
+    adventure's chunk range, with no visibility filter. This keeps only the
+    is_global entities, so the public route never names a campaign-private
+    entity mentioned in that range.
+    """
+    adventure = library.adventure_entities(session, adventure_id)
+    if adventure is None:
+        return None
+    global_ids = set(
+        session.exec(
+            _adventure_chunk_join(
+                select(Entity.id)
+                .select_from(Adventure)
+                .where(Adventure.id == adventure_id)
+            )
+            .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+            .join(Entity, Entity.id == ChunkEntityMention.entity_id)
+            .where(Entity.is_global)
+            .distinct()
+        ).all()
+    )
+    adventure["entities"] = [e for e in adventure["entities"] if e["id"] in global_ids]
+    return adventure
+
+
+def list_entity_mentions_public(
+    session: Session, entity_id: str, *, licence_gate: bool = True
+) -> list[dict[str, Any]]:
+    """Chunks that mention ``entity_id``, book then reading order, with the
+    preview and the mention_text withheld for copyrighted books (see
+    _public_preview). mention_text is prose that extraction wrote from the
+    chunk, so it follows the chunk's book, like the preview. ``text_withheld``
+    is true on a row whose book is not open.
+
+    Same row shape as library.list_entity_mentions. The caller confirms the
+    entity is public (get_entity_public) before calling this.
+
+    ``licence_gate=False`` treats every book as open. Only the signed-in
+    friends explorer (grimoire.corpus_friends) passes it.
+    """
+    rows = session.exec(
+        select(KnowledgeChunk, ChunkEntityMention.mention_text)
+        .join(ChunkEntityMention, ChunkEntityMention.chunk_id == KnowledgeChunk.id)
+        .where(ChunkEntityMention.entity_id == entity_id)
+        .order_by(KnowledgeChunk.book_id, KnowledgeChunk.seq)
+    ).all()
+    book_ids = {chunk.book_id for chunk, _ in rows}
+    open_book_ids = _open_book_ids(session, book_ids) if licence_gate else book_ids
+    return [
+        {
+            "chunk_id": chunk.id,
+            "book_id": chunk.book_id,
+            "section_path": chunk.section_path,
+            "mention_text": (mention_text if chunk.book_id in open_book_ids else None),
+            "preview": _public_preview(chunk, open_book_ids),
+            "text_withheld": chunk.book_id not in open_book_ids,
+        }
+        for chunk, mention_text in rows
+    ]
 
 
 def focus_entity_image_chunk_id(session: Session, entity_id: str) -> str | None:
@@ -315,7 +474,9 @@ def list_entities_public(
     return {"items": items, "total": total, "next_cursor": next_cursor}
 
 
-def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None:
+def get_entity_public(
+    session: Session, entity_id: str, *, licence_gate: bool = True
+) -> dict[str, Any] | None:
     """Full spine + typed detail, no grants. None -> 404 (the router raises).
 
     Reuses visibility._flatten_detail so the typed-column flattening logic
@@ -327,6 +488,13 @@ def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None
     illustration; null if the entity has no image mention. This is computed
     only for the single focused entity here, never for a list, so it stays a
     one-extra-query cost per detail fetch.
+
+    The typed fields that hold book prose (_BOOK_TEXT_FIELDS) are null unless
+    every source book of the entity is open (_entity_text_is_open).
+    ``text_withheld`` is true when that gate removed a value. The generic
+    ``entity.detail`` JSON is not in the public spine, so it is never served.
+    ``licence_gate=False`` skips the gate. Only the signed-in friends explorer
+    (grimoire.corpus_friends) passes it.
     """
     entity = session.get(Entity, entity_id)
     # A campaign-private entity (is_global false) is not public: treat it as
@@ -336,9 +504,14 @@ def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None
     detail_model = ENTITY_DETAIL_MODELS.get(entity.entity_type)
     detail = session.get(detail_model, entity_id) if detail_model else None
     spine = {field: getattr(entity, field) for field in _PUBLIC_SPINE_FIELDS}
+    typed = _flatten_detail(detail)
+    text_withheld = False
+    if licence_gate and not _entity_text_is_open(session, entity):
+        text_withheld = _withhold_book_text(entity.entity_type, typed)
     return {
         **spine,
-        **_flatten_detail(detail),
+        **typed,
+        "text_withheld": text_withheld,
         "image_chunk_id": focus_entity_image_chunk_id(session, entity_id),
     }
 
@@ -396,7 +569,9 @@ def list_relationships_public(session: Session, entity_id: str) -> list[dict[str
     return items
 
 
-def search_public(session: Session, q: str) -> dict[str, Any]:
+def search_public(
+    session: Session, q: str, *, licence_gate: bool = True
+) -> dict[str, Any]:
     """Name + lore search over the whole corpus, no grants.
 
     Public search is name-only, not the private tier's vector/kNN search
@@ -406,7 +581,9 @@ def search_public(session: Session, q: str) -> dict[str, Any]:
     from the public network path. Rather than wire a new cross-tier
     dependency for this PR, entity hits are a case-insensitive name-contains
     match and lore hits are a case-insensitive chunk-content-contains match,
-    both capped to a small result count. See the plan's open question on
+    both capped to a small result count. A lore hit in a copyrighted book
+    names the book and section but has a null preview (see _public_preview).
+    See the plan's open question on
     this: promoting to real semantic search is a follow-up once the public
     tier's reachability to the embedding service is verified.
     """
@@ -435,6 +612,15 @@ def search_public(session: Session, q: str) -> dict[str, Any]:
         if book_ids
         else {}
     )
+    open_book_ids = (
+        book_ids
+        if not licence_gate
+        else {
+            book_id
+            for book_id, book in books_by_id.items()
+            if book.copyrighted_content is False
+        }
+    )
     lore = [
         {
             "chunk_id": c.id,
@@ -445,7 +631,7 @@ def search_public(session: Session, q: str) -> dict[str, Any]:
                 else c.book_id
             ),
             "section_path": c.section_path,
-            "preview": c.content[:_PREVIEW_LEN],
+            "preview": _public_preview(c, open_book_ids),
         }
         for c in chunk_rows
     ]

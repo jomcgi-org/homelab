@@ -199,3 +199,28 @@ def test_authentik_external_egress_is_limited_to_provider_https():
             hosts.add(peer["matchName"])
         assert hosts == expected.pop(name)
     assert not expected
+
+
+def test_server_admits_only_the_edge():
+    # The Grimoire campaign API reads its JWKS through Cloudflare and the
+    # edge, so the edge's blocks on the API and admin pages apply to it.
+    (server,) = (
+        doc
+        for doc in read("authentik/resources/network-policy.yaml")
+        if doc["metadata"]["name"] == "server"
+    )
+    peers = [
+        (selector["matchLabels"], rule["toPorts"])
+        for rule in server["spec"]["ingress"]
+        for selector in rule["fromEndpoints"]
+    ]
+    assert peers == [
+        (
+            {
+                NS: "edge",
+                "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+            },
+            [{"ports": [{"port": "9000", "protocol": "TCP"}]}],
+        )
+    ]

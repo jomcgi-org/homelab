@@ -1,0 +1,117 @@
+"""Check the rendered broker admission policies for FACT-7 and FACT-8."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from projects.factory.chart.render_helper import render
+
+
+def _policy(name):
+    chart = Path(__file__).resolve().parent
+    docs = render(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(chart),
+            "-n",
+            "kagent",
+            "-f",
+            os.environ.get("DEPLOY_VALUES", str(chart.parent / "deploy/values.yaml")),
+            "--set",
+            "broker.operatorServiceAccount=factory-operator",
+            "-s",
+            "templates/broker-admission.yaml",
+        ]
+    )
+    return {doc["kind"]: doc for doc in docs if doc["metadata"]["name"] == name}
+
+
+def _check_secret(docs):
+    policy = docs["ValidatingAdmissionPolicy"]
+    spec = policy["spec"]
+    assert spec["failurePolicy"] == "Fail"
+    assert spec["matchConstraints"] == {
+        "resourceRules": [
+            {
+                "apiGroups": [""],
+                "apiVersions": ["v1"],
+                "operations": ["CREATE", "UPDATE"],
+                "resources": ["secrets"],
+            }
+        ]
+    }
+    broker = "'system:serviceaccount:factory:factory-broker'"
+    review = "'system:serviceaccount:factory-review-broker:factory-review-broker'"
+    assert spec["matchConditions"] == [
+        {
+            "name": "broker",
+            "expression": f"request.userInfo.username in [{broker}, {review}]",
+        }
+    ]
+    (validation,) = spec["validations"]
+    expected = f"""
+        (request.userInfo.username == {broker} && request.namespace == 'factory' &&
+          object.metadata.name == 'factory-broker-grant-codex-primary') ||
+        (request.namespace != 'factory' &&
+          (request.userInfo.username == {broker} ||
+            request.namespace in ['factory-r-homelab-review', 'factory-r-homelab-planner', 'factory-memory-audit']) &&
+          object.metadata.name == 'github-git' &&
+          has(object.type) && object.type == 'Opaque')
+    """
+    assert validation["expression"].split() == expected.split()
+    assert docs["ValidatingAdmissionPolicyBinding"]["spec"] == {
+        "policyName": policy["metadata"]["name"],
+        "validationActions": ["Deny"],
+    }
+
+
+def _check_operator(docs):
+    policy = docs["ValidatingAdmissionPolicy"]
+    spec = policy["spec"]
+    assert spec["failurePolicy"] == "Fail"
+    assert not spec.get("matchConditions")
+    assert spec["matchConstraints"] == {
+        "resourceRules": [
+            {
+                "apiGroups": [""],
+                "apiVersions": ["v1"],
+                "operations": ["CREATE", "UPDATE"],
+                "resources": ["pods"],
+            }
+        ],
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "factory"}
+        },
+    }
+    (validation,) = spec["validations"]
+
+    assert (
+        validation["expression"].split()
+        == (
+            "!has(object.spec.serviceAccountName) || "
+            "object.spec.serviceAccountName != 'factory-operator'"
+        ).split()
+    )
+    assert docs["ValidatingAdmissionPolicyBinding"]["spec"] == {
+        "policyName": policy["metadata"]["name"],
+        "validationActions": ["Deny"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "check"),
+    [
+        ("factory-broker-secrets", _check_secret),
+        ("factory-broker-operator-pods", _check_operator),
+    ],
+)
+def test_broker_admission(name, check):
+    docs = _policy(name)
+    check(docs)
+    (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]
+    validation["expression"] += " || true"
+    with pytest.raises(AssertionError):
+        check(docs)

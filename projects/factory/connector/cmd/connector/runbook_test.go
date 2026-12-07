@@ -314,9 +314,9 @@ func testConfirmedRecovery(t *testing.T, target revertTarget) {
 	}
 }
 
-// Evaluate the production query against scrapes. Prometheus lookback can
-// return one old sample at multiple evaluation times.
-func TestLockedClaimDiscovery(t *testing.T) {
+// promtoolPath finds promtool, or skips the test outside Bazel.
+func promtoolPath(t *testing.T) string {
+	t.Helper()
 	tool := os.Getenv("PROMTOOL")
 	if tool == "" {
 		var err error
@@ -328,6 +328,13 @@ func TestLockedClaimDiscovery(t *testing.T) {
 	if !filepath.IsAbs(tool) && os.Getenv("TEST_SRCDIR") != "" {
 		tool = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), tool)
 	}
+	return tool
+}
+
+// Evaluate the production query against scrapes. Prometheus lookback can
+// return one old sample at multiple evaluation times.
+func TestLockedClaimDiscovery(t *testing.T) {
+	tool := promtoolPath(t)
 	labels := `job="cnpg",namespace="kagent-pg",cluster="kagent-pg"`
 	suite := fmt.Sprintf(`evaluation_interval: 30s
 tests:

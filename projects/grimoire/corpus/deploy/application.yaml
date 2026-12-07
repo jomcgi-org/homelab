@@ -1,0 +1,56 @@
+# The corpus read API's chart (projects/grimoire/corpus/chart). It deploys
+# with both switches off, so it renders nothing. The switches go here:
+#
+#   helm:
+#     valuesObject:
+#       enabled: true          # the workload, its policy and its secret items
+#       route: {enabled: true} # then the HTTPRoute for grimoire.jomcgi.dev/library
+#
+# The second switch only renders the route. The campaign app holds the rest
+# of grimoire.jomcgi.dev, so the views and the read API must first serve
+# under /library. The route serves after the edge admits it: edge-admission
+# lets only the edge namespace route grimoire.jomcgi.dev, so the library route
+# and its anonymous policy move into the edge chart, as the campaign routes
+# did, with an edge proxy egress rule to grimoire-corpus:8080
+# (projects/home-cluster/platform).
+#
+# The grimoire Application (projects/grimoire/data) owns the namespace object
+# and its pod security labels, so this one neither creates nor labels it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grimoire-corpus
+  namespace: argocd
+  annotations:
+    # After the grimoire Application (wave 3), which owns the namespace, the
+    # database, the logins and the ServiceAccount.
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/jomcgi/homelab/charts
+    chart: grimoire-corpus
+    targetRevision: 0.11.1
+    helm:
+      releaseName: grimoire-corpus
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grimoire
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      # The off render is empty. Without this, ArgoCD refuses to prune the
+      # last resources when enabled goes back to false.
+      allowEmpty: true
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

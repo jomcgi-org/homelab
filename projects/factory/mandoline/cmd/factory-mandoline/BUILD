@@ -28,13 +28,13 @@ go_binary(
 tar(
     name = "diff_layer",
     srcs = [":factory-mandoline"],
-    mtree = ["./usr/local/bin/factory-mandoline type=file mode=0755 content=$(execpath :factory-mandoline)"],
+    mtree = ["./usr/local/bin/factory-mandoline type=file mode=0755 content=$(execpath :factory-mandoline) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory/harness/codex:__pkg__"],
 )
 
 tar(
     name = "audit_layer",
     srcs = [":factory-mandoline-audit"],
-    mtree = ["./usr/local/bin/factory-mandoline type=file mode=0755 content=$(execpath :factory-mandoline-audit)"],
+    mtree = ["./usr/local/bin/factory-mandoline type=file mode=0755 content=$(execpath :factory-mandoline-audit) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory/harness/claude:__pkg__"],
 )

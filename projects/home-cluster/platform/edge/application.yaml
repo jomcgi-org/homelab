@@ -19,10 +19,13 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: edge
-  # authentik-secret-init writes the real OIDC client secret.
+  # authentik-secret-init writes the real OIDC client secrets.
   ignoreDifferences:
     - kind: Secret
       name: edge-oidc-client
+      jsonPointers: [/data]
+    - kind: Secret
+      name: grimoire-oidc-client
       jsonPointers: [/data]
   syncPolicy:
     automated:
@@ -36,8 +39,8 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
       - RespectIgnoreDifferences=true
-      # A sync applies only what differs, so the OIDC client secret's real
-      # value (ignored above) is never reset to the chart's placeholder.
+      # A sync applies only what differs, so the OIDC client secrets' real
+      # values (ignored above) are never reset to the chart's placeholder.
       - ApplyOutOfSyncOnly=true
       # The Envoy Gateway CRDs arrive in the same sync.
       - SkipDryRunOnMissingResource=true

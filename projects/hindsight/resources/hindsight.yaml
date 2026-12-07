@@ -114,7 +114,12 @@ spec:
               value: bindings:MemoryTools
             # invariant: FACT-21
             - name: MCP_BINDINGS
-              value: '{"HOMELAB_MCP_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":10,"tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":0,"tools":["recall"]}}'
+              value: '{"AUDITOR_TOKEN":{"bank":"homelab","role":"auditor","retainPerHour":0,"tools":["list_memories","invalidate_memory"]},"HOMELAB_MCP_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":10,"tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":0,"tools":["recall"]}}'
+            - name: AUDITOR_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hindsight-keys
+                  key: auditor-token
             - name: HOMELAB_RECALL_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -126,7 +131,7 @@ spec:
                   name: hindsight-keys
                   key: mcp-token
             - name: HINDSIGHT_API_MCP_ENABLED_TOOLS
-              value: recall,retain
+              value: recall,retain,list_memories,invalidate_memory
             # Schema v1 for every new bank (HOME-183): the retain mission and
             # the app and kind labels, which extraction turns into tags.
             # Hindsight applies it only when it creates a bank; change an
