@@ -256,7 +256,7 @@ async def sweep(memory, bank, receipt=None, active_id=None):
         )
         rows = await conn.fetch(
             f"""
-            SELECT f.id, f.text, f.context, f.tags FROM {facts} f
+            SELECT f.id, f.text, f.context, f.tags, f.fact_type FROM {facts} f
             LEFT JOIN {checks} c USING (bank_id,id)
             WHERE f.bank_id=$1
             ORDER BY c.checked_at NULLS FIRST, f.id
@@ -331,7 +331,12 @@ class RecallBoundary(Middleware):
         item = await self.memory.get_memory_unit(
             binding.bank, memory_id, request_context=ctx
         )
-        if not item or item["state"] != "valid":
+        if (
+            not item
+            or item["state"] != "valid"
+            or item["type"] not in ("world", "experience")
+            or "trust:agent" not in item["tags"]
+        ):
             raise ToolError("Memory outside audit window")
         tag = next((tag for tag in item["tags"] if tag.startswith("binding:")), "none")
         if not await sweep(self.memory, binding.bank, active_id=memory_id):

@@ -562,6 +562,15 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
             **record,
         }
 
+    for _ in range(8):
+        current = audit_page("sweep")
+        if merged in {row["id"] for row in current["items"]}:
+            assert "Memory outside audit window" in json.dumps(invalidate(merged))
+            break
+        audit_page("checked:" + current["receipt"])
+    else:
+        pytest.fail("merged fixture never reached the review page")
+
     until = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     counts_path = f"/ext/connector/audit-counts?since={since}&until={until}"
     assert request(server, "GET", counts_path, SECRET_VALUES["auditor-token"])[0] == 401
