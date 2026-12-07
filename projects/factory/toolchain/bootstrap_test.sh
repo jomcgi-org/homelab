@@ -27,10 +27,21 @@ case "$1" in
 -m) echo x86_64 ;;
 esac
 MOCK
+mkdir -p "$fixture/go/bin"
+printf '#!/bin/bash\n[[ "$1" == version ]]\n' >"$fixture/go/bin/go"
+chmod 0755 "$fixture/go/bin/go"
+export TEST_GO_ARCHIVE="$fixture/sdk.tar.gz"
+tar -czf "$TEST_GO_ARCHIVE" -C "$fixture" go
+digest="$(sha256sum "$TEST_GO_ARCHIVE")"
+printf '    go_url = "https://example.invalid/sdk",\n    go_sha256 = "%s",\n' "${digest%% *}" >"$fixture/repo/MODULE.bazel"
 # Only the retained mirror is available. Fail if bootstrap needs Alpine's APK.
 cat >"$fixture/bin/wget" <<'MOCK'
 #!/bin/bash
 set -eu
+if [[ "$4" == https://example.invalid/sdk ]]; then
+	cp "$TEST_GO_ARCHIVE" "$3"
+	exit 0
+fi
 [[ "$4" == https://github.com/jomcgi-org/homelab/releases/download/factory-toolchain-*/*.apk ]]
 echo fixture-package >"$3"
 MOCK
@@ -112,6 +123,7 @@ test "${temp_file%/*}" = "$TMPDIR"
 rm "$temp_file"
 test -x "$(command -v helm)"
 helm version --short
+go version
 node --version
 # pytest is a command on PATH that runs the runtime Python's module.
 test "$(pytest --version)" = "python3 -m pytest --version"
