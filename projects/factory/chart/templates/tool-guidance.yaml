@@ -1,0 +1,45 @@
+{{- if include "factory.toolGuidanceEnabled" . }}
+{{- $r := include "factory.plannerRepository" . | fromJson }}
+{{- $ns := include "factory.reviewerNamespace" (dict "root" . "binding" $r) }}
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: guidance-memory
+  namespace: {{ $ns }}
+  labels:
+    kagent.dev/discovery: disabled
+spec:
+  description: Recall Mandoline lessons
+  url: {{ $r.memory.url | quote }}
+  protocol: STREAMABLE_HTTP
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: hindsight-recall
+        key: token
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: tool-guidance
+  namespace: {{ $ns }}
+spec:
+  harnessRef:
+    name: {{ .Values.agents.reviewer.harness }}
+  egressPolicyRefs:
+    - name: github-git
+  template:
+    inline:
+      description: Proposes improvements to Mandoline guidance
+      modelConfig:
+        name: reviewer
+      systemPrompt: {{ .Values.agents.planner.systemPrompt | quote }}
+      tools:
+        - mcp:
+            server: {kind: RemoteMCPServer, name: observe}
+            tools: [metrics]
+        - mcp:
+            server: {kind: RemoteMCPServer, name: guidance-memory}
+            tools: [recall]
+{{- end }}

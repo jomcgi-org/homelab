@@ -33,12 +33,13 @@ CTX = ssl.create_default_context(cafile=f"{SA}/ca.crt")
 NAMESPACE = "hindsight"
 KEYS = "hindsight-keys"
 # Source key in hindsight-keys -> destination namespace and Secret.
-CONSUMERS = {
-    "mcp-token": ("factory-r-homelab", "hindsight-mcp"),
-    "recall-token": ("factory-r-homelab", "hindsight-recall"),
-    "retain-token": ("factory", "hindsight-connector"),
-    "auditor-token": ("factory-memory-audit", "hindsight-auditor"),
-}
+CONSUMERS = [
+    ("mcp-token", "factory-r-homelab", "hindsight-mcp"),
+    ("recall-token", "factory-r-homelab", "hindsight-recall"),
+    ("retain-token", "factory", "hindsight-connector"),
+    ("auditor-token", "factory-memory-audit", "hindsight-auditor"),
+    ("recall-token", "factory-r-homelab-review", "hindsight-recall"),
+]
 FIELDS = (
     "tenant-api-key",
     "mcp-token",
@@ -108,7 +109,7 @@ def ensure_keys():
 
 
 def share_token(data):
-    for field, (namespace, name) in CONSUMERS.items():
+    for field, namespace, name in CONSUMERS:
         want = {"token": data[field]}
         current = get_eventually(name, namespace)
         if current.get("data") != want:

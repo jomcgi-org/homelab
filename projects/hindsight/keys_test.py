@@ -106,6 +106,7 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
         ("factory-r-homelab", "hindsight-recall"),
         ("factory", "hindsight-connector"),
         ("factory-memory-audit", "hindsight-auditor"),
+        ("factory-r-homelab-review", "hindsight-recall"),
     ]
     api.writes.clear()
     script.main("agents")

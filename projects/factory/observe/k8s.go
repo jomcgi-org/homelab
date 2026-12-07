@@ -53,13 +53,14 @@ type GetResult struct {
 
 // Reader holds the clients and allowlists the tools read with.
 type Reader struct {
-	Honeycomb   *Honeycomb
-	Kube        *Kube
-	Prom        *Prom
-	Namespaces  Namespaces
-	restricted  bool
-	ArgoCDNS    string
-	MaxResponse int
+	Honeycomb      *Honeycomb
+	Kube           *Kube
+	Prom           *Prom
+	Namespaces     Namespaces
+	restricted     bool
+	mandolineUsage bool
+	ArgoCDNS       string
+	MaxResponse    int
 	// DB is the factory_observe login. It reads the triage index and
 	// audit; nil leaves triage out.
 	DB *sql.DB
