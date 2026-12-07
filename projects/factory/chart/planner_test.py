@@ -751,6 +751,8 @@ def test_memory_audit_schedule_uses_isolated_auditor():
     for instruction in (
         'q="sweep"',
         'q="checked:<receipt>"',
+        'q="checked:<receipt>:<memory_id>"',
+        "daily_target",
         "lacks a receipt",
         "stale_paths",
     ):

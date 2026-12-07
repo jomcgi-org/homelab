@@ -202,8 +202,17 @@ async def flag_missing_paths(items):
                 item["paths_to_verify"] = sorted(refs)
         return
     for item, refs in zip(items, references):
-        if missing := sorted(refs - paths):
-            item["stale_paths"] = missing
+        missing = refs - paths
+        # A bare slash pair can describe alternatives or an acronym (CI/CD).
+        ambiguous = {
+            path
+            for path in missing
+            if "/" in path and "." not in path.rsplit("/", 1)[-1]
+        }
+        if ambiguous:
+            item["paths_to_verify"] = sorted(ambiguous)
+        if missing - ambiguous:
+            item["stale_paths"] = sorted(missing - ambiguous)
 
 
 async def sweep(memory, bank, receipt=None, active_id=None):
@@ -226,11 +235,14 @@ async def sweep(memory, bank, receipt=None, active_id=None):
                 UUID(active_id),
             )
         if receipt is not None:
+            batch_id, _, fact_id = receipt.partition(":")
             updated = await conn.execute(
                 f"UPDATE {checks} SET checked_at=now(), receipt=NULL "
-                "WHERE bank_id=$1 AND receipt=$2 AND expires_at > now()",
+                "WHERE bank_id=$1 AND receipt=$2 AND expires_at > now() "
+                "AND ($3::uuid IS NULL OR id=$3)",
                 bank,
-                UUID(receipt),
+                UUID(batch_id),
+                UUID(fact_id) if fact_id else None,
             )
             return {"acknowledged": updated}
         await conn.execute(
@@ -239,15 +251,19 @@ async def sweep(memory, bank, receipt=None, active_id=None):
         )
         # Live units and invalidated units are stored in separate tables.
         # Seven successful daily runs cover the bank, leaving seven retry days.
+        target = await conn.fetchval(
+            f"SELECT (count(*)+6)/7 FROM {facts} WHERE bank_id=$1", bank
+        )
         rows = await conn.fetch(
             f"""
             SELECT f.id, f.text, f.context, f.tags FROM {facts} f
             LEFT JOIN {checks} c USING (bank_id,id)
             WHERE f.bank_id=$1
             ORDER BY c.checked_at NULLS FIRST, f.id
-            LIMIT (SELECT (count(*)+6)/7 FROM {facts} WHERE bank_id=$1)
+            LIMIT $2
         """,
             bank,
+            min(target, 8),
         )
         batch = uuid4()
         items = [dict(row, id=str(row["id"])) for row in rows]
@@ -257,7 +273,7 @@ async def sweep(memory, bank, receipt=None, active_id=None):
             "ON CONFLICT (bank_id,id) DO UPDATE SET receipt=excluded.receipt, expires_at=excluded.expires_at",
             [(bank, row["id"], batch) for row in rows],
         )
-        return {"items": items, "receipt": str(batch)}
+        return {"items": items, "receipt": str(batch), "daily_target": target}
 
 
 class RecallBoundary(Middleware):

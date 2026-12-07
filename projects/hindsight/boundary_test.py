@@ -533,7 +533,11 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     assert "Memory outside audit window" in json.dumps(invalidate(merged))
     first = audit_page("sweep")
     assert first["items"]
-    audit_page("checked:" + first["receipt"])
+    for row in first["items"]:
+        assert (
+            audit_page("checked:" + first["receipt"] + ":" + row["id"])["acknowledged"]
+            == "UPDATE 1"
+        )
     second = audit_page("sweep")
     assert second["items"]
     assert {i["id"] for i in first["items"]}.isdisjoint(
@@ -586,15 +590,16 @@ def test_missing_repository_path_flagged_without_model():
 import asyncio, httpx
 from unittest.mock import AsyncMock, patch
 from bindings import flag_missing_paths
-items = [{"text": "See legacy/old.py, old.yaml and ./projects/example/current.go.", "context": ""}]
+items = [{"text": "CI/CD uses legacy/old.py, old.yaml and ./projects/example/current.go.", "context": ""}]
 response = httpx.Response(200, request=httpx.Request("GET","https://example.org"),
     json={"truncated":False,"tree":[{"path":"projects/example/current.go"}]})
 with patch.object(httpx.AsyncClient, "get", AsyncMock(return_value=response)):
     asyncio.run(flag_missing_paths(items))
+assert items[0].pop("paths_to_verify") == ["CI/CD"]
 assert items[0].pop("stale_paths") == ["legacy/old.py", "old.yaml"]
 with patch.object(httpx.AsyncClient, "get", AsyncMock(side_effect=httpx.ConnectError("offline"))):
     asyncio.run(flag_missing_paths(items))
-assert items[0]["paths_to_verify"] == ["legacy/old.py", "old.yaml", "projects/example/current.go"]
+assert items[0]["paths_to_verify"] == ["CI/CD", "legacy/old.py", "old.yaml", "projects/example/current.go"]
 assert "stale_paths" not in items[0]
 """
     subprocess.run(
