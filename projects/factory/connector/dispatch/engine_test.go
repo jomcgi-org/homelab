@@ -61,6 +61,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.DB.Close() })
+	t.Cleanup(func() { st.WriterDB.Close() })
 	clk := &clock{t: time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)}
 	// Outbox items come due on the engine's clock, not the database's.
 	st.Now = clk.Now

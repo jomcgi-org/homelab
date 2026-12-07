@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
@@ -697,6 +698,12 @@ func TestSuccessfulGraphCanOutlastTheTickWait(t *testing.T) {
 }
 
 func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
+	// Advance request timers on Go's test clock. Scheduling delays in the
+	// PostgreSQL-backed lease check must not consume the fake service's budget.
+	synctest.Test(t, successfulGraphOutlastsReadTimeoutAndKeepsLease)
+}
+
+func successfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	v := newEnv(t)
 	v.e.Release()
 	v.cfg.AdmissionBudget = 20 * time.Millisecond
