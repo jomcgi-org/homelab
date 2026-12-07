@@ -798,6 +798,12 @@ class Campaign(SQLModel, table=True):
         default=None,
         sa_column=_uuid_column(fk="grimoire.app_user.id"),
     )
+    # The book adventure the campaign starts from, or None. The factory adds
+    # this column to the restored schema (data/resources/schema.sql, HOME-1861).
+    adventure_id: str | None = Field(
+        default=None,
+        sa_column=_uuid_column(fk="grimoire.adventure.id"),
+    )
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True)),

@@ -66,6 +66,21 @@ py_test(
     ],
 )
 
+py_test(
+    name = "corpus_friends_test",
+    srcs = [
+        "corpus_friends_test.py",
+        "sqlite_fixture.py",
+    ],
+    deps = [
+        ":grimoire",
+        "//projects/grimoire/api/grimoire/testing",
+        "@pip//fastapi",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
 # The corpus views: the fallback with an invented bundle, then the real Vite
 # build of //projects/grimoire/web/corpus.
 py_test(
@@ -583,6 +598,7 @@ py_test(
     )
     for name in [
         "aliases_test",
+        "campaign_adventure_test",
         "character_assignment_test",
         "entities_test",
         "feedback_test",

@@ -5,8 +5,10 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { Item } from "@astryxdesign/core/Item";
 import { List } from "@astryxdesign/core/List";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useCorpusAdventures } from "../../api/corpus";
 import type { InvitationView, LobbyView } from "../../api/schema";
 import {
   createCampaign,
@@ -20,6 +22,8 @@ import { gateway, paths } from "../../app/paths";
 import { useAction } from "../../app/useAction";
 import { CampaignCard } from "./CampaignCard";
 
+const NO_ADVENTURE = "none";
+
 const inboxLabel = (count: number) =>
   count > 0 ? `Feedback inbox (${count})` : "Feedback inbox";
 
@@ -32,6 +36,7 @@ export function Lobby() {
       eyebrow="Grimoire"
       actions={
         <>
+          <Button label="Explore the books" href={paths.explore()} />
           <Button label="Character sheets" href={paths.sheets()} />
           <Button label="Roadmap" href={paths.roadmap} />
           {lobby.data?.can_administer_accounts && (
@@ -141,13 +146,22 @@ function Invitations({ invitations }: { invitations: InvitationView[] }) {
 
 function StartCampaign() {
   const [name, setName] = useState("");
+  const [adventureId, setAdventureId] = useState(NO_ADVENTURE);
+  const adventures = useCorpusAdventures();
   const create = useAction(createCampaign, {
     invalidate: [keys.lobby],
     success: "Campaign created. You are its owner and first DM.",
-    onSuccess: () => setName(""),
+    onSuccess: () => {
+      setName("");
+      setAdventureId(NO_ADVENTURE);
+    },
   });
   const submit = () => {
-    if (name.trim()) create.run(name.trim());
+    if (name.trim())
+      create.run({
+        name: name.trim(),
+        adventureId: adventureId === NO_ADVENTURE ? null : adventureId,
+      });
   };
   return (
     <VStack gap={3} as="section" aria-labelledby="create-heading">
@@ -162,6 +176,25 @@ function StartCampaign() {
           value={name}
           onChange={(value) => setName(value.slice(0, 120))}
           onEnter={submit}
+          width={320}
+        />
+        <Selector
+          label="Book adventure"
+          description="Optional. Only you see it."
+          options={[
+            { value: NO_ADVENTURE, label: "Your own world" },
+            ...(adventures.data ?? []).map((adventure) => ({
+              value: adventure.id,
+              label: adventure.name,
+              description: adventure.book_display_name ?? undefined,
+            })),
+          ]}
+          value={adventureId}
+          onChange={(value) => setAdventureId(value ?? NO_ADVENTURE)}
+          hasSearch
+          searchPlaceholder="Find an adventure"
+          isLoading={adventures.isLoading}
+          presentation="adaptive"
           width={320}
         />
         <Button

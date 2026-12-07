@@ -12,3 +12,15 @@ BEGIN
   END IF;
 END
 $schema$;
+--
+-- campaign.adventure_id: the book adventure a campaign starts from (HOME-1861).
+-- Only the DM reads it, through GET /campaigns/{id}/adventure.
+DO $adventure$
+BEGIN
+  IF to_regclass('grimoire.campaign') IS NOT NULL
+    AND to_regclass('grimoire.adventure') IS NOT NULL THEN
+    ALTER TABLE grimoire.campaign
+      ADD COLUMN IF NOT EXISTS adventure_id uuid REFERENCES grimoire.adventure (id);
+  END IF;
+END
+$adventure$;

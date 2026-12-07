@@ -65,3 +65,23 @@ export async function chooseOption(
   fireEvent.mouseUp(target);
   fireEvent.click(target);
 }
+
+/**
+ * Picks an option in a Selector with `hasSearch`. Its trigger is a button,
+ * and the search box takes the combobox role, so the listbox is found by the
+ * Selector's label instead.
+ */
+export async function chooseSearchableOption(control: string, option: string) {
+  fireEvent.click(
+    await screen.findByRole("button", { name: new RegExp(control) }),
+  );
+  const listbox = await screen.findByRole("listbox", { name: control });
+  const target = await within(listbox).findByRole("option", {
+    name: new RegExp(option),
+  });
+  fireEvent.pointerDown(target);
+  fireEvent.mouseDown(target);
+  fireEvent.pointerUp(target);
+  fireEvent.mouseUp(target);
+  fireEvent.click(target);
+}

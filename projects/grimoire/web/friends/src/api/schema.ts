@@ -10,6 +10,13 @@ export interface AbilityScores {
   charisma: number;
 }
 
+export interface AdventureEntity {
+  id: string;
+  name: string;
+  entity_type: string;
+  category?: string | null;
+}
+
 export interface Body_upload_handout_image_api_grimoire_campaigns__campaign_id__handouts_uploads_post {
   file: string;
 }
@@ -26,9 +33,19 @@ export interface BulkGrantRequest {
   granted_in_session?: string | null;
 }
 
+export interface CampaignAdventureRequest {
+  adventure_id: string | null;
+}
+
+export interface CampaignAdventureView {
+  adventure: PrepAdventure | null;
+  entities: Array<PrepEntity>;
+}
+
 export interface CampaignCreateRequest {
   name: string;
   dm_name?: string | null;
+  adventure_id?: string | null;
 }
 
 export interface CampaignJournalView {
@@ -107,6 +124,132 @@ export interface CharacterView {
   sheet: Record<string, unknown>;
 }
 
+export interface ChunkEntity {
+  id: string;
+  name: string;
+  entity_type: string;
+  mention_text?: string | null;
+}
+
+export interface CorpusAdventure {
+  id: string;
+  book_id: string;
+  book_display_name?: string | null;
+  name: string;
+  seq: number;
+  summary?: string | null;
+  level_range?: string | null;
+  entity_count?: number;
+}
+
+export interface CorpusAdventureDetail {
+  id: string;
+  book_id: string;
+  book_display_name?: string | null;
+  name: string;
+  seq: number;
+  summary?: string | null;
+  level_range?: string | null;
+  entity_count?: number;
+  entities: Array<AdventureEntity>;
+}
+
+export interface CorpusBook {
+  book_id: string;
+  display_name: string;
+  chunk_count: number;
+  image_count: number;
+  entity_count: number;
+  cover_chunk_id?: string | null;
+}
+
+export interface CorpusBookDetail {
+  book: CorpusBook;
+  sections: Array<CorpusSection>;
+  adventures: Array<CorpusAdventure>;
+}
+
+export interface CorpusChunk {
+  id: string;
+  book_id: string;
+  content: string;
+  section_path?: string | null;
+  seq?: number | null;
+  chunk_count: number;
+  image_url?: string | null;
+  prev_id?: string | null;
+  next_id?: string | null;
+  entities: Array<ChunkEntity>;
+}
+
+export interface CorpusEntity {
+  id: string;
+  name: string;
+  entity_type: string;
+  source_type?: string | null;
+  source_book?: string | null;
+  image_chunk_id?: string | null;
+  details?: Record<string, unknown>;
+}
+
+export interface CorpusEntityPage {
+  items: Array<CorpusEntityRow>;
+  total: number;
+  next_cursor?: string | null;
+}
+
+export interface CorpusEntityRow {
+  id: string;
+  name: string;
+  entity_type: string;
+  size?: string | null;
+  cr?: number | null;
+  level?: number | null;
+  school?: string | null;
+}
+
+export interface CorpusGraph {
+  nodes: Array<GraphNode>;
+  edges: Array<GraphEdge>;
+  total: number;
+}
+
+export interface CorpusLoreHit {
+  chunk_id: string;
+  book_id: string;
+  display_name: string;
+  section_path?: string | null;
+  preview?: string | null;
+}
+
+export interface CorpusMention {
+  chunk_id: string;
+  book_id: string;
+  section_path?: string | null;
+  mention_text?: string | null;
+  preview?: string | null;
+}
+
+export interface CorpusRelationship {
+  direction: "in" | "out";
+  rel_type: string;
+  entity: EntityRef;
+}
+
+export interface CorpusSearch {
+  entities: Array<EntityRef>;
+  lore: Array<CorpusLoreHit>;
+}
+
+export interface CorpusSection {
+  section_path: string;
+  title: string;
+  depth: number;
+  parent_path?: string | null;
+  chunk_count: number;
+  first_chunk_id: string;
+}
+
 export interface DismissRequest {
   reason?: string | null;
 }
@@ -118,6 +261,12 @@ export interface DmVoiceView {
   speaker_key: string;
   updated_at: string;
   speaker_name?: string | null;
+}
+
+export interface EntityRef {
+  id: string;
+  name: string;
+  entity_type: string;
 }
 
 export interface FeedbackIssue {
@@ -181,6 +330,20 @@ export interface GrantView {
   revealed_details: Record<string, unknown> | null;
   granted_in_session: string | null;
   created_at: string;
+}
+
+export interface GraphEdge {
+  from: string;
+  to: string;
+  rel_type: string;
+}
+
+export interface GraphNode {
+  id: string;
+  name: string;
+  entity_type: string;
+  category?: string | null;
+  temporality?: string | null;
 }
 
 export interface HandoutUploadView {
@@ -346,6 +509,29 @@ export interface NotePatchRequest {
   links?: NoteLinks | null;
 }
 
+export interface PrepAdventure {
+  id: string;
+  book_id: string;
+  book_display_name?: string | null;
+  name: string;
+  summary?: string | null;
+  level_range?: string | null;
+}
+
+export interface PrepEntity {
+  id: string;
+  name: string;
+  entity_type: string;
+  category?: string | null;
+  grants: Array<PrepGrant>;
+}
+
+export interface PrepGrant {
+  id: string;
+  player_character_id: string;
+  grant_scope: "full" | "partial" | "name_only";
+}
+
 export interface RoadmapItem {
   id: string;
   state: "new" | "accepted" | "completed" | "rejected";
@@ -485,6 +671,16 @@ export interface Operations {
     query: undefined;
     body: undefined;
     response: CampaignView;
+  };
+  "GET /campaigns/{campaign_id}/adventure": {
+    query: undefined;
+    body: undefined;
+    response: CampaignAdventureView;
+  };
+  "PUT /campaigns/{campaign_id}/adventure": {
+    query: undefined;
+    body: CampaignAdventureRequest;
+    response: CampaignAdventureView;
   };
   "GET /campaigns/{campaign_id}/characters": {
     query: undefined;
@@ -805,6 +1001,71 @@ export interface Operations {
     query: undefined;
     body: undefined;
     response: undefined;
+  };
+  "GET /corpus/adventures": {
+    query: undefined;
+    body: undefined;
+    response: Array<CorpusAdventure>;
+  };
+  "GET /corpus/adventures/{adventure_id}": {
+    query: undefined;
+    body: undefined;
+    response: CorpusAdventureDetail;
+  };
+  "GET /corpus/books": {
+    query: undefined;
+    body: undefined;
+    response: Array<CorpusBook>;
+  };
+  "GET /corpus/books/{book_id}": {
+    query: undefined;
+    body: undefined;
+    response: CorpusBookDetail;
+  };
+  "GET /corpus/chunks/{chunk_id}": {
+    query: undefined;
+    body: undefined;
+    response: CorpusChunk;
+  };
+  "GET /corpus/chunks/{chunk_id}/image": {
+    query: {preset?: "display" | "full";};
+    body: undefined;
+    response: undefined;
+  };
+  "GET /corpus/entities": {
+    query: {type?: "creature" | "spell" | "location" | "npc" | "faction" | "deity" | "item" | "event" | "quest" | "condition" | "feat" | "race" | "background" | "class" | "subclass" | "class_feature" | "action" | "rule" | "table" | null; q?: string | null; limit?: number; cursor?: string | null;};
+    body: undefined;
+    response: CorpusEntityPage;
+  };
+  "GET /corpus/entities/{entity_id}": {
+    query: undefined;
+    body: undefined;
+    response: CorpusEntity;
+  };
+  "GET /corpus/entities/{entity_id}/mentions": {
+    query: undefined;
+    body: undefined;
+    response: Array<CorpusMention>;
+  };
+  "GET /corpus/entities/{entity_id}/relationships": {
+    query: undefined;
+    body: undefined;
+    response: Array<CorpusRelationship>;
+  };
+  "GET /corpus/graph": {
+    query: {scope?: string; lens?: string; limit?: number;};
+    body: undefined;
+    response: CorpusGraph;
+  };
+  "GET /corpus/graph/ego": {
+    query: {id: string; scope?: string; lens?: string;};
+    body: undefined;
+    response: CorpusGraph;
+  };
+  "GET /corpus/search": {
+    query: {q: string;};
+    body: undefined;
+    response: CorpusSearch;
   };
   "GET /feedback": {
     query: {status?: "new" | "filed" | "dismissed";};

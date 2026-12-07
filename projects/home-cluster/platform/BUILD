@@ -3,6 +3,7 @@ exports_files(
     visibility = [
         "//projects:__pkg__",
         "//projects/factory/preflight:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
     ],
 )
 

@@ -4,6 +4,7 @@
 The kube API route validates its bearer token. The GitHub webhook route is
 the approved exception: signed POSTs from GitHub's hook ranges only."""
 
+from copy import deepcopy
 import os
 from pathlib import Path
 import subprocess
@@ -42,12 +43,38 @@ def docs():
     }
 
 
+def assert_gateway_route_namespaces(listeners):
+    assert listeners
+    for listener in listeners:
+        namespaces = listener["allowedRoutes"]["namespaces"]
+        assert namespaces["from"] == "Selector"
+        [requirement] = namespaces["selector"]["matchExpressions"]
+        assert requirement["key"] == "kubernetes.io/metadata.name"
+        assert requirement["operator"] == "In"
+        assert set(requirement["values"]) == {
+            "edge",
+            "argocd",
+            "factory",
+            "grafana",
+            "trips",
+            "factory-landing",
+            "grimoire",
+        }
+
+
+def test_gateway_route_namespaces(docs):
+    assert_gateway_route_namespaces(docs["Gateway", "edge"]["spec"]["listeners"])
+
+
+def test_extra_route_namespace_fails(docs):
+    listeners = deepcopy(docs["Gateway", "edge"]["spec"]["listeners"])
+    selector = listeners[-1]["allowedRoutes"]["namespaces"]["selector"]
+    selector["matchExpressions"][0]["values"].append("unassigned")
+    with pytest.raises(AssertionError):
+        assert_gateway_route_namespaces(listeners)
+
+
 def test_edge_guards(docs):
-    gateway = docs["Gateway", "edge"]["spec"]
-    namespaces = gateway["listeners"][0]["allowedRoutes"]["namespaces"]
-    assert namespaces["from"] == "Selector"
-    admitted = namespaces["selector"]["matchExpressions"][0]["values"]
-    assert {"factory-landing", "argocd", "grafana", "grimoire"} <= set(admitted)
     policy = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
     assert policy["targetRefs"] == [
         {
@@ -120,7 +147,7 @@ def test_edge_guards(docs):
         )
     )
     route = yaml.safe_load(route_path.read_text())
-    assert route["metadata"]["namespace"] in admitted
+    assert route["metadata"]["namespace"] == "grafana"
     assert route["spec"]["hostnames"] == ["factory-runbooks.jomcgi.dev"]
     # HOME-338 criterion 1: the runbook site refuses anyone without an
     # `authentik Admins` sign-in. The route attaches to the edge Gateway, so the

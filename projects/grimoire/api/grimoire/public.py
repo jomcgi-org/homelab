@@ -192,7 +192,7 @@ def adventure_entities_public(
 
 
 def list_entity_mentions_public(
-    session: Session, entity_id: str
+    session: Session, entity_id: str, *, licence_gate: bool = True
 ) -> list[dict[str, Any]]:
     """Chunks that mention ``entity_id``, book then reading order, with the
     preview and the mention_text withheld for copyrighted books (see
@@ -202,6 +202,9 @@ def list_entity_mentions_public(
 
     Same row shape as library.list_entity_mentions. The caller confirms the
     entity is public (get_entity_public) before calling this.
+
+    ``licence_gate=False`` treats every book as open. Only the signed-in
+    friends explorer (grimoire.corpus_friends) passes it.
     """
     rows = session.exec(
         select(KnowledgeChunk, ChunkEntityMention.mention_text)
@@ -209,7 +212,8 @@ def list_entity_mentions_public(
         .where(ChunkEntityMention.entity_id == entity_id)
         .order_by(KnowledgeChunk.book_id, KnowledgeChunk.seq)
     ).all()
-    open_book_ids = _open_book_ids(session, {chunk.book_id for chunk, _ in rows})
+    book_ids = {chunk.book_id for chunk, _ in rows}
+    open_book_ids = _open_book_ids(session, book_ids) if licence_gate else book_ids
     return [
         {
             "chunk_id": chunk.id,
@@ -470,7 +474,9 @@ def list_entities_public(
     return {"items": items, "total": total, "next_cursor": next_cursor}
 
 
-def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None:
+def get_entity_public(
+    session: Session, entity_id: str, *, licence_gate: bool = True
+) -> dict[str, Any] | None:
     """Full spine + typed detail, no grants. None -> 404 (the router raises).
 
     Reuses visibility._flatten_detail so the typed-column flattening logic
@@ -487,6 +493,8 @@ def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None
     every source book of the entity is open (_entity_text_is_open).
     ``text_withheld`` is true when that gate removed a value. The generic
     ``entity.detail`` JSON is not in the public spine, so it is never served.
+    ``licence_gate=False`` skips the gate. Only the signed-in friends explorer
+    (grimoire.corpus_friends) passes it.
     """
     entity = session.get(Entity, entity_id)
     # A campaign-private entity (is_global false) is not public: treat it as
@@ -498,7 +506,7 @@ def get_entity_public(session: Session, entity_id: str) -> dict[str, Any] | None
     spine = {field: getattr(entity, field) for field in _PUBLIC_SPINE_FIELDS}
     typed = _flatten_detail(detail)
     text_withheld = False
-    if not _entity_text_is_open(session, entity):
+    if licence_gate and not _entity_text_is_open(session, entity):
         text_withheld = _withhold_book_text(entity.entity_type, typed)
     return {
         **spine,
@@ -561,7 +569,9 @@ def list_relationships_public(session: Session, entity_id: str) -> list[dict[str
     return items
 
 
-def search_public(session: Session, q: str) -> dict[str, Any]:
+def search_public(
+    session: Session, q: str, *, licence_gate: bool = True
+) -> dict[str, Any]:
     """Name + lore search over the whole corpus, no grants.
 
     Public search is name-only, not the private tier's vector/kNN search
@@ -602,11 +612,15 @@ def search_public(session: Session, q: str) -> dict[str, Any]:
         if book_ids
         else {}
     )
-    open_book_ids = {
-        book_id
-        for book_id, book in books_by_id.items()
-        if book.copyrighted_content is False
-    }
+    open_book_ids = (
+        book_ids
+        if not licence_gate
+        else {
+            book_id
+            for book_id, book in books_by_id.items()
+            if book.copyrighted_content is False
+        }
+    )
     lore = [
         {
             "chunk_id": c.id,

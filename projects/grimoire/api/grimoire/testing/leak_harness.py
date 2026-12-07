@@ -40,6 +40,7 @@ from grimoire.access import get_authenticated_identity
 from grimoire.admission import require_admission
 from grimoire.app_campaign import register
 from grimoire.models import (
+    Adventure,
     AppUser,
     Book,
     Campaign,
@@ -526,6 +527,11 @@ def build_fixture(session: Session) -> LeakHarness:
                 vector=[0.0] * 1024,
             ),
         )
+    # A book adventure over the corpus chunks, for the campaign adventure link.
+    keep(
+        "adventure",
+        Adventure(book_id="corpus", name="Harness adventure", seq=0, start_seq=0),
+    )
     for key, entity_key, pc_key, scope, allowed in (
         ("reveal_b", "b_only", "character", "full", ("dm", "player_b")),
         ("reveal_partial", "partial", "character_a", "partial", ("dm", "player_a")),

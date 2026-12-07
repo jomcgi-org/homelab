@@ -218,6 +218,10 @@ CASES = {
         params={"member_id": "$member.id"}, success=204
     ),
     ("GET", PREFIX + "/grants"): Case(),
+    ("GET", PREFIX + "/adventure"): Case(
+        reads={"player_a": 403, "player_b": 403, "no_character": 403},
+    ),
+    ("PUT", PREFIX + "/adventure"): Case(body={"adventure_id": "$adventure.id"}),
     ("POST", PREFIX + "/grants/bulk"): Case(
         body={
             "grants": [
@@ -381,7 +385,7 @@ def assert_inventory(app):
         f"Missing CASES: {sorted(enumerated - set(CASES))}; "
         f"stale CASES: {sorted(set(CASES) - enumerated)}"
     )
-    assert len(enumerated) == 65  # Campaign routes, including eight transcript routes.
+    assert len(enumerated) == 67  # Campaign routes, including eight transcript routes.
     capability_routes = set()
     for context in iter_route_contexts(app.routes):
         if not CAPABILITY_SHAPE.match(context.path):

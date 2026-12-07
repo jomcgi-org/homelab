@@ -6,6 +6,7 @@
  */
 import type { OtherRoutes, Routes } from "./backend";
 import { characters, invitation, lobby, members } from "./fixtures";
+import { corpusRoutes } from "./fixtures/corpus";
 import { sessionRoutes } from "./fixtures/session";
 import { feedbackRoutes } from "./fixtures/feedback";
 import { handoutsRoutes } from "./fixtures/handouts";
@@ -14,6 +15,7 @@ import { joinOther } from "./fixtures/join";
 import { journalRoutes } from "./fixtures/journal";
 import { knowledgeRoutes } from "./fixtures/knowledge";
 import { notesRoutes } from "./fixtures/notes";
+import { prepRoutes } from "./fixtures/prep";
 import { platformOther } from "./fixtures/platform";
 import { sheetsRoutes } from "./fixtures/sheets";
 import { turnsRoutes } from "./fixtures/turns";
@@ -26,6 +28,7 @@ export const world: Routes = {
     { ...invitation, invitee_email: "wren@example.test" },
   ],
   "GET /campaigns/{campaign_id}/join-links": { status: 503 },
+  ...corpusRoutes,
   ...sessionRoutes,
   ...feedbackRoutes,
   ...handoutsRoutes,
@@ -33,6 +36,7 @@ export const world: Routes = {
   ...journalRoutes,
   ...knowledgeRoutes,
   ...notesRoutes,
+  ...prepRoutes,
   ...sheetsRoutes,
   ...turnsRoutes,
 };

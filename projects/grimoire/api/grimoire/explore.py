@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_, union_all
 from sqlmodel import Session, select
 
 from grimoire import library, public
@@ -67,13 +67,13 @@ def _book_roster(book_id: str):
     )
 
 
-def scope_entity_ids(session: Session, scope: str, lens: str) -> set[str]:
-    """Resolve the node set for a (scope, lens) pair.
+def scope_query(session: Session, scope: str, lens: str):
+    """``select(Entity.id)`` for a (scope, lens) pair, or None for an empty set.
 
     ``scope`` is ``"everything"``, ``"adventure:{id}"``, or ``"book:{id}"``.
     Every branch ANDs in ``Entity.is_global`` and ``lens_predicate(lens)`` on
     top of whatever roster restriction the scope implies, so a private
-    (campaign-only) entity can never leak into a public EXPLORE graph even if
+    (campaign-only) entity can never leak into an EXPLORE graph even if
     it happens to be in an adventure's or book's chunk range.
 
     The adventure roster is NOT hand-rolled here: it reuses
@@ -86,25 +86,95 @@ def scope_entity_ids(session: Session, scope: str, lens: str) -> set[str]:
         adventure_id = scope.split(":", 1)[1]
         adventure = library.adventure_entities(session, adventure_id)
         if adventure is None:
-            return set()
+            return None
         roster_ids = {e["id"] for e in adventure["entities"]}
         if not roster_ids:
-            return set()
-        query = select(Entity.id).where(
+            return None
+        return select(Entity.id).where(
             Entity.id.in_(roster_ids), Entity.is_global, lens_predicate(lens)
         )
-    elif scope.startswith("book:"):
+    if scope.startswith("book:"):
         book_id = scope.split(":", 1)[1]
-        query = select(Entity.id).where(
+        return select(Entity.id).where(
             Entity.id.in_(_book_roster(book_id)),
             Entity.is_global,
             lens_predicate(lens),
         )
-    else:
-        # "everything" (or any other unrecognized scope): no roster
-        # restriction, just is_global + lens.
-        query = select(Entity.id).where(Entity.is_global, lens_predicate(lens))
+    # "everything" (or any other unrecognized scope): no roster
+    # restriction, just is_global + lens.
+    return select(Entity.id).where(Entity.is_global, lens_predicate(lens))
+
+
+def scope_entity_ids(session: Session, scope: str, lens: str) -> set[str]:
+    """Resolve the node set for a (scope, lens) pair; see ``scope_query``."""
+    query = scope_query(session, scope, lens)
+    if query is None:
+        return set()
     return set(session.exec(query).all())
+
+
+# The most nodes one scope graph returns. A force layout in the browser stays
+# readable and smooth up to about this many nodes.
+DEFAULT_SCOPE_NODES = 80
+MAX_SCOPE_NODES = 200
+
+
+def scope_subgraph(
+    session: Session,
+    scope: str = "everything",
+    lens: str = "world",
+    limit: int = DEFAULT_SCOPE_NODES,
+) -> dict[str, Any]:
+    """The best-connected entities of a (scope, lens) slice and their edges.
+
+    Ranks the slice by relationship degree over the whole corpus, keeps the
+    first ``limit`` nodes, and returns every edge whose two ends are both
+    kept. ``total`` is the size of the whole slice, so a client can say how
+    many nodes it does not show. Every node is ``is_global`` (scope_query).
+    """
+    limit = max(1, min(limit, MAX_SCOPE_NODES))
+    query = scope_query(session, scope, lens)
+    if query is None:
+        return {"nodes": [], "edges": [], "total": 0}
+    in_scope = query.subquery()
+    endpoints = union_all(
+        select(Relationship.from_entity_id.label("entity_id")),
+        select(Relationship.to_entity_id.label("entity_id")),
+    ).subquery()
+    degrees = (
+        select(endpoints.c.entity_id, func.count().label("degree"))
+        .group_by(endpoints.c.entity_id)
+        .subquery()
+    )
+    degree = func.coalesce(degrees.c.degree, 0)
+    entities = session.exec(
+        select(Entity)
+        .join(in_scope, in_scope.c.id == Entity.id)
+        .outerjoin(degrees, degrees.c.entity_id == Entity.id)
+        .order_by(degree.desc(), Entity.name, Entity.id)
+        .limit(limit)
+    ).all()
+    total = session.exec(select(func.count()).select_from(in_scope)).one()
+    kept = {e.id for e in entities}
+    edges = (
+        session.exec(
+            select(Relationship).where(
+                Relationship.from_entity_id.in_(kept),
+                Relationship.to_entity_id.in_(kept),
+            )
+        ).all()
+        if kept
+        else []
+    )
+    return {
+        "nodes": public.entity_cards(session, list(entities)),
+        "edges": [
+            {"from": r.from_entity_id, "to": r.to_entity_id, "rel_type": r.rel_type}
+            for r in edges
+            if r.from_entity_id != r.to_entity_id
+        ],
+        "total": total,
+    }
 
 
 _LENS_NAMES = ("world", "story", "quests", "rules")

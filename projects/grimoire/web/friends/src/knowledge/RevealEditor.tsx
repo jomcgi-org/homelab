@@ -154,7 +154,11 @@ interface EntityRevealProps {
   characters: RevealCharacter[];
 }
 
-function EntityReveal({ campaignId, entity, characters }: EntityRevealProps) {
+export function EntityReveal({
+  campaignId,
+  entity,
+  characters,
+}: EntityRevealProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [draft, setDraft] = useState<ScopeDraft>(emptyDraft);
   const [silent, setSilent] = useState(false);

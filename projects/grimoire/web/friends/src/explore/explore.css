@@ -1,0 +1,74 @@
+/*
+ * The corpus explorer. The graph is ink on the page ground: colour marks only
+ * the focused entity, as docs/visuals.md asks.
+ */
+.corpus-graph {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  overflow: hidden;
+}
+
+.corpus-graph svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.corpus-graph-edges line {
+  stroke: var(--color-border-emphasized);
+  stroke-width: 1;
+}
+
+.corpus-graph-node {
+  cursor: pointer;
+}
+
+.corpus-graph-node circle {
+  fill: var(--color-text-secondary);
+}
+
+.corpus-graph-node .corpus-graph-hit {
+  fill: transparent;
+}
+
+.corpus-graph-node[data-focus] circle:not(.corpus-graph-hit) {
+  fill: var(--color-accent);
+}
+
+.corpus-graph-node:hover circle:not(.corpus-graph-hit) {
+  fill: var(--color-text-primary);
+}
+
+.corpus-graph-label {
+  fill: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  paint-order: stroke;
+  stroke: var(--color-background-surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.corpus-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-container);
+}
+
+.corpus-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.corpus-section[data-depth="1"] {
+  padding-inline-start: var(--spacing-4);
+}
+
+.corpus-section[data-depth="2"],
+.corpus-section[data-depth="3"] {
+  padding-inline-start: var(--spacing-8);
+}
