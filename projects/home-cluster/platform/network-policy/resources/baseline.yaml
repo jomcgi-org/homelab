@@ -15,6 +15,10 @@ spec:
   enableDefaultDeny:
     ingress: true
     egress: true
+  # An ingress entry enables isolation. The none entity matches no peer,
+  # so workload policies can still admit their named peers.
+  ingressDeny:
+    - fromEntities: [none]
   egress:
     - toEndpoints:
         - matchLabels:
