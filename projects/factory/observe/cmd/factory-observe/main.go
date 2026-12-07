@@ -231,6 +231,7 @@ func registerRepository(ctx context.Context, mux *http.ServeMux, reader *observe
 			return err
 		}
 		go repoVerifier.Run(ctx)
+		mux.Handle("/tool-guidance/mcp", &observe.Handler{Reader: reader, Verifier: repoVerifier, Log: log, GuidanceOnly: true})
 		mux.Handle("/repository/mcp", &observe.Handler{Reader: reader, Verifier: repoVerifier, Log: log, Limits: repoLimits, NamespaceLimits: namespaceLimits})
 	}
 	return nil

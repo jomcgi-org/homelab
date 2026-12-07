@@ -56,6 +56,7 @@ type Handler struct {
 	// An atespace not in Limits gets every tool.
 	Limits          map[string][]string
 	NamespaceLimits map[string]Namespaces
+	GuidanceOnly    bool
 }
 
 // RepositoryReads gives operational tools and namespace bounds to one repository actor.
@@ -123,6 +124,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	if h.GuidanceOnly && !h.activeGuidanceSession(r.Context(), id) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
 		h.write(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{codeInvalidRequest, "request too large"}})
@@ -152,6 +157,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.write(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: result})
+}
+
+func (h *Handler) activeGuidanceSession(ctx context.Context, id actorjwt.Identity) bool {
+	if id.Atespace != "factory-r-homelab-review" || id.SessionID() == "" || h.Reader.DB == nil {
+		return false
+	}
+	var active bool
+	err := h.Reader.DB.QueryRowContext(ctx, "SELECT public.active_tool_guidance_session($1)", id.SessionID()).Scan(&active)
+	return err == nil && active
 }
 
 func (h *Handler) dispatch(ctx context.Context, id actorjwt.Identity, req request) (any, *rpcError) {
@@ -205,10 +219,14 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 		err error
 	)
 	reader := h.Reader
+	if h.GuidanceOnly {
+		scoped := *reader
+		scoped.mandolineUsage = true
+		reader = &scoped
+	}
 	if allowed, limited := h.NamespaceLimits[id.Atespace]; limited {
 		scoped := *reader
 		scoped.restricted = true
-		scoped.mandolineUsage = id.Atespace == "factory-r-homelab-review"
 		scoped.Namespaces = Namespaces{}
 		for ns := range allowed {
 			if reader.Namespaces[ns] {
@@ -443,6 +461,9 @@ func AtespaceLimits(ciLog, factory []string) map[string][]string {
 
 // allowed reports whether Limits lets an atespace's actors use a tool.
 func (h *Handler) allowed(atespace, tool string) bool {
+	if h.GuidanceOnly {
+		return tool == "metrics"
+	}
 	limit, ok := h.Limits[atespace]
 	if !ok {
 		return true
@@ -471,9 +492,9 @@ func (h *Handler) tools(atespace string) []Tool {
 		default:
 			if _, scoped := h.NamespaceLimits[atespace]; scoped && t.Name == "metrics" {
 				t.Description = "Query kube_pod_info for the allowed pod namespaces, at one time or over a range."
-				if atespace == "factory-r-homelab-review" {
-					t.Description += " For weekly Mandoline counts, supply factory_mandoline_calls_total, factory_mandoline_empty_results_total or factory_mandoline_scoped_calls_total as an instant query."
-				}
+			}
+			if h.GuidanceOnly {
+				t.Description = "Read current seven-day Mandoline usage counts by counter name."
 			}
 			if _, scoped := h.NamespaceLimits[atespace]; scoped && t.Name == "logs" {
 				t.Description = "Read log counts for a pod or selector. Select container connector in namespace factory to read recognized operational messages. Use since and tail to bound the window. Text search is unavailable."

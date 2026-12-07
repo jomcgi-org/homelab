@@ -20,6 +20,20 @@ spec:
         key: token
 ---
 apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: guidance-metrics
+  namespace: {{ $ns }}
+  labels:
+    kagent.dev/discovery: disabled
+spec:
+  description: Weekly Mandoline usage for the active guidance session
+  url: {{ printf "http://factory-observe.%s.svc.%s:8080/tool-guidance/mcp" .Values.discord.bridge.namespace .Values.clusterDomain | quote }}
+  protocol: STREAMABLE_HTTP
+  actorJwt:
+    audiences: [factory-observe-repository]
+---
+apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
 metadata:
   name: tool-guidance
@@ -37,7 +51,7 @@ spec:
       systemPrompt: {{ .Values.agents.planner.systemPrompt | quote }}
       tools:
         - mcp:
-            server: {kind: RemoteMCPServer, name: observe}
+            server: {kind: RemoteMCPServer, name: guidance-metrics}
             tools: [metrics]
         - mcp:
             server: {kind: RemoteMCPServer, name: guidance-memory}

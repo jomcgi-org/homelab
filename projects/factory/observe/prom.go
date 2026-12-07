@@ -114,8 +114,11 @@ func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (Met
 	if q == "" || len(q) > MaxQuery {
 		return MetricsResult{}, &ParamError{"query", fmt.Sprintf("one PromQL expression of 1 to %d characters", MaxQuery)}
 	}
-	if usage := weeklyUsageQuery(q); r.restricted && r.mandolineUsage && usage != "" && a.Range == "" {
-		q = usage
+	if r.mandolineUsage {
+		q = weeklyUsageQuery(q)
+		if q == "" || a.Time != "" || a.Range != "" || a.Step != "" {
+			return MetricsResult{}, &ParamError{"query", "supply a weekly Mandoline counter without time, range or step"}
+		}
 	} else if r.restricted {
 		// kube_pod_info labels the pod namespace. Application series label the controller namespace.
 		if q != "kube_pod_info" || len(r.Namespaces) == 0 {
