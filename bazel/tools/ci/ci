@@ -98,16 +98,6 @@ code_changed() {
 # --config so PATH prettier loads the plugin the same way the Bazel binary does.
 PRETTIER_CONFIG="${PRETTIER_CONFIG:-bazel/tools/format/prettier.config.cjs}"
 cmd_lint() {
-	python3 ./bazel/tools/format/invariants/check_invariants.py --records-only || return 1
-	local -a changed_paths
-	local snapshot
-	snapshot="$(mktemp)" || return 1
-	if ! changed_files_z ACMRD --no-renames >"$snapshot"; then
-		rm -f "$snapshot"
-		return 1
-	fi
-	mapfile -d '' -t changed_paths <"$snapshot"
-	rm -f "$snapshot"
 	if [[ "${CI_REQUIRE_COMPLETE:-}" == 1 ]]; then
 		git rev-parse --verify "$BASE_REF^{commit}" >/dev/null
 		git merge-base HEAD "$BASE_REF" >/dev/null
@@ -119,6 +109,16 @@ cmd_lint() {
 			}
 		done
 	fi
+	python3 ./bazel/tools/format/invariants/check_invariants.py --records-only || return 1
+	local -a changed_paths
+	local snapshot
+	snapshot="$(mktemp)" || return 1
+	if ! changed_files_z ACMRD --no-renames >"$snapshot"; then
+		rm -f "$snapshot"
+		return 1
+	fi
+	mapfile -d '' -t changed_paths <"$snapshot"
+	rm -f "$snapshot"
 	python3 bazel/tools/format/document_bundles/check_bundles.py || return 1
 	local -A packages=()
 	local dir
