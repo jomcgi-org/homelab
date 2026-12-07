@@ -1860,12 +1860,15 @@ def test_codex_trial_stays_with_one_coding_binding() -> None:
             "repositories[0].harnessImage=",
         ]
     )
-    trial_namespaces = [
-        doc["metadata"]["namespace"]
+    trial_harnesses = sorted(
+        (doc["metadata"]["namespace"], doc["metadata"]["name"])
         for doc in docs
         if doc["kind"] == "Harness" and "workload" in doc["spec"]
+    )
+    assert trial_harnesses == [
+        ("factory-r-homelab", "codex"),
+        ("factory-r-homelab", "factory-agents"),
     ]
-    assert trial_namespaces == ["factory-r-homelab"]
 
 
 def test_reviewer_trace_endpoint_configures_export_and_gateway_egress() -> None:
@@ -2139,11 +2142,26 @@ def test_shared_push_binding_matches_reviewed_discovery():
         if meta.get("namespace") != "factory-r-homelab":
             continue
         if doc["kind"] == "Agent":
-            shared = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"]
-            for ref in ("harnessRef", "egressPolicyRefs"):
-                assert doc["spec"][ref] == shared[ref]
+            ns = meta["namespace"]
+            shared = _in(docs, "Agent", ns, "homelab-codex")["spec"]
+            staged = meta["name"] == "factory-agents" or meta["name"].startswith(
+                "factory-agents-"
+            )
+            expected = "factory-agents" if staged else "codex"
+            assert doc["spec"]["harnessRef"] == {"name": expected}
+            assert doc["spec"]["egressPolicyRefs"] == shared["egressPolicyRefs"]
+        if (doc["kind"], meta["name"]) == ("Harness", "factory-agents"):
+            original = _in(docs, "Harness", meta["namespace"], "codex")["spec"]
+            assert doc["spec"] == {
+                **original,
+                "substrate": {
+                    **original["substrate"],
+                    "workerPoolRef": {"name": "factory-agents"},
+                },
+            }
         if doc["kind"] == "Agent" or (doc["kind"], meta["name"]) in {
             ("Harness", "codex"),
+            ("Harness", "factory-agents"),
             ("EgressPolicy", "github-git"),
         }:
             assert meta["annotations"]["argocd.argoproj.io/sync-wave"] == "2"
