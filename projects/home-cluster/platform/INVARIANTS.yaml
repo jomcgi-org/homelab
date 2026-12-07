@@ -7,7 +7,7 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/baseline.yaml
   test: //projects/home-cluster/platform/network-policy:baseline_policy_test
-  state: unproven
+  state: live
 - id: PLAT-2
   statement: Every route on the edge Gateway requires requester authentication except for the sign-in
     flow, the approved public Scotland forecast and astronomy endpoints, and the approved GitHub

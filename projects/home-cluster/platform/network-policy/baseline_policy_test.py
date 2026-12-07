@@ -62,11 +62,6 @@ def check_ingress(spec):
             assert peer.get("matchLabels")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=MissingIngressRule,
-    reason="The baseline lacks an ingress entry in Cilium default enforcement mode",
-)
 def test_baseline_bidirectional_isolation():
     policy = yaml.safe_load((RESOURCES / "baseline.yaml").read_text())
     check_egress(policy)
