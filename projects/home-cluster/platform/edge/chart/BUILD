@@ -42,9 +42,14 @@ argocd_app(
 py_test(
     name = "edge_test",
     srcs = ["edge_test.py"],
+    args = [
+        "$(rootpath edge_test.py)",
+        "$(rootpath //projects/home-cluster/platform/edge-admission/resources:route_hostnames_test.py)",
+    ],
     data = [
         ":chart",
         "//projects/home-cluster/platform/edge-admission/resources:policies.yaml",
+        "//projects/home-cluster/platform/edge-admission/resources:route_hostnames_test.py",
         "//projects/home-cluster/platform/edge-tunnel/resources:route.yaml",
         "//projects/home-cluster/platform/factory-edge/resources:cloudflared-pdb.yaml",
         "//projects/home-cluster/platform/grafana/resources:runbooks-route.yaml",
@@ -60,13 +65,5 @@ py_test(
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
-    ],
-)
-
-test_suite(
-    name = "route_attachment_test",
-    tests = [
-        ":edge_test",
-        "//projects/home-cluster/platform/edge-admission/resources:route_hostnames_test",
     ],
 )
