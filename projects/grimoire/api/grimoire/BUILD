@@ -598,6 +598,7 @@ py_test(
     )
     for name in [
         "aliases_test",
+        "campaign_adventure_test",
         "character_assignment_test",
         "entities_test",
         "feedback_test",
