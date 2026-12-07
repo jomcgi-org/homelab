@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -286,7 +287,32 @@ func run(log *slog.Logger) error {
 		// Apart from /metrics: the network policy admits only the connector.
 		internal := http.NewServeMux()
 		internal.Handle(review.GoalReasonsPath, review.GoalReasonsHandler(eng))
-		internal.HandleFunc("GET "+review.QueuePath, eng.ServeQueue)
+		queue := eng.ServeQueue
+		if peers := os.Getenv("FACTORY_REVIEWER_QUEUE_PEERS"); peers != "" {
+			mux := http.NewServeMux()
+			pod, err := os.Hostname()
+			if err != nil {
+				return err
+			}
+			mux.HandleFunc("GET "+review.QueuePath, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Reviewer-Pod", pod)
+				eng.ServeQueue(w, r)
+			})
+			listener, err := net.Listen("tcp", ":"+peerQueuePort)
+			if err != nil {
+				return err
+			}
+			server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+			go func() {
+				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Error("peer queue listener", "error", err)
+					stop()
+				}
+			}()
+			defer server.Close()
+			queue = sharedQueue(peers)
+		}
+		internal.HandleFunc("GET "+review.QueuePath, queue)
 		goal := &http.Server{Addr: cfg.GoalReasonsAddr, Handler: internal, ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			if err := goal.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

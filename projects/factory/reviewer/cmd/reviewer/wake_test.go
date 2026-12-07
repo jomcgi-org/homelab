@@ -433,3 +433,13 @@ func TestClaimSurvivesContentionAndEndsWithBackend(t *testing.T) {
 	}
 	release()
 }
+
+func TestQueueAcrossReplicas(t *testing.T) {
+	active := review.ActiveReview{Repository: "org/repo", PullRequest: 7, Head: "aaa"}
+	stale := review.QueueEntry{Repository: "org/repo", PullRequest: 7, Head: "aaa"}
+	waiting := review.QueueEntry{Repository: "org/repo", PullRequest: 8, Head: "bbb", Position: 1}
+	q := combineQueues([]review.QueueSnapshot{{Active: []review.ActiveReview{active}, Capacity: 2}, {Waiting: []review.QueueEntry{stale, waiting}, Capacity: 2}})
+	if q.Capacity != 4 || q.InFlight != 1 || q.Active[0] != active || len(q.Waiting) != 1 || q.Waiting[0].PullRequest != 8 || q.Waiting[0].Position != 0 || q.Complete {
+		t.Fatalf("combined queue: %+v", q)
+	}
+}

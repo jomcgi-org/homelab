@@ -3,8 +3,10 @@ package review
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/connector/pgtest"
 )
 
 func withComments(h *harness) {
@@ -1449,5 +1452,113 @@ func TestThreadResolutionRecoversInsideItsTries(t *testing.T) {
 	poll(run)
 	if writer.calls != 2 {
 		t.Fatalf("calls = %d, want one failure and one success", writer.calls)
+	}
+}
+
+func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+
+func TestQueuedCommentLosesClaimBeforeWrite(t *testing.T) {
+	h := newPR7Harness(t)
+	withComments(h)
+	comments := &blockedCommentLookup{Comments: h.comments(), started: make(chan struct{}), release: make(chan struct{})}
+	h.cfg.Comments = comments
+	e := h.engine()
+	live, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.ClaimSession = live
+	held := make(chan struct{})
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	owner, err := db.Conn(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	var pid int
+	if err := owner.QueryRowContext(live, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	e.ClaimPR = func(ctx context.Context, _ string, number int, _ string) (func(), bool) {
+		var ok bool
+		if err := owner.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", number).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return func() { close(held) }, ok
+	}
+	e.VerifyClaimSession = owner.PingContext
+	h.gh.addCheck(shaA, e.cfg.CheckName, testAppID, ConclusionSuccess)
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA, BaseRef: "main"}
+	b := &e.cfg.Bindings[0]
+	run, err := e.reviewCheck(live, b, shaA)
+	if err != nil || run == nil {
+		t.Fatal("missing check")
+	}
+	e.noteHeads(b, []github.PullRequest{pr}, true)
+	e.queueMirror(live, b, pr, run, &CommentUpdate{Verdict: VerdictApproved})
+	unblock := sync.OnceFunc(func() { close(comments.release) })
+	defer unblock()
+	select {
+	case <-comments.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued lookup did not start")
+	}
+	select {
+	case <-held:
+		t.Fatal("claim released before lookup")
+	default:
+	}
+	// Terminate the session while lookup holds the writer. No heartbeat has
+	// cancelled live: dispatch itself must detect that a peer can now claim.
+	var ended bool
+	if err := db.QueryRowContext(live, "SELECT pg_terminate_backend($1, 5000)", pid).Scan(&ended); err != nil || !ended {
+		t.Fatalf("terminate: %v %v", ended, err)
+	}
+	var takeover bool
+	if err := db.QueryRowContext(live, "SELECT pg_try_advisory_xact_lock(7)").Scan(&takeover); err != nil || !takeover {
+		t.Fatalf("takeover: %v %v", takeover, err)
+	}
+
+	unblock()
+	e.Wait()
+	select {
+	case <-held:
+	default:
+		t.Fatal("queued claim was retained")
+	}
+	if n := len(h.gh.ownComments(7)); n != 0 {
+		t.Fatalf("created %d comments after session loss", n)
+	}
+	if _, err := e.updateCheckRun(context.Background(), testRepo, run.ID, github.CheckRunWrite{}); err == nil {
+		t.Fatal("lost session permitted detached check update")
+	}
+}
+
+func TestClaimedCommentSkipsReplacedCheck(t *testing.T) {
+	h := newPR7Harness(t)
+	withComments(h)
+	e := h.engine()
+	ctx := context.Background()
+	b := &e.cfg.Bindings[0]
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+	h.gh.addCheck(shaA, e.cfg.CheckName, testAppID, ConclusionSuccess)
+	old, err := e.reviewCheck(ctx, b, shaA)
+	if err != nil || old == nil {
+		t.Fatal("missing old check")
+	}
+	h.gh.addCheck(shaA, e.cfg.CheckName, testAppID, ConclusionFailure)
+	released := make(chan struct{})
+	e.ClaimPR = func(context.Context, string, int, string) (func(), bool) { return func() { close(released) }, true }
+	e.queueMirror(ctx, b, pr, old, &CommentUpdate{Verdict: VerdictApproved})
+	e.Wait()
+	select {
+	case <-released:
+	default:
+		t.Fatal("comment claim leaked")
+	}
+	if len(h.gh.ownComments(7)) != 0 {
+		t.Fatal("posted verdict from a replaced check")
 	}
 }

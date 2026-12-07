@@ -335,6 +335,9 @@ type Config struct {
 
 // Engine runs the reviewer.
 type Engine struct {
+	// ClaimSession stays live until the pinned backend disconnects or polling stops.
+	ClaimSession       context.Context
+	VerifyClaimSession func(context.Context) error
 	// ClaimPR is installed before polling when consuming shared database facts.
 	ClaimPR    func(context.Context, string, int, string) (release func(), acquired bool)
 	rolePolicy fs.FS
@@ -702,6 +705,51 @@ type cleanupCheck struct {
 type candidate struct {
 	pr  github.PullRequest
 	run *github.CheckRun
+}
+
+func (e *Engine) commentContext(ctx context.Context) context.Context {
+	if e.ClaimSession != nil {
+		return e.ClaimSession
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// Check the same pinned backend immediately before dispatch. A worker stopping
+// a superseded head can outlive its own context, but cannot outlive this session.
+func (e *Engine) writeContext(ctx context.Context) (context.Context, func(), error) {
+	if e.ClaimSession == nil || ctx.Err() != nil {
+		return ctx, func() {}, ctx.Err()
+	}
+	write, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(e.ClaimSession, cancel)
+	done := func() { stop(); cancel() }
+	if err := e.ClaimSession.Err(); err != nil {
+		done()
+		return write, done, err
+	}
+	if err := e.VerifyClaimSession(write); err != nil {
+		done()
+		return write, done, err
+	}
+	return write, done, write.Err()
+}
+
+func (e *Engine) createCheckRun(ctx context.Context, repo string, w github.CheckRunWrite) (*github.CheckRun, error) {
+	ctx, done, err := e.writeContext(ctx)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.CreateCheckRun(ctx, repo, w)
+}
+
+func (e *Engine) updateCheckRun(ctx context.Context, repo string, id int64, w github.CheckRunWrite) (*github.CheckRun, error) {
+	ctx, done, err := e.writeContext(ctx)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	return e.gh.UpdateCheckRun(ctx, repo, id, w)
 }
 
 func (e *Engine) claim(ctx context.Context, b *Binding, number int, head string) (func(), bool) {
@@ -1909,7 +1957,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		if usage != nil {
 			st.Trace = newTraceState(root, pr.Number)
 		}
-		created, err := e.gh.CreateCheckRun(ctx, b.repo(), github.CheckRunWrite{
+		created, err := e.createCheckRun(ctx, b.repo(), github.CheckRunWrite{
 			Name: e.cfg.CheckName, HeadSHA: pr.HeadSHA, ExternalID: MessageID(b.repo(), pr.Number, pr.HeadSHA),
 			Status: "in_progress", StartedAt: &now,
 			Output: &github.CheckRunOutput{
@@ -1944,7 +1992,7 @@ func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, r
 		}
 		if changed {
 			st.Gate = gate
-			updated, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{Output: &github.CheckRunOutput{
+			updated, err := e.updateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{Output: &github.CheckRunOutput{
 				Title: "Recovering review context", Summary: keepEnqueueHistory(progressSummary(b, gate, RecordedTask(run.Summary), ""), run), Text: encodeState(st),
 			}})
 			if err != nil {
@@ -3887,7 +3935,7 @@ func (e *Engine) recordProgress(ctx context.Context, b *Binding, run *github.Che
 	if !rec.QuotaSince.IsZero() && run.Title == title && run.Summary == summary && previousText == run.Text {
 		return
 	}
-	_, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
+	_, err := e.updateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
 		ExternalID: run.ExternalID,
 		Output:     &github.CheckRunOutput{Title: title, Summary: summary, Text: run.Text},
 	})
@@ -4015,6 +4063,11 @@ func (e *Engine) stop(ctx context.Context, b *Binding, pr github.PullRequest, ru
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	l.InfoContext(cctx, "review cancelled", "task", taskID, "reason", cause.Error())
+	cctx, done, err := e.writeContext(cctx)
+	defer done()
+	if err != nil {
+		return
+	}
 	e.cancelTask(cctx, b, taskID, l)
 	e.complete(cctx, b, run, Outcome{Conclusion: ConclusionCancelled, Output: github.CheckRunOutput{
 		Title:   "Review cancelled",
@@ -4122,7 +4175,7 @@ func (e *Engine) markEnqueued(ctx context.Context, b *Binding, run *github.Check
 		limit += len(commentLimitNote) + 2
 	}
 	summary := clip(run.Summary, limit) + fmt.Sprintf("\n\n%s%s at %s.", enqueuedMarker, what, e.cfg.Now().UTC().Format(time.RFC3339))
-	_, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
+	_, err := e.updateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
 		Output: &github.CheckRunOutput{Title: run.Title, Summary: summary, Text: run.Text},
 	})
 	if err != nil {

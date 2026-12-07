@@ -4,6 +4,7 @@ go_library(
     name = "reviewer_lib",
     srcs = [
         "main.go",
+        "queue.go",
         "wake.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/cmd/reviewer",

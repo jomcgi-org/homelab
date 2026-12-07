@@ -118,6 +118,7 @@ go_test(
         "//projects/factory/harness/codex:factory-model",
         "//projects/factory/harness/codex:model-server",
         "@everystate_linux_amd64//:everystate",
+        "@postgres_test//:postgres",
     ],
     embed = [":review"],
     env = {
@@ -140,6 +141,7 @@ go_test(
         "//projects/factory/connector/itsaplan",
         "//projects/factory/connector/itsaplan/criteria/criteriatest",
         "//projects/factory/connector/kagent",
+        "//projects/factory/connector/pgtest",
         "//projects/factory/connector/provenance",
         "//projects/factory/reviewer/config",
         "//projects/factory/reviewer/metrics",

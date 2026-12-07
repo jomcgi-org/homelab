@@ -579,7 +579,7 @@ func (e *Engine) lookupComment(ctx context.Context, b *Binding, pr github.PullRe
 	if cur, ok := e.comments[key]; ok && e.ClaimPR == nil {
 		return cur
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), github.CommentLookupTimeout)
+	ctx, cancel := context.WithTimeout(e.commentContext(ctx), github.CommentLookupTimeout)
 	defer cancel()
 	found, complete, err := e.findComment(ctx, b, pr.Number)
 	cur := &commentState{comment: found, complete: complete, err: err}
@@ -637,7 +637,7 @@ func (e *Engine) noteCommentLimit(ctx context.Context, b *Binding, run *github.C
 		return
 	}
 	summary := run.Summary + "\n\n" + commentLimitNote
-	_, err := e.gh.UpdateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
+	_, err := e.updateCheckRun(ctx, b.repo(), run.ID, github.CheckRunWrite{
 		Output: &github.CheckRunOutput{Title: run.Title, Summary: summary, Text: run.Text},
 	})
 	if err != nil {
@@ -725,7 +725,7 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 	write := func() {
 		defer release()
 		if e.ClaimPR != nil {
-			readCtx, done := context.WithTimeout(context.WithoutCancel(ctx), github.CommentLookupTimeout)
+			readCtx, done := context.WithTimeout(e.commentContext(ctx), github.CommentLookupTimeout)
 			current := e.commentCurrent(readCtx, b, pr, run, &update)
 			done()
 			if !current {
@@ -745,8 +745,8 @@ func (e *Engine) queueMirror(ctx context.Context, b *Binding, pr github.PullRequ
 			ok = e.mirror(ctx, b, pr, link, &update)
 		}
 		if w, enabled := e.cfg.Comments.(inlineWriter); enabled && len(update.pendingResolutions) > 0 {
-			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commentTimeout)
-			_, err := w.SyncInline(retryCtx, b.repo(), pr.Number, pr.HeadSHA, nil, nil, update.pendingResolutions)
+			retryCtx, cancel := context.WithTimeout(e.commentContext(ctx), commentTimeout)
+			_, err := e.syncInline(w, retryCtx, b.repo(), pr.Number, pr.HeadSHA, nil, nil, update.pendingResolutions)
 			cancel()
 			if run != nil {
 				e.resolveTried(ctx, b, pr, run.ID, err)
@@ -865,10 +865,15 @@ func (e *Engine) mirror(ctx context.Context, b *Binding, pr github.PullRequest, 
 	}
 	// The page search has its own budget. Start the write deadline only
 	// after lookup and lock acquisition, so neither can consume it.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commentTimeout)
+	ctx, cancel := context.WithTimeout(e.commentContext(ctx), commentTimeout)
 	defer cancel()
 	if cur != nil {
-		_, err := e.cfg.Comments.UpdateIssueComment(ctx, b.repo(), cur.ID, body)
+		ctx, done, err := e.writeContext(ctx)
+		defer done()
+		if err != nil {
+			return false
+		}
+		_, err = e.cfg.Comments.UpdateIssueComment(ctx, b.repo(), cur.ID, body)
 		switch {
 		case err == nil:
 			state.comment = &github.Comment{ID: cur.ID, Author: cur.Author, Body: body}
@@ -882,6 +887,11 @@ func (e *Engine) mirror(ctx context.Context, b *Binding, pr github.PullRequest, 
 		if u.Verdict == VerdictReviewing {
 			return true
 		}
+	}
+	ctx, done, err := e.writeContext(ctx)
+	defer done()
+	if err != nil {
+		return false
 	}
 	created, err := e.cfg.Comments.CreateIssueComment(ctx, b.repo(), pr.Number, body)
 	if err != nil {
@@ -1183,6 +1193,14 @@ type inlineWriter interface {
 	SyncInline(context.Context, string, int, string, []github.InlineFinding, []string, map[string]string) (map[string]int64, error)
 }
 
+func (e *Engine) syncInline(w inlineWriter, ctx context.Context, repo string, number int, head string, entries []github.InlineFinding, active []string, fixed map[string]string) (map[string]int64, error) {
+	ctx, done, err := e.writeContext(ctx)
+	defer done()
+	if err != nil {
+		return nil, err
+	}
+	return w.SyncInline(ctx, repo, number, head, entries, active, fixed)
+}
 func inlineKey(id string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(id))) }
 
 func (e *Engine) postInline(ctx context.Context, b *Binding, pr github.PullRequest, a *Assessment, in *inputs, r *Report) map[string]string {
@@ -1251,7 +1269,7 @@ func (e *Engine) postInline(ctx context.Context, b *Binding, pr github.PullReque
 	for _, key := range active {
 		delete(fixed, key)
 	}
-	links, err := writer.SyncInline(ctx, b.repo(), pr.Number, pr.HeadSHA, entries, active, fixed)
+	links, err := e.syncInline(writer, ctx, b.repo(), pr.Number, pr.HeadSHA, entries, active, fixed)
 	if err != nil {
 		e.commentFailed(ctx, e.prLog(b, pr), b, "inline", err)
 		return fixed

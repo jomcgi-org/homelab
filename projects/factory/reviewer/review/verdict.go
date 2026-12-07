@@ -820,7 +820,7 @@ func (e *Engine) complete(ctx context.Context, b *Binding, run *github.CheckRun,
 // Record verdicts only after GitHub accepts a PR check write. Merge-group
 // checks and output-only updates do not represent PR review transitions.
 func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, write github.CheckRunWrite) (*github.CheckRun, error) {
-	run, err := e.gh.CreateCheckRun(ctx, b.repo(), write)
+	run, err := e.createCheckRun(ctx, b.repo(), write)
 	if err == nil {
 		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
 	}
@@ -828,7 +828,7 @@ func (e *Engine) createReviewVerdict(ctx context.Context, b *Binding, write gith
 }
 
 func (e *Engine) updateReviewVerdict(ctx context.Context, b *Binding, id int64, write github.CheckRunWrite) (*github.CheckRun, error) {
-	run, err := e.gh.UpdateCheckRun(ctx, b.repo(), id, write)
+	run, err := e.updateCheckRun(ctx, b.repo(), id, write)
 	if err == nil {
 		e.observeReviewVerdict(ctx, b, run, write.Conclusion)
 	}
@@ -964,7 +964,7 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 			continue // posted and still passing
 		}
 		now := e.cfg.Now().UTC()
-		_, err := e.gh.CreateCheckRun(ctx, repo, github.CheckRunWrite{
+		_, err := e.createCheckRun(ctx, repo, github.CheckRunWrite{
 			Name: e.cfg.CheckName, HeadSHA: en.HeadCommit, Status: "completed", Conclusion: conclusion,
 			StartedAt: &now, CompletedAt: &now, Output: &o,
 		})

@@ -178,6 +178,10 @@ spec:
           image: {{ include "factory.reviewerImage" . | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
           env:
+            {{- if and (include "factory.goalReasons" .) $c.githubStateWakeups (eq $c.goalAudit.storage "bucket") }}
+            - name: FACTORY_REVIEWER_QUEUE_PEERS
+              value: {{ printf "%s-queue-peers" $name | quote }}
+            {{- end }}
             {{- if $c.githubStateWakeups }}
             - name: FACTORY_REVIEWER_DATABASE_URL
               valueFrom: {secretKeyRef: {name: factory-reviewer-db, key: DATABASE_URL}}
@@ -365,5 +369,46 @@ spec:
     - name: goal-reasons
       port: {{ $c.goalReasons.port }}
       targetPort: goal-reasons
+{{- end }}
+{{- if and (include "factory.goalReasons" .) $c.githubStateWakeups (eq $c.goalAudit.storage "bucket") }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-queue-peers
+  namespace: {{ $ns }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "factory.reviewerSelector" . | nindent 4 }}
+  ports:
+    - name: queue
+      port: 8097
+      targetPort: 8097
+{{- if .Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-queue-peers
+  namespace: {{ $ns }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "factory.reviewerSelector" . | nindent 6 }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "factory.reviewerSelector" . | nindent 12 }}
+      toPorts: [{ports: [{port: "8097", protocol: TCP}]}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            {{- include "factory.reviewerSelector" . | nindent 12 }}
+      toPorts: [{ports: [{port: "8097", protocol: TCP}]}]
+{{- end }}
 {{- end }}
 {{- end }}

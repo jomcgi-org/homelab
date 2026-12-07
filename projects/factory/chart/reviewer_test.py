@@ -2416,3 +2416,27 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
                     f"json:factoryRun.catalog.{_REVIEW_NS}={override}",
                 ]
             )
+
+
+def test_queue_peer_service_exposes_only_local_snapshots() -> None:
+    docs = _render(["reviewer.goalReasons.enabled=true"])
+    peers = _in(docs, "Service", "factory", "factory-reviewer-queue-peers")["spec"]
+    assert peers["clusterIP"] == "None"
+    assert peers["ports"] == [{"name": "queue", "port": 8097, "targetPort": 8097}]
+    policy = _in(
+        docs, "CiliumNetworkPolicy", "factory", "factory-reviewer-queue-peers"
+    )["spec"]
+    for direction, key in (("ingress", "fromEndpoints"), ("egress", "toEndpoints")):
+        assert policy[direction] == [
+            {
+                key: [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "factory",
+                            **peers["selector"],
+                        }
+                    }
+                ],
+                "toPorts": [{"ports": [{"port": "8097", "protocol": "TCP"}]}],
+            }
+        ]

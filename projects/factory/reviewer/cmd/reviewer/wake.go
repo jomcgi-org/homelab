@@ -480,6 +480,16 @@ func runGitHubState(ctx context.Context, dsn string, eng *review.Engine, poll ti
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET tcp_keepalives_idle = %d; SET tcp_keepalives_interval = %d; SET tcp_keepalives_count = 2", seconds, seconds)); err != nil {
 		return errors.New("configure reviewer claim session")
 	}
+	eng.ClaimSession = ctx
+	eng.VerifyClaimSession = func(_ context.Context) error {
+		probe, done := context.WithTimeout(ctx, 5*time.Second)
+		defer done()
+		if err := conn.PingContext(probe); err != nil {
+			cancel()
+			return err
+		}
+		return nil
+	}
 	claims := pgClaims{conn, cancel, log}
 	// A worker can be cancelled while retaining a claim for its comment.
 	// Only failure of the shared session should stop all workers.
