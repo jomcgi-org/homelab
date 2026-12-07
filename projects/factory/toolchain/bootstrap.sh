@@ -20,7 +20,7 @@ TOOLS_TMPDIR="/var/tmp/homelab-sandbox-$(id -u)"
 mkdir -p -m 0700 "$TOOLS_TMPDIR"
 export TMPDIR="$TOOLS_TMPDIR"
 fingerprint="$(cat "$SCRIPT_DIR/bootstrap.sh" "$SCRIPT_DIR/install.py" \
-	"$SCRIPT_DIR"/browser/*.sha256 "$SCRIPT_DIR"/browser/*.json "$REPO_ROOT/bazel/tools/tools.lock.json" "$REPO_ROOT/package.json" \
+	"$REPO_ROOT/MODULE.bazel" "$SCRIPT_DIR"/browser/*.sha256 "$SCRIPT_DIR"/browser/*.json "$REPO_ROOT/bazel/tools/tools.lock.json" "$REPO_ROOT/package.json" \
 	"$REPO_ROOT/projects/jomcgi-site/web/package.json" | sha256sum)"
 TOOLS_ROOT="$TOOLS_BASE/${fingerprint%% *}"
 
@@ -30,6 +30,7 @@ smoke() {
 		"$root/bin/$tool" --version >/dev/null || return 1
 	done
 	"$root/bin/helm" version --short >/dev/null || return 1
+	"$root/bin/go" version >/dev/null || return 1
 	"$root/bin/crane" version >/dev/null || return 1
 	"$root/bin/astryx" --version >/dev/null || return 1
 	"$root/bin/grep" --version >/dev/null || return 1
@@ -85,6 +86,17 @@ exec "$(cd "$(dirname "$0")" && pwd)/python3" -m pytest "$@"
 WRAPPER
 	chmod 0755 "$stage/bin/pytest"
 	PATH="$stage/bin:$PATH" "$stage/bin/python3" "$SCRIPT_DIR/install.py" "$REPO_ROOT" "$stage"
+	# Reuse the Linux amd64 SDK archive pinned for the audit sandbox.
+	go_url="$(sed -n 's/^    go_url = "\([^"]*\)",$/\1/p' "$REPO_ROOT/MODULE.bazel")"
+	go_sha256="$(sed -n 's/^    go_sha256 = "\([0-9a-f]*\)",$/\1/p' "$REPO_ROOT/MODULE.bazel")"
+	if ! wget -q -O "$stage/go.tar.gz" "$go_url"; then
+		echo "SDK download failed; retry bootstrap after download access is available" >&2
+		exit 1
+	fi
+	(cd "$stage" && printf '%s  go.tar.gz\n' "$go_sha256" | sha256sum -c -)
+	tar -xzf "$stage/go.tar.gz" -C "$stage"
+	rm "$stage/go.tar.gz"
+	ln -s ../go/bin/go "$stage/bin/go"
 	smoke "$stage"
 	touch "$stage/.complete"
 	# A failed refresh never becomes the active cache. Each actor has its own
@@ -98,6 +110,7 @@ fi
 # Keep PATH expansion for the shell that sources env.sh.
 # shellcheck disable=SC2016 # Expand PATH when the caller sources env.sh.
 printf 'export PATH=%q:"$PATH"\n' "$TOOLS_ROOT/bin:$REPO_ROOT/bazel/tools/ci" >"$TOOLS_BASE/env.sh"
+printf 'export FACTORY_SANDBOX_GO=true\n' >>"$TOOLS_BASE/env.sh"
 printf 'export TMPDIR=%q\n' "$TOOLS_TMPDIR" >>"$TOOLS_BASE/env.sh"
 echo "Local tools ready. Source $TOOLS_BASE/env.sh in each shell."
 echo "Run ci lint, ci regen, ci ratchet and scoped helm/pytest checks; PR CI runs remote tests."

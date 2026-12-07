@@ -1298,6 +1298,10 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
         {"origin": "https://registry.npmjs.org"},
         {"origin": "https://pypi.org"},
         {"origin": "https://files.pythonhosted.org"},
+        {"origin": "https://dl.google.com"},
+        {"origin": "https://proxy.golang.org"},
+        {"origin": "https://sum.golang.org"},
+        {"origin": "https://storage.googleapis.com"},
     ]
     agent = _in(docs, "Agent", ns, "homelab-codex")["spec"]
     assert agent["egressPolicyRefs"] == [
@@ -1306,6 +1310,7 @@ def test_toolchain_is_opt_in_and_grants_only_public_download_origins(
     ]
     prompt = agent["template"]["inline"]["systemPrompt"]
     assert "bash projects/factory/toolchain/bootstrap.sh" in prompt
+    assert "ci lint runs go build and go vet" in prompt
     assert (
         "Run ci lint and ci regen, commit, then run\nci ratchet before pushing"
         in prompt

@@ -4,6 +4,7 @@ In every subsequent command shell, source:
   source "${XDG_CACHE_HOME:-$HOME/.cache}/homelab-sandbox-tools/env.sh"
 This installs helm, crane, buildifier, gofumpt, prettier with the Svelte
 plugin, ruff, shfmt, shellcheck, Node 22, pnpm, Python, pytest and GNU grep.
+ci lint runs go build and go vet on packages with changed Go files.
 The checkout provides ci. Run ci lint and ci regen, commit, then run
 ci ratchet before pushing: it checks your commits, invariant markers and
 the public content scan that pr-checks runs. Also run helm template and

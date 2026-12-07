@@ -303,6 +303,73 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	grep -F "Adding a new commit leaves the original title in history." "$TMP/title-check"
 )
 
+# Exercise lint through its normal entry point with hermetic tool doubles.
+(
+	cd "$FAKE_ROOT"
+	export CI_BASE_REF=HEAD
+	python3() { :; }
+	ruff() { :; }
+	gofumpt() { :; }
+	prettier() { :; }
+	shfmt() { :; }
+	go() {
+		if [[ "$1" == list ]]; then
+			[[ ! -f a.go ]] || echo yes
+			return 0
+		fi
+		echo "${PWD##*/} $*" >>"$TMP/go-checks"
+		[[ "$1" != "${fail_command:-}" ]]
+	}
+	export TMP
+	export -f python3 ruff gofumpt prettier shfmt go
+	"$CI" lint
+	[[ ! -e "$TMP/go-checks" ]]
+	mkdir pkg
+	touch 'pkg/only"change.go'
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg test -c -o /dev/null .\npkg vet .' ]]
+	(
+		unset -f go
+		mkdir "$TMP/core-bin"
+		for tool in bash env git sort mktemp rm; do
+			ln -s "$(command -v "$tool")" "$TMP/core-bin/$tool"
+		done
+		export XDG_CACHE_HOME="$TMP/developer-cache"
+		mkdir -p "$XDG_CACHE_HOME/homelab-tools-v2/usr/bin"
+		unset FACTORY_SANDBOX_GO
+		if PATH="$TMP/core-bin" FACTORY_SANDBOX_GO=false "$CI" lint; then exit 1; fi
+		PATH="$TMP/core-bin" "$CI" lint >"$TMP/deferred"
+		grep -Fq 'Go build and vet deferred' "$TMP/deferred"
+	)
+	rm 'pkg/only"change.go' "$TMP/go-checks"
+	touch pkg/a.go pkg/b.go
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg build -o /dev/null .\npkg vet .' ]]
+	for fail_command in build vet; do
+		export fail_command
+		if "$CI" lint; then exit 1; fi
+	done
+	unset fail_command
+	touch pkg/a_test.go
+	git add pkg
+	git commit -qm 'fixture package'
+	mkdir moved
+	git mv pkg/b.go moved/a.go
+	: >"$TMP/go-checks"
+	"$CI" lint
+	for dir in moved pkg; do
+		grep -Fxq "$dir build -o /dev/null ." "$TMP/go-checks"
+		grep -Fxq "$dir vet ." "$TMP/go-checks"
+	done
+	git mv moved/a.go pkg/b.go
+	rm pkg/a.go pkg/b.go
+	: >"$TMP/go-checks"
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg test -c -o /dev/null .\npkg vet .' ]]
+	rm -r pkg
+)
+pass "lint_changed_go_packages"
+
 # Execute the workflow's pre-query image-index preparation against a fake
 # generator. The read-only heads must never regenerate indexes, and a normal
 # PR must reach it before the first Bazel graph query.
@@ -361,10 +428,10 @@ elif [[ "$1" == "merge-base" ]]; then
 	[[ "${FAIL_MERGE_BASE:-0}" == 0 ]] || exit 1
 	echo resolved-merge-base
 elif [[ "$1" == "diff" ]]; then
-	printf '%s\n' "${CI_CHANGED_FILE:-}"
+	[[ -z "${CI_CHANGED_FILE:-}" ]] || printf '%s\0' "$CI_CHANGED_FILE"
 	for arg in "$@"; do
 		if [[ "$arg" == --diff-filter=*D* ]]; then
-			printf '%s\n' "${CI_DELETED_FILE:-}"
+			[[ -z "${CI_DELETED_FILE:-}" ]] || printf '%s\0' "$CI_DELETED_FILE"
 		fi
 	done
 fi
@@ -394,7 +461,7 @@ chmod +x "$STUB_BIN/python3"
 REGEN_BIN="$TMP/regen-bin"
 HELM_BIN="$TMP/helm-bin"
 mkdir -p "$REGEN_BIN" "$HELM_BIN" "$FAKE_ROOT/bazel/tools/format"
-for tool in bash sed sort; do
+for tool in bash sed sort tr; do
 	ln -s "$(command -v "$tool")" "$REGEN_BIN/$tool"
 done
 ln -s "$STUB_BIN/git" "$REGEN_BIN/git"
