@@ -1128,6 +1128,10 @@ func TestAgentRowWindow(t *testing.T) {
 			}
 			w := rowWindow{gh: h, policyHead: "main-tip", b: &Binding{Owner: "owner", Repo: "repo", BaseBranch: "main"}, now: merged.Add(tc.age)}
 			exempt := w.exception(context.Background(), "INVARIANTS.yaml", "base")
+			edited := strings.Replace(windowRow, "A request completes.", "A request can time out.", 1)
+			if gated := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), []byte(edited), true, nil, exempt); gated != tc.gated {
+				t.Fatalf("in-place statement edit gated = %v, want %v", gated, tc.gated)
+			}
 			got := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), []byte("invariants: []"), true, nil, exempt)
 			if deleted := weakensInvariants("INVARIANTS.yaml", []byte(windowRow), nil, false, nil, exempt); deleted != tc.gated {
 				t.Fatalf("file deletion gated = %v, want %v", deleted, tc.gated)
