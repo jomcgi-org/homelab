@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,18 +71,7 @@ func TestAcquisitionErrorWithdrawsStandbyReadiness(t *testing.T) {
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
-func TestStartupFailureBeforeHandoff(t *testing.T) {
-	st, err := store.Open(pgtest.NewDB(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.DB.Close()
-	old, err := st.TryAcquireWriter(context.Background(), "old")
-	if err != nil || old == nil {
-		t.Fatalf("old writer: %v", err)
-	}
-	defer old.Release()
-	const base = `
+const startupConfig = `
 coordinator: {key: coordinator, apiKeyFile: /missing/coordinator}
 agents: [{key: coder, apiKeyFile: /missing/coder}]
 bindings:
@@ -94,6 +85,73 @@ bindings:
     agents: [coder]
     runtime: {model: test-model, reasoningEffort: high, arm: control}
 `
+
+func TestRunStopsAfterMountedRouteReplacement(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte(startupConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_CONNECTOR_CONFIG", path)
+	t.Setenv("FACTORY_CONNECTOR_METRICS_ADDR", "127.0.0.1:0")
+	// A missing local socket holds startup in its cancellable migration retry.
+	t.Setenv("FACTORY_CONNECTOR_DATABASE_URL", "host="+dir+" dbname=factory sslmode=disable")
+	t.Setenv("FACTORY_CONNECTOR_ITSAPLAN_URL", "http://localhost")
+	t.Setenv("FACTORY_CONNECTOR_KAGENT_URL", "http://localhost")
+	t.Setenv("FACTORY_CONNECTOR_KAGENT_GRPC", "localhost:8083")
+	t.Setenv("FACTORY_CONNECTOR_KAGENT_AUTHORITY", "test")
+	started := make(chan struct{}, 1)
+	log := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.MessageKey && a.Value.String() == "migrations failed; retrying" {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+			}
+			return a
+		},
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = run(ctx, log)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatalf("connector stopped before replacement: %v", runErr)
+	case <-ctx.Done():
+		t.Fatal("connector did not reach migration retry")
+	}
+	next := strings.Replace(startupConfig, "kagentAgent: coder", "kagentAgent: factory-agents", 1)
+	if err := os.WriteFile(path+".new", []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if ctx.Err() != nil || !errors.Is(runErr, context.Canceled) {
+		t.Fatalf("mounted route replacement: run returned %v, parent context %v", runErr, ctx.Err())
+	}
+}
+
+func TestStartupFailureBeforeHandoff(t *testing.T) {
+	st, err := store.Open(pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	old, err := st.TryAcquireWriter(context.Background(), "old")
+	if err != nil || old == nil {
+		t.Fatalf("old writer: %v", err)
+	}
+	defer old.Release()
+
 	for _, tc := range []struct{ name, extra, want string }{
 		{"binding", "    maxEngineeringRetries: -1", "maxEngineeringRetries"},
 		{"schedule", "plannerSchedules:\n  - {name: audit, namespace: audit:check, issueTitle: audit, instructions: check, minInterval: 1h, cooldown: 1h, perRun: 1, maxPerDay: 2147483648, maxPerWeek: 1, maxDelegatedPerDay: 1}", "integer range"},
@@ -115,7 +173,7 @@ bindings:
 			var ready readiness
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			f, err := config.Parse([]byte(base + tc.extra))
+			f, err := config.Parse([]byte(startupConfig + tc.extra))
 			if err == nil {
 				cfg := &config.Config{File: *f, KagentGRPCTarget: "localhost:8083"}
 				err = superviseWriter(ctx, slog.Default(), 0, func(cursor digestCursor) error {
