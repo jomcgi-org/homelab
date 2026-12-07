@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -46,7 +47,7 @@ func TestCountsAValidEventFromEitherHeader(t *testing.T) {
 			t.Fatalf("%v: %d", headers, code)
 		}
 	}
-	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "find", "empty_result", "go")); got != 2 {
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "find", "empty_result")); got != 2 {
 		t.Fatalf("calls %v", got)
 	}
 	if got := testutil.ToFloat64(m.EmptyResults.WithLabelValues("reviewer", "find", "go")); got != 2 {
@@ -82,8 +83,8 @@ func TestRejectsWithoutCounting(t *testing.T) {
 			t.Errorf("%s: got %d, want %d", c.name, code, c.code)
 		}
 	}
-	if n := testutil.CollectAndCount(m.Calls); n != 0 {
-		t.Fatalf("a rejected event was counted: %d series", n)
+	if got := total(t, m.Calls); got != 0 {
+		t.Fatalf("a rejected event was counted: %v calls", got)
 	}
 	for _, reason := range rejectReasons {
 		if reason == "busy" {
@@ -121,11 +122,11 @@ func TestRoleComesFromTheVerifiedAtespace(t *testing.T) {
 	if code := post(t, h, http.MethodPost, event, map[string]string{"Authorization": "Bearer good-jwt"}); code != http.StatusNoContent {
 		t.Fatal(code)
 	}
-	if got := testutil.ToFloat64(m.Calls.WithLabelValues("coder", "find", "empty_result", "go")); got != 1 {
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("coder", "find", "empty_result")); got != 1 {
 		t.Fatalf("coder calls %v", got)
 	}
-	if n := testutil.CollectAndCount(m.Calls); n != 1 {
-		t.Fatalf("series %d", n)
+	if got := total(t, m.Calls); got != 1 {
+		t.Fatalf("calls %v", got)
 	}
 }
 
@@ -140,14 +141,14 @@ func TestCountsWarningsApartFromOutcome(t *testing.T) {
 			t.Fatalf("%s: %d", body, code)
 		}
 	}
-	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "find", "ok", "none")); got != 2 {
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "find", "ok")); got != 2 {
 		t.Fatalf("ok calls %v", got)
 	}
 	if got := testutil.ToFloat64(m.Warnings.WithLabelValues("reviewer", "find")); got != 2 {
 		t.Fatalf("warnings %v", got)
 	}
-	if n := testutil.CollectAndCount(m.Calls); n != 1 {
-		t.Fatalf("parse_warning still counted as an outcome: %d series", n)
+	if got := total(t, m.Calls); got != 2 {
+		t.Fatalf("parse_warning still counted as an outcome: %v calls", got)
 	}
 }
 
@@ -187,5 +188,42 @@ func TestCountsDistinctActiveActorsAndScopedCalls(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(m.ScopedCalls.WithLabelValues("coder", "find")); got != 2 {
 		t.Fatalf("scoped calls = %v, want 2", got)
+	}
+}
+
+// total sums every series of a counter family.
+func total(t *testing.T, c prometheus.Collector) float64 {
+	t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(c)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum float64
+	for _, f := range families {
+		for _, m := range f.GetMetric() {
+			sum += m.GetCounter().GetValue()
+		}
+	}
+	return sum
+}
+
+func TestRatioSeriesStartAtZero(t *testing.T) {
+	m := NewMetrics()
+	// increase() needs a 0 sample before the first call, so a ratio's
+	// numerator and denominator lose no call (scoped find share read 140%).
+	want := len(telemetry.Roles) * len(telemetry.Subcommands) * (len(telemetry.Outcomes) - 1)
+	if n := testutil.CollectAndCount(m.Calls); n != want {
+		t.Fatalf("calls series %d, want %d", n, want)
+	}
+	if n := testutil.CollectAndCount(m.ScopedCalls); n != len(telemetry.Roles)*len(telemetry.Subcommands) {
+		t.Fatalf("scoped series %d", n)
+	}
+	if n := testutil.CollectAndCount(m.ActiveActors); n != len(telemetry.Roles) {
+		t.Fatalf("active actor series %d", n)
+	}
+	if got := total(t, m.Calls) + total(t, m.ScopedCalls) + total(t, m.ActiveActors); got != 0 {
+		t.Fatalf("pre-created series hold %v", got)
 	}
 }

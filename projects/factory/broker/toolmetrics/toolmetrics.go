@@ -40,8 +40,8 @@ type Metrics struct {
 func NewMetrics() *Metrics {
 	m := &Metrics{
 		Calls: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "factory_mandoline_calls_total", Help: "Agents' Mandoline calls by role, subcommand, outcome and target language.",
-		}, []string{"role", "subcommand", "outcome", "lang"}),
+			Name: "factory_mandoline_calls_total", Help: "Agents' Mandoline calls by role, subcommand and outcome.",
+		}, []string{"role", "subcommand", "outcome"}),
 		Duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "factory_mandoline_duration_seconds", Help: "Mandoline call wall-clock time.",
 			// 125 sits just above the wrapper's 120 s limit, so timeouts land
@@ -71,8 +71,26 @@ func NewMetrics() *Metrics {
 	for _, reason := range rejectReasons {
 		m.Rejected.WithLabelValues(reason)
 	}
+	// The dashboard divides increase() of these counters. increase() reads
+	// a series' first sample as its start, so a series born at 1 loses that
+	// call; a ratio of series with different lifetimes then drifts, and
+	// can pass 100%. Every series therefore starts at 0, before any call.
+	for _, role := range telemetry.Roles {
+		m.ActiveActors.WithLabelValues(role)
+		for _, sub := range telemetry.Subcommands {
+			m.ScopedCalls.WithLabelValues(role, sub)
+			for _, outcome := range telemetry.Outcomes {
+				if outcome != legacyWarningOutcome {
+					m.Calls.WithLabelValues(role, sub, outcome)
+				}
+			}
+		}
+	}
 	return m
 }
+
+// legacyWarningOutcome is counted as "ok" with Warning set.
+const legacyWarningOutcome = "parse_warning"
 
 var rejectReasons = []string{"method", "token", "busy", "actor", "body", "enum"}
 
@@ -209,10 +227,10 @@ func Handler(verifier Verifier, m *Metrics, roleOf func(atespace string) string)
 				e.Role = role
 			}
 		}
-		if e.Outcome == "parse_warning" { // a legacy wrapper's warned success
+		if e.Outcome == legacyWarningOutcome { // a legacy wrapper's warned success
 			e.Outcome, e.Warning = "ok", true
 		}
-		m.Calls.WithLabelValues(e.Role, e.Subcommand, e.Outcome, e.Lang).Inc()
+		m.Calls.WithLabelValues(e.Role, e.Subcommand, e.Outcome).Inc()
 		if seen.mark(id.Atespace, id.ActorName, time.Now()) {
 			m.ActiveActors.WithLabelValues(e.Role).Inc()
 		}
