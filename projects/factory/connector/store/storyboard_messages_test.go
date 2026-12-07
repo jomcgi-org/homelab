@@ -282,11 +282,11 @@ func TestStoryboardReviews(t *testing.T) {
 	at := time.Date(2026, 11, 2, 13, 0, 0, 0, time.UTC)
 	for issue, id := range prs {
 		head := fmt.Sprintf("head-%d", issue)
-		if err := st.SetPolled(ctx, id, head, "open", "", "", "", fmt.Sprintf("Title %d", issue), false, at); err != nil {
+		if err := st.SetPolled(ctx, id, head, "open", "", "", "", fmt.Sprintf("Title %d", issue), false, at, nil); err != nil {
 			t.Fatal(err)
 		}
 		// A poll without a title keeps the recorded one.
-		if err := st.SetPolled(ctx, id, head, "open", "", "", "", "", false, at); err != nil {
+		if err := st.SetPolled(ctx, id, head, "open", "", "", "", "", false, at, nil); err != nil {
 			t.Fatal(err)
 		}
 		for i, conclusion := range []string{"failure", "success"} {
