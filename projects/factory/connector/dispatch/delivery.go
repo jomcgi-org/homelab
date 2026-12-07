@@ -584,6 +584,12 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 			}
 			delegate := activationDelegate(project, wi.AgentKey)
 			if a.ActivationVerdict == "" && wi.ReviewRounds == 0 && wi.ReviewRounds < b.Review.roundCap(wi) {
+				switch issueState(issue, project.Columns) {
+				case "canceled":
+					return nil, e.stopWork(ctx, wi, "the activation follow-up was canceled")
+				case "completed":
+					return nil, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
+				}
 				if !inProject(issue, b.ItsaplanProject) || delegate == "" || activationDelegateID(issue) != delegate || activationTakenOver(issue, delegate) {
 					return nil, e.st.MarkSynced(ctx, e.st.DB, wi.ID, a.ID)
 				}

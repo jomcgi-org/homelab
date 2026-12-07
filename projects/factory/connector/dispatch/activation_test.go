@@ -1774,7 +1774,7 @@ func TestVerifiedActivationFollowupHumanTakeover(t *testing.T) {
 }
 
 func TestActivationReminderReconciliation(t *testing.T) {
-	for _, scenario := range []string{"takeover", "canceled reminder", "completed child"} {
+	for _, scenario := range []string{"takeover", "canceled reminder", "completed child", "completed before admission", "canceled before admission", "completed during reminder"} {
 		t.Run(scenario, func(t *testing.T) {
 			v := newDeliveryEnv(t)
 			v.cfg.Bindings[0].HumanGateAssignee = "joe"
@@ -1790,7 +1790,35 @@ func TestActivationReminderReconciliation(t *testing.T) {
 				child.AssigneeUserID = "human-user"
 				child.DelegateUserID = nil
 			}
+			terminalColumn := int64(0)
+			switch scenario {
+			case "completed before admission":
+				terminalColumn = 3
+			case "canceled before admission":
+				terminalColumn = 4
+			}
+			if terminalColumn != 0 {
+				branch := v.work(1001).Branch
+				v.gh.beforeCompare = func(head string) {
+					if head == branch {
+						v.its.moveTo(1001, terminalColumn, "")
+					}
+				}
+			}
 			v.poll()
+			if terminalColumn != 0 {
+				work := v.work(1001)
+				if child.ColumnID != terminalColumn || len(v.kg.Sends()) != before || work.ReviewRounds != 0 {
+					t.Fatal("terminal child admitted a reminder")
+				}
+				if terminalColumn == 4 && work.State != store.WorkStopped {
+					t.Fatal("canceled child did not stop work")
+				}
+				if terminalColumn == 3 && (work.State == store.WorkStopped || work.SyncedAttemptID != v.latest(2).ID) {
+					t.Fatal("completed child did not settle the original turn")
+				}
+				return
+			}
 			if scenario == "takeover" {
 				if len(v.kg.Sends()) != before || child.AssigneeUserID != "human-user" || child.DelegateUserID != nil {
 					t.Fatal("reminder overrode tracker takeover")
@@ -1799,6 +1827,16 @@ func TestActivationReminderReconciliation(t *testing.T) {
 			}
 			if len(v.kg.Sends()) != before+1 {
 				t.Fatal("expected a reminder")
+			}
+			if scenario == "completed during reminder" {
+				task := v.kg.lastTask()
+				v.its.moveTo(1001, 3, "")
+				v.poll()
+				v.poll()
+				if v.kg.state(task) != kagent.StateCanceled || v.work(1001).State == store.WorkStopped || v.its.issues[101].ColumnID != 3 {
+					t.Fatal("heartbeat did not cancel the running reminder and preserve parent completion")
+				}
+				return
 			}
 			if scenario == "completed child" {
 				v.poll() // Heartbeat while the child still wants the reminder.

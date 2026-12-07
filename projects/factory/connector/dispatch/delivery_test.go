@@ -39,6 +39,7 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
+	beforeCompare   func(string)
 	probeEnqueue    bool
 	mergedListing   []github.PullRequest
 	listedMergeTime time.Time
@@ -485,6 +486,9 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
+	if g.beforeCompare != nil {
+		g.beforeCompare(head)
+	}
 	b := g.branches[head]
 	if b == nil {
 		for _, branch := range g.branches {
