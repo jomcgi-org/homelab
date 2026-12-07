@@ -83,7 +83,7 @@ def test_rendered_api_ports(release, chart):
 def test_argocd_dns_matches_only_declared_destinations():
     policies = PLATFORM / "network-policy/resources/argocd.yaml"
     for policy in yaml.safe_load_all(policies.read_text()):
-        egress = policy["spec"]["egress"]
+        egress = policy["spec"].get("egress", [])
         declared = [fqdn for rule in egress for fqdn in rule.get("toFQDNs", [])]
         if declared:
             entries = [

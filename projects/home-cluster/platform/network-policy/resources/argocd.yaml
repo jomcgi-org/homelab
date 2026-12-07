@@ -1,6 +1,5 @@
 # invariant: PLAT-7
-# ArgoCD components talk freely among themselves; outside the namespace they
-# reach only the API server and the Git and chart sources this cluster syncs.
+# Namespace-local egress remains available to all Argo CD components.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -8,9 +7,6 @@ metadata:
   namespace: argocd
 spec:
   endpointSelector: {}
-  ingress:
-    - fromEndpoints:
-        - {}
   egress:
     - toEndpoints:
         - {}
@@ -18,6 +14,68 @@ spec:
       toPorts:
         - ports:
             - port: "6443"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: argocd-internal
+  namespace: argocd
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values: [argocd-redis, argocd-repo-server]
+  ingress:
+    - fromEndpoints:
+        - {}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: redis-clients
+  namespace: argocd
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-redis
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - argocd-application-controller
+                - argocd-repo-server
+                - argocd-server
+      toPorts:
+        - ports:
+            - port: "6379"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: repo-server-clients
+  namespace: argocd
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-repo-server
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values:
+                - argocd-application-controller
+                - argocd-applicationset-controller
+                - argocd-notifications-controller
+                - argocd-server
+      toPorts:
+        - ports:
+            - port: "8081"
               protocol: TCP
 ---
 apiVersion: cilium.io/v2
