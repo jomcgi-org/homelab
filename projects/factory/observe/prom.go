@@ -96,6 +96,17 @@ type MetricsResult struct {
 	Truncated  bool     `json:"truncated,omitempty"`
 }
 
+// weeklyUsageQuery projects enum-labelled counters into a fixed seven-day aggregate.
+func weeklyUsageQuery(name string) string {
+	switch name {
+	case "factory_mandoline_calls_total":
+		return "sum by (subcommand, outcome) (increase(factory_mandoline_calls_total[7d])) > 0"
+	case "factory_mandoline_empty_results_total", "factory_mandoline_scoped_calls_total":
+		return "sum by (subcommand) (increase(" + name + "[7d])) > 0"
+	}
+	return ""
+}
+
 // Metrics runs one PromQL query: instant, or over range ending now (or at
 // time) with step.
 func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (MetricsResult, error) {
@@ -103,7 +114,9 @@ func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (Met
 	if q == "" || len(q) > MaxQuery {
 		return MetricsResult{}, &ParamError{"query", fmt.Sprintf("one PromQL expression of 1 to %d characters", MaxQuery)}
 	}
-	if r.restricted {
+	if usage := weeklyUsageQuery(q); r.restricted && r.mandolineUsage && usage != "" && a.Range == "" {
+		q = usage
+	} else if r.restricted {
 		// kube_pod_info labels the pod namespace. Application series label the controller namespace.
 		if q != "kube_pod_info" || len(r.Namespaces) == 0 {
 			return MetricsResult{}, &ParamError{"query", "supply kube_pod_info for the allowed namespaces"}

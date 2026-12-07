@@ -208,6 +208,7 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	if allowed, limited := h.NamespaceLimits[id.Atespace]; limited {
 		scoped := *reader
 		scoped.restricted = true
+		scoped.mandolineUsage = id.Atespace == "factory-r-homelab-review"
 		scoped.Namespaces = Namespaces{}
 		for ns := range allowed {
 			if reader.Namespaces[ns] {
@@ -470,6 +471,9 @@ func (h *Handler) tools(atespace string) []Tool {
 		default:
 			if _, scoped := h.NamespaceLimits[atespace]; scoped && t.Name == "metrics" {
 				t.Description = "Query kube_pod_info for the allowed pod namespaces, at one time or over a range."
+				if atespace == "factory-r-homelab-review" {
+					t.Description += " For weekly Mandoline counts, supply factory_mandoline_calls_total, factory_mandoline_empty_results_total or factory_mandoline_scoped_calls_total as an instant query."
+				}
 			}
 			if _, scoped := h.NamespaceLimits[atespace]; scoped && t.Name == "logs" {
 				t.Description = "Read log counts for a pod or selector. Select container connector in namespace factory to read recognized operational messages. Use since and tail to bound the window. Text search is unavailable."

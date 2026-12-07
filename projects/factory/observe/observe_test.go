@@ -609,3 +609,28 @@ func TestRepositoryLogSummary(t *testing.T) {
 		t.Fatal("text search allowed")
 	}
 }
+
+func TestWeeklyUsageMetricsBoundary(t *testing.T) {
+	r, api := newReader(t, map[string]string{
+		"/api/v1/query": `{"status":"success","data":{"resultType":"vector","result":[]}}`,
+	})
+	r.restricted = true
+	args := MetricsArgs{Query: "factory_mandoline_calls_total"}
+	if _, err := r.Metrics(context.Background(), args, time.Now()); err == nil {
+		t.Fatal("ordinary repository reader queried usage")
+	}
+	r.mandolineUsage = true
+	for _, query := range []string{args.Query, "factory_mandoline_scoped_calls_total", "factory_mandoline_empty_results_total"} {
+		if _, err := r.Metrics(context.Background(), MetricsArgs{Query: query}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{"up", args.Query + " or up"} {
+		if _, err := r.Metrics(context.Background(), MetricsArgs{Query: query}, time.Now()); err == nil {
+			t.Fatalf("accepted arbitrary query %q", query)
+		}
+	}
+	if len(api.paths) != 3 {
+		t.Fatal(api.paths)
+	}
+}

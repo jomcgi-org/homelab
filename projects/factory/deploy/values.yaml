@@ -474,6 +474,9 @@ connector:
   # The Fable Agent (fable below) runs the fable schedule's sessions
   # (HOME-1459).
   plannerAgents:
+    tool-guidance:
+      kagentNamespace: factory-r-homelab-review
+      kagentAgent: tool-guidance
     memory-audit:
       kagentNamespace: factory-memory-audit
       kagentAgent: homelab-planner

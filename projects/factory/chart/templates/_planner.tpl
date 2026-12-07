@@ -1,8 +1,14 @@
+{{- define "factory.toolGuidanceEnabled" -}}
+{{- if and .Values.planner.enabled .Values.reviewer.enabled .Values.observe.enabled .Values.discord.bridge.enabled (index (.Values.observe.repositoryReads | default dict) "homelab") (hasKey (.Values.connector.plannerAgents | default dict) "tool-guidance") -}}true{{- end -}}
+{{- end -}}
 {{/* Keep the audit cron inside the chart version that supplies its Agent. */}}
 {{- define "factory.plannerSchedules" -}}
 {{- $jobs := .Values.connector.plannerSchedules | default list -}}
 {{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" -}}
 {{- $jobs = concat $jobs (.Files.Get "files/memory-audit.yaml" | fromYamlArray) -}}
+{{- end -}}
+{{- if include "factory.toolGuidanceEnabled" . -}}
+{{- $jobs = concat $jobs (.Files.Get "files/tool-guidance.yaml" | fromYamlArray) -}}
 {{- end -}}
 {{- toJson $jobs -}}
 {{- end -}}

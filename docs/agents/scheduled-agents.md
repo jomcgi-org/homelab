@@ -616,3 +616,9 @@ urgent-drift destination; accept or revise the 10-point pilot allocation and
 overnight window. Select any extra live metadata access explicitly, especially
 App/ruleset administration reads. After the pilot, choose which additional
 jobs justify implementation. This docs PR approves none of those deployments.
+
+## Weekly Mandoline guidance
+
+`tool-guidance` runs Wednesdays at 04:35 UTC. It can propose one backlog
+issue to edit the Mandoline prompt when seven days of metrics and recalled
+lessons show the same pattern in at least five calls or three lessons.
