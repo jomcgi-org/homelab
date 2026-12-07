@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -1567,9 +1569,17 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 			if done := v.work(1001).State == store.WorkDone; done != (tc.verdict == "verified") {
 				t.Fatalf("follow-up work done = %v", done)
 			}
+			if tc.verdict != "" && testutil.ToFloat64(v.m.ActivationVerdicts.WithLabelValues(tc.verdict)) != 1 {
+				t.Fatalf("expected one dispatched verdict for %q", tc.verdict)
+			}
 			if tc.verdict != "" && tc.verdict != "verified" {
 				if v.work(1001).State == store.WorkStopped {
 					t.Fatal("handoff stopped the follow-up work item")
+				}
+				var attempts int
+				key := fmt.Sprintf("activation/handoff/%d/%d", v.work(1001).ID, v.latest(2).ID)
+				if err := v.st.DB.QueryRowContext(v.ctx, "SELECT attempts FROM delivery_read WHERE message_id=$1 AND operation='activation/handoff' AND resource='1001'", key).Scan(&attempts); err != nil || attempts != 1 {
+					t.Fatalf("handoff journal attempts=%d err=%v", attempts, err)
 				}
 				child := v.its.issues[1001]
 				if child.AssigneeUserID != "joe-id" || child.DelegateUserID != nil {
@@ -1587,12 +1597,13 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 					coder := "coder-user"
 					child.DelegateUserID = &coder
 					v.its.add(3, "coder", 1001, "HL-1001", "Check activation again")
+					v.its.get(3).run.Trigger = "delegation"
 					before := len(v.kg.Sends())
 					v.tick(v.e)
 					if len(v.kg.Sends()) != before+1 {
 						t.Fatal("later delegation did not start a turn")
 					}
-					if run := v.run(3); run.IssueID != 1001 || run.State != store.RunDispatched {
+					if run := v.run(3); run.Trigger != "delegation" || run.IssueID != 1001 || run.State != store.RunDispatched {
 						t.Fatalf("redelegated run has issue %d and state %q", run.IssueID, run.State)
 					}
 				}
