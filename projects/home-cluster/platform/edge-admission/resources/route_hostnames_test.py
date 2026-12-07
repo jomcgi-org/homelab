@@ -1,14 +1,31 @@
-"""Check the per-application hostname restrictions in factory-edge-routes.
-
-PLAT-3 remains unproven. The edge namespace has no general hostname allowlist,
-and the namespace attachment selector lives in the Gateway chart.
-HOME-1864 tracks the fix for edge routes that omit hostnames.
-"""
+# invariant: PLAT-3
+"""Check exact hostname restrictions in factory-edge-routes."""
 
 from pathlib import Path
 
 import pytest
 import yaml
+
+
+EDGE_HOSTNAMES = (
+    "factory.jomcgi.dev",
+    "factory-argocd.jomcgi.dev",
+    "factory-auth.jomcgi.dev",
+    "factory-trips.jomcgi.dev",
+    "factory-plan.jomcgi.dev",
+    "factory-grafana.jomcgi.dev",
+    "factory-runbooks.jomcgi.dev",
+    "factory-agents.jomcgi.dev",
+    "factory-kube.jomcgi.dev",
+    "scotland-mcp.jomcgi.dev",
+    "t3.jomcgi.dev",
+    "home.jomcgi.dev",
+    "artifact.jomcgi.dev",
+    "notes.jomcgi.dev",
+    "github-hooks.jomcgi.dev",
+    "friends.jomcgi.dev",
+    "grimoire.jomcgi.dev",
+)
 
 
 @pytest.fixture
@@ -51,6 +68,8 @@ def test_warn_only_binding_fails_enforcement(route_specs):
 @pytest.mark.parametrize(
     ("namespace", "predicate"),
     [
+        ("grimoire", "h == 'grimoire.jomcgi.dev'"),
+        ("edge", "h in [" + ", ".join(repr(h) for h in EDGE_HOSTNAMES) + "]"),
         ("factory", "h == 'factory-plan.jomcgi.dev'"),
         (
             "grafana",
