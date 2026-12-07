@@ -499,7 +499,7 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     binding = "binding:TEST_BINDING"
     fixtures = [
         {"content": "Audit eligible fact", "tags": [binding, "trust:agent"]},
-        {"content": "Audit protected fact", "tags": [binding, "trust:merged"]},
+        {"content": "Audit unbound fact", "tags": ["trust:merged"]},
     ]
     status, _, body = request(server, "POST", path, TENANT_KEY, {"items": fixtures})
     assert status == 200, body
@@ -519,31 +519,63 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
             },
         )
 
-    assert "Memory outside audit window" in json.dumps(invalidate(protected))
-    record = {"binding": binding, "reason": "stale", "memory_id": eligible}
-    assert invalidate(eligible)["result"]["structuredContent"] == record
-    for id, expected in [(eligible, "invalidated"), (protected, "valid")]:
+    def audit_page(q):
+        reply = client.call(
+            "tools/call", {"name": "list_memories", "arguments": {"q": q}}
+        )
+        block = reply["result"]["structuredContent"]["untrusted_memory"]
+        return json.loads(
+            block.removeprefix("<untrusted_memory>").removesuffix("</untrusted_memory>")
+        )
+
+    first = audit_page("sweep")
+    assert first["items"]
+    audit_page("checked:" + first["receipt"])
+    second = audit_page("sweep")
+    assert second["items"]
+    assert {i["id"] for i in first["items"]}.isdisjoint(
+        i["id"] for i in second["items"]
+    )
+    for id, tag in [(eligible, binding), (protected, "none")]:
+        record = {"binding": tag, "reason": "stale", "memory_id": id}
+        assert invalidate(id)["result"]["structuredContent"] == record
         status, _, body = request(server, "GET", path + "/" + id, TENANT_KEY)
         assert status == 200, body
         fact = json.loads(body)
-        assert fact["state"] == expected
-        if id == eligible:
-            assert json.loads(fact["invalidation_reason"]) == {
-                "source": "memory-audit",
-                **record,
-            }
-        else:
-            assert fact["invalidation_reason"] is None
+        assert fact["state"] == "invalidated"
+        assert json.loads(fact["invalidation_reason"]) == {
+            "source": "memory-audit",
+            **record,
+        }
 
     until = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     counts_path = f"/ext/connector/audit-counts?since={since}&until={until}"
     assert request(server, "GET", counts_path, SECRET_VALUES["auditor-token"])[0] == 401
     status, _, body = request(server, "GET", counts_path, SECRET_VALUES["retain-token"])
     assert status == 200, body
-    assert json.loads(body)["memoryIds"] == {binding: [eligible]}
+    assert json.loads(body)["memoryIds"] == {binding: [eligible], "none": [protected]}
     assert json.loads(body)["counts"] == {
-        "stale": 1,
+        "stale": 2,
         "injection": 0,
         "private": 0,
         "contradiction": 0,
     }
+
+
+def test_missing_repository_path_flagged_without_model():
+    code = """
+import asyncio, httpx
+from unittest.mock import AsyncMock, patch
+from bindings import flag_missing_paths
+items = [{"text": "See projects/example/old.py and projects/example/current.go.", "context": ""}]
+response = httpx.Response(200, request=httpx.Request("GET","https://example.org"),
+    json={"truncated":False,"tree":[{"path":"projects/example/current.go"}]})
+with patch.object(httpx.AsyncClient, "get", AsyncMock(return_value=response)):
+    asyncio.run(flag_missing_paths(items))
+assert items[0]["stale_paths"] == ["projects/example/old.py"]
+"""
+    subprocess.run(
+        [str(HINDSIGHT.parent / "python"), "-c", code],
+        check=True,
+        env={**deployed_env(), "PYTHONPATH": str(ROOT / "resources")},
+    )

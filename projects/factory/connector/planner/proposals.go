@@ -116,7 +116,7 @@ func AuditProposals(raw []byte, namespace, run string) ([]Proposal, int, error) 
 	qualifying := map[string][]string{}
 	seen := map[string]bool{}
 	for binding, ids := range bindings {
-		if !auditBinding.MatchString(binding) {
+		if binding != "none" && !auditBinding.MatchString(binding) {
 			return nil, 0, invalid
 		}
 		for _, id := range ids {
