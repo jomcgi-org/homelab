@@ -248,13 +248,16 @@ def review_includes(text):
             title_seen = True
             continue
         if line.startswith("Includes:"):
-            return {
-                path.strip(whitespace)
-                for path in line.removeprefix("Includes:").split(",")
-                if path.strip(whitespace)
-            }
+            # LoadRules applies maxIncludesEach before resolving or deduplicating.
+            includes = []
+            for path in line.removeprefix("Includes:").split(","):
+                if path := path.strip(whitespace):
+                    includes.append(path)
+                    if len(includes) == 10:
+                        break
+            return includes
         break
-    return set()
+    return []
 
 
 def main():
@@ -288,7 +291,9 @@ def main():
     }
     for review in reviews:
         if include not in review_includes(docs.get(review, "")):
-            errors[review].append(f"missing Includes: {include} in header before prose")
+            errors[review].append(
+                f"missing Includes: {include} in header before prose (first 10 nonempty entries)"
+            )
     exemptions = Path("bazel/tools/format/document_bundles/exemptions.txt")
     errors = list(
         report(
