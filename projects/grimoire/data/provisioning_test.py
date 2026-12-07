@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -395,6 +396,16 @@ def test_private_buckets_have_scoped_keys_and_no_public_mirror():
         assert wave(claim) <= -2
         found.add((data["secretName"], data["bucket"], data["access"]))
     assert found == CLAIMS
+    owners = json.loads(
+        (
+            REPO / "projects/home-cluster/platform/garage/resources/bucket-owners.json"
+        ).read_text()
+    )
+    for _, bucket, access in found:
+        assert owners.get(bucket, {}).get("grimoire") in (access, "readwrite"), (
+            bucket,
+            access,
+        )
     secrets = by_kind(storage, "Secret")
     assert set(secrets) == {secret for secret, _, _ in CLAIMS}
     role = by_kind(storage, "Role")["garage-init"]
