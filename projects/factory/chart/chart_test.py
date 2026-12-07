@@ -816,6 +816,9 @@ def test_claude_token_is_mounted_only_in_broker() -> None:
         "tokenFile": "/etc/factory-claude-cvp/token",
         "modelAllowlist": {
             "actor/factory-r-homelab/audit": ["claude-test-model"],
+            # The deploy values' scheduled planner and memory audit entries.
+            "actor/factory-r-homelab-planner/session-*": ["claude-opus-5-5"],
+            "actor/factory-memory-audit/session-*": ["claude-opus-5-5"],
             "actor/storyboard-agent/session-*": ["claude-sonnet-5-5"],
             # The deploy values' research explorer entry (HOME-909).
             "actor/discord-explorer/session-*": ["claude-opus-5-5"],

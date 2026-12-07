@@ -387,7 +387,11 @@ def test_mythos_is_allowlisted_for_the_audit_actor_only():
         (["intsecAudit.namespace=discord-explorer"], "audit Agent's alone"),
         (["intsecAudit.resources.cpu=2"], "runtimeDefaults"),
         (
-            ["broker.claude.enabled=false", "discord.explorer.enabled=false"],
+            [
+                "broker.claude.enabled=false",
+                "discord.explorer.enabled=false",
+                "planner.enabled=false",
+            ],
             "intsecAudit needs broker.enabled and broker.claude.enabled",
         ),
     ],

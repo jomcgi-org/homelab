@@ -713,16 +713,38 @@ def test_workers_ai_opt_in_gives_only_the_planner_the_route(on: list[dict]) -> N
 
 
 def test_deployed_planner_runs_the_mandoline_image() -> None:
-    # HOME-1460: the deploy values select the private Codex+mandoline image.
-    deployed = yaml.safe_load(_DEPLOY.read_text())["planner"]["harnessImage"]
+    # The deploy values run the scheduled planner and memory auditor on the
+    # Claude+mandoline harness image and allowlist both session actors on the
+    # broker's Claude relay.
+    deploy = yaml.safe_load(_DEPLOY.read_text())
+    planner_cfg = deploy["agents"]["planner"]
+    assert planner_cfg["harness"] == "claude"
+    model = planner_cfg["model"]
+    deployed = deploy["planner"]["harnessImage"]
     assert deployed.startswith(
-        "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:"
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:"
     )
-    docs = _helm(f"planner.harnessImage={deployed}")
-    [harness] = [
-        d for d in docs if d["kind"] == "Harness" and d["metadata"]["namespace"] == _NS
-    ]
-    assert harness["spec"]["workload"] == {"image": deployed}
+    allowlist = deploy["broker"]["claude"]["modelAllowlist"]
+    for ns in (_NS, "factory-memory-audit"):
+        assert model in allowlist[f"actor/{ns}/session-*"]
+    memory_audit = {
+        "memory-audit": deploy["connector"]["plannerAgents"]["memory-audit"]
+    }
+    docs = _helm(
+        f"agents.planner.harness={planner_cfg['harness']}",
+        f"agents.planner.model={model}",
+        "broker.claude.enabled=true",
+        f"planner.harnessImage={deployed}",
+        "connector.plannerAgents=" + json.dumps(memory_audit),
+    )
+    for ns in (_NS, "factory-memory-audit"):
+        [harness] = [
+            d
+            for d in docs
+            if d["kind"] == "Harness" and d["metadata"]["namespace"] == ns
+        ]
+        assert harness["spec"]["workload"] == {"image": deployed}
+        assert harness["spec"]["claude"] == {}
     [agent] = [
         d for d in docs if d["kind"] == "Agent" and d["metadata"]["namespace"] == _NS
     ]
