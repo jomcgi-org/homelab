@@ -77,7 +77,7 @@ def test_argocd_links_follow_alert_labels(monkeypatch):
         links = app["link_buttons"](book, params)
         assert links.count("<a ") == 1
         assert (
-            'href="https://github.com/jomcgi-org/homelab/blob/main/docs/runbooks/argocd-outofsync.md"'
+            'href="https://github.com/jomcgi-org/homelab/blob/main/docs/runbooks/argocd-outofsync.md#activation-and-rollback"'
             in links
         )
         assert "<script>" not in links

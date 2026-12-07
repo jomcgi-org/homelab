@@ -24,6 +24,9 @@ scrape_configs:
     static_configs:
       - targets: [alertmanager:9093]
 
+  - job_name: sync-healer
+    static_configs:
+      - targets: [sync-healer.argocd:9091]
   - job_name: prometheus
     static_configs:
       - targets: [localhost:9090]
