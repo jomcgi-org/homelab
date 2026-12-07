@@ -2,14 +2,14 @@
   agent: memory-audit
   namespace: homelab:memory
   ceiling: backlog
-  minInterval: 23h
-  cooldown: 24h
+  minInterval: 55m
+  cooldown: 55m
   perRun: 1
-  # A 23-hour interval permits at most two admissions per rolling day and eight per week.
-  maxPerDay: 2
-  maxPerWeek: 8
+  # Hourly sessions resume from persisted acknowledgements after a timeout.
+  maxPerDay: 25
+  maxPerWeek: 169
   maxDelegatedPerDay: 1
-  cron: "15 4 * * *"
+  cron: "15 * * * *"
   prompt: >-
     Start the rolling homelab audit. Call list_memories with q="sweep". If the response lacks a receipt, continue with the recent-page review below. When a receipt is present, review every returned sweep fact.
     Confirm each stale_paths reference describes homelab before using its absence on main as stale evidence. When paths_to_verify is present, confirm that the text refers

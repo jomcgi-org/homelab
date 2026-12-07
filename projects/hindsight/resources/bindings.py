@@ -221,14 +221,12 @@ async def flag_missing_paths(items):
 
 
 async def sweep_target(conn, facts, checks, bank, now):
-    # Reserve two days for the next daily admission and completion of its
+    # Reserve two days for catch-up admissions and completion of its
     # pages. This includes the planner's 30-minute processing budget.
     cutoff = now - timedelta(days=12)
     ordinary, catch_up = await conn.fetchrow(
-        f"""SELECT (count(*)+6)/7,
-            CASE WHEN min(coalesce(c.checked_at, f.created_at)) <= $2
-                 THEN count(*) FILTER (WHERE c.checked_at IS NULL OR c.checked_at <= $2)
-                 ELSE 0 END
+        f"""SELECT (count(*)+167)/168,
+            count(*) FILTER (WHERE coalesce(c.checked_at, f.created_at) <= $2)
             FROM {facts} f LEFT JOIN {checks} c USING (bank_id,id)
             WHERE f.bank_id=$1""",
         bank,

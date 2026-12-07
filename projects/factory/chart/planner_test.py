@@ -764,12 +764,12 @@ def test_memory_audit_schedule_uses_isolated_auditor():
         "connector.plannerSchedules=[]",
     )
     (schedule,) = _config(docs, "factory-connector")["plannerSchedules"]
-    assert schedule["cron"] == "15 4 * * *"
+    assert schedule["cron"] == "15 * * * *"
     assert (
         schedule["maxPerDay"],
         schedule["maxPerWeek"],
         schedule["maxDelegatedPerDay"],
-    ) == (2, 8, 1)
+    ) == (25, 169, 1)
     assert schedule["ceiling"] == "backlog"
     assert schedule["agent"] == "memory-audit"
     for instruction in (

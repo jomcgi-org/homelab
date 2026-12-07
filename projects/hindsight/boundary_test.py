@@ -174,6 +174,23 @@ def server(observed_retains):
         "            print(json.dumps(ctx.contents, default=str), file=out)\n"
         "        return await super().validate_retain(ctx)\n"
     )
+    # Age one real database fixture before the auditor sees it. The regular
+    # archive reader must locate it by invalidation time after the sweep.
+    with (Path(home) / "observer.py").open("a") as observer:
+        observer.write(
+            "from bindings import MemoryTools, RecallBoundary\n"
+            "class FixtureBoundary(RecallBoundary):\n"
+            "    async def audit(self, name, arguments):\n"
+            "        if name == 'list_memories' and arguments.get('q') == 'sweep':\n"
+            "            pool = await self.memory._get_pool()\n"
+            "            await pool.execute(\"UPDATE memory_units SET created_at=now()-interval '30 days' "
+            "WHERE bank_id='homelab' AND text='Audit unbound fact' AND created_at > now()-interval '1 day'\")\n"
+            "        return await super().audit(name, arguments)\n"
+            "class FixtureTools(MemoryTools):\n"
+            "    def register_tools(self, mcp, memory):\n"
+            "        mcp.add_middleware(FixtureBoundary(memory))\n"
+        )
+    env["HINDSIGHT_API_MCP_EXTENSION"] = "observer:FixtureTools"
     env["PYTHONPATH"] = f"{home}:{ROOT / 'resources'}"
     env["OBSERVED_RETAINS"] = str(observed_retains)
     env["HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION"] = "observer:Observer"
@@ -532,7 +549,7 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
     assert "Memory outside audit window" in json.dumps(invalidate(protected))
     assert "Memory outside audit window" in json.dumps(invalidate(merged))
     first = audit_page("sweep")
-    assert first["items"]
+    assert protected in {row["id"] for row in first["items"]}
     for row in first["items"]:
         assert (
             audit_page("checked:" + first["receipt"] + ":" + row["id"])["acknowledged"]
@@ -558,6 +575,10 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
         status, _, body = request(server, "GET", path + "/" + id, TENANT_KEY)
         assert status == 200, body
         fact = json.loads(body)
+        if id == protected:
+            assert (
+                datetime.now(UTC) - datetime.fromisoformat(fact["created_at"])
+            ).days >= 29
         assert fact["state"] == "invalidated"
         assert json.loads(fact["invalidation_reason"]) == {
             "source": "memory-audit",
@@ -634,7 +655,7 @@ db.execute("CREATE TABLE facts(bank_id text, id int, created_at text)")
 db.execute("CREATE TABLE checks(bank_id text, id int, checked_at text)")
 db.executemany("INSERT INTO facts VALUES ('homelab', ?, ?)",
                [(i, (now - timedelta(days=20)).isoformat()) for i in range(14)])
-# Two unchecked facts fill the ordinary 14/7 quota. The third needs
+# Two old unchecked facts are due. The third needs
 # acknowledgement before tomorrow's run has had time to finish.
 near_deadline = now - timedelta(days=13) + timedelta(minutes=1)
 db.executemany("INSERT INTO checks VALUES ('homelab', ?, ?)",
