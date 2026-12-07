@@ -4300,13 +4300,17 @@ func (e *Engine) queueToolLessons(ctx context.Context, tx *sql.Tx, repo, docPref
 	if n == 0 {
 		return nil
 	}
-	e.m.ToolLessons.WithLabelValues("parsed", "valid").Add(float64(n))
 	if repo == "" || repo != os.Getenv("FACTORY_MEMORY_REPO") {
+		e.m.ToolLessons.WithLabelValues("parsed", "valid").Add(float64(n))
 		e.m.ToolLessons.WithLabelValues("dropped", "repository").Add(float64(n))
 		return nil
 	}
 	body := field.ToolRetain(docPrefix, role, extra...)
-	return e.st.Enqueue(ctx, tx, "retain", "retain/"+docPrefix, 0, "", body)
+	added, err := e.st.EnqueueOnce(ctx, tx, "retain", "retain/"+docPrefix, 0, "", body)
+	if added {
+		e.m.ToolLessons.WithLabelValues("parsed", "valid").Add(float64(n))
+	}
+	return err
 }
 
 func (e *Engine) retainLesson(ctx context.Context, it *store.OutboxItem) error {
