@@ -167,15 +167,20 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     include = "Includes: projects/home-cluster/platform/REVIEW.md"
     assert f"projects/sample/REVIEW.md: missing {include}" in missing.stdout
     review = project / "REVIEW.md"
-    review.write_text(f"# Sample\n\nReview these rules.\n{include}\n")
-    misplaced = subprocess.run(
-        [sys.executable, str(checker)], cwd=checkout, capture_output=True, text=True
-    )
-    assert misplaced.returncode != 0
-    assert (
-        f"projects/sample/REVIEW.md: missing {include} in header before prose"
-        in misplaced.stdout
-    )
+    for content in (
+        f"# Sample\n\nReview these rules.\n{include}\n",
+        f"# Sample\r{include}\n",
+        f"\x1c{include}\n",
+    ):
+        review.write_bytes(content.encode())
+        misplaced = subprocess.run(
+            [sys.executable, str(checker)], cwd=checkout, capture_output=True, text=True
+        )
+        assert misplaced.returncode != 0
+        assert (
+            f"projects/sample/REVIEW.md: missing {include} in header before prose"
+            in misplaced.stdout
+        )
     review.write_text(
         "# Sample\n\nIncludes: other/REVIEW.md, projects/home-cluster/platform/REVIEW.md\n"
     )
