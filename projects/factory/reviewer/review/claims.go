@@ -6,9 +6,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
 )
 
 // Transaction-scoped advisory locks arbitrate acquisition. The durable deadline
@@ -36,6 +39,11 @@ func NewReplicaClaims(ctx context.Context, conn *sql.Conn, cancel context.Cancel
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS reviewer_claim (key text PRIMARY KEY, owner text NOT NULL, expires_at timestamptz NOT NULL)`); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS reviewer_check_intent (
+ token text PRIMARY KEY, repo text NOT NULL, pr bigint NOT NULL, head text NOT NULL,
+ target text NOT NULL, run_id bigint NOT NULL, UNIQUE(repo,pr), UNIQUE(repo,head))`); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM reviewer_claim WHERE expires_at <= clock_timestamp()`); err != nil {
@@ -173,13 +181,115 @@ func (p *ReplicaClaims) try(ctx context.Context, repo string, number int, head s
 	}, true
 }
 
+var checkReceiptRE = regexp.MustCompile(`\n\n<!-- factory-check-write:[0-9a-f]{32} -->`)
+
+func checkReceipt(token string) string { return "\n\n<!-- factory-check-write:" + token + " -->" }
+
+// Commit intent before sending. The receipt survives both process failure
+// and expiry of the ownership lease.
+func (p *ReplicaClaims) prepareCheck(ctx context.Context, runID int64, w *github.CheckRunWrite) (string, error) {
+	id, ok := writeClaim(ctx)
+	if !ok || w.Output == nil {
+		return "", errors.New("reviewer check write missing claim or output")
+	}
+	var random [16]byte
+	rand.Read(random[:])
+	token := fmt.Sprintf("%x", random)
+	target := w.HeadSHA
+	if target == "" {
+		target = id.Head
+	}
+	keys := claimKeys(id.Repository, id.PullRequest, id.Head)
+	// Lock the lease rows until the intent commits. A takeover must either
+	// see this intent or fence this owner before it can insert one.
+	res, err := p.conn.ExecContext(ctx, `INSERT INTO reviewer_check_intent(token,repo,pr,head,target,run_id)
+ SELECT $1,lower($2),$3,$4,$5,$6 WHERE
+ (SELECT count(*) FROM (SELECT key FROM reviewer_claim
+ WHERE key IN ($7,$8) AND owner=$9 AND expires_at>clock_timestamp() ORDER BY key FOR UPDATE) AS owned)=2
+ ON CONFLICT DO NOTHING`, token, id.Repository, id.PullRequest, id.Head, target, runID, keys[0], keys[1], p.owner)
+	if err != nil {
+		return "", err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n != 1 {
+		return "", errors.New("check write has no exclusive confirmed predecessor")
+	}
+	output := *w.Output
+	output.Summary = checkReceiptRE.ReplaceAllString(output.Summary, "") + checkReceipt(token)
+	w.Output = &output
+	return token, nil
+}
+
+func (p *ReplicaClaims) finishCheck(ctx context.Context, token string) error {
+	_, err := p.conn.ExecContext(ctx, `DELETE FROM reviewer_check_intent WHERE token=$1`, token)
+	return err
+}
+
+type pendingCheckIntent struct {
+	token, target string
+	runID         int64
+}
+
+func (e *Engine) confirmChecks(ctx context.Context, id ActiveReview) bool {
+	p := e.replicaClaims
+	rows, err := p.conn.QueryContext(ctx, `SELECT token,target,run_id FROM reviewer_check_intent WHERE repo=lower($1) AND (pr=$2 OR head=$3)`, id.Repository, id.PullRequest, id.Head)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	var pending []pendingCheckIntent
+	for rows.Next() {
+		var item pendingCheckIntent
+		if err := rows.Scan(&item.token, &item.target, &item.runID); err != nil {
+			return false
+		}
+		pending = append(pending, item)
+	}
+	if rows.Err() != nil {
+		return false
+	}
+	for _, item := range pending {
+		runs, err := e.gh.ListCheckRuns(ctx, id.Repository, item.target, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID, All: true})
+		if err != nil {
+			return false
+		}
+		confirmed := false
+		for _, r := range runs {
+			if r.AppID == e.cfg.AppID && r.Name == e.cfg.CheckName && r.HeadSHA == item.target && (item.runID == 0 || r.ID == item.runID) && strings.HasSuffix(r.Summary, checkReceipt(item.token)) {
+				confirmed = true
+				break
+			}
+		}
+		if !confirmed {
+			e.log.DebugContext(ctx, "waiting for GitHub to confirm prior check write", "repo", id.Repository, "pr", id.PullRequest, "head", item.target, "check_id", item.runID)
+			return false
+		}
+		if p.finishCheck(ctx, item.token) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // UseClaims installs the same ownership checks for poll, worker and queued writes.
 func (e *Engine) UseClaims(ctx context.Context, p *ReplicaClaims) {
+	e.replicaClaims = p
 	e.ClaimSession = ctx
 	e.ClaimWriteTimeout = p.ttl / 2
 	e.VerifyClaimSession = p.Renew
 	e.retainAmbiguousClaim = p.retainAmbiguous
 	e.ClaimPR = func(_ context.Context, repo string, number int, head string) (func(), bool) {
-		return p.try(ctx, repo, number, head)
+		release, ok := p.try(ctx, repo, number, head)
+		if !ok {
+			return nil, false
+		}
+		if !e.confirmChecks(ctx, ActiveReview{Repository: repo, PullRequest: number, Head: head}) {
+			release()
+			return nil, false
+		}
+		return release, true
 	}
 }

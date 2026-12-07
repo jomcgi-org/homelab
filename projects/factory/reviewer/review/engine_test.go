@@ -2810,6 +2810,18 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 		{State: "QUEUED", Number: 9, PRHeadSHA: "x"},
 	}
 	h.gh.mu.Unlock()
+	denied := false
+	e.ClaimPR = func(_ context.Context, repo string, number int, head string) (func(), bool) {
+		if repo == testRepo && number == 7 && head == shaA {
+			denied = true
+		}
+		return nil, false
+	}
+	e.mergeGroups(ctx, &e.cfg.Bindings[0], nil, map[int]*github.CheckRun{}, nil)
+	if !denied || h.gh.check("mg-7") != nil || h.gh.check("mg-8") != nil {
+		t.Fatal("merge-group check escaped denied PR claim")
+	}
+	e.ClaimPR = nil
 	e.Tick(ctx)
 	if c := h.gh.check("mg-7"); c == nil || c.Conclusion != ConclusionSuccess {
 		t.Fatalf("mg-7 = %+v", c)

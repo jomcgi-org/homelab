@@ -335,3 +335,27 @@ func TestFullQueueIdentifiesClaimOnlyGap(t *testing.T) {
 		t.Fatalf("claim coverage = %+v", q)
 	}
 }
+
+func TestUnreadSharedHeadDoesNotCertifyPeerGap(t *testing.T) {
+	h := newPR7Harness(t)
+	h.gh.addPR(&fakePR{Number: 8, Title: "also uses head", Head: shaA})
+	e, ctx, _ := h.start()
+	e.ClaimPR = func(context.Context, string, int, string) (func(), bool) { return func() {}, true }
+	path := "GET /repos/" + testRepo + "/commits/" + shaA + "/check-runs"
+	h.gh.failWith(path, http.StatusBadGateway)
+	if e.Reconcile(ctx) {
+		t.Fatal("failed shared-head read covered full queue")
+	}
+	q := e.QueueSnapshot()
+	if q.Complete || q.OnlyClaimGaps || len(q.ObservedHeads) != 0 {
+		t.Fatalf("unread shared head certified queue: %+v", q)
+	}
+	f := Focus{PRs: map[int]bool{7: true, 8: true}}
+	if e.TickFocus(ctx, f) {
+		t.Fatal("unread shared head skipped focused retry")
+	}
+	h.gh.failWith(path, 0)
+	if !e.TickFocus(ctx, f) {
+		t.Fatal("shared head not covered after retry")
+	}
+}

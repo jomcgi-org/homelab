@@ -3,10 +3,13 @@ package review
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/pgtest"
 )
 
@@ -121,11 +124,13 @@ func TestExpiredClaimFencesStillConnectedOwner(t *testing.T) {
 
 type timedOutCreate struct {
 	GitHub
-	calls int
+	calls   int
+	pending github.CheckRunWrite
 }
 
-func (g *timedOutCreate) CreateCheckRun(ctx context.Context, _ string, _ github.CheckRunWrite) (*github.CheckRun, error) {
+func (g *timedOutCreate) CreateCheckRun(ctx context.Context, _ string, w github.CheckRunWrite) (*github.CheckRun, error) {
 	g.calls++
+	g.pending = w
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -182,9 +187,60 @@ func TestTimedOutCheckCreateRetainsLeaseOnFinalRelease(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE reviewer_claim SET expires_at=clock_timestamp() WHERE owner='draining'"); err != nil {
 		t.Fatal(err)
 	}
-	release, ok = peer.try(ctx, testRepo, 7, shaA)
-	if !ok {
-		t.Fatal("expired handover blocked peer")
+	next := h.engine()
+	next.UseClaims(ctx, peer)
+	if release, ok := next.ClaimPR(ctx, testRepo, 7, shaA); ok {
+		release()
+		t.Fatal("lease expiry alone admitted a second writer")
 	}
-	release()
+	completed, err := gh.GitHub.CreateCheckRun(ctx, testRepo, gh.pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, ok = next.ClaimPR(ctx, testRepo, 7, shaA)
+	if !ok {
+		t.Fatal("peer did not confirm the delayed GitHub write")
+	}
+	defer release()
+	current, err := next.reviewCheck(ctx, &next.cfg.Bindings[0], shaA)
+	if err != nil || current == nil || current.ID != completed.ID || h.gh.checkCount() != 1 {
+		t.Fatalf("recovered check %+v, err %v", current, err)
+	}
+}
+
+func TestDefinitiveKagentRefusalAllowsClaimedCheckWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	claims, err := NewReplicaClaims(ctx, conn, cancel, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newPR7Harness(t)
+	e := h.engine()
+	e.UseClaims(ctx, claims)
+	release, ok := e.ClaimPR(ctx, testRepo, 7, shaA)
+	if !ok {
+		t.Fatal("claim refused")
+	}
+	defer release()
+	write := withClaim(ctx, testRepo, 7, shaA)
+	for _, cause := range []error{kagent.ErrNotAccepted, kagent.ErrRejected, kagent.ErrTaskNotFound} {
+		h.k.sendErr = []error{fmt.Errorf("send refused: %w", cause)}
+		if _, err := e.sendTask(write, e.cfg.Bindings[0].Agent, kagent.Message{}); !errors.Is(err, cause) {
+			t.Fatalf("send = %v, want %v", err, cause)
+		}
+		if _, err := e.createCheckRun(write, testRepo, github.CheckRunWrite{HeadSHA: shaA, Name: e.cfg.CheckName, Status: "in_progress", Output: &github.CheckRunOutput{Title: "Review", Summary: "Retry pending"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

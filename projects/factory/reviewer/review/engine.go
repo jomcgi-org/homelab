@@ -340,6 +340,7 @@ type Engine struct {
 	ClaimSession         context.Context
 	VerifyClaimSession   func(context.Context) error
 	retainAmbiguousClaim func(ActiveReview)
+	replicaClaims        *ReplicaClaims
 	// ClaimPR is installed before polling when consuming shared database facts.
 	ClaimPR    func(context.Context, string, int, string) (release func(), acquired bool)
 	rolePolicy fs.FS
@@ -733,10 +734,18 @@ func writeClaim(ctx context.Context) (ActiveReview, bool) {
 
 // A transport failure can hide a committed mutation. A definitive client
 // rejection (except request timeout) does not require a handover delay.
+func definitiveCheckRefusal(err error) bool {
+	var unsent *github.RequestNotSentError
+	if errors.As(err, &unsent) || errors.Is(err, github.ErrNotFound) || errors.Is(err, github.ErrPRExists) {
+		return true
+	}
+	var status *github.HTTPError
+	return errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != http.StatusRequestTimeout
+}
+
 func (e *Engine) dispatchResult(ctx context.Context, err error) error {
 	if err != nil && e.retainAmbiguousClaim != nil {
-		var status *github.HTTPError
-		if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != http.StatusRequestTimeout {
+		if definitiveCheckRefusal(err) {
 			return err
 		}
 		if id, ok := writeClaim(ctx); ok {
@@ -794,26 +803,62 @@ func (e *Engine) sendTask(ctx context.Context, agent kagent.AgentRef, msg kagent
 		return nil, err
 	}
 	result, err := e.tasks.Send(ctx, agent, msg)
+	if errors.Is(err, kagent.ErrNotAccepted) || errors.Is(err, kagent.ErrTaskNotFound) || errors.Is(err, kagent.ErrRejected) {
+		return result, err
+	}
 	return result, e.dispatchResult(ctx, err)
 }
 
 func (e *Engine) createCheckRun(ctx context.Context, repo string, w github.CheckRunWrite) (*github.CheckRun, error) {
-	ctx, done, err := e.writeContext(ctx)
-	defer done()
-	if err != nil {
-		return nil, err
-	}
-	result, err := e.gh.CreateCheckRun(ctx, repo, w)
-	return result, e.dispatchResult(ctx, err)
+	return e.writeCheckRun(ctx, repo, 0, w)
 }
 
 func (e *Engine) updateCheckRun(ctx context.Context, repo string, id int64, w github.CheckRunWrite) (*github.CheckRun, error) {
+	if id <= 0 {
+		return nil, errors.New("invalid reviewer check run ID")
+	}
+	return e.writeCheckRun(ctx, repo, id, w)
+}
+
+func (e *Engine) writeCheckRun(ctx context.Context, repo string, id int64, w github.CheckRunWrite) (*github.CheckRun, error) {
 	ctx, done, err := e.writeContext(ctx)
 	defer done()
 	if err != nil {
 		return nil, err
 	}
-	result, err := e.gh.UpdateCheckRun(ctx, repo, id, w)
+	token := ""
+	if e.replicaClaims != nil {
+		token, err = e.replicaClaims.prepareCheck(ctx, id, &w)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var result *github.CheckRun
+	if id == 0 {
+		result, err = e.gh.CreateCheckRun(ctx, repo, w)
+	} else {
+		result, err = e.gh.UpdateCheckRun(ctx, repo, id, w)
+	}
+	if token != "" && err == nil && (result == nil || result.ID <= 0 || (id != 0 && result.ID != id) || !strings.HasSuffix(result.Summary, checkReceipt(token))) {
+		err = errors.New("GitHub check response missing write receipt")
+	}
+	if token != "" && (err == nil || definitiveCheckRefusal(err)) {
+		// The request either completed or GitHub explicitly refused it. If
+		// cleanup fails, later reconciliation still requires positive evidence.
+		// This deletion only acknowledges our own token. A client deadline
+		// can expire after a definitive response.
+		ack, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if finishErr := e.replicaClaims.finishCheck(ack, token); finishErr != nil {
+			e.replicaClaims.cancel()
+			if err == nil {
+				return result, finishErr
+			}
+		}
+	}
+	if token != "" && result != nil {
+		result.Summary = strings.TrimSuffix(result.Summary, checkReceipt(token))
+	}
 	return result, e.dispatchResult(ctx, err)
 }
 
@@ -963,10 +1008,17 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 					snapshot.Complete = false
 					return
 				}
-				if run, err := e.reviewCheck(ctx, b, pr.HeadSHA); err == nil {
+				run, err := e.reviewCheck(ctx, b, pr.HeadSHA)
+				if err == nil {
 					cur = e.holdSharedHead(ctx, b, pr, run, labels[pr.HeadSHA])
 				}
 				heldHeads[pr.HeadSHA] = cur
+			}
+			if cur == nil {
+				snapshot.Complete = false
+				unknown[pr.Number] = true
+				unreadPRs[pr.Number] = true
+				continue
 			}
 			delete(unreadPRs, pr.Number)
 			reviews[pr.Number] = cur
@@ -1585,6 +1637,9 @@ func (e *Engine) reviewCheck(ctx context.Context, b *Binding, sha string) (*gith
 		if latest == nil || r.ID > latest.ID {
 			latest = r
 		}
+	}
+	if latest != nil {
+		latest.Summary = checkReceiptRE.ReplaceAllString(latest.Summary, "")
 	}
 	return latest, nil
 }
