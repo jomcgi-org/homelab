@@ -1120,6 +1120,24 @@ func TestPlannerToolLessonsAreQueuedAndProposalsStillParse(t *testing.T) {
 	}
 }
 
+func TestPlannerCountsInvalidOnlyToolLesson(t *testing.T) {
+	v := plannerRuntimeEnv(t)
+	v.cron(901, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	v.endPlannerTask(kagent.StateCompleted, "[]\n"+`{"lessons":[{"kind":"tool-usage","tool":"invalid name","text":"discard"}]}`)
+	v.tick(v.e)
+	if got := testutil.ToFloat64(v.m.ToolLessons.WithLabelValues("dropped", "validation")); got != 1 {
+		t.Fatalf("validation drops = %v, want 1", got)
+	}
+	var queued int
+	if err := v.st.DB.QueryRow("SELECT count(*) FROM outbox WHERE kind='retain'").Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Fatalf("queued %d retain requests for invalid lessons", queued)
+	}
+}
+
 func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
