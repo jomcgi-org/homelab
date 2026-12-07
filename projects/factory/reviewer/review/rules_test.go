@@ -1144,6 +1144,77 @@ func TestAgentRowWindow(t *testing.T) {
 	}
 }
 
+// Two factory PRs add rows to the same catalogue a day apart.
+type twoRowHistory struct {
+	windowHistory
+	firstMerge time.Time
+}
+
+func (h twoRowHistory) FileContent(ctx context.Context, repo, path, ref string) ([]byte, error) {
+	if path != invariantFile || ref == "parent" || ref == "older" {
+		return h.windowHistory.FileContent(ctx, repo, path, ref)
+	}
+	second := strings.Replace(strings.TrimPrefix(windowRow, "invariants:\n"), "ROW-1", "ROW-2", 1)
+	return []byte(windowRow + second), nil
+}
+
+func (h twoRowHistory) LatestPathCommit(ctx context.Context, repo, path, ref string) (*github.PathCommit, error) {
+	if ref == "parent" {
+		return nil, github.ErrNoPathHistory
+	}
+	step := &github.PathCommit{SHA: "newer", Parents: []struct{ SHA string }{{"older"}}}
+	if ref == "older" {
+		step.SHA = "older"
+		step.Parents[0].SHA = "parent"
+	}
+	return step, nil
+}
+
+func (h twoRowHistory) CommitPullRequests(_ context.Context, _, sha string) ([]github.PullRequest, bool, error) {
+	pr := github.PullRequest{Number: 1, Author: factoryAuthor, BaseRef: "main", Merged: true, MergeSHA: sha, HeadSHA: sha, MergedAt: h.firstMerge}
+	if sha == "newer" {
+		pr.Number = 2
+		pr.MergedAt = pr.MergedAt.Add(24 * time.Hour)
+	}
+	return []github.PullRequest{pr}, true, nil
+}
+
+func (h twoRowHistory) PullRequestReviews(_ context.Context, _ string, n int) ([]github.PullRequestReview, error) {
+	head := "older"
+	if n == 2 {
+		head = "newer"
+	}
+	return []github.PullRequestReview{{Author: "jomcgi", State: "COMMENTED", CommitSHA: head, NodeID: head, Body: fmt.Sprintf("Reliability row: INVARIANTS.yaml ROW-%d (first introduction)", n)}}, nil
+}
+
+func (h twoRowHistory) PullRequestReviewAcknowledgement(ctx context.Context, repo string, n int, _ string) (*github.ReviewAcknowledgement, error) {
+	reviews, _ := h.PullRequestReviews(ctx, repo, n)
+	r := reviews[0]
+	return &github.ReviewAcknowledgement{Author: r.Author, State: r.State, CommitSHA: r.CommitSHA, Body: r.Body}, nil
+}
+
+func TestRowWindowUsesEarliestIntroductionDeadline(t *testing.T) {
+	h := twoRowHistory{firstMerge: time.Unix(1000, 0)}
+	data, err := h.FileContent(context.Background(), "", invariantFile, "base")
+	rows, ok := invariantsByID(data)
+	if err != nil || !ok || len(rows) != 2 {
+		t.Fatal("invalid two-row history")
+	}
+	for _, order := range [][]string{{"ROW-1", "ROW-2"}, {"ROW-2", "ROW-1"}} {
+		w := rowWindow{gh: h, b: &Binding{BaseBranch: "main"}, policyHead: "base", now: h.firstMerge.Add(48 * time.Hour)}
+		exempt := w.exception(context.Background(), invariantFile, "base")
+		for _, id := range order {
+			if !exempt(id, rows[id]) {
+				t.Fatalf("%s did not qualify in order %v", id, order)
+			}
+		}
+		want := h.firstMerge.Add(30 * 24 * time.Hour).Unix()
+		if w.expiry != want {
+			t.Fatalf("order %v: expiry = %d, want %d", order, w.expiry, want)
+		}
+	}
+}
+
 func TestAgentRowEditedAfterIntroduction(t *testing.T) {
 	merged := time.Unix(1000, 0)
 	for _, author := range []string{"jomcgi", factoryAuthor} {
