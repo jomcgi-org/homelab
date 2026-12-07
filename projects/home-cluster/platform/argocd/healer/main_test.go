@@ -1,0 +1,279 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// stuckApp is an enrolled app whose operation has run for two hours.
+const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"abc"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
+
+func stuck(started time.Time) (application, string) {
+	raw := fmt.Sprintf(stuckApp, started.UTC().Format(time.RFC3339))
+	var a application
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		panic(err)
+	}
+	return a, raw
+}
+
+func TestSequence(t *testing.T) {
+	var calls []string
+	a, raw := stuck(time.Now().Add(-2 * time.Hour))
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		body := raw
+		if strings.HasSuffix(r.URL.Path, "/manifests") {
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+		}
+		switch r.Method {
+		case "DELETE":
+			raw = strings.Replace(strings.Replace(raw, `"operation":{"sync":{"revision":"abc"}},`, "", 1), "Running", "Failed", 1)
+		case "POST":
+			var payload struct {
+				Prune    *bool
+				Revision string
+				Infos    []struct{ Name, Value string }
+			}
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Revision != "" || len(payload.Infos) != 1 || payload.Infos[0].Value != "43" {
+				t.Fatal("unbound sync request")
+			}
+			if payload.Prune == nil || *payload.Prune {
+				t.Fatal("sync request must explicitly disable pruning")
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	path := api + "app"
+	if err := heal(path, "abc", &a, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := heal(path, "abc", &a, 2); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatal(calls)
+	}
+}
+
+func TestRevisionBudget(t *testing.T) {
+	h := history{Budgets: map[string]budget{}}
+	now := time.Now()
+	for i := 1; i <= 3; i++ {
+		b, ok := reserve(h.Budgets["a"], now)
+		if !ok || b.Tries != i {
+			t.Fatal(b)
+		}
+		h.Budgets["a"] = b
+		if _, ok := reserve(b, now); ok {
+			t.Fatal("no backoff")
+		}
+		now = b.Next
+	}
+	if _, ok := reserve(h.Budgets["a"], now); ok {
+		t.Fatal("fourth attempt")
+	}
+	if b, ok := reserve(h.Budgets["b"], now); !ok || b.Tries != 1 {
+		t.Fatal(b)
+	}
+}
+
+func TestUnsafeManifest(t *testing.T) {
+	a := application{}
+	a.Metadata.ResourceVersion = "42"
+	a.Status.Sync.Revision = "abc"
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/manifests") {
+			t.Fatal(r.URL)
+		}
+		data, _ := json.Marshal(map[string][]string{"manifests": {`{"kind":"Job","metadata":{"annotations":{"argocd.argoproj.io/sync-options":"Replace=true,Force=true"}}}`}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", "abc", &a, 2); err == nil {
+		t.Fatal("unsafe Job accepted")
+	}
+}
+
+func TestMultiSourcePreflight(t *testing.T) {
+	a := application{}
+	a.Metadata.ResourceVersion = "42"
+	a.Spec.Sources = make([]source, 2)
+	a.Status.Sync.Revisions = []string{"abc", "def"}
+	client.Transport = transport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("multi-source request reached server")
+		return nil, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := heal(api+"app", a.revision(), &a, 2); err == nil {
+		t.Fatal("multi-source render accepted")
+	}
+}
+
+func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
+	healthy, accept := false, false
+	syncAttempt := false
+	db := database{}
+	path := t.TempDir() + "/budget.json"
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		body := ""
+		switch {
+		case healthy && r.URL.Path == "/api/v1/query":
+			body = `{"status":"success"}`
+		case healthy && syncAttempt:
+			body = `{"items":[{"metadata":{"name":"grafana"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"},"operationState":{"phase":"Succeeded","operation":{"info":[{"name":"healer-resource-version","value":"42"}]}}}}]}`
+		case healthy:
+			body = `{"items":[{"metadata":{"name":"grafana"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"}}}]}`
+		case accept && r.URL.Query().Get("refresh") == "hard":
+			body = "{}"
+		case r.URL.Path == "/api/v1/query":
+			if r.URL.Query().Get("query") != `ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}` {
+				t.Fatal(r.URL)
+			}
+			body = `{"status":"success","data":{"result":[{"metric":{"name":"grafana"}},{"metric":{"name":"other"}}]}}`
+		case r.URL.Path == "/api/v1/applications":
+			body = `{"items":[{"metadata":{"name":"grafana","resourceVersion":"42"},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running"}}},{"metadata":{"name":"calm"},"status":{"sync":{"revision":"abc","status":"Synced"},"health":{"status":"Healthy"}}}]}`
+			if syncAttempt {
+				body = strings.Replace(body, "Running", "Failed", 1)
+			}
+		case syncAttempt && strings.HasSuffix(r.URL.Path, "/manifests"):
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
+		case syncAttempt && r.Method == "POST":
+			body = "{}"
+
+		default:
+			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	for i := 0; i < 4; i++ {
+		if err := cycle(db, path); err != nil {
+			t.Fatal(err)
+		}
+		output := metrics.Load().(string)
+		if i < 2 && !strings.Contains(output, `argocd_healer_covering{name="grafana"} 1`) {
+			t.Fatal("healer stopped covering with attempts left: " + output)
+		}
+		if i == 2 {
+			// Restart before the next poll and expire backoff below. Only
+			// the persisted revision budget can now prevent a fourth try.
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db = database{}
+			if err := json.Unmarshal(saved, &db); err != nil {
+				t.Fatal(err)
+			}
+			if db["grafana"] == nil || db["grafana"].Budgets["abc"].Tries != 3 {
+				t.Fatal("reserved attempts lost on restart")
+			}
+		}
+		b := db["grafana"].Budgets["abc"]
+		b.Next = time.Time{}
+		db["grafana"].Budgets["abc"] = b
+	}
+	output := metrics.Load().(string)
+	for _, want := range []string{
+		`argocd_healer_attempts_total{name="grafana"} 3`,
+		`argocd_healer_outcomes_total{name="grafana",outcome="failed"} 3`,
+		`argocd_healer_gave_up{name="grafana"} 1`,
+		`argocd_healer_covering{name="grafana"} 0`,
+		`argocd_healer_covering{name="calm"} 1`,
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatal(output)
+		}
+	}
+	// The account cannot read an Application outside the enrollment, so the
+	// healer neither touches it nor reports it.
+	if db["other"] != nil || strings.Contains(output, `name="other"`) {
+		t.Fatal("unenrolled app handled: " + output)
+	}
+	healthy = true
+	if err := cycle(db, path); err != nil || db["grafana"].Recovered != 0 {
+		t.Fatal("failed action credited", err)
+	}
+	db = database{}
+	healthy, accept = false, true
+	if err := cycle(db, path); err != nil {
+		t.Fatal(err)
+	}
+	healthy = true
+	if err := cycle(db, path); err != nil || db["grafana"].Recovered != 0 {
+		t.Fatal("unrelated success credited", err)
+	}
+	healthy, syncAttempt = false, true
+	db["grafana"].Budgets["abc"] = budget{Tries: 2}
+	if err := cycle(db, path); err != nil || db["grafana"].GaveUp {
+		t.Fatal("accepted final sync marked failed", err)
+	}
+	if !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 0`) {
+		t.Fatal("final attempt still covers")
+	}
+	healthy = true
+	for i := 0; i < 2; i++ {
+		if err := cycle(db, path); err != nil || db["grafana"].Recovered != 1 {
+			t.Fatal("matching recovery count", err)
+		}
+	}
+}
+
+func TestRecoveryIdentity(t *testing.T) {
+	h := history{PendingVersion: "42", PendingRevision: "abc"}
+	var a application
+	json.Unmarshal([]byte(`{"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Succeeded","operation":{"info":[{"name":"healer-resource-version","value":"42"}]}}}}`), &a)
+	if !h.matches(a) {
+		t.Fatal("matching sync missed")
+	}
+	a.Status.Sync.Revision = "def"
+	if h.matches(a) {
+		t.Fatal("unrelated revision matched")
+	}
+}
+
+func TestTerminationGuard(t *testing.T) {
+	for _, tc := range []struct{ from, to string }{
+		{"default", "other"}, {"Running", "Terminating"}, {`"sync":{"revision":"abc"}},`, `"sync":{"revision":"old"}},`}, {`"phase":"Running"`, `"syncResult":{"resources":[{"hookType":"PreSync","hookPhase":"Running"}]},"phase":"Running"`}, {"43", "44"},
+	} {
+		a, raw := stuck(time.Now().Add(-2 * time.Hour))
+		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.Method != "GET" {
+				t.Fatal("unsafe termination", tc)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(strings.Replace(raw, tc.from, tc.to, 1)))}, nil
+		})
+		if err := heal(api+"app", "abc", &a, 2); err == nil {
+			t.Fatal(tc)
+		}
+	}
+	client.Transport = nil
+	young, _ := stuck(time.Now())
+	if eligible(young, "abc") {
+		t.Fatal("young operation eligible")
+	}
+}
+
+func TestUnsafeApplicationOptions(t *testing.T) {
+	for _, option := range []string{"Force=true", "Replace=true"} {
+		a, _ := stuck(time.Now())
+		a.Spec.SyncPolicy.SyncOptions = []string{option}
+		if _, err := checkedSync(api+"app", "abc", a); err == nil || err.Error() != "destructive sync option configured" {
+			t.Fatal(option, err)
+		}
+	}
+}

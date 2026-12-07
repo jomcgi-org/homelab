@@ -1,0 +1,8 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/argocd/healer
+  digest: "" # Supplied by the image build during packaging.
+# The GHCR read item for the image pull Secret. The onepassword admission
+# list allows it in namespace argocd.
+onePassword:
+  vault: k8s-homelab
+  pullItem: ghcr-read-permissions

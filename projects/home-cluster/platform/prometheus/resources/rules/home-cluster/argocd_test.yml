@@ -140,3 +140,61 @@ tests:
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
               summary: "Prometheus has 0 Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
+
+  # Before activation, while the healer polls, and after it stops: the
+  # healer covers the app only while it is up and polled recently.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
+        values: "_x10 1x10 1x10"
+      - series: 'up{job="sync-healer"}'
+        values: "0x10 1x10 0x10"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "_x10 600+60x10 1200x10"
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerCovering"}) or vector(0)'
+        eval_time: 5m
+        exp_samples: [{ labels: "{}", value: 0 }]
+      - expr: 'ALERTS{alertname="ArgoCDHealerCovering"}'
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ArgoCDHealerCovering",alertstate="firing",name="grafana",severity="none"}'
+            value: 1
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerCovering"}) or vector(0)'
+        eval_time: 25m
+        exp_samples: [{ labels: "{}", value: 0 }]
+
+  # A poll older than 5 min stops the cover even while the target is up.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
+        values: "1x20"
+      - series: 'up{job="sync-healer"}'
+        values: "1x20"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "0x20"
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerCovering"}) or vector(0)'
+        eval_time: 2m
+        exp_samples: [{ labels: "{}", value: 1 }]
+      - expr: 'count(ALERTS{alertname="ArgoCDHealerCovering"}) or vector(0)'
+        eval_time: 6m
+        exp_samples: [{ labels: "{}", value: 0 }]
+
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_gave_up{name="grafana",job="sync-healer"}'
+        values: "0 1x10"
+      - series: 'up{job="sync-healer"}'
+        values: "1x12"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "0x12"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing",name="grafana",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
+        eval_time: 6m
+        exp_samples: []

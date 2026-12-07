@@ -23,12 +23,14 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
 )
 
-# The Grimoire chart tests check their 1Password items against the allow list.
+# The Grimoire and healer chart tests check their 1Password items against
+# the allow list.
 exports_files(
     ["admission.yaml"],
     visibility = [
         "//projects/grimoire/campaign/chart:__pkg__",
         "//projects/grimoire/corpus/chart:__pkg__",
+        "//projects/home-cluster/platform/argocd/healer/chart:__pkg__",
     ],
 )
 
