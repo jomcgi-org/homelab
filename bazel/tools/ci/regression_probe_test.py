@@ -143,6 +143,32 @@ def test_go_output_from_other_test_cannot_supply_pass(tmp_path, monkeypatch):
     assert run(tmp_path, "pkg/sample_test.go", "TestSelected") == "unverified"
 
 
+@pytest.mark.parametrize("selected", ["sample_test.go", "external_test.go"])
+def test_go_duplicate_name_skips_execution(tmp_path, monkeypatch, selected):
+    from regression_probe import run
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    for filename, package in [
+        ("sample_test.go", "pkg"),
+        ("external_test.go", "pkg_test"),
+    ]:
+        (pkg / filename).write_text(
+            f'package {package}\nimport "testing"\nfunc TestSelected(t *testing.T) {{}}\n'
+        )
+
+    def list_package(args, **kwargs):
+        assert args[-4:] == ["go", "list", "-json", "./pkg"]
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            b'{"ImportPath":"example.org/pkg","TestGoFiles":["sample_test.go"],"XTestGoFiles":["external_test.go"]}',
+        )
+
+    monkeypatch.setattr(subprocess, "run", list_package)
+    assert run(tmp_path, f"pkg/{selected}", "TestSelected") == "unverified"
+
+
 def test_only_library_does_not_trigger_comparison(repo):
     build = 'go_library(name="helpers", testonly=True, srcs=["wire.go"])'
     base = commit(repo, {"sim/BUILD": build, "sim/wire.go": "package sim"})
