@@ -169,7 +169,10 @@ AUDIT_REASONS = ("injection", "contradiction", "private", "stale")
 
 
 REPO_PATH = re.compile(
-    r"(?<![\w/.-])(?:projects|docs|bazel|tools|\.github|\.claude|\.factory)/[\w./-]+"
+    r"(?<![\w/.-])(?:\./)?("
+    r"(?:[.\w-]+/)+[.\w-]+|"
+    r"[\w-]+\.(?:py|go|md|bazel|bzl|json|ya?ml|toml|sh|ts|svelte|mod|sum)|"
+    r"BUILD|LICENSE|\.[a-z][\w-]*)(?![\w/-])"
 )
 MAIN_TREE = "https://api.github.com/repos/jomcgi-org/homelab/git/trees/main"
 
@@ -185,13 +188,19 @@ async def flag_missing_paths(items):
     if not any(references):
         return
     # Fetch only the fixed public tree. Memory text never enters the request.
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.get(MAIN_TREE, params={"recursive": "1"})
-        response.raise_for_status()
-        tree = response.json()
-    if tree["truncated"]:
-        raise ToolError("Incomplete repository tree")
-    paths = {entry["path"] for entry in tree["tree"]}
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(MAIN_TREE, params={"recursive": "1"})
+            response.raise_for_status()
+            tree = response.json()
+        if tree["truncated"] is not False:
+            raise ValueError("Incomplete repository tree")
+        paths = {entry["path"] for entry in tree["tree"]}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        for item, refs in zip(items, references):
+            if refs:
+                item["paths_to_verify"] = sorted(refs)
+        return
     for item, refs in zip(items, references):
         if missing := sorted(refs - paths):
             item["stale_paths"] = missing
@@ -308,7 +317,10 @@ class RecallBoundary(Middleware):
         )
         if not item or item["state"] != "valid":
             raise ToolError("Memory outside audit window")
+        tag = next((tag for tag in item["tags"] if tag.startswith("binding:")), "none")
         if not await sweep(self.memory, binding.bank, active_id=memory_id):
+            if tag == "none":
+                raise ToolError("Memory outside audit window")
             offset = 0
             while True:
                 recent = await page(offset)
@@ -317,7 +329,6 @@ class RecallBoundary(Middleware):
                 offset += len(recent["items"])
                 if not recent["items"] or offset >= recent["total"]:
                     raise ToolError("Memory outside audit window")
-        tag = next((tag for tag in item["tags"] if tag.startswith("binding:")), "none")
         record = {"memory_id": memory_id, "binding": tag, "reason": reason}
         updated = await self.memory.update_memory_unit(
             binding.bank,
