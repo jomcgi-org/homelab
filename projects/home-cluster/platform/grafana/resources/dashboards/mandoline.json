@@ -352,7 +352,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(increase(factory_mandoline_scoped_calls_total{role=~\"$role\", subcommand=\"find\"}[$__range])) or sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=\"find\", lang!=\"none\"}[$__range])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=\"find\"}[$__range])), 1)",
+          "expr": "(sum(increase(factory_mandoline_scoped_calls_total{role=~\"$role\", subcommand=\"find\"}[$__range])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=\"find\"}[$__range])), 1)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -409,14 +409,14 @@
     {
       "type": "stat",
       "title": "Graph-command share",
-      "description": "Share of calls using structural or flow commands (`explore`, `slice`, `goto`, `dataflow`, `taint`, `diff`, `audit`, `surface`, `impact`, `reach`) rather than `find` or `outline`.",
+      "description": "Share of calls using structural or flow commands (`explore`, `slice`, `goto`, `dataflow`, `taint`, `diff`, `audit`, `surface`, `impact`, `reach`, `points-to`, `control-deps`, `deps`) rather than `find` or `outline`.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"explore|slice|goto|dataflow|taint|diff|audit|surface|impact|reach\"}[$__range])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])), 1)",
+          "expr": "(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"explore|slice|goto|dataflow|taint|diff|audit|surface|impact|reach|points-to|control-deps|deps\"}[$__range])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$__range])), 1)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -558,7 +558,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"ok|parse_warning\"}[$window])) or 0 * sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window]))) / clamp_min(sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window])), 1)",
+          "expr": "(sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"ok|parse_warning\"}[$window])) or 0 * sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window]))) / (sum by (role) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window])) > 0)",
           "refId": "A",
           "legendFormat": "{{role}}"
         }
@@ -609,7 +609,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"explore|slice|goto|dataflow|taint|diff|audit|surface|impact|reach\"}[$window])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$window])), 1)",
+          "expr": "(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"explore|slice|goto|dataflow|taint|diff|audit|surface|impact|reach|points-to|control-deps|deps\"}[$window])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\"}[$window])), 1)",
           "refId": "A",
           "legendFormat": "Graph-command share"
         },
@@ -618,7 +618,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(increase(factory_mandoline_scoped_calls_total{role=~\"$role\", subcommand=\"find\"}[$window])) or sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=\"find\", lang!=\"none\"}[$window])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=\"find\"}[$window])), 1)",
+          "expr": "(sum(increase(factory_mandoline_scoped_calls_total{role=~\"$role\", subcommand=\"find\"}[$window])) or vector(0)) / clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=\"find\"}[$window])), 1)",
           "refId": "B",
           "legendFormat": "Scoped find share"
         },
@@ -687,7 +687,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window])) / on() group_left clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window])), 1)",
+          "expr": "(sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window])) > 0) / on() group_left clamp_min(sum(increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$window])), 1)",
           "refId": "A",
           "legendFormat": "{{subcommand}}"
         }
@@ -813,7 +813,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"ok|parse_warning\"}[$__range])) or 0 * sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range]))) / clamp_min(sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])), 1)",
+          "expr": "(sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"ok|parse_warning\"}[$__range])) or 0 * sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range]))) / (sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) > 0)",
           "refId": "B",
           "instant": true,
           "range": false,
@@ -824,7 +824,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum by (subcommand) (increase(factory_mandoline_scoped_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) or sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", lang!=\"none\"}[$__range])) or 0 * sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range]))) / clamp_min(sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])), 1)",
+          "expr": "(sum by (subcommand) (increase(factory_mandoline_scoped_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) or 0 * sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range]))) / (sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) > 0)",
           "refId": "C",
           "instant": true,
           "range": false,
@@ -835,7 +835,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=\"empty_result\"}[$__range]))",
+          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=\"empty_result\"}[$__range])) and on (subcommand) (sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) > 0)",
           "refId": "D",
           "instant": true,
           "range": false,
@@ -846,7 +846,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"unknown_cmd|unknown_flag|blocked\"}[$__range]))",
+          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"unknown_cmd|unknown_flag|blocked\"}[$__range])) and on (subcommand) (sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) > 0)",
           "refId": "E",
           "instant": true,
           "range": false,
@@ -857,7 +857,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"timeout|error\"}[$__range]))",
+          "expr": "sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\", outcome=~\"timeout|error\"}[$__range])) and on (subcommand) (sum by (subcommand) (increase(factory_mandoline_calls_total{role=~\"$role\", subcommand=~\"$subcommand\"}[$__range])) > 0)",
           "refId": "F",
           "instant": true,
           "range": false,

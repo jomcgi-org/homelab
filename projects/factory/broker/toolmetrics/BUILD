@@ -19,6 +19,7 @@ go_test(
     embed = [":toolmetrics"],
     deps = [
         "//projects/factory/broker/actorjwt",
+        "//projects/factory/mandoline/telemetry",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/testutil",
     ],
