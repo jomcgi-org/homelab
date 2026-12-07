@@ -164,3 +164,17 @@ func TestEvidenceChecksRunInOrderUntilFailure(t *testing.T) {
 		t.Fatalf("ran %v, returned %q", ran, reason)
 	}
 }
+
+func TestEvidencePhaseRejectsDuplicateOrder(t *testing.T) {
+	var phase evidencePhase
+	phase.register(10, func(context.Context, evidenceContext) string { return "original" })
+	defer func() {
+		if got := recover(); got != "duplicate evidence check order" {
+			t.Fatalf("duplicate registration panic = %v", got)
+		}
+		if len(phase) != 1 || phase.run(t.Context(), evidenceContext{}) != "original" {
+			t.Fatal("duplicate registration changed the existing phase")
+		}
+	}()
+	phase.register(10, func(context.Context, evidenceContext) string { return "duplicate" })
+}
