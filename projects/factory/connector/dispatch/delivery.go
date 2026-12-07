@@ -796,6 +796,8 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 		}
 		deferred := errors.New("close conditions changed")
 		firstSend := true
+		// GitHub cannot condition the PATCH on the observed head or labels.
+		// Re-read them inside the send callback, including on credential retries.
 		err = e.gh.CloseStoppedPullRequest(ctx, b.repo(), pr.Number, func() error {
 			ok, err := validate()
 			if err != nil {
