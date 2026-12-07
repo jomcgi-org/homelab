@@ -73,7 +73,13 @@ Answer two questions.
    result, or linked output the reviewer can read. A new test has a build
    target, or CI never runs it. A fix for a real bug carries a regression
    test. Look for an existing test before reporting a missing one. Docs and
-   mechanical changes need no invented tests.
+   mechanical changes need no invented tests. For a behavior change, read the
+   pr-checks comparison of one changed test on the merge base and head. If
+   both runs report a pass, name the test and both results in a low finding.
+   Go, Python and Vitest tests control their runner output, so execution remains
+   unverified even when the PR cites the test as regression proof. A blocker
+   for a named regression test requires independent evidence. Skip docs-only,
+   chart-only and test-only changes.
 5. **Rollout.** For a change that deploys:
    - each new image is pullable where it runs: the registry is reachable and
      a private image has its pull secret;

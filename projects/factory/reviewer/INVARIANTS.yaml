@@ -5,3 +5,15 @@ invariants:
   - projects/factory/reviewer/review/report.go
   test: //projects/factory/reviewer/review:review_test
   state: live
+- id: FACT-REVIEW-2
+  statement: Process-reported comparisons, including legacy receipts, can produce only an advisory.
+  mechanism:
+  - projects/factory/reviewer/review/regression.go
+  test: //projects/factory/reviewer/review:review_test
+  state: live
+- id: FACT-REVIEW-3
+  statement: The job holding the comparison publisher credential never checks out or runs pull request source.
+  mechanism:
+  - projects/factory/reviewer/regression-comparison.workflow.yml
+  test: //projects/factory/reviewer:regression_publish_test
+  state: live

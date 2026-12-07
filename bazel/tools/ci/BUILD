@@ -12,6 +12,21 @@ exports_files([
 ])
 
 py_library(
+    name = "regression_probe",
+    srcs = ["regression_probe.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "regression_probe_test",
+    srcs = ["regression_probe_test.py"],
+    deps = [
+        ":regression_probe",
+        "@pip//pytest",
+    ],
+)
+
+py_library(
     name = "oci_push_layout_lib",
     srcs = ["oci_push_layout.py"],
     imports = ["."],

@@ -39,6 +39,7 @@ func AttemptMessageID(repo string, number int, sha string, runID int64, attempt 
 
 // PromptInput is what a review task is built from.
 type PromptInput struct {
+	Regression      string
 	ModelChecks     bool
 	InvariantScopes map[string]*RuleFile
 	InvariantBase   string
@@ -536,6 +537,10 @@ func Prompt(in PromptInput) string {
 	}
 	writeUntrusted(&b, "content", in.SHA, fb.String())
 
+	if in.Regression != "" {
+		b.WriteString("The publisher identifies the selected test and revisions. Execution is unverified: test processes control their results. For two reported passes, name the test and both results as one low <path>:regression-proof finding. Never use process-reported results to block review.\n")
+		writeUntrusted(&b, "regression", in.SHA, in.Regression)
+	}
 	b.WriteString(findingClasses)
 	if slices.ContainsFunc(in.Files, changesSQL) {
 		b.WriteString(rowSecurityChecklist)

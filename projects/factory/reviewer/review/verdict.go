@@ -287,6 +287,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 			}
 		}
 		restoreExposures(r, in.prior)
+		in.regression.apply(r)
 		validateSuggestions(r, b, in)
 		findings, verdict := codeReviewResult(r, in.prior.Previous(), b.ItsaplanProject)
 		recordFindings(code, findings)
