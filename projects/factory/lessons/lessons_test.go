@@ -48,7 +48,7 @@ func TestDropsInvalidLessons(t *testing.T) {
 	}}
 	b, _ := json.Marshal(l)
 	_, f := Split(string(b))
-	if len(f.Lessons) != 1 || f.Lessons[0].Text != "keep me" {
+	if f.InvalidToolLessons != 3 || len(f.Lessons) != 1 || f.Lessons[0].Text != "keep me" {
 		t.Fatalf("%+v", f)
 	}
 }
@@ -59,7 +59,7 @@ func TestCapsLessonCount(t *testing.T) {
 		xs = append(xs, map[string]string{"kind": "tool-usage", "tool": "gh", "text": "lesson"})
 	}
 	b, _ := json.Marshal(map[string]any{"lessons": xs})
-	if _, f := Split(string(b)); len(f.Lessons) != MaxItems {
+	if _, f := Split(string(b)); len(f.Lessons) != MaxItems || f.ExcessToolLessons != 3 {
 		t.Fatalf("%d lessons", len(f.Lessons))
 	}
 }

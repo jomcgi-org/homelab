@@ -5613,32 +5613,44 @@ func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
 	}
 }
 
-func TestHeldRunRetainsToolLesson(t *testing.T) {
-	t.Setenv("FACTORY_MEMORY_KEY", "test-token")
-	v := newDeliveryEnv(t)
-	requests := make(chan []byte, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, _ := io.ReadAll(r.Body)
-		requests <- data
-	}))
-	defer server.Close()
-	t.Setenv("FACTORY_MEMORY_REPO", v.cfg.Bindings[0].Owner+"/"+v.cfg.Bindings[0].Repo)
-	t.Setenv("FACTORY_MEMORY_URL", server.URL)
-	v.its.add(1, "coder", 101, "HL-8", "Fix the lookup.")
-	v.tick(v.e)
-	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Factory-blocked: decision\n"+`{"lessons":[{"kind":"tool-usage","tool":"mandoline","text":"find accepts a language filter."}]}`, nil)
-	v.clk.Advance(5 * time.Second)
-	v.tick(v.e)
-	v.poll()
-	if len(requests) != 1 {
-		t.Fatalf("got %d retain requests", len(requests))
-	}
-	var body struct{ Items []struct{ Tags []string } }
-	if err := json.Unmarshal(<-requests, &body); err != nil {
-		t.Fatal(err)
-	}
-	if len(body.Items) != 1 || !slices.Contains(body.Items[0].Tags, "tool:mandoline") || !slices.Contains(body.Items[0].Tags, "trust:checked") {
-		t.Fatalf("unexpected retain items: %v", body.Items)
+func TestRunEndRetainsToolLesson(t *testing.T) {
+	for _, tc := range []struct{ name, state, answer string }{
+		{"held", kagent.StateCompleted, "Factory-blocked: decision"},
+		{"input required", kagent.StateInputRequired, "Please clarify."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FACTORY_MEMORY_KEY", "test-token")
+			v := newDeliveryEnv(t)
+			requests := make(chan []byte, 2)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, _ := io.ReadAll(r.Body)
+				requests <- data
+			}))
+			defer server.Close()
+			t.Setenv("FACTORY_MEMORY_REPO", v.cfg.Bindings[0].Owner+"/"+v.cfg.Bindings[0].Repo)
+			t.Setenv("FACTORY_MEMORY_URL", server.URL)
+			v.its.add(1, "coder", 101, "HL-8", "Fix the lookup.")
+			v.tick(v.e)
+			v.kg.finish(v.kg.lastTask(), tc.state, tc.answer+"\n"+`{"lessons":[{"kind":"tool-usage","tool":"mandoline","text":"find accepts a language filter."},{"kind":"tool-usage","tool":"invalid name","text":"discard"}]}`, nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			v.poll()
+			if len(requests) != 1 {
+				t.Fatalf("got %d retain requests", len(requests))
+			}
+			var body struct{ Items []struct{ Tags []string } }
+			if err := json.Unmarshal(<-requests, &body); err != nil {
+				t.Fatal(err)
+			}
+			if len(body.Items) != 1 || !slices.Contains(body.Items[0].Tags, "tool:mandoline") || !slices.Contains(body.Items[0].Tags, "trust:checked") {
+				t.Fatalf("unexpected retain items: %v", body.Items)
+			}
+			for _, labels := range [][2]string{{"parsed", "valid"}, {"retained", "accepted"}, {"dropped", "validation"}} {
+				if got := testutil.ToFloat64(v.m.ToolLessons.WithLabelValues(labels[0], labels[1])); got != 1 {
+					t.Errorf("tool lessons %v = %v, want 1", labels, got)
+				}
+			}
+		})
 	}
 }
 
