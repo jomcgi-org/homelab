@@ -1,3 +1,4 @@
+load("@aspect_rules_py//py:defs.bzl", "py_binary")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
@@ -9,6 +10,12 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # adds Alpine's python3 (HOME-1384). The base has no python3.
 # gazelle:ignore
 
+py_binary(
+    name = "apk_layer",
+    srcs = ["apk_layer.py"],
+    deps = ["@pip//pyyaml"],
+)
+
 genrule(
     name = "python_layer",
     srcs = [
@@ -16,8 +23,8 @@ genrule(
         "@factory_review_python3//file",
     ],
     outs = ["python.tar"],
-    cmd = "python3 $(location apk_layer.py) $@ $(location @factory_review_python3//file) $(location @factory_review_libffi//file)",
-    tools = ["apk_layer.py"],
+    cmd = "$(location :apk_layer) $@ $(location @factory_review_python3//file) $(location @factory_review_libffi//file)",
+    tools = [":apk_layer"],
 )
 
 oci_image(

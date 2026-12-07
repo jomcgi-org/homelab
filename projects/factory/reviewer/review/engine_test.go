@@ -2799,7 +2799,7 @@ func TestMergeGroupsGetTheQueuedPRsReview(t *testing.T) {
 	}
 }
 
-func TestQueuedWaiverPassesBeforeDeadline(t *testing.T) {
+func TestQueuedWaiverRequiresDurableApproval(t *testing.T) {
 	h := newPR7Harness(t)
 	deadline := time.Unix(2000000000, 0)
 	now := deadline.Add(-time.Second)
@@ -2810,13 +2810,19 @@ func TestQueuedWaiverPassesBeforeDeadline(t *testing.T) {
 	prs := []github.PullRequest{{Number: 7, HeadSHA: shaA}}
 	run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, WindowExpiry: deadline.Unix()})}
 	e.mergeGroups(ctx, b, prs, map[int]*github.CheckRun{7: run}, nil)
-	group := h.gh.check("mg-7")
+	if group := h.gh.check("mg-7"); group == nil || group.Conclusion != ConclusionFailure {
+		t.Fatalf("group without durable approval = %+v", group)
+	}
+	h.gh.review(7, "jomcgi", "APPROVED", shaA, "")
+	h.gh.queue[0].HeadCommit = "mg-approved"
+	e.mergeGroups(ctx, b, prs, map[int]*github.CheckRun{7: run}, nil)
+	group := h.gh.check("mg-approved")
 	if group == nil || group.Conclusion != ConclusionSuccess {
-		t.Fatalf("initial group = %+v", group)
+		t.Fatalf("approved group = %+v", group)
 	}
 	now = deadline
 	e.mergeGroups(ctx, b, prs, map[int]*github.CheckRun{7: run}, nil)
-	if group = h.gh.check("mg-7"); group == nil || group.Conclusion != ConclusionFailure {
+	if group = h.gh.check("mg-approved"); group == nil || group.Conclusion != ConclusionFailure {
 		t.Fatalf("expired group = %+v", group)
 	}
 }

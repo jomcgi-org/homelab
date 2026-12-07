@@ -240,7 +240,7 @@ func (e *Engine) gather(ctx context.Context, b *Binding, pr github.PullRequest, 
 		gate.inherit(prior.Gate)
 	}
 	return &inputs{
-		invariantScopes: scopes, invariantBase: base, windowExpiry: window.expiry, issues: e.issueContext(ctx, b, pr, files),
+		invariantScopes: scopes, invariantBase: base, windowExpiry: window.expiry, windowRows: window.rows, issues: e.issueContext(ctx, b, pr, files),
 		files: files, size: size, quotaDiff: quotaDiffDigest(b, pr), gate: gate,
 		prior: prior, priorHead: head, priorUnknown: unknown,
 		// Observe only: the record is made after the gate and feeds no verdict.
@@ -387,6 +387,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		if in.gate != nil {
 			*gate = *in.gate
 		}
+		gate.requireRowEvidence(in.windowRows, r.VerifiedRows)
 		gate.observeLabels(gateLabels(b, pr.Labels), e.cfg.Now())
 		for _, f := range a.Gated {
 			gate.Findings = append(gate.Findings, storable(f))
@@ -441,6 +442,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		st.Round = round
 		st.InvariantBase = in.invariantBase
+		st.VerifiedRows = slices.DeleteFunc(slices.Clone(r.VerifiedRows), func(row windowRowRef) bool { return !slices.Contains(in.windowRows, row) })
 		st.WindowExpiry = in.windowExpiry
 		st.GatePathsDigest = gatePathsDigest(b.HumanGatePaths)
 		st.Fidelity = in.fidelity.observation()
@@ -611,6 +613,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 			weakened, err = policy.weakened(ctx, e.gh, b.repo(), base, pr.HeadSHA, files, window)
 		}
 		if err == nil {
+			refresh = gate.requireRowEvidence(window.rows, st.VerifiedRows) || refresh
 			if current := humanGate(b, changedPaths(files), nil, weakened); current != nil {
 				for _, p := range current.Paths {
 					if !slices.Contains(gate.Paths, p) {
@@ -969,12 +972,27 @@ func (e *Engine) mergeGroups(ctx context.Context, b *Binding, prs []github.PullR
 		}
 		review := reviews[en.Number] // Only this poll can authorize the queued head.
 		passed := reviewPassed(review, e.cfg.Now()) && review.HeadSHA == en.PRHeadSHA
+		needsApproval := false
+		if passed {
+			state, _ := LoadState(review.Text)
+			if state.WindowExpiry != 0 {
+				// GitHub accepts a group success indefinitely. Only publish it
+				// when the exact head can also merge after the deadline.
+				decisions, err := e.gh.PullRequestReviews(ctx, repo, en.Number)
+				needsApproval = err != nil || approvedBy(b, decisions, en.PRHeadSHA, time.Time{}, nil, nil) == ""
+				passed = !needsApproval
+			}
+		}
 		o := github.CheckRunOutput{
 			Title:   "Reviewed in the queued PR",
 			Summary: fmt.Sprintf("This merge group commit adds PR #%d, whose head %s passed `%s`.", en.Number, short(en.PRHeadSHA), e.cfg.CheckName),
 		}
 		conclusion := ConclusionSuccess
 		switch {
+		case needsApproval:
+			conclusion = ConclusionFailure
+			o.Title = "Window requires head approval for merge"
+			o.Summary = "GitHub cannot expire a merge-group success. A configured human approver must approve the queued PR head."
 		case posted == "" && !passed:
 			conclusion = ConclusionFailure
 			o.Title = "Queued PR not reviewed"

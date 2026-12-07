@@ -6,6 +6,9 @@ tar. The layer keeps only the data files, owned by root with mtime 0.
 
 import sys
 import tarfile
+from pathlib import Path
+
+import yaml
 
 
 def build(output, *apks):
@@ -25,6 +28,19 @@ def build(output, *apks):
                     member.mtime = 0
                     member.pax_headers = {}
                     layer.addfile(member, data)
+
+        # Use the target interpreter's standard library directory. Package
+        # only PyYAML's pure Python implementation across architectures.
+        (stdlib,) = [
+            name.rsplit("/", 1)[0]
+            for name in seen
+            if name.startswith("usr/lib/python") and name.endswith("/os.py")
+        ]
+        for module in sorted(Path(yaml.__file__).parent.glob("*.py")):
+            entry = tarfile.TarInfo(f"{stdlib}/site-packages/yaml/{module.name}")
+            entry.size = module.stat().st_size
+            with module.open("rb") as stream:
+                layer.addfile(entry, stream)
 
 
 if __name__ == "__main__":

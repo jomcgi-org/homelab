@@ -73,6 +73,7 @@ type Gate struct {
 	Labels   []string  `json:"labels,omitempty"`
 	Findings []Finding `json:"findings,omitempty"`
 	// SharedHead makes a recorded duplicate itself a sticky human hold.
+	UnverifiedRow bool   `json:"unverified_row,omitempty"`
 	SharedHead    bool   `json:"shared_head,omitempty"`
 	RecoveryEpoch string `json:"recovery_epoch,omitempty"`
 	RecoveryPR    int    `json:"recovery_pr,omitempty"`
@@ -167,7 +168,7 @@ func (g *Gate) approved() bool { return g.Approver != "" || g.Authorship != "" }
 
 // reviewRequired holds cannot be cleared by authorship, even on Joe's PRs.
 func (g *Gate) reviewRequired() bool {
-	return g.SharedHead || g.RecoveryEpoch != "" || len(g.Labels) > 0 || !g.ApprovalAfter.IsZero()
+	return g.UnverifiedRow || g.SharedHead || g.RecoveryEpoch != "" || len(g.Labels) > 0 || !g.ApprovalAfter.IsZero()
 }
 
 const (
@@ -281,6 +282,7 @@ func (g *Gate) inherit(prior *Gate) {
 	if prior.ContextToken != "" {
 		g.ContextToken = prior.ContextToken
 	}
+	g.UnverifiedRow = g.UnverifiedRow || prior.UnverifiedRow
 	g.SharedHead = g.SharedHead || prior.SharedHead
 	for _, label := range prior.Labels {
 		if !slices.Contains(g.Labels, label) {
@@ -855,7 +857,33 @@ func SplitOutcome(b *Binding, d DiffSize, footer string) Outcome {
 	}
 }
 
+// A window candidate requires independent confirmation against the review checkout.
+type windowRowRef struct {
+	Path  string `json:"path"`
+	ID    string `json:"id"`
+	Merge string `json:"merge"`
+}
+
+func (g *Gate) requireRowEvidence(candidates, verified []windowRowRef) bool {
+	changed := false
+	for _, row := range candidates {
+		if slices.Contains(verified, row) {
+			continue
+		}
+		if !g.UnverifiedRow {
+			changed = true
+			g.UnverifiedRow = true
+		}
+		if !slices.Contains(g.Paths, row.Path) {
+			g.Paths = append(g.Paths, row.Path)
+			changed = true
+		}
+	}
+	return changed
+}
+
 type rowWindow struct {
+	rows       []windowRowRef
 	gh         GitHub
 	b          *Binding
 	now        time.Time
@@ -939,6 +967,7 @@ func (w *rowWindow) exception(ctx context.Context, name, base string) func(strin
 			if !w.absentFromParent(ctx, parent, id) || !w.firstIntroduction(ctx, name, parent, id) {
 				return false
 			}
+			w.rows = append(w.rows, windowRowRef{Path: name, ID: id, Merge: pr.MergeSHA})
 			expiry := pr.MergedAt.Add(30 * 24 * time.Hour).Unix()
 			if w.expiry == 0 || expiry < w.expiry {
 				w.expiry = expiry

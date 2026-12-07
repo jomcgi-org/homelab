@@ -1291,7 +1291,7 @@ func TestReconcileSavedRowWaiver(t *testing.T) {
 			history := &savedWindowHistory{GitHub: e.gh, origin: github.PullRequest{Number: 8, Author: factoryAuthor, HeadRepo: b.repo(), HeadSHA: "attested", MergeSHA: "attested", BaseRef: b.BaseBranch, Merged: true, MergedAt: merged}}
 			e.gh = history
 			pr := github.PullRequest{Number: 7, Author: factoryAuthor, CreatedAt: now, BaseSHA: h.gh.baseHead, HeadSHA: shaA}
-			run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, InvariantBase: pr.BaseSHA, GatePathsDigest: gatePathsDigest(b.HumanGatePaths), WindowExpiry: deadline.Unix()})}
+			run := &github.CheckRun{Status: "completed", Conclusion: ConclusionSuccess, HeadSHA: shaA, Text: encodeState(State{Blocking: []Finding{}, VerifiedRows: []windowRowRef{{Path: invariantFile, ID: "ROW-1", Merge: "attested"}}, InvariantBase: pr.BaseSHA, GatePathsDigest: gatePathsDigest(b.HumanGatePaths), WindowExpiry: deadline.Unix()})}
 			current, held := e.reconcileGate(ctx, b, pr, run)
 			if held || current != run {
 				t.Fatal("valid waiver did not retain its passing check")
@@ -1308,6 +1308,27 @@ func TestReconcileSavedRowWaiver(t *testing.T) {
 			st, _ := LoadState(current.Text)
 			if st.Gate == nil || !slices.Contains(st.Gate.Paths, invariantFile) || st.WindowExpiry != 0 {
 				t.Fatalf("gate after %s: %+v", reason, st)
+			}
+		})
+	}
+}
+
+func TestWindowRequiresVerifiedIntroductionAndClassification(t *testing.T) {
+	candidate := windowRowRef{"new/INVARIANTS.yaml", "ROW-1", "restored"}
+	for _, tc := range []struct {
+		name  string
+		proof []windowRowRef
+		gated bool
+	}{
+		{"uncited security row", nil, true},
+		{"retired in deleted catalogue", []windowRowRef{{"deleted/INVARIANTS.yaml", "ROW-1", "original"}}, true},
+		{"independently verified", []windowRowRef{candidate}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &Gate{}
+			g.requireRowEvidence([]windowRowRef{candidate}, tc.proof)
+			if g.Needed() != tc.gated {
+				t.Fatalf("gate=%v", g)
 			}
 		})
 	}

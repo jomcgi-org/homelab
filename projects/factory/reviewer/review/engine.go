@@ -2055,6 +2055,7 @@ type inputs struct {
 	quotaDiff       string
 	invariantScopes map[string]*RuleFile
 	invariantBase   string
+	windowRows      []windowRowRef
 	windowExpiry    int64
 	issues          *IssueContext
 	goal            *GoalCheck // the head's goal check, or nil
@@ -3654,7 +3655,7 @@ func (e *Engine) message(ctx context.Context, b *Binding, pr github.PullRequest,
 		OptionalIDs: in.prior.OptionalIDs, Previous: in.prior.Previous(), Cleared: joeDecisions(b, pr, comments).Revalidate(in.prior.Cleared), PreviousHead: in.priorHead, Interdiff: interdiff, Scope: scope, PreviousUnknown: in.priorUnknown,
 		Resumed: plan.resume != nil, RulesHeld: plan.resume != nil && plan.rules != "" && plan.resume.Rules == plan.rules,
 		Comments: comments, DroppedComments: dropped, Cited: cited, Commits: &commits, Gate: in.gate, Attempt: attempt,
-		InvariantScopes: in.invariantScopes, InvariantBase: in.invariantBase, CheckName: e.cfg.CheckName, Semgrep: in.semgrep,
+		WindowRows: in.windowRows, InvariantScopes: in.invariantScopes, InvariantBase: in.invariantBase, CheckName: e.cfg.CheckName, Semgrep: in.semgrep,
 	}
 	text, scopeName := Prompt(pin), pin.ReviewScope()
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("review.scope", scopeName))

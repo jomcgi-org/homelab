@@ -221,6 +221,16 @@ def test_shebang_interpreter_is_in_the_image(rootfs: Path) -> None:
     assert interpreter.read_bytes()[:4] == b"\x7fELF"
 
 
+def test_image_python_reads_catalogue_yaml(rootfs: Path) -> None:
+    run = _chroot(
+        rootfs,
+        "python3",
+        "-c",
+        "import yaml; assert yaml.safe_load('id: ROW-1')['id'] == 'ROW-1'",
+    )
+    assert run.returncode == 0, run.stderr
+
+
 def test_image_python_has_ctypes_and_libc(rootfs: Path) -> None:
     """factory-model calls the Landlock syscalls through libc's syscall()."""
     probe = (

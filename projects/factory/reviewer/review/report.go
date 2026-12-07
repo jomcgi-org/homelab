@@ -61,8 +61,9 @@ type InvariantScopeAnswer struct {
 // Report is the reviewer agent's findings and optional activation assessment.
 // The service decides the conclusion; any verdict the agent declares is ignored.
 type Report struct {
-	ModelRuns      []modelRun `json:"model_runs,omitempty"`
-	SimulationHead string     `json:"simulation_head,omitempty"`
+	VerifiedRows   []windowRowRef `json:"verified_reliability_rows,omitempty"`
+	ModelRuns      []modelRun     `json:"model_runs,omitempty"`
+	SimulationHead string         `json:"simulation_head,omitempty"`
 	// modelFindings are compact copies of the counterexample findings that
 	// applyModelRuns added; the review state keeps them for recovery.
 	modelFindings    []Finding
@@ -1211,6 +1212,7 @@ type State struct {
 	Deferred           []github.DeferredFinding     `json:"deferred,omitempty"`
 	DecisionComment    int64                        `json:"decision_comment,omitempty"` // Highest approver comment ID handled on this head.
 	GatePathsDigest    string                       `json:"gate_paths_digest,omitempty"`
+	VerifiedRows       []windowRowRef               `json:"verified_reliability_rows,omitempty"`
 	WindowExpiry       int64                        `json:"window_expiry,omitempty"`
 	InvariantBase      string                       `json:"invariant_base,omitempty"`
 	Semgrep            *SemgrepStamp                `json:"semgrep,omitempty"`

@@ -342,8 +342,9 @@ finding still blocks as before.
   with its first parent, and check the associated PR’s author and merge time.
   The reviewer checks the factory App identity or a same-repository session PR
   by Joe with a Codex or Claude commit author. Later agent edits preserve the
-  introduction deadline. Queue admission and merge-group review check the
-  deadline. Joe’s own edits and uncertain provenance stay gated. Review the
+  introduction deadline. Normal review can admit the head to the queue during
+  the window. GitHub retains a passing merge-group check without an expiry,
+  so the group requires Joe’s approval of the exact head before it can merge. Joe’s own edits and uncertain provenance stay gated. Review the
   base row and its mechanisms. If it guards the gate, merge, review,
   authentication, credentials or a network boundary, or its class is unclear,
   report a weakening as `human-gate` even inside the window. Threat-model
