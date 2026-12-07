@@ -144,6 +144,13 @@ if TEST_FAIL_INSTALL=1 bash "$bootstrap" --require-go; then
 	exit 1
 fi
 cmp "$env_file" "$fixture/previous-env"
+# Keep the SDK tarball valid but pin a different digest.
+sed -i "s/${digest%% *}/$(printf '%064d' 0)/" "$fixture/repo/MODULE.bazel"
+if bash "$bootstrap" --require-go; then
+	echo 'accepted an SDK archive with a mismatched digest' >&2
+	exit 1
+fi
+cmp "$env_file" "$fixture/previous-env"
 rm "$TEST_GO_ARCHIVE"
 if bash "$bootstrap" --require-go; then
 	echo 'accepted a missing SDK archive' >&2
@@ -152,4 +159,5 @@ fi
 # shellcheck source=/dev/null
 source "$env_file"
 helm version --short
+[[ "$FACTORY_SANDBOX_GO" == false ]]
 echo 'sandbox bootstrap cache tests passed'

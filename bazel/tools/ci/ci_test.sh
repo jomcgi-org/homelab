@@ -325,6 +325,19 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	"$CI" lint
 	[[ ! -e "$TMP/go-checks" ]]
 	mkdir pkg
+	touch 'pkg/only"change.go'
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg test -c -o /dev/null .\npkg vet .' ]]
+	(
+		unset -f go
+		mkdir "$TMP/core-bin"
+		for tool in bash env git sort mktemp rm; do
+			ln -s "$(command -v "$tool")" "$TMP/core-bin/$tool"
+		done
+		PATH="$TMP/core-bin" FACTORY_SANDBOX_GO=false "$CI" lint >"$TMP/deferred"
+		grep -Fq 'Go build and vet deferred' "$TMP/deferred"
+	)
+	rm 'pkg/only"change.go' "$TMP/go-checks"
 	touch pkg/a.go pkg/b.go
 	"$CI" lint
 	[[ "$(cat "$TMP/go-checks")" == $'pkg build -o /dev/null .\npkg vet .' ]]
@@ -402,10 +415,10 @@ elif [[ "$1" == "merge-base" ]]; then
 	[[ "${FAIL_MERGE_BASE:-0}" == 0 ]] || exit 1
 	echo resolved-merge-base
 elif [[ "$1" == "diff" ]]; then
-	printf '%s\n' "${CI_CHANGED_FILE:-}"
+	[[ -z "${CI_CHANGED_FILE:-}" ]] || printf '%s\0' "$CI_CHANGED_FILE"
 	for arg in "$@"; do
 		if [[ "$arg" == --diff-filter=*D* ]]; then
-			printf '%s\n' "${CI_DELETED_FILE:-}"
+			[[ -z "${CI_DELETED_FILE:-}" ]] || printf '%s\0' "$CI_DELETED_FILE"
 		fi
 	done
 fi
@@ -435,7 +448,7 @@ chmod +x "$STUB_BIN/python3"
 REGEN_BIN="$TMP/regen-bin"
 HELM_BIN="$TMP/helm-bin"
 mkdir -p "$REGEN_BIN" "$HELM_BIN" "$FAKE_ROOT/bazel/tools/format"
-for tool in bash sed sort; do
+for tool in bash sed sort tr; do
 	ln -s "$(command -v "$tool")" "$REGEN_BIN/$tool"
 done
 ln -s "$STUB_BIN/git" "$REGEN_BIN/git"

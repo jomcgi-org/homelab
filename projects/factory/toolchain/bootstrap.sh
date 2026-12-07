@@ -120,6 +120,7 @@ fi
 # Keep PATH expansion for the shell that sources env.sh.
 # shellcheck disable=SC2016 # Expand PATH when the caller sources env.sh.
 printf 'export PATH=%q:"$PATH"\n' "$TOOLS_ROOT/bin:$REPO_ROOT/bazel/tools/ci" >"$TOOLS_BASE/env.sh"
+printf 'export FACTORY_SANDBOX_GO=%s\n' "$with_go" >>"$TOOLS_BASE/env.sh"
 printf 'export TMPDIR=%q\n' "$TOOLS_TMPDIR" >>"$TOOLS_BASE/env.sh"
 echo "Local tools ready. Source $TOOLS_BASE/env.sh in each shell."
 echo "Run ci lint, ci regen, ci ratchet and scoped helm/pytest checks; PR CI runs remote tests."
