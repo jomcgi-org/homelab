@@ -1592,6 +1592,9 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 					if len(v.kg.Sends()) != before+1 {
 						t.Fatal("later delegation did not start a turn")
 					}
+					if run := v.run(3); run.IssueID != 1001 || run.State != store.RunDispatched {
+						t.Fatalf("redelegated run has issue %d and state %q", run.IssueID, run.State)
+					}
 				}
 			}
 			for _, c := range v.its.Comments() {
