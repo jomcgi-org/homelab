@@ -1153,6 +1153,15 @@ func TestPlannerConversationAppliesContinuationAction(t *testing.T) {
 	v.tick(v.e)
 	v.endPlannerTask(kagent.StateCompleted, `"Plan for review"`+lesson)
 	v.tick(v.e)
+	// Restore the state of a writer that committed the opening retain but
+	// stopped before its separate transaction recorded the reply deadline.
+	if _, err := v.st.DB.Exec(`UPDATE planner_run SET reply_deadline=NULL, opening_message=NULL WHERE run_id='itsaplan-901'`); err != nil {
+		t.Fatal(err)
+	}
+	v.tick(v.e)
+	if got := testutil.ToFloat64(v.m.ToolLessons.WithLabelValues("parsed", "valid")); got != 1 {
+		t.Fatalf("parsed lessons after opening replay = %v, want 1", got)
+	}
 	if ok, err := v.e.ReplyPlannerRun(v.ctx, "itsaplan-901", "event-901", "Proceed"); err != nil || !ok {
 		t.Fatalf("accepted=%v err=%v", ok, err)
 	}
