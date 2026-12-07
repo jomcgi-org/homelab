@@ -30,8 +30,21 @@
 {{- if not $a }}
 {{- fail "reviewer.enabled needs agents.reviewer" }}
 {{- end }}
+{{- $image := .Values.reviewer.harnessImage | default "" }}
 {{- if eq $a.harness "claude" }}
-{{- fail "agents.reviewer: harness claude is supported only for agents.planner" }}
+{{- if not .Values.broker.claude.enabled }}
+{{- fail "agents.reviewer.harness claude needs broker.claude.enabled: the reviewer's model calls go to the broker's Claude relay" }}
+{{- end }}
+{{- if not (regexMatch "(/harness/claude|/claude-harness|/reviewer/harness-claude)@sha256:[0-9a-f]{64}$" $image) }}
+{{- fail "agents.reviewer.harness claude needs reviewer.harnessImage, a Claude harness image pinned by digest" }}
+{{- end }}
+{{- else }}
+{{- if $a.effort }}
+{{- fail "agents.reviewer.effort requires agents.reviewer.harness claude" }}
+{{- end }}
+{{- if and $image (regexMatch "(/harness/claude|/claude-harness|/reviewer/harness-claude)@" $image) }}
+{{- fail "reviewer.harnessImage cannot be a Claude harness image when agents.reviewer.harness is codex" }}
+{{- end }}
 {{- end }}
 {{- $runtime := .Values.kagent.config.runtimeDefaults }}
 {{- if or (ne (toString $a.resources.cpu) (toString $runtime.cpu)) (ne (toString $a.resources.memory) (toString $runtime.memory)) }}
@@ -66,6 +79,14 @@
 {{- $_ := set $seen $ns true }}
 {{- if not (has $ns $.Values.kagent.rbac.namespaces) }}
 {{- fail (printf "reviewer.bindings.%s: add namespace %s to kagent.rbac.namespaces so the controller watches it" $r.name $ns) }}
+{{- end }}
+{{- if eq $a.harness "claude" }}
+{{- $subject := printf "actor/%s/session-*" $ns }}
+{{- $allowlist := $.Values.broker.claude.modelAllowlist | default dict }}
+{{- $models := get $allowlist $subject | default list }}
+{{- if not (has $a.model $models) }}
+{{- fail (printf "reviewer.bindings.%s: add %s with %s to broker.claude.modelAllowlist" $r.name $subject $a.model) }}
+{{- end }}
 {{- end }}
 {{- $b := index ($.Values.reviewer.bindings | default dict) $r.name | default dict }}
 {{- range $b.requiredChecks }}

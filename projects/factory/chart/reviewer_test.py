@@ -2169,3 +2169,101 @@ writeFileSync('signature', sign(null, Buffer.from('probe result'), privateKey).t
     subprocess.run(command, check=True)
     (tmp_path / "receipt").write_text("changed probe result")
     assert subprocess.run(command, capture_output=True).returncode != 0
+
+
+_CLAUDE_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:" + "c" * 64
+)
+
+
+def test_reviewer_claude_harness_wiring() -> None:
+    model = "claude-sonnet-4-6"
+    overrides = [
+        "broker.claude.enabled=true",
+        "agents.reviewer.harness=claude",
+        f"agents.reviewer.model={model}",
+        "agents.reviewer.effort=high",
+        f"reviewer.harnessImage={_CLAUDE_IMAGE}",
+        f"broker.claude.modelAllowlist.actor/{_REVIEW_NS}/session-*={{{model}}}",
+    ]
+    docs = _render(overrides)
+    harness = _in(docs, "Harness", _REVIEW_NS, "claude")
+    assert harness["spec"]["claude"] == {}
+    assert harness["spec"]["workload"] == {"image": _CLAUDE_IMAGE}
+    assert {"name": "CLAUDE_CODE_EFFORT_LEVEL", "value": "high"} in harness["spec"][
+        "env"
+    ]
+    model_cfg = _in(docs, "ModelConfig", _REVIEW_NS, "reviewer")
+    assert model_cfg["spec"]["provider"] == "Anthropic"
+    assert model_cfg["spec"]["model"] == model
+    assert model_cfg["spec"]["anthropic"]["baseUrl"].endswith("/anthropic")
+    agents = [
+        d["metadata"]["name"]
+        for d in docs
+        if d["kind"] == "Agent" and d["metadata"].get("namespace") == _REVIEW_NS
+    ]
+    assert agents == ["homelab-reviewer"]
+    agent = _in(docs, "Agent", _REVIEW_NS, "homelab-reviewer")
+    assert agent["spec"]["harnessRef"] == {"name": "claude"}
+
+    cfg = _config(docs, "factory-reviewer")
+    assert cfg["quotaProvider"] == "claude"
+    assert "pauseOnQuotaWarning" not in cfg
+    (binding,) = cfg["bindings"]
+    assert "interdiffAgent" not in binding
+    assert binding["runtime"]["model"] == model
+    assert binding["runtime"]["reasoningEffort"] == "high"
+
+    shed_docs = _render(
+        [*overrides, f"broker.claude.shedOnWarningAtespaces={{{_REVIEW_NS}}}"]
+    )
+    assert _config(shed_docs, "factory-reviewer")["pauseOnQuotaWarning"] is True
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (
+            [
+                "broker.claude.enabled=false",
+                "agents.reviewer.harness=claude",
+                f"reviewer.harnessImage={_CLAUDE_IMAGE}",
+            ],
+            "broker.claude.enabled",
+        ),
+        (
+            [
+                "broker.claude.enabled=true",
+                "agents.reviewer.harness=claude",
+                "reviewer.harnessImage=",
+            ],
+            "needs reviewer.harnessImage",
+        ),
+        (
+            [
+                "broker.claude.enabled=true",
+                "agents.reviewer.harness=claude",
+                f"reviewer.harnessImage={_CLAUDE_IMAGE}",
+                "agents.reviewer.model=claude-sonnet-4-6",
+            ],
+            "broker.claude.modelAllowlist",
+        ),
+        (
+            [
+                "agents.reviewer.effort=high",
+            ],
+            "requires agents.reviewer.harness claude",
+        ),
+        (
+            [
+                f"reviewer.harnessImage={_CLAUDE_IMAGE}",
+            ],
+            "cannot be a Claude harness image",
+        ),
+    ],
+)
+def test_reviewer_claude_validation_fails_closed(
+    overrides: list[str], message: str
+) -> None:
+    with pytest.raises(RuntimeError, match=re.escape(message)):
+        _render(overrides)

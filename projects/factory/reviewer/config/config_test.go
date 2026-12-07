@@ -233,3 +233,17 @@ func TestArbiterRejectsBadSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaProviderConfig(t *testing.T) {
+	c, err := Parse([]byte(sample))
+	if err != nil || c.QuotaProvider != "codex" || c.PauseOnQuotaWarning {
+		t.Fatalf("defaults = provider %q pauseOnWarning %v err %v", c.QuotaProvider, c.PauseOnQuotaWarning, err)
+	}
+	c, err = Parse([]byte(sample + "quotaProvider: claude\npauseOnQuotaWarning: true\n"))
+	if err != nil || c.QuotaProvider != "claude" || !c.PauseOnQuotaWarning {
+		t.Fatalf("claude = provider %q pauseOnWarning %v err %v", c.QuotaProvider, c.PauseOnQuotaWarning, err)
+	}
+	if _, err := Parse([]byte(sample + "quotaProvider: other\n")); err == nil {
+		t.Fatal("accepted invalid quotaProvider")
+	}
+}

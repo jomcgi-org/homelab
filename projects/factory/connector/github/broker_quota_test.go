@@ -39,6 +39,10 @@ func TestBrokerQuotaReadsTheBrokerReading(t *testing.T) {
 	if got, err := b.Quota(ctx, "claude"); err != nil || got != (QuotaReading{}) {
 		t.Fatalf("no reading = %+v, %v", got, err)
 	}
+	answer = `{"exhausted":false,"warning":true,"received_at":"2026-11-16T12:00:00Z"}`
+	if got, err := b.Quota(ctx, "claude"); err != nil || got.Exhausted || !got.Warning || !got.ReceivedAt.Equal(time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("warning reading = %+v, %v", got, err)
+	}
 
 	path = "/codex/quota"
 	for _, tc := range []struct {

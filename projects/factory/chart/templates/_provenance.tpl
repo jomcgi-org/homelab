@@ -53,6 +53,11 @@
 
 {{- define "factory.runRuntime" -}}
 {{- $a := index .root.Values.agents .binding.agent -}}
-{{- $effort := required "run provenance requires broker.config.codex.reasoningEffort" ((.root.Values.broker.config.codex | default dict).reasoningEffort) -}}
+{{- $effort := "" -}}
+{{- if eq $a.harness "claude" -}}
+{{- $effort = $a.effort | default "default" -}}
+{{- else -}}
+{{- $effort = required "run provenance requires broker.config.codex.reasoningEffort" ((.root.Values.broker.config.codex | default dict).reasoningEffort) -}}
+{{- end -}}
 {{- dict "model" $a.model "reasoningEffort" $effort "arm" "control" "systemPrompt" (include "factory.bindingPrompt" .) | toJson -}}
 {{- end -}}

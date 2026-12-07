@@ -219,7 +219,14 @@ spec:
   workload:
     image: {{ . | quote }}
   {{- end }}
+  {{- if and $a.effort (ne $a.harness "claude") }}
+  {{- fail (printf "agents.%s.effort requires harness claude" $r.agent) }}
+  {{- end }}
   env:
+    {{- if and (eq $a.harness "claude") $a.effort }}
+    - name: CLAUDE_CODE_EFFORT_LEVEL
+      value: {{ $a.effort | quote }}
+    {{- end }}
     {{- if and $ctx.coder $.Values.coderExplorer.enabled }}
     - name: FACTORY_EXPLORER_URL
       value: {{ required "coderExplorer.url is required when enabled" $.Values.coderExplorer.url | quote }}
@@ -349,7 +356,7 @@ spec:
 {{- if .arms }}{{- $arms = .arms }}{{- end }}
 {{- end }}
 {{- end }}
-{{- if and (eq $r.agent "reviewer") (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
+{{- if and (eq $r.agent "reviewer") (ne $a.harness "claude") (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
 {{- $arms = append $arms (dict "name" "interdiff" "model" $a.model "reasoningEffort" "high") }}
 {{- end }}
 {{- range $arm := $arms }}

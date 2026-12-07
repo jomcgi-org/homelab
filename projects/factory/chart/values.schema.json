@@ -1397,7 +1397,7 @@
         "additionalProperties": false,
         "properties": {
           "harness": {
-            "description": "codex uses the broker's Codex relay; claude (agents.planner only) uses its Claude relay.",
+            "description": "codex uses the broker's Codex relay; claude (agents.planner and agents.reviewer) uses its Claude relay.",
             "enum": ["codex", "claude"]
           },
           "provider": {
@@ -1407,6 +1407,10 @@
           "model": {
             "type": "string",
             "minLength": 1
+          },
+          "effort": {
+            "description": "Claude Code's effort level (CLAUDE_CODE_EFFORT_LEVEL). Only valid when harness is claude.",
+            "enum": ["low", "medium", "high", "xhigh", "max"]
           },
           "resources": {
             "description": "The actor's limits; must equal kagent.config.runtimeDefaults.",

@@ -12,6 +12,7 @@ func TestStatusProjectionPreservesGrantFailures(t *testing.T) {
 	for _, tc := range []struct{ name, prefix, suffix, want string }{
 		{"claude_login_required", "", " claude_login_required", "credential"},
 		{"claude_token_unavailable", "", " claude_token_unavailable", "credential"},
+		{"claude_quota_warning", "", " claude_quota_warning", "quota"},
 		{"rate_limit_error", "", " rate_limit_error", "quota"},
 		{"credential after budget", "", ` HTTP 401`, "credential"},
 		{"quota after budget", "", ` HTTP 429`, "quota"},

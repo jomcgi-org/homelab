@@ -37,21 +37,28 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
 
 {{- define "factory.reviewerConfig" -}}
 {{- $c := .Values.reviewer }}
+{{- $claude := eq ((.Values.agents.reviewer | default dict).harness | default "codex") "claude" }}
+{{- $shedAtespaces := (.Values.broker.claude.shedOnWarningAtespaces | default list) }}
+{{- $pauseOnWarning := false }}
 {{- $bindings := list }}
 {{- range $r := .Values.repositories }}
 {{- $b := index ($c.bindings | default dict) $r.name | default dict }}
 {{- $connector := index ($.Values.connector.bindings | default dict) $r.name | default dict }}
+{{- $reviewNs := include "factory.reviewerNamespace" (dict "root" $ "binding" $r) }}
+{{- if and $claude (has $reviewNs $shedAtespaces) }}
+{{- $pauseOnWarning = true }}
+{{- end }}
 {{- $binding := dict
   "name" $r.name
   "owner" $r.owner
   "repo" $r.repo
   "baseBranch" $r.baseBranch
-  "kagentNamespace" (include "factory.reviewerNamespace" (dict "root" $ "binding" $r))
+  "kagentNamespace" $reviewNs
   "kagentAgent" (include "factory.bindingAgentName" (dict "name" $r.name "agent" "reviewer"))
   "enqueueAuthors" $c.enqueueAuthors
   "humanApprovers" $c.humanApprovers
 }}
-{{- if eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh" }}
+{{- if and (not $claude) (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
 {{- $_ := set $binding "interdiffAgent" (printf "%s-interdiff" $binding.kagentAgent) }}
 {{- end }}
 {{- if $.Values.itsaplan.enabled }}
@@ -89,6 +96,12 @@ system:serviceaccount:{{ .Values.broker.namespace }}:{{ include "factory.reviewe
   "ruleIds" $c.ruleIds
   "bindings" $bindings
 }}
+{{- if $claude }}
+{{- $_ := set $config "quotaProvider" "claude" }}
+{{- if $pauseOnWarning }}
+{{- $_ := set $config "pauseOnQuotaWarning" true }}
+{{- end }}
+{{- end }}
 {{- if .Values.itsaplan.enabled }}
 {{- $_ := set $config "itsaplanURL" (include "factory.itsaplanInternalURL" .) }}
 {{- $_ := set $config "itsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}

@@ -65,6 +65,12 @@ type Config struct {
 	// name (review/hold_ruling.go). The chart sets it with the connector's
 	// holdArbiter.
 	HoldRulings bool `yaml:"holdRulings"`
+	// QuotaProvider names the broker quota endpoint ("codex" or "claude");
+	// empty defaults to "codex".
+	QuotaProvider string `yaml:"quotaProvider"`
+	// PauseOnQuotaWarning pauses dispatch while the broker reports a
+	// provider quota warning (e.g. Anthropic allowed_warning for shed atespaces).
+	PauseOnQuotaWarning bool `yaml:"pauseOnQuotaWarning"`
 	// Concurrency bounds the reviews in flight across all bindings.
 	Concurrency int       `yaml:"concurrency"`
 	Intervals   Intervals `yaml:"intervals"`
@@ -377,6 +383,13 @@ func Parse(b []byte) (*Config, error) {
 	c.CommentAuthor = strings.TrimSpace(c.CommentAuthor)
 	if strings.ContainsAny(c.CommentAuthor, " \t\n/") {
 		return nil, fmt.Errorf("config: commentAuthor %q is not a GitHub login", c.CommentAuthor)
+	}
+	switch c.QuotaProvider {
+	case "":
+		c.QuotaProvider = "codex"
+	case "codex", "claude":
+	default:
+		return nil, fmt.Errorf("config: quotaProvider %q must be codex or claude", c.QuotaProvider)
 	}
 	if c.Concurrency == 0 {
 		c.Concurrency = 2
