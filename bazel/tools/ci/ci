@@ -167,6 +167,16 @@ cmd_lint() {
 	[[ ${#go[@]} -gt 0 ]] && {
 		dim "  gofumpt (${#go[@]})"
 		gofumpt -w "${go[@]}"
+		local -A checked=()
+		local dir
+		for f in "${go[@]}"; do
+			dir="./${f}"
+			dir="${dir%/*}"
+			[[ -z "${checked[$dir]:-}" ]] || continue
+			checked[$dir]=1
+			dim "  go build and vet ($dir)"
+			(cd "$dir" && go build -o /dev/null . && go vet .) || return 1
+		done
 	}
 	[[ ${#pretty[@]} -gt 0 ]] && {
 		dim "  prettier (${#pretty[@]})"

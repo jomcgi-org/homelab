@@ -285,6 +285,10 @@ spec:
     - origin: https://registry.npmjs.org
     - origin: https://pypi.org
     - origin: https://files.pythonhosted.org
+    - origin: https://dl.google.com
+    - origin: https://proxy.golang.org
+    - origin: https://sum.golang.org
+    - origin: https://storage.googleapis.com
 {{- end }}
 {{- range $server := $servers }}
 {{- if hasKey $names $server.name }}{{ fail (printf "duplicate MCP server %s" $server.name) }}{{ end }}

@@ -303,6 +303,35 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	grep -F "Adding a new commit leaves the original title in history." "$TMP/title-check"
 )
 
+# Exercise lint through its normal entry point with hermetic tool doubles.
+(
+	cd "$FAKE_ROOT"
+	export CI_BASE_REF=HEAD
+	python3() { :; }
+	ruff() { :; }
+	gofumpt() { :; }
+	prettier() { :; }
+	shfmt() { :; }
+	go() {
+		echo "${PWD##*/} $*" >>"$TMP/go-checks"
+		[[ "$1" != "${fail_command:-}" ]]
+	}
+	export TMP
+	export -f python3 ruff gofumpt prettier shfmt go
+	"$CI" lint
+	[[ ! -e "$TMP/go-checks" ]]
+	mkdir pkg
+	touch pkg/a.go pkg/b.go
+	"$CI" lint
+	[[ "$(cat "$TMP/go-checks")" == $'pkg build -o /dev/null .\npkg vet .' ]]
+	for fail_command in build vet; do
+		export fail_command
+		if "$CI" lint; then exit 1; fi
+	done
+	rm -r pkg
+)
+pass "lint_changed_go_packages"
+
 # Execute the workflow's pre-query image-index preparation against a fake
 # generator. The read-only heads must never regenerate indexes, and a normal
 # PR must reach it before the first Bazel graph query.
