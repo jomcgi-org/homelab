@@ -328,6 +328,7 @@ func cycle(d database, pathOnDisk string) error {
 			if !ok {
 				break
 			}
+			h.ObserveUntil = time.Time{}
 			h.Budgets[rev] = b
 			h.GaveUp = b.Tries >= 3
 			d.save(pathOnDisk)
@@ -355,7 +356,8 @@ func cycle(d database, pathOnDisk string) error {
 		// covering holds ArgoCDAppStuck back while the healer still has
 		// attempts for this app. When it gives up, ArgoCDHealFailed pages.
 		covering := 1 - gaveUp
-		if h.Budgets[a.revision()].Tries >= 3 {
+		observing := a.revision() == h.PendingRevision && time.Now().Before(h.ObserveUntil)
+		if h.Budgets[a.revision()].Tries >= 3 && !observing {
 			covering = 0
 		}
 		fmt.Fprintf(&out, "argocd_healer_attempts_total{name=%q} %d\nargocd_healer_gave_up{name=%q} %d\nargocd_healer_covering{name=%q} %d\n", name, tries, name, gaveUp, name, covering)
