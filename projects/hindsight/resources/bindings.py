@@ -174,6 +174,7 @@ REPO_PATH = re.compile(
     r"[\w-]+\.(?:py|go|md|bazel|bzl|json|ya?ml|toml|sh|ts|svelte|mod|sum)|"
     r"BUILD|LICENSE|\.[a-z][\w-]*)(?![\w/-])"
 )
+EXTERNAL_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>]+", re.IGNORECASE)
 MAIN_TREE = "https://api.github.com/repos/jomcgi-org/homelab/git/trees/main"
 
 
@@ -181,7 +182,9 @@ async def flag_missing_paths(items):
     references = [
         {
             path.rstrip("./")
-            for path in REPO_PATH.findall(item["text"] + " " + (item["context"] or ""))
+            for path in REPO_PATH.findall(
+                EXTERNAL_URL.sub(" ", item["text"] + " " + (item["context"] or ""))
+            )
         }
         for item in items
     ]
@@ -201,13 +204,15 @@ async def flag_missing_paths(items):
             if refs:
                 item["paths_to_verify"] = sorted(refs)
         return
+    directories = {path.rpartition("/")[0] for path in paths if "/" in path}
     for item, refs in zip(items, references):
         missing = refs - paths
         # A bare slash pair can describe alternatives or an acronym (CI/CD).
         ambiguous = {
             path
             for path in missing
-            if "/" in path and "." not in path.rsplit("/", 1)[-1]
+            if path.rpartition("/")[0] not in directories
+            or "." not in path.rsplit("/", 1)[-1]
         }
         if ambiguous:
             item["paths_to_verify"] = sorted(ambiguous)
@@ -252,7 +257,13 @@ async def sweep(memory, bank, receipt=None, active_id=None):
         # Live units and invalidated units are stored in separate tables.
         # Seven successful daily runs cover the bank, leaving seven retry days.
         target = await conn.fetchval(
-            f"SELECT (count(*)+6)/7 FROM {facts} WHERE bank_id=$1", bank
+            f"""SELECT greatest((count(*)+6)/7,
+                CASE WHEN min(coalesce(c.checked_at, f.created_at)) <= now() - interval '13 days'
+                     THEN count(*) FILTER (WHERE c.checked_at IS NULL OR c.checked_at <= now() - interval '13 days')
+                     ELSE 0 END)
+                FROM {facts} f LEFT JOIN {checks} c USING (bank_id,id)
+                WHERE f.bank_id=$1""",
+            bank,
         )
         rows = await conn.fetch(
             f"""

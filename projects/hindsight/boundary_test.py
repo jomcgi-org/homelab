@@ -538,6 +538,8 @@ def test_auditor_archives_only_eligible_facts_and_reports_the_record(server):
             audit_page("checked:" + first["receipt"] + ":" + row["id"])["acknowledged"]
             == "UPDATE 1"
         )
+    # A later scheduled run initializes its own MCP client.
+    client = MCP(server, "/mcp/homelab/", SECRET_VALUES["auditor-token"])
     second = audit_page("sweep")
     assert second["items"]
     assert {i["id"] for i in first["items"]}.isdisjoint(
@@ -599,16 +601,16 @@ def test_missing_repository_path_flagged_without_model():
 import asyncio, httpx
 from unittest.mock import AsyncMock, patch
 from bindings import flag_missing_paths
-items = [{"text": "CI/CD uses legacy/old.py, old.yaml and ./projects/example/current.go.", "context": ""}]
+items = [{"text": "CI/CD uses projects/example/old.py, legacy/old.py, old.yaml and ./projects/example/current.go. See https://example.org/docs/setup.py", "context": ""}]
 response = httpx.Response(200, request=httpx.Request("GET","https://example.org"),
     json={"truncated":False,"tree":[{"path":"projects/example/current.go"}]})
 with patch.object(httpx.AsyncClient, "get", AsyncMock(return_value=response)):
     asyncio.run(flag_missing_paths(items))
-assert items[0].pop("paths_to_verify") == ["CI/CD"]
-assert items[0].pop("stale_paths") == ["legacy/old.py", "old.yaml"]
+assert items[0].pop("paths_to_verify") == ["CI/CD", "legacy/old.py", "old.yaml"]
+assert items[0].pop("stale_paths") == ["projects/example/old.py"]
 with patch.object(httpx.AsyncClient, "get", AsyncMock(side_effect=httpx.ConnectError("offline"))):
     asyncio.run(flag_missing_paths(items))
-assert items[0]["paths_to_verify"] == ["CI/CD", "legacy/old.py", "old.yaml", "projects/example/current.go"]
+assert items[0]["paths_to_verify"] == ["CI/CD", "legacy/old.py", "old.yaml", "projects/example/current.go", "projects/example/old.py"]
 assert "stale_paths" not in items[0]
 """
     subprocess.run(

@@ -12,14 +12,14 @@
   cron: "15 4 * * *"
   prompt: >-
     Start the rolling homelab audit. Call list_memories with q="sweep". If the response lacks a receipt, continue with the recent-page review below. When a receipt is present, review every returned sweep fact.
-    Use stale_paths as evidence of missing paths on main. When paths_to_verify is present, confirm that the text refers
+    Confirm each stale_paths reference describes homelab before using its absence on main as stale evidence. When paths_to_verify is present, confirm that the text refers
     to a repository path, then check it against origin/main before deciding. Unbound facts require sweep membership
     for invalidation. Review all trust levels and fact types. Only invalidate world or
     experience facts tagged trust:agent. Judge each page together and archive eligible
     findings, then acknowledge the completed page with q="checked:<receipt>" in one call.
     If part of a page needs more work, checkpoint each completed fact immediately with
     q="checked:<receipt>:<memory_id>".
-    Request another sweep after finishing the page until daily_target facts have been
+    Request another sweep after finishing the page until the first page's daily_target facts have been
     checked this run or a page is empty. Without daily_target, review one sweep page.
     Then review all homelab trust:agent facts created in the last 24 hours.
     Page list_memories using offset, collecting every recent page before invalidating.
