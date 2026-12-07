@@ -10,7 +10,10 @@ exports_files(
 py_test(
     name = "row_history_test",
     srcs = ["row_history_test.py"],
-    deps = ["//projects"],
+    deps = [
+        ":reviewer",  # keep
+        "//projects",
+    ],
 )
 
 py_venv_binary(
