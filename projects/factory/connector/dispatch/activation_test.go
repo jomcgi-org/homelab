@@ -1572,10 +1572,42 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 			if !strings.Contains(text, dispatch.ActivationVerdictBrief) || strings.Contains(text, "## Before your final message") {
 				t.Fatal("activation worker missing verdict instructions")
 			}
+			session := v.work(1001).SessionID
+			resultRun := int64(2)
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, tc.answer, nil)
 			v.poll()
 			v.poll()
 			v.tick(v.e)
+			if tc.verdict == "" {
+				reminders := v.kg.Sends()
+				if len(reminders) != len(sends)+1 || !strings.Contains(reminders[len(sends)].msg.Parts[0].Text, "exactly one Verdict: line") || v.work(1001).ReviewRounds != 1 {
+					t.Fatal("expected one persisted reminder")
+				}
+				if len(v.rounds()) != 1 || reminders[len(sends)].msg.ContextID != session || session == "" {
+					t.Fatal("expected one review round in the original session")
+				}
+				resultRun = v.rounds()[0].ID
+				v.e.Release()
+				v.e = v.engine("restart")
+				v.poll()
+				reply := "Still missing"
+				if tc.answer == "No observations" {
+					reply = "Verdict: verified"
+					tc.verdict = "verified"
+				}
+				v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, reply, nil)
+				v.poll()
+				v.poll()
+				if len(v.kg.Sends()) != len(reminders) {
+					t.Fatal("duplicate reminder")
+				}
+				if tc.verdict == "" {
+					child := v.its.issues[1001]
+					if child.AssigneeUserID != "joe-id" || child.DelegateUserID != nil {
+						t.Fatalf("missing verdict handoff ownership = %+v", child)
+					}
+				}
+			}
 			wantColumn := int64(2)
 			if tc.verdict == "verified" {
 				wantColumn = 3
@@ -1632,13 +1664,13 @@ func TestActivationFollowupVerdictWithoutPR(t *testing.T) {
 				if c.issueID != 1001 {
 					continue
 				}
-				if tc.verdict == "" && strings.Contains(c.body, "no pull request yet") {
+				if tc.verdict == "" && strings.Contains(c.body, "no verdict") {
 					return
 				}
 				if tc.verdict != "" && tc.verdict != "verified" && !strings.Contains(c.body, pendingActivation) {
 					continue
 				}
-				if tc.verdict != "" && strings.Contains(c.body, "Verdict: "+tc.verdict+"\n") && strings.Contains(c.body, "https://plan.example/runs/2") {
+				if tc.verdict != "" && strings.Contains(c.body, "Verdict: "+tc.verdict+"\n") && strings.Contains(c.body, fmt.Sprintf("https://plan.example/runs/%d", resultRun)) {
 					return
 				}
 			}
