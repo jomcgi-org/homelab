@@ -1307,7 +1307,7 @@ func TestIncompleteRoleAnswerPreservesIssueBlocker(t *testing.T) {
 			t.Fatal(findings)
 		}
 		reasons, ok, err := selectedReasons(h.cfg.GoalTasks.(*FileGoalAudit), e.cfg.Bindings[0].repo(), 7, shaA, "HOME-58", g)
-		if !slices.Contains(reasons.Findings, "Overall: I read the issue.") {
+		if !slices.Contains(reasons.Findings, "Overall: stated goal not met.") {
 			t.Fatalf("wrong overall fallback: %v", reasons.Findings)
 		}
 		for _, want := range []string{"CODER-1 unclear: The goal reply omitted a valid, unique verdict for this role criterion.", "CODER-3 not_met Missing regression coverage."} {
