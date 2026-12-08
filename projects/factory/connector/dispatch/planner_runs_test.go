@@ -1662,3 +1662,55 @@ func TestPlannerPrioritizesTriageOverLowerValueSchedules(t *testing.T) {
 		t.Fatalf("third send = %+v, want delivery-metrics itsaplan-1201", sends)
 	}
 }
+
+func TestPlannerRunExtractsLastTextArtifactAcrossMultiStepTurn(t *testing.T) {
+	const thoughtKey = "kagent.dev/a2a/thought"
+	v := plannerRuntimeEnv(t)
+	v.cron(1300, planner.RunPromptPrefix+"smoke")
+	v.tick(v.e)
+	taskID := v.kg.lastTask()
+
+	// Multi-step kagent turn: no status message and no agent history entry,
+	// only artifacts for narration, tool activity, thoughts, and a fenced final
+	// JSON array.
+	payload := "```json\n[" + plannerProposal(plannerNS+":multi:artifact", "agent") + "]\n```"
+	artifactSnapshot(v, taskID, kagent.StateCompleted,
+		textArtifact("narration-1", "Let me inspect the repository first."),
+		&kagent.Artifact{ArtifactID: "tool-1", Parts: []kagent.Part{{
+			Text:     "git status",
+			Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
+		}}},
+		&kagent.Artifact{ArtifactID: "tool-2", Parts: []kagent.Part{{
+			Text:     "clean",
+			Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
+		}}},
+		textArtifact("narration-2", "I found one issue; preparing the proposal array."),
+		&kagent.Artifact{ArtifactID: "answer", Parts: []kagent.Part{
+			{Text: "final reasoning", Metadata: map[string]any{thoughtKey: true}},
+			{Text: payload},
+		}},
+		&kagent.Artifact{ArtifactID: "thought-tail", Parts: []kagent.Part{{
+			Text:     "post-answer thought",
+			Metadata: map[string]any{thoughtKey: true},
+		}}},
+	)
+	v.tick(v.e)
+	v.tick(v.e)
+
+	var dropped int
+	var reportStatus string
+	var failure *string
+	if err := v.st.DB.QueryRow(`SELECT dropped, report_status, failure FROM planner_run WHERE itsaplan_run_id = 1300`).Scan(&dropped, &reportStatus, &failure); err != nil {
+		t.Fatal(err)
+	}
+	if dropped != 0 || reportStatus != "success" || failure != nil {
+		t.Fatalf("multi-artifact planner run rejected: dropped=%d status=%q failure=%v", dropped, reportStatus, failure)
+	}
+	var filed int
+	if err := v.st.DB.QueryRow(`SELECT count(*) FROM planner_proposal WHERE run_id = 'itsaplan-1300' AND issue_key IS NOT NULL`).Scan(&filed); err != nil {
+		t.Fatal(err)
+	}
+	if filed != 1 {
+		t.Fatalf("filed proposals = %d, want 1", filed)
+	}
+}

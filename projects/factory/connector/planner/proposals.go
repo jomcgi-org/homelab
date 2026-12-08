@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -27,6 +28,77 @@ type Proposal struct {
 	// Metric and Cause are set only for a schedule with fixVerdicts.
 	Metric string `json:",omitempty"`
 	Cause  string `json:",omitempty"`
+}
+
+// RejectionReason is a fixed diagnostic label explaining why a planner
+// envelope or entry was rejected. It never contains model or tracker text.
+type RejectionReason string
+
+const (
+	RejectEnvelopeTooLarge        RejectionReason = "envelope_too_large"
+	RejectEnvelopeInvalidUTF8     RejectionReason = "envelope_invalid_utf8"
+	RejectEnvelopeInvalidJSON     RejectionReason = "envelope_invalid_json"
+	RejectEnvelopeInvalidShape    RejectionReason = "envelope_invalid_shape"
+	RejectNotObject               RejectionReason = "not_object"
+	RejectUnknownOrDuplicateField RejectionReason = "unknown_or_duplicate_field"
+	RejectFieldDecode             RejectionReason = "field_decode_error"
+	RejectMissingFields           RejectionReason = "missing_fields"
+	RejectInvalidTitle            RejectionReason = "invalid_title"
+	RejectInvalidBody             RejectionReason = "invalid_body"
+	RejectInvalidFingerprint      RejectionReason = "invalid_fingerprint"
+	RejectInvalidEvidence         RejectionReason = "invalid_evidence"
+	RejectInvalidEvidenceURL      RejectionReason = "invalid_evidence_url"
+	RejectInvalidFix              RejectionReason = "invalid_fix"
+	RejectInvalidPriority         RejectionReason = "invalid_priority"
+	RejectInvalidReproGate        RejectionReason = "invalid_repro_gate"
+	RejectInvalidMetric           RejectionReason = "invalid_metric_or_cause"
+	RejectGuidanceThreshold       RejectionReason = "guidance_threshold"
+	RejectInvalidAction           RejectionReason = "invalid_action"
+	RejectInvalidCard             RejectionReason = "invalid_card"
+	RejectDescriptionTooLong      RejectionReason = "description_too_long"
+	RejectCoverageRefusal         RejectionReason = "coverage_refusal"
+	RejectInvalidAudit            RejectionReason = "invalid_audit"
+)
+
+// ParseResult holds accepted proposals, the count of rejected entries, and
+// fixed-label counts explaining why entries or the envelope were rejected.
+type ParseResult struct {
+	Proposals []Proposal
+	Dropped   int
+	Reasons   map[RejectionReason]int
+}
+
+func (r *ParseResult) record(reason RejectionReason) {
+	if reason == "" {
+		return
+	}
+	if r.Reasons == nil {
+		r.Reasons = map[RejectionReason]int{}
+	}
+	r.Reasons[reason]++
+}
+
+// FormatReasons renders rejection counts as a deterministic diagnostic summary
+// containing only fixed reason labels and integer counts.
+func FormatReasons(reasons map[RejectionReason]int) string {
+	if len(reasons) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(reasons))
+	for k, n := range reasons {
+		if n > 0 {
+			keys = append(keys, string(k))
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, reasons[RejectionReason(k)]))
+	}
+	return strings.Join(parts, ", ")
 }
 
 var (
@@ -60,20 +132,36 @@ const ActionFormat = `Return only one JSON object, with no prose and no code fen
 
 // Parse rejects malformed envelopes and counts invalid individual proposals.
 func Parse(message []byte, namespace string) ([]Proposal, int, error) {
+	res, err := ParseDetailed(message, namespace)
+	return res.Proposals, res.Dropped, err
+}
+
+// ParseDetailed is Parse with structured rejection reasons.
+func ParseDetailed(message []byte, namespace string) (ParseResult, error) {
 	return parse(message, namespace, parsePlain)
 }
 
 // ParseGuidance checks the evidence summary before a proposal can be reserved.
 func ParseGuidance(message []byte, namespace string) ([]Proposal, int, error) {
-	items, dropped, err := Parse(message, namespace)
-	items = slices.DeleteFunc(items, func(p Proposal) bool {
+	res, err := ParseGuidanceDetailed(message, namespace)
+	return res.Proposals, res.Dropped, err
+}
+
+// ParseGuidanceDetailed is ParseGuidance with structured rejection reasons.
+func ParseGuidanceDetailed(message []byte, namespace string) (ParseResult, error) {
+	res, err := ParseDetailed(message, namespace)
+	if err != nil {
+		return res, err
+	}
+	res.Proposals = slices.DeleteFunc(res.Proposals, func(p Proposal) bool {
 		if guidanceThreshold(p.Body) {
 			return false
 		}
-		dropped++
+		res.Dropped++
+		res.record(RejectGuidanceThreshold)
 		return true
 	})
-	return items, dropped, err
+	return res, nil
 }
 
 func guidanceThreshold(body string) bool {
@@ -100,12 +188,24 @@ func guidanceThreshold(body string) bool {
 // valid Bazel test label and 40-hex commit, and another verdict with a
 // repro.
 func ParseGated(message []byte, namespace string) ([]Proposal, int, error) {
+	res, err := ParseGatedDetailed(message, namespace)
+	return res.Proposals, res.Dropped, err
+}
+
+// ParseGatedDetailed is ParseGated with structured rejection reasons.
+func ParseGatedDetailed(message []byte, namespace string) (ParseResult, error) {
 	return parse(message, namespace, parseGated)
 }
 
 // ParseMetric is Parse for a schedule with fixVerdicts. It also drops a
 // proposal with a missing or unknown metric, or an empty or long cause.
 func ParseMetric(message []byte, namespace string) ([]Proposal, int, error) {
+	res, err := ParseMetricDetailed(message, namespace)
+	return res.Proposals, res.Dropped, err
+}
+
+// ParseMetricDetailed is ParseMetric with structured rejection reasons.
+func ParseMetricDetailed(message []byte, namespace string) (ParseResult, error) {
 	return parse(message, namespace, parseMetric)
 }
 
@@ -117,25 +217,70 @@ const (
 	parseMetric
 )
 
-func parse(message []byte, namespace string, mode parseMode) ([]Proposal, int, error) {
-	var items []json.RawMessage
-	if len(message) > MaxMessageBytes || !utf8.Valid(message) || json.Unmarshal(message, &items) != nil || items == nil {
-		return nil, 0, invalid
+// unwrapJSONFence strips a single enclosing markdown code fence (``` or
+// ```json) around an otherwise bare JSON payload. It never strips prose
+// before or after the fence.
+func unwrapJSONFence(raw []byte) []byte {
+	s := bytes.TrimSpace(raw)
+	if !bytes.HasPrefix(s, []byte("```")) {
+		return raw
 	}
-	var accepted []Proposal
-	dropped := 0
-	for _, item := range items {
-		p, ok := parseProposal(item, namespace, mode)
-		if !ok {
-			dropped++
-			continue
+	nl := bytes.IndexByte(s, '\n')
+	if nl < 0 {
+		return raw
+	}
+	lang := strings.TrimSpace(string(s[3:nl]))
+	if lang != "" && !strings.EqualFold(lang, "json") {
+		return raw
+	}
+	body := s[nl+1:]
+	if !bytes.HasSuffix(body, []byte("```")) {
+		return raw
+	}
+	body = body[:len(body)-3]
+	if len(body) > 0 && body[len(body)-1] != '\n' {
+		lastNL := bytes.LastIndexByte(body, '\n')
+		if lastNL < 0 || len(bytes.TrimSpace(body[lastNL+1:])) != 0 {
+			return raw
 		}
-		accepted = append(accepted, p)
+		body = body[:lastNL]
 	}
-	return accepted, dropped, nil
+	return bytes.TrimSpace(body)
 }
 
-func parseItem(raw []byte, namespace string) (Proposal, bool) {
+func parse(message []byte, namespace string, mode parseMode) (ParseResult, error) {
+	var res ParseResult
+	if len(message) > MaxMessageBytes {
+		res.record(RejectEnvelopeTooLarge)
+		return res, invalid
+	}
+	if !utf8.Valid(message) {
+		res.record(RejectEnvelopeInvalidUTF8)
+		return res, invalid
+	}
+	unwrapped := unwrapJSONFence(message)
+	if !json.Valid(unwrapped) {
+		res.record(RejectEnvelopeInvalidJSON)
+		return res, invalid
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(unwrapped, &items) != nil || items == nil {
+		res.record(RejectEnvelopeInvalidShape)
+		return res, invalid
+	}
+	for _, item := range items {
+		p, reason := parseProposal(item, namespace, mode)
+		if reason != "" {
+			res.Dropped++
+			res.record(reason)
+			continue
+		}
+		res.Proposals = append(res.Proposals, p)
+	}
+	return res, nil
+}
+
+func parseItem(raw []byte, namespace string) (Proposal, RejectionReason) {
 	return parseProposal(raw, namespace, parsePlain)
 }
 
@@ -170,7 +315,7 @@ func AuditProposals(raw []byte, namespace, run string) ([]Proposal, int, error) 
 	}}, 0, nil
 }
 
-func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool) {
+func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, RejectionReason) {
 	var p Proposal
 	var repro json.RawMessage
 	fields := map[string]any{"title": &p.Title, "body": &p.Body, "fingerprint": &p.Fingerprint, "fix": &p.Fix, "priority": &p.Priority, "evidence": &p.Evidence}
@@ -183,43 +328,58 @@ func parseProposal(raw []byte, namespace string, mode parseMode) (Proposal, bool
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if t, _ := d.Token(); t != json.Delim('{') {
-		return p, false
+		return p, RejectNotObject
 	}
 	for d.More() {
 		key, _ := d.Token()
 		k, ok := key.(string)
 		dest := fields[k]
-		if !ok || dest == nil || d.Decode(dest) != nil {
-			return p, false
+		if !ok || dest == nil {
+			return p, RejectUnknownOrDuplicateField
+		}
+		if d.Decode(dest) != nil {
+			return p, RejectFieldDecode
 		}
 		delete(fields, k)
 	}
 	// Only repro is optional, and only until the verdict is known.
 	delete(fields, "repro")
 	if gated && !p.gate(repro) {
-		return p, false
+		return p, RejectInvalidReproGate
 	}
 	if _, known := FixMetrics[p.Metric]; mode == parseMetric && (!known || !validCause(p.Cause)) {
-		return p, false
+		return p, RejectInvalidMetric
 	}
-	if len(fields) != 0 || strings.TrimSpace(p.Title) == "" || len(p.Title) > 200 || strings.TrimSpace(p.Body) == "" || len(p.Body) > 2000 || len(p.Fingerprint) > 256 || !fingerprint.MatchString(p.Fingerprint) || strings.Count(namespace, ":") != 1 || !strings.HasPrefix(p.Fingerprint, namespace+":") {
-		return p, false
+	if len(fields) != 0 {
+		return p, RejectMissingFields
 	}
-	if len(p.Evidence) == 0 || len(p.Evidence) > 8 || (p.Fix != "agent" && p.Fix != "human") {
-		return p, false
+	if strings.TrimSpace(p.Title) == "" || len(p.Title) > 200 {
+		return p, RejectInvalidTitle
+	}
+	if strings.TrimSpace(p.Body) == "" || len(p.Body) > 2000 {
+		return p, RejectInvalidBody
+	}
+	if len(p.Fingerprint) > 256 || !fingerprint.MatchString(p.Fingerprint) || strings.Count(namespace, ":") != 1 || !strings.HasPrefix(p.Fingerprint, namespace+":") {
+		return p, RejectInvalidFingerprint
+	}
+	if len(p.Evidence) == 0 || len(p.Evidence) > 8 {
+		return p, RejectInvalidEvidence
+	}
+	if p.Fix != "agent" && p.Fix != "human" {
+		return p, RejectInvalidFix
 	}
 	switch p.Priority {
 	case "low", "medium", "high", "urgent":
 	default:
-		return p, false
+		return p, RejectInvalidPriority
 	}
 	for _, link := range p.Evidence {
 		u, err := url.ParseRequestURI(link)
 		if err != nil || len(link) > 1024 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-			return p, false
+			return p, RejectInvalidEvidenceURL
 		}
 	}
-	return p, true
+	return p, ""
 }
 
 // Disposition applies a reviewed schedule's ceiling after validation.
@@ -448,6 +608,7 @@ type TriageResult struct {
 	Cards          []Card
 	Dropped        int
 	DroppedActions int
+	Reasons        map[RejectionReason]int
 }
 
 func Observe(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) ([]Action, int) {
@@ -456,26 +617,44 @@ func Observe(raw []byte, namespace string, allowed []string, targets map[string]
 }
 
 func ParseTriage(raw []byte, namespace string, allowed []string, targets map[string]json.RawMessage, prs map[int]bool) TriageResult {
+	if len(raw) > MaxMessageBytes {
+		return TriageResult{Dropped: 1, DroppedActions: 1, Reasons: map[RejectionReason]int{RejectEnvelopeTooLarge: 1}}
+	}
+	if !utf8.Valid(raw) {
+		return TriageResult{Dropped: 1, DroppedActions: 1, Reasons: map[RejectionReason]int{RejectEnvelopeInvalidUTF8: 1}}
+	}
+	unwrapped := unwrapJSONFence(raw)
+	if !json.Valid(unwrapped) {
+		return TriageResult{Dropped: 1, DroppedActions: 1, Reasons: map[RejectionReason]int{RejectEnvelopeInvalidJSON: 1}}
+	}
 	var actions, proposals, cards []json.RawMessage
-	if len(raw) > MaxMessageBytes || !utf8.Valid(raw) || !json.Valid(raw) || !exactObject(raw, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
-		return TriageResult{Dropped: 1, DroppedActions: 1}
+	if !exactObject(unwrapped, map[string]any{"actions": &actions, "proposals": &proposals, "cards": &cards}) || actions == nil || cards == nil || proposals == nil {
+		return TriageResult{Dropped: 1, DroppedActions: 1, Reasons: map[RejectionReason]int{RejectEnvelopeInvalidShape: 1}}
 	}
 	var result TriageResult
+	record := func(reason RejectionReason) {
+		if result.Reasons == nil {
+			result.Reasons = map[RejectionReason]int{}
+		}
+		result.Reasons[reason]++
+	}
 	dropped := 0
 	for _, item := range actions {
 		var a Action
 		if !exactObject(item, map[string]any{"op": &a.Op, "target": &a.Target, "reason": &a.Reason, "args": &a.Args}) || !slices.Contains(allowed, a.Op) || targets[a.Target] == nil || !validArgs(a) || strings.TrimSpace(a.Reason) == "" || strings.ContainsRune(a.Reason, 0) {
 			result.DroppedActions++
 			dropped++
+			record(RejectInvalidAction)
 			continue
 		}
 		result.Actions = append(result.Actions, a)
 	}
 	for _, item := range proposals {
-		if p, ok := parseItem(item, namespace); ok {
+		if p, reason := parseItem(item, namespace); reason == "" {
 			result.Proposals = append(result.Proposals, p)
 		} else {
 			dropped++
+			record(reason)
 		}
 	}
 	for _, item := range cards {
@@ -484,6 +663,7 @@ func ParseTriage(raw []byte, namespace string, allowed []string, targets map[str
 		var recommendation string
 		if !exactObject(item, map[string]any{"pr": &pr, "findings": &findings, "recommendation": &recommendation}) || !prs[pr] || len(findings) == 0 || slices.ContainsFunc(findings, func(id string) bool { return !findingID.MatchString(id) }) || strings.TrimSpace(recommendation) == "" {
 			dropped++
+			record(RejectInvalidCard)
 		} else {
 			result.Cards = append(result.Cards, Card{pr, findings})
 		}

@@ -448,7 +448,8 @@ agents:
       nothing else: no prose, no code fence. Each element has exactly these
       keys: title (up to 200 characters), body (up to 2000 characters),
       evidence (1 to 8 absolute https links to what you checked),
-      fingerprint (repo:area:object:failure-class, lower case, in the
+      fingerprint (exactly four colon-separated lowercase segments
+      repo:area:object:failure-class using only [a-z0-9._/-], starting with the
       namespace the task names), priority (low, medium, high or urgent) and
       fix ("agent" when a coding agent can fix it from the repository alone,
       "human" for a ruleset, App, credential or other human-gated decision).

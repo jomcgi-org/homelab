@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "planner.tla",
+  "anchors": [
+    {
+      "name": "AdmitRun",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner_runs.go",
+      "symbol": "Engine.admitPendingPlanner",
+      "body": "sha256:80b80f479b354fc60b05c256e5cf16f57421dede4da133931a1e2e7b343fec70",
+      "callee_slice": "sha256:f641c4ed7bedd295f5d3f02ef7eeae8305fe886aedb74202a1b6637ab1164b9a",
+      "callees": {
+        "Engine.countRefusal": "sha256:a2fa711e167bdf92af855fabd8aa21003965d9a5549a60fdbb7dddcfc1fdb2f3",
+        "Engine.guard": "sha256:10cda3776cdb852901671c3e6a77029cc3547e3b9605915b788d992254c11ba0",
+        "Engine.plannerPriority": "sha256:923d43c9cc0173db1acde8e433d0c8ca117f62427661cd5840116daac17d9d48",
+        "Engine.plannerSchedule": "sha256:2f68a86fc921c948f53efee0d9e3353a961b5afc68b01dfdddcdfe65a1d1dea7",
+        "fatal": "sha256:3eaec9b4a7c2d94649f103261a2cd3a90cf93ee1b09725aea14ff9869609f6d1"
+      }
+    },
+    {
+      "name": "ReadPlanner",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner_runs.go",
+      "symbol": "Engine.readPlanner",
+      "body": "sha256:becca7eb8f548e76bfff71e0766cbaac17d1e7caf821e2ea746a578383b3db17",
+      "callee_slice": "sha256:85fe464408530ad769f73ec3fa6f74714983b4639d5dd4d9404c906940308435",
+      "callees": {
+        "Engine.endPlannerRun": "sha256:c11a4f56f82e6efac1c5d13d83b6b6bf0c23eadf84c47e3c8d099de7c41c9afb",
+        "Engine.failPlannerRun": "sha256:b0778e67c13eced04f5af7abdf043442d7c2487bd7cfd44611a6d1f2c8ed5fe8",
+        "Engine.plannerSchedule": "sha256:2f68a86fc921c948f53efee0d9e3353a961b5afc68b01dfdddcdfe65a1d1dea7",
+        "Engine.pollPlannerTask": "sha256:333d9b1b92c831783065446dad3bb2b117ba42c896b438431a5b9a531d9db49a",
+        "Engine.queueToolLessons": "sha256:eadd78b4a89e1cb348dcc7e7be32eed13c29459714c1175d8004b07b68ac323e",
+        "StatusText": "sha256:b8fadaf03fb708a5dfacd197ad674b0bf67f687ee49f92841b9df8e5e43ed798",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039",
+        "itsaplanText": "sha256:e0762e9b922e8a72c00e2a5a6cddd35b9bd02da609c7225705a552e9a525813b",
+        "splitLesson": "sha256:5664561691b602cfec624ce7ad73611ba5c3cfe68b76df6f3aa5eae685037062",
+        "taskAnswer": "sha256:8c6af219963889f78f7d7cc27cbf27ac0c64bb0f47712e162336dda59156f227"
+      }
+    },
+    {
+      "name": "ReadPlanner",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/transcript.go",
+      "symbol": "taskAnswer",
+      "body": "sha256:8c6af219963889f78f7d7cc27cbf27ac0c64bb0f47712e162336dda59156f227",
+      "callee_slice": "sha256:901d35eaa231bc5dc52412bd415b6b3d319a2fc3ea0abb527df5f02eab6749be",
+      "callees": {
+        "artifactText": "sha256:39c3463b4e8735f8a5c8cce1ca37190572ed0dab1e5a219d977042acc222cc0a",
+        "messageText": "sha256:b5b2aa854e4f14bac43b12eeb37ed72a6c307dc2ef5d69eed1c8a7e84de85ec4"
+      }
+    },
+    {
+      "name": "ProcessResult",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner.go",
+      "symbol": "Engine.preparePlannerResult",
+      "body": "sha256:d03bca15f815a2797d433286bea6cde0f37e159c6dcb09920361a3aa3fb8a678",
+      "callee_slice": "sha256:5eb9094bc0502782c31408f5693142e6a22a5a988000f8e566095c73da692da5",
+      "callees": {
+        "Engine.binding": "sha256:81e78042056b5a11d884bfeb293e65b32ebc910134b61bb52d8b63d67d36fff5",
+        "Engine.plannerCovered": "sha256:dae36b95489f7131bd3e480765b8c32b58d5d636449bbe04d36329ec4d283aa2",
+        "Engine.plannerSchedule": "sha256:2f68a86fc921c948f53efee0d9e3353a961b5afc68b01dfdddcdfe65a1d1dea7",
+        "Engine.queueDelivery": "sha256:977ff1838acbf4b1f3c30db281926c3353045e4f4f078da32164f21f8357c294",
+        "Engine.scheduleActions": "sha256:f32a3a96e477554614f77b3c78f38fd1a9b48a1f246baac7d87183007b7b44c3",
+        "recordTriageActions": "sha256:b85e22cf5004606ef979d313306bf60f1645f62170a8e3731e8828f4c0f747f4",
+        "scheduledGoalReason": "sha256:052240579e89c1773df2f2e341f707424624830b1ee316bcfeb2f24af8e9de44",
+        "triageTargets": "sha256:001e7318e5e8a7bdb4c6806fcefce44091bd67fcd4fe3529e6d4dbfe199c14f3"
+      }
+    },
+    {
+      "name": "ProcessResult",
+      "kind": "action",
+      "file": "projects/factory/connector/planner/proposals.go",
+      "symbol": "ParseDetailed",
+      "body": "sha256:55f410243f75df70dac01f0868e2b11649e459cebae5f51a441f81059cffe3f5",
+      "callee_slice": "sha256:d801a017a4993f4484834c1316e7c51335ef927ddb907c5fd4a45f409d245e63",
+      "callees": {
+        "parse": "sha256:dbb2a5c6d81767edb716f54c0dcab2841aaa8c0920cd1e120ecfea2abe9d0a8c"
+      }
+    },
+    {
+      "name": "FinishRun",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner.go",
+      "symbol": "Engine.finishPlannerRuns",
+      "body": "sha256:7df192d25f50dea3d394ac560b009170b705109e71a65663ca38511d39dd54cc",
+      "callee_slice": "sha256:df5a8d02b0b42179d2728b924506f87c0cbe2528d49a706bc55096dcbdec9f6a",
+      "callees": {
+        "Engine.observePlannerRun": "sha256:19c569599bc0adb2ee100ac1434ad9285a0c62b03c895ef908f95a4f61de18d9"
+      }
+    },
+    {
+      "name": "B1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/dispatch/planner.go",
+      "symbol": "Engine.observePlannerBreakers",
+      "body": "sha256:a8f22ad4b481dc7da97351ccc5a7b0f56824003efbc1f551d8c11766eb26f07f",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "S1",
+      "kind": "assumption",
+      "file": "projects/factory/connector/store/planner.go",
+      "symbol": "Writer.SyncPlannerSchedules",
+      "body": "sha256:5c0bada378dd020e8a661f5adb985ea3db111fb2f4b6511d4c2ceaeaaa43ed87",
+      "callee_slice": "sha256:ed8e32b8a52c869570823d45f553d0337157995f4b7758996f606c35e8a08363",
+      "callees": {
+        "Writer.Tx": "sha256:71a207e56ee77384e2991ee17e74740bcac1bdaf0e5c5b2234d188b35e8af5f7"
+      }
+    }
+  ]
+}
