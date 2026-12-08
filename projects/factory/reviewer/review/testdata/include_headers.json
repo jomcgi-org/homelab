@@ -31,6 +31,7 @@
   },
   {
     "name": "ordered limit",
+    "omitted": 1,
     "header": "Includes: a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , b.md, c.md",
     "want": [
       "a.md",

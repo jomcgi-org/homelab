@@ -48,13 +48,17 @@ func TestIncludeHeaders(t *testing.T) {
 	var cases []struct {
 		Name, Header string
 		Want         []string
+		Omitted      int
 	}
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			got, _ := boundedIncludes(tc.Header)
+			got, omitted := boundedIncludes(tc.Header)
+			if omitted != tc.Omitted {
+				t.Errorf("omitted = %d, want %d", omitted, tc.Omitted)
+			}
 			if !slices.Equal(got, tc.Want) {
 				t.Fatalf("includes = %q, want %q", got, tc.Want)
 			}
