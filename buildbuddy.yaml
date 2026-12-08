@@ -375,7 +375,7 @@ actions:
               python3 ./bazel/tools/format/readme_structure/check_readme_structure.py
 
               # Check working-tree links, including on full-history clones.
-              python3 ./bazel/tools/format/doc_links/check_doc_links.py
+              bazel run //bazel/tools/format/doc_links:check_doc_links --config=ci
 
               # Check vendored Helm dependencies and Bazel image tag invariants.
               python3 ./bazel/tools/format/helm_deps/check_helm_deps.py

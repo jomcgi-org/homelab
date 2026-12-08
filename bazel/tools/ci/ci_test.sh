@@ -1081,7 +1081,7 @@ EOF
 			if [[ "$rc" -ne 0 ]] && grep -qxF 'python3 ./bazel/tools/format/document_bundles/check_bundles.py' "$TRACE" &&
 				grep -qF 'projects/service/README.md: missing required file' "$workflow_root/output-$failed_guard" &&
 				grep -q 'projects/service/ARCHITECTURE.md: .*heading: Direction' "$workflow_root/output-$failed_guard" &&
-				! grep -q '/check_doc_links.py' "$TRACE"; then
+				! grep -q 'doc_links:check_doc_links' "$TRACE"; then
 				pass "workflow_pr_fails_document_bundle_check"
 			else
 				fail "workflow_pr_fails_document_bundle_check" "Format must stop when the bundle checker fails"

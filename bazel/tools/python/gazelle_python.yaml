@@ -32,6 +32,8 @@ manifest:
     jsonschema: jsonschema
     jsonschema_specifications: jsonschema_specifications
     jwt: pyjwt
+    markdown_it: markdown_it_py
+    mdurl: mdurl
     multipart: python_multipart
     opentelemetry.attributes: opentelemetry_api
     opentelemetry.baggage: opentelemetry_api
@@ -74,4 +76,4 @@ manifest:
     yaml: pyyaml
   pip_repository:
     name: pip
-integrity: 3ea27d94a15673e6ead8adad8dee8fcdb9277a5ead15a8ae03449ce7cb0233e6
+integrity: d716f2fc02903b31ccef43e5da755d02305a46658ec27dace468bb5e4dd7d5b1
