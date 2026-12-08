@@ -8,7 +8,7 @@ filegroup(
         ["*.go"],
         exclude = ["*_test.go"],
     ),
-    visibility = ["//projects/factory/reviewer/specs:__pkg__"],
+    visibility = ["//projects/factory/reviewer/specs:__subpackages__"],
 )
 
 go_library(
@@ -90,6 +90,7 @@ go_test(
         "goal_activation_test.go",
         "goal_class_test.go",
         "goal_test.go",
+        "goal_verdict_replay_test.go",
         "goalapi_test.go",
         "hold_ruling_test.go",
         "invariant_ids_test.go",

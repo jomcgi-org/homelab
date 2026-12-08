@@ -1,0 +1,44 @@
+# Code that goal_verdict.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+#   ExtractReply    ReplyText extracts the final non-tool, non-thought text
+#                   artifact from a completed kagent task
+#   ParseRole       roleVerdicts and Engine.goalCall parse role verdict lines
+#                   and distinguish format errors from explicit verdicts
+#   PublishOrRetry  Engine.retryGoal and goalFindings hold invalid goal
+#                   answers for retry before falling back to advisory
+#                   unavailable
+#
+# After a change here, write the lock again:
+#   bb run //bazel/tla:drift -- lock
+spec = "goal_verdict.tla"
+
+[[anchor]]
+name = "ExtractReply"
+kind = "action"
+file = "projects/factory/reviewer/review/report.go"
+symbol = "ReplyText"
+
+[[anchor]]
+name = "ParseRole"
+kind = "action"
+file = "projects/factory/reviewer/review/goal.go"
+symbol = "roleVerdicts"
+
+[[anchor]]
+name = "ParseRole"
+kind = "action"
+file = "projects/factory/reviewer/review/goal.go"
+symbol = "Engine.goalCall"
+
+[[anchor]]
+name = "PublishOrRetry"
+kind = "action"
+file = "projects/factory/reviewer/review/goal.go"
+symbol = "Engine.retryGoal"
+
+[[anchor]]
+name = "PublishOrRetry"
+kind = "action"
+file = "projects/factory/reviewer/review/goal.go"
+symbol = "goalFindings"

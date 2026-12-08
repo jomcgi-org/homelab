@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "goal_verdict.tla",
+  "anchors": [
+    {
+      "name": "ExtractReply",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/report.go",
+      "symbol": "ReplyText",
+      "body": "sha256:80294541b18421cd632fca3563476c25edd75918a200f1a3d83969b9b197a9db",
+      "callee_slice": "sha256:d26740d3b4dfbef0618cf72f00ccd6c2e1ff0b966da43c133cb04cbed37e4f45",
+      "callees": {
+        "artifactText": "sha256:65bb9c0be4d51327144b7bfb828e6f5abd63a4f1c136a579ebcb835b31e42f32",
+        "messageText": "sha256:bc85fecfd0e9eee1ba42ab7b5ccfaa83d162f208e628322cb2cb9e97e8a7ed6e"
+      }
+    },
+    {
+      "name": "ParseRole",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/goal.go",
+      "symbol": "roleVerdicts",
+      "body": "sha256:b47d188b590a3b925fb080f2ab03f23c190a15430b1e92913824c202ecc22661",
+      "callee_slice": "sha256:790d2202e1f824ce1ee45d119c0df5c2d9962981fd5edad6557111e09349ce0d",
+      "callees": {
+        "parseRoleVerdict": "sha256:6771db62ab6c37086c16390adc4547448c276fdc351875e9583fbf6e9c9d6205"
+      }
+    },
+    {
+      "name": "ParseRole",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/goal.go",
+      "symbol": "Engine.goalCall",
+      "body": "sha256:0e8b6d08c398b60c363c46545cbd7cafdc6ac8d30b77717a3b0f3e252653c8e6",
+      "callee_slice": "sha256:0c4ca95571aab29dc3809e46c3029cb01122d4f8c4542c5c0f1d9327189a7dfc",
+      "callees": {
+        "Engine.cancelTask": "sha256:0d88574db5b48d3aae3c8626d9bb244f8176c17c4f895512733ecd8f20c3a446",
+        "Engine.evidenceKey": "sha256:e1f9f83fb17621b17d3287a3cefb071b94b677bc65aec9dc5915106bb7e1f17c",
+        "Engine.kagentError": "sha256:a071d9e65da27f161d0e6c2de55b5161202fe5b9f12c566af57f165c0ddcbdba",
+        "Engine.prepareGoalDispatch": "sha256:38c3cfd50a3367976963b33644bdf70824fbe0c73f33b3cfe2f7c6f4a2823dbe",
+        "Engine.recoverGoalDispatch": "sha256:0bf27a7b1a960c9fd3a99cb1d1eff11a14101bce0ac87877f009251573e3a083",
+        "Engine.sleep": "sha256:c5b10a4b868f51679d1be8ffd6bf311bf82f167d0410499b6422b05b58d4cab1",
+        "MessageID": "sha256:383e87f666b58ad04fc768266d6cf116989c41b80ba0e2d9f25a80a603d4ac81",
+        "ParseGoal": "sha256:efc5757b79904037266bf0a1be3f7847d6bfda6c4864b4745de73aa68a634ddd",
+        "ReplyText": "sha256:80294541b18421cd632fca3563476c25edd75918a200f1a3d83969b9b197a9db",
+        "acknowledgedExposures": "sha256:6698243929a82d9a53e61ae131cc71a328fab7cb4a17437cc0a01e713c3a2d01",
+        "agentName": "sha256:e4af19c4f6af7ef1a2155dfdbc52856d6e563ede762870dfea2465c1a037892a",
+        "auditID": "sha256:d9977cb46541903abccf858f2045fdc042e10197cd4c9ac958d7c502e6d9b7c1",
+        "confirmOnly": "sha256:245000c45b9f3b7b6b412ce82b9fe03145cd8206011e8d492fad4611f539dded",
+        "goalKey": "sha256:bb1a4f3e6b5fd4719f25d751f514a0aa0378cd4a50f9322920cb8d87bbdebe92",
+        "goalReplyRevision": "sha256:ac102bdf69e209297fa87b0cd0408024a4bdd414b250d6d37f41ec07520f9a7f",
+        "hasConfirmedBlocker": "sha256:4e00043f2fab49565cdecea377c47338d27af04f5690c2764cb7f1de44ac1a40",
+        "issueCriteria": "sha256:cb4497dd99f20a8d787641b8bd6c752b387cf797b9436ac1e3f554531e51ac0d",
+        "issueDigest": "sha256:b31c91ffc6f43a5e502f94c2f2580d4329b79bc11ebf16a9b89c7aefabf12d2c",
+        "privateRoleReasons": "sha256:61f1ddb101b5c89664d00090d5732768905391c206323c9b39d24b13497fe98d",
+        "recordUsage": "sha256:a34f524cf1af6f4a9685e499d9b22dd00da834a092662da79e13609ab4a9215c",
+        "roleVerdicts": "sha256:b47d188b590a3b925fb080f2ab03f23c190a15430b1e92913824c202ecc22661",
+        "traceSession": "sha256:ab9b4b79aa24598f0626942aa6c6dc8707f972444174e7dfd376ce41650f901f"
+      }
+    },
+    {
+      "name": "PublishOrRetry",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/goal.go",
+      "symbol": "Engine.retryGoal",
+      "body": "sha256:e1bf653cfe90a60999e15a98de6177a002d67239ff741ff74fbc57a1929c1e1e",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "PublishOrRetry",
+      "kind": "action",
+      "file": "projects/factory/reviewer/review/goal.go",
+      "symbol": "goalFindings",
+      "body": "sha256:a8b1e2fbb88b09046a05cd887437e9dc0afc0bcd66d38d1e158b7f5510beb356",
+      "callee_slice": "sha256:89aa6514647504061ffe9b3a352bf8eb6af35f262bfcf1aa1858a3ffb10f3de0",
+      "callees": {
+        "advisoryClass": "sha256:224d00fbbcff24d7d785993c7df12daa8198282cb050569bffb92a84d418dbf9",
+        "rulingFinding": "sha256:6cf305bed49ad507287be3095430425c64127b7426bf1da7099fc22b34ea0fff"
+      }
+    }
+  ]
+}

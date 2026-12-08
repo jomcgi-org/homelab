@@ -12,7 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jomcgi/homelab/projects/factory/acceptance"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/reviewer/config"
 )
 
@@ -1737,5 +1739,62 @@ func TestLargeModelTraceReferencesReplay(t *testing.T) {
 	if len(f.Detail) > maxDetail || !strings.Contains(f.Detail, fmt.Sprintf("%x", sha256.Sum256(raw))) || !strings.Contains(f.Detail, "--config pool_sweep.cfg --trace=-observed.jsonl") || r.ModelRuns[0].Trace != run.Trace ||
 		len(r.modelFindings) != 1 || r.modelFindings[0].Detail != f.Detail {
 		t.Fatal(f)
+	}
+}
+
+func TestReplyTextSelectsLastNonToolNonThoughtArtifact(t *testing.T) {
+	if got := ReplyText(nil); got != "" {
+		t.Fatalf("ReplyText(nil) = %q, want empty", got)
+	}
+	task := &kagent.Task{
+		Status: kagent.TaskStatus{State: kagent.StateCompleted},
+		Artifacts: []*kagent.Artifact{
+			{
+				ArtifactID: "narration-1",
+				Parts:      []kagent.Part{{Text: "CODER-1 met: checking the diff first...\n"}},
+			},
+			{
+				ArtifactID: "tool-call",
+				Parts: []kagent.Part{{
+					Text:     "CODER-1 not_met tool call text",
+					Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
+				}},
+			},
+			{
+				ArtifactID: "tool-resp",
+				Parts: []kagent.Part{{
+					Text:     "CODER-1 not_met tool response text",
+					Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
+				}},
+			},
+			{
+				ArtifactID: "final-answer",
+				Parts: []kagent.Part{
+					{Text: "CODER-1 unclear internal reasoning", Metadata: map[string]any{thoughtKey: true}},
+					{Text: "CODER-1 met: "},
+					{Text: "Regression test covers the new parser.\n```json\n{\"criteria\":[],\"overall\":\"met\"}\n```"},
+				},
+			},
+			{
+				ArtifactID: "trailing-thought-only",
+				Parts: []kagent.Part{
+					{Text: "Done.", Metadata: map[string]any{thoughtKey: true}},
+				},
+			},
+			{
+				ArtifactID: "trailing-whitespace",
+				Parts:      []kagent.Part{{Text: "   \n\t  "}},
+			},
+		},
+	}
+	got := ReplyText(task)
+	want := "CODER-1 met: Regression test covers the new parser.\n```json\n{\"criteria\":[],\"overall\":\"met\"}\n```"
+	if got != want {
+		t.Fatalf("ReplyText = %q, want %q", got, want)
+	}
+	checks := []acceptance.Criterion{{ID: "CODER-1", Check: "Check behavior."}}
+	roles, ok := roleVerdicts(checks, got)
+	if !ok || roles["CODER-1"] != goalMet {
+		t.Fatalf("roleVerdicts on final artifact = %v, %v; want met, true", roles, ok)
 	}
 }

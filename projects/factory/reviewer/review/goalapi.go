@@ -75,9 +75,8 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 	reasons := strings.TrimSpace(best.Ownership + best.InheritedEvidence + replyReasons(best.Reply))
 	var issueLines, roleLines []string
 	for _, line := range strings.Split(reasons, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 0 && selected.RoleVerdicts[fields[0]] != "" {
-			if _, stored := best.RoleReasons[fields[0]]; !stored {
+		if id, _, _, ok := parseRoleLine(line); ok && selected.RoleVerdicts[id] != "" {
+			if _, stored := best.RoleReasons[id]; !stored {
 				roleLines = append(roleLines, line)
 			}
 			continue
@@ -138,9 +137,8 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 	} else {
 		// Records written before role explanations were stored separately.
 		for _, line := range roleLines {
-			fields := strings.Fields(line)
-			if len(fields) >= 3 && fields[1] == goalNotMet && effective.RoleVerdicts[fields[0]] == goalNotMet {
-				findings = append(findings, clip(line, 400))
+			if id, verdict, reason, ok := parseRoleLine(line); ok && verdict == goalNotMet && reason != "" && effective.RoleVerdicts[id] == goalNotMet {
+				findings = append(findings, clip(strings.TrimSpace(line), 400))
 			}
 		}
 	}
