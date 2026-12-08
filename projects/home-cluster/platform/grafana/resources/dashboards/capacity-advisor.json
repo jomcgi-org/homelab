@@ -1,54 +1,177 @@
 {
   "title": "Capacity advisor",
   "uid": "capacity-advisor",
+  "description": "Shadow comparison of Timestral, 24-hour p90 baseline, and 2-hour linear forecast budgets across reviewer, Codex, and Hindsight pods.",
   "schemaVersion": 39,
   "tags": ["factory"],
   "time": {
-    "from": "now-24h",
+    "from": "now-7d",
     "to": "now"
   },
   "refresh": "5m",
   "panels": [
     {
-      "id": 1,
-      "title": "Reviewer memory and prior budgets",
-      "description": "Each budget was issued 30 minutes before the observation it is compared with.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
+      "id": 100,
+      "type": "row",
+      "title": "7-day policy comparison",
+      "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 8
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 101,
+      "title": "7-day policy scorecard across all workloads",
+      "description": "Sample-weighted 7-day exceedance rate, average wasted headroom, and scored observations for each workload and policy.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 24,
+        "h": 9
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes"
+          "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "7d exceedance rate"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "7d avg wasted headroom"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "7d scored samples"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Workload",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "workload": 0,
+              "namespace": 1,
+              "policy": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #C": 5
+            },
+            "renameByName": {
+              "workload": "Workload",
+              "namespace": "Namespace",
+              "policy": "Policy",
+              "Value #A": "7d exceedance rate",
+              "Value #B": "7d avg wasted headroom",
+              "Value #C": "7d scored samples"
+            }
+          }
+        }
+      ],
       "targets": [
         {
           "refId": "A",
-          "expr": "capacity:workload_pod_memory_working_set_bytes:max{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}",
-          "legendFormat": "Largest observed reviewer pod",
-          "range": true
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (namespace, workload, policy) (capacity:workload_pod_memory_budget_exceeded:ratio_7d)",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
         },
         {
           "refId": "B",
-          "expr": "capacity:workload_pod_memory_due_budget_bytes{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}",
-          "legendFormat": "{{policy}}",
-          "range": true
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (namespace, workload, policy) (capacity:workload_pod_memory_budget_surplus_bytes:avg_7d)",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (namespace, workload, policy) (capacity:workload_pod_memory_budget_scored_samples:count_7d)",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ]
     },
     {
-      "id": 2,
-      "title": "Share of observations over budget",
-      "description": "Six-hour share of scored samples above the hypothetical budget. This measures reservation shortfall risk.",
+      "id": 102,
+      "title": "7-day exceedance rate by workload and policy",
+      "description": "Rolling 7-day share of scored samples that exceeded the 30-minute budget.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -56,8 +179,8 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
-        "w": 24,
+        "y": 10,
+        "w": 12,
         "h": 8
       },
       "fieldConfig": {
@@ -69,16 +192,67 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "avg_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}[6h])",
-          "legendFormat": "{{policy}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_budget_exceeded:ratio_7d",
+          "legendFormat": "{{workload}} ({{policy}})",
           "range": true
         }
       ]
     },
     {
-      "id": 3,
-      "title": "Scored observations",
-      "description": "Compare coverage alongside the violation rate. Missing observations are excluded.",
+      "id": 103,
+      "title": "7-day average wasted headroom by workload and policy",
+      "description": "Rolling 7-day mean surplus memory above observed working set, clamped at zero.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_budget_surplus_bytes:avg_7d",
+          "legendFormat": "{{workload}} ({{policy}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 200,
+      "type": "row",
+      "title": "Homelab reviewer",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 1,
+      "title": "Reviewer memory and prior budgets",
+      "description": "Each budget was issued 30 minutes before the observation it is compared with.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -86,8 +260,120 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
-        "w": 24,
+        "y": 19,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_working_set_bytes:max{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}",
+          "legendFormat": "Largest observed reviewer pod",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_due_budget_bytes{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Reviewer 6h exceedance rate",
+      "description": "Six-hour share of scored samples above the hypothetical budget. This measures reservation shortfall risk.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}[6h])",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Reviewer 6h wasted headroom",
+      "description": "Six-hour average surplus memory above the largest observed reviewer pod.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(capacity:workload_pod_memory_budget_surplus_bytes{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}[6h])",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Reviewer scored observations",
+      "description": "Compare coverage alongside the violation rate. Missing observations are excluded.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
         "h": 8
       },
       "fieldConfig": {
@@ -99,6 +385,10 @@
       "targets": [
         {
           "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "expr": "count_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\"}[6h])",
           "legendFormat": "{{policy}}",
           "range": true
@@ -107,7 +397,7 @@
     },
     {
       "id": 4,
-      "title": "Timestral forecast points at issue time",
+      "title": "Reviewer Timestral forecast points at issue time",
       "description": "Each line is a different lead time. The comparison above scores the 30-minute point against the observation at its target time.",
       "type": "timeseries",
       "datasource": {
@@ -116,8 +406,55 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 35,
         "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity_forecast_memory_budget_bytes{job=\"capacity-forecast\",namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\",policy=\"timestral\"}",
+          "legendFormat": "{{horizon_seconds}} s",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 300,
+      "type": "row",
+      "title": "Homelab Codex and factory-agents",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 301,
+      "title": "Codex pod memory and due budgets",
+      "description": "Observed memory for each Codex or factory-agents pod against its due 30-minute budgets.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 12,
         "h": 8
       },
       "fieldConfig": {
@@ -129,15 +466,141 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "capacity_forecast_memory_budget_bytes{job=\"capacity-forecast\",namespace=\"factory-r-homelab-review\",workload=\"homelab-reviewer\",policy=\"timestral\"}",
-          "legendFormat": "{{horizon_seconds}} s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_working_set_bytes:max{namespace=\"factory-r-homelab\",workload=\"homelab-codex\"}",
+          "legendFormat": "{{pod}} observed",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_due_budget_bytes{namespace=\"factory-r-homelab\",workload=\"homelab-codex\",policy=\"timestral\"}",
+          "legendFormat": "{{pod}} timestral",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_due_budget_bytes{namespace=\"factory-r-homelab\",workload=\"homelab-codex\",policy=\"baseline\"}",
+          "legendFormat": "{{pod}} baseline",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 302,
+      "title": "Codex 6h exceedance rate",
+      "description": "Sample-weighted six-hour share of Codex pod observations above the 30-minute budget.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 43,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy) (sum_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"factory-r-homelab\",workload=\"homelab-codex\"}[6h])) / sum by (policy) (count_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"factory-r-homelab\",workload=\"homelab-codex\"}[6h]))",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 303,
+      "title": "Codex 6h wasted headroom",
+      "description": "Sample-weighted six-hour average surplus memory across Codex and factory-agents pods.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy) (sum_over_time(capacity:workload_pod_memory_budget_surplus_bytes{namespace=\"factory-r-homelab\",workload=\"homelab-codex\"}[6h])) / sum by (policy) (count_over_time(capacity:workload_pod_memory_budget_surplus_bytes{namespace=\"factory-r-homelab\",workload=\"homelab-codex\"}[6h]))",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 304,
+      "title": "Codex scored observations",
+      "description": "Total scored pod observations over six hours across homelab-codex and factory-agents pods.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy) (count_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"factory-r-homelab\",workload=\"homelab-codex\"}[6h]))",
+          "legendFormat": "{{policy}}",
           "range": true
         }
       ]
     },
     {
       "id": 5,
-      "title": "Codex pod memory and 30-minute forecast",
+      "title": "Codex pod memory and 30-minute forecast at issue time",
       "description": "Timestral p90 at issue time and current pod memory. Each series is a running Codex pod. New pods need six five-minute observations before their first forecast.",
       "type": "timeseries",
       "datasource": {
@@ -146,8 +609,65 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 59,
         "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (pod) (pod_memory_working_set_bytes{job=\"kubelet-resource\",namespace=\"factory-r-homelab\",pod=~\"(homelab-codex|factory-agents)-.*\"})",
+          "legendFormat": "{{pod}} observed",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity_forecast_memory_budget_bytes{job=\"capacity-forecast\",namespace=\"factory-r-homelab\",workload=\"homelab-codex\",policy=\"timestral\",horizon_seconds=\"1800\"}",
+          "legendFormat": "{{pod}} forecast",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 400,
+      "type": "row",
+      "title": "Hindsight",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 66,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 401,
+      "title": "Hindsight pod memory and due budgets",
+      "description": "Observed memory for each Hindsight API pod against its due 30-minute budgets.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 12,
         "h": 8
       },
       "fieldConfig": {
@@ -159,14 +679,124 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (pod) (pod_memory_working_set_bytes{job=\"kubelet-resource\",namespace=\"factory-r-homelab\",pod=~\"(homelab-codex|factory-agents)-.*\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_working_set_bytes:max{namespace=\"hindsight\",workload=\"hindsight\"}",
           "legendFormat": "{{pod}} observed",
           "range": true
         },
         {
           "refId": "B",
-          "expr": "capacity_forecast_memory_budget_bytes{job=\"capacity-forecast\",namespace=\"factory-r-homelab\",workload=\"homelab-codex\",policy=\"timestral\",horizon_seconds=\"1800\"}",
-          "legendFormat": "{{pod}} forecast",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "capacity:workload_pod_memory_due_budget_bytes{namespace=\"hindsight\",workload=\"hindsight\"}",
+          "legendFormat": "{{pod}} {{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 402,
+      "title": "Hindsight 6h exceedance rate",
+      "description": "Sample-weighted six-hour share of Hindsight API pod observations above the 30-minute budget.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 67,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy) (sum_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"hindsight\",workload=\"hindsight\"}[6h])) / sum by (policy) (count_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"hindsight\",workload=\"hindsight\"}[6h]))",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 403,
+      "title": "Hindsight 6h wasted headroom",
+      "description": "Sample-weighted six-hour average surplus memory above Hindsight API pod working set.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 75,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy) (sum_over_time(capacity:workload_pod_memory_budget_surplus_bytes{namespace=\"hindsight\",workload=\"hindsight\"}[6h])) / sum by (policy) (count_over_time(capacity:workload_pod_memory_budget_surplus_bytes{namespace=\"hindsight\",workload=\"hindsight\"}[6h]))",
+          "legendFormat": "{{policy}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 404,
+      "title": "Hindsight scored observations",
+      "description": "Total scored Hindsight API pod observations over six hours. Missing observations are excluded.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 75,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (policy) (count_over_time(capacity:workload_pod_memory_budget_exceeded{namespace=\"hindsight\",workload=\"hindsight\"}[6h]))",
+          "legendFormat": "{{policy}}",
           "range": true
         }
       ]
