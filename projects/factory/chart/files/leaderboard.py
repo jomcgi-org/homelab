@@ -98,25 +98,54 @@ def publish(rows):
     if published == content:
         return
     branch = "leaderboard/" + snapshot_sha[:16]
+    head = None
     try:
-        github("/git/ref/heads/" + branch)
+        head = github("/git/ref/heads/" + branch)["object"]["sha"]
     except HTTPError as exc:
         if exc.code != 404:
             raise
-        github("/git/refs", "POST", {"ref": "refs/heads/" + branch, "sha": base})
-    sha, current = contents(branch)
-    if current != content:
-        data = (json.dumps(content, indent=2) + "\n").encode()
+
+    def create_commit():
+        base_tree = github("/git/commits/" + base)["tree"]["sha"]
+        tree = github(
+            "/git/trees",
+            "POST",
+            {
+                "base_tree": base_tree,
+                "tree": [
+                    {
+                        "path": SNAPSHOT,
+                        "mode": "100644",
+                        "type": "blob",
+                        "content": json.dumps(content, indent=2) + "\n",
+                    }
+                ],
+            },
+        )["sha"]
+        return github(
+            "/git/commits",
+            "POST",
+            {
+                "message": "chore(jomcgi-site): refresh factory outcomes",
+                "tree": tree,
+                "parents": [base],
+            },
+        )["sha"]
+
+    if head is None:
         github(
-            path,
-            "PUT",
-            dict(
-                branch=branch,
-                sha=sha,
-                message="chore(jomcgi-site): refresh factory outcomes",
-                content=base64.b64encode(data).decode(),
-            ),
+            "/git/refs",
+            "POST",
+            {"ref": "refs/heads/" + branch, "sha": create_commit()},
         )
+    else:
+        parents = [p["sha"] for p in github("/git/commits/" + head).get("parents", [])]
+        if parents != [base] or contents(branch)[1] != content:
+            github(
+                "/git/refs/heads/" + branch,
+                "PATCH",
+                {"sha": create_commit(), "force": True},
+            )
     if not github("/pulls?base=main&head=jomcgi-org:" + branch):
         github(
             "/pulls",

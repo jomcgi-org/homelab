@@ -632,8 +632,9 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 	defer cancel(nil)
 	statusHTTP := &http.Client{Timeout: status.ReadTimeout, Transport: &status.WriterTransport{Begin: beginAttempt}}
 	statusPlan := &itsaplan.Client{
-		Limits:  limits,
-		BaseURL: cfg.ItsaplanURL, KeyFunc: keys.Key,
+		Limits:        limits,
+		NeedsYouCache: &itsaplan.NeedsYouCache{},
+		BaseURL:       cfg.ItsaplanURL, KeyFunc: keys.Key,
 		Coordinator: cfg.File.Coordinator.Key, HTTP: statusHTTP,
 	}
 	eng.SetHoldReaders(statusPlan, nil)

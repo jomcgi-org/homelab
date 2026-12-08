@@ -45,16 +45,17 @@ func TestNeedsYouUsesCoordinatorAndFiltersJoeWithoutDelegate(t *testing.T) {
 				{"id":26,"columnId":99,"assigneeUserId":"joe-id"},
 				{"id":27,"columnId":1,"assigneeUserId":null},
 				{"id":28,"identifier":"HOME-28","columnId":4,"assigneeUserId":"joe-id","delegateUserId":null},
-				{"id":29,"identifier":"HOME-29","columnId":5,"assigneeUserId":"joe-id","delegateUserId":null}
+				{"id":29,"identifier":"HOME-29","columnId":5,"assigneeUserId":"joe-id","delegateUserId":null},
+				{"id":30,"identifier":"HOME-30","columnId":5,"assigneeUserId":"joe-id","delegateUserId":null}
 			]`))
-				case "/issues/28/feed":
+				case "/issues/29/feed":
 					if tc.cancel {
 						cancelFeeds()
 					}
 					w.WriteHeader(404)
-				case "/issues/20/feed", "/issues/29/feed":
+				case "/issues/20/feed", "/issues/30/feed":
 					fmt.Fprintf(w, `{"items":[{"kind":"activity","action":"delegate","payload":{"from":{"id":"bot-id"}},"id":712,"issueId":%s}]}`, strings.Split(r.URL.Path, "/")[2])
-				case "/issues/20", "/issues/28", "/issues/29":
+				case "/issues/20", "/issues/29", "/issues/30":
 					n := strings.TrimPrefix(r.URL.Path, "/issues/")
 					fmt.Fprintf(w, `{"identifier":"HOME-%s","columnId":1,"assigneeUserId":"joe-id","description":"## Choices\n1. Ship (Recommended)\n2. Wait"}`, n)
 				default:
@@ -67,7 +68,7 @@ func TestNeedsYouUsesCoordinatorAndFiltersJoeWithoutDelegate(t *testing.T) {
 			if err != nil || len(issues) != 3 || reads != tc.reads || issues[1].HandoffID != 0 || issues[2].HandoffID != tc.lastHandoff || issues[0].HandoffID != 712 {
 				t.Fatalf("issues = %+v, reads = %d, err = %v", issues, reads, err)
 			}
-			if len(issues[0].Choices) != 2 || issues[0].Choices[0] != "Ship" || issues[0].ID != 20 || issues[1].ID != 28 || issues[2].ID != 29 {
+			if len(issues[0].Choices) != 2 || issues[0].Choices[0] != "Ship" || issues[0].ID != 20 || issues[1].ID != 29 || issues[2].ID != 30 {
 				t.Fatalf("wrong issue filter: %+v", issues)
 			}
 			data, _ := json.Marshal(issues[0])
@@ -77,6 +78,80 @@ func TestNeedsYouUsesCoordinatorAndFiltersJoeWithoutDelegate(t *testing.T) {
 				t.Fatal("description retained")
 			}
 		})
+	}
+}
+
+func TestNeedsYouCachesDetailsByUpdatedAt(t *testing.T) {
+	updatedAt := "2026-12-08T10:00:00.000Z"
+	desc := "## Choices\n1. Ship (Recommended)\n2. Wait"
+	handoffID := int64(712)
+	includeSecond := true
+	detailReads, feedReads := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{"columns":[{"id":1,"stateType":"unstarted"},{"id":4,"stateType":"backlog"},{"id":5,"stateType":"started"}],"assignees":[{"userId":"joe-id","username":"joe","kind":"member"},{"userId":"bot-id","username":"coder","kind":"agent"}]}`))
+		case "/projects/HOME/issues":
+			list := fmt.Sprintf(`[{"id":20,"identifier":"HOME-20","title":"Decision","columnId":1,"assigneeUserId":"joe-id","delegateUserId":null,"updatedAt":%q}`, updatedAt)
+			if includeSecond {
+				list += `,{ "id":21,"identifier":"HOME-21","title":"Plain","columnId":5,"assigneeUserId":"joe-id","delegateUserId":null,"updatedAt":"2026-12-08T09:00:00.000Z"}`
+			}
+			list += `]`
+			_, _ = w.Write([]byte(list))
+		case "/issues/20":
+			detailReads++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"identifier": "HOME-20", "columnId": 1, "assigneeUserId": "joe-id", "description": desc,
+			})
+		case "/issues/21":
+			detailReads++
+			_, _ = w.Write([]byte(`{"identifier":"HOME-21","columnId":5,"assigneeUserId":"joe-id","description":"No choices here"}`))
+		case "/issues/20/feed":
+			feedReads++
+			fmt.Fprintf(w, `{"items":[{"kind":"activity","action":"delegate","payload":{"from":{"id":"bot-id"}},"id":%d,"issueId":20}]}`, handoffID)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator-key"}, NeedsYouCache: &NeedsYouCache{}}
+
+	// Cold call with canceled feedCtx populates choices cache without resolving handoff.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	issues, err := c.NeedsYou(context.Background(), canceled, "HOME", "joe")
+	if err != nil || len(issues) != 2 || detailReads != 2 || feedReads != 0 || issues[0].HandoffID != 0 || len(issues[0].Choices) != 2 {
+		t.Fatalf("cold call: issues=%+v detailReads=%d feedReads=%d err=%v", issues, detailReads, feedReads, err)
+	}
+
+	// Second call skips GetIssue for both issues and resolves the previously skipped feed once.
+	issues, err = c.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
+	if err != nil || len(issues) != 2 || detailReads != 2 || feedReads != 1 || issues[0].HandoffID != 712 || issues[0].Choices[0] != "Ship" {
+		t.Fatalf("handoff fill call: issues=%+v detailReads=%d feedReads=%d err=%v", issues, detailReads, feedReads, err)
+	}
+
+	// Third call with unchanged updatedAt makes zero GetIssue or feed requests.
+	issues, err = c.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
+	if err != nil || len(issues) != 2 || detailReads != 2 || feedReads != 1 || issues[0].HandoffID != 712 {
+		t.Fatalf("warm call: issues=%+v detailReads=%d feedReads=%d err=%v", issues, detailReads, feedReads, err)
+	}
+
+	// Changing updatedAt invalidates only the edited issue and refreshes its choices and handoff.
+	updatedAt = "2026-12-08T10:05:00.000Z"
+	desc = "## Choices\n1. Hold (Recommended)\n2. Ship"
+	handoffID = 713
+	includeSecond = false
+	issues, err = c.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
+	if err != nil || len(issues) != 1 || detailReads != 3 || feedReads != 2 || issues[0].HandoffID != 713 || issues[0].Choices[0] != "Hold" {
+		t.Fatalf("edited call: issues=%+v detailReads=%d feedReads=%d err=%v", issues, detailReads, feedReads, err)
+	}
+
+	// Removed issue was pruned from cache, so re-adding it fetches its detail again.
+	includeSecond = true
+	issues, err = c.NeedsYou(context.Background(), context.Background(), "HOME", "joe")
+	if err != nil || len(issues) != 2 || detailReads != 4 || feedReads != 2 {
+		t.Fatalf("re-added call: issues=%+v detailReads=%d feedReads=%d err=%v", issues, detailReads, feedReads, err)
 	}
 }
 
