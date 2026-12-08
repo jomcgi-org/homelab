@@ -270,6 +270,10 @@ func TestServiceModelRunsPassWithGreenCI(t *testing.T) {
 }
 
 // The deployment image test starts the verifier and runs this review against it.
+// Before service-derived runs (f6efad6d3fca, engine.go:3939),
+// the engine sent only the agent's ModelRuns to verifyModelRuns. The empty
+// model-run list below therefore sent no requests. Both receipt assertions fail on
+// that path even if the reviewer accidentally publishes a successful check.
 func TestDeployedModelVerifier(t *testing.T) {
 	endpoint := os.Getenv("CANARY_MODEL_SERVER")
 	if endpoint == "" {
