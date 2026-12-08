@@ -567,5 +567,3 @@ func (l *limitedLog) warn(key, msg string, args ...any) {
 	}
 	l.log.Warn(msg, args...)
 }
-
-func (l *limitedLog) info(msg string, args ...any) { l.log.Info(msg, args...) }

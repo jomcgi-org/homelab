@@ -299,7 +299,6 @@ class FakeAte:
         self.calls.append(args)
         verb, kind = args[0], args[1]
         rest = list(args[2:])
-        atespace = rest[rest.index("-a") + 1] if "-a" in rest else None
         if verb == "get" and kind == "workers" and self.flaky_workers > 0:
             self.flaky_workers -= 1
             return subprocess.CompletedProcess([], 1, "", "rpc error: Unavailable")

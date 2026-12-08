@@ -715,19 +715,11 @@ func (s *Store) SentAttemptsForWork(ctx context.Context, workID int64) ([]*Attem
 	return attempts, rows.Err()
 }
 
-// SessionMapped reports whether a work item records the kagent session.
-func (s *Store) SessionMapped(ctx context.Context, sessionID string) (bool, error) {
-	var ok bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM work_item WHERE session_id = $1)`, sessionID).Scan(&ok)
-	return ok, err
-}
-
 // GetWorkItem reads one work item.
 func (s *Store) GetWorkItem(ctx context.Context, id int64) (*WorkItem, error) {
 	return scanWork(s.DB.QueryRowContext(ctx, `SELECT `+workCols+` FROM work_item WHERE id = $1`, id))
 }
 
-// WorkItemByIssue reads the work item of an issue.
 // WorkItemByKey returns the binding's work item for an issue key, or nil.
 func (s *Store) WorkItemByKey(ctx context.Context, binding, key string) (*WorkItem, error) {
 	w, err := scanWork(s.DB.QueryRowContext(ctx, `SELECT `+workCols+` FROM work_item WHERE binding_name = $1 AND issue_key = $2

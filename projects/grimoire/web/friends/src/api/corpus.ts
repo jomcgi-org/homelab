@@ -25,7 +25,6 @@ const keys = {
   book: (id: string) => ["corpus", "book", id] as const,
   adventures: ["corpus", "adventures"] as const,
   adventure: (id: string) => ["corpus", "adventure", id] as const,
-  entities: (q: string) => ["corpus", "entities", q] as const,
   entity: (id: string) => ["corpus", "entity", id] as const,
   mentions: (id: string) => ["corpus", "entity", id, "mentions"] as const,
   relationships: (id: string) =>
@@ -68,18 +67,6 @@ export const useCorpusAdventure = (adventureId: string | null) =>
         params: { adventure_id: adventureId! },
       }),
     enabled: adventureId !== null,
-    staleTime: STALE_MS,
-  });
-
-/** The best-connected entities, or those whose name contains `q`. */
-export const useCorpusEntities = (q: string) =>
-  useQuery({
-    queryKey: keys.entities(q),
-    queryFn: () =>
-      api("GET /corpus/entities", {
-        query: q ? { q, limit: 50 } : { limit: 50 },
-      }),
-    placeholderData: keepPreviousData,
     staleTime: STALE_MS,
   });
 

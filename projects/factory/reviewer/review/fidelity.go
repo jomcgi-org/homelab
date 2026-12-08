@@ -37,13 +37,6 @@ const (
 	DeltaAnchoredFileTouched = "anchored_file_touched"
 )
 
-// DeltaKinds lists every kind FidelityAudit reports.
-var DeltaKinds = []string{
-	DeltaInvariantRemoved, DeltaPropertyRemoved, DeltaInvariantChanged, DeltaTLCTestRemoved,
-	DeltaExpectFailDropped, DeltaConfigRemoved, DeltaSpecRemoved, DeltaBoundsShrunk, DeltaTLCTestChanged,
-	DeltaConstraintAdded, DeltaAnchoredFileTouched,
-}
-
 const (
 	fidelityLockName   = "tla-manifest.lock.json"
 	fidelityManifest   = "tla-manifest.toml"

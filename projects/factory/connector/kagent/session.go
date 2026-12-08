@@ -99,9 +99,6 @@ func DialSessions(target string, tokens *TokenSource) (*Sessions, error) {
 	return &Sessions{conn: conn, closer: conn.Close}, nil
 }
 
-// NewSessions wraps an existing connection, for tests.
-func NewSessions(conn grpc.ClientConnInterface) *Sessions { return &Sessions{conn: conn} }
-
 // Close releases the connection.
 func (s *Sessions) Close() error {
 	if s.closer != nil {

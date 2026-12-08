@@ -112,52 +112,11 @@ export function groupByDay(points, tz) {
     }));
 }
 
-// Whole-trip stats plus the per-day breakdown, for the summary page.
-export function deriveTripStats(points, tz, configStats = {}) {
-  if (!points?.length) return null;
-  const days = groupByDay(points, tz);
-  const lats = points.map((p) => p.lat).filter((v) => v != null);
-  const lngs = points.map((p) => p.lng).filter((v) => v != null);
-  const whole = ascentDescent(points);
-  const distances = days.map((d) => d.distance);
-
-  return {
-    totalDistance: routeDistanceKm(points),
-    totalDays: days.length,
-    totalPoints: points.length,
-    maxLat: lats.length ? Math.max(...lats) : null,
-    minLat: lats.length ? Math.min(...lats) : null,
-    startIso: points[0].taken_at,
-    endIso: points[points.length - 1].taken_at,
-    days,
-    longestDay: distances.length ? Math.max(...distances) : 0,
-    hasElevation: whole.hasElevation,
-    maxElevation: whole.maxElevation,
-    minElevation: whole.minElevation,
-    totalAscent: whole.ascent,
-    totalDescent: whole.descent,
-    coldestTemp: configStats?.coldest_temp ?? null,
-  };
-}
-
 // Day label from the trips.days JSON blob (keyed by stringified day number),
 // falling back to "Day N".
 export function dayLabel(tripDays, dayNumber) {
   const entry = tripDays?.[String(dayNumber)] || tripDays?.[dayNumber];
   return entry?.label || `Day ${dayNumber}`;
-}
-
-// Photos (image-bearing points) for one day, in capture order.
-export function dayPhotos(dayPoints) {
-  return (dayPoints || []).filter((p) => p.image);
-}
-
-// Clamp a scrubber index into [0, count-1] (returns 0 when there are no items).
-// Pure so the day-page scrubber's prev/next + keyboard stepping is unit-testable
-// without a Svelte render harness.
-export function clampIndex(i, count) {
-  if (!count || count < 1) return 0;
-  return Math.max(0, Math.min(count - 1, i));
 }
 
 // Sampled elevation series for a sparkline (caps point count).

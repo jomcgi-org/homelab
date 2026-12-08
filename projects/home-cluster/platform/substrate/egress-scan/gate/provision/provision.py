@@ -320,10 +320,6 @@ def template_diff(existing: object, desired: object, path: str = "") -> list[str
     return [] if str(existing) == str(desired) else [here]
 
 
-def template_matches(existing: object, desired: object) -> bool:
-    return not template_diff(existing, desired)
-
-
 # --- the cluster steps ------------------------------------------------------
 
 

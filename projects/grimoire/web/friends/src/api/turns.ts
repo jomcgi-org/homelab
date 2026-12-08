@@ -1,10 +1,7 @@
 /** The DM's writes to a session's turn order. Reads live in `session.ts`. */
 import { api } from "./client";
-import type { InitiativeEntry, InitiativeSetRequest } from "./schema";
+import type { InitiativeSetRequest } from "./schema";
 import type { TurnOrder } from "./session";
-
-/** One entry as the DM stores it. Players receive it masked or not at all. */
-export type TurnEntry = Required<InitiativeEntry>;
 
 /** The server caps an order at fifty entries and a label at eighty characters. */
 export const MAX_TURN_ENTRIES = 50;
