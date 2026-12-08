@@ -1,10 +1,15 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -261,5 +266,54 @@ func TestServiceModelRunsPassWithGreenCI(t *testing.T) {
 	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
 	if c := modelRound(t, h, Report{Summary: "Looks fine", Findings: []Finding{}}); c.Conclusion != ConclusionSuccess {
 		t.Fatalf("conclusion %s:\n%s", c.Conclusion, c.Summary)
+	}
+}
+
+// The deployment image test starts the verifier and runs this review against it.
+func TestDeployedModelVerifier(t *testing.T) {
+	endpoint := os.Getenv("CANARY_MODEL_SERVER")
+	if endpoint == "" {
+		t.Skip("run by the deployment image canary")
+	}
+	const spec = "projects/factory/connector/specs/work_item_writer"
+	h := newHarness(t)
+	h.cfg.ModelChecks = true
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var receipts sync.Map
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(data))
+		var receipt modelRun
+		if resp.StatusCode == http.StatusOK && json.Unmarshal(data, &receipt) == nil && receipt.Head == shaA && receipt.Status == "complete" {
+			receipts.Store(modelKey(receipt), true)
+		}
+		return nil
+	}
+	recorder := httptest.NewServer(proxy)
+	defer recorder.Close()
+	h.cfg.modelVerifierURL = recorder.URL
+	h.gh.headFiles = map[string]string{
+		shaA + ":" + spec + ".tla": "---- MODULE work_item_writer ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\nSafe == x = 0\n====\n",
+		shaA + ":" + spec + ".cfg": "INIT Init\nNEXT Next\nINVARIANT Safe\n",
+	}
+	h.gh.addPR(&fakePR{Number: 7, Head: shaA, Files: []github.PullRequestFile{{Path: spec + ".tla", Status: "modified"}}})
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	check := modelRound(t, h, Report{Summary: "Reviewed", Findings: []Finding{}})
+	for _, mode := range []string{"check", "simulate"} {
+		if _, ok := receipts.Load(mode + "/work_item_writer.cfg/"); !ok {
+			t.Errorf("missing completed %s receipt for %s", mode, shaA)
+		}
+	}
+	state, ok := LoadState(check.Text)
+	if check.SHA != shaA || check.Conclusion != ConclusionSuccess || !ok || state.ModelDigest == "" {
+		t.Fatalf("review of %s: %s, %s", check.SHA, check.Conclusion, check.Summary)
 	}
 }
