@@ -748,24 +748,28 @@ old node's zone and capacity, `garage layout remove` the old ID, then
 
 ### Replication and consistency
 
-Garage keeps two copies of each object on three nodes, with consistency mode
-`dangerous`: reads and writes need one live copy. Joe chose this on
-2026-12-02 so that Garage keeps working with one node down
+Garage keeps two copies of each object on three nodes, in `consistent` mode
+(write quorum 2, read quorum 1), with `metadata_fsync = true` on both the
+two-copy store and the snapshot store so an unclean node reboot does not
+corrupt LMDB metadata. Replication factor 2 replaced 3 on 2026-12-02 because
+RF 3 kept a full copy on each node and filled the workstation node
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)).
-Replication factor 3 kept a full copy on each node and filled the workstation node.
+`dangerous` mode (write quorum 1, read quorum 1) was replaced by `consistent`
+because multipart `CompleteMultipartUpload` requests could hit a replica
+without the latest part metadata and fail with `400 InvalidPart`.
 
-| Mode on 3 nodes | Copies | Write quorum | Writes with one node down |
-| --- | --- | --- | --- |
-| RF 3 `consistent` (before) | 3 | 2 | yes |
-| RF 2 `consistent` or `degraded` | 2 | 2 | no |
-| RF 2 `dangerous` (now) | 2 | 1 | yes |
+| Mode on 3 nodes | Copies | Write quorum | Read quorum | Writes with one node down |
+| --- | --- | --- | --- | --- |
+| RF 3 `consistent` (before) | 3 | 2 | 2 | yes |
+| RF 2 `dangerous` (before) | 2 | 1 | 1 | yes |
+| RF 2 `consistent` (now) | 2 | 2 | 1 | no |
 
-The cost:
+The trade-offs:
 
-- A read can return an old version or miss a new object until the second
-  copy arrives. Garage writes the second copy in the background.
-- A write that only one node acknowledged is lost if that node fails before
-  the second copy exists.
+- Every write reaches both replicas before returning, giving strong
+  read-after-write consistency across all three nodes.
+- Reads still succeed with one node down (read quorum 1), while writes to
+  partitions hosted on the down node wait until that node returns.
 - With two nodes down, objects whose two copies are both on those nodes are
   unavailable.
 
@@ -1962,6 +1966,7 @@ emptyDir: a restart forgets them.
 | [FactorySessionMergeUnclosed](https://factory-runbooks.jomcgi.dev/FactorySessionMergeUnclosed) | [factory-session-merge](platform/prometheus/resources/rules/factory-session-merge.md) |
 | [GarageClusterUnhealthy](https://factory-runbooks.jomcgi.dev/GarageClusterUnhealthy) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [GaragePodRestarting](https://factory-runbooks.jomcgi.dev/GaragePodRestarting) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageResyncErrors](https://factory-runbooks.jomcgi.dev/GarageResyncErrors) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [HomeAssistantBackupStale](https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale) | [home-assistant-backups](platform/prometheus/resources/rules/home-assistant-backups.md) |
 | [ClaudeScratchCleanupFailed](https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed) | [nodes](platform/prometheus/resources/rules/nodes.md) |

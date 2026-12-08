@@ -27,7 +27,8 @@
         "compression": "gzip"
       },
       "data": {
-        "compression": "gzip"
+        "compression": "gzip",
+        "additionalCommandArgs": ["--min-chunk-size=64MB"]
       }
     }
   }

@@ -538,6 +538,9 @@ def test_backup_plugin(provisioning):
         "",
         "",
     )
+    assert store["spec"]["configuration"]["data"]["additionalCommandArgs"] == [
+        "--min-chunk-size=64MB"
+    ]
     schedule = docs["ScheduledBackup"]["spec"]
     assert schedule["method"] == "plugin"
     assert schedule["pluginConfiguration"]["name"] == plugin["name"]
