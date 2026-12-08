@@ -177,6 +177,7 @@ needs `StallBound = 2 * Budget + 1`: TLC finds a violation at 2.
 | `session_slots_bug_pool_only_atelet.cfg` | A node leaves the agent pool and keeps no atelet, as after #9375. The force delete of a stuck turn there never finishes. | `SlotProgresses` |
 | `session_slots_bug_send_after_fence.cfg` | After an attested hold, the retry goes to the fenced session. | `NoSendToFenced` |
 | `session_slots_bug_no_healer.cfg` | No healer: a scale-down during a suspend (`ScaleDownMidSuspend`, 2026-12-04 07:40Z) or another crashed suspend wedges a session that nobody reverts or pages, as before HOME-1536. | `WedgeResolves` |
+| `session_slots_bug_connector_replacement_no_branch.cfg` | A connector-origin run with no pushed branch drops its session on retry (`gen > 0`). `prepareProvenance` skips the base-branch fallback for connector runs, aborts on 404 before `MarkIssued`, consumes no budget, and loops every tick while holding its coder slot. | `SlotProgresses` |
 
 ### Not modelled
 

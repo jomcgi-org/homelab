@@ -33,7 +33,7 @@ CONSTANTS
     MaxWedges,   \* crashed suspends per behaviour, a bound for TLC
     Bug          \* "none" or one value of Bugs
 
-Bugs == {"same_session_retry", "pool_only_atelet", "send_after_fence", "no_healer"}
+Bugs == {"same_session_retry", "pool_only_atelet", "send_after_fence", "no_healer", "connector_replacement_no_branch"}
 
 ASSUME Cap \in 1..Cardinality(Runs) /\ Budget \in 1..3 /\ MaxRetries \in 0..3
 ASSUME StallBound \in Nat /\ HealTries \in 1..3 /\ MaxWedges \in 1..4 /\ Bug \in Bugs \cup {"none"}
@@ -213,24 +213,30 @@ FreshSession(r) ==
                         ![S(r, gen[r])] = IF @ \in {"crashed", "lost", "ready"} THEN "deleting" ELSE @]
 
 \* Engine.issue: one send of the attempt's message to the work item's session.
+\* Broken protocol connector_replacement_no_branch aborts prepareProvenance on
+\* 404 before MarkIssued when a connector-origin replacement (gen > 0) has no
+\* pushed work branch: no send budget is consumed and the run retries forever.
 Send(r) ==
     /\ rs[r] = "busy" /\ turn[r] = "none" /\ ~held[r]
     /\ refused[r] < Budget
-    /\ toFenced' = (toFenced \/ sess[r] \in fenced)
-    /\ \/ /\ Usable(sess[r])
-          /\ turn' = [turn EXCEPT ![r] = "running"]
-          /\ Progressed(r)
-          /\ UNCHANGED <<refused, held>>
-       \/ /\ Refusing(sess[r])
-          /\ refused' = [refused EXCEPT ![r] = @ + 1]
-          /\ Stalled(r)
-          /\ UNCHANGED <<turn, held>>
-       \* prepareSession: a session kagent no longer has takes the
-       \* lifecycle hold.
-       \/ /\ Gone(sess[r]) \/ ks[sess[r]] = "unused"
-          /\ held' = [held EXCEPT ![r] = TRUE]
-          /\ Stalled(r)
-          /\ UNCHANGED <<turn, refused>>
+    /\ IF Bug = "connector_replacement_no_branch" /\ gen[r] > 0
+       THEN /\ Stalled(r)
+            /\ UNCHANGED <<turn, refused, held, toFenced>>
+       ELSE /\ toFenced' = (toFenced \/ sess[r] \in fenced)
+            /\ \/ /\ Usable(sess[r])
+                  /\ turn' = [turn EXCEPT ![r] = "running"]
+                  /\ Progressed(r)
+                  /\ UNCHANGED <<refused, held>>
+               \/ /\ Refusing(sess[r])
+                  /\ refused' = [refused EXCEPT ![r] = @ + 1]
+                  /\ Stalled(r)
+                  /\ UNCHANGED <<turn, held>>
+               \* prepareSession: a session kagent no longer has takes the
+               \* lifecycle hold.
+               \/ /\ Gone(sess[r]) \/ ks[sess[r]] = "unused"
+                  /\ held' = [held EXCEPT ![r] = TRUE]
+                  /\ Stalled(r)
+                  /\ UNCHANGED <<turn, refused>>
     /\ UNCHANGED <<rs, sess, gen, reverted, retries, ks, claim, atelet, fenced>>
 
 \* revertRefused: after Budget refusals, one RevertSession and Budget more.

@@ -119,6 +119,7 @@ tla_spec_tests(
             ("pool_only_atelet", "SlotProgresses"),
             ("send_after_fence", "NoSendToFenced"),
             ("no_healer", "WedgeResolves"),
+            ("connector_replacement_no_branch", "SlotProgresses"),
         ]
     ],
 )
