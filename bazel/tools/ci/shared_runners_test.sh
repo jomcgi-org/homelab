@@ -116,7 +116,6 @@ if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $
     if [[ "${REPEAT_STATUS:-0}" != 0 ]]; then exit "$REPEAT_STATUS"; fi
     selector=
     target=projects/factory/connector/dispatch/dispatch_test
-    rm -rf "bazel-testlogs/$target"
     for arg in "$@"; do
         case "$arg" in
             --test_arg=-test.run=*) selector=${arg#--test_arg=-test.run=} ;;
