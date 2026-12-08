@@ -1,0 +1,27 @@
+[
+  {
+    "name": "optional title",
+    "content": "# X\r\n\u2003Includes:a, , b\u3000",
+    "want": ["a", "b"]
+  },
+  {
+    "name": "second title",
+    "content": "# X\n# Y\nIncludes:a",
+    "want": []
+  },
+  {
+    "name": "embedded CR",
+    "content": "# X\rIncludes:a",
+    "want": []
+  },
+  {
+    "name": "control prefix",
+    "content": "\u001cIncludes:a",
+    "want": []
+  },
+  {
+    "name": "limit",
+    "content": "Includes:a,,a,,a,,a,,a,,a,,a,,a,,a,,b,c",
+    "want": ["a", "a", "a", "a", "a", "a", "a", "a", "a", "b"]
+  }
+]

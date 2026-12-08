@@ -44,7 +44,10 @@ go_library(
         "session.go",
         "verdict.go",
     ],
-    embedsrcs = ["arbiter.md"],
+    embedsrcs = [
+        "arbiter.md",
+        "include_header.json",
+    ],
     importpath = "github.com/jomcgi/homelab/projects/factory/reviewer/review",
     visibility = ["//visibility:public"],
     deps = [
@@ -111,6 +114,7 @@ go_test(
     ],
     # verdict_boundary_test parses the package's sources.
     data = glob(["*.go"]) + [
+        "include_cases.json",
         # keep
         # keep
         "//projects:invariant_catalogues",
@@ -148,3 +152,8 @@ go_test(
         "@io_opentelemetry_go_otel_trace//noop",
     ],
 )
+
+exports_files([
+    "include_header.json",
+    "include_cases.json",
+])

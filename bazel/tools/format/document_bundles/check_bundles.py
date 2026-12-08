@@ -233,27 +233,26 @@ def report(errors, exemptions):
         yield f"{line}: remove stale exemption"
 
 
-def review_includes(text):
-    """Match the header parsed by includes in reviewer/review/rules.go."""
-    # Go strings.TrimSpace uses Unicode White_Space, excluding U+001C..U+001F.
-    whitespace = " \t\n\v\f\r\x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000" + "".join(
-        chr(point) for point in range(0x2000, 0x200B)
-    )
+HEADER_PATH = Path("projects/factory/reviewer/review/include_header.json")
+
+
+def review_includes(text, header):
+    whitespace = header["whitespace"]
     title_seen = False
     for line in text.split("\n"):
         line = line.strip(whitespace)
         if not line:
             continue
-        if not title_seen and line.startswith("# "):
+        if not title_seen and line.startswith(header["title"]):
             title_seen = True
             continue
-        if line.startswith("Includes:"):
-            # LoadRules applies maxIncludesEach before resolving or deduplicating.
+        if line.startswith(header["directive"]):
+            # LoadRules applies the limit before resolving or deduplicating.
             includes = []
-            for path in line.removeprefix("Includes:").split(","):
+            for path in line.removeprefix(header["directive"]).split(","):
                 if path := path.strip(whitespace):
                     includes.append(path)
-                    if len(includes) == 10:
+                    if len(includes) == header["limit"]:
                         break
             return includes
         break
@@ -289,10 +288,12 @@ def main():
         and p.suffix in {".yaml", ".yml"}
         and application.search(Path(p).read_text())
     }
+    if reviews:
+        header = json.loads(HEADER_PATH.read_text())
     for review in reviews:
-        if include not in review_includes(docs.get(review, "")):
+        if include not in review_includes(docs.get(review, ""), header):
             errors[review].append(
-                f"missing Includes: {include} in header before prose (first 10 nonempty entries)"
+                f"missing Includes: {include} in header before prose (first {header['limit']} nonempty entries)"
             )
     exemptions = Path("bazel/tools/format/document_bundles/exemptions.txt")
     errors = list(

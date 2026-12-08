@@ -4,7 +4,9 @@ package review
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -104,37 +106,58 @@ type RulesReader interface {
 // Include bounds.
 const (
 	maxIncludeDepth = 5
-	maxIncludesEach = 10
 	maxContext      = 48 << 10
 	maxContextDoc   = 24 << 10
 )
+
+//go:embed include_header.json
+var includeHeaderJSON []byte
+
+type headerSettings struct {
+	Limit                        int
+	Title, Directive, Whitespace string
+}
+
+var includeHeader = func() headerSettings {
+	var header headerSettings
+	if err := json.Unmarshal(includeHeaderJSON, &header); err != nil {
+		panic(err)
+	}
+	return header
+}()
 
 // includes reads a rule file's "Includes: a, b" line, which must be its
 // first non-blank line, optionally preceded by one H1 title.
 func includes(content string) []string {
 	title := false
 	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
+		line = strings.Trim(line, includeHeader.Whitespace)
 		if line == "" {
 			continue
 		}
-		if !title && strings.HasPrefix(line, "# ") {
+		if !title && strings.HasPrefix(line, includeHeader.Title) {
 			title = true
 			continue
 		}
-		rest, ok := strings.CutPrefix(line, "Includes:")
+		rest, ok := strings.CutPrefix(line, includeHeader.Directive)
 		if !ok {
 			return nil
 		}
 		var out []string
 		for _, p := range strings.Split(rest, ",") {
-			if p = strings.TrimSpace(p); p != "" {
+			if p = strings.Trim(p, includeHeader.Whitespace); p != "" {
 				out = append(out, p)
 			}
 		}
 		return out
 	}
 	return nil
+}
+
+func effectiveIncludes(content string) ([]string, int) {
+	entries := includes(content)
+	count := min(len(entries), includeHeader.Limit)
+	return entries[:count], len(entries) - count
 }
 
 // LoadRules reads, from the base branch's current commit and never from the
@@ -192,10 +215,9 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 			return false, err
 		}
 		loaded[p] = true
-		incs := includes(string(b))
-		if len(incs) > maxIncludesEach {
-			omitted[p] += len(incs) - maxIncludesEach
-			incs = incs[:maxIncludesEach]
+		incs, skipped := effectiveIncludes(string(b))
+		if skipped > 0 {
+			omitted[p] += skipped
 		}
 		for _, inc := range incs {
 			c, ok := lookupPath(inc)

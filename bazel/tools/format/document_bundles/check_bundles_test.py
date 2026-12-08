@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath as P
 
 import pytest
 
-from check_bundles import links, validate, report, shape
+from check_bundles import review_includes, links, validate, report, shape
 
 RULES = json.loads(Path("docs/templates/bundles.yaml").read_text())
 ARCH = P("projects/api/ARCHITECTURE.md")
@@ -112,16 +112,38 @@ def test_architecture_template():
     assert not errors
 
 
+HEADER_DIR = Path("projects/factory/reviewer/review")
+
+
+@pytest.mark.parametrize(
+    "case", json.loads((HEADER_DIR / "include_cases.json").read_text())
+)
+def test_shared_include_cases(case):
+    assert (
+        review_includes(
+            case["content"],
+            json.loads((HEADER_DIR / "include_header.json").read_text()),
+        )
+        == case["want"]
+    ), case["name"]
+
+
 def test_lint_with_preexisting_tools_cache(tmp_path):
     checkout = tmp_path / "repo"
     checkout.mkdir()
     checker = Path("bazel/tools/format/document_bundles/check_bundles.py")
     # ci lint checks invariant records before it checks bundles.
     invariants = Path("bazel/tools/format/invariants/check_invariants.py")
-    for source in (checker, invariants, Path("docs/templates/bundles.yaml")):
+    for source in (
+        checker,
+        invariants,
+        HEADER_DIR / "include_header.json",
+        Path("docs/templates/bundles.yaml"),
+    ):
         dest = checkout / source
         dest.parent.mkdir(parents=True)
         shutil.copyfile(source, dest)
+    (checkout / "projects/factory/README.md").touch()
     (checkout / checker.parent / "exemptions.txt").touch()
     project = checkout / "projects/sample"
     project.mkdir(parents=True)

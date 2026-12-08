@@ -5,6 +5,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 py_library(
     name = "check_bundles_lib",
     srcs = ["check_bundles.py"],
+    data = ["//projects/factory/reviewer/review:include_header.json"],
     imports = ["."],
 )
 
@@ -16,6 +17,7 @@ py_test(
         "//:docs/templates/bundles.yaml",
         "//bazel/tools/ci",
         "//bazel/tools/format/invariants:check_invariants.py",
+        "//projects/factory/reviewer/review:include_cases.json",
     ],
     deps = [
         ":check_bundles_lib",
