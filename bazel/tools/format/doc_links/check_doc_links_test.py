@@ -213,3 +213,20 @@ def test_container_fence_keeps_following_prose(tmp_path):
             f"a.md:{len(text.splitlines())}: missing repository path: projects/missing"
         ]
         assert c.find_relative_links(REAL, text) == [REAL]
+
+
+def test_cli_checks_bazel_workspace_from_another_directory(
+    tmp_path, monkeypatch, capsys
+):
+    workspace = tmp_path / "checkout"
+    workspace.mkdir()
+    (workspace / "README.md").write_text("`projects/missing`")
+    monkeypatch.setattr(c, "tracked_files", lambda root: ["README.md"])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BUILD_WORKSPACE_DIRECTORY", str(workspace))
+
+    assert c.main() == 1
+    assert (
+        "README.md:1: missing repository path: projects/missing"
+        in capsys.readouterr().err
+    )
