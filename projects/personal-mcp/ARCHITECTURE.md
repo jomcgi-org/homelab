@@ -1,0 +1,48 @@
+# personal-mcp architecture
+
+`personal-mcp` serves read-only Home Assistant tools to Substrate agents over cluster-internal HTTP (`POST /mcp` on port 8080). It deploys into namespace `personal-mcp` on the home cluster with a ClusterIP Service and zero external ingress. The service stages off (`replicas: 0`) until an operator creates the Home Assistant token item in 1Password and allowlists caller atespaces.
+
+```mermaid
+flowchart LR
+  EG["Substrate egress gateway (ate-system/atenet-egress)"] -- "POST /mcp + Actor JWT (8080)" --> PM[personal-mcp]
+  subgraph T ["trusted: holds HOME_ASSISTANT_TOKEN"]
+    PM -- "GET /.well-known + JWKS (8443)" --> IDP["Substrate IDP (ate-system/ate-idp-server)"]
+    PM -- "GET /api/states + Bearer token (8123)" --> HA["Home Assistant (home-assistant/home-assistant)"]
+  end
+  K["kubelet"] -- "GET /healthz, /readyz (9090)" --> PM
+```
+
+| Component | Role | Code | Pin | Untrusted input | Credentials held |
+| --- | --- | --- | --- | --- | --- |
+| `personal-mcp` | Stateless MCP JSON-RPC handler, redaction, 48 KiB response cap, Home Assistant REST reader | `projects/personal-mcp/` | chart `0.1.0` | Home Assistant entity states and attributes; verified caller tool arguments | `HOME_ASSISTANT_TOKEN` (from Secret `personal-mcp-home-assistant`) |
+| `cmd` | Entrypoint (`cmd/personal-mcp`) wiring env config, `actorjwt` verifier, MCP listener on `:8080`, and admin probe listener on `:9090` | `projects/personal-mcp/cmd/personal-mcp/` | image built by `//projects/personal-mcp/image:image` | Environment configuration; HTTP requests on `:8080` and `:9090` | `HOME_ASSISTANT_TOKEN` (in memory from env) |
+
+## Trust boundaries and controls
+
+Every control below is `staged off` with `replicas: 0` until activation.
+
+- **Zero external ingress (`staged off`).** The chart renders no `HTTPRoute`, `Gateway`, `SecurityPolicy`, `ReferenceGrant`, `Ingress`, or Cloudflare Tunnel resource. The `Service` template fails rendering if `service.type` is not `ClusterIP`. `projects/personal-mcp/chart/chart_test.py` checks these invariants on every build.
+- **Network isolation (`staged off`).** `CiliumNetworkPolicy` admits ingress to port 8080 only from pods labeled `app: atenet-egress` in namespace `ate-system`. Egress reaches only Home Assistant (`home-assistant/home-assistant:8123`) and Substrate's actor JWT issuer (`ate-system/ate-idp-server:8443`). CoreDNS egress comes from the cluster baseline policy.
+- **Caller authentication (`staged off`).** `/mcp` rejects any request with an `Origin` header (`403`) and verifies the Substrate actor JWT against `ACTOR_JWT_ISSUER`, `ACTOR_JWT_AUDIENCE` (`personal-mcp`), and the non-empty `ACTOR_JWT_ATESPACES` allowlist.
+- **Read-only Home Assistant access (`staged off`).** The client calls only `GET $HOME_ASSISTANT_URL/api/states` with redirects disabled. It exposes three read-only tools: `home_state`, `heating_status`, and `home_faults`.
+- **Output sanitization (`staged off`).** Every tool answer passes `RedactValue` to strip secret-shaped strings and secret-named attribute keys, then truncates at 48 KiB on a UTF-8 boundary.
+- **Admin port separation (`staged off`).** `/healthz` and `/readyz` listen only on port 9090, which the ClusterIP Service omits.
+
+**Why.** Putting Home Assistant reads behind a narrow Go MCP service keeps the Home Assistant long-lived token out of agent sandboxes and prevents agents from invoking Home Assistant service-call mutations. Rejecting `Origin` headers and omitting external routes eliminates browser CSRF and public exposure until Joe reviews an ingress design.
+
+## Direction
+
+Decided and not yet live.
+
+| Direction | Tracks | State |
+| --- | --- | --- |
+| Activate `personal-mcp` after creating 1Password item `personal-mcp-home-assistant` and configuring `actorJwt.atespaces` | [HOME-1935](https://factory-plan.jomcgi.dev/factory/issue/HOME-1935) | `staged off` behind `replicas: 0` and `homeAssistant.onepassword.enabled: false` |
+| Allowlist Bosun homelab atespace to call `personal-mcp` | [HOME-1936](https://factory-plan.jomcgi.dev/factory/issue/HOME-1936) | `designed` |
+| Add `SELECT`-only Trips and Grimoire readers | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `designed` |
+| Review any future external ingress proposal separately | [HOME-1938](https://factory-plan.jomcgi.dev/factory/issue/HOME-1938) | `designed` |
+
+## Decision history
+
+| Decision | Date | Record |
+| --- | --- | --- |
+| Keep `personal-mcp` cluster-internal with zero external ingress until Joe reviews | 2026-12-08 | [HOME-1935](https://factory-plan.jomcgi.dev/factory/issue/HOME-1935#comment-31062) |

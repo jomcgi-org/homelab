@@ -1,0 +1,81 @@
+# Cluster-internal, read-only Home Assistant MCP service.
+# Staged with replicas: 0 and homeAssistant.onepassword.enabled: false until
+# the 1Password item exists and allowed Substrate atespaces are configured.
+
+image:
+  # Overwritten at build time by helm_chart(images = ...): published charts
+  # deploy by digest, never by a hand-pinned digest in this file.
+  repository: ghcr.io/jomcgi/homelab/projects/personal-mcp
+  tag: latest
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Staged off by default until Joe creates the 1Password item and sets
+# actorJwt.atespaces.
+replicas: 0
+
+imagePullSecret:
+  enabled: true
+  name: ghcr-imagepull-secret
+  vault: k8s-homelab
+  item: ghcr-read-permissions
+
+service:
+  type: ClusterIP
+  port: 8080
+  targetPort: 8080
+
+# Internal-only probe port (/healthz, /readyz). Never exposed on the Service.
+adminPort: 9090
+
+homeAssistant:
+  url: http://home-assistant.home-assistant.svc:8123
+  namespace: home-assistant
+  podNameLabel: home-assistant
+  port: 8123
+  secretName: personal-mcp-home-assistant
+  secretKey: token
+  onepassword:
+    # Enable after creating item personal-mcp-home-assistant in vault k8s-homelab.
+    enabled: false
+    vault: k8s-homelab
+    item: personal-mcp-home-assistant
+
+substrate:
+  namespace: ate-system
+  egressAppLabel: atenet-egress
+  idpAppLabel: ate-idp-server
+  idpPort: 8443
+
+actorJwt:
+  issuer: https://idp.ate-system.svc
+  audience: personal-mcp
+  caFile: /run/substrate-servicedns/trust-bundle.pem
+  # Explicit allowlist of Substrate atespaces permitted to call /mcp.
+  # The binary fails closed if empty.
+  atespaces: []
+
+networkPolicy:
+  cilium: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 64Mi
