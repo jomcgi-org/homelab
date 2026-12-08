@@ -17,6 +17,7 @@ import (
 
 const activationFeedback = "End the head commit with exactly one Activation trailer. Use Activation: none if nothing remains to make the issue's goal live. " +
 	"Merge, CI publish, chart write-back and Argo CD sync are automatic. Use Activation: none when only these steps remain. " +
+	"Complete pre-merge prerequisites before enqueueing, or keep the behavior disabled and split its enablement into a gated follow-up. " +
 	"Use a pending Activation: step whenever a complete change requires manual work " +
 	"after rollout, with or without a switch. Examples include running a backfill and " +
 	"enabling a default-off flag. Name the action, who performs it, its precondition " +

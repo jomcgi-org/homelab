@@ -1794,6 +1794,8 @@ func TestActivationTrailerRequiresOneFinalTrailer(t *testing.T) {
 	}{
 		{"fix: ship\n\nActivation: none", "none"},
 		{"fix: ship\r\n\r\nActivation: enable\r\n after the migration", "enable after the migration"},
+		{"fix: ship\n\nActivation: Before merge, the delivery owner must confirm vendored source reconciliation, hard-refresh both Applications and preview prune at the full rollout SHA, pinning both External Secrets positions. Record and review each deletion by kind, namespace and name or an explicit empty inventory per Application. Resolve unexpected entries and repeat if the SHA changes before merging and reconciling this change.", ""},
+		{"fix: ship\n\nActivation: review BEFORE\n merging this PR", ""},
 		{"fix: ship", ""},
 		{"fix: ship\n\nActivation: ", ""},
 		{"fix: ship\n\nActivation: none\nActivation: enable", ""},
