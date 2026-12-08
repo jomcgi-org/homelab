@@ -359,7 +359,9 @@ func TestNewHeadCreatesCheckAndSendsReviewTask(t *testing.T) {
 		"### projects/factory/REVIEW.md\n\nFactory review rules.",
 		"Note: main has no docs/agents/reference.md.",
 		"Search the pinned base history for commits referencing the exact issue key",
-		"report a blocking finding asking the coder to explain the reversal",
+		"check the PR author's stated reason against the evidence",
+		"If the PR gives no reason, ask the author to explain the reversal",
+		"Apply the severity tests in REVIEW.md to any finding",
 		"Declare no verdict",
 	} {
 		if !strings.Contains(prompt, want) {
@@ -371,7 +373,7 @@ func TestNewHeadCreatesCheckAndSendsReviewTask(t *testing.T) {
 		!strings.Contains(blocks["content"], "> - modified \"projects/factory/x.go\" (+3 -1)\n> - renamed \"projects/factory/y.go\" (from \"projects/old/y.go\")") {
 		t.Errorf("the PR's text is not in its blocks: %q", blocks)
 	}
-	for _, unwanted := range []string{"## Previous review", "## Human gate", "## Comments"} {
+	for _, unwanted := range []string{"## Previous review", "## Human gate", "## Comments", "report a blocking finding asking the coder to explain the reversal"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("a first review of an ungated PR without comments has %q", unwanted)
 		}
