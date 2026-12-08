@@ -91,6 +91,15 @@ py_test(
     deps = ["@pip//pytest"],
 )
 
+py_test(
+    name = "connector_source_test",
+    srcs = [
+        "connector_source.py",
+        "connector_source_test.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
 py_venv_binary(
     name = "runtime",
     srcs = [

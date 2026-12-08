@@ -69,3 +69,12 @@ for a prod site build with this schema (chart 0.165.6).
 Every five minutes it commits immutable objects and then the manifest to
 Garage. The existing mirror copies them to R2. The site checks each hash
 before it copies the object into its deployment.
+
+One more HOME view, `public.storyboard_run_usage`, exposes per-run token usage
+(`input_tokens`, `cached_input_tokens`, `output_tokens`), origin, model, arm
+and timestamps for non-withheld HOME issues. The view joins
+`factory_private.issue_withheld` directly and excludes withheld, unrecorded and
+non-HOME issues. Unmeasured token counts stay `NULL`; prompts, errors and
+session secrets stay off the view. `connector_source.usage_view_ready` checks
+for the view before reads so the connector and storyboard charts roll out
+independently.
