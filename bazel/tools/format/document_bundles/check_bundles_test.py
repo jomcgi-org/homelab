@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath as P
 
 import pytest
 
-from check_bundles import links, validate, report, shape
+from check_bundles import links, validate, report, review_includes, shape
 
 RULES = json.loads(Path("docs/templates/bundles.yaml").read_text())
 ARCH = P("projects/api/ARCHITECTURE.md")
@@ -258,3 +258,16 @@ def test_component_row_in_separate_table_is_rejected():
         ARCH.parent / "chart/Chart.yaml",
     }
     assert validate(RULES, files, docs) == {ARCH: ["missing component row for worker"]}
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(
+        Path(
+            "projects/factory/reviewer/review/testdata/include_headers.json"
+        ).read_text()
+    ),
+    ids=lambda case: case["name"],
+)
+def test_shared_include_headers(case):
+    assert ("platform/REVIEW.md" in review_includes(case["header"])) == case["loaded"]

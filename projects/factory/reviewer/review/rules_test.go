@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -980,5 +982,34 @@ func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
 	r.Notes = nil
 	if added := len(prompt) - len(Prompt(PromptInput{Rules: r})); added > 256 {
 		t.Fatalf("skipped-include note added %d prompt bytes", added)
+	}
+}
+
+func TestSharedIncludeHeaders(t *testing.T) {
+	data, err := os.ReadFile("testdata/include_headers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Header string
+		Loaded       bool
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			const target = "platform/REVIEW.md"
+			gh := &baseRules{head: "base-1", files: map[string]string{
+				"REVIEW.md": tc.Header, target: "Platform rules.", "other.md": "Other rules.",
+			}}
+			r, err := LoadRules(context.Background(), gh, testRepo, "main", []string{"x.go"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(r.Paths(), target) != tc.Loaded {
+				t.Errorf("loaded %v, want target present = %t", r.Paths(), tc.Loaded)
+			}
+		})
 	}
 }
