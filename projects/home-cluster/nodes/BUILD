@@ -10,6 +10,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_ksm_off_test.py
 # gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
+# gazelle:exclude repo_root_sync_test.py
 # The node installer executes these host helpers outside Bazel.
 # gazelle:exclude factory-session-token-client.py
 # gazelle:exclude factory-session-token.py
@@ -134,4 +135,15 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_test(
+    name = "repo_root_sync_test",
+    srcs = ["repo_root_sync_test.py"],
+    data = [
+        "repo-root-sync.service",
+        "repo-root-sync.sh",
+        "repo-root-sync.timer",
+    ],
+    deps = ["@pip//pytest"],
 )

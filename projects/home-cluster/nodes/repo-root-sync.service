@@ -1,0 +1,12 @@
+# Fast-forwards the repo root to origin/main. repo-root-sync.timer starts it.
+# This is a user unit, so no root access is needed. Install with the commands
+# in the README, section "Repo root sync".
+[Unit]
+Description=Fast-forward the repo root to origin/main
+
+[Service]
+Type=oneshot
+Environment=REPO_ROOT=%h/repos/homelab
+ExecStart=%h/.local/libexec/repo-root-sync.sh
+Nice=10
+IOSchedulingClass=idle
