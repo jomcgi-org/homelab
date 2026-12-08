@@ -275,14 +275,22 @@ actions:
             passes=$(awk '$1 == "---" && $2 == "PASS:" && $3 == "TestTraversalRefreshesReadDeadlines" { n++ } END { print n+0 }' "$deadline_log")
             echo "$(git rev-parse HEAD) TestTraversalRefreshesReadDeadlines: $passes/200 passed"
             test "$passes" -eq 200
-            bazel test --config=ci --test_sharding_strategy=disabled //projects/factory/connector/dispatch:dispatch_test \
+            bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
               --test_arg='-test.run=^(TestBlockedAdmissionReadKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
               --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test/test[.]log$' \
+              --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test(/shard_[0-9]+_of_[0-9]+)?/test[.]log$' \
               --test_timeout=5100 --flaky_test_attempts=1 --test_output=errors
-            dispatch_log=bazel-testlogs/projects/factory/connector/dispatch/dispatch_test/test.log
+            dispatch_dir=bazel-testlogs/projects/factory/connector/dispatch/dispatch_test
+            dispatch_logs=()
+            for log in "$dispatch_dir"/test.log "$dispatch_dir"/shard_[0-9]*_of_[0-9]*/test.log; do
+              if [ -f "$log" ]; then dispatch_logs+=("$log"); fi
+            done
+            if [ "${#dispatch_logs[@]}" -eq 0 ]; then
+              echo "No dispatch stress test.log found under $dispatch_dir" >&2
+              exit 1
+            fi
             for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
-              passes=$(awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name { n++ } END { print n+0 }' "$dispatch_log")
+              passes=$(awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name { n++ } END { print n+0 }' "${dispatch_logs[@]}")
               echo "$(git rev-parse HEAD) $name: $passes/200 passed"
               test "$passes" -eq 200
             done
