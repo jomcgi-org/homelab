@@ -296,3 +296,90 @@ func TestNonActionDropsDoNotFailTriageActions(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUnwrapsMarkdownJSONFence(t *testing.T) {
+	const good = `[{"title":"finding","body":"details","evidence":["https://example.org/run"],"fingerprint":"homelab:docs:file:missing","priority":"low","fix":"agent"}]`
+	for name, msg := range map[string]string{
+		"json fence":         "```json\n" + good + "\n```",
+		"bare fence":         "```\n" + good + "\n```",
+		"uppercase crlf":     "  ```JSON\r\n" + good + "\r\n```  ",
+		"indented closing":   "```json\n  " + good + "\n  ```",
+		"empty array fenced": "```json\n[]\n```",
+	} {
+		res, err := ParseDetailed([]byte(msg), "homelab:docs")
+		if err != nil || res.Dropped != 0 || len(res.Reasons) != 0 {
+			t.Errorf("%s: err=%v dropped=%d reasons=%v", name, err, res.Dropped, res.Reasons)
+		}
+		if name != "empty array fenced" && len(res.Proposals) != 1 {
+			t.Errorf("%s: accepted=%d, want 1", name, len(res.Proposals))
+		}
+	}
+
+	// Prose before or after a fence, non-JSON fences, and oversized fenced
+	// messages must still be rejected.
+	for name, tc := range map[string]struct {
+		msg    string
+		reason RejectionReason
+	}{
+		"leading prose":     {"Here are the findings:\n```json\n[]\n```", RejectEnvelopeInvalidJSON},
+		"trailing prose":    {"```json\n[]\n```\nDone.", RejectEnvelopeInvalidJSON},
+		"yaml fence":        {"```yaml\n[]\n```", RejectEnvelopeInvalidJSON},
+		"same-line closing": {"```json\n[]```", RejectEnvelopeInvalidJSON},
+		"oversized fenced":  {"```json\n[]" + strings.Repeat(" ", MaxMessageBytes) + "\n```", RejectEnvelopeTooLarge},
+	} {
+		res, err := ParseDetailed([]byte(tc.msg), "homelab:docs")
+		if err == nil || res.Reasons[tc.reason] != 1 {
+			t.Errorf("%s: err=%v reasons=%v, want %s=1", name, err, res.Reasons, tc.reason)
+		}
+	}
+
+	// Triage object wrapped in a json fence also parses cleanly.
+	fencedTriage := "```json\n{\"actions\":[{\"op\":\"delegate\",\"target\":\"HOME-1\",\"args\":{},\"reason\":\"ready\"}],\"proposals\":[],\"cards\":[]}\n```"
+	tr := ParseTriage([]byte(fencedTriage), "homelab:factory", []string{"delegate"}, map[string]json.RawMessage{"HOME-1": []byte("{}")}, nil)
+	if tr.Dropped != 0 || len(tr.Actions) != 1 || len(tr.Reasons) != 0 {
+		t.Fatalf("fenced triage = %+v", tr)
+	}
+}
+
+func TestParseDetailedRejectionReasons(t *testing.T) {
+	const good = `{"title":"secret-title","body":"secret-body","evidence":["https://example.org/run"],"fingerprint":"homelab:docs:file:missing","priority":"low","fix":"agent"}`
+	cases := []struct {
+		name string
+		raw  string
+		want RejectionReason
+	}{
+		{"not object", `123`, RejectNotObject},
+		{"unknown field", strings.Replace(good, "{", `{"extra":1,`, 1), RejectUnknownOrDuplicateField},
+		{"duplicate field", strings.Replace(good, "{", `{"fix":"human",`, 1), RejectUnknownOrDuplicateField},
+		{"field decode", strings.Replace(good, `"low"`, `42`, 1), RejectFieldDecode},
+		{"missing field", strings.Replace(good, `"evidence":["https://example.org/run"],`, "", 1), RejectMissingFields},
+		{"invalid title", strings.Replace(good, `"secret-title"`, `"   "`, 1), RejectInvalidTitle},
+		{"invalid body", strings.Replace(good, `"secret-body"`, `""`, 1), RejectInvalidBody},
+		{"invalid fingerprint", strings.Replace(good, "homelab:docs:file:missing", "homelab:docs:file", 1), RejectInvalidFingerprint},
+		{"invalid evidence count", strings.Replace(good, `["https://example.org/run"]`, `[]`, 1), RejectInvalidEvidence},
+		{"invalid fix", strings.Replace(good, `"agent"`, `"robot"`, 1), RejectInvalidFix},
+		{"invalid priority", strings.Replace(good, `"low"`, `"p0"`, 1), RejectInvalidPriority},
+		{"invalid evidence url", strings.Replace(good, "https://example.org", "http://example.org", 1), RejectInvalidEvidenceURL},
+	}
+	for _, tc := range cases {
+		res, err := ParseDetailed([]byte("["+tc.raw+"]"), "homelab:docs")
+		if err != nil || res.Dropped != 1 || res.Reasons[tc.want] != 1 {
+			t.Errorf("%s: err=%v dropped=%d reasons=%v, want %s=1", tc.name, err, res.Dropped, res.Reasons, tc.want)
+		}
+		summary := FormatReasons(res.Reasons)
+		if summary != fmt.Sprintf("%s=1", tc.want) || strings.Contains(summary, "secret") {
+			t.Errorf("%s: FormatReasons = %q", tc.name, summary)
+		}
+	}
+
+	// Envelope shape vs invalid JSON vs invalid UTF-8.
+	if res, err := ParseDetailed([]byte(good), "homelab:docs"); err == nil || res.Reasons[RejectEnvelopeInvalidShape] != 1 {
+		t.Fatalf("object envelope: err=%v reasons=%v", err, res.Reasons)
+	}
+	if res, err := ParseDetailed([]byte("narration"+good), "homelab:docs"); err == nil || res.Reasons[RejectEnvelopeInvalidJSON] != 1 {
+		t.Fatalf("prose+json envelope: err=%v reasons=%v", err, res.Reasons)
+	}
+	if res, err := ParseDetailed([]byte{0xff, 0xfe}, "homelab:docs"); err == nil || res.Reasons[RejectEnvelopeInvalidUTF8] != 1 {
+		t.Fatalf("invalid utf8 envelope: err=%v reasons=%v", err, res.Reasons)
+	}
+}

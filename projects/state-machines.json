@@ -62,9 +62,8 @@
       "projects/factory/connector/store/planner.go",
       "projects/factory/connector/planner"
     ],
-    "spec": null,
-    "simulation": null,
-    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+    "spec": "projects/factory/connector/specs/planner/planner.tla",
+    "simulation": "projects/factory/connector/dispatch/planner_runs_test.go"
   },
   {
     "name": "Triage queue",

@@ -56,3 +56,58 @@ func TestEventsAreDeterministicAndChunked(t *testing.T) {
 		t.Fatal("events differ between renders")
 	}
 }
+
+func TestOutputUsesLastNonToolNonThoughtTextArtifact(t *testing.T) {
+	const thoughtKey = "kagent.dev/a2a/thought"
+	task := &kagent.Task{
+		Artifacts: []*kagent.Artifact{
+			{ArtifactID: "a1", Parts: []kagent.Part{{Text: "Let me query factory-db first."}}},
+			{ArtifactID: "a2", Parts: []kagent.Part{{
+				Text:     "tool call noise",
+				Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
+			}}},
+			{ArtifactID: "a3", Parts: []kagent.Part{{
+				Text:     "tool response noise",
+				Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
+			}}},
+			{ArtifactID: "a4", Parts: []kagent.Part{
+				{Text: "internal reasoning", Metadata: map[string]any{thoughtKey: true}},
+				{Text: `[{"title":"finding"}`},
+				{Text: `]`},
+			}},
+			{ArtifactID: "a5", Parts: []kagent.Part{{
+				Text:     "trailing thought only",
+				Metadata: map[string]any{thoughtKey: true},
+			}}},
+			{ArtifactID: "a6", Parts: []kagent.Part{{Text: "   \n\t  "}}},
+			nil,
+		},
+	}
+	if got, want := dispatch.Output(task), `[{"title":"finding"}]`; got != want {
+		t.Fatalf("Output = %q, want %q", got, want)
+	}
+
+	// Thought-only and tool-only artifacts yield an empty answer.
+	empty := &kagent.Task{
+		Artifacts: []*kagent.Artifact{
+			{ArtifactID: "t1", Parts: []kagent.Part{{Text: "thinking", Metadata: map[string]any{thoughtKey: true}}}},
+			{ArtifactID: "t2", Parts: []kagent.Part{{Text: "call", Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall}}}},
+		},
+	}
+	if got := dispatch.Output(empty); got != "" {
+		t.Fatalf("thought/tool-only Output = %q, want empty", got)
+	}
+
+	// Status message and history agent messages still take precedence over artifacts.
+	task.History = []*kagent.Message{
+		{MessageID: "u1", Role: "ROLE_USER", Parts: []kagent.Part{{Text: "prompt"}}},
+		{MessageID: "a1", Role: "ROLE_AGENT", Parts: []kagent.Part{{Text: "history answer"}}},
+	}
+	if got := dispatch.Output(task); got != "history answer" {
+		t.Fatalf("history Output = %q, want history answer", got)
+	}
+	task.Status.Message = &kagent.Message{Parts: []kagent.Part{{Text: "status answer"}}}
+	if got := dispatch.Output(task); got != "status answer" {
+		t.Fatalf("status Output = %q, want status answer", got)
+	}
+}

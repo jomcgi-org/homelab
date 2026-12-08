@@ -1,0 +1,57 @@
+# Code that planner.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. Symbols in planner and
+# store have their own anchors.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "planner.tla"
+
+[[anchor]]
+name = "AdmitRun"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner_runs.go"
+symbol = "Engine.admitPendingPlanner"
+
+[[anchor]]
+name = "ReadPlanner"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner_runs.go"
+symbol = "Engine.readPlanner"
+
+[[anchor]]
+name = "ReadPlanner"
+kind = "action"
+file = "projects/factory/connector/dispatch/transcript.go"
+symbol = "taskAnswer"
+
+[[anchor]]
+name = "ProcessResult"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner.go"
+symbol = "Engine.preparePlannerResult"
+
+[[anchor]]
+name = "ProcessResult"
+kind = "action"
+file = "projects/factory/connector/planner/proposals.go"
+symbol = "ParseDetailed"
+
+[[anchor]]
+name = "FinishRun"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner.go"
+symbol = "Engine.finishPlannerRuns"
+
+[[anchor]]
+name = "B1"
+kind = "assumption"
+file = "projects/factory/connector/dispatch/planner.go"
+symbol = "Engine.observePlannerBreakers"
+
+[[anchor]]
+name = "S1"
+kind = "assumption"
+file = "projects/factory/connector/store/planner.go"
+symbol = "Writer.SyncPlannerSchedules"

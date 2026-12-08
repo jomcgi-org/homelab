@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -18,7 +19,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
-func scheduledGoalReason(checks []acceptance.Criterion, id string, dropped int) string {
+func scheduledGoalReason(checks []acceptance.Criterion, id string, dropped int, reasons ...map[planner.RejectionReason]int) string {
 	var unknown string
 	verdicts, valid := acceptance.Judge(checks, func(c acceptance.Criterion) string {
 		if c.ID != id {
@@ -34,7 +35,13 @@ func scheduledGoalReason(checks []acceptance.Criterion, id string, dropped int) 
 		return "No result check for configured criterion " + unknown
 	}
 	if verdicts[id] == "not_met" {
-		return fmt.Sprintf("%s not_met: %d rejected result entries", id, dropped)
+		base := fmt.Sprintf("%s not_met: %d rejected result entries", id, dropped)
+		if len(reasons) > 0 {
+			if detail := planner.FormatReasons(reasons[0]); detail != "" {
+				return base + " (" + detail + ")"
+			}
+		}
+		return base
 	}
 	return ""
 }
@@ -65,13 +72,13 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 	var triage planner.TriageResult
 	var items []planner.Proposal
 	var dropped int
+	reasons := map[planner.RejectionReason]int{}
 	isTriage := snapshot != nil || len(e.scheduleActions(schedule)) > 0
 	role := "planner"
 	if isTriage {
 		role = "triage"
 	}
 	checks := acceptance.Load(os.DirFS("/etc/factory-connector"), role, e.log)
-	var reason string
 	if isTriage {
 		if snapshot != nil {
 			if err := json.Unmarshal(snapshot, &data); err != nil {
@@ -85,41 +92,51 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 		targets := triageTargets(data)
 		triage = planner.ParseTriage([]byte(message), namespace, e.scheduleActions(schedule), targets, prs)
 		items, dropped = triage.Proposals, triage.Dropped
+		maps.Copy(reasons, triage.Reasons)
 		if observe {
 			items = nil
 		}
 	} else {
+		var res planner.ParseResult
 		var parseErr error
-		parse := planner.Parse
 		if schedule == "memory-audit" {
-			parse = func(_ []byte, namespace string) ([]planner.Proposal, int, error) {
-				return planner.AuditProposals(auditIDs, namespace, run)
+			res.Proposals, res.Dropped, parseErr = planner.AuditProposals(auditIDs, namespace, run)
+			if parseErr != nil {
+				res.Reasons = map[planner.RejectionReason]int{planner.RejectInvalidAudit: 1}
 			}
 		} else if schedule == "tool-guidance" {
-			parse = planner.ParseGuidance
+			res, parseErr = planner.ParseGuidanceDetailed([]byte(message), namespace)
 		} else if e.plannerSchedule(schedule).ReproGate {
-			parse = planner.ParseGated
+			res, parseErr = planner.ParseGatedDetailed([]byte(message), namespace)
 		} else if fixes {
-			parse = planner.ParseMetric
+			res, parseErr = planner.ParseMetricDetailed([]byte(message), namespace)
+		} else {
+			res, parseErr = planner.ParseDetailed([]byte(message), namespace)
 		}
-		items, dropped, parseErr = parse([]byte(message), namespace)
+		items, dropped = res.Proposals, res.Dropped
+		maps.Copy(reasons, res.Reasons)
 		if parseErr != nil {
 			dropped++
 		}
-	}
-	if !isTriage {
-		reason = scheduledGoalReason(checks, "PLANNER-1", dropped)
 	}
 	covered, err := e.plannerCovered(ctx, run, items)
 	coverageRefusals := 0
 	if errors.Is(err, errTriageRefusal) {
 		coverageRefusals = len(items)
 		dropped += coverageRefusals
+		if coverageRefusals > 0 {
+			reasons[planner.RejectCoverageRefusal] += coverageRefusals
+		}
 		items = nil
 	} else if err != nil {
 		return err
 	}
-	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+	var finalDropped int
+	var finalReasons map[planner.RejectionReason]int
+	err = e.w.Tx(ctx, func(tx *sql.Tx) error {
+		txDropped := dropped
+		txReasons := maps.Clone(reasons)
+		var reason string
 		var title, instructions string
 		err := tx.QueryRowContext(ctx, `SELECT s.issue_title,s.instructions
  FROM planner_run r JOIN planner_schedule s ON s.name=r.schedule
@@ -142,13 +159,16 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			dropped += more
-			reason = scheduledGoalReason(checks, "TRIAGE-1", triage.DroppedActions+more)
+			txDropped += more
+			if more > 0 {
+				txReasons[planner.RejectInvalidAction] += more
+			}
+			reason = scheduledGoalReason(checks, "TRIAGE-1", triage.DroppedActions+more, txReasons)
 			ops := map[string]int{}
 			for _, a := range triage.Actions {
 				ops[a.Op]++
 			}
-			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", dropped)
+			e.log.InfoContext(ctx, "triage actions recorded", "run", run, "ops", ops, "dropped", txDropped, "reasons", planner.FormatReasons(txReasons))
 			prs := map[int]triagePR{}
 			for _, pr := range data.PRs {
 				prs[pr.Number] = pr
@@ -196,7 +216,8 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 			title, instructions := p.Filing(title, instructions)
 			description, fits := p.Description(instructions)
 			if !fits {
-				dropped++
+				txDropped++
+				txReasons[planner.RejectDescriptionTooLong]++
 				continue
 			}
 			var route sql.NullString
@@ -211,9 +232,19 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,failure=nullif($4,''),report_status=CASE WHEN $4 <> '' THEN 'failed' ELSE report_status END,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, dropped, deduplicated, reason)
+		if !isTriage {
+			reason = scheduledGoalReason(checks, "PLANNER-1", txDropped, txReasons)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE planner_run SET final_message=NULL,processed=true,failure=nullif($4,''),report_status=CASE WHEN $4 <> '' THEN 'failed' ELSE report_status END,dropped=dropped+$2,deduplicated=deduplicated+$3 WHERE run_id=$1`, run, txDropped, deduplicated, reason)
+		if err == nil {
+			finalDropped, finalReasons = txDropped, txReasons
+		}
 		return err
 	})
+	if err == nil && !isTriage && finalDropped > 0 {
+		e.log.WarnContext(ctx, "planner result entries rejected", "run", run, "schedule", schedule, "dropped", finalDropped, "reasons", planner.FormatReasons(finalReasons))
+	}
+	return err
 }
 
 // plannerCovered returns the fingerprints an open tracker issue already

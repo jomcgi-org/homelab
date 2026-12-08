@@ -229,11 +229,40 @@ func messageText(m *kagent.Message) string {
 }
 
 // Output is the turn's final answer: the status message, else the last agent
-// message, else the artifacts' text.
+// message, else the last text run of the artifacts.
 func Output(t *kagent.Task) string {
 	return clip(itsaplanText(taskAnswer(t)), maxOutput)
 }
 
+// thoughtKey marks a text part that summarizes the model's reasoning
+// (kagent go/api/a2a/metadata.go, ThoughtMetadataKey).
+const thoughtKey = "kagent.dev/a2a/thought"
+
+// artifactText is the text of an artifact that holds no tool activity: its
+// text parts, less thought parts, are the deltas of one run of model text.
+func artifactText(a *kagent.Artifact) string {
+	if a == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range a.Parts {
+		switch kind, _ := p.Metadata[kagent.PartTypeKey].(string); kind {
+		case kagent.PartToolCall, kagent.PartToolResponse:
+			return ""
+		}
+		if thought, _ := p.Metadata[thoughtKey].(bool); thought {
+			continue
+		}
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
+// taskAnswer is the turn's final message: the status message, else the last
+// agent message, else the last non-empty text artifact without tool activity.
+// kagent's Codex and Claude harnesses keep multi-step text in separate
+// artifacts between tool calls, so concatenating all artifacts mixes
+// intermediate narration into structured answers.
 func taskAnswer(t *kagent.Task) string {
 	if t.Status.Message != nil {
 		if s := messageText(t.Status.Message); s != "" {
@@ -247,16 +276,12 @@ func taskAnswer(t *kagent.Task) string {
 			}
 		}
 	}
-	var b strings.Builder
-	for _, a := range t.Artifacts {
-		if a == nil {
-			continue
-		}
-		for _, p := range a.Parts {
-			b.WriteString(p.Text)
+	for i := len(t.Artifacts) - 1; i >= 0; i-- {
+		if s := artifactText(t.Artifacts[i]); strings.TrimSpace(s) != "" {
+			return s
 		}
 	}
-	return b.String()
+	return ""
 }
 
 // StatusText is the task's status message text, for error classification.
