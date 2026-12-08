@@ -1,0 +1,45 @@
+{{- if .Values.networkPolicy.cilium }}
+# Only Substrate's egress gateway connects in on port 8080. Outbound traffic
+# reaches only Home Assistant (port 8123) and Substrate's actor JWT issuer
+# (port 8443). DNS to CoreDNS is permitted by the cluster-wide default-deny
+# baseline (projects/home-cluster/platform/network-policy/resources/baseline.yaml).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "personal-mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "personal-mcp.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: personal-mcp
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: {{ .Values.substrate.egressAppLabel }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.service.targetPort | quote }}
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.homeAssistant.namespace }}
+            app.kubernetes.io/name: {{ .Values.homeAssistant.podNameLabel }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.homeAssistant.port | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: {{ .Values.substrate.idpAppLabel }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.substrate.idpPort | quote }}
+              protocol: TCP
+{{- end }}

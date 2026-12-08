@@ -20,6 +20,7 @@ APPLICATIONS = [
     "factory-storyboard",
     "hikes",
     "jomcgi-site",
+    "personal-mcp",
     "scotland-connector",
     "stars-forecast",
 ]

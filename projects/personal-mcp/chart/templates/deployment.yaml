@@ -1,0 +1,93 @@
+{{- if not .Values.homeAssistant.url }}
+{{- fail "homeAssistant.url is required" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "personal-mcp.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "personal-mcp.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "personal-mcp.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "personal-mcp.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "personal-mcp.fullname" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: personal-mcp
+          image: {{ include "personal-mcp.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/usr/local/bin/personal-mcp]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+            - name: admin
+              containerPort: {{ .Values.adminPort }}
+              protocol: TCP
+          env:
+            - name: ADDR
+              value: ":{{ .Values.service.targetPort }}"
+            - name: ADMIN_ADDR
+              value: ":{{ .Values.adminPort }}"
+            - name: HOME_ASSISTANT_URL
+              value: {{ .Values.homeAssistant.url | quote }}
+            - name: HOME_ASSISTANT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.homeAssistant.secretName }}
+                  key: {{ .Values.homeAssistant.secretKey }}
+            - name: ACTOR_JWT_ISSUER
+              value: {{ .Values.actorJwt.issuer | quote }}
+            - name: ACTOR_JWT_AUDIENCE
+              value: {{ .Values.actorJwt.audience | quote }}
+            - name: ACTOR_JWT_CA_FILE
+              value: {{ .Values.actorJwt.caFile | quote }}
+            - name: ACTOR_JWT_ATESPACES
+              value: {{ join "," .Values.actorJwt.atespaces | quote }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+      volumes:
+        # Substrate's service-DNS trust bundle for verifying the actor JWT issuer.
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem

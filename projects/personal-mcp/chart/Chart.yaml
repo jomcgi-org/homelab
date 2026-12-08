@@ -1,0 +1,17 @@
+apiVersion: v2
+name: personal-mcp
+description: Cluster-internal, read-only Home Assistant MCP server for Substrate agents.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+maintainers:
+  - name: homelab
+keywords:
+  - mcp
+  - home-assistant
+  - read-only
+  - internal
+annotations:
+  org.opencontainers.image.source: "https://github.com/jomcgi/homelab"
+  org.opencontainers.image.url: "https://github.com/jomcgi/homelab"
+  org.opencontainers.image.licenses: "MPL-2.0"

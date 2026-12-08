@@ -63,6 +63,9 @@ data:
     vaults/k8s-homelab/items/r2-s3-public-read
   otel-collector: |-
     vaults/k8s-homelab/items/honeycomb-ingest
+  personal-mcp: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
+    vaults/k8s-homelab/items/personal-mcp-home-assistant
   prometheus: |-
     vaults/k8s-homelab/items/factory-alerts-discord
     vaults/k8s-homelab/items/ghcr-read-permissions

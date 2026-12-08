@@ -182,6 +182,14 @@ spec:
         - ports:
             - port: "8123"
               protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: personal-mcp
+            app.kubernetes.io/name: personal-mcp
+      toPorts:
+        - ports:
+            - port: "8123"
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:
