@@ -40,9 +40,10 @@ type GoalReasons struct {
 }
 
 var (
-	auditHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	headSHA   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	repoName  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	firstPersonOpening = regexp.MustCompile(`(?i)^(i|we)\b`)
+	auditHash          = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	headSHA            = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	repoName           = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
 // invariant: FACT-302
@@ -99,21 +100,15 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		reasons = strings.TrimSpace(summary.String())
 	}
 	if effective.Overall == goalNotMet {
+		overall := "Overall: stated goal not met."
 		for _, line := range strings.Split(reasons, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "Overall: ") {
-				findings = append(findings, clip(strings.TrimSpace(line), 400))
+			detail, ok := strings.CutPrefix(strings.TrimSpace(line), "Overall: ")
+			if ok && !firstPersonOpening.MatchString(detail) {
+				overall = "Overall: " + clip(detail, 400)
 				break
 			}
 		}
-		// Older replies explain the overall result in unlabelled prose.
-		if len(findings) == 0 {
-			for _, line := range strings.Split(reasons, "\n") {
-				if detail := strings.TrimSpace(line); detail != "" && !strings.HasPrefix(detail, "Criterion ") {
-					findings = append(findings, "Overall: "+clip(detail, 400))
-					break
-				}
-			}
-		}
+		findings = append(findings, overall)
 	}
 	for _, c := range effective.Criteria {
 		if c.Verdict != "not_met" {
@@ -123,7 +118,7 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		reason := "The implementation does not demonstrate this criterion."
 		for _, line := range strings.Split(reasons, "\n") {
 			if detail, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok && detail != "" {
-				reason = clip(detail, 160)
+				reason = clip(detail, 400)
 				break
 			}
 		}
