@@ -116,25 +116,29 @@ if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $
     if [[ "${REPEAT_STATUS:-0}" != 0 ]]; then exit "$REPEAT_STATUS"; fi
     selector=
     target=projects/factory/connector/dispatch/dispatch_test
-    log="$target/shard_1_of_6/test.log"
+    rm -rf "bazel-testlogs/$target"
     for arg in "$@"; do
         case "$arg" in
             --test_arg=-test.run=*) selector=${arg#--test_arg=-test.run=} ;;
-            --test_sharding_strategy=disabled) log="$target/test.log" ;;
             --remote_download_regex=*) download=${arg#*=} ;;
         esac
     done
-    if [[ -n "${download:-}" && "$log" =~ $download ]]; then
-        mkdir -p "bazel-testlogs/${log%/*}"
-        {
-            for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
-                [[ "$name" =~ $selector && -n "$selector" ]] || continue
-                count=200
-                if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
-                for ((i=0; i<count; i++)); do echo "--- PASS: $name (0.01s)"; done
-            done
-        } >"bazel-testlogs/$log"
-    fi
+    names=(TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry)
+    for i in "${!names[@]}"; do
+        name=${names[i]}
+        [[ "$name" =~ $selector && -n "$selector" ]] || continue
+        case "${LAYOUT:-unsharded}" in
+            unsharded) log="$target/test.log" ;;
+            sharded) log="$target/shard_$((i+1))_of_3/test.log" ;;
+            missing) continue ;;
+        esac
+        if [[ -n "${download:-}" && "$log" =~ $download ]]; then
+            mkdir -p "bazel-testlogs/${log%/*}"
+            count=200
+            if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
+            for ((j=0; j<count; j++)); do echo "--- PASS: $name (0.01s)"; done >>"bazel-testlogs/$log"
+        fi
+    done
     exit 0
 fi
 case "$*" in
@@ -182,10 +186,14 @@ RECEIPT_CHANGED=1 run 0
 grep -qxF promotion "$LOG"
 RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == promotion ]]
-DISPATCH_CHANGED=1 run 0
-for name in TestAdmissionReadDeadlines TestTraversalRefreshesReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
-	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
+for layout in unsharded sharded; do
+	DISPATCH_CHANGED=1 LAYOUT="$layout" run 0
+	for name in TestAdmissionReadDeadlines TestTraversalRefreshesReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+		grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
+	done
 done
+DISPATCH_CHANGED=1 LAYOUT=missing run 1
+grep -qF 'No dispatch stress test.log' "$tmp/out"
 DISPATCH_CHANGED=1 SHORT_TEST=TestAdmissionReadDeadlines run 1
 grep -qxF "fixture-head TestAdmissionReadDeadlines: 199/200 passed" "$tmp/out"
 DISPATCH_CHANGED=1 SHORT_TEST=TestTraversalRefreshesReadDeadlines run 1
