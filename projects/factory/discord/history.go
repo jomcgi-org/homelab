@@ -51,11 +51,9 @@ type Attachment struct {
 	Height      int    `json:"height,omitempty"`
 }
 
-// Components V2 types that hold text or media: a section holds text
-// displays and an accessory, a thumbnail and a gallery hold images, a file
-// holds a file.
+// Components V2 types that hold media or files: a thumbnail holds an image,
+// and a file holds a file.
 const (
-	componentSection   = 9
 	componentThumbnail = 11
 	componentFile      = 13
 )

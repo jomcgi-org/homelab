@@ -260,9 +260,6 @@ func (s *Sessions) As(ctx context.Context, expectedUser string, fn func(call fun
 	return fn(call)
 }
 
-// MemberID returns the user ID of the project member username, or "".
-func (p *Project) MemberID(username string) string { return p.memberID(username) }
-
 // WriteIssue applies patch (nil for none) to an issue of project, then posts
 // comment on it ("" for none), both as joesessions (Joe's triage decisions, HOME-386). The
 // caller reads the issue first, so a retry after a lost response finds the

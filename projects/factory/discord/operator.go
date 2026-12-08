@@ -349,15 +349,6 @@ func EpochChannelRequestID(epoch string) func(string, int) string {
 	}
 }
 
-// ServerRequestID is the request ID of a server agent's session for a whole
-// server, before sessions moved to one per channel (HOME-909).
-func ServerRequestID(guildID string, generation int) string {
-	if generation == 0 {
-		return "discord-server-" + guildID
-	}
-	return fmt.Sprintf("discord-server-%s-%d", guildID, generation)
-}
-
 func (k *KagentOperator) requestID(epoch, key string, generation int) string {
 	if k.Epoch != nil {
 		return EpochChannelRequestID(epoch)(key, generation)
@@ -377,7 +368,7 @@ type KagentOperator struct {
 	Poll     time.Duration
 	Timeout  time.Duration
 	// RequestID names a key's session; nil names a thread's
-	// (OperatorRequestID). A server agent uses ServerRequestID, so its
+	// (OperatorRequestID). A server agent uses ChannelRequestID, so its
 	// sessions never meet a thread's.
 	RequestID func(key string, generation int) string
 	// Epoch, when set, names the current session epoch (RevisionEpoch). A
