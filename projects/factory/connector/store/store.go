@@ -334,6 +334,10 @@ type Run struct {
 	// person. It may send while the item stays blocked (HOME-1817).
 	HoldRebase bool
 
+	// RoundHeadSHA is the PR head recorded when a connector round started, or
+	// empty when no branch head existed (for example a held-turn resume).
+	RoundHeadSHA string
+
 	// Historical runs remain unknown; new runs snapshot their first dispatch.
 	Provenance         provenance.Record
 	ProvenanceRequired bool
@@ -354,7 +358,8 @@ const runCols = `id, agent_key, coalesce(work_item_id, 0), coalesce(issue_id, 0)
 	trigger, prompt, system_prompt, attempt, state, coalesce(event_attempt, 0), event_offset,
 	coalesce(event_task_id, ''), event_task_base, coalesce(last_heartbeat_at, 'epoch'::timestamptz), seen_visible, coalesce(closed_reason, ''),
 	origin, stopped_reason IS NOT NULL, coalesce(stopped_reason, ''), hold_reason, admission_stops, coalesce(model, ''), coalesce(reasoning_effort, ''),
-	coalesce(arm, ''), coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), provenance_required, created_at, hold_rebase`
+	coalesce(arm, ''), coalesce(base_sha, ''), coalesce(prompt_hash, ''), coalesce(task_class, ''), provenance_required, created_at, hold_rebase,
+	coalesce(round_head_sha, '')`
 
 func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 	r := &Run{}
@@ -362,7 +367,8 @@ func scanRun(row interface{ Scan(...any) error }) (*Run, error) {
 		&r.Prompt, &r.SystemPrompt, &r.Attempt, &r.State, &r.EventAttempt, &r.EventOffset,
 		&r.EventTaskID, &r.EventTaskBase, &r.LastHeartbeatAt, &r.SeenVisible, &r.ClosedReason, &r.Origin,
 		&r.StopRequested, &r.StoppedReason, &r.HoldReason, &r.AdmissionStops,
-		&r.Provenance.Model, &r.Provenance.ReasoningEffort, &r.Provenance.Arm, &r.Provenance.BaseSHA, &r.Provenance.PromptHash, &r.Provenance.TaskClass, &r.ProvenanceRequired, &r.CreatedAt, &r.HoldRebase)
+		&r.Provenance.Model, &r.Provenance.ReasoningEffort, &r.Provenance.Arm, &r.Provenance.BaseSHA, &r.Provenance.PromptHash, &r.Provenance.TaskClass, &r.ProvenanceRequired, &r.CreatedAt, &r.HoldRebase,
+		&r.RoundHeadSHA)
 	return r, err
 }
 

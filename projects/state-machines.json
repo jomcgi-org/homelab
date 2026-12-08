@@ -213,7 +213,10 @@
   },
   {
     "name": "Coder slots and kagent session lifecycle",
-    "owner_paths": ["projects/factory/connector/dispatch/liveness.go"],
+    "owner_paths": [
+      "projects/factory/connector/dispatch/liveness.go",
+      "projects/factory/connector/dispatch/provenance.go"
+    ],
     "spec": "projects/factory/connector/specs/session_slots.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1516"

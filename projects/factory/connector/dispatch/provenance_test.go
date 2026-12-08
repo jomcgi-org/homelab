@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,9 @@ func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id 
 	}
 	if k.createErr != nil {
 		return nil, k.createErr
+	}
+	if slices.Contains(k.deleted, ctxID) {
+		return nil, fmt.Errorf("%w: request_id belongs to a deleted Session", kagent.ErrSessionUnrecoverable)
 	}
 	if sess := k.sessions[ctxID]; sess != nil {
 		return sess, nil
@@ -830,5 +834,206 @@ func TestWeightedCoderRunColumns(t *testing.T) {
 				t.Fatalf("sends=%v run=%+v want agent=%s arm=%+v", sends, got, agent, want)
 			}
 		})
+	}
+}
+
+func TestConnectorReplacementWithoutPushedBranchFallsBackToBaseBranch(t *testing.T) {
+	v := provenanceEnv(t)
+	v.cfg.MaxIssues, v.cfg.FinalLookups = 1, 1
+	v.e.Release()
+	v.e = v.engine("connector-replacement-no-branch")
+
+	// Initial run completes without pushing the work branch (for example, a
+	// turn that stopped on a coder hold before opening a PR).
+	v.its.add(1, "coder", 101, "HL-7", "Fix the issue.")
+	v.tick(v.e)
+	firstSession := v.work(101).SessionID
+	if firstSession == "" {
+		t.Fatal("initial run did not attach a session")
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Factory-blocked: Need clarification before editing.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+
+	// Start a connector-origin resume round with no recorded PR head.
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET state = 'review', coder_hold_at = NULL WHERE id = $1`, v.work(101).ID); err != nil {
+		t.Fatal(err)
+	}
+	round, err := v.st.StartRound(v.ctx, v.st.DB, v.work(101), "Resume the held turn.", "", "")
+	if err != nil {
+		t.Fatalf("StartRound: %v", err)
+	}
+	if !round.Connector() || round.RoundHeadSHA != "" {
+		t.Fatalf("unexpected round: %+v", round)
+	}
+
+	// Attempt 1 in the old session is definitively refused on every send, so
+	// refusedFailure drops work_item.session_id and records Attempt 2 as an
+	// initial replacement with context_id="".
+	v.kg.notAccepted = 3
+	v.tick(v.e)
+	v.clk.Advance(v.cfg.DispatchWindow)
+	v.tick(v.e)
+	v.clk.Advance(v.cfg.DispatchWindow)
+	v.tick(v.e)
+	v.clk.Advance(v.cfg.DispatchWindow)
+	v.tick(v.e)
+
+	next := v.latest(round.ID)
+	if next.Kind != "initial" || next.State != store.AttemptAccepted || next.ContextID == "" || next.ContextID == firstSession {
+		t.Fatalf("replacement attempt did not recover in a fresh session: %+v", next)
+	}
+	mainSHA := strings.Repeat("a", 40)
+	if next.Provenance.BaseSHA != mainSHA || next.AnalysisMainSHA != mainSHA {
+		t.Fatalf("replacement provenance did not fall back to base branch: base=%q analysis=%q want %q",
+			next.Provenance.BaseSHA, next.AnalysisMainSHA, mainSHA)
+	}
+	if wi := v.work(101); wi.SessionID != next.ContextID {
+		t.Fatalf("work item session=%q want %q", wi.SessionID, next.ContextID)
+	}
+}
+
+func TestBranchHeadFailureDoesNotLeakPromptSession(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		setup    func(*env)
+		teardown func(*env)
+	}{
+		{
+			name: "work-branch-read-error",
+			setup: func(v *env) {
+				v.gh.baseErr = errors.New("branch read unavailable")
+			},
+			teardown: func(v *env) {
+				v.gh.baseErr = nil
+			},
+		},
+		{
+			name: "analysis-main-read-error",
+			setup: func(v *env) {
+				v.gh.push("factory/HL-7", strings.Repeat("b", 40), "wip")
+				v.gh.branchErr = map[string]error{"main": &github.HTTPError{Status: 503}}
+			},
+			teardown: func(v *env) {
+				delete(v.gh.branchErr, "main")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := provenanceEnv(t)
+			created := 0
+			v.kg.onPromptCreate = func(string) { created++ }
+			tc.setup(v)
+			v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+			v.tick(v.e)
+			v.clk.Advance(time.Minute)
+			v.tick(v.e)
+
+			if created != 0 || len(v.kg.Sends()) != 0 {
+				t.Fatalf("failed provenance leaked sessions: created=%d sends=%d", created, len(v.kg.Sends()))
+			}
+			tc.teardown(v)
+			v.tick(v.e)
+			if created != 1 || len(v.kg.Sends()) != 1 || v.latest(1).State != store.AttemptAccepted {
+				t.Fatalf("recovery after transient read error failed: created=%d sends=%d attempt=%+v",
+					created, len(v.kg.Sends()), v.latest(1))
+			}
+		})
+	}
+}
+
+func TestConnectorRoundWithRecordedHeadFailsCleanlyWhenBranchMissing(t *testing.T) {
+	v := provenanceEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix the issue.")
+	v.tick(v.e)
+	head := strings.Repeat("b", 40)
+	v.gh.push("factory/HL-7", head, "fix: issue")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Pushed.", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+
+	// Clear the session (as StartIdleRetry / escalation / refusedFailure does)
+	// and delete the previously pushed PR branch before the review round issues.
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET session_id = NULL WHERE id = $1`, v.work(101).ID); err != nil {
+		t.Fatal(err)
+	}
+	round, err := v.st.StartRound(v.ctx, v.st.DB, v.work(101), "Address review feedback.", head, "tree-1")
+	if err != nil {
+		t.Fatalf("StartRound: %v", err)
+	}
+	if round.RoundHeadSHA != head {
+		t.Fatalf("RoundHeadSHA=%q want %q", round.RoundHeadSHA, head)
+	}
+	v.gh.mu.Lock()
+	v.gh.branchErr = map[string]error{"factory/HL-7": github.ErrNotFound}
+	v.gh.mu.Unlock()
+
+	leaked := 0
+	v.kg.onPromptCreate = func(string) { leaked++ }
+
+	v.tick(v.e)
+
+	gotRun, err := v.st.GetRun(v.ctx, round.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotRun.State != store.RunClosed {
+		t.Fatalf("connector round with missing branch did not close: state=%q reason=%q", gotRun.State, gotRun.ClosedReason)
+	}
+	if !strings.Contains(gotRun.ClosedReason, "work branch factory/HL-7 not found") {
+		t.Fatalf("unexpected closed reason: %q", gotRun.ClosedReason)
+	}
+	att := v.latest(round.ID)
+	if att.State != store.AttemptFailed || att.Issues != 0 {
+		t.Fatalf("attempt=%+v want failed with 0 issues", att)
+	}
+	if wi := v.work(101); wi.State != store.WorkReview {
+		t.Fatalf("work item state=%q want %q", wi.State, store.WorkReview)
+	}
+	if leaked != 0 || len(v.kg.Sends()) != 1 {
+		t.Fatalf("missing branch leaked a session or sent: leaked=%d sends=%d", leaked, len(v.kg.Sends()))
+	}
+}
+
+func TestDeletedPromptSessionRetiresUnacceptedAttempt(t *testing.T) {
+	v := provenanceEnv(t)
+	var keys []string
+	v.kg.onPromptCreate = func(key string) { keys = append(keys, key) }
+	v.kg.notAccepted = 1
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	v.tick(v.e)
+
+	first := v.latest(1)
+	if first.State != store.AttemptSending || first.ContextID != "" || len(keys) != 1 {
+		t.Fatalf("expected definitively refused initial attempt: %+v keys=%v", first, keys)
+	}
+	if _, err := v.kg.DeleteSession(v.ctx, "ctx-"+keys[0]); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+
+	// Next poll sees FailedPrecondition ("request_id belongs to a deleted
+	// Session") and retires the unaccepted attempt for a fresh MessageID.
+	v.clk.Advance(20 * time.Second)
+	v.tick(v.e)
+	retired, err := v.st.GetAttempt(v.ctx, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retired.State != store.AttemptFailed || retired.ErrorClass != "runtime_changed" {
+		t.Fatalf("old attempt not retired: %+v", retired)
+	}
+	pending := v.latest(1)
+	if pending.ID == first.ID || pending.MessageID == first.MessageID || pending.State != store.AttemptSending {
+		t.Fatalf("expected fresh replacement attempt waiting for next poll: %+v", pending)
+	}
+
+	// Following poll creates a new prompt session with the fresh MessageID and sends.
+	v.tick(v.e)
+	accepted := v.latest(1)
+	if accepted.ID != pending.ID || accepted.State != store.AttemptAccepted || accepted.ContextID == "" || accepted.ContextID == "ctx-"+keys[0] {
+		t.Fatalf("replacement did not recover in a fresh prompt session: %+v", accepted)
+	}
+	if len(v.kg.Sends()) != 2 {
+		t.Fatalf("sends=%d want 2", len(v.kg.Sends()))
 	}
 }

@@ -2029,8 +2029,18 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	if errors.Is(err, errLegacyRuntime) {
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
 	}
-	if errors.Is(err, errRuntimeChanged) || errors.Is(err, kagent.ErrCreatedRevisionMismatch) || errors.Is(err, kagent.ErrCreatedSessionDeleted) {
+	if errors.Is(err, errRuntimeChanged) || errors.Is(err, kagent.ErrCreatedRevisionMismatch) ||
+		errors.Is(err, kagent.ErrCreatedSessionDeleted) ||
+		(a.ContextID == "" && errors.Is(err, kagent.ErrSessionUnrecoverable)) {
 		return e.replaceRuntimeAttempt(ctx, r, wi, b, a, err)
+	}
+	if errors.Is(err, errWorkBranchMissing) {
+		return e.st.AttemptTx(ctx, e.w, r, wi, a, func(tx *sql.Tx) error {
+			if err := e.st.FinishAttempt(ctx, tx, a.ID, store.AttemptFailed, "", clip(err.Error(), maxErrorText)); err != nil {
+				return err
+			}
+			return e.failRun(ctx, tx, r, fmt.Sprintf("work branch %s not found on %s", wi.Branch, b.repo()))
+		})
 	}
 	if err != nil {
 		return err

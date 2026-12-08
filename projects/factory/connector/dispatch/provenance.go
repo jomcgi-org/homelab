@@ -20,8 +20,9 @@ type branchReader interface {
 }
 
 var (
-	errLegacyRuntime  = errors.New("legacy session requires fenced replacement for verified provenance")
-	errRuntimeChanged = errors.New("unaccepted attempt runtime changed")
+	errLegacyRuntime     = errors.New("legacy session requires fenced replacement for verified provenance")
+	errRuntimeChanged    = errors.New("unaccepted attempt runtime changed")
+	errWorkBranchMissing = errors.New("work branch missing for connector round")
 )
 
 // ResolveAnalysisMain returns the canonical main commit for the coder task
@@ -102,6 +103,109 @@ func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.
 			return "", err
 		}
 	}
+	// Run all read-only provenance checks before PinPromptSession so a failed
+	// branch, issue, or runtime check never leaks an empty kagent session.
+	var analysisMain string
+	var p provenance.Record
+	var needRecord bool
+	if a.RenderedPrompt != "" {
+		if provenance.New(runtime, a.Provenance.BaseSHA, a.RenderedPrompt, a.Provenance.TaskClass) != a.Provenance {
+			return "", errRuntimeChanged
+		}
+		if a.AnalysisMainSHA == "" {
+			analysisMain, err = e.readAnalysisMain(ctx, r, b)
+			if err != nil {
+				return "", err
+			}
+		}
+	} else {
+		gh, ok := e.gh.(branchReader)
+		if !ok {
+			return "", errors.New("run provenance requires a branch reader")
+		}
+		if err := e.beginAdmissionRead(ctx, r, "provenance-branch", b.repo()+"/"+wi.Branch); err != nil {
+			return "", err
+		}
+		base, err := gh.BranchHead(ctx, b.repo(), wi.Branch)
+		if err == nil && wi.Branch == b.BaseBranch {
+			analysisMain = base
+		}
+		var h *github.HTTPError
+		if errors.Is(err, github.ErrNotFound) || (errors.As(err, &h) && h.Status == 404) {
+			noPushedBranch := !r.Connector()
+			if !noPushedBranch && r.RoundHeadSHA == "" {
+				pr, prErr := e.st.PullRequestFor(ctx, wi.ID)
+				if prErr != nil {
+					return "", prErr
+				}
+				noPushedBranch = pr == nil
+			}
+			switch {
+			case a.Kind == "continuation" && sessionCommits.Checkout != "" && noPushedBranch:
+				// A verified session can fail before its first push. Its accepted
+				// receipt fixes both commits even if main has moved on.
+				base, analysisMain, err = sessionCommits.Checkout, sessionCommits.AnalysisMain, nil
+			case a.Kind == "continuation" && a.ContextID != "" && noPushedBranch:
+				// A matching Agent revision cannot establish the old checkout SHA.
+				return "", errLegacyRuntime
+			case wi.SessionID == "" && noPushedBranch:
+				if err := e.beginAdmissionRead(ctx, r, "provenance-base", b.repo()+"/"+b.BaseBranch); err != nil {
+					return "", err
+				}
+				base, err = gh.BranchHead(ctx, b.repo(), b.BaseBranch)
+				analysisMain = base
+			default:
+				return "", fmt.Errorf("%w: %s/%s", errWorkBranchMissing, b.repo(), wi.Branch)
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+		if analysisMain == "" {
+			analysisMain, err = e.readAnalysisMain(ctx, r, b)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !baseCommit.MatchString(analysisMain) {
+			return "", errors.New("analysis main commit is missing or invalid")
+		}
+		issue := r.AdmissionIssue
+		if issue == nil {
+			if err := e.beginAdmissionRead(ctx, r, "provenance-issue", strconv.FormatInt(wi.IssueID, 10)); err != nil {
+				return "", err
+			}
+			issue, err = e.its.GetIssue(ctx, wi.IssueID)
+			if err != nil {
+				return "", err
+			}
+		}
+		if issue == nil || issue.ID != wi.IssueID {
+			return "", errors.New("run provenance issue unavailable")
+		}
+		var project *itsaplan.Project
+		if len(issue.LabelIDs) > 0 {
+			if err := e.beginAdmissionRead(ctx, r, "provenance-labels", b.ItsaplanProject); err != nil {
+				return "", err
+			}
+			project, err = e.its.GetProject(ctx, b.ItsaplanProject)
+			if err != nil {
+				return "", err
+			}
+		}
+		class, err := provenance.TaskClass(issue, project)
+		if err != nil {
+			return "", err
+		}
+		text += fmt.Sprintf("\nWorktree starting commit: %s\nStart the worktree at this exact commit before editing. Preserve the assigned work branch name and any uncommitted work.\n", base)
+		text += "\nImmediately after checkout and before editing, run this exact standalone shell command in the assigned worktree so the harness records its output:\n" + checkoutProbe + "\n"
+
+		p = provenance.New(runtime, base, text, class)
+		if err := p.Validate(); err != nil {
+			return "", err
+		}
+		needRecord = true
+	}
 	if verify {
 		if err := e.beginAdmissionRead(ctx, r, "provenance-prompt", a.MessageID); err != nil {
 			return "", err
@@ -130,106 +234,14 @@ func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.
 			return "", err
 		}
 	}
-	if a.RenderedPrompt != "" {
-		if provenance.New(runtime, a.Provenance.BaseSHA, a.RenderedPrompt, a.Provenance.TaskClass) != a.Provenance {
-			return "", errRuntimeChanged
-		}
-		if a.AnalysisMainSHA == "" {
-			main, err := e.readAnalysisMain(ctx, r, b)
-			if err != nil {
-				return "", err
-			}
-			if err := e.st.RecordUnissuedAnalysisMain(ctx, e.w, a, main); err != nil {
-				return "", err
-			}
-		}
-		return a.RenderedPrompt, nil
-	}
-	gh, ok := e.gh.(branchReader)
-	if !ok {
-		return "", errors.New("run provenance requires a branch reader")
-	}
-	if err := e.beginAdmissionRead(ctx, r, "provenance-branch", b.repo()+"/"+wi.Branch); err != nil {
-		return "", err
-	}
-	base, err := gh.BranchHead(ctx, b.repo(), wi.Branch)
-	var analysisMain string
-	if err == nil && wi.Branch == b.BaseBranch {
-		analysisMain = base
-	}
-	var h *github.HTTPError
-	if errors.Is(err, github.ErrNotFound) || (errors.As(err, &h) && h.Status == 404) {
-		switch {
-		case a.Kind == "continuation" && sessionCommits.Checkout != "":
-			// A verified session can fail before its first push. Its accepted
-			// receipt fixes both commits even if main has moved on.
-			base, analysisMain, err = sessionCommits.Checkout, sessionCommits.AnalysisMain, nil
-		case a.Kind == "continuation" && a.ContextID != "":
-			// A matching Agent revision cannot establish the old checkout SHA.
-			return "", errLegacyRuntime
-		case wi.SessionID == "":
-			fallback := !r.Connector()
-			if !fallback {
-				pr, prErr := e.st.PullRequestFor(ctx, wi.ID)
-				if prErr != nil {
-					return "", prErr
-				}
-				fallback = pr == nil
-			}
-			if fallback {
-				if err := e.beginAdmissionRead(ctx, r, "provenance-base", b.repo()+"/"+b.BaseBranch); err != nil {
-					return "", err
-				}
-				base, err = gh.BranchHead(ctx, b.repo(), b.BaseBranch)
-				analysisMain = base
-			}
-		}
-	}
-	if err != nil {
-		return "", err
-	}
-	if analysisMain == "" {
-		analysisMain, err = e.readAnalysisMain(ctx, r, b)
-		if err != nil {
+	if needRecord {
+		if err := e.st.RecordProvenance(ctx, e.w, a, p, runtime.SystemPrompt, text, analysisMain); err != nil {
 			return "", err
 		}
-	}
-	if !baseCommit.MatchString(analysisMain) {
-		return "", errors.New("analysis main commit is missing or invalid")
-	}
-	issue := r.AdmissionIssue
-	if issue == nil {
-		if err := e.beginAdmissionRead(ctx, r, "provenance-issue", strconv.FormatInt(wi.IssueID, 10)); err != nil {
+	} else if analysisMain != "" {
+		if err := e.st.RecordUnissuedAnalysisMain(ctx, e.w, a, analysisMain); err != nil {
 			return "", err
 		}
-		issue, err = e.its.GetIssue(ctx, wi.IssueID)
-		if err != nil {
-			return "", err
-		}
-	}
-	if issue == nil || issue.ID != wi.IssueID {
-		return "", errors.New("run provenance issue unavailable")
-	}
-	var project *itsaplan.Project
-	if len(issue.LabelIDs) > 0 {
-		if err := e.beginAdmissionRead(ctx, r, "provenance-labels", b.ItsaplanProject); err != nil {
-			return "", err
-		}
-		project, err = e.its.GetProject(ctx, b.ItsaplanProject)
-		if err != nil {
-			return "", err
-		}
-	}
-	class, err := provenance.TaskClass(issue, project)
-	if err != nil {
-		return "", err
-	}
-	text += fmt.Sprintf("\nWorktree starting commit: %s\nStart the worktree at this exact commit before editing. Preserve the assigned work branch name and any uncommitted work.\n", base)
-	text += "\nImmediately after checkout and before editing, run this exact standalone shell command in the assigned worktree so the harness records its output:\n" + checkoutProbe + "\n"
-
-	p := provenance.New(runtime, base, text, class)
-	if err := e.st.RecordProvenance(ctx, e.w, a, p, runtime.SystemPrompt, text, analysisMain); err != nil {
-		return "", err
 	}
 	return a.RenderedPrompt, nil
 }
@@ -301,7 +313,7 @@ func (e *Engine) replaceRuntimeAttempt(ctx context.Context, r *store.Run, wi *st
 	if err != nil {
 		return err
 	}
-	if errors.Is(cause, kagent.ErrCreatedRevisionMismatch) || errors.Is(cause, kagent.ErrCreatedSessionDeleted) {
+	if errors.Is(cause, kagent.ErrCreatedRevisionMismatch) || errors.Is(cause, kagent.ErrCreatedSessionDeleted) || errors.Is(cause, kagent.ErrSessionUnrecoverable) {
 		return nil
 	} // Retry the replacement on the next poll.
 	return e.issue(ctx, r, wi, b, next)
