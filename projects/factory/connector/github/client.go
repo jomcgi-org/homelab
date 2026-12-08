@@ -1210,8 +1210,13 @@ func ActivationTrailer(message string) (string, bool) {
 	for _, line := range last[1:] {
 		value += " " + strings.TrimSpace(line)
 	}
+	if beforeMergeRE.MatchString(value) {
+		return "", false
+	}
 	return value, true
 }
+
+var beforeMergeRE = regexp.MustCompile(`(?i)\b(?:before\s+(?:(?:this|the)\s+(?:pr|change)\s+(?:is\s+)?)?merg(?:e|ing|es|ed)|pre[- ]merge|prior to merg(?:e|ing))\b`)
 
 var trailerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*:`)
 
