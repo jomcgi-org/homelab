@@ -410,3 +410,174 @@ func TestStoryboardReviews(t *testing.T) {
 		}
 	}
 }
+
+// TestStoryboardRunUsage verifies public.storyboard_run_usage isolation:
+// factory_storyboard sees only non-withheld HOME runs (including
+// connector-owned revision runs and unmeasured NULL runs), never withheld,
+// unrecorded, non-HOME, cross-issue or security-namespace runs, and never
+// holds direct privileges on the underlying tables.
+func TestStoryboardRunUsage(t *testing.T) {
+	st := open(t)
+	if _, err := st.DB.Exec(`
+		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
+			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
+			('private', 'org', 'private', 'main', 'PRIV', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
+			('intsec', 'org', 'intsec', 'main', 'INTSEC', 'factory-intsec', 'audit', 'factory/', 2);
+		INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key,
+			kagent_namespace, kagent_agent)
+		VALUES ('homelab', 213, 'HOME-213', 'factory/HOME-213', 'homelab-codex', 'factory-r-homelab', 'homelab-codex'),
+			('homelab', 214, 'HOME-214', 'factory/HOME-214', 'homelab-codex', 'factory-r-homelab', 'homelab-codex'),
+			('homelab', 215, 'HOME-215', 'factory/HOME-215', 'homelab-codex', 'factory-r-homelab', 'homelab-codex'),
+			('homelab', 216, 'HUB-216', 'factory/HUB-216', 'homelab-codex', 'factory-r-homelab', 'homelab-codex'),
+			('private', 300, 'PRIV-300', 'factory/PRIV-300', 'homelab-codex', 'factory-r-homelab', 'homelab-codex'),
+			('intsec', 400, 'INTSEC-400', 'factory/INTSEC-400', 'audit', 'factory-intsec', 'audit');
+		-- HOME-213 is published; HOME-214 is withheld; HOME-215 has no row yet
+		-- (fail-closed); HUB-216 and PRIV-300 are marked not withheld to prove
+		-- project and key filters still exclude them.
+		INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld, reason)
+		VALUES ('HOME-213', 213, false, ''),
+			('HOME-214', 214, true, 'label:security'),
+			('HUB-216', 216, false, ''),
+			('PRIV-300', 300, false, '');
+		-- Published HOME-213 runs: measured itsaplan run, measured connector
+		-- revision run (negative id, NULL issue_id/issue_key), unmeasured open
+		-- run, run linked by issue_id with NULL work_item_id, cross-issue run
+		-- (excluded), and a run with a factory-intsec attempt (excluded).
+		INSERT INTO run (id, origin, agent_key, work_item_id, issue_id, issue_key, trigger,
+			prompt, system_prompt, attempt, state, model, arm,
+			input_tokens, cached_input_tokens, output_tokens, created_at, updated_at)
+		SELECT r.id, r.origin, 'homelab-codex',
+			CASE WHEN r.link_work_item THEN w.id END,
+			r.run_issue_id, r.run_issue_key, r.trigger,
+			'secret prompt', 'secret system', 1, r.state, r.model, r.arm,
+			r.in_tok, r.cached_tok, r.out_tok, r.created::timestamptz, r.updated::timestamptz
+		FROM (VALUES
+			(101, 'itsaplan', true, 213, 213::bigint, 'HOME-213', 'initial', 'closed', 'gpt-6.2', 'control', 1000::bigint, 400::bigint, 120::bigint, '2026-11-02T10:00:00Z', '2026-11-02T10:15:00Z'),
+			(-1, 'connector', true, 213, NULL::bigint, NULL::text, 'review', 'closed', 'gpt-6.2', 'candidate', 500::bigint, 250::bigint, 60::bigint, '2026-11-02T11:00:00Z', '2026-11-02T11:10:00Z'),
+			(102, 'itsaplan', true, 213, 213::bigint, 'HOME-213', 'initial', 'dispatched', NULL::text, NULL::text, NULL::bigint, NULL::bigint, NULL::bigint, '2026-11-02T12:00:00Z', '2026-11-02T12:05:00Z'),
+			(103, 'itsaplan', false, 213, 213::bigint, 'HOME-213', 'initial', 'closed', 'gpt-6.2', 'control', 200::bigint, 0::bigint, 20::bigint, '2026-11-02T13:00:00Z', '2026-11-02T13:05:00Z'),
+			(104, 'itsaplan', true, 213, 214::bigint, 'HOME-214', 'initial', 'closed', 'gpt-6.2', 'control', 999::bigint, 0::bigint, 99::bigint, '2026-11-02T14:00:00Z', '2026-11-02T14:05:00Z'),
+			(105, 'itsaplan', true, 213, 213::bigint, 'HOME-213', 'initial', 'closed', 'gpt-6.2', 'control', 888::bigint, 0::bigint, 88::bigint, '2026-11-02T15:00:00Z', '2026-11-02T15:05:00Z'),
+			(201, 'itsaplan', true, 214, 214::bigint, 'HOME-214', 'initial', 'closed', 'gpt-6.2', 'control', 700::bigint, 100::bigint, 70::bigint, '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z'),
+			(202, 'itsaplan', true, 215, 215::bigint, 'HOME-215', 'initial', 'closed', 'gpt-6.2', 'control', 700::bigint, 100::bigint, 70::bigint, '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z'),
+			(203, 'itsaplan', true, 216, 216::bigint, 'HUB-216', 'initial', 'closed', 'gpt-6.2', 'control', 700::bigint, 100::bigint, 70::bigint, '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z'),
+			(301, 'itsaplan', true, 300, 300::bigint, 'PRIV-300', 'initial', 'closed', 'gpt-6.2', 'control', 700::bigint, 100::bigint, 70::bigint, '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z'),
+			(401, 'itsaplan', true, 400, 400::bigint, 'INTSEC-400', 'initial', 'closed', 'gpt-6.2', 'control', 700::bigint, 100::bigint, 70::bigint, '2026-11-02T10:00:00Z', '2026-11-02T10:05:00Z')
+		) AS r (id, origin, link_work_item, work_issue, run_issue_id, run_issue_key, trigger, state, model, arm, in_tok, cached_tok, out_tok, created, updated)
+		JOIN work_item AS w ON w.issue_id = r.work_issue;
+		-- Security-namespace attempt hides run 105.
+		INSERT INTO delivery_attempt (run_id, seq, run_attempt, work_item_epoch, decision_id, kind,
+			message_id, kagent_namespace, kagent_agent, state, writer_epoch)
+		VALUES (105, 1, 1, 1, 'd-105', 'initial', 'm-105', 'factory-intsec', 'audit', 'completed', 1);
+		-- Reviewer run must not appear even with a HOME issue_key.
+		INSERT INTO run (id, origin, agent_key, issue_key, trigger, prompt, system_prompt, attempt, state,
+			input_tokens, cached_input_tokens, output_tokens)
+		VALUES (-2, 'reviewer', 'reviewer', 'HOME-213', 'reviewer', '', '', 1, 'closed', 50, 10, 5)`); err != nil {
+		t.Fatal(err)
+	}
+
+	var hasBarrier bool
+	if err := st.DB.QueryRow(`SELECT 'security_barrier=true' = ANY (coalesce(reloptions, '{}'))
+		FROM pg_class WHERE oid = 'public.storyboard_run_usage'::regclass`).Scan(&hasBarrier); err != nil || !hasBarrier {
+		t.Fatalf("storyboard_run_usage security_barrier = %t, %v", hasBarrier, err)
+	}
+
+	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	readAll := func() []string {
+		t.Helper()
+		rows, err := reader.Query(`SELECT itsaplan_project, issue_id, run_id, origin, model, arm,
+				input_tokens, cached_input_tokens, output_tokens, created_at, closed_at
+			FROM public.storyboard_run_usage
+			ORDER BY created_at, run_id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var project, origin string
+			var issueID, runID int64
+			var model, arm sql.NullString
+			var inTok, cachedTok, outTok sql.NullInt64
+			var created time.Time
+			var closed sql.NullTime
+			if err := rows.Scan(&project, &issueID, &runID, &origin, &model, &arm,
+				&inTok, &cachedTok, &outTok, &created, &closed); err != nil {
+				t.Fatal(err)
+			}
+			fmtInt := func(v sql.NullInt64) string {
+				if !v.Valid {
+					return "NULL"
+				}
+				return fmt.Sprintf("%d", v.Int64)
+			}
+			fmtStr := func(v sql.NullString) string {
+				if !v.Valid {
+					return "NULL"
+				}
+				return v.String
+			}
+			closedStr := "NULL"
+			if closed.Valid {
+				closedStr = closed.Time.UTC().Format(time.RFC3339)
+			}
+			out = append(out, fmt.Sprintf("%s %d %d %s %s %s %s/%s/%s %s %s",
+				project, issueID, runID, origin, fmtStr(model), fmtStr(arm),
+				fmtInt(inTok), fmtInt(cachedTok), fmtInt(outTok),
+				created.UTC().Format(time.RFC3339), closedStr))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	want := []string{
+		"HOME 213 101 itsaplan gpt-6.2 control 1000/400/120 2026-11-02T10:00:00Z 2026-11-02T10:15:00Z",
+		"HOME 213 -1 connector gpt-6.2 candidate 500/250/60 2026-11-02T11:00:00Z 2026-11-02T11:10:00Z",
+		"HOME 213 102 itsaplan NULL NULL NULL/NULL/NULL 2026-11-02T12:00:00Z NULL",
+		"HOME 213 103 itsaplan gpt-6.2 control 200/0/20 2026-11-02T13:00:00Z 2026-11-02T13:05:00Z",
+	}
+	if got := readAll(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("storyboard_run_usage =\n%s\nwant\n%s", got, want)
+	}
+
+	// Withholding HOME-213 immediately removes its runs from the view.
+	if _, err := st.DB.Exec(`UPDATE factory_private.issue_withheld SET withheld = true, reason = 'label:private' WHERE issue_key = 'HOME-213'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(); len(got) != 0 {
+		t.Fatalf("storyboard_run_usage after withholding HOME-213 = %v, want empty", got)
+	}
+
+	// factory_storyboard cannot read underlying tables or write to the view.
+	var refusal interface{ SQLState() string }
+	for _, query := range []string{
+		"SELECT * FROM public.run",
+		"SELECT * FROM public.work_item",
+		"SELECT * FROM public.codex_call",
+		"SELECT * FROM public.codex_usage",
+		"SELECT * FROM public.repo_binding",
+		"SELECT * FROM factory_private.issue_withheld",
+	} {
+		if _, err := reader.Exec(query); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
+			t.Errorf("%s: got %v, want insufficient_privilege (42501)", query, err)
+		}
+	}
+	var canWrite bool
+	if err := st.DB.QueryRow(`SELECT has_table_privilege('factory_storyboard', 'public.storyboard_run_usage', 'INSERT, UPDATE, DELETE, TRUNCATE')`).Scan(&canWrite); err != nil || canWrite {
+		t.Errorf("factory_storyboard write privilege on storyboard_run_usage = %t, %v", canWrite, err)
+	}
+	if _, err := reader.Exec("DELETE FROM public.storyboard_run_usage"); err == nil {
+		t.Error("DELETE FROM public.storyboard_run_usage succeeded, want error")
+	}
+
+	// Other restricted logins cannot read the view.
+	for _, role := range []string{"factory_reaper", "factory_reader"} {
+		other := pgtest.AsRole(t, st.DB, role)
+		if _, err := other.Exec("SELECT * FROM public.storyboard_run_usage"); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
+			t.Errorf("%s read of storyboard_run_usage: got %v, want insufficient_privilege (42501)", role, err)
+		}
+	}
+}

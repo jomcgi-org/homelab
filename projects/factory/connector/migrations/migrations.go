@@ -30,7 +30,7 @@ func Versions() ([]string, error) {
 	// Keep that dependency on fresh installs as well as upgraded databases.
 	// HOME-1445_hold_ruling replaces factory_reader_relations, so it runs
 	// after HOME-527's copy of that list; HOME-1880_planner_pending extends
-	// HOME-567's copy.
+	// HOME-567's copy; HOME-1939_storyboard_run_usage extends HOME-1880's copy.
 	order := func(file string) string {
 		switch file {
 		case "HOME-1366_outbox_reader_columns.sql":
@@ -39,6 +39,8 @@ func Versions() ([]string, error) {
 			return "HOME-527_drop_storyboard_approvals.sql.1"
 		case "HOME-1880_planner_pending.sql":
 			return "HOME-567_triage_reporting.sql.1"
+		case "HOME-1939_storyboard_run_usage.sql":
+			return "HOME-567_triage_reporting.sql.2"
 		}
 		return file
 	}

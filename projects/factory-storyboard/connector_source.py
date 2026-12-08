@@ -81,3 +81,25 @@ def messages_view_ready(cursor):
         "SELECT to_regclass('public.storyboard_prose_messages') IS NOT NULL AS ready"
     )
     return cursor.fetchone()["ready"]
+
+
+def usage_view_ready(cursor):
+    # The view is absent until the connector applies its migration. The
+    # factory and storyboard charts roll out independently.
+    cursor.execute(
+        "SELECT to_regclass('public.storyboard_run_usage') IS NOT NULL AS ready"
+    )
+    return cursor.fetchone()["ready"]
+
+
+def run_usage(cursor, project, issue_id):
+    # HOME non-withheld issues only. Unmeasured token counts stay NULL.
+    cursor.execute(
+        """SELECT run_id, origin, model, arm, input_tokens, cached_input_tokens,
+                  output_tokens, created_at, closed_at
+           FROM public.storyboard_run_usage
+           WHERE itsaplan_project = %s AND issue_id = %s
+           ORDER BY created_at, run_id""",
+        (project, issue_id),
+    )
+    return cursor.fetchall()
