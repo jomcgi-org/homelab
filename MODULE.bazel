@@ -506,6 +506,15 @@ use_repo(
     "distroless_base_linux_amd64",
 )
 
+# Deployment model-review canary. Its test compares the OCI digest to deploy_values.
+oci.pull(
+    name = "review_model_canary",
+    digest = "sha256:78092f432ab5d9bfb426cf05a275ac9127a0b35be5a361ad6b45bafaf083ee77",
+    image = "ghcr.io/jomcgi/homelab/projects/factory/harness/model",
+)
+
+use_repo(oci, "review_model_canary")
+
 # Shared Python image base; keep the existing platform registrations.
 oci.pull(
     name = "python_base",

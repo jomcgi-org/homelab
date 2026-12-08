@@ -266,3 +266,37 @@ def test_model_server_checks_a_spec_in_the_image(rootfs: Path) -> None:
     assert receipt["status"] == "violation"
     assert receipt["invariant"] == "Safe"
     assert json.loads(base64.b64decode(receipt["trace"]))
+
+
+@pytest.mark.skipif("DEPLOY_VALUES" not in os.environ, reason="deployment target only")
+def test_deployed_reviewer(rootfs: Path) -> None:
+    import yaml
+
+    layout = Path(os.environ["IMAGE_LAYOUT"])
+    reviewer = yaml.safe_load(Path(os.environ["DEPLOY_VALUES"]).read_text())["reviewer"]
+    (manifest,) = json.loads((layout / "index.json").read_text())["manifests"]
+    assert reviewer["modelVerifierImage"] == (
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/model@" + manifest["digest"]
+    )
+    with subprocess.Popen(
+        _enter(rootfs, _env(layout), ["/usr/local/bin/model-server", "0"]),
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as server:
+        try:
+            port = int(server.stdout.readline())
+            run = subprocess.run(
+                [
+                    str(Path(os.environ["REVIEW_TEST"]).resolve()),
+                    "-test.run=^TestDeployedModelVerifier$",
+                    "-test.v",
+                ],
+                env={**os.environ, "CANARY_MODEL_SERVER": f"http://127.0.0.1:{port}"},
+                stdout=subprocess.PIPE,
+                text=True,
+                timeout=90,
+            )
+            assert run.returncode == 0, run.stdout
+            assert "--- PASS: TestDeployedModelVerifier (" in run.stdout, run.stdout
+        finally:
+            server.kill()

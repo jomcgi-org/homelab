@@ -124,7 +124,10 @@ go_test(
         "MODEL_SERVER": "$(rootpath //projects/factory/harness/codex:model-server)",
         "MODEL_RUNNER": "$(rootpath //projects/factory/harness/codex:factory-model)",
     },
-    visibility = ["//projects/factory/connector/dispatch:__pkg__"],
+    visibility = [
+        "//projects/factory/connector/dispatch:__pkg__",
+        "//projects/factory/harness/model:__pkg__",
+    ],
     deps = [
         "//projects/factory/acceptance",
         "//projects/factory/broker/config",

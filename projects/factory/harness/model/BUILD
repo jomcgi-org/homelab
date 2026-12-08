@@ -69,3 +69,27 @@ py_test(
     ],
     deps = ["@pip//pytest"],
 )
+
+py_test(
+    name = "deployment_canary_test",
+    srcs = ["model_image_test.py"],
+    args = [
+        "-k",
+        "test_deployed_reviewer",
+    ],
+    data = [
+        "//projects/factory/deploy:deploy_values",
+        "//projects/factory/reviewer/review:review_test",
+        "@review_model_canary",
+    ],
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "IMAGE_LAYOUT": "$(rootpath @review_model_canary)",
+        "REVIEW_TEST": "$(rootpath //projects/factory/reviewer/review:review_test)",
+    },
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    deps = ["@pip//pyyaml"],
+)
