@@ -115,3 +115,47 @@ tests:
       - expr: 'ALERTS{alertname="GarageResyncErrors", alertstate="firing"}'
         eval_time: 121m
         exp_samples: []
+  - name: pod crashes every twelve hours
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace="garage", pod="garage-1", container="garage"}'
+        values: "0x59 1x719 2x60"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GaragePodRestarting", alertstate="firing"}'
+        eval_time: 12h
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GaragePodRestarting", alertstate="firing"}'
+        eval_time: 13h9m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GaragePodRestarting", alertstate="firing"}'
+        eval_time: 13h10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GaragePodRestarting",alertstate="firing",namespace="garage",pod="garage-1",severity="warning"}'
+            value: 1
+  - name: single restart does not alert
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace="garage", pod="garage-0", container="garage"}'
+        values: "0x10 1x120"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace="garage", pod="garage-2", container="garage"}'
+        values: "0 1x30"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GaragePodRestarting", alertstate="firing"}'
+        eval_time: 15m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GaragePodRestarting", alertstate="firing"}'
+        eval_time: 2h
+        exp_samples: []
+  - name: snapshot garage restarts alert while other namespaces do not
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace="garage-snapshots", pod="garage-0", container="garage"}'
+        values: "0x5 1x5 2x20"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace="other", pod="garage-0", container="garage"}'
+        values: "0x5 1x5 2x20"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GaragePodRestarting", alertstate="firing"}'
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GaragePodRestarting",alertstate="firing",namespace="garage-snapshots",pod="garage-0",severity="warning"}'
+            value: 1

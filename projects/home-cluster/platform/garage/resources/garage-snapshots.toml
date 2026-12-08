@@ -6,6 +6,8 @@
 metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "lmdb"
+# Fsync LMDB metadata commits so an unclean node reboot does not corrupt db.lmdb.
+metadata_fsync = true
 metadata_auto_snapshot_interval = "24h"
 
 # One copy of each object. The layout spreads the partitions over the two

@@ -886,11 +886,15 @@ def test_the_snapshot_garage_keeps_one_copy_and_its_own_rbac():
     here = Path(__file__).parent
     config = tomllib.loads((here / "garage-snapshots.toml").read_text())
     assert config["replication_factor"] == 1
+    assert config["consistency_mode"] == "consistent"
+    assert config["metadata_fsync"] is True
     assert config["kubernetes_discovery"]["namespace"] == "garage-snapshots"
     assert "s3_web" not in config
-    # The two-copy Garage keeps two copies for every other bucket.
+    # The two-copy Garage keeps two copies in consistent mode with LMDB fsync.
     main = tomllib.loads((here / "garage.toml").read_text())
     assert main["replication_factor"] == 2
+    assert main["consistency_mode"] == "consistent"
+    assert main["metadata_fsync"] is True
     docs = [
         d for d in yaml.safe_load_all((here / "garage-snapshots.yaml").read_text()) if d
     ]

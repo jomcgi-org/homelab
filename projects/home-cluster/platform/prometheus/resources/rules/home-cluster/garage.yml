@@ -35,3 +35,14 @@ groups:
           graph: 'max by (pod) (block_resync_errored_blocks{job="garage"})'
           threshold: "0"
           runbook: "https://factory-runbooks.jomcgi.dev/GarageResyncErrors"
+      - alert: GaragePodRestarting
+        expr: 'max by (namespace, pod) (increase(kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace=~"garage|garage-snapshots", container="garage"}[24h])) >= 2'
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Garage pod {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ printf "%.0f" $value }} times in 24 hours (threshold 2)'
+          action: "Inspect previous container logs and pod termination status for crashes or LMDB corruption."
+          graph: 'max by (namespace, pod) (increase(kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace={{ printf "%q" $labels.namespace }}, pod={{ printf "%q" $labels.pod }}, container="garage"}[24h]))'
+          threshold: "2"
+          runbook: "https://factory-runbooks.jomcgi.dev/GaragePodRestarting"
