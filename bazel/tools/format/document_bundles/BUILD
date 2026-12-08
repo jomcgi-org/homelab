@@ -16,6 +16,7 @@ py_test(
         "//:docs/templates/bundles.yaml",
         "//bazel/tools/ci",
         "//bazel/tools/format/invariants:check_invariants.py",
+        "//projects/factory/reviewer/review:testdata/include_headers.json",
     ],
     deps = [
         ":check_bundles_lib",

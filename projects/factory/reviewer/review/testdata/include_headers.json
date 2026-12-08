@@ -1,0 +1,48 @@
+[
+  {
+    "name": "title and CRLF",
+    "header": "\r\n # Rules\r\n\n Includes: a.md, b.md\r\nRules",
+    "want": ["a.md", "b.md"]
+  },
+  {
+    "name": "body",
+    "header": "# Rules\nBody\nIncludes: a.md",
+    "want": []
+  },
+  {
+    "name": "second title",
+    "header": "# Rules\n# Again\nIncludes: a.md",
+    "want": []
+  },
+  {
+    "name": "bare CR",
+    "header": "# Rules\rIncludes: a.md",
+    "want": []
+  },
+  {
+    "name": "record separator",
+    "header": "\u001cIncludes: a.md",
+    "want": []
+  },
+  {
+    "name": "unicode whitespace",
+    "header": "\u1680Includes:\u2009a.md\u3000,,\u0085b.md",
+    "want": ["a.md", "b.md"]
+  },
+  {
+    "name": "ordered limit",
+    "header": "Includes: a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , a.md, , b.md, c.md",
+    "want": [
+      "a.md",
+      "a.md",
+      "a.md",
+      "a.md",
+      "a.md",
+      "a.md",
+      "a.md",
+      "a.md",
+      "a.md",
+      "b.md"
+    ]
+  }
+]

@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +37,28 @@ func TestRuleFilesFromChangedPaths(t *testing.T) {
 	}
 	if strings.Join(files, ",") != strings.Join(want, ",") || unchecked != 2 {
 		t.Fatalf("files = %v (%d unchecked), want %v and the two unusable paths unchecked", files, unchecked, want)
+	}
+}
+
+func TestIncludeHeaders(t *testing.T) {
+	data, err := os.ReadFile("testdata/include_headers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Header string
+		Want         []string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			got, _ := boundedIncludes(tc.Header)
+			if !slices.Equal(got, tc.Want) {
+				t.Fatalf("includes = %q, want %q", got, tc.Want)
+			}
+		})
 	}
 }
 

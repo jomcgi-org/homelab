@@ -68,6 +68,11 @@ go_library(
     ],
 )
 
+exports_files(
+    ["testdata/include_headers.json"],
+    visibility = ["//bazel/tools/format/document_bundles:__pkg__"],
+)
+
 go_test(
     name = "review_test",
     srcs = [
@@ -111,6 +116,7 @@ go_test(
     ],
     # verdict_boundary_test parses the package's sources.
     data = glob(["*.go"]) + [
+        "testdata/include_headers.json",
         # keep
         # keep
         "//projects:invariant_catalogues",
