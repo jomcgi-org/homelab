@@ -498,8 +498,8 @@ func Prompt(in PromptInput) string {
 		"`git -C main log --extended-regexp --grep='<issue-key>([^0-9]|$)' HEAD -- <changed-path>`. " +
 		"Include the old path for renames. Compare the matching patches against the net PR diff. " +
 		"Check the same file and hunk: does the PR remove a line the earlier patch introduced or restore a line it removed? " +
-		"For each confirmed reversal, cite the earlier commit and affected line and explain why the reversal is needed, using verifiable evidence. " +
-		"If the reason is missing, report a blocking finding asking the coder to explain the reversal.\n\n")
+		"For each confirmed reversal, cite the earlier commit and affected line and check the PR author's stated reason against the evidence. " +
+		"If the PR gives no reason, ask the author to explain the reversal. Apply the severity tests in REVIEW.md to any finding.\n\n")
 
 	b.WriteString("## Stated intent\n\n")
 	b.WriteString("No issue or spec text is available to the reviewer, so the PR description stands in for the change's stated goal. " +
