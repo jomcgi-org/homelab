@@ -358,6 +358,8 @@ func TestNewHeadCreatesCheckAndSendsReviewTask(t *testing.T) {
 		"### docs/agents/review.md\n\nGeneral review rules.",
 		"### projects/factory/REVIEW.md\n\nFactory review rules.",
 		"Note: main has no docs/agents/reference.md.",
+		"Search the pinned base history for commits referencing the exact issue key",
+		"report a blocking finding asking the coder to explain the reversal",
 		"Declare no verdict",
 	} {
 		if !strings.Contains(prompt, want) {
