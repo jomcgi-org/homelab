@@ -236,6 +236,23 @@ func TestActivationContractStartsBoundedRevisionBeforeEnqueue(t *testing.T) {
 	}
 }
 
+func TestReviewedPreMergeStepRequestsRevisionInsteadOfEnqueue(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.delivered()
+	v.gh.headMessage("factory/HL-7", "fix: reconcile operators\n\nActivation: Before merge, review the prune preview.")
+	v.gh.green("sha-1")
+	v.gh.assessActivation("sha-1", "The delivery owner reviews the deletion inventory for this revision.")
+	v.poll()
+
+	if got := v.gh.Enqueues(); len(got) != 0 {
+		t.Fatalf("enqueued head with an outstanding pre-merge prerequisite: %v", got)
+	}
+	rounds := v.rounds()
+	if len(rounds) != 1 || !strings.Contains(rounds[0].Prompt, "split its enablement into a gated follow-up") {
+		t.Fatalf("expected a revision explaining how to gate enablement, got %+v", rounds)
+	}
+}
+
 func TestActivationContractUsesExistingRoundLimit(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
