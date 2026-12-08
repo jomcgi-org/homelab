@@ -21,6 +21,13 @@ tests:
             value: 0
           - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="forecast"}'
             value: 0
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
+        eval_time: 6h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="forecast"}'
+            value: 0
       - expr: capacity:workload_pod_memory_budget_exceeded
         eval_time: 6h30m
         exp_samples:
@@ -28,27 +35,55 @@ tests:
             value: 1
           - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="forecast"}'
             value: 1
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
+        eval_time: 6h30m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="forecast"}'
+            value: 0
       - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 6h35m
+        exp_samples: []
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
         eval_time: 6h35m
         exp_samples: []
 
   - interval: 1m
     input_series:
       - series: 'container_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab-review",pod="homelab-reviewer-a",container="worker"}'
-        values: '100x65'
+        values: '100x75'
       - series: 'capacity_forecast_memory_budget_bytes{job="capacity-forecast",namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral",horizon_seconds="1800"}'
-        values: '_x31 90x10'
+        values: '_x31 90x4 stale _x4 140x4 stale _x20'
       - series: 'capacity_forecast_target_timestamp_seconds{job="capacity-forecast",namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral",horizon_seconds="1800"}'
-        values: '_x31 3600x10'
+        values: '_x31 3600x4 stale _x4 4200x4 stale _x20'
     promql_expr_test:
       - expr: 'capacity:workload_pod_memory_budget_exceeded{policy="timestral"}'
         eval_time: 1h
         exp_samples:
           - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
             value: 1
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{policy="timestral"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
+            value: 0
       - expr: 'capacity:workload_pod_memory_budget_exceeded{policy="timestral"}'
         eval_time: 1h5m
         exp_samples: []
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{policy="timestral"}'
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{policy="timestral"}'
+        eval_time: 1h10m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
+            value: 0
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{policy="timestral"}'
+        eval_time: 1h10m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
+            value: 40
 
   # Evaluate four minutes after each wall-clock boundary. The later lookup
   # sees the next batch, so the scored budget must come from the earlier one.
@@ -67,3 +102,173 @@ tests:
         exp_samples:
           - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab-review",workload="homelab-reviewer",policy="timestral"}'
             value: 1
+
+  # Codex profile covers both homelab-codex-* and factory-agents-* pods per pod,
+  # warms up after 6 samples, and combines pods via sample-weighted 7d rollups.
+  - interval: 1m
+    input_series:
+      - series: 'pod_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab",pod="homelab-codex-a"}'
+        values: '100x59 80x4 stale _x10'
+      - series: 'pod_memory_working_set_bytes{job="kubelet-resource",namespace="factory-r-homelab",pod="factory-agents-b"}'
+        values: '_x12 200x47 250x4 stale _x10'
+      - series: 'capacity_forecast_memory_budget_bytes{job="capacity-forecast",namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="timestral",horizon_seconds="1800"}'
+        values: '_x31 130x4 stale _x30'
+      - series: 'capacity_forecast_target_timestamp_seconds{job="capacity-forecast",namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="timestral",horizon_seconds="1800"}'
+        values: '_x31 3600x4 stale _x30'
+      - series: 'capacity_forecast_memory_budget_bytes{job="capacity-forecast",namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="timestral",horizon_seconds="1800"}'
+        values: '_x31 230x4 stale _x30'
+      - series: 'capacity_forecast_target_timestamp_seconds{job="capacity-forecast",namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="timestral",horizon_seconds="1800"}'
+        values: '_x31 3600x4 stale _x30'
+    promql_expr_test:
+      # Before 6 samples at t-30m (t=4m has 5 samples), no Codex budget is due.
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="homelab-codex"}'
+        eval_time: 34m
+        exp_samples: []
+      # At t=35m, homelab-codex-a had 6 samples at t=5m, so baseline and forecast score.
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="homelab-codex"}'
+        eval_time: 35m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="forecast"}'
+            value: 0
+      # At t=1h, both pools score across baseline, forecast, and timestral.
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="homelab-codex"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="forecast"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="timestral"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="baseline"}'
+            value: 1
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="forecast"}'
+            value: 1
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="timestral"}'
+            value: 1
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{workload="homelab-codex"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="baseline"}'
+            value: 20
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="forecast"}'
+            value: 20
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab",workload="homelab-codex",pod="homelab-codex-a",policy="timestral"}'
+            value: 50
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="forecast"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="factory-r-homelab",workload="homelab-codex",pod="factory-agents-b",policy="timestral"}'
+            value: 0
+      # Sample-weighted 7d rollups: homelab-codex-a (26 baseline samples) plus
+      # factory-agents-b (14 baseline samples) = 40 total; timestral has 2.
+      - expr: 'capacity:workload_pod_memory_budget_scored_samples:count_7d{workload="homelab-codex"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_scored_samples:count_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="baseline"}'
+            value: 40
+          - labels: 'capacity:workload_pod_memory_budget_scored_samples:count_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="forecast"}'
+            value: 40
+          - labels: 'capacity:workload_pod_memory_budget_scored_samples:count_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="timestral"}'
+            value: 2
+      - expr: 'capacity:workload_pod_memory_budget_exceeded:ratio_7d{workload="homelab-codex"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded:ratio_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="baseline"}'
+            value: 0.025
+          - labels: 'capacity:workload_pod_memory_budget_exceeded:ratio_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="forecast"}'
+            value: 0.025
+          - labels: 'capacity:workload_pod_memory_budget_exceeded:ratio_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="timestral"}'
+            value: 0.5
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes:avg_7d{workload="homelab-codex"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes:avg_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="baseline"}'
+            value: 0.5
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes:avg_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="forecast"}'
+            value: 0.5
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes:avg_7d{namespace="factory-r-homelab",workload="homelab-codex",policy="timestral"}'
+            value: 25
+      # After both pods go stale at t=1h5m, no policy emits a scored sample.
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="homelab-codex"}'
+        eval_time: 1h5m
+        exp_samples: []
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{workload="homelab-codex"}'
+        eval_time: 1h5m
+        exp_samples: []
+
+  # Hindsight profile matches only API pods, keeps 72-sample baseline warm-up,
+  # and scores idle surplus and burst exceedances across all three policies.
+  - interval: 1m
+    input_series:
+      - series: 'pod_memory_working_set_bytes{job="kubelet-resource",namespace="hindsight",pod="hindsight-7f9b8c-abc12"}'
+        values: '200x119 150x4 350x4 stale _x10'
+      - series: 'pod_memory_working_set_bytes{job="kubelet-resource",namespace="hindsight",pod="hindsight-pg-1"}'
+        values: '500x135'
+      - series: 'capacity_forecast_memory_budget_bytes{job="capacity-forecast",namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="timestral",horizon_seconds="1800"}'
+        values: '_x91 250x4 300x4 stale _x30'
+      - series: 'capacity_forecast_target_timestamp_seconds{job="capacity-forecast",namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="timestral",horizon_seconds="1800"}'
+        values: '_x91 7200x4 7500x4 stale _x30'
+    promql_expr_test:
+      # At t=1h (31 samples at t=30m), forecast scores but baseline waits for 72 samples.
+      # hindsight-pg-1 does not match the API pod regex and is excluded.
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="hindsight"}'
+        eval_time: 1h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="forecast"}'
+            value: 0
+      # At t=2h, observed drops to 150 while due budgets are 200 (baseline/forecast) and 250 (timestral).
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="hindsight"}'
+        eval_time: 2h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="forecast"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="timestral"}'
+            value: 0
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{workload="hindsight"}'
+        eval_time: 2h
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="baseline"}'
+            value: 50
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="forecast"}'
+            value: 50
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="timestral"}'
+            value: 100
+      # At t=2h5m, observed bursts to 350 above all three due budgets (200, 200, 300).
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="hindsight"}'
+        eval_time: 2h5m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="baseline"}'
+            value: 1
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="forecast"}'
+            value: 1
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="timestral"}'
+            value: 1
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{workload="hindsight"}'
+        eval_time: 2h5m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="baseline"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="forecast"}'
+            value: 0
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="hindsight",workload="hindsight",pod="hindsight-7f9b8c-abc12",policy="timestral"}'
+            value: 0
+      # Timestral 7d rollup at t=2h5m: 5 idle samples (surplus 100, exceeded 0)
+      # plus 1 burst sample (surplus 0, exceeded 1).
+      - expr: 'capacity:workload_pod_memory_budget_scored_samples:count_7d{workload="hindsight",policy="timestral"}'
+        eval_time: 2h5m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_scored_samples:count_7d{namespace="hindsight",workload="hindsight",policy="timestral"}'
+            value: 6
+      # At t=2h10m, pod is stale and slot 7800 has no forecast.
+      - expr: 'capacity:workload_pod_memory_budget_exceeded{workload="hindsight"}'
+        eval_time: 2h10m
+        exp_samples: []
+      - expr: 'capacity:workload_pod_memory_budget_surplus_bytes{workload="hindsight"}'
+        eval_time: 2h10m
+        exp_samples: []

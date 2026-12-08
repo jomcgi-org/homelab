@@ -24,6 +24,15 @@ minimum number of samples. Reviewers retain the 72-sample default. Codex
 starts forecasting after six samples so replacements appear in about
 30 minutes. The latest memory sample must be present in either case.
 
+Prometheus rules in `capacity-shadow.yml` score all three profiles every five
+minutes. Reviewer series omit the `pod` label, while Codex and Hindsight score
+each pod separately. The rules align 30-minute budgets for `timestral`,
+`baseline`, and `forecast` against observed working set. They record
+exceedances, wasted headroom (`clamp_min(due_budget - observed, 0)`), and
+sample-weighted seven-day rollups per workload. The Grafana `capacity-advisor`
+dashboard compares the seven-day exceedance rate and wasted headroom across all
+three workloads.
+
 The CPU-only image contains pinned model weights and their license. The
 worker reads Prometheus and serves metrics over a cluster-local Service.
 It has no Kubernetes credentials and changes no workload resources.

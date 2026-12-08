@@ -2,8 +2,8 @@ groups:
   - name: capacity-shadow
     interval: 5m
     rules:
-      # Track the largest worker pod, including its sidecars. Replica names
-      # change on rollout, so all policy series use namespace and workload.
+      # Track the largest reviewer pod, including its sidecars. Replica names
+      # change on rollout, so reviewer policy series omit the pod label.
       - record: capacity:workload_pod_memory_working_set_bytes:max
         expr: |
           max by (namespace) (
@@ -18,21 +18,53 @@ groups:
           )
         labels:
           workload: homelab-reviewer
+      # Track each Codex pod (old homelab-codex and new factory-agents pools)
+      # to match the per-pod forecasts emitted by capacity-forecast.
+      - record: capacity:workload_pod_memory_working_set_bytes:max
+        expr: |
+          max by (namespace, pod) (
+            pod_memory_working_set_bytes{
+              job="kubelet-resource", namespace="factory-r-homelab",
+              pod=~"(homelab-codex|factory-agents)-.*"
+            }
+          )
+        labels:
+          workload: homelab-codex
+      # Track each Hindsight API pod to match the per-pod forecasts emitted
+      # by capacity-forecast.
+      - record: capacity:workload_pod_memory_working_set_bytes:max
+        expr: |
+          max by (namespace, pod) (
+            pod_memory_working_set_bytes{
+              job="kubelet-resource", namespace="hindsight",
+              pod=~"hindsight-[0-9a-f]+-[a-z0-9]+"
+            }
+          )
+        labels:
+          workload: hindsight
+      # 24-hour p90 baseline. Codex starts after 6 samples to match its
+      # profile min_samples; reviewer and Hindsight require 72 samples.
       - record: capacity:workload_pod_memory_budget_bytes
         expr: |
           quantile_over_time(0.9, capacity:workload_pod_memory_working_set_bytes:max[24h])
-          and on (namespace, workload)
-          (count_over_time(capacity:workload_pod_memory_working_set_bytes:max[24h]) >= 72)
-          and on (namespace, workload)
+          and on (namespace, workload, pod) (
+            (count_over_time(capacity:workload_pod_memory_working_set_bytes:max{workload!="homelab-codex"}[24h]) >= 72)
+            or
+            (count_over_time(capacity:workload_pod_memory_working_set_bytes:max{workload="homelab-codex"}[24h]) >= 6)
+          )
+          and on (namespace, workload, pod)
           capacity:workload_pod_memory_working_set_bytes:max
         labels:
           policy: baseline
       - record: capacity:workload_pod_memory_budget_bytes
         expr: |
           clamp_min(predict_linear(capacity:workload_pod_memory_working_set_bytes:max[2h], 1800), 0)
-          and on (namespace, workload)
-          (count_over_time(capacity:workload_pod_memory_working_set_bytes:max[2h]) >= 18)
-          and on (namespace, workload)
+          and on (namespace, workload, pod) (
+            (count_over_time(capacity:workload_pod_memory_working_set_bytes:max{workload!="homelab-codex"}[2h]) >= 18)
+            or
+            (count_over_time(capacity:workload_pod_memory_working_set_bytes:max{workload="homelab-codex"}[2h]) >= 6)
+          )
+          and on (namespace, workload, pod)
           capacity:workload_pod_memory_working_set_bytes:max
         labels:
           policy: forecast
@@ -41,7 +73,7 @@ groups:
       - record: capacity:workload_pod_memory_due_budget_bytes
         expr: |
           capacity:workload_pod_memory_budget_bytes offset 30m
-          and on (namespace, workload, policy)
+          and on (namespace, workload, pod, policy)
           (timestamp(capacity:workload_pod_memory_budget_bytes offset 30m) == time() - 1800)
       # The worker publishes shortly after its five-minute input boundary.
       # Check two scrape times three minutes apart. If the later one has
@@ -49,15 +81,15 @@ groups:
       # Keep a budget only when its paired target matches the observed slot.
       - record: capacity:workload_pod_memory_due_budget_bytes
         expr: |
-          max by (namespace, workload, policy) (
-            capacity_forecast_memory_budget_bytes{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 28m
+          max by (namespace, workload, pod, policy) (
+            capacity_forecast_memory_budget_bytes{job="capacity-forecast",policy="timestral",horizon_seconds="1800"} offset 28m
             and
-            (capacity_forecast_target_timestamp_seconds{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 28m
+            (capacity_forecast_target_timestamp_seconds{job="capacity-forecast",policy="timestral",horizon_seconds="1800"} offset 28m
               == time() - (time() % 300))
             or
-            capacity_forecast_memory_budget_bytes{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 31m
+            capacity_forecast_memory_budget_bytes{job="capacity-forecast",policy="timestral",horizon_seconds="1800"} offset 31m
             and
-            (capacity_forecast_target_timestamp_seconds{job="capacity-forecast",pod="",policy="timestral",horizon_seconds="1800"} offset 31m
+            (capacity_forecast_target_timestamp_seconds{job="capacity-forecast",policy="timestral",horizon_seconds="1800"} offset 31m
               == time() - (time() % 300))
           )
         labels:
@@ -66,6 +98,40 @@ groups:
         expr: |
           (
             capacity:workload_pod_memory_due_budget_bytes
-            - on (namespace, workload) group_left
+            - on (namespace, workload, pod) group_left
             capacity:workload_pod_memory_working_set_bytes:max
           ) < bool 0
+      # Wasted headroom bytes: due budget minus observed memory, clamped at zero.
+      - record: capacity:workload_pod_memory_budget_surplus_bytes
+        expr: |
+          clamp_min(
+            capacity:workload_pod_memory_due_budget_bytes
+            - on (namespace, workload, pod) group_left
+            capacity:workload_pod_memory_working_set_bytes:max,
+            0
+          )
+      # 7-day sample-weighted rollups by workload and policy so ephemeral pods
+      # weight by their scored sample count instead of per-pod averages.
+      - record: capacity:workload_pod_memory_budget_exceeded:ratio_7d
+        expr: |
+          sum by (namespace, workload, policy) (
+            sum_over_time(capacity:workload_pod_memory_budget_exceeded[7d])
+          )
+          /
+          sum by (namespace, workload, policy) (
+            count_over_time(capacity:workload_pod_memory_budget_exceeded[7d])
+          )
+      - record: capacity:workload_pod_memory_budget_surplus_bytes:avg_7d
+        expr: |
+          sum by (namespace, workload, policy) (
+            sum_over_time(capacity:workload_pod_memory_budget_surplus_bytes[7d])
+          )
+          /
+          sum by (namespace, workload, policy) (
+            count_over_time(capacity:workload_pod_memory_budget_surplus_bytes[7d])
+          )
+      - record: capacity:workload_pod_memory_budget_scored_samples:count_7d
+        expr: |
+          sum by (namespace, workload, policy) (
+            count_over_time(capacity:workload_pod_memory_budget_exceeded[7d])
+          )
