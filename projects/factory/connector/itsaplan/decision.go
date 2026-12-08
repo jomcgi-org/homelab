@@ -70,14 +70,29 @@ func (h *DecisionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "issue unavailable", 404)
 }
 
-func previousAgent(p *Project, item FeedItem) string {
+func delegateFromID(item FeedItem) string {
 	var previous string
 	if item.Payload.From != nil && item.Payload.To == nil && json.Unmarshal(item.Payload.From.ID, &previous) == nil {
-		for _, a := range p.Assignees {
-			if a.Kind == "agent" && a.UserID == previous {
-				return previous
-			}
+		return previous
+	}
+	return ""
+}
+
+func (p *Project) hasAgent(userID string) bool {
+	if userID == "" {
+		return false
+	}
+	for _, a := range p.Assignees {
+		if a.Kind == "agent" && a.UserID == userID {
+			return true
 		}
+	}
+	return false
+}
+
+func previousAgent(p *Project, item FeedItem) string {
+	if previous := delegateFromID(item); p.hasAgent(previous) {
+		return previous
 	}
 	return ""
 }
@@ -92,7 +107,7 @@ func (h *DecisionHandler) record(ctx context.Context, project string, number int
 		return err
 	}
 	owner := p.memberID("joe")
-	if owner == "" || issue.AssigneeUserID != owner || issue.ArchivedAt != nil || issue.DelegateUserID != nil || !p.openColumn(issue.ColumnID) {
+	if owner == "" || issue.AssigneeUserID != owner || issue.ArchivedAt != nil || issue.DelegateUserID != nil || !p.activeColumn(issue.ColumnID) {
 		return ErrConflict
 	}
 	choices := parseChoices(issue.Description)
@@ -113,7 +128,7 @@ func (h *DecisionHandler) record(ctx context.Context, project string, number int
 		if err != nil {
 			return err
 		}
-		if current.ID != id || current.AssigneeUserID != owner || current.ArchivedAt != nil || current.DelegateUserID != nil || !p.openColumn(current.ColumnID) {
+		if current.ID != id || current.AssigneeUserID != owner || current.ArchivedAt != nil || current.DelegateUserID != nil || !p.activeColumn(current.ColumnID) {
 			return ErrConflict
 		}
 		if strconv.Quote(choiceRevision(parseChoices(current.Description))) != revision {

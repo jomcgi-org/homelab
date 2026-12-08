@@ -660,7 +660,7 @@ the connector and its repository access from the review broker.
 
 `factory.jomcgi.dev` shows Needs you, In flight, Shipped recently, then the
 tool links (#7959). The connector serves `GET /status` on port 8082, separate
-from metrics. Needs you lists Joe's tasks: open (backlog, unstarted or started,
+from metrics. Needs you lists Joe's tasks: active (unstarted or started,
 not archived) issues assigned to `@joe` with no delegate, such as HOME-20 to
 HOME-23. Agents never pick these up; delegating one is an explicit handoff, and
 the page's reads start no runs. Joe's member ID comes from each bound project's

@@ -209,3 +209,28 @@ func TestSessionsWriteIssueSkipsEmptyParts(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 }
+
+func TestDecisionRejectsBacklogIssue(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			w.Write([]byte(`{"columns":[{"id":1,"stateType":"backlog"}],"assignees":[{"username":"joesessions","kind":"member","userId":"sessions"},{"username":"joe","kind":"member","userId":"joe"}]}`))
+		case "/projects/HOME/issues/42":
+			json.NewEncoder(w).Encode(Issue{ID: 99, Identifier: "HOME-42", AssigneeUserID: "joe", ColumnID: 1, Description: "## Choices\n1. Ship (Recommended)\n2. Hold"})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	handler := DecisionHandler{
+		Plan:     &Client{BaseURL: srv.URL, Coordinator: "coord", Keys: map[string]string{"coord": "coordinator"}, HTTP: srv.Client()},
+		Projects: []string{"HOME"},
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/decide", strings.NewReader(`{"key":"HOME-42","choice":1}`))
+	req.Header.Set("If-Match", strconv.Quote(choiceRevision([]string{"Ship", "Hold"})))
+	handler.ServeHTTP(rec, req)
+	if rec.Code != 409 {
+		t.Fatalf("backlog decision: got %d, want 409", rec.Code)
+	}
+}

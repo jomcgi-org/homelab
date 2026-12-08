@@ -103,6 +103,9 @@ type Client struct {
 	KeyFunc func(agent string) (string, error)
 	// Coordinator names the key used for run lookups and comments.
 	Coordinator string
+	// NeedsYouCache, when set, caches parsed NeedsYou choices and handoffs
+	// per issue updatedAt across refreshes.
+	NeedsYouCache *NeedsYouCache
 }
 
 // RequestLimits is shared by every client using the same agent credentials.
