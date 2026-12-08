@@ -240,27 +240,130 @@ func (e *Engine) rolePolicyCurrent(goal *GoalCheck) bool {
 
 const unavailableRolePolicy = "unavailable"
 
-func roleVerdicts(checks []acceptance.Criterion, reply string) (map[string]string, bool) {
-	lines := strings.Split(replyReasons(reply), "\n")
-	return acceptance.Judge(checks, func(c acceptance.Criterion) string {
-		verdict := ""
-		for _, line := range lines {
-			fields := strings.Fields(line)
-			if len(fields) < 2 || fields[0] != c.ID {
-				continue
-			}
-			if verdict != "" || (fields[1] == goalNotMet && len(fields) < 3) {
-				return ""
-			}
-			verdict = fields[1]
+// trimRoleToken strips surrounding markdown emphasis/code markers and
+// separating punctuation from a role ID or verdict token while preserving
+// internal characters such as '-' in "CODER-1" and '_' in "not_met".
+func trimRoleToken(tok string) string {
+	return strings.Trim(tok, "*_`:.,;-—–")
+}
+
+// stripListMarker removes one optional leading Markdown list marker
+// ("-", "*", "+", "•", or an ordered marker like "1." or "1)") followed by
+// whitespace. It leaves emphasis such as "**CODER-1**" intact.
+func stripListMarker(s string) string {
+	for _, prefix := range []string{"- ", "-\t", "* ", "*\t", "+ ", "+\t", "• ", "•\t"} {
+		if rest, ok := strings.CutPrefix(s, prefix); ok {
+			return strings.TrimSpace(rest)
 		}
-		return verdict
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(s) && (s[i] == '.' || s[i] == ')') && (s[i+1] == ' ' || s[i+1] == '\t') {
+		return strings.TrimSpace(s[i+2:])
+	}
+	return s
+}
+
+// parseRoleLine parses a role-criterion line such as "CODER-1 met: ...",
+// "CODER-1: met - ...", or "- **CODER-1**: not_met — reason". hasID is true
+// when the line starts with a non-empty leading token; verdict is non-empty
+// only when the following token is a recognized role verdict (met, not_met,
+// or unclear, case-insensitive).
+func parseRoleLine(line string) (id, verdict, reason string, hasID bool) {
+	s := stripListMarker(strings.TrimSpace(line))
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return "", "", "", false
+	}
+	first := trimRoleToken(fields[0])
+	if first == "" {
+		return "", "", "", false
+	}
+	rest := fields[1:]
+	for _, sep := range []string{":", "—", "–"} {
+		if before, after, ok := strings.Cut(first, sep); ok && before != "" && after != "" {
+			first = trimRoleToken(before)
+			rest = append([]string{after}, rest...)
+			break
+		}
+	}
+	if first == "" {
+		return "", "", "", false
+	}
+	id = first
+	hasID = true
+	for len(rest) > 0 && trimRoleToken(rest[0]) == "" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return id, "", "", true
+	}
+	vRaw := trimRoleToken(rest[0])
+	rem := rest[1:]
+	for _, sep := range []string{":", "—", "–"} {
+		if before, after, ok := strings.Cut(vRaw, sep); ok && before != "" && after != "" {
+			vRaw = trimRoleToken(before)
+			rem = append([]string{after}, rem...)
+			break
+		}
+	}
+	switch strings.ToLower(vRaw) {
+	case goalMet:
+		verdict = goalMet
+	case goalNotMet:
+		verdict = goalNotMet
+	case goalUnclear:
+		verdict = goalUnclear
+	default:
+		return id, "", "", true
+	}
+	for len(rem) > 0 && trimRoleToken(rem[0]) == "" {
+		rem = rem[1:]
+	}
+	if len(rem) > 0 {
+		reason = strings.Join(rem, " ")
+	}
+	return id, verdict, reason, true
+}
+
+// parseRoleVerdict extracts the unique valid verdict line for role criterion id.
+// It returns ok=false if the verdict is omitted, duplicated, or a not_met line
+// with no reason.
+func parseRoleVerdict(id, reply string) (verdict, rawLine string, ok bool) {
+	for _, line := range strings.Split(replyReasons(reply), "\n") {
+		lineID, v, reason, hasID := parseRoleLine(line)
+		if !hasID || lineID != id || v == "" {
+			continue
+		}
+		if verdict != "" || (v == goalNotMet && reason == "") {
+			return "", "", false
+		}
+		verdict = v
+		rawLine = strings.TrimSpace(line)
+	}
+	if verdict == "" {
+		return "", "", false
+	}
+	return verdict, rawLine, true
+}
+
+func roleVerdicts(checks []acceptance.Criterion, reply string) (map[string]string, bool) {
+	parsed := true
+	verdicts, _ := acceptance.Judge(checks, func(c acceptance.Criterion) string {
+		v, _, ok := parseRoleVerdict(c.ID, reply)
+		if !ok {
+			parsed = false
+			return ""
+		}
+		return v
 	})
+	return verdicts, parsed
 }
 
 func privateRoleReasons(roles map[string]string, reply string) map[string]string {
 	var reasons map[string]string
-	lines := strings.Split(replyReasons(reply), "\n")
 	for id, verdict := range roles {
 		if verdict == goalMet {
 			continue
@@ -268,19 +371,46 @@ func privateRoleReasons(roles map[string]string, reply string) map[string]string
 		if reasons == nil {
 			reasons = make(map[string]string)
 		}
+		parsedVerdict, rawLine, ok := parseRoleVerdict(id, reply)
 		if verdict == goalUnclear {
-			reasons[id] = id + " unclear: The goal reply omitted a valid, unique verdict for this role criterion."
+			if ok && parsedVerdict == goalUnclear && rawLine != "" {
+				reasons[id] = rawLine
+			} else {
+				reasons[id] = id + " unclear: The goal reply omitted a valid, unique verdict for this role criterion."
+			}
 			continue
 		}
-		for _, line := range lines {
-			fields := strings.Fields(line)
-			if len(fields) >= 3 && fields[0] == id && fields[1] == goalNotMet {
-				reasons[id] = strings.TrimSpace(line)
-				break
-			}
+		if ok && parsedVerdict == goalNotMet && rawLine != "" {
+			reasons[id] = rawLine
 		}
 	}
 	return reasons
+}
+
+// hasConfirmedBlocker reports whether g carries a real blocking issue or role
+// verdict (not_met or explicit unclear), apart from omitted or malformed role
+// lines. When true, an incomplete role answer keeps the real blocker rather
+// than retrying into an advisory unavailable finding.
+func hasConfirmedBlocker(g *GoalCheck, checks []acceptance.Criterion, reply string) bool {
+	if g.Overall == goalNotMet || g.Overall == goalUnclear {
+		return true
+	}
+	for _, c := range g.Criteria {
+		if c.Verdict == goalNotMet || c.Verdict == goalUnclear {
+			return true
+		}
+	}
+	for _, c := range checks {
+		switch g.RoleVerdicts[c.ID] {
+		case goalNotMet:
+			return true
+		case goalUnclear:
+			if v, _, ok := parseRoleVerdict(c.ID, reply); ok && v == goalUnclear {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ParseGoal reads the last fenced block of a goal check's reply. Any other
@@ -705,7 +835,9 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 	text := GoalPrompt(b.repo(), pr, in.files, in.issues, history)
 
 	for _, c := range in.roleChecks {
-		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check + " Before the JSON, write one separate line beginning with " + c.ID + " met or " + c.ID + " not_met followed by the reason. Give a specific reason on each failed role line. Judge the issue overall independently. Keep issue numbering unchanged."
+		text += "\nAlso judge role criterion " + c.ID + ": " + c.Check +
+			" Before the JSON, write one plain line in the form `" + c.ID + " met <reason>`, `" + c.ID + " not_met <reason>`, or `" + c.ID + " unclear <reason>` (for example, `" + c.ID + " met Regression test covers the changed behavior.`)." +
+			" Give a specific reason on each failed or unclear role line. Judge the issue overall independently. Keep issue numbering unchanged."
 	}
 	g := e.goalCall(ctx, b, pr, in, text, nil, l, candidates...)
 	if g != nil && (g.Overall == goalNotMet || slices.ContainsFunc(g.Criteria, func(c GoalVerdict) bool { return c.Verdict == goalNotMet })) &&
@@ -735,8 +867,8 @@ func earlierReasons(reply string, previous *GoalCheck, policyDigest string) stri
 	}
 	lines := strings.Split(reply, "\n")
 	lines = slices.DeleteFunc(lines, func(line string) bool {
-		fields := strings.Fields(line)
-		return len(fields) > 0 && previous.RoleVerdicts[fields[0]] != ""
+		id, _, _, ok := parseRoleLine(line)
+		return ok && previous.RoleVerdicts[id] != ""
 	})
 	return strings.Join(lines, "\n")
 }
@@ -1101,7 +1233,7 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 		recordUsage(ctx, t)
 		reply := ReplyText(t)
 		a, parseErr := ParseGoal(reply)
-		roles, _ := roleVerdicts(in.roleChecks, reply)
+		roles, rolesOK := roleVerdicts(in.roleChecks, reply)
 		valid := parseErr == nil && (t.Status.State == kagent.StateCompleted || t.Status.State == kagent.StateInputRequired)
 		var g *GoalCheck
 		var ownership, inheritedEvidence string
@@ -1115,6 +1247,13 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 				g = confirmOnly(initial, g)
 				inheritedEvidence = initial.unclearEvidence
 				evidenceReply = inheritedEvidence + reply
+			}
+			// Omitted or malformed role verdicts without a real issue or role
+			// blocker are a model format error: retry via retryGoal instead of
+			// publishing a false CODER-N: unverified PR defect. Preserve real
+			// issue/role blockers so an incomplete role reply never drops them.
+			if g != nil && !rolesOK && !hasConfirmedBlocker(g, in.roleChecks, reply) {
+				valid, g = false, nil
 			}
 			if g != nil && !g.explainsUnclear(evidenceReply) {
 				valid, g = false, nil

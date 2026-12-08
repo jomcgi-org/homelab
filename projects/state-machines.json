@@ -278,6 +278,15 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1728"
   },
   {
+    "name": "Goal-check role verdict extraction and retry",
+    "owner_paths": [
+      "projects/factory/reviewer/review/goal.go",
+      "projects/factory/reviewer/review/report.go"
+    ],
+    "spec": "projects/factory/reviewer/specs/goal_verdict/goal_verdict.tla",
+    "simulation": "projects/factory/reviewer/review/goal_verdict_replay_test.go"
+  },
+  {
     "name": "INTSEC finding sync and secret alert outbox",
     "owner_paths": ["projects/factory/chart/files/semgrep_sync.py"],
     "spec": null,

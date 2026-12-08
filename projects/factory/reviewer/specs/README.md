@@ -110,3 +110,10 @@ finished high-priority head returns as a new head.
 
 The Go tests `TestStarvedHeadStartsBeforePriority` and
 `TestStarvedHeadsStartOldestFirst` check the same order in `prioritize`.
+
+## Goal-check role verdict extraction and retry
+
+[`goal_verdict/goal_verdict.tla`](goal_verdict/goal_verdict.tla) models reply
+artifact selection (`ReplyText`), role verdict parsing (`roleVerdicts`,
+`Engine.goalCall`), and bounded retry holds (`Engine.retryGoal`,
+`goalFindings`). See [`goal_verdict/README.md`](goal_verdict/README.md).

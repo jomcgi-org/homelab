@@ -1370,8 +1370,163 @@ func TestRolePolicyRetirement(t *testing.T) {
 
 func TestEarlierReasonsAfterRoleChange(t *testing.T) {
 	prev := &GoalCheck{RolePolicyDigest: "old", RoleVerdicts: map[string]string{"CODER-1": goalNotMet}}
-	reply := "Overall: issue explanation\nCODER-1 not_met obsolete\nCriterion 1: evidence"
+	reply := "Overall: issue explanation\nCODER-1 not_met obsolete\n- **CODER-1**: met — also obsolete\nCriterion 1: evidence"
 	if got := earlierReasons(reply, prev, "new"); got != "Overall: issue explanation\nCriterion 1: evidence" {
 		t.Fatal(got)
 	}
+}
+
+func TestRoleVerdictsFormatsAndReasons(t *testing.T) {
+	checks := []acceptance.Criterion{{ID: "CODER-1", Check: "Check behavior."}}
+
+	validCases := []struct {
+		name        string
+		line        string
+		wantVerdict string
+		wantReason  string
+	}{
+		{name: "plain met", line: "CODER-1 met Regression test added.", wantVerdict: goalMet},
+		{name: "colon after met", line: "CODER-1 met: Regression test covers the changed parser.", wantVerdict: goalMet},
+		{name: "colon after id with dash", line: "CODER-1: met - Regression test covers the changed parser.", wantVerdict: goalMet},
+		{name: "bullet bold id met colon", line: "- **CODER-1** met: Regression test covers the changed parser.", wantVerdict: goalMet},
+		{name: "bullet bold id colon em-dash", line: "- **CODER-1**: met — Regression test covers the changed parser.", wantVerdict: goalMet},
+		{name: "bold id and verdict", line: "**CODER-1 met**: Regression test covers the changed parser.", wantVerdict: goalMet},
+		{name: "numbered code uppercase", line: "1. `CODER-1`: `MET` — Regression test added.", wantVerdict: goalMet},
+		{name: "unicode bullet period", line: "• CODER-1: met.", wantVerdict: goalMet},
+		{name: "not_met with colon", line: "CODER-1 not_met: Missing regression test for retry path.", wantVerdict: goalNotMet, wantReason: "CODER-1 not_met: Missing regression test for retry path."},
+		{name: "bullet bold not_met uppercase", line: "- **CODER-1**: NOT_MET — Missing regression test.", wantVerdict: goalNotMet, wantReason: "- **CODER-1**: NOT_MET — Missing regression test."},
+		{name: "explicit unclear colon", line: "CODER-1 unclear: Searched goal.go; missing test evidence.", wantVerdict: goalUnclear, wantReason: "CODER-1 unclear: Searched goal.go; missing test evidence."},
+		{name: "explicit unclear uppercase em-dash", line: "CODER-1: UNCLEAR — Cannot verify from diff.", wantVerdict: goalUnclear, wantReason: "CODER-1: UNCLEAR — Cannot verify from diff."},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := tc.line + "\n" + goalReply(`{"criteria":[],"overall":"met"}`)
+			roles, ok := roleVerdicts(checks, reply)
+			if !ok || roles["CODER-1"] != tc.wantVerdict {
+				t.Fatalf("roleVerdicts(%q) = %v, %v; want %s, true", tc.line, roles, ok, tc.wantVerdict)
+			}
+			reasons := privateRoleReasons(roles, reply)
+			if tc.wantVerdict == goalMet {
+				if len(reasons) != 0 {
+					t.Fatalf("unexpected private reason for met: %v", reasons)
+				}
+			} else if reasons["CODER-1"] != tc.wantReason {
+				t.Fatalf("privateRoleReasons(%q) = %q, want %q", tc.line, reasons["CODER-1"], tc.wantReason)
+			}
+		})
+	}
+
+	malformedCases := []struct {
+		name  string
+		reply string
+	}{
+		{name: "omitted", reply: goalReply(`{"criteria":[],"overall":"met"}`)},
+		{name: "invalid token", reply: "CODER-1 invalid\n" + goalReply(`{"criteria":[],"overall":"met"}`)},
+		{name: "not_met missing reason", reply: "CODER-1 not_met\n" + goalReply(`{"criteria":[],"overall":"met"}`)},
+		{name: "not_met punctuation only", reply: "CODER-1 not_met: —\n" + goalReply(`{"criteria":[],"overall":"met"}`)},
+		{name: "duplicate met", reply: "CODER-1 met: first\nCODER-1 met: second\n" + goalReply(`{"criteria":[],"overall":"met"}`)},
+		{name: "conflicting duplicate", reply: "CODER-1 met: ok\nCODER-1 not_met: missing test\n" + goalReply(`{"criteria":[],"overall":"met"}`)},
+	}
+	for _, tc := range malformedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if roles, ok := roleVerdicts(checks, tc.reply); ok {
+				t.Fatalf("roleVerdicts accepted malformed reply %q: %v", tc.name, roles)
+			}
+		})
+	}
+}
+
+func TestRoleVerdictRetryAndExplicitUnclear(t *testing.T) {
+	t.Run("punctuated met passes", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goal = "- **CODER-1**: met — Regression test covers the changed behavior.\n" + goalReply(`{"criteria":[],"overall":"met"}`)
+		e, ctx, _ := h.start()
+		e.rolePolicy = fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionSuccess || st.IssuesPending || len(st.Blocking) != 0 {
+			t.Fatalf("punctuated met failed: conclusion=%s pending=%v blocking=%+v summary=%q", c.Conclusion, st.IssuesPending, st.Blocking, c.Summary)
+		}
+	})
+
+	t.Run("explicit unclear blocks and keeps explanation", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goal = "CODER-1 unclear: Cannot verify behavior from diff.\n" + goalReply(`{"criteria":[],"overall":"met"}`)
+		e, ctx, _ := h.start()
+		e.rolePolicy = fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || st.IssuesPending || !slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:role-CODER-1" }) {
+			t.Fatalf("explicit unclear did not block cleanly: conclusion=%s pending=%v blocking=%+v", c.Conclusion, st.IssuesPending, st.Blocking)
+		}
+		reasons, ok, err := selectedReasons(h.cfg.GoalTasks.(*FileGoalAudit), e.cfg.Bindings[0].repo(), 7, shaA, "HOME-58", st.Goal)
+		want := "CODER-1 unclear: Cannot verify behavior from diff."
+		if err != nil || !ok || !slices.Contains(reasons.Findings, want) {
+			t.Fatalf("explicit unclear explanation lost: ok=%v err=%v reasons=%+v", ok, err, reasons)
+		}
+	})
+
+	t.Run("explicit not_met with punctuation still blocks", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goal = "CODER-1: not_met — Missing regression test.\n" + goalReply(`{"criteria":[],"overall":"met"}`)
+		e, ctx, _ := h.start()
+		e.rolePolicy = fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || st.IssuesPending || !slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:role-CODER-1" }) {
+			t.Fatalf("punctuated not_met did not block: conclusion=%s pending=%v blocking=%+v", c.Conclusion, st.IssuesPending, st.Blocking)
+		}
+	})
+
+	t.Run("malformed or omitted role retries instead of false PR defect", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goalReplies = []string{
+			goalReply(`{"criteria":[],"overall":"met"}`),
+			"CODER-1 met: Regression test covers the changed behavior.\n" + goalReply(`{"criteria":[],"overall":"met"}`),
+		}
+		e, ctx, _ := h.start()
+		e.rolePolicy = fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionFailure || !st.IssuesPending || !strings.Contains(c.Summary, reviewRetryMarker) ||
+			slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:role-CODER-1" }) {
+			t.Fatalf("omitted role line did not trigger clean retry hold: conclusion=%s pending=%v blocking=%+v summary=%q", c.Conclusion, st.IssuesPending, st.Blocking, c.Summary)
+		}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		if c := h.gh.check(shaA); c.Conclusion != ConclusionSuccess {
+			t.Fatalf("retry did not pass after valid punctuated role line: %s %q", c.Conclusion, c.Summary)
+		}
+	})
+
+	t.Run("repeated malformed role exhausts retries to advisory unavailable", func(t *testing.T) {
+		h, _ := issueHarness(t)
+		h.k.goal = "CODER-1 invalid\n" + goalReply(`{"criteria":[],"overall":"met"}`)
+		e, ctx, _ := h.start()
+		e.rolePolicy = fstest.MapFS{"coder.acceptance.txt": {Data: []byte("CODER-1 Check behavior.")}}
+		for i := 0; i < maxGoalRetries; i++ {
+			h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+			e.Wait()
+			c := h.gh.check(shaA)
+			st, _ := LoadState(c.Text)
+			if c.Conclusion != ConclusionFailure || !st.IssuesPending || slices.ContainsFunc(st.Blocking, func(f Finding) bool { return f.ID == "HOME-58:goal:role-CODER-1" }) {
+				t.Fatalf("attempt %d did not hold cleanly: conclusion=%s pending=%v blocking=%+v", i+1, c.Conclusion, st.IssuesPending, st.Blocking)
+			}
+		}
+		h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+		e.Wait()
+		c := h.gh.check(shaA)
+		st, _ := LoadState(c.Text)
+		if c.Conclusion != ConclusionSuccess || st.IssuesPending || len(st.Blocking) != 0 || !slices.Contains(st.OptionalIDs, "HOME-58:goal:unavailable") {
+			t.Fatalf("after retries: conclusion=%s pending=%v blocking=%+v optional=%+v", c.Conclusion, st.IssuesPending, st.Blocking, st.OptionalIDs)
+		}
+	})
 }

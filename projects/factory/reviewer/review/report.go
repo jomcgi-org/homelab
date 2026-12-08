@@ -2058,8 +2058,15 @@ func oneLine(s string, n int) string {
 }
 
 // ReplyText is the agent's final answer: the task's status message, else
-// its last agent message, else its artifacts.
+// its last agent message, else its last non-empty text artifact without tool
+// activity or thought parts. kagent's Claude harness ends a turn with no
+// status message and keeps each run of model text between tool calls in its
+// own artifact, so concatenating all artifacts mixes intermediate narration
+// into the final answer.
 func ReplyText(t *kagent.Task) string {
+	if t == nil {
+		return ""
+	}
 	if t.Status.Message != nil {
 		if s := messageText(t.Status.Message); s != "" {
 			return s
@@ -2072,16 +2079,44 @@ func ReplyText(t *kagent.Task) string {
 			}
 		}
 	}
-	var b strings.Builder
-	for _, a := range t.Artifacts {
-		if a == nil {
-			continue
-		}
-		for _, p := range a.Parts {
-			b.WriteString(p.Text)
+	for i := len(t.Artifacts) - 1; i >= 0; i-- {
+		if s := artifactText(t.Artifacts[i]); strings.TrimSpace(s) != "" {
+			return s
 		}
 	}
+	return ""
+}
+
+// artifactText is the text of an artifact that holds no tool activity: its
+// text parts, less thought parts, are the deltas of one run of model text.
+func artifactText(a *kagent.Artifact) string {
+	if a == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range a.Parts {
+		if toolPart(p) != "" {
+			return ""
+		}
+		if thought, _ := p.Metadata[thoughtKey].(bool); thought {
+			continue
+		}
+		b.WriteString(p.Text)
+	}
 	return b.String()
+}
+
+// thoughtKey marks a text part that summarizes the model's reasoning
+// (kagent go/api/a2a/metadata.go, ThoughtMetadataKey).
+const thoughtKey = "kagent.dev/a2a/thought"
+
+// toolPart is the part's tool activity kind, or "" for other parts.
+func toolPart(p kagent.Part) string {
+	switch kind, _ := p.Metadata[kagent.PartTypeKey].(string); kind {
+	case kagent.PartToolCall, kagent.PartToolResponse:
+		return kind
+	}
+	return ""
 }
 
 func messageText(m *kagent.Message) string {
