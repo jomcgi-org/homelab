@@ -268,16 +268,34 @@ def test_model_server_checks_a_spec_in_the_image(rootfs: Path) -> None:
     assert json.loads(base64.b64decode(receipt["trace"]))
 
 
+def _check_deployment_pin(image: str, layout: Path) -> None:
+    (manifest,) = json.loads((layout / "index.json").read_text())["manifests"]
+    assert image == (
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/model@" + manifest["digest"]
+    ), "deployment and canary verifier images differ"
+
+
+def test_deployed_reviewer_rejects_different_manifest(tmp_path: Path) -> None:
+    """A stale canary image must block promotion even if its checker works."""
+    digest = "sha256:" + "a" * 64
+    (tmp_path / "index.json").write_text(
+        json.dumps({"manifests": [{"digest": digest}]})
+    )
+    repository = "ghcr.io/jomcgi/homelab/projects/factory/harness/model@"
+    _check_deployment_pin(repository + digest, tmp_path)
+    with pytest.raises(
+        AssertionError, match="deployment and canary verifier images differ"
+    ):
+        _check_deployment_pin(repository + "sha256:" + "b" * 64, tmp_path)
+
+
 @pytest.mark.skipif("DEPLOY_VALUES" not in os.environ, reason="deployment target only")
 def test_deployed_reviewer(rootfs: Path) -> None:
     import yaml
 
     layout = Path(os.environ["IMAGE_LAYOUT"])
     reviewer = yaml.safe_load(Path(os.environ["DEPLOY_VALUES"]).read_text())["reviewer"]
-    (manifest,) = json.loads((layout / "index.json").read_text())["manifests"]
-    assert reviewer["modelVerifierImage"] == (
-        "ghcr.io/jomcgi/homelab/projects/factory/harness/model@" + manifest["digest"]
-    )
+    _check_deployment_pin(reviewer["modelVerifierImage"], layout)
     with subprocess.Popen(
         _enter(rootfs, _env(layout), ["/usr/local/bin/model-server", "0"]),
         stdout=subprocess.PIPE,
