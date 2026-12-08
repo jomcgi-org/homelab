@@ -999,7 +999,7 @@ func TestSharedIncludeHeaders(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			const target = "platform/REVIEW.md"
+			const target = "projects/home-cluster/platform/REVIEW.md"
 			gh := &baseRules{head: "base-1", files: map[string]string{
 				"REVIEW.md": tc.Header, target: "Platform rules.", "other.md": "Other rules.",
 			}}

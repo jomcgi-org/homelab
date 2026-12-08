@@ -1,37 +1,37 @@
 [
   {
     "name": "optional title",
-    "header": "# Rules\r\n\r\nIncludes: platform/REVIEW.md",
+    "header": "# Rules\r\n\r\nIncludes: projects/home-cluster/platform/REVIEW.md",
     "loaded": true
   },
   {
     "name": "bare CR",
-    "header": "# Rules\rIncludes: platform/REVIEW.md",
+    "header": "# Rules\rIncludes: projects/home-cluster/platform/REVIEW.md",
     "loaded": false
   },
   {
     "name": "body directive",
-    "header": "Rules.\nIncludes: platform/REVIEW.md",
+    "header": "Rules.\nIncludes: projects/home-cluster/platform/REVIEW.md",
     "loaded": false
   },
   {
     "name": "unicode space",
-    "header": "\u2002Includes:\u0085platform/REVIEW.md\u3000",
+    "header": "\u2002Includes:\u0085projects/home-cluster/platform/REVIEW.md\u3000",
     "loaded": true
   },
   {
     "name": "control separator",
-    "header": "\u001cIncludes: platform/REVIEW.md",
+    "header": "\u001cIncludes: projects/home-cluster/platform/REVIEW.md",
     "loaded": false
   },
   {
     "name": "slot ten",
-    "header": "Includes: other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,platform/REVIEW.md",
+    "header": "Includes: other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,other.md, ,projects/home-cluster/platform/REVIEW.md",
     "loaded": true
   },
   {
     "name": "slot eleven",
-    "header": "Includes: other.md,other.md,other.md,other.md,other.md,other.md,other.md,other.md,other.md,other.md,platform/REVIEW.md",
+    "header": "Includes: other.md,other.md,other.md,other.md,other.md,other.md,other.md,other.md,other.md,other.md,projects/home-cluster/platform/REVIEW.md",
     "loaded": false
   }
 ]
