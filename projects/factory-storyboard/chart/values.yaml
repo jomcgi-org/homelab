@@ -63,4 +63,4 @@ narrative:
   snapshotLocation: ""
   enabled: false
   model: claude-sonnet-5-5
-  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-8aafbf768247@sha256:3a1db9bdf8eb6243be863c362a75e9e09e235f433915f28ce62788c68ddb07e9

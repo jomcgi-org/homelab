@@ -1491,8 +1491,8 @@ Fork `8aafbf768247` mints P-384 leaf keys in three more places: the
 podidentity client (`kubectl-ate`), the actor egress credential in atunnel
 (the `gvisor-fork` worker) and the atenet MITM minter. This cluster runs
 agentgateway as the egress gateway, so the atenet minter is not deployed.
-Workers of the release WorkerPools keep a P-256 actor key until they move to
-a fork worker image. `resources/kustomization.yaml` sets `keyType: ECDSAP384`
+Factory and storyboard gVisor pools use the same fork worker for P-384 actor
+egress credentials. The microVM spike still uses the release worker. `resources/kustomization.yaml` sets `keyType: ECDSAP384`
 on every podCertificate projection of the rendered charts, and the factory
 chart and the gate StatefulSet set it in their templates. The completed Job
 `gvisor-fork-x5-6` keeps `ECDSAP256`: a Job's pod template cannot change.
@@ -1528,9 +1528,9 @@ flowchart LR
 5. After 24 h, the longest leaf lifetime, remove the old CA from the pool.
    The bundles then carry only the P-384 root.
 
-The checks for each step are in `substrate-ca-rotation.md`. On 2026-12-03 the
-service-dns, pod-identity, postgres and actor-id pools sign with P-384, and
-egress-mitm holds a P-384 CA that is not active yet.
+The checks for each step are in `substrate-ca-rotation.md`. On 2026-12-06 the
+rotation completed. Each of the five pools holds one P-384 CA, active for
+signing, including egress-mitm.
 
 Verify, read-only:
 

@@ -54,6 +54,8 @@ kagent:
         # when enabled, the factory-reviewer as the only paths in.
         mode: trusted-proxy
     substrate:
+      caFile: /run/substrate-servicedns/trust-bundle.pem
+      clientCertFile: /run/substrate-podidentity/credential-bundle.pem
       apiEndpoint: dns:///api.ate-system.svc:443
       routerUrl: https://atenet-router.ate-system.svc:443
       actorJwtIssuer: https://idp.ate-system.svc
@@ -61,8 +63,33 @@ kagent:
   controller:
     # Substrate client certificates (pod identity) and its service-DNS trust
     # bundle, both from Substrate's podcertificate signers.
+    # The upstream projection hard-codes P-256. Supply the same mounts here.
     substrateClientCertificate:
-      enabled: true
+      enabled: false
+    volumes:
+      - name: substrate-servicedns
+        projected:
+          sources:
+            - clusterTrustBundle:
+                signerName: servicedns.podcert.ate.dev/identity
+                labelSelector:
+                  matchLabels:
+                    podcert.ate.dev/canarying: live
+                path: trust-bundle.pem
+      - name: substrate-podidentity
+        projected:
+          sources:
+            - podCertificate:
+                signerName: podidentity.podcert.ate.dev/identity
+                keyType: ECDSAP384
+                credentialBundlePath: credential-bundle.pem
+    volumeMounts:
+      - name: substrate-servicedns
+        mountPath: /run/substrate-servicedns
+        readOnly: true
+      - name: substrate-podidentity
+        mountPath: /run/substrate-podidentity
+        readOnly: true
     serviceAccount:
       # Substrate's bootstrap owners, router allowlist and admission policies
       # name exactly kagent/kagent-controller.
@@ -499,11 +526,10 @@ pushGuard:
   storageClass: local-path
   storageSize: 2Gi
 
-# The Substrate worker image for binding WorkerPools, matching Substrate's
-# release and its gVisor SandboxConfig.
+# The fork worker generates P-384 actor egress credentials.
 workers:
   drainBeforeScaleDown: false
-  image: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
+  image: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-8aafbf768247@sha256:3a1db9bdf8eb6243be863c362a75e9e09e235f433915f28ce62788c68ddb07e9
   sandboxConfig: gvisor-default
   # Harness snapshots go to <prefix><namespace>/ in Substrate's snapshot store.
   snapshotLocationPrefix: s3://ate-snapshots/

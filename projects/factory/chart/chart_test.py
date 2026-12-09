@@ -147,6 +147,14 @@ def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
     return found[0]
 
 
+def test_controller_pod_identity_curve() -> None:
+    deployment = _one(_render(), "Deployment", "kagent-controller")
+    volumes = deployment["spec"]["template"]["spec"]["volumes"]
+    (identity,) = [v for v in volumes if v["name"] == "substrate-podidentity"]
+    certificate = identity["projected"]["sources"][0]["podCertificate"]
+    assert certificate["keyType"] == "ECDSAP384"
+
+
 def test_binding_codex_code_mode_image(tmp_path: Path) -> None:
     # A unique values path gives this test a cold cache in any execution order.
     values = tmp_path / "values.yaml"
