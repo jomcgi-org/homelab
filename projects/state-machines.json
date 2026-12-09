@@ -85,7 +85,7 @@
   {
     "name": "Review session and merge queue",
     "owner_paths": ["projects/factory/reviewer/review"],
-    "spec": null,
+    "spec": "projects/factory/reviewer/specs/review_session.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
   },
