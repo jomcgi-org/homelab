@@ -795,6 +795,9 @@ func (f *File) validateAndDefault() error {
 				return fmt.Errorf("config: binding %d: %s is required", i, field.name)
 			}
 		}
+		if b.BaseBranch != "main" {
+			return fmt.Errorf("config: binding %s: baseBranch must be main", b.Name)
+		}
 		repository := [2]string{b.Owner, b.Repo}
 		if bindingNames[b.Name] || repositories[repository] {
 			return fmt.Errorf("config: duplicate binding name or repository for %q", b.Name)

@@ -35,6 +35,13 @@ bindings:
     runtime: {model: test-model, reasoningEffort: high, arm: control}
 `
 
+func TestParseRejectsNonMainBaseBranch(t *testing.T) {
+	cfg := strings.Replace(sample, "baseBranch: main", "baseBranch: release", 1)
+	if _, err := Parse([]byte(cfg)); err == nil || !strings.Contains(err.Error(), "baseBranch must be main") {
+		t.Fatalf("unexpected result for release base branch: %v", err)
+	}
+}
+
 func TestNegativeStoppedPRGrace(t *testing.T) {
 	_, err := Parse([]byte(sample + "    stoppedPRGrace: -1h\n"))
 	if err == nil || !strings.Contains(err.Error(), "stoppedPRGrace must be non-negative") {
