@@ -38,6 +38,7 @@ func (*wrongTipProbe) AgentRevision(context.Context, kagent.AgentRef) (string, e
 func (*wrongTipProbe) GetSession(context.Context, string) (*kagent.Session, error) {
 	panic("unexpected session lookup")
 }
+
 func (*wrongTipProbe) DeleteSession(context.Context, string) (*kagent.Session, error) {
 	return nil, errors.New("active turn")
 }
