@@ -40,6 +40,11 @@ spec:
       name: codex-admin
   oidc:
     provider:
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: edge-proxy
+          port: 443
       issuer: https://factory-auth.jomcgi.dev/application/o/factory-edge/
       authorizationEndpoint: https://factory-auth.jomcgi.dev/application/o/authorize/
       tokenEndpoint: https://factory-auth.jomcgi.dev/application/o/token/

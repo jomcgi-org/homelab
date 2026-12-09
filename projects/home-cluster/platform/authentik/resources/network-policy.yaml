@@ -14,9 +14,10 @@ spec:
       app.kubernetes.io/name: authentik
       app.kubernetes.io/component: server
   ingress:
-    # Only through the edge Gateway. Clients in the cluster, such as the
-    # Grimoire campaign API, go through Cloudflare and the edge too, so the
-    # edge's blocks on the Authentik API and admin pages apply to them.
+    # Only through the edge Gateway. Clients in the cluster reach
+    # factory-auth.jomcgi.dev through the edge Gateway's internal HTTPS
+    # listener (port 10443), so the edge's blocks on the Authentik API and
+    # admin pages apply to them without leaving the cluster.
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: edge

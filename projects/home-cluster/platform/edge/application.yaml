@@ -19,13 +19,17 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: edge
-  # authentik-secret-init writes the real OIDC client secrets.
+  # authentik-secret-init writes the real OIDC client secrets;
+  # factory-auth-trust-sync writes the internal CA bundle.
   ignoreDifferences:
     - kind: Secret
       name: edge-oidc-client
       jsonPointers: [/data]
     - kind: Secret
       name: grimoire-oidc-client
+      jsonPointers: [/data]
+    - kind: ConfigMap
+      name: factory-auth-internal-ca
       jsonPointers: [/data]
   syncPolicy:
     automated:

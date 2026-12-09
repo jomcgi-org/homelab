@@ -108,6 +108,8 @@ def _resources(connector_docs: list[dict]) -> list[dict]:
             continue
         for listener in doc["spec"]["listeners"]:
             allowed = listener["allowedRoutes"]["namespaces"]
+            if allowed["from"] == "Same":
+                continue
             (expression,) = allowed["selector"]["matchExpressions"]
             assert expression["key"] == "kubernetes.io/metadata.name"
             assert "edge" in expression["values"]

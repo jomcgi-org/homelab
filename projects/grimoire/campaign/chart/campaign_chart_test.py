@@ -30,14 +30,13 @@ def peer(labels, port):
     return frozenset(labels.items()), port
 
 
-EDGE = peer(
-    {
-        "k8s:io.kubernetes.pod.namespace": "edge",
-        "gateway.envoyproxy.io/owning-gateway-name": "edge",
-        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
-    },
-    "8080",
-)
+EDGE_LABELS = {
+    "k8s:io.kubernetes.pod.namespace": "edge",
+    "gateway.envoyproxy.io/owning-gateway-name": "edge",
+    "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+}
+EDGE = peer(EDGE_LABELS, "8080")
+EDGE_HTTPS = peer(EDGE_LABELS, "10443")
 DATABASE = peer(
     {"k8s:io.kubernetes.pod.namespace": "grimoire", "cnpg.io/cluster": "grimoire"},
     "5432",
@@ -55,24 +54,10 @@ ITSAPLAN = peer(
     },
     "3000",
 )
-# The issuer's public host. The API has no path to the Authentik pods.
+# The issuer's host. CoreDNS rewrites it to edge-proxy; the API reaches it
+# through the edge Gateway's internal HTTPS listener and has no direct path to
+# the Authentik pods or the internet.
 ISSUER_HOST = "factory-auth.jomcgi.dev"
-DNS = {
-    "toEndpoints": [
-        {
-            "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "kube-system",
-                "k8s:k8s-app": "kube-dns",
-            }
-        }
-    ],
-    "toPorts": [
-        {
-            "ports": [{"port": "53", "protocol": "ANY"}],
-            "rules": {"dns": [{"matchPattern": "*"}]},
-        }
-    ],
-}
 # The switches the Application sets (HOME-1841). Each worker that calls the
 # embedder or a model stays suspended, and so does fact extraction.
 RESUMED = {"grimoire-redact-transcripts"}
@@ -387,6 +372,39 @@ def test_the_verifier_only_reports():
     assert container["args"] == ["jobs", "grimoire-verify-entities", "--dry-run"]
 
 
+def test_the_api_trusts_the_internal_auth_ca_bundle():
+    docs = render()
+    pod = by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["SSL_CERT_FILE"] == "/run/factory-auth-ca/ca.crt"
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "factory-auth-ca"]
+    assert volume == {
+        "name": "factory-auth-ca",
+        "projected": {
+            "sources": [
+                {
+                    "clusterTrustBundle": {
+                        "name": "factory-auth-internal",
+                        "path": "ca.crt",
+                    }
+                }
+            ]
+        },
+    }
+    (mount,) = [m for m in container["volumeMounts"] if m["name"] == "factory-auth-ca"]
+    assert mount == {
+        "name": "factory-auth-ca",
+        "mountPath": "/run/factory-auth-ca",
+        "readOnly": True,
+    }
+    # Workers do not contact factory-auth and do not mount its CA.
+    for name in WORKERS:
+        cronjob = by_kind(docs, "CronJob")[name]
+        assert "factory-auth-internal" not in yaml.safe_dump(cronjob)
+        assert "SSL_CERT_FILE" not in yaml.safe_dump(cronjob)
+
+
 def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
     docs = render()
     policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
@@ -395,16 +413,7 @@ def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
     }
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert peers(policy["ingress"], "fromEndpoints") == {EDGE}
-    fqdn = [rule for rule in policy["egress"] if "toFQDNs" in rule]
-    assert fqdn == [
-        {
-            "toFQDNs": [{"matchName": ISSUER_HOST}],
-            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
-        }
-    ]
-    assert [rule for rule in policy["egress"] if rule == DNS] == [DNS]
-    rest = [rule for rule in policy["egress"] if rule not in (DNS, *fqdn)]
-    assert peers(rest, "toEndpoints") == {DATABASE, GARAGE}
+    assert peers(policy["egress"], "toEndpoints") == {DATABASE, GARAGE, EDGE_HTTPS}
 
 
 def test_feedback_filing_adds_the_itsaplan_api_and_its_key_only():
@@ -435,8 +444,12 @@ def test_feedback_filing_adds_the_itsaplan_api_and_its_key_only():
         "readOnly": True,
     }
     policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
-    rest = [rule for rule in policy["egress"] if rule != DNS and "toFQDNs" not in rule]
-    assert peers(rest, "toEndpoints") == {DATABASE, GARAGE, ITSAPLAN}
+    assert peers(policy["egress"], "toEndpoints") == {
+        DATABASE,
+        GARAGE,
+        EDGE_HTTPS,
+        ITSAPLAN,
+    }
     # The workers never reach itsaplan.
     for name in WORKERS:
         worker = by_kind(docs, "CiliumNetworkPolicy")[name]["spec"]
@@ -457,10 +470,7 @@ def test_each_worker_policy_admits_nothing_and_reaches_only_storage(name):
 def test_no_policy_widens_to_the_world():
     for name, policy in by_kind(render(), "CiliumNetworkPolicy").items():
         assert "annotations" not in policy["metadata"], name
-        spec = dict(policy["spec"])
-        # The API's one name: the issuer host (checked above).
-        spec["egress"] = [rule for rule in spec["egress"] if "toFQDNs" not in rule]
-        text = yaml.safe_dump(spec)
+        text = yaml.safe_dump(policy["spec"])
         for word in ("world", "toCIDR", "toEntities", "toFQDNs", "0.0.0.0"):
             assert word not in text, name
 

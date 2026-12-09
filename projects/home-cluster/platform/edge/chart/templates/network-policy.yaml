@@ -63,7 +63,7 @@ spec:
       gateway.envoyproxy.io/owning-gateway-name: edge
       gateway.envoyproxy.io/owning-gateway-namespace: {{ .Release.Namespace }}
   ingress:
-    # Only the tunnel's connectors reach the listener (port 80 maps to 10080).
+    # Only the tunnel's connectors reach the external listener (port 80 maps to 10080).
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: cfgate-system
@@ -73,18 +73,42 @@ spec:
         - ports:
             - port: "10080"
               protocol: TCP
-  egress:
-    - toEndpoints:
+    # In-cluster OIDC callers (including Envoy itself) reach the internal HTTPS
+    # listener for factory-auth.jomcgi.dev (port 443 maps to 10443).
+    - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s:k8s-app: kube-dns
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: {{ .Release.Namespace }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: argocd
+            app.kubernetes.io/name: argocd-server
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: grafana
+            app.kubernetes.io/name: grafana
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-itsaplan
+            app.kubernetes.io/component: api
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-broker
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.grimoire.service.namespace }}
+            app.kubernetes.io/name: {{ .Values.grimoire.service.name }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: home-assistant
+            app.kubernetes.io/name: home-assistant
       toPorts:
         - ports:
-            - port: "53"
-              protocol: ANY
-          rules:
-            dns:
-              - matchName: {{ .Values.authentik.hostname }}
+            - port: "10443"
+              protocol: TCP
+    # Host-networked k3s kube-apiserver on the 3 nodes fetches OIDC discovery/JWKS.
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - port: "10443"
+              protocol: TCP
+  egress:
     - toEndpoints:
         - matchLabels:
             control-plane: envoy-gateway
@@ -92,12 +116,15 @@ spec:
         - ports:
             - port: "18000"
               protocol: TCP
-    # The OIDC token endpoint, through Cloudflare like any client.
-    - toFQDNs:
-        - matchName: {{ .Values.authentik.hostname }}
+    # Internal OIDC token exchanges and JWKS fetches to our own auth-internal
+    # HTTPS listener (port 443 maps to 10443).
+    - toEndpoints:
+        - matchLabels:
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: {{ .Release.Namespace }}
       toPorts:
         - ports:
-            - port: "443"
+            - port: "10443"
               protocol: TCP
     # Route backends.
     - toEndpoints:
@@ -253,4 +280,24 @@ spec:
       toPorts:
         - ports:
             - port: "8080"
+              protocol: TCP
+---
+# The trust-sync Job reads the internal CA Secret and publishes it to the edge
+# ConfigMap and ClusterTrustBundle; it talks only to the Kubernetes API server.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-auth-trust-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-auth-trust-sync
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
               protocol: TCP

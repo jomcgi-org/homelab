@@ -60,6 +60,11 @@ spec:
           uri: {{ printf "%sjwks/" $issuer }}
           # Envoy Gateway's default. Set here so ArgoCD sees no drift.
           cacheDuration: 300s
+          backendRefs:
+            - group: ""
+              kind: Service
+              name: {{ .Values.proxy.serviceName }}
+              port: 443
   authorization:
     defaultAction: Deny
     rules:

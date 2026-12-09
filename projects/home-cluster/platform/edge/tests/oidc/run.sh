@@ -79,13 +79,14 @@ cleanup() {
 trap cleanup EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=issuer.edge.svc.cluster.local' \
 	-addext 'subjectAltName=DNS:issuer.edge.svc.cluster.local' -keyout "$tmp/key.pem" -out "$tmp/ca.pem" 2>/dev/null
-kubectl -n edge create configmap issuer-ca --from-file="$tmp/ca.pem"
+kubectl -n edge create secret tls factory-auth-internal-tls --cert="$tmp/ca.pem" --key="$tmp/key.pem"
+kubectl -n edge create configmap factory-auth-internal-ca --from-file=ca.crt="$tmp/ca.pem"
 for ns in "${fixture_namespaces[@]}"; do
 	kubectl -n "$ns" create secret generic fixture --from-file=issuer.py --from-file="$tmp/key.pem" --from-file="$tmp/ca.pem"
 	kubectl -n "$ns" apply -f fixture.yaml
 	kubectl -n "$ns" rollout status deploy/fixture
 done
-kubectl -n edge expose deployment fixture --name issuer --port 443 --target-port 8443
+kubectl -n edge expose deployment fixture --name issuer --port 80 --target-port 8080
 kubectl -n kagent expose deployment fixture --name kagent-ui --port 8080
 kubectl -n t3 expose deployment fixture --name t3-relay --port 8080
 kubectl -n t3 apply -f "$projects/home-cluster/platform/t3/resources/reference-grant.yaml"
@@ -147,37 +148,14 @@ kubectl apply -f "$projects/home-cluster/platform/grafana/resources/route.yaml"
 kubectl apply -f "$projects/home-cluster/platform/grafana/resources/runbooks-route.yaml"
 
 templates=()
-for template in gateway security-policy kagent-route t3-route artifact-route notes-route oidc-client-secret oidc-sentinel; do
+for template in gateway security-policy authentik-route backend-tls-policy kagent-route t3-route artifact-route notes-route oidc-client-secret oidc-sentinel; do
 	templates+=(-s "templates/$template.yaml")
 done
-# Install the test CA in the initial proxy revision. A later patch can roll
-# the pod out from under the service port-forward during the session tests.
+templates+=(--set authentik.service.name=issuer --set authentik.service.namespace=edge --set authentik.service.port=80)
+# Exercise the production auth-internal HTTPS listener and BackendTLSPolicy path
+# against the fixture issuer Service.
 helm template edge "$chart" -n edge --set authentik.hostname=issuer.edge.svc.cluster.local "${templates[@]}" >"$tmp/edge.yaml"
-cat >"$tmp/kustomization.yaml" <<'YAML'
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - edge.yaml
-patches:
-  - target:
-      group: gateway.envoyproxy.io
-      kind: EnvoyProxy
-      name: edge
-    patch: |-
-      - op: add
-        path: /spec/provider/kubernetes/envoyDeployment/pod/volumes
-        value:
-          - name: ca
-            configMap:
-              name: issuer-ca
-      - op: add
-        path: /spec/provider/kubernetes/envoyDeployment/container/volumeMounts
-        value:
-          - name: ca
-            mountPath: /etc/ssl/certs/ca-certificates.crt
-            subPath: ca.pem
-YAML
-kubectl apply -k "$tmp"
+kubectl apply -f "$tmp/edge.yaml"
 kubectl -n edge wait gateway/edge --for=condition=Programmed --timeout=180s
 kubectl -n edge rollout status deployment -l gateway.envoyproxy.io/owning-gateway-name=edge
 kubectl -n edge port-forward svc/edge-proxy 18080:80 >"$tmp/forward.log" 2>&1 &

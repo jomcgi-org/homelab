@@ -136,6 +136,33 @@ def test_factory_hostname_and_oidc():
     assert oidc["clientSecret"] == "$argocd-authentik-oidc:client-secret"
 
 
+def test_server_mounts_factory_auth_internal_ca(resources):
+    pod_spec = resources["Deployment", "argocd-server"]["spec"]["template"]["spec"]
+    server = next(c for c in pod_spec["containers"] if c["name"] == "server")
+    assert {
+        "name": "SSL_CERT_FILE",
+        "value": "/etc/ssl/factory-auth-ca/ca.crt",
+    } in server["env"]
+    assert {
+        "name": "factory-auth-ca",
+        "mountPath": "/etc/ssl/factory-auth-ca",
+        "readOnly": True,
+    } in server["volumeMounts"]
+    assert {
+        "name": "factory-auth-ca",
+        "projected": {
+            "sources": [
+                {
+                    "clusterTrustBundle": {
+                        "name": "factory-auth-internal",
+                        "path": "ca.crt",
+                    }
+                }
+            ]
+        },
+    } in pod_spec["volumes"]
+
+
 def test_factory_admin_groups():
     values = yaml.safe_load(Path(__file__).with_name("values-factory.yaml").read_text())
     policy = values["argo-cd"]["configs"]["rbac"]["policy.csv"]

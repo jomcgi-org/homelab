@@ -57,13 +57,18 @@ def test_oidc_refreshes_tokens_and_answers_fetches_with_401():
     }
 
 
+EDGE_PROXY_REF = [{"group": "", "kind": "Service", "name": "edge-proxy", "port": 443}]
+
+
 def test_the_controller_discovers_nothing():
-    # The controller has no internet egress, so every endpoint is listed.
+    # The controller has no internet egress, so every endpoint is listed, and
+    # Envoy reaches the token endpoint in-cluster through edge-proxy.
     assert grimoire_policy()["spec"]["oidc"]["provider"] == {
         "issuer": ISSUER,
         "authorizationEndpoint": "https://factory-auth.jomcgi.dev/application/o/authorize/",
         "tokenEndpoint": "https://factory-auth.jomcgi.dev/application/o/token/",
         "endSessionEndpoint": ISSUER + "end-session/",
+        "backendRefs": EDGE_PROXY_REF,
     }
 
 
@@ -77,5 +82,6 @@ def test_the_policy_and_the_api_trust_the_same_issuer_and_audience():
     assert provider["issuer"] == values["issuer"]
     assert provider["audiences"] == [values["clientID"]]
     assert provider["remoteJWKS"]["uri"] == values["jwksUri"]
+    assert provider["remoteJWKS"]["backendRefs"] == EDGE_PROXY_REF
     assert values["jwksUri"] == ISSUER + "jwks/"
     assert values["origin"] == "https://factory-auth.jomcgi.dev"

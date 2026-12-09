@@ -4,3 +4,19 @@ kind: Kustomization
 resources:
   - limit-range.yaml
   - coredns.yaml
+  - coredns-custom.yaml
+
+replacements:
+  - source:
+      kind: ConfigMap
+      name: coredns-custom
+      fieldPath: metadata.annotations.[factory.jomcgi.dev/service-domain]
+    targets:
+      - select:
+          kind: ConfigMap
+          name: coredns-custom
+        fieldPaths:
+          - data.[factory-auth.override]
+        options:
+          delimiter: "edge."
+          index: 1

@@ -709,6 +709,23 @@ def test_broker_runs_one_replica_from_its_config() -> None:
         "caFile": "/run/substrate-servicedns/trust-bundle.pem",
         "allowedAtespaces": ["factory-r-homelab"],
     }
+    assert config["adminJwt"] == {
+        "caFile": "/run/factory-auth-ca/ca.crt",
+    }
+    assert {
+        "name": "factory-auth-ca",
+        "mountPath": "/run/factory-auth-ca",
+        "readOnly": True,
+    } in container["volumeMounts"]
+    auth_ca = next(v for v in pod["volumes"] if v["name"] == "factory-auth-ca")
+    assert auth_ca["projected"]["sources"] == [
+        {
+            "clusterTrustBundle": {
+                "name": "factory-auth-internal",
+                "path": "ca.crt",
+            }
+        }
+    ]
     assert config["bindings"] == [
         {
             "name": "homelab",
@@ -1074,8 +1091,19 @@ def test_broker_policy() -> None:
             "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
         },
         {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        ns: "edge",
+                        "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
+        },
+        {
             "toFQDNs": [
-                {"matchName": "factory-auth.jomcgi.dev"},
                 {"matchName": "auth.openai.com"},
                 {"matchName": "chatgpt.com"},
                 {"matchName": "api.github.com"},
@@ -2791,6 +2819,14 @@ def test_codex_admin_route_follows_broker_chart(flag):
             "group": "gateway.networking.k8s.io",
             "kind": "HTTPRoute",
             "name": "codex-admin",
+        }
+    ]
+    assert policy["oidc"]["provider"]["backendRefs"] == [
+        {
+            "group": "",
+            "kind": "Service",
+            "name": "edge-proxy",
+            "port": 443,
         }
     ]
     assert policy["oidc"]["forwardAccessToken"]

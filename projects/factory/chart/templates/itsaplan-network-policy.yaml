@@ -13,7 +13,6 @@ rules in theirs.
 {{- $name := include "factory.itsaplanName" . }}
 {{- $edge := dict "k8s:io.kubernetes.pod.namespace" $np.edge.namespace }}
 {{- $edge = merge $edge $np.edge.matchLabels }}
-{{- $issuer := (urlParse $i.oidc.discoveryUrl).host }}
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -108,14 +107,14 @@ spec:
             - port: {{ $i.s3.port | quote }}
               protocol: TCP
     {{- end }}
-    # The OIDC provider's discovery, keys and token endpoints, by its public
-    # name. It resolves to Cloudflare's anycast addresses, so this admits any
-    # site Cloudflare serves there.
-    - toFQDNs:
-        - matchName: {{ $issuer }}
+    # The OIDC provider's discovery, keys and token endpoints, served
+    # internally through the edge proxy.
+    - toEndpoints:
+        - matchLabels:
+            {{- toYaml $edge | nindent 12 }}
       toPorts:
         - ports:
-            - port: "443"
+            - port: "10443"
               protocol: TCP
 ---
 apiVersion: cilium.io/v2

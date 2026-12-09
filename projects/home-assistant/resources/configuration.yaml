@@ -41,6 +41,8 @@ auth_oidc:
   client_id: factory-home-assistant
   discovery_url: https://factory-auth.jomcgi.dev/application/o/factory-home-assistant/.well-known/openid-configuration
   display_name: Authentik
+  network:
+    tls_ca_path: /run/factory-auth-ca/ca.crt
   roles:
     admin: authentik Admins
     user: household

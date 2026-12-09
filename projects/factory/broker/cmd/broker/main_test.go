@@ -23,8 +23,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
-
 	"github.com/jomcgi/homelab/projects/factory/broker/config"
 	"github.com/jomcgi/homelab/projects/factory/broker/internal/fakes"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
@@ -557,12 +555,21 @@ func TestCommentMinterHoldsOnlyCommentPermissions(t *testing.T) {
 }
 
 func TestBrowserAdmin(t *testing.T) {
-	d, cfg := testDeps(t)
 	idp := fakes.NewIdP(t)
 	key := fakes.NewRSASigner(t, "admin")
 	idp.Publish(key)
-	var err error
-	d.adminVerifier, err = actorjwt.New(actorjwt.Options{Issuer: idp.URL, Audience: "factory-edge", HTTPClient: idp.Client()})
+	caFile := filepath.Join(t.TempDir(), "admin-ca.pem")
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw})
+	if err := os.WriteFile(caFile, ca, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults()
+	cfg.Namespace = "factory"
+	cfg.ActorJWT.Issuer = idp.URL
+	cfg.AdminJWT.Issuer = idp.URL
+	cfg.AdminJWT.CAFile = caFile
+	cfg.TokenReview.AdminSubjects = []string{"system:serviceaccount:factory:admin"}
+	d, err := build(context.Background(), cfg, fake.NewSimpleClientset(), quota.NewStore(), metrics.New(), slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

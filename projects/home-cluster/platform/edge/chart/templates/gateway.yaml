@@ -100,9 +100,27 @@ spec:
               - key: kubernetes.io/metadata.name
                 operator: In
                 values: {{- toYaml .Values.routeNamespaces | nindent 18 }}
+    # Internal HTTPS listener for in-cluster OIDC callers (including Envoy
+    # itself), avoiding Cloudflare hairpinning.
+    - name: auth-internal
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.authentik.hostname }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: factory-auth-internal-tls
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Same
 ---
 # Client IP for Envoy is Cloudflare's CF-Connecting-IP, which Cloudflare sets
-# on every request it proxies; the tunnel is the only way in.
+# on every request it proxies; scoped to the external tunnel listener only.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
 metadata:
@@ -113,6 +131,7 @@ spec:
     - group: gateway.networking.k8s.io
       kind: Gateway
       name: edge
+      sectionName: http
   clientIPDetection:
     customHeader:
       name: CF-Connecting-IP

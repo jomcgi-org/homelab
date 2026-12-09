@@ -1,0 +1,13 @@
+# Rewrite factory-auth.jomcgi.dev to the edge proxy Service so in-cluster OIDC
+# callers reach the internal HTTPS listener directly instead of hairpinning
+# through Cloudflare. kustomization.yaml substitutes SERVICE_DOMAIN from the
+# annotation below at render time.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+  annotations:
+    factory.jomcgi.dev/service-domain: svc.cluster.local
+data:
+  factory-auth.override: "rewrite name exact factory-auth.jomcgi.dev edge-proxy.edge.SERVICE_DOMAIN\n"
