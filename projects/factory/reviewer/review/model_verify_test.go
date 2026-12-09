@@ -53,6 +53,12 @@ func modelEngine(t *testing.T, url string) *Engine {
 		shaA + ":projects/factory/connector/specs/work_item_writer.tla": "---- MODULE work_item_writer ----\n====\n",
 		shaA + ":projects/factory/connector/specs/work_item_writer.cfg": "INIT Init\n",
 	}
+	for path, content := range h.gh.headFiles {
+		if !strings.HasPrefix(path, shaA+":") {
+			continue
+		}
+		h.gh.headFiles[strings.Replace(path, shaA, shaB, 1)] = content
+	}
 	h.cfg.ModelChecks = true
 	h.cfg.modelVerifierURL = url
 	return h.engine()
@@ -156,6 +162,44 @@ func TestModelVerifierQueuesConcurrentReviews(t *testing.T) {
 	miss := modelRun{Head: shaB, Mode: "check", Config: "work_item_writer.cfg"}
 	if _, err := e.verifyModelRuns(t.Context(), &e.cfg.Bindings[0], shaB, []modelRun{miss}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("a review that never reached the checker verified its runs")
+	}
+}
+
+// Scale the wait in this integration test so CI need not hold a slot for minutes.
+func TestCheckerWaitsForDifferentHead(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	url, admitted := modelSidecar(t, 0, func(run modelRun) (int, modelRun) {
+		if run.Head == shaA {
+			close(entered)
+			<-release
+		}
+		run.Status = "complete"
+		return http.StatusOK, run
+	})
+	e := modelEngine(t, url)
+	if e.modelQueueTimeout <= 2*modelCheckTimeout {
+		t.Fatal("queue deadline must cover sidecar admission and execution")
+	}
+	verify := func(head string) error {
+		_, err := e.verifyModelRuns(t.Context(), &e.cfg.Bindings[0], head, []modelRun{{Head: head, Mode: "check", Config: "work_item_writer.cfg"}})
+		return err
+	}
+	first := make(chan error, 1)
+	go func() { first <- verify(shaA) }()
+	select {
+	case <-entered:
+	case err := <-first:
+		t.Fatalf("first head failed before admission: %v", err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { close(release) })
+	if err := verify(shaB); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if admitted.Load() != 2 {
+		t.Fatalf("admitted %d checks, want both heads", admitted.Load())
 	}
 }
 

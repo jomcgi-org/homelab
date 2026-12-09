@@ -555,8 +555,9 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
 		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{}, starved: map[string]map[int]starvedHead{},
-		modelSlot:         make(chan struct{}, 1),
-		modelQueueTimeout: time.Minute,
+		modelSlot: make(chan struct{}, 1),
+		// Allow a busy sidecar its admission window plus a full execution.
+		modelQueueTimeout: 2*modelCheckTimeout + time.Minute,
 		receipts:          make(map[[3]string]modelRun),
 	}
 }
@@ -4405,7 +4406,7 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8097"
 	}
-	client := http.Client{Timeout: 1225 * time.Second}
+	client := http.Client{Timeout: modelCheckTimeout}
 	cache := map[string][]byte{}
 	verified := make([]modelRun, 0, len(runs))
 	for _, run := range runs {
@@ -4497,10 +4498,12 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 	return verified, nil
 }
 
+const modelCheckTimeout = 1225 * time.Second
+
 // Busy replies have no checker process. Retry admission for up to one large
 // run, giving each admitted request its own full execution deadline.
 func requestModelCheck(ctx context.Context, client *http.Client, endpoint string, payload []byte) (*http.Response, error) {
-	until := time.Now().Add(1225 * time.Second)
+	until := time.Now().Add(modelCheckTimeout)
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err != nil {
