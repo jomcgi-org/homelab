@@ -66,7 +66,6 @@ type (
 				Operation struct {
 					Info []struct{ Name, Value string }
 				}
-				RetryCount int
 				Phase      string
 				StartedAt  time.Time
 				SyncResult struct {
@@ -217,13 +216,17 @@ func checkedSync(path, rev string, a application) (string, error) {
 	return string(body), err
 }
 
-func eligible(a application, rev string) bool {
-	state := a.Status.OperationState
-	if a.Spec.Project != "default" || len(a.Spec.Sources) != 0 || a.Operation == nil || a.revision() != rev || rev == "" || state.Phase != "Running" || state.StartedAt.IsZero() || (state.RetryCount < 3 && time.Since(state.StartedAt) < time.Hour) {
+func (a application) staleRunning(rev string) bool {
+	if a.Operation == nil || rev == "" || a.Status.OperationState.Phase != "Running" {
 		return false
 	}
 	var op struct{ Sync *struct{ Revision string } }
-	if json.Unmarshal(*a.Operation, &op) != nil || op.Sync == nil || op.Sync.Revision == "" || op.Sync.Revision == rev {
+	return json.Unmarshal(*a.Operation, &op) == nil && op.Sync != nil && op.Sync.Revision != "" && op.Sync.Revision != rev
+}
+
+func eligible(a application, rev string) bool {
+	state := a.Status.OperationState
+	if a.Spec.Project != "default" || len(a.Spec.Sources) != 0 || a.revision() != rev || !a.staleRunning(rev) || state.StartedAt.IsZero() || time.Since(state.StartedAt) < time.Hour {
 		return false
 	}
 	for _, r := range state.SyncResult.Resources {
@@ -339,6 +342,10 @@ func cycle(d database, pathOnDisk string) error {
 			rev := a.revision()
 			old := h.Budgets[rev]
 			h.GaveUp = old.Tries >= 3 && !(rev == h.PendingRevision && time.Now().Before(h.ObserveUntil))
+			start := a.Status.OperationState.StartedAt
+			if old.Tries > 0 && a.staleRunning(rev) && !start.IsZero() && time.Since(start) < time.Hour {
+				break
+			}
 			b, ok := reserve(old, time.Now())
 			if !ok {
 				break

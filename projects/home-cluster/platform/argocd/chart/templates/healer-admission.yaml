@@ -33,7 +33,7 @@ spec:
         object.operation.sync.revision == oldObject.status.sync.revision
       message: "Resolved target differs from the healer's reserved revision."
     - expression: >-
-        object.spec.project == 'default' && request.name in ['grafana', 'sync-healer-test'] &&
+        object.spec.project == 'default' && request.name in ['grafana', 'jomcgi-site-dev', 'sync-healer-test'] &&
         (!has(object.operation.sync.prune) || !object.operation.sync.prune)
       message: "Only non-pruning healer operations on enrolled Applications are permitted."
     - expression: >-

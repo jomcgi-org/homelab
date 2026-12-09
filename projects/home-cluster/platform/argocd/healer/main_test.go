@@ -287,10 +287,6 @@ func TestTerminationGuard(t *testing.T) {
 	if eligible(young, "abc") {
 		t.Fatal("young operation eligible")
 	}
-	young.Status.OperationState.RetryCount = 3
-	if !eligible(young, "abc") {
-		t.Fatal("third retry did not qualify a stale operation")
-	}
 }
 
 func TestUnsafeApplicationOptions(t *testing.T) {
@@ -352,4 +348,33 @@ func TestRunningReplacementWithheld(t *testing.T) {
 		}
 	}
 	client.Transport = nil
+}
+
+func TestYoungStaleOperationPreservesReplacementBudget(t *testing.T) {
+	a, _ := stuck(time.Now().Add(-20 * time.Minute))
+	a.Metadata.Name = "jomcgi-site-dev"
+	a.Status.Health.Status = "Degraded"
+	db := database{a.Metadata.Name: &history{Budgets: map[string]budget{"abc": {Tries: 1}}}}
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		body := `{"status":"success","data":{"result":[{"metric":{"name":"jomcgi-site-dev"}}]}}`
+		switch r.URL.Path {
+		case "/api/v1/query":
+		case "/api/v1/applications":
+			b, err := json.Marshal(map[string][]application{"items": {a}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = string(b)
+		default:
+			t.Fatal("premature replacement", r.Method, r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	defer func() { client.Transport = nil }()
+	if err := cycle(db, t.TempDir()+"/budget.json"); err != nil {
+		t.Fatal(err)
+	}
+	if got := db[a.Metadata.Name].Budgets["abc"].Tries; got != 1 {
+		t.Fatal("attempts charged", got)
+	}
 }
