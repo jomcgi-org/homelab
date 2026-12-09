@@ -348,6 +348,9 @@ func TestGuardSessionSweepRetriesUntilConfirmed(t *testing.T) {
 	if err := v.e.TrackGuardSession(v.ctx, request, agent, "", true); err != nil {
 		t.Fatal(err)
 	}
+	if err := v.e.CheckGuardCleanup(v.ctx); err == nil {
+		t.Fatal("verification allowed with an unresolved create before SetGuardRef")
+	}
 	// The server committed the create, but its response never reached the writer.
 	session, err := v.kg.CreateSession(v.ctx, agent, request)
 	if err != nil {
@@ -361,6 +364,9 @@ func TestGuardSessionSweepRetriesUntilConfirmed(t *testing.T) {
 			t.Fatal(err)
 		}
 		v.sweep()
+		if err := v.e.CheckGuardCleanup(v.ctx); (err != nil) != (want != 0) {
+			t.Fatalf("cleanup gate with %d obligations: %v", want, err)
+		}
 		var got int
 		if err := v.st.DB.QueryRow("SELECT count(*) FROM factory_private.guard_probe_cleanup WHERE session_id=$1", id).Scan(&got); err != nil || got != want {
 			t.Fatalf("pending=%d want %d, err=%v", got, want, err)
@@ -389,7 +395,7 @@ func TestGuardRefFailureRetainsSessionForNextSweep(t *testing.T) {
 	if err := v.e.SetGuardRef(v.ctx, request, "revision", "tip"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.e.CheckGuardCleanup(v.ctx, "revision"); err == nil {
+	if err := v.e.CheckGuardCleanup(v.ctx); err == nil {
 		t.Fatal("verification allowed before cleanup")
 	}
 	v.e.RecoverGuardRef = func(_ context.Context, c dispatch.GuardCleanup) (dispatch.GuardProgress, error) {
@@ -409,11 +415,36 @@ func TestGuardRefFailureRetainsSessionForNextSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 		v.sweep()
-		if err := v.e.CheckGuardCleanup(v.ctx, "revision"); (err != nil) != (sweep < 2) {
+		if err := v.e.CheckGuardCleanup(v.ctx); (err != nil) != (sweep < 2) {
 			t.Fatalf("verification gate after sweep %d: %v", sweep, err)
 		}
 		if got := len(v.kg.Deleted()); got != want {
 			t.Fatalf("deleted %d sessions, want %d", got, want)
 		}
+	}
+}
+
+func TestGuardCleanupWaitsForEveryRollout(t *testing.T) {
+	v := newDeliveryEnv(t)
+	agent := kagent.AgentRef{Namespace: "factory-r-homelab", Name: "shared"}
+	for _, rev := range []string{"older", "newer"} {
+		if err := v.e.TrackGuardSession(v.ctx, rev, agent, rev, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.e.SetGuardRef(v.ctx, rev, rev, "tip"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := v.e.TrackGuardSession(v.ctx, "newer", agent, "newer", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.CheckGuardCleanup(v.ctx); err == nil {
+		t.Fatal("newer rollout cleared the gate with an older ref pending")
+	}
+	if err := v.e.TrackGuardSession(v.ctx, "older", agent, "older", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.CheckGuardCleanup(v.ctx); err != nil {
+		t.Fatal(err)
 	}
 }
