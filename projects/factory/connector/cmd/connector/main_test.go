@@ -8,7 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/config"
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
+	"github.com/jomcgi/homelab/projects/factory/connector/notify"
+	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -56,5 +60,37 @@ func TestWriterLossStartsAnotherSession(t *testing.T) {
 	}
 	if calls != 2 || err != fatal {
 		t.Fatalf("writer ran %d times and returned %v", calls, err)
+	}
+}
+
+func TestNotifyOnlyTriageDigestCutover(t *testing.T) {
+	for _, schedule := range []string{"", "triage", "delivery-retrospective"} {
+		t.Run("schedule="+schedule, func(t *testing.T) {
+			cfg := &config.Config{NotifyURL: "http://notify"}
+			if schedule != "" {
+				cfg.File.PlannerSchedules = []planner.Schedule{{Name: schedule}}
+			}
+			eng := dispatch.New(dispatch.Config{PlannerSchedules: cfg.File.PlannerSchedules}, nil, nil, nil, nil, nil, nil, nil)
+			sendErr := errors.New("retry")
+			configureTriageDigest(eng, cfg, nil, func(_ context.Context, level string, text notify.Text) error {
+				want := notify.Text{Key: "triage-digest/2026-12-04", Title: "Scheduled agent digest", Status: "succeeded", Count: 9999, Link: "https://factory-plan.jomcgi.dev/issue/42"}
+				if level != "info" || text != want {
+					t.Fatalf("unexpected %s digest %+v", level, text)
+				}
+				return sendErr
+			})
+			if schedule == "delivery-retrospective" {
+				if eng.NotifyTriageDigest != nil {
+					t.Fatal("legacy digest still enabled after cutover")
+				}
+				return
+			}
+			if eng.NotifyTriageDigest == nil {
+				t.Fatal("missing notify-only digest")
+			}
+			if err := eng.NotifyTriageDigest(context.Background(), dispatch.TriageDigest{Day: "2026-12-04", IssueID: 42, Changes: 10000}); err != sendErr {
+				t.Fatalf("send error = %v", err)
+			}
+		})
 	}
 }

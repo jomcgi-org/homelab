@@ -345,6 +345,26 @@ func (c digestCursor) deliver(ctx context.Context, day string, msgs []string, po
 	return nil
 }
 
+func configureTriageDigest(eng *dispatch.Engine, cfg *config.Config, posted digestCursor, send func(context.Context, string, notify.Text) error) {
+	if cfg.TriageDigestWebhookFile != "" {
+		webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
+		eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+			return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
+		}
+		return
+	}
+	if cfg.NotifyURL == "" || eng.HasDeliveryRetrospective() {
+		return
+	}
+	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
+		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
+		if d.IssueID > 0 {
+			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
+		}
+		return send(ctx, "info", text)
+	}
+}
+
 func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *store.Store, m *metrics.Metrics, githubRequests *prometheus.CounterVec, dispatchMetrics *atomic.Pointer[dispatch.Engine], posted digestCursor, ready *readiness, cluster func() (*rest.Config, error)) error {
 	githubWakeups := os.Getenv("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true"
 	keys := cfg.File.KeyFiles()
@@ -525,12 +545,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			return notifier.Notify(ctx, "info", notify.Text{KeyDate: d.StartedAt, Key: "triage-run/" + d.Run, Title: "Scheduled agent digest", Triage: &notify.TriageCounts{Cards: d.Cards, Unresolved: d.Unresolved, Done: d.Done, Refused: d.Refused, Observe: d.Held, PRs: d.PRs, Applied: d.Applied, Rejected: d.Rejected}})
 		}
 	}
-	if cfg.TriageDigestWebhookFile != "" {
-		webhook := notify.Webhook{File: cfg.TriageDigestWebhookFile}
-		eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-			return posted.deliver(ctx, d.Day, d.DiscordMessages(), webhook.Post)
-		}
-	}
+	configureTriageDigest(eng, cfg, posted, notifier.Notify)
 	if cfg.NotifyURL != "" {
 		eng.NotifyDelivery = func(ctx context.Context, day string, report notify.Delivery) error {
 			return notifier.Notify(ctx, "info", notify.Text{Key: "delivery/" + day, Title: "Daily delivery", Delivery: &report})
