@@ -477,6 +477,46 @@ def test_unstamped_history_and_summary_are_excluded(world, client, monkeypatch):
     assert "LEGACY" not in str(captured[0])
 
 
+def test_opening_cache_misses_after_grant_withdrawal(world, client, monkeypatch):
+    captured = []
+    passages = [
+        RetrievedPassage("chunk-a", "Book: Goblins", "goblin lore", "chunk", 0.9)
+    ]
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve(passages))
+
+    def opening_reply():
+        sid = _open(client, world, "player_a")
+        response = _message(client, world, "player_a", sid, "goblins?")
+        assert response.status_code == 200
+        return "".join(
+            frame["data"]["text"]
+            for frame in _parse_sse(response.text)
+            if frame["type"] == "token"
+        )
+
+    monkeypatch.setattr(
+        inference, "stream_chat", _fake_stream(captured, "first answer")
+    )
+    assert opening_reply() == "first answer"
+    monkeypatch.setattr(
+        inference, "stream_chat", _fake_stream(captured, "fresh answer")
+    )
+    assert opening_reply() == "first answer"
+    assert len(captured) == 1
+
+    grant = world.session.exec(
+        select(KnowledgeGrant).where(
+            KnowledgeGrant.entity_id == world.rows["full_a"].id
+        )
+    ).one()
+    world.session.delete(grant)
+    world.session.commit()
+
+    assert opening_reply() == "fresh answer"
+    assert len(captured) == 2
+    assert captured[0] == captured[1]
+
+
 def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
     passages = [
         RetrievedPassage("chunk-a", "Book: Goblins", "goblin lore", "chunk", 0.9)
