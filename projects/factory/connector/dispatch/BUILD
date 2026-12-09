@@ -78,6 +78,7 @@ go_test(
     srcs = [
         "activation_test.go",
         "admission_activation_test.go",
+        "admission_deadline_test.go",
         "admission_order_test.go",
         "admission_replay_test.go",
         "admission_test.go",
