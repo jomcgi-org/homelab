@@ -20,7 +20,7 @@
     seven-day call and lesson counts, IDs of the lessons it supersedes (an
     empty list if none), and the exact prompt text to insert or replace.
     Start the body with one JSON line of the form {"calls":5,"lessonIds":[]}.
-    Use the actual seven-day call count and distinct supporting lesson IDs for
+    Use the actual seven-day call count and distinct supporting lesson document_id values for
     the same pattern. Put the proposal details on the following lines.
     Never edit the prompt directly or invalidate lessons.
   issueTitle: Improve Mandoline usage guidance

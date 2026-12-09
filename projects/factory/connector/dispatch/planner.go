@@ -105,7 +105,11 @@ func (e *Engine) preparePlannerResult(ctx context.Context) error {
 				res.Reasons = map[planner.RejectionReason]int{planner.RejectInvalidAudit: 1}
 			}
 		} else if schedule == "tool-guidance" {
-			res, parseErr = planner.ParseGuidanceDetailed([]byte(message), namespace)
+			lessons, err := e.guidanceLessonIDs(ctx, run)
+			if err != nil {
+				return err
+			}
+			res, parseErr = planner.ParseGuidanceDetailed([]byte(message), namespace, lessons)
 		} else if e.plannerSchedule(schedule).ReproGate {
 			res, parseErr = planner.ParseGatedDetailed([]byte(message), namespace)
 		} else if fixes {
@@ -720,4 +724,27 @@ func coderDelegate(assignees []itsaplan.Assignee) string {
 		}
 	}
 	return ""
+}
+
+// guidanceLessonIDs uses retain receipts for the seven days ending at admission.
+func (e *Engine) guidanceLessonIDs(ctx context.Context, run string) (map[string]bool, error) {
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT item->>'document_id'
+ FROM planner_run r JOIN outbox o ON o.delivered_at BETWEEN r.started_at - interval '168 hours' AND r.started_at
+ CROSS JOIN LATERAL jsonb_array_elements(o.payload->'items') item
+ WHERE r.run_id=$1 AND o.kind='retain' AND starts_with(o.dedupe_key, 'retain/tool-usage/')
+ AND item->'tags' @> '["kind:tool-usage","tool:mandoline","trust:checked"]'::jsonb
+ AND item->>'document_id' IS NOT NULL`, run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
 }

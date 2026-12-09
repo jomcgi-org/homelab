@@ -261,11 +261,23 @@ func TestGuidanceThresholdBeforeFiling(t *testing.T) {
 		{`{"calls":4,"lessonIds":["a","b"]}`, 0},
 		{`{"calls":0,"lessonIds":["a","a","b"]}`, 0},
 		{`{"calls":5,"lessonIds":[]}`, 1},
+		{`{"calls":0,"lessonIds":["a","b","missing"]}`, 0},
+		{`{"calls":0,"lessonIds":["a","b","stale"]}`, 0},
+		{`{"calls":0,"lessonIds":["a","b","other-tool"]}`, 0},
 		{`{"calls":0,"lessonIds":["a","b","c"]}`, 1},
 	} {
 		t.Run(tc.summary, func(t *testing.T) {
 			v := namedPlannerFixture(t, "tool-guidance")
-			_, err := v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'"quoted"',to_json($1::text)::text) WHERE run_id='r'`, tc.summary+"\nReplace the scoped find example.")
+			_, err := v.st.DB.Exec(`INSERT INTO outbox(kind,dedupe_key,payload,delivered_at)
+ SELECT 'retain', 'retain/tool-usage/' || id,
+ jsonb_build_object('items',jsonb_build_array(jsonb_build_object('document_id',id,
+ 'tags',jsonb_build_array('kind:tool-usage','trust:checked',CASE WHEN id='other-tool' THEN 'tool:git' ELSE 'tool:mandoline' END)))),
+ started_at - CASE WHEN id='stale' THEN interval '8 days' ELSE interval '1 day' END
+ FROM planner_run CROSS JOIN unnest(ARRAY['a','b','c','stale','other-tool']) AS ids(id) WHERE run_id='r'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = v.st.DB.Exec(`UPDATE planner_run SET final_message=replace(final_message,'"quoted"',to_json($1::text)::text) WHERE run_id='r'`, tc.summary+"\nReplace the scoped find example.")
 			if err != nil {
 				t.Fatal(err)
 			}
