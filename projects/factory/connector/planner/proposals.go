@@ -142,19 +142,19 @@ func ParseDetailed(message []byte, namespace string) (ParseResult, error) {
 }
 
 // ParseGuidance checks the evidence summary before a proposal can be reserved.
-func ParseGuidance(message []byte, namespace string) ([]Proposal, int, error) {
-	res, err := ParseGuidanceDetailed(message, namespace)
+func ParseGuidance(message []byte, namespace string, lessons map[string]bool) ([]Proposal, int, error) {
+	res, err := ParseGuidanceDetailed(message, namespace, lessons)
 	return res.Proposals, res.Dropped, err
 }
 
 // ParseGuidanceDetailed is ParseGuidance with structured rejection reasons.
-func ParseGuidanceDetailed(message []byte, namespace string) (ParseResult, error) {
+func ParseGuidanceDetailed(message []byte, namespace string, lessons map[string]bool) (ParseResult, error) {
 	res, err := ParseDetailed(message, namespace)
 	if err != nil {
 		return res, err
 	}
 	res.Proposals = slices.DeleteFunc(res.Proposals, func(p Proposal) bool {
-		if guidanceThreshold(p.Body) {
+		if guidanceThreshold(p.Body, lessons) {
 			return false
 		}
 		res.Dropped++
@@ -164,7 +164,7 @@ func ParseGuidanceDetailed(message []byte, namespace string) (ParseResult, error
 	return res, nil
 }
 
-func guidanceThreshold(body string) bool {
+func guidanceThreshold(body string, lessons map[string]bool) bool {
 	summary, edit, ok := strings.Cut(body, "\n")
 	var counts struct {
 		Calls     *uint64  `json:"calls"`
@@ -175,7 +175,7 @@ func guidanceThreshold(body string) bool {
 	}
 	seen := map[string]bool{}
 	for _, id := range counts.LessonIDs {
-		if strings.TrimSpace(id) != id || id == "" || seen[id] {
+		if strings.TrimSpace(id) != id || id == "" || seen[id] || !lessons[id] {
 			return false
 		}
 		seen[id] = true
