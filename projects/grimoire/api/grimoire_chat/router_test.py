@@ -285,6 +285,24 @@ def test_same_followup_uses_each_sessions_history(world, client, monkeypatch):
     }
 
 
+def test_summary_without_transcript_bypasses_opening_cache(world, client, monkeypatch):
+    captured = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    question = "What about him?"
+    opening = _open(client, world, "dm")
+    assert _message(client, world, "dm", opening, question).status_code == 200
+
+    session_id = _open(client, world, "dm")
+    session = world.session.get(ChatSession, session_id)
+    summary = "The party met the bard."
+    session.rolling_summary = summary
+    world.session.commit()
+    assert _message(client, world, "dm", session_id, question).status_code == 200
+    assert len(captured) == 2
+    assert any(summary in m["content"] for m in captured[1] if m["role"] == "system")
+
+
 def test_opening_turn_ignores_legacy_cache_entry(world, client, monkeypatch):
     monkeypatch.setattr(inference, "stream_chat", _fake_stream())
     monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
