@@ -182,12 +182,12 @@ flowchart LR
   10 minutes. The budget is on the StatefulSet's volume, so a restart
   keeps it. A new revision gets a new budget.
 - **Termination scope:** in stock Argo CD, `sync` also lets the account
-  terminate an operation on either enrolled Application. See the
+  terminate an operation on an enrolled Application. See the
   [scope decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
   Immediately before termination the worker rereads the Application and checks
   the same Running operation pinned to a different revision, the resolved
-  target, default project and absence of unfinished hooks. It requires at
-  least three retries or an operation age of one hour. The stock endpoint accepts
+  target, default project and absence of unfinished hooks. After the refresh, a stale operation waits until it is one hour old
+  before it can consume a replacement attempt. The stock endpoint accepts
   no resource-version precondition. After termination the worker waits for
   the operation to clear and preflights the replacement sync.
 - **Paging:** while the healer polls and has attempts left for an app,
