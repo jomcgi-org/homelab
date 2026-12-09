@@ -946,6 +946,17 @@ func TestGoalBlockersMayClear(t *testing.T) {
 	})
 }
 
+func TestMixedListCannotWithdrawGoal(t *testing.T) {
+	in := &IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: "Done when:\n1. first\n2.     example"}}
+	g := &GoalCheck{Counted: issueCriteria(in), Criteria: goalVerdicts(1, goalMet)}
+	if g.Counted != 1 {
+		t.Fatalf("inventory = %d, want 1", g.Counted)
+	}
+	if note := goalWithdrawn("HOME-1:goal:criterion-2", "HOME-1", liveGoal(in, g)); note != "" {
+		t.Fatalf("unexpected withdrawal: %s", note)
+	}
+}
+
 func TestIssueCriteriaCount(t *testing.T) {
 	for desc, want := range criteriatest.Counts {
 		if got := issueCriteria(&IssueContext{Issue: &IssueEvidence{Key: "HOME-1", Trusted: true, Description: desc}}); got != want {

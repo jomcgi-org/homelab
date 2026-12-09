@@ -346,7 +346,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		}
 		applyIssueFindings(r, in.issues)
 		if b.ItsaplanProject != "" {
-			applyGoal(r, prior, b.ItsaplanProject, key, in.goal)
+			applyGoal(r, prior, b.ItsaplanProject, key, liveGoal(in.issues, in.goal))
 		}
 		var decisions Decisions
 		// Only conversation comments captured in the prompt can justify a
