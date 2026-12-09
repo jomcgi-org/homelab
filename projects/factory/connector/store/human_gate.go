@@ -17,12 +17,12 @@ type HumanGatePoll struct {
 
 // HumanGateWork includes active revisions and stopped deliveries. Canceled
 // gate issues stay eligible so reopening a PR is observed even after delivery
-// stops. Only an acknowledged merge can end gate polling.
+// stops. Pending cards also need a poll when their snapshot predates closure.
 func (s *Store) HumanGateWork(ctx context.Context) ([]HumanGatePoll, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT p.work_item_id, p.human_gate_polled_at
 		FROM pull_request p LEFT JOIN human_gate_issue h ON h.pull_request_id = p.id
 		WHERE (p.state = 'open' AND h.id IS NULL) OR h.state <> 'Done'
-			OR (p.state = 'open' AND EXISTS (SELECT 1 FROM triage_card c
+			OR (p.state IN ('open', 'closed', 'merged') AND EXISTS (SELECT 1 FROM triage_card c
 				JOIN work_item w ON w.id=p.work_item_id JOIN repo_binding b ON b.name=w.binding_name
 				WHERE c.repository=b.owner||'/'||b.repo AND c.number=p.number AND c.published IS NULL))
 			OR EXISTS (SELECT 1 FROM human_gate_attempt a WHERE a.gate_id = h.id
