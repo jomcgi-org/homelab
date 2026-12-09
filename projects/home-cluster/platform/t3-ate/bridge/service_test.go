@@ -1101,3 +1101,222 @@ func TestHTTPAndSSERoundTrip(t *testing.T) {
 		t.Fatalf("expected ForceDeleteSession to be called once, got %v", fs.forceCalls)
 	}
 }
+
+func TestTurnTrackerToolOnlyNonAppendUTF8AndUnnamedToolCalls(t *testing.T) {
+	fs := newFakeSessions()
+	fs.add(&kagent.Session{
+		ID: "s1", ContextID: "s1", AgentNamespace: "agents", AgentName: "coder", State: kagent.RuntimeReady,
+	})
+
+	unnamedCall0 := kagent.Part{
+		Data:     map[string]any{"name": "search", "args": map[string]any{"q": "a"}},
+		Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
+	}
+	unnamedCall1 := kagent.Part{
+		Data:     map[string]any{"name": "search", "args": map[string]any{"q": "b"}},
+		Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
+	}
+	unnamedResp0 := kagent.Part{
+		Data:     map[string]any{"name": "search", "response": map[string]any{"result": map[string]any{"status": "completed"}}},
+		Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
+	}
+	unnamedResp1 := kagent.Part{
+		Data:     map[string]any{"name": "search", "response": map[string]any{"result": map[string]any{"status": "completed"}}},
+		Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
+	}
+
+	fa := &fakeA2A{
+		sendFn: func(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+			return &kagent.Task{ID: "t-utf8", ContextID: msg.ContextID, Status: kagent.TaskStatus{State: kagent.StateWorking}}, nil
+		},
+		subscribeFn: func(_ context.Context, _ kagent.AgentRef, taskID string, onEvent func(kagent.StreamEvent)) (*kagent.Task, error) {
+			// Initial multi-byte UTF-8 text chunk.
+			onEvent(kagent.StreamEvent{
+				ArtifactUpdate: &kagent.ArtifactUpdateEvent{
+					TaskID:   taskID,
+					Append:   true,
+					Artifact: &kagent.Artifact{ArtifactID: "ans", Parts: []kagent.Part{{Text: "café — "}}},
+				},
+			})
+			// Non-append tool-only update on the SAME artifact ID must NOT wipe emittedText.
+			onEvent(kagent.StreamEvent{
+				ArtifactUpdate: &kagent.ArtifactUpdateEvent{
+					TaskID:   taskID,
+					Append:   false,
+					Artifact: &kagent.Artifact{ArtifactID: "ans", Parts: []kagent.Part{unnamedCall0, unnamedCall1}},
+				},
+			})
+			// Subsequent cumulative text snapshot must emit only the new suffix.
+			onEvent(kagent.StreamEvent{
+				ArtifactUpdate: &kagent.ArtifactUpdateEvent{
+					TaskID:   taskID,
+					Append:   false,
+					Artifact: &kagent.Artifact{ArtifactID: "ans", Parts: []kagent.Part{{Text: "café — done ✓"}, unnamedResp0, unnamedResp1}},
+				},
+			})
+			return &kagent.Task{
+				ID:     taskID,
+				Status: kagent.TaskStatus{State: kagent.StateCompleted},
+				Artifacts: []*kagent.Artifact{
+					{ArtifactID: "ans", Parts: []kagent.Part{{Text: "café — done ✓"}, unnamedCall0, unnamedCall1, unnamedResp0, unnamedResp1}},
+				},
+			}, nil
+		},
+	}
+
+	svc := newTestService(t, fs, fa, nil)
+	var textChunks []string
+	var callIDs, resultIDs []string
+	if err := svc.RunTurn(context.Background(), "s1", protocol.TurnRequest{Text: "go"}, func(ev protocol.TurnEvent) error {
+		switch ev.Type {
+		case protocol.EventText:
+			textChunks = append(textChunks, ev.Text)
+		case protocol.EventToolCall:
+			callIDs = append(callIDs, ev.ToolCallID)
+		case protocol.EventToolResult:
+			resultIDs = append(resultIDs, ev.ToolCallID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("RunTurn: %v", err)
+	}
+
+	if got := strings.Join(textChunks, ""); got != "café — done ✓" {
+		t.Fatalf("joined text = %q (chunks=%q), want %q", got, textChunks, "café — done ✓")
+	}
+	if len(callIDs) != 2 || callIDs[0] == callIDs[1] {
+		t.Fatalf("expected 2 distinct unnamed tool call IDs, got %v", callIDs)
+	}
+	if len(resultIDs) != 2 || resultIDs[0] == resultIDs[1] {
+		t.Fatalf("expected 2 distinct unnamed tool result IDs, got %v", resultIDs)
+	}
+}
+
+func TestCancelTurnRejectsCrossSessionTaskOwnership(t *testing.T) {
+	fs := newFakeSessions()
+	fs.add(&kagent.Session{ID: "s1", ContextID: "ctx-1", AgentNamespace: "agents", AgentName: "coder", State: kagent.RuntimeReady})
+	fs.add(&kagent.Session{ID: "s2", ContextID: "ctx-2", AgentNamespace: "agents", AgentName: "coder", State: kagent.RuntimeReady})
+
+	fa := &fakeA2A{
+		getTaskFn: func(_ context.Context, _ kagent.AgentRef, taskID string) (*kagent.Task, error) {
+			if taskID == "task-of-s2" {
+				return &kagent.Task{ID: taskID, ContextID: "ctx-2", Status: kagent.TaskStatus{State: kagent.StateWorking}}, nil
+			}
+			if taskID == "task-of-s1" {
+				return &kagent.Task{ID: taskID, ContextID: "ctx-1", Status: kagent.TaskStatus{State: kagent.StateWorking}}, nil
+			}
+			return nil, kagent.ErrTaskNotFound
+		},
+	}
+
+	svc := newTestService(t, fs, fa, nil)
+
+	// Canceling s2's task via s1 must be rejected with ErrNotFound and must not call CancelTask.
+	if _, err := svc.CancelTurn(context.Background(), "s1", "task-of-s2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("CancelTurn cross-session err = %v, want ErrNotFound", err)
+	}
+	if len(fa.cancelCalls) != 0 {
+		t.Fatalf("expected 0 CancelTask calls on cross-session task, got %v", fa.cancelCalls)
+	}
+
+	// Canceling s1's own explicit task succeeds.
+	if _, err := svc.CancelTurn(context.Background(), "s1", "task-of-s1"); err != nil {
+		t.Fatalf("CancelTurn own task err = %v, want nil", err)
+	}
+	if len(fa.cancelCalls) != 1 || fa.cancelCalls[0] != "task-of-s1" {
+		t.Fatalf("expected CancelTask([task-of-s1]), got %v", fa.cancelCalls)
+	}
+}
+
+func TestRunTurnNotAcceptedFailsPromptlyAndDisconnectCancelsRemoteTask(t *testing.T) {
+	t.Run("ErrNotAccepted on ready session returns ErrConflict quickly", func(t *testing.T) {
+		fs := newFakeSessions()
+		fs.add(&kagent.Session{ID: "s1", ContextID: "s1", AgentNamespace: "agents", AgentName: "coder", State: kagent.RuntimeReady})
+
+		attempts := 0
+		fa := &fakeA2A{
+			sendFn: func(_ context.Context, _ kagent.AgentRef, _ kagent.Message) (*kagent.Task, error) {
+				attempts++
+				return nil, fmt.Errorf("%w: concurrent turn busy", kagent.ErrNotAccepted)
+			},
+		}
+		svc := newTestService(t, fs, fa, nil)
+		svc.SendRetryBudget = 10 * time.Second // large budget to prove we fail fast
+
+		err := svc.RunTurn(context.Background(), "s1", protocol.TurnRequest{Text: "hi"}, func(protocol.TurnEvent) error { return nil })
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("RunTurn err = %v, want ErrConflict", err)
+		}
+		if attempts > 3 {
+			t.Fatalf("expected prompt ErrConflict in <=3 attempts, got %d", attempts)
+		}
+	})
+
+	t.Run("Client disconnect propagates CancelTask with detached context", func(t *testing.T) {
+		fs := newFakeSessions()
+		fs.add(&kagent.Session{ID: "s1", ContextID: "s1", AgentNamespace: "agents", AgentName: "coder", State: kagent.RuntimeReady})
+
+		subStarted := make(chan struct{})
+		cancelSawLiveCtx := false
+		fa := &fakeA2A{
+			sendFn: func(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+				return &kagent.Task{ID: "task-disconnect", ContextID: msg.ContextID, Status: kagent.TaskStatus{State: kagent.StateWorking}}, nil
+			},
+			subscribeFn: func(ctx context.Context, _ kagent.AgentRef, _ string, _ func(kagent.StreamEvent)) (*kagent.Task, error) {
+				close(subStarted)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+			cancelTaskFn: func(ctx context.Context, _ kagent.AgentRef, taskID string) (*kagent.Task, error) {
+				cancelSawLiveCtx = ctx.Err() == nil
+				return &kagent.Task{ID: taskID, Status: kagent.TaskStatus{State: kagent.StateCanceled}}, nil
+			},
+		}
+
+		svc := newTestService(t, fs, fa, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		doneCh := make(chan error, 1)
+		go func() {
+			doneCh <- svc.RunTurn(ctx, "s1", protocol.TurnRequest{Text: "stream"}, func(protocol.TurnEvent) error { return nil })
+		}()
+
+		<-subStarted
+		cancel()
+		err := <-doneCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunTurn err = %v, want context.Canceled", err)
+		}
+		if len(fa.cancelCalls) != 1 || fa.cancelCalls[0] != "task-disconnect" {
+			t.Fatalf("expected remote CancelTask for task-disconnect, got %v", fa.cancelCalls)
+		}
+		if !cancelSawLiveCtx {
+			t.Errorf("expected CancelTask to receive a non-cancelled detached context")
+		}
+	})
+}
+
+func TestHTTPHandlerSanitizesInternalErrors(t *testing.T) {
+	fs := newFakeSessions()
+	fs.getErr = errors.New("dial tcp upstream-secret-detail: connection refused")
+	svc := newTestService(t, fs, &fakeA2A{}, nil)
+
+	srv := httptest.NewServer(Handler(svc))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/v1/threads/s1")
+	if err != nil {
+		t.Fatalf("GET /v1/threads/s1: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(body), "upstream-secret-detail") {
+		t.Fatalf("HTTP error response leaked internal error: %s", string(body))
+	}
+	if !strings.Contains(string(body), "internal bridge error") {
+		t.Fatalf("expected sanitized error message, got: %s", string(body))
+	}
+}

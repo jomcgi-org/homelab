@@ -88,8 +88,21 @@ def test_deployment_security_posture_volumes_and_probes() -> None:
         "readOnlyRootFilesystem": True,
         "capabilities": {"drop": ["ALL"]},
     }
-    assert container["livenessProbe"]["httpGet"] == {"path": "/healthz", "port": "http"}
-    assert container["readinessProbe"]["httpGet"] == {"path": "/readyz", "port": "http"}
+    assert "ports" not in container
+    assert container["livenessProbe"]["exec"] == {
+        "command": [
+            "/usr/local/bin/t3-ate-bridge",
+            "--unix-socket=/run/t3-ate-bridge/bridge.sock",
+            "--probe=/healthz",
+        ]
+    }
+    assert container["readinessProbe"]["exec"] == {
+        "command": [
+            "/usr/local/bin/t3-ate-bridge",
+            "--unix-socket=/run/t3-ate-bridge/bridge.sock",
+            "--probe=/readyz",
+        ]
+    }
 
     args = container["args"]
     for expected in (
@@ -103,7 +116,7 @@ def test_deployment_security_posture_volumes_and_probes() -> None:
         "--ate-token-file=/var/run/secrets/ate/token",
         "--unix-socket=/run/t3-ate-bridge/bridge.sock",
         "--api-unix-only=true",
-        "--listen=:8080",
+        "--listen=",
     ):
         assert expected in args
 

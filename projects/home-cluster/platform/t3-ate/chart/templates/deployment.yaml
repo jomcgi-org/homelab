@@ -70,15 +70,39 @@ spec:
             - --unix-socket-mode=0660
             {{- if .Values.unixSocket.apiUnixOnly }}
             - --api-unix-only=true
-            {{- end }}
-            {{- end }}
+            - --listen=
+            {{- else }}
             - {{ printf "--listen=:%d" (int .Values.healthPort) | quote }}
+            {{- end }}
+            {{- else }}
+            - {{ printf "--listen=:%d" (int .Values.healthPort) | quote }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
+          {{- if and .Values.unixSocket.enabled .Values.unixSocket.apiUnixOnly }}
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/t3-ate-bridge
+                - {{ printf "--unix-socket=%s/%s" .Values.unixSocket.hostDir .Values.unixSocket.filename | quote }}
+                - --probe=/healthz
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - /usr/local/bin/t3-ate-bridge
+                - {{ printf "--unix-socket=%s/%s" .Values.unixSocket.hostDir .Values.unixSocket.filename | quote }}
+                - --probe=/readyz
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 2
+          {{- else }}
           ports:
             - name: http
               containerPort: {{ int .Values.healthPort }}
@@ -97,6 +121,7 @@ spec:
             initialDelaySeconds: 2
             periodSeconds: 5
             failureThreshold: 2
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:

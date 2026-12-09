@@ -55,6 +55,9 @@ func parseSlashCommand(text string) (name, args string, ok bool) {
 		return "", "", false
 	}
 	rest := trimmed[1:]
+	if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n' || rest[0] == '\r' {
+		return "", "", false
+	}
 	fields := strings.Fields(rest)
 	if len(fields) == 0 {
 		return "", "", false

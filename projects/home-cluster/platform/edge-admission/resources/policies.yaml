@@ -330,6 +330,19 @@ spec:
             !has(f.requestMirror.backendRef.namespace) ||
             f.requestMirror.backendRef.namespace != 't3')))
       message: Only the T3 HTTPS route may use the relay as a backend.
+    - expression: >-
+        request.kind.kind != 'HTTPRoute' || !has(object.spec.rules) ||
+        object.spec.rules.all(r,
+          (!has(r.backendRefs) || r.backendRefs.all(b,
+            !has(b.namespace) || b.namespace != 't3-ate')) &&
+          (!has(r.backendRefs) || r.backendRefs.all(b,
+            !has(b.filters) || b.filters.all(f, !has(f.requestMirror) ||
+              !has(f.requestMirror.backendRef.namespace) ||
+              f.requestMirror.backendRef.namespace != 't3-ate'))) &&
+          (!has(r.filters) || r.filters.all(f, !has(f.requestMirror) ||
+            !has(f.requestMirror.backendRef.namespace) ||
+            f.requestMirror.backendRef.namespace != 't3-ate')))
+      message: No route may use the T3-to-ATE bridge namespace as a backend.
     # Its route replaces the gateway sign-in with a bearer check and reaches
     # the Kubernetes API.
     - expression: >-

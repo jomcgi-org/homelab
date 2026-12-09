@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func Handler(svc *Service) http.Handler {
 		}
 		resp, err := svc.ListThreads(r.Context(), filter)
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -74,7 +75,7 @@ func Handler(svc *Service) http.Handler {
 		}
 		detail, err := svc.CreateThread(r.Context(), req)
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, detail)
@@ -83,7 +84,7 @@ func Handler(svc *Service) http.Handler {
 	mux.HandleFunc("GET /v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
 		detail, err := svc.GetThread(r.Context(), r.PathValue("id"))
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, detail)
@@ -92,7 +93,7 @@ func Handler(svc *Service) http.Handler {
 	mux.HandleFunc("GET /v1/threads/{id}/history", func(w http.ResponseWriter, r *http.Request) {
 		hist, err := svc.GetHistory(r.Context(), r.PathValue("id"))
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, hist)
@@ -109,7 +110,7 @@ func Handler(svc *Service) http.Handler {
 		// SSE response headers so rejection produces a clean HTTP status code.
 		prepared, err := svc.prepareTurn(r.Context(), r.PathValue("id"), req)
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 
@@ -178,10 +179,11 @@ func Handler(svc *Service) http.Handler {
 		keepaliveWG.Wait()
 
 		if turnErr != nil && r.Context().Err() == nil {
+			svc.logger.Error("turn execution failed", "sessionId", prepared.sess.ID, "error", turnErr)
 			_ = emit(protocol.TurnEvent{
 				Type:       protocol.EventDone,
 				StopReason: "error",
-				Error:      turnErr.Error(),
+				Error:      sanitizeClientError(turnErr),
 			})
 		}
 	})
@@ -194,7 +196,7 @@ func Handler(svc *Service) http.Handler {
 		}
 		resp, err := svc.CancelTurn(r.Context(), r.PathValue("id"), req.TaskID)
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -208,7 +210,7 @@ func Handler(svc *Service) http.Handler {
 		}
 		resp, err := svc.SuspendThread(r.Context(), r.PathValue("id"), req.Mode)
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -217,7 +219,7 @@ func Handler(svc *Service) http.Handler {
 	mux.HandleFunc("POST /v1/threads/{id}/revert", func(w http.ResponseWriter, r *http.Request) {
 		resp, err := svc.RevertThread(r.Context(), r.PathValue("id"))
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -228,7 +230,7 @@ func Handler(svc *Service) http.Handler {
 		force := q == "true" || q == "1"
 		resp, err := svc.DeleteThread(r.Context(), r.PathValue("id"), force)
 		if err != nil {
-			writeServiceError(w, err)
+			writeServiceError(svc.logger, w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -275,7 +277,7 @@ func writeDecodeError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 }
 
-func writeServiceError(w http.ResponseWriter, err error) {
+func writeServiceError(logger *slog.Logger, w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
@@ -284,17 +286,56 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ate.ErrPermissionDenied):
 		writeError(w, http.StatusForbidden, "permission_denied", err.Error())
 	case errors.Is(err, ErrNotFound), errors.Is(err, kagent.ErrSessionNotFound), errors.Is(err, kagent.ErrTaskNotFound), errors.Is(err, ate.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		writeError(w, http.StatusNotFound, "not_found", sanitizeClientError(err))
 	case errors.Is(err, ErrSessionGone), errors.Is(err, ErrConflict), errors.Is(err, ErrNoActiveTurn), errors.Is(err, kagent.ErrSessionUnrecoverable):
-		writeError(w, http.StatusConflict, "conflict", err.Error())
+		writeError(w, http.StatusConflict, "conflict", sanitizeClientError(err))
 	case errors.Is(err, ErrAteUnavailable), errors.Is(err, ErrUnavailable), errors.Is(err, ate.ErrUnavailable):
-		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+		if logger != nil {
+			logger.Warn("bridge upstream unavailable", "error", err)
+		}
+		writeError(w, http.StatusServiceUnavailable, "unavailable", sanitizeClientError(err))
 	case errors.Is(err, context.DeadlineExceeded):
-		writeError(w, http.StatusGatewayTimeout, "timeout", err.Error())
+		if logger != nil {
+			logger.Warn("bridge request timed out", "error", err)
+		}
+		writeError(w, http.StatusGatewayTimeout, "timeout", "upstream request timed out")
 	case errors.Is(err, context.Canceled):
-		writeError(w, http.StatusRequestTimeout, "cancelled", err.Error())
+		writeError(w, http.StatusRequestTimeout, "cancelled", "request cancelled")
 	default:
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		if logger != nil {
+			logger.Error("bridge request failed", "error", err)
+		}
+		writeError(w, http.StatusInternalServerError, "internal_error", "internal bridge error")
+	}
+}
+
+func sanitizeClientError(err error) string {
+	switch {
+	case errors.Is(err, ErrInvalidInput),
+		errors.Is(err, ErrAgentNotAllowed),
+		errors.Is(err, ErrNotFound),
+		errors.Is(err, ErrConflict),
+		errors.Is(err, ErrSessionGone),
+		errors.Is(err, ErrAteUnavailable),
+		errors.Is(err, ErrNoActiveTurn),
+		errors.Is(err, ate.ErrPermissionDenied),
+		errors.Is(err, ate.ErrNotFound),
+		errors.Is(err, ate.ErrUnavailable):
+		return err.Error()
+	case errors.Is(err, kagent.ErrSessionNotFound):
+		return "kagent session not found"
+	case errors.Is(err, kagent.ErrTaskNotFound):
+		return "kagent task not found"
+	case errors.Is(err, kagent.ErrSessionUnrecoverable):
+		return "kagent session is unrecoverable"
+	case errors.Is(err, ErrUnavailable):
+		return "upstream agent runtime unavailable"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "upstream request timed out"
+	case errors.Is(err, context.Canceled):
+		return "request cancelled"
+	default:
+		return "upstream agent request failed"
 	}
 }
 

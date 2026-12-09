@@ -1277,3 +1277,153 @@ func TestHTTPClientOverHTTPURLAndContextCancel(t *testing.T) {
 		t.Fatalf("RunTurn did not unblock on context cancel")
 	}
 }
+
+func TestParseSlashCommandRejectsWhitespaceAfterSlash(t *testing.T) {
+	for _, input := range []string{"/ ate-status", "/\tate-delete", "/\nate-agents", "/", "   /   "} {
+		if cmd, args, ok := parseSlashCommand(input); ok {
+			t.Errorf("parseSlashCommand(%q) = (%q, %q, true), want false", input, cmd, args)
+		}
+	}
+	cmd, args, ok := parseSlashCommand("  /ate-suspend   sync  ")
+	if !ok || cmd != cmdAteSuspend || args != "sync" {
+		t.Errorf("parseSlashCommand valid = (%q, %q, %v), want (%q, %q, true)", cmd, args, ok, cmdAteSuspend, "sync")
+	}
+}
+
+func TestResolveSessionStrictPrefixAndDualIDAliasing(t *testing.T) {
+	bridge := newMockBridge()
+	bridge.threads = []protocol.ThreadSummary{
+		{
+			SessionID:    "ksess-10",
+			ContextID:    "ctx-10",
+			AgentID:      "ops/sre",
+			Name:         "[t3:t3-10] Thread ten",
+			RuntimeState: "ready",
+		},
+		{
+			SessionID:    "ksess-1",
+			ContextID:    "ctx-1",
+			AgentID:      "kagent/coder",
+			Name:         "[t3:t3-1] Thread one",
+			RuntimeState: "ready",
+		},
+	}
+
+	h := startTestHarness(t, bridge, "")
+
+	// Resuming "t3-1" must resolve to ksess-1 (NOT ksess-10 despite substring overlap).
+	h.sendRequest(1, MethodSessionResume, map[string]any{"sessionId": "t3-1"})
+	resp, _ := h.readUntilResponse("1")
+	if resp.Error != nil {
+		t.Fatalf("session/resume t3-1 error: %+v", resp.Error)
+	}
+	var res1 SessionStateResult
+	_ = json.Unmarshal(resp.Result, &res1)
+	if res1.Models == nil || res1.Models.CurrentModelID != "kagent/coder" {
+		t.Fatalf("resumed wrong session (expected kagent/coder for ksess-1): %+v", res1.Models)
+	}
+	_ = h.readMessage() // available_commands_update
+
+	// Resuming the same kagent session by direct ID "ksess-1" must share state with "t3-1".
+	h.sendRequest(2, MethodSessionResume, map[string]any{"sessionId": "ksess-1"})
+	resp, _ = h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("session/resume ksess-1 error: %+v", resp.Error)
+	}
+	_ = h.readMessage() // available_commands_update
+
+	// Deleting via "ksess-1" unbinds the shared session state, so "t3-1" is unbound too.
+	h.sendRequest(3, MethodSessionPrompt, map[string]any{
+		"sessionId": "ksess-1",
+		"prompt":    []map[string]any{{"type": "text", "text": "/ate-delete"}},
+	})
+	resp, _ = h.readUntilResponse("3")
+	if resp.Error != nil {
+		t.Fatalf("/ate-delete error: %+v", resp.Error)
+	}
+
+	// Switching agent on "t3-1" now succeeds because both aliases shared the same *sessionState.
+	h.sendRequest(4, MethodSessionSetModel, map[string]any{
+		"sessionId": "t3-1",
+		"modelId":   "ops/sre",
+	})
+	resp, _ = h.readUntilResponse("4")
+	if resp.Error != nil {
+		t.Fatalf("expected set_model on alias t3-1 to succeed after deleting shared ksess-1: %+v", resp.Error)
+	}
+	_ = h.readMessage() // config_option_update
+}
+
+func TestSetModelRejectedDuringActiveTurn(t *testing.T) {
+	bridge := newMockBridge()
+	inTurn := make(chan struct{})
+	releaseTurn := make(chan struct{})
+	bridge.runTurnFn = func(ctx context.Context, _ string, _ protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
+		close(inTurn)
+		<-releaseTurn
+		return onEvent(protocol.TurnEvent{Type: protocol.EventDone, StopReason: protocol.StopEndTurn})
+	}
+
+	h := startTestHarness(t, bridge, "")
+	h.sendRequest(1, MethodSessionNew, map[string]any{})
+	resp, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	_ = json.Unmarshal(resp.Result, &newRes)
+	_ = h.readMessage() // available_commands_update
+
+	h.sendRequest(2, MethodSessionPrompt, map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hold turn open"}},
+	})
+	<-inTurn
+
+	h.sendRequest(3, MethodSessionSetModel, map[string]any{
+		"sessionId": newRes.SessionID,
+		"modelId":   "ops/sre",
+	})
+	resp, _ = h.readUntilResponse("3")
+	if resp.Error == nil {
+		t.Fatalf("expected session/set_model to be rejected while a turn is active")
+	}
+
+	close(releaseTurn)
+	resp, _ = h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("in-flight prompt returned error: %+v", resp.Error)
+	}
+}
+
+func TestServerServeUnblocksOnContextCancel(t *testing.T) {
+	bridge := newMockBridge()
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	var outBuf, errBuf bytes.Buffer
+
+	srv, err := NewServer(ServerConfig{
+		Bridge: bridge,
+		In:     inR,
+		Out:    &outBuf,
+		Err:    &errBuf,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Serve(ctx)
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Serve(ctx) err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Serve(ctx) remained blocked on stdin after context cancel")
+	}
+}

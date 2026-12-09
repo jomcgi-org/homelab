@@ -8,7 +8,7 @@ helm_chart(
     images = {
         "image": "//projects/home-cluster/platform/t3-ate/image:image.info",
     },
-    lint = False,
+    lint = True,
     publish = True,
     visibility = ["//visibility:public"],
 )
