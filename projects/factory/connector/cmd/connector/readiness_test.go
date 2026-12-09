@@ -157,7 +157,7 @@ func TestStartupFailureBeforeHandoff(t *testing.T) {
 		{"binding", "    maxEngineeringRetries: -1", "maxEngineeringRetries"},
 		{"schedule", "plannerSchedules:\n  - {name: audit, namespace: audit:check, issueTitle: audit, instructions: check, minInterval: 1h, cooldown: 1h, perRun: 1, maxPerDay: 2147483648, maxPerWeek: 1, maxDelegatedPerDay: 1}", "integer range"},
 		{"kube", "", "cluster config unavailable"},
-		{"verifier", "", "task pin verifier"},
+		{"verifier", "", "task pin verifier: invalid task pin issuer URL"},
 		{"keys", "", "missing itsaplan API keys"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

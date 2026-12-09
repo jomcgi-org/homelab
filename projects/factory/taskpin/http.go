@@ -10,7 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -74,6 +76,10 @@ func NewOwnerServer(ctx context.Context, issuer string, resolve func(context.Con
 
 // PrepareOwnerServer validates configuration without starting issuer discovery.
 func PrepareOwnerServer(issuer string, resolve func(context.Context, string, string) (string, error), log *slog.Logger) (*http.Server, func(context.Context), error) {
+	parsed, err := url.Parse(issuer)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.ContainsAny(issuer, "?#") {
+		return nil, nil, errors.New("invalid task pin issuer URL")
+	}
 	verifier, err := actorjwt.New(actorjwt.Options{Issuer: issuer, Audience: audience, CAFile: caFile, Logger: log})
 	if err != nil {
 		return nil, nil, err
