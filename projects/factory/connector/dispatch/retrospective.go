@@ -14,6 +14,10 @@ import (
 
 const deliverySchedule = "delivery-retrospective"
 
+func (e *Engine) HasDeliveryRetrospective() bool {
+	return e.plannerSchedule(deliverySchedule).Name != ""
+}
+
 type (
 	deliveryRecord struct{ Title, Link string }
 	deliveryWindow struct {
