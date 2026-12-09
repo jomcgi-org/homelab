@@ -179,8 +179,6 @@ argo-cd:
         p, sync-healer, applications, sync, default/grafana, allow
         p, sync-healer, applications, get, default/sync-healer-test, allow
         p, sync-healer, applications, sync, default/sync-healer-test, allow
-        p, sync-healer, applications, get, default/jomcgi-site-dev, allow
-        p, sync-healer, applications, sync, default/jomcgi-site-dev, allow
       policy.csv: |
         g, authentik Admins, role:admin
         g, factory-operators, role:admin

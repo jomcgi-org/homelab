@@ -187,7 +187,7 @@ def test_healer_permissions(resources):
     }
     assert grants == {
         ("p", "sync-healer", "applications", verb, f"default/{name}", "allow")
-        for name in ("grafana", "jomcgi-site-dev", "sync-healer-test")
+        for name in ("grafana", "sync-healer-test")
         for verb in ("get", "sync")
     }
 
@@ -203,10 +203,7 @@ def test_healer_operation_admission_precedes_activation(resources):
             int(resource["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]) < 0
         )
     checks = [rule["expression"] for rule in policy["spec"]["validations"]]
-    assert (
-        "request.name in ['grafana', 'jomcgi-site-dev', 'sync-healer-test']"
-        in checks[2]
-    )
+    assert "request.name in ['grafana', 'sync-healer-test']" in checks[2]
     assert "oldObject.metadata.resourceVersion" in checks[0]
     assert (
         "object.operation.sync.revisions == oldObject.status.sync.revisions"
