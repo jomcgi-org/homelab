@@ -26,7 +26,7 @@ const ZONE_HEADERS = [
   { label: "PUBLIC EDGE", x: 96 },
   { label: "HOME INGRESS", x: 271 },
   { label: "K3S CLUSTER", x: 474 },
-  { label: "EGRESS GATES", x: 672 },
+  { label: "EGRESS & DLP", x: 672 },
   { label: "STATE & EXTERNAL", x: 839 },
 ] as const;
 
@@ -34,7 +34,7 @@ export function PostHomelabWalkthroughPage() {
   const [journeyId, setJourneyId] = useState("factory-job");
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [attackId, setAttackId] = useState("force-push");
+  const [attackId, setAttackId] = useState("dlp-leak");
   const [outageId, setOutageId] = useState("healthy");
   const mapWrapRef = useRef<HTMLDivElement>(null);
 
@@ -186,9 +186,9 @@ export function PostHomelabWalkthroughPage() {
         >
           <h2 id="cluster-service-map">Cluster service map</h2>
           <p className="walkthrough-section-sub">
-            Pick a request or factory job to trace how traffic crosses public
-            edge, home ingress, sandboxed workers, and egress gates. Click any
-            service box or use the step controls to jump.
+            Pick a request, factory job, or egress path to trace how traffic
+            crosses Cloudflare, home ingress, sandboxed workers, DLP scanning,
+            and cluster state. Click any box or step through with the controls.
           </p>
 
           <div
@@ -247,7 +247,7 @@ export function PostHomelabWalkthroughPage() {
             <div className="wt-map-wrap" ref={mapWrapRef}>
               <svg
                 className="wt-map-svg"
-                viewBox="0 0 924 416"
+                viewBox="0 0 924 446"
                 role="group"
                 aria-label={`Interactive cluster service map showing ${journey.label}, step ${safeStep + 1} of ${journey.steps.length}: ${currentStep.title}`}
               >
@@ -267,12 +267,12 @@ export function PostHomelabWalkthroughPage() {
                   x1={184}
                   y1={36}
                   x2={184}
-                  y2={388}
+                  y2={416}
                   className="wt-boundary-line"
                 />
                 <text
                   x={184}
-                  y={404}
+                  y={434}
                   textAnchor="middle"
                   className="wt-boundary-label"
                 >
@@ -283,12 +283,12 @@ export function PostHomelabWalkthroughPage() {
                   x1={588}
                   y1={36}
                   x2={588}
-                  y2={388}
+                  y2={416}
                   className="wt-boundary-line"
                 />
                 <text
                   x={588}
-                  y={404}
+                  y={434}
                   textAnchor="middle"
                   className="wt-boundary-label"
                 >
@@ -432,18 +432,18 @@ export function PostHomelabWalkthroughPage() {
 
         <section
           className="walkthrough-section"
-          aria-labelledby="try-to-break-it"
+          aria-labelledby="sandbox-boundaries"
         >
-          <h2 id="try-to-break-it">Try to break it</h2>
+          <h2 id="sandbox-boundaries">Sandbox boundaries</h2>
           <p className="walkthrough-section-sub">
-            Coding agents run as untrusted code. Pick a rogue action to see
-            which wall stops it.
+            Coding agents run as untrusted code. Pick a scenario to see which
+            boundary stops it.
           </p>
 
           <div
             className="wt-pills"
             role="group"
-            aria-label="Choose a rogue agent action"
+            aria-label="Choose a containment scenario"
           >
             {ATTACK_SCENARIOS.map((item) => (
               <button
@@ -502,12 +502,12 @@ export function PostHomelabWalkthroughPage() {
 
         <section
           className="walkthrough-section"
-          aria-labelledby="pull-the-plug"
+          aria-labelledby="failure-modes"
         >
-          <h2 id="pull-the-plug">Pull the plug</h2>
+          <h2 id="failure-modes">Failure modes</h2>
           <p className="walkthrough-section-sub">
             Three k3s machines sit at home, while public pages serve from
-            Cloudflare R2. Click a failure mode to see what stays up.
+            Cloudflare R2. Pick a failure mode to see what stays available.
           </p>
 
           <div
@@ -560,7 +560,10 @@ export function PostHomelabWalkthroughPage() {
               {outage.services.map((service) => (
                 <li key={service.name} className="wt-outage-row">
                   <span className="wt-outage-name">{service.name}</span>
-                  <span className="wt-status-pill" data-health={service.state}>
+                  <span
+                    className="wt-status-pill"
+                    data-health={service.state}
+                  >
                     <span className="wt-status-dot" />
                     {HEALTH_LABEL[service.state]}
                   </span>
@@ -573,19 +576,17 @@ export function PostHomelabWalkthroughPage() {
 
         <section
           className="walkthrough-section"
-          aria-labelledby="three-things-that-surprised-me"
+          aria-labelledby="notes-from-running-it"
         >
-          <h2 id="three-things-that-surprised-me">
-            Three things that surprised me
-          </h2>
+          <h2 id="notes-from-running-it">Notes from running it</h2>
           <p className="walkthrough-section-sub">
-            The parts that only showed up once real tickets were flowing through
-            the cluster.
+            A few operational issues that only showed up once real tickets were
+            flowing through the cluster.
           </p>
 
           <div className="wt-stories">
             <article className="wt-story">
-              <h3>Reviewers burned 71% of my Codex calls</h3>
+              <h3>Reviewers used 71% of my Codex calls</h3>
               <div className="wt-bars" aria-label="26-hour Codex call split">
                 <div className="wt-bar-row">
                   <div className="wt-bar-meta">
@@ -608,28 +609,28 @@ export function PostHomelabWalkthroughPage() {
               </div>
               <p>
                 Every rebase triggered a full re-review. Turning on
-                reuseUnchangedTree kept verdicts when a new commit shared the
-                same tree, and Postgres NOTIFY replaced tight polling.
+                reuseUnchangedTree kept prior verdicts when a new commit shared
+                the same tree, and Postgres NOTIFY replaced tight polling.
               </p>
             </article>
 
             <article className="wt-story">
-              <h3>TLA+ caught a 3-step race before re-enable</h3>
+              <h3>TLA+ caught a 3-step pool race</h3>
               <p>
                 pool_sweep.tla caught a stale snapshot race in an egress-scan
                 child pool that deleted a child still serving a request, failing
                 NoLostChild in three steps. The tier was already off after a
                 November 24 run, so the fix landed before any re-enable. Sibling
                 models caught a Postgres lock leak (reaper_lease.tla) and
-                duplicate coder runs (work_item_writer.tla) the same way.
+                duplicate coder runs (work_item_writer.tla).
               </p>
             </article>
 
             <article className="wt-story">
-              <h3>Holding PRs without babysitting</h3>
+              <h3>Resolving holds without babysitting</h3>
               <p>
                 When an agent hits ambiguity, Arbiter (zero write tokens) clears
-                routine scope splits and sends policy questions to /decide. For
+                routine scope splits and routes policy questions to /decide. For
                 fixes filed by the delivery-metrics planner, factory-connector
                 records a 72-hour ArgoCD-verified verdict in Postgres so I can
                 see whether automated fixes stick.
@@ -644,8 +645,8 @@ export function PostHomelabWalkthroughPage() {
         >
           <h2 id="live-surfaces">Live surfaces</h2>
           <p className="walkthrough-section-sub">
-            The public pieces you can poke right now, plus one friends-only app
-            behind Authentik.
+            Public endpoints you can try now, plus one friends-only app behind
+            Authentik.
           </p>
 
           <div className="wt-links">
