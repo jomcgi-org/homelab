@@ -84,11 +84,30 @@ After each replay, save the raw agent findings, base SHA, final check conclusion
 and IDs of findings that blocked the check. Independently compare the findings
 to the one-sentence answer and record the ID naming that specific failure,
 preferring a blocking match when several findings identify it. Use null for a
-miss. Store the records in a JSON object keyed by head SHA, for example:
+miss. For each escaped defect, use the head SHA followed by a slash and its
+escape key. Adjudicate each defect separately even when two share a head.
+Use the head SHA alone for cases without an escape key, including controls.
+Older head-only records for escaped defects work when the case has a unique
+head in the manifest. The following example shows two defects and a control using
+illustrative findings.
 
 ```json
 {
-  "<head>": {
+  "<head>/8973-home-1089": {
+    "base": "<base>",
+    "findings": [{"id": "mtime"}],
+    "matched_id": null,
+    "blocking_ids": ["mtime"],
+    "conclusion": "failure"
+  },
+  "<head>/8973-home-1518": {
+    "base": "<base>",
+    "findings": [{"id": "mtime"}],
+    "matched_id": "mtime",
+    "blocking_ids": ["mtime"],
+    "conclusion": "failure"
+  },
+  "<control-head>": {
     "base": "<base>",
     "findings": [],
     "matched_id": null,

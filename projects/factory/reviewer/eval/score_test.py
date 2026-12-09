@@ -123,3 +123,41 @@ def test_saved_replay_distinguishes_warnings_image_from_garage(
     monkeypatch.setattr(sys, "argv", ["score.py", results])
     score.main()
     assert capsys.readouterr().out == live
+
+
+def test_legacy_head_row_requires_unique_escape_head(tmp_path):
+    directory = Path(__file__).parent
+    shutil.copy(directory / "score.py", tmp_path)
+    manifest = tmp_path / "cases.json"
+    case = {
+        "base": "b",
+        "head": "h",
+        "split": "scored",
+        "answer": "first",
+        "escape": "first",
+    }
+    manifest.write_text(json.dumps([case]))
+    evidence = tmp_path / "results.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "h": {
+                    "base": "b",
+                    "conclusion": "success",
+                    "findings": [],
+                    "blocking_ids": [],
+                    "matched_id": None,
+                }
+            }
+        )
+    )
+    command = [sys.executable, tmp_path / "score.py", evidence]
+    assert "Agent finding recall: 0.0% (0/1)" in subprocess.check_output(
+        command, text=True
+    )
+    manifest.write_text(
+        json.dumps([case, dict(case, escape="second", answer="second")])
+    )
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "missing case-specific replay for h/first" in result.stderr
