@@ -304,7 +304,7 @@ def test_old_links_redirect_to_the_same_path_on_the_new_host():
     ] == ["grimoire-legacy"]
 
 
-def test_the_edge_reaches_only_the_api_service_and_port():
+def test_the_edge_reaches_only_campaign_and_corpus_on_tcp_8080():
     docs = edge()
     grant = find(docs, "ReferenceGrant", "edge-grimoire-campaign")
     assert grant["metadata"]["namespace"] == "grimoire"
@@ -334,12 +334,13 @@ def test_the_edge_reaches_only_the_api_service_and_port():
                 {
                     "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "grimoire",
-                        "app.kubernetes.io/name": "grimoire-campaign",
+                        "app.kubernetes.io/name": service,
                     }
                 }
             ],
             "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
         }
+        for service in ("grimoire-campaign", "grimoire-corpus")
     ]
 
 
