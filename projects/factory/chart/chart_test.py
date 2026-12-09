@@ -2831,6 +2831,7 @@ def test_codex_admin_route_follows_broker_chart(flag):
             "kind": "Service",
             "name": "edge-proxy",
             "port": 443,
+            "weight": 1,
         }
     ]
     assert policy["oidc"]["forwardAccessToken"]

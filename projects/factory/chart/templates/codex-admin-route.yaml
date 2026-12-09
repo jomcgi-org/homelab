@@ -45,6 +45,8 @@ spec:
           kind: Service
           name: edge-proxy
           port: 443
+          # The CRD default; stated so the live policy matches the render.
+          weight: 1
       issuer: https://factory-auth.jomcgi.dev/application/o/factory-edge/
       authorizationEndpoint: https://factory-auth.jomcgi.dev/application/o/authorize/
       tokenEndpoint: https://factory-auth.jomcgi.dev/application/o/token/
