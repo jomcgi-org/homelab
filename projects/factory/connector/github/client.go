@@ -109,6 +109,7 @@ type PullRequestUpdate struct {
 
 // Comparison is the base...head comparison of a branch.
 type Comparison struct {
+	BaseSHA  string
 	BehindBy int
 	AheadBy  int
 	// HeadSHA and HeadSubject describe the newest commit the comparison lists.
@@ -698,6 +699,9 @@ func (c *Client) Compare(ctx context.Context, repo, base, head string) (*Compari
 // CompareWithAttempts calls before for each send, including credential retries.
 func (c *Client) CompareWithAttempts(ctx context.Context, repo, base, head string, before func() error) (*Comparison, error) {
 	var out struct {
+		BaseCommit struct {
+			SHA string `json:"sha"`
+		} `json:"base_commit"`
 		BehindBy int `json:"behind_by"`
 		AheadBy  int `json:"ahead_by"`
 		Commits  []struct {
@@ -711,7 +715,7 @@ func (c *Client) CompareWithAttempts(ctx context.Context, repo, base, head strin
 	if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: before, retryForbidden: before != nil}); err != nil {
 		return nil, err
 	}
-	cmp := &Comparison{BehindBy: out.BehindBy, AheadBy: out.AheadBy}
+	cmp := &Comparison{BaseSHA: out.BaseCommit.SHA, BehindBy: out.BehindBy, AheadBy: out.AheadBy}
 	if n := len(out.Commits); n > 0 {
 		last := out.Commits[n-1]
 		cmp.HeadSHA = last.SHA

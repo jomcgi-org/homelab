@@ -111,11 +111,12 @@ func (g *fakeGitHub) mergeLagging(pr int, sha string) {
 }
 
 type fakeBranch struct {
-	behind  int
-	ahead   int
-	head    string
-	subject string
-	message string
+	comparedBase string
+	behind       int
+	ahead        int
+	head         string
+	subject      string
+	message      string
 	// history lists every pushed head, oldest first.
 	history []string
 }
@@ -502,7 +503,7 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 	if b == nil {
 		return nil, github.ErrNotFound
 	}
-	return &github.Comparison{BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
+	return &github.Comparison{BaseSHA: b.comparedBase, BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
@@ -6257,6 +6258,8 @@ func TestStaleBaseCheckFailure(t *testing.T) {
 	}{
 		{"current", 0, 1, 0, 1, 0},
 		{"behind", 2, 1, 1, 0, 0},
+		{"base moved", 2, 1, 0, 1, 0},
+		{"unknown base", 2, 1, 0, 1, 0},
 		{"exhausted", 2, 0, 0, 0, 1},
 		{"missing trailer", 2, 0, 0, 1, 0},
 		{"review exhausted", 0, 1, 0, 0, 0},
@@ -6270,9 +6273,16 @@ func TestStaleBaseCheckFailure(t *testing.T) {
 				v.cfg.Bindings[0].Review.MaxReviewRounds = 0
 			}
 			v.gh.branches["factory/HL-7"].behind = tc.behind
+			v.gh.mainMoves(1, "base-1")
+			v.gh.branches["factory/HL-7"].comparedBase = "base-1"
 			v.gh.byNumber(1).previewSHA = "preview"
 			v.gh.status("preview", "pr-checks", "ci-bot", "success")
-			if tc.name == "missing trailer" {
+			switch tc.name {
+			case "base moved":
+				v.gh.branches["factory/HL-7"].comparedBase = "base-2"
+			case "unknown base":
+				v.gh.branches["factory/HL-7"].comparedBase = ""
+			case "missing trailer":
 				v.gh.branches["factory/HL-7"].message = "missing trailer"
 			}
 			v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
@@ -6334,6 +6344,8 @@ func TestParkedRebaseResumesAfterConfirmedPushRecovery(t *testing.T) {
 	v.cfg.Bindings[0].Review.IdleRetry = true
 	v.delivered()
 	v.gh.branches["factory/HL-7"].behind = 1
+	v.gh.mainMoves(1, "base-1")
+	v.gh.branches["factory/HL-7"].comparedBase = "base-1"
 	v.gh.byNumber(1).previewSHA = "preview"
 	v.gh.status("preview", "pr-checks", "ci-bot", "success")
 	v.gh.check("sha-1", "test", 100, "success")
@@ -6378,6 +6390,8 @@ func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
 			v.cfg.Bindings[0].Review.IdleRetry = retries > 0
 			v.delivered()
 			v.gh.branches["factory/HL-7"].behind = 1
+			v.gh.mainMoves(1, "base-1")
+			v.gh.branches["factory/HL-7"].comparedBase = "base-1"
 			v.gh.byNumber(1).previewSHA = "preview"
 			v.gh.status("preview", "pr-checks", "ci-bot", "success")
 			v.gh.check("sha-1", "test", 100, "success")
@@ -6672,6 +6686,8 @@ func TestStaleBasePROnlyFailureUsesReview(t *testing.T) {
 			v.gh.files = map[int][]github.PullRequestFile{1: {{Path: "new/BUILD"}, {Path: "new/pr_test.go"}}}
 			v.cfg.Bindings[0].Review.MaxRebaseRounds = budget
 			v.gh.branches["factory/HL-7"].behind = 1
+			v.gh.mainMoves(1, "base-1")
+			v.gh.branches["factory/HL-7"].comparedBase = "base-1"
 			v.gh.byNumber(1).previewSHA = "preview"
 			v.gh.status("preview", "pr-checks", "buildbuddy-io[bot]", "failure")
 			v.failStatus("sha-1", ciPrefix+invocation)
