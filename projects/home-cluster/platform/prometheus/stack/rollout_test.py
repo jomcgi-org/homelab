@@ -81,9 +81,15 @@ def test_receiver_cutover(tmp_path):
     } in config["route"]["routes"]
     assert {
         "matchers": ['alertname="FactoryGuardedPushProbeFailed"'],
-        "receiver": "relay",
+        "receiver": "delivery-owner",
+        "continue": True,
         "group_wait": "0s",
     } in config["route"]["routes"]
+    owner = next(r for r in config["receivers"] if r["name"] == "delivery-owner")
+    assert (
+        owner["discord_configs"][0]["webhook_url_file"]
+        == "/etc/alertmanager/delivery-owner/webhook-url"
+    )
     discord = next(r for r in config["receivers"] if r["name"] == "discord")
     assert set(discord) == {"name", "discord_configs"}
     (destination,) = discord["discord_configs"]

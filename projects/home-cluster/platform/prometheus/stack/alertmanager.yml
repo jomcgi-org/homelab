@@ -14,6 +14,10 @@ route:
       receiver: relay-no-resolved
       group_by: ["..."]
     - matchers: ['alertname="FactoryGuardedPushProbeFailed"']
+      receiver: delivery-owner
+      continue: true
+      group_wait: 0s
+    - matchers: ['alertname="FactoryGuardedPushProbeFailed"']
       receiver: relay
       group_wait: 0s
     - matchers: ['alertname="FactoryConnectorStalled"']
@@ -69,6 +73,11 @@ inhibit_rules:
     equal: [name]
 
 receivers:
+  - name: delivery-owner
+    discord_configs:
+      - webhook_url_file: /etc/alertmanager/delivery-owner/webhook-url
+        send_resolved: true
+        message: '{{ range .Alerts }}{{ .Annotations.summary }}. {{ .Annotations.action }} {{ .Annotations.runbook }}{{ end }}'
   - name: silent
   - name: discord
     discord_configs:

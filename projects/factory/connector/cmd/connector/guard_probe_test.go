@@ -74,8 +74,8 @@ func TestRolloutDispatchRejectsWrongTipAndRetainsActiveSession(t *testing.T) {
 	p := new(wrongTipProbe)
 	begin := func(context.Context, string) error { return nil }
 	pending := false
-	track := func(_ context.Context, id string, keep bool) error {
-		if id != "one" {
+	track := func(_ context.Context, _ string, _ kagent.AgentRef, id string, keep bool) error {
+		if id != "" && id != "one" {
 			t.Fatalf("unexpected cleanup target %q", id)
 		}
 		pending = keep
@@ -159,7 +159,7 @@ func TestSuccessfulGuardProbeWaitsForSessionDeletion(t *testing.T) {
 	done := make(chan error, 1)
 	defer close(p.confirm)
 	go func() {
-		done <- sharedGuardProbe(ctx, "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context, string, bool) error { return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
+		done <- sharedGuardProbe(ctx, "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context, string, kagent.AgentRef, string, bool) error { return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
 	}()
 	select {
 	case err := <-done:
@@ -196,5 +196,28 @@ func TestWatcherSkipsVerifiedDeploymentOnNextPoll(t *testing.T) {
 	})
 	if polls != 2 || probes != 1 {
 		t.Fatalf("%d probes across %d polls", probes, polls)
+	}
+}
+
+type rolloutSequence struct{ polls int }
+
+func (r *rolloutSequence) Release(context.Context) (*dispatch.Release, error) {
+	r.polls++
+	return &dispatch.Release{Healthy: r.polls != 1, Synced: r.polls != 2, History: []dispatch.Deployment{{Revision: "one"}}}, nil
+}
+
+func TestWatcherRequiresHealthyAndSynced(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := new(rolloutSequence)
+	var probes []int
+	watchGuardRollouts(ctx, slog.Default(), r, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed, func(time.Duration) <-chan time.Time {
+		if r.polls == 3 {
+			cancel()
+		}
+		return time.After(0)
+	}, func(context.Context, string) error { probes = append(probes, r.polls); return nil })
+	if len(probes) != 1 || probes[0] != 3 {
+		t.Fatalf("probed on polls %v", probes)
 	}
 }

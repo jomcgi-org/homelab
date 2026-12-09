@@ -111,7 +111,7 @@ func confirmGuardDeletion(ctx context.Context, sessions guardSessions, id string
 	}
 }
 
-func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, bool) error, begin func(context.Context, string) error, failed prometheus.Gauge) (result error) {
+func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, kagent.AgentRef, string, bool) error, begin func(context.Context, string) error, failed prometheus.Gauge) (result error) {
 	if !probeSHA.MatchString(revision) {
 		return errors.New("invalid values revision")
 	}
@@ -126,15 +126,22 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 	expected := guardCommit(revision, tree, id)
 	agent := kagent.AgentRef{Namespace: "factory-r-homelab", Name: name}
 	record := func(ctx context.Context, phase string) error { return begin(ctx, "guard-probe/"+id+"/"+phase) }
+	request := "guard-" + id
+	if err := track(ctx, request, agent, "", true); err != nil {
+		return err
+	}
 	if err := record(ctx, "create"); err != nil {
 		return err
 	}
-	session, err := sessions.CreateSession(ctx, agent, "guard-"+id)
+	session, err := sessions.CreateSession(ctx, agent, request)
 	if err != nil {
 		return fmt.Errorf("create shared coder: %w", err)
 	}
-	if session.ID == "" || session.ContextID != session.ID || session.AgentNamespace != agent.Namespace || session.AgentName != agent.Name {
+	if session == nil || session.ID == "" || session.ContextID != session.ID || session.AgentNamespace != agent.Namespace || session.AgentName != agent.Name {
 		return errors.New("unexpected shared coder identity")
+	}
+	if err := track(ctx, request, agent, session.ID, true); err != nil {
+		return err
 	}
 	defer func() {
 		if result != nil {
@@ -144,13 +151,10 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 		defer cancel()
 		err := confirmGuardDeletion(clean, sessions, session.ID, record)
 		if err == nil {
-			err = track(clean, session.ID, false)
+			err = track(clean, request, agent, session.ID, false)
 		}
 		result = errors.Join(result, err)
 	}()
-	if err := track(ctx, session.ID, true); err != nil {
-		return err
-	}
 	if err := record(ctx, "agent"); err != nil {
 		return err
 	}

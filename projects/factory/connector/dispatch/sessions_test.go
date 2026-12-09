@@ -341,17 +341,18 @@ func TestSessionRefusalBackoffAndBudget(t *testing.T) {
 
 func TestGuardSessionSweepRetriesUntilConfirmed(t *testing.T) {
 	v := newDeliveryEnv(t)
-	seed := v.delivered()
-	const id = "guard-session"
-	v.kg.mu.Lock()
-	session := *v.kg.sessions[seed]
-	session.ID = id
-	v.kg.sessions[id] = &session
-	v.kg.deleteErr = []error{errors.New("active turn")}
-	v.kg.mu.Unlock()
-	if err := v.e.TrackGuardSession(v.ctx, id, true); err != nil {
+	agent := kagent.AgentRef{Namespace: "factory-r-homelab", Name: "shared"}
+	const request = "guard-recovery"
+	if err := v.e.TrackGuardSession(v.ctx, request, agent, "", true); err != nil {
 		t.Fatal(err)
 	}
+	// The server committed the create, but its response never reached the writer.
+	session, err := v.kg.CreateSession(v.ctx, agent, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := session.ID
+	v.kg.deleteErr = []error{errors.New("active turn")}
 	// Refusal, deletion in progress, then confirmed absent.
 	for _, want := range []int{1, 1, 0} {
 		if _, err := v.st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now()"); err != nil {

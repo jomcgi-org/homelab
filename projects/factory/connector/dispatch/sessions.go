@@ -286,25 +286,29 @@ func (e *Engine) confirmDeletion(ctx context.Context, id string) error {
 
 // TrackGuardSession records cleanup before sending any work to a probe session.
 // The deadline leaves the ten-minute probe and its inline deletion time to finish.
-func (e *Engine) TrackGuardSession(ctx context.Context, id string, pending bool) error {
+func (e *Engine) TrackGuardSession(ctx context.Context, request string, agent kagent.AgentRef, id string, pending bool) error {
 	ctx, identity, err := e.cfg.Caller.Pin(ctx)
 	if err != nil || !identity.Valid() {
 		return callerUncertain(err)
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
-		query := "DELETE FROM factory_private.guard_probe_cleanup WHERE session_id=$1 AND caller=$2"
+		var err error
 		if pending {
-			query = "INSERT INTO factory_private.guard_probe_cleanup(session_id,caller,retry_at) VALUES ($1,$2,now()+interval '13 minutes') ON CONFLICT DO NOTHING"
+			_, err = tx.ExecContext(ctx, `INSERT INTO factory_private.guard_probe_cleanup(request_id,caller,namespace,agent,session_id,retry_at)
+ VALUES ($1,$2,$3,$4,$5,now()+interval '13 minutes')
+ ON CONFLICT(request_id) DO UPDATE SET session_id=EXCLUDED.session_id WHERE guard_probe_cleanup.caller=EXCLUDED.caller`, request, identity.Key(), agent.Namespace, agent.Name, id)
+		} else {
+			_, err = tx.ExecContext(ctx, "DELETE FROM factory_private.guard_probe_cleanup WHERE request_id=$1 AND caller=$2", request, identity.Key())
 		}
-		_, err := tx.ExecContext(ctx, query, id, identity.Key())
 		return err
 	})
 }
 
 func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, budget *int) error {
-	var id string
+	var request, id string
+	var agent kagent.AgentRef
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET retry_at=now()+interval '3 minutes' WHERE session_id=(SELECT session_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING session_id`, caller).Scan(&id)
+		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET retry_at=now()+interval '3 minutes' WHERE request_id=(SELECT request_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING request_id,namespace,agent,session_id`, caller).Scan(&request, &agent.Namespace, &agent.Name, &id)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -316,6 +320,22 @@ func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, bu
 		return err
 	}
 	*budget = *budget - 1
+	if id == "" {
+		session, err := e.sessions.CreateSession(ctx, agent, request)
+		if err != nil {
+			return err
+		}
+		if session == nil || session.ID == "" || session.ID != session.ContextID || session.AgentNamespace != agent.Namespace || session.AgentName != agent.Name {
+			return errors.New("unexpected recovered probe session")
+		}
+		id = session.ID
+		if err := e.TrackGuardSession(ctx, request, agent, id, true); err != nil {
+			return err
+		}
+		if err := e.guard(ctx); err != nil {
+			return err
+		}
+	}
 	deleted, err := e.sessions.DeleteSession(ctx, id)
 	if err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
 		return err
@@ -323,5 +343,5 @@ func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, bu
 	if err == nil && (deleted == nil || deleted.State != kagent.RuntimeDeleted) {
 		return nil
 	}
-	return e.TrackGuardSession(ctx, id, false)
+	return e.TrackGuardSession(ctx, request, agent, id, false)
 }
