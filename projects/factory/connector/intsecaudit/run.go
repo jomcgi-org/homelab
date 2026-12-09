@@ -426,8 +426,12 @@ func (s SessionRun) turn(ctx context.Context, msg kagent.Message, reminder bool)
 				err = sendCtx.Err()
 			}
 			cancel()
-			if err := release(ctx); err != nil {
-				s.Log.WarnContext(ctx, name+" release reminder attempt", "error", err)
+			if releaseErr := release(ctx); releaseErr != nil {
+				s.Log.WarnContext(ctx, name+" release reminder attempt", "error", releaseErr)
+				// Poll an accepted task even if its reservation remains held.
+				if err == nil && task != nil && task.ID != "" {
+					break
+				}
 				return "", "the reminder reservation could not be released", nil
 			}
 		} else {
