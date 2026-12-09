@@ -103,10 +103,12 @@ fi
 if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $* " == *' --test_arg=-test.count=200 '* ]]; then
     echo dispatch-repeat >>"$LOG"
     if [[ "${REPEAT_STATUS:-0}" != 0 ]]; then exit "$REPEAT_STATUS"; fi
+    selector=
     target=projects/factory/connector/dispatch/dispatch_test
     log="$target/shard_1_of_6/test.log"
     for arg in "$@"; do
         case "$arg" in
+            --test_arg=-test.run=*) selector=${arg#--test_arg=-test.run=} ;;
             --test_sharding_strategy=disabled) log="$target/test.log" ;;
             --remote_download_regex=*) download=${arg#*=} ;;
         esac
@@ -114,7 +116,8 @@ if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $
     if [[ -n "${download:-}" && "$log" =~ $download ]]; then
         mkdir -p "bazel-testlogs/${log%/*}"
         {
-            for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+            for name in TestTraversalRefreshesReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+                [[ "$name" =~ $selector && -n "$selector" ]] || continue
                 count=200
                 if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
                 for ((i=0; i<count; i++)); do echo "--- PASS: $name (0.01s)"; done
@@ -167,11 +170,13 @@ grep -qxF promotion "$LOG"
 RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == promotion ]]
 DISPATCH_CHANGED=1 run 0
-for name in TestAdmissionReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+for name in TestAdmissionReadDeadlines TestTraversalRefreshesReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
 	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
 done
 DISPATCH_CHANGED=1 SHORT_TEST=TestAdmissionReadDeadlines run 1
 grep -qxF "fixture-head TestAdmissionReadDeadlines: 199/200 passed" "$tmp/out"
+DISPATCH_CHANGED=1 SHORT_TEST=TestTraversalRefreshesReadDeadlines run 1
+grep -qxF "fixture-head TestTraversalRefreshesReadDeadlines: 199/200 passed" "$tmp/out"
 DISPATCH_CHANGED=1 SHORT_TEST=TestBlockedAdmissionReadKeepsLease run 1
 grep -qxF "fixture-head TestBlockedAdmissionReadKeepsLease: 199/200 passed" "$tmp/out"
 short=TestLegacyPlaceholderWaitsForIssueBeforeRetry
