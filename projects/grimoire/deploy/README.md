@@ -30,8 +30,11 @@ flowchart LR
   recovered -->|3900, read key| backups
 ```
 
-The five service accounts also have DNS to CoreDNS and nothing else. The
-restore and grants Jobs run as `grimoire-restore`. All Garage buckets are
+The data chart's base policy gives the five service accounts DNS to CoreDNS and
+nothing else. The deployed `grimoire-campaign` chart adds `grimoire-api` egress
+to `factory-auth.jomcgi.dev:443` and `factory-itsaplan-api.factory.svc:3000`
+(`feedbackFiling.enabled: true`). The restore and grants Jobs run as
+`grimoire-restore`. All Garage buckets are
 private, and none has a public mirror. The R2 peer is the exact host
 `7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`. Only the
 restore's `fetch` container, the migration check and the object copy hold the
@@ -107,6 +110,7 @@ A good run logs `run migration/<run id>: N objects match SHA256SUMS` and
 ### Change a grant
 
 The `grimoire-db-grants` PostSync Job runs
+[schema.sql](../data/resources/schema.sql) first, then
 [grants.sql](../data/resources/grants.sql) as
 `grimoire_restore` after every sync. The runtime logins read and write rows
 and call `nextval`. They cannot call `setval`, own nothing and cannot create

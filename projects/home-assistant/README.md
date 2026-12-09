@@ -1,6 +1,6 @@
 # Home Assistant
 
-Home Assistant runs at home.jomcgi.dev for the Authentik Admins group.
+Home Assistant runs at home.jomcgi.dev for the Authentik Admins and household groups.
 Zigbee2MQTT opens the SONOFF Dongle Max MG24 on node-2 and talks to Home
 Assistant through Mosquitto. Joe chose Zigbee2MQTT over ZHA
 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-913#comment-12891)).

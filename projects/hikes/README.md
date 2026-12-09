@@ -14,6 +14,8 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
 | `hikes-roadworks` | `15 3,15 * * *`, wave 1 | Publishes the nightly SRWR export to Garage `roadworks` (HOME-1123). |
 | `hikes-ukv` | `50 * * * *`, wave 1 | Publishes UKV samples at each walk start to Garage `ukv-summits` (HOME-1118). |
+| `hikes-transport` | `15 4 * * *`, wave 1 | Publishes nearest BODS Scotland bus stop timetables to `public-transport.json` in Garage `hikes`. |
+| `hikes-sepa` | `17 3 * * *` (optional, off by default) | Collects daily SEPA river stage readings into Garage `sepa`. |
 
 ## Activation (HOME-477)
 
@@ -30,7 +32,7 @@ flowchart LR
 1. In wave 0, the bootstrap hook runs with its network policy and the lock claim `hikes-writer-lock`.
 2. If Garage has no `latest.json`, the hook reads the hub's `stars/walks.json` from the jomcgi.dev site. The site copies that object without change to `/data/hikes/v/walks-<sha12>.json`, and `https://jomcgi.dev/data/hikes/latest.json` names the file. The hook needs the first 12 hex digits of the file's SHA-256 to match its name. It also needs schema version 2 and one or more walks. The seed keeps the walk IDs and last good forecasts of routes that the first catalogue cannot fetch.
 3. The hook runs the catalogue over the seed and publishes one generation. If the catalogue fails, the hook publishes nothing and the sync fails. The next sync tries again.
-4. In wave 1, Argo CD syncs the three CronJobs. The first refresh reads the bootstrap generation.
+4. In wave 1, Argo CD syncs the six active CronJobs. The first refresh reads the bootstrap generation.
 
 After the first generation, the hook finds `latest.json` and stops before it takes the lock. The `factory-public` release mirrors the Garage bucket `hikes` to prefix `hikes/` of R2 bucket `factory-public` (HOME-492). Its `hikes` source runs since HOME-477. This chart holds no R2 credential. The site copies the factory generation (HOME-521), so a later bootstrap seeds from the last public factory generation.
 
@@ -38,7 +40,7 @@ After the first generation, the hook finds `latest.json` and stops before it tak
 
 After the rollout:
 
-1. Argo CD shows `hikes` Synced and Healthy. No `hikes-bootstrap` Job stays, because Argo CD deletes a successful hook. The three CronJobs have `suspend: false`.
+1. Argo CD shows `hikes` Synced and Healthy. No `hikes-bootstrap` Job stays, because Argo CD deletes a successful hook. The six active CronJobs have `suspend: false`.
 2. Check the public generation:
 
    ```bash

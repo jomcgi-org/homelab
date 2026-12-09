@@ -33,30 +33,31 @@ flowchart LR
 | connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
 | taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
 | kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 004cfdd39039 | Tasks and session messages | Controller ServiceAccount |
-| Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `1e7a877d0` | Workspace traffic | Actor identity and credentials scoped by policy |
+| Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `8aafbf768247` | Workspace traffic | Actor identity and credentials scoped by policy |
 | browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
 | toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
 | t3_usage | Aggregates a supplied local T3 Codex export | `t3_usage/` | Built from this repo | Local usage deltas | None |
-| push-guard | Inspects blobs before forwarding factory work branches | `push-guard/` | Staged receiver hook | Private fingerprint index and Git objects | Upstream Git write credential |
+| push-guard | Inspects blobs before forwarding factory work branches | `push-guard/` | Live receiver hook (enabled on homelab coder pushes) | Private fingerprint index and Git objects | Upstream Git write credential |
 | Codex CLI | Edits and checks the bound repository | `deploy/values.yaml`, `toolchain/` | 0.169.1 | Task and checkout | Gateway placeholders |
 | codex-code-mode | Runs the Codex tool-mode trial | `codex-code-mode/` | Built from this repo | Task and checkout | Gateway placeholders |
-| Claude Code | Claude harness supported by the staged relay | Upstream kagent harness | 2.1.285 | Session messages | Gateway placeholder |
+| Claude Code | Claude harness on the live Claude relay (`broker.claude.enabled: true`) | Upstream kagent harness | 2.1.329 | Session messages | Gateway placeholder |
 | acceptance | Reads the role criteria mounted with factory service configuration | `acceptance/` | Built from this repo | Reviewed role file | None |
 | broker | Relays model calls and mints repository credentials | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, author App private key and optional Claude OAuth token |
 | reviewer | Publishes the independent required check | `reviewer/` | Built from this repo | PR content and review replies | Projected ServiceAccount token and scoped reviewer installation token |
+| github-receiver | Validates signed GitHub webhooks, stores PR and check facts and wakes connector and reviewer (HOME-1096) | `github-receiver/`, `connector/cmd/github-receiver/` | Built from this repo | GitHub webhook deliveries | Webhook HMAC secret and scoped `factory-db` write login |
 | GitHub | Owns PRs, checks and the merge queue | External service | Hosted | Branches and PRs | GitHub App installations |
 | Hindsight | Stores reusable coding lessons | `../hindsight/` | Image 1.2.1, embeddings `mongodb/voyage-4-large`, decision model `typesafe/jev-1.14` | Recalled and retained text | Database and model credentials |
 | db | The factory's CNPG Cluster (itsaplan, later the connector) and its Secrets | `db/` | CNPG operator | Database clients in the factory namespaces | Generated database logins |
 | kagent-postgres | kagent's CNPG Cluster and the Secrets the factory chart reads | `kagent-postgres/` | CNPG operator | kagent controller queries | Generated database logins |
 | buckets | The factory namespace's Garage bucket keys | `buckets/` | Garage | None | Garage bucket keys |
 | discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |
-| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504), and read-only SQL to the factory's coder, reviewer and planner agents (HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader`, `bosun_gloves_reader` and `factory_reader` logins, with SELECT on factory_connector only |
+| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504), live cluster reads at `/repository/mcp` (`metrics`, `alerts`, `rollout_status`, `k8s_get`, `logs`, plus `ci_log` for coder) to homelab coder and reviewer (`observe.repositoryReads.homelab: true`), and read-only SQL (`factory_schema`, `factory_sql`) to planner and non-`repositoryReads` repos (HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader`, `bosun_gloves_reader` and `factory_reader` logins, with SELECT on factory_connector only |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
 | arbiter-notices | Delivers arbiter decisions and reconciles post-merge vetoes | `arbiter-notices/` | Scheduled Python worker | Reviewer audit records, tracker comments and merged PR heads | Audit bucket, tracker coordinator, Discord alerts webhook and GitHub revert token |
 | harness | Private Codex and Claude harness images with Semgrep Mandoline; a slim Hermes Agent image with the kagent fork's runner, for the homelab Discord agent (HOME-907) | `harness/` | Built from this repo on the pinned Codex and Claude harness images, Hermes Agent 0.23.4 and the fork's hermes-runner | Task and checkout; Hermes gets A2A turn text | Gateway placeholders |
 | lessons | Parses and checks the optional lesson line at the end of an agent result: up to 5 `code` or `tool-usage` lessons. Builds the Hindsight retain body; the connector retains code lessons after the merge and tool lessons when the run ends ([memory.md](memory.md)) | `lessons/` | None | Agent final results | None |
 | mandoline | `factory-mandoline` runs bounded, attested analysis on a pinned, clean checkout. The `mandoline` wrapper runs the free-form CLI with Git and cache hygiene, refuses edits and checkout configuration for read-only roles, appends one line of enum-only telemetry for each call to `/tmp/mandoline-telemetry.jsonl` in the actor pod, and posts the same enums to factory-broker, which exports `factory_mandoline_*` counters (HOME-1461); `mandoline/digest/digest.py` summarizes the log (HOME-1460) | `mandoline/` | Static commands in the private Codex and Claude harnesses only | Tool output and checkout | None; sends no OTLP (HOME-544-1) |
-| preflight | Gives invariant agents deterministic scans and capped Workers AI triage before they read code (HOME-1438) | `preflight/` | Built from this repo; no agent runs it yet | Checkout, diffs, Mandoline output and model answers | None; the egress gateway adds the Workers AI token |
+| preflight | Gives invariant agents deterministic scans and capped Workers AI triage before they read code (HOME-1438) | `preflight/` | Built from this repo; live in the weekly Fable reliability agent (`fable.workersAI: true`) | Checkout, diffs, Mandoline output and model answers | None; the egress gateway adds the Workers AI token |
 | intsec-harness | Finds and verifies security bugs in one git range of one subsystem (HOME-233) | `intsec-harness/` | Fork of defending-code-reference-harness d3bea6b5793b; trailofbits/skills pinned at run time | Checkout and agent output | None; runs in the private Claude harness |
 
 ## Current state
@@ -159,20 +160,20 @@ required node affinity for `workers.agentNodeLabel`
 falls back to the workstation node when they are full (Joe, 2026-12-04,
 [HOME-1659](https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241)).
 A reviewer worker there brings its session snapshots and restores to that
-node's disk. The atelet and the snapshot Garage
-require the same label. Thus workers, sandbox I/O and snapshot traffic stay
-off the operator workstation node, whose disk also serves etcd. The broker,
-connector, reviewer service, reaper and kagent controller run on any node.
+node's disk. The snapshot Garage requires the same agent label, while `atelet`
+runs on every node so `DeleteActor` can terminate actors on any node (HOME-1516).
+Workers, sandbox I/O and snapshot storage stay off the operator workstation
+node, whose disk also serves etcd. The broker, connector, reviewer service,
+reaper and kagent controller run on any node.
 
 ```mermaid
 flowchart LR
   subgraph AG[agent nodes]
-    W[WorkerPool workers] --> L[atelet]
-    L --> SG[snapshot Garage]
+    W[WorkerPool workers] --> SG[snapshot Garage]
     B[Bosun browser]
   end
   subgraph ANY[any node, workstation included]
-    C[connector, reviewer, broker, reaper, kagent, Substrate API]
+    C[connector, reviewer, broker, reaper, kagent, Substrate API, atelet]
   end
   C -->|places actors| W
 ```
@@ -277,16 +278,17 @@ binding, bank configuration and recovery procedure.
 
 ### Invariant agents
 
-**Staged: off in the chart defaults.** Three Claude Code agents work on the
-invariant catalogue ([design](../../docs/agents/invariant-agents.md)). Each
-has its own namespace, atespace and broker actor, and reads the public
-repository from `github.com` with no credential.
+**Live in homelab (`deploy/values.yaml`; off in chart defaults).** Three Claude
+Code agents (`intsec`, `fable` and `arbiter`) work on the invariant catalogue
+([design](../../docs/agents/invariant-agents.md)). Each has its own namespace,
+atespace and broker actor, and reads the public repository from `github.com`
+with no credential.
 
 | Agent | Values key | Namespace | Model | Started by |
 | --- | --- | --- | --- | --- |
 | INTSEC audit and triage (Mythos) | `intsecAudit`, `intsecTriage` | `factory-intsec` | `claude-mythos-5-2` | Their CronJobs |
 | Fable, reliability | `fable` | `factory-fable` | `claude-fable-5-2` | A connector planner schedule (HOME-1442) |
-| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `xhigh` | The reviewer service, in observe mode (HOME-1445) |
+| Arbiter | `arbiter` | `factory-arbiter` | `claude-opus-5-5` at effort `xhigh` | The reviewer service (observe, HOME-1445) and `connector.holdArbiter` (enforce) |
 
 The render fails unless the actor's `broker.claude.modelAllowlist` entry lists
 only the agent's model. It also fails when another actor lists the Mythos or
@@ -335,13 +337,15 @@ waits for the next pass. The bridge serves `factory_discord_backfill_*` on
 `/metrics`. Joe replaced the one-shot import Job with this loop because the
 Job stopped the factory sync three times on 2026-11-26.
 
-[Per-server agents](discord/server-agents.md) designs one persistent Hermes agent per server on ATE, with server-locked memory and per-server tools (HOME-905).
+`discord.serverAgents.homelab` is live on Hermes `0.23.4` (`claude-opus-5-5`) with per-server tools and server-locked memory ([design](discord/server-agents.md), HOME-905).
 
 ### factory_sql for factory agents
 
-The coder, reviewer and planner agents read factory-db through
-factory-observe's `factory_schema` and `factory_sql` tools, as the
-`factory_reader` login (HOME-1163). The login reads a reviewed allowlist of
+With `observe.repositoryReads.homelab: true`, the homelab coder and reviewer
+get live cluster read tools at `/repository/mcp` (`metrics`, `alerts`,
+`rollout_status`, `k8s_get`, `logs`, plus `ci_log` for coder), while
+`factory_schema` and `factory_sql` bind to the planner and non-`repositoryReads`
+repos as the `factory_reader` login (HOME-1163). The login reads a reviewed allowlist of
 16 tables under row policies that hide unpublished security work. Every view,
 the transcripts, the outbox and the other relations whose links no row rule
 checks are withheld. One owner-run rule, `factory_reader_work_item_visible`,
@@ -829,9 +833,9 @@ The connector opens the PR as `jomcgi-factory[bot]` on the issue branch
 in the bound repository. The independent reviewer polls every open PR
 targeting `main`. It reads the review rules from `main` and treats the
 PR as untrusted input. The review agent reports findings. The service
-computes the verdict and publishes it as `jomcgi-factory-review`.
-The PR comment explains the check. Ruleset 9180009 requires the check
-from reviewer App 5758326 alongside `pr-checks`.
+computes the verdict and publishes it as the `factory review` check run
+from GitHub App `jomcgi-factory-review` (App ID 5758326), which ruleset
+9180009 requires alongside `pr-checks`.
 [Required-check decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6882698416)
 
 The reviewer emits `factory.review_transition` for check start, reattachment
@@ -907,12 +911,12 @@ to that head. The exporters batch spans outside check and delivery processing.
   excluding the new decision and revalidates the linked comment during
   assessment. Other new trusted comments trigger full review. The check summary and
   `factory_reviewer_review_sessions_total{path="reused"}` identify reuse.
-  With an xhigh default, the first attempt on a scoped forward interdiff
-  covering up to three files and 100 added plus deleted lines requests high
-  effort through the interdiff Agent's ModelConfig. Each file must include
-  a patch. Both Agents use the same Harness and worker pool.
-  ([Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-800#comment-10837): Joe chose cheaper re-reviews in his session on
-  2026-11-22, after the reviewer made 71% of Codex calls over 26 hours.)
+  The homelab reviewer runs Claude Code 2.1.329 (`claude-opus-5-5`) on
+  `projects/factory/harness/claude` for cross-family review against Codex
+  coders, with independent TLA+ verification in `projects/factory/harness/model`
+  (`reviewer.modelVerifierImage`). Scoped forward interdiffs (up to three files
+  and 100 changed lines with patches) route to the interdiff Agent at high effort
+  ([HOME-800](https://factory-plan.jomcgi.dev/factory/issue/HOME-800#comment-10837)).
 
 For issue-backed reviews, the service verifies the provenance of decision
 evidence. Only the goal assessment receives private issue text. Its public
@@ -1455,14 +1459,12 @@ state remain in factory-db for inspection.
 | Build the factory-landing control centre in single-PR steps. | [HOME-957](https://factory-plan.jomcgi.dev/factory/issue/HOME-957) | designed |
 | Let Joe triage from Discord or start urgent work on reserved capacity. | [HOME-314](https://factory-plan.jomcgi.dev/factory/issue/HOME-314) | step 1 enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L479-L480) (`discord.operator.enabled: true`) |
 | Deliver private goal-assessment reasons to the delivery owner. | [HOME-251](https://factory-plan.jomcgi.dev/factory/issue/HOME-251) | private reasons enabled in [homelab values](https://github.com/jomcgi-org/homelab/blob/8588f9335437bac194ee2db3b744600017c59f0a/projects/factory/deploy/values.yaml#L403-L404) (`reviewer.goalReasons.enabled: true`) |
-| Run the Fable reliability agent and the Arbiter on their own broker actors. | [HOME-1442](https://factory-plan.jomcgi.dev/factory/issue/HOME-1442), [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | chart fields off by default |
 | Verify the factory App author when adopting a PR. | [#7920](https://github.com/jomcgi-org/homelab/issues/7920) | live |
 | Remove third-party Apps from the merge trust path. | [#7921](https://github.com/jomcgi-org/homelab/issues/7921) | designed |
 | Move CI and the registry into the cluster and scope the chart write-back identity. | [#7922](https://github.com/jomcgi-org/homelab/issues/7922) | designed |
-| Give each Discord server its own persistent Hermes agent with server-locked memory ([design](discord/server-agents.md)). | [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905) | designed |
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
 | Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
-| Give the arbiter's answer an effect after Joe sets the notice, veto window and overturn threshold. | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | observe mode |
+| Give `reviewer.arbiter` an effect after Joe sets the notice, veto window and overturn threshold (`connector.holdArbiter` is live in enforce mode). | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | `reviewer.arbiter` observe; `connector.holdArbiter` live enforce |
 
 ### Discord operator session
 
@@ -1557,24 +1559,19 @@ Each step is its own PR with live evidence recorded on #7817.
   item `k8s-homelab/factory-gh-app`, an SSH Key item: its `private key`
   field reaches the Secret as `private-key`, beside text fields `app-id` and
   `installation-id`. Created 2026-11-14.
-- **Mandoline in review.** Set `reviewer.harnessImage` to a digest of
-  `ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness` to enable the
-  reviewer instructions for `factory-mandoline`. The worker needs image-pull
-  access through the substrate. The reviewer starts from a question about the
-  PR diff and runs diff or caller analysis on the assigned head within
-  `reviewer.mandolineCallBudget`. It discards results for other commits and
-  reports incomplete analysis as a gap. Set the image to an empty string to
-  restore the default harness and prompt for new reviews. Existing reviews
-  retain their findings.
+- **Mandoline and TLA+ in review.** Homelab sets `reviewer.harnessImage` to
+  `ghcr.io/jomcgi/homelab/projects/factory/harness/claude` (Claude Code 2.1.329,
+  `claude-opus-5-5`, read-only `mandoline`) for cross-family review against
+  Codex coders, and `reviewer.modelVerifierImage` to
+  `ghcr.io/jomcgi/homelab/projects/factory/harness/model` for independent TLA+
+  verification (HOME-1384). Setting `reviewer.harnessImage` empty restores the
+  default harness for new reviews while keeping existing findings.
 - **Reviewer.** The reviewer App `jomcgi-factory-review` posts the required
-  check. Its 1Password item is `k8s-homelab/factory-review-gh-app`. Joe
-  granted issues and pull requests write for PR comments and inline findings.
-  [Permission decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-73#comment-474)
-  On 2026-11-29 he approved Contents write for the comment token so it can
-  resolve review threads; the App still holds Contents read until he
-  raises it (HOME-952, "Reviewer App" above).
-  Joe requests auto-merge for his own PRs. The connector enqueues factory
-  PRs as described under [Merge authority](#merge-authority).
+  `factory review` check (`k8s-homelab/factory-review-gh-app`). Joe granted
+  Issues and Pull requests write for PR comments and inline findings (HOME-73)
+  and granted Contents write on 2026-11-29 so `reviewer.commentContentsWrite: true`
+  is live and resolves cleared review threads (HOME-952). Joe requests auto-merge
+  for his own PRs; the connector enqueues factory PRs ([Merge authority](#merge-authority)).
 - **Third-party Apps.** Remove or reduce Apps with write access that are not
   the factory's (Polylane, the Codex connector, Semgrep, Claude), and remove
   `administration` from BuildBuddy, which posts `pr-checks` until in-cluster

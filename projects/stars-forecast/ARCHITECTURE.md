@@ -21,7 +21,7 @@ flowchart LR
 
 ## Direction
 
-The site will resolve each generation from the mirrored manifest once the public objects and their cache policies have been verified.
+`jomcgi-site` resolves each generation from `factory-public/stars-forecast/latest.json`.
 
 ## Camping membership
 

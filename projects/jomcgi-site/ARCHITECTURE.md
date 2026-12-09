@@ -1,8 +1,10 @@
 # Site verification
 
 The stage's Argo CD Application verifies each synced release with a `site-check`
-PostSync Job (HOME-181). Its stage argument and sole egress host follow the
-chart's `stage` value. PostSync wave 1 waits for prod's edge route update.
+PostSync Job (HOME-181). Its stage argument and primary target host follow the
+chart's `stage` value, and its CiliumNetworkPolicy grants HTTPS egress to three
+hosts: that stage host, `tiles.openfreemap.org` and `factory-data.jomcgi.dev`.
+PostSync wave 1 waits for prod's edge route update.
 Dev always runs the check. Prod runs it only with `edge.serveRoutes=true`;
 when routes are off, the Worker serves no jomcgi.dev path and there is no
 Worker release to verify there. The chart refuses prod without `edge.enabled`, so the edge
@@ -51,9 +53,10 @@ Tier 2 uses Playwright with pinned `chrome-headless-shell` from
 in light and dark mode at 390px and 1280px. Console errors, uncaught errors,
 failed resources and CSP violations fail the check. It also checks links
 created by JavaScript. CSP stays enabled during the audit. The deliberate
-404 document's network error is excluded. The staged Factory section also
-allows 404 responses under `/data/factory/` until HOME-213 publishes it.
-A test requires removing that allowance when the snapshot source is added.
+404 document's network error is excluded. The Factory snapshot source
+(`https://factory-data.jomcgi.dev/manifest.json`) is live, `factoryEnabled`
+defaults to `true`, and `check/browser.test.mjs` rejects
+`/data/factory/manifest.json` 404s.
 
 `check/browser.test.mjs` calls the full tier-2 entry point on a test page.
 The page first passes all four colour-mode and viewport combinations. The
@@ -74,11 +77,13 @@ The test audits the built dev and prod pages and rejects a rendered CSS
 contrast violation. Its log records the image ID, command and browser results.
 An unavailable engine or failed browser launch fails the test.
 
-The Job has no retries and exits after 180 seconds. Argo CD keeps a failed
-hook for diagnosis and replaces it on the next sync. Its only application
-egress is HTTPS to the stage host. The factory's existing DNS allowance
-supports name resolution. Node and browser request guards also reject other
-origins before following redirects.
+The Job has no retries and exits after 300 seconds (540 seconds for
+`--self-test`). Argo CD keeps a failed hook for diagnosis and replaces it on
+the next sync. Its CiliumNetworkPolicy grants HTTPS egress to three hosts: the
+stage host (`next.jomcgi.dev` or `jomcgi.dev`), `tiles.openfreemap.org` and
+`factory-data.jomcgi.dev`. The factory's existing DNS allowance supports name
+resolution. Node and browser request guards also reject other origins before
+following redirects.
 
 ## Published data
 

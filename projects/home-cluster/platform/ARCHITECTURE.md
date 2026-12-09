@@ -34,11 +34,11 @@ The cluster bootstraps its own Cilium installation and reconciles a default-deny
 
 ## 4. GitOps and delivery
 
-CI writes the published OCI chart version to the [software-factory Application](../../factory/deploy/application.yaml), and ArgoCD syncs that revision. The cluster also runs Kargo. Its bootstrap sequence brings up the controllers ArgoCD needs to reconcile the rest of the tree. [Factory bootstrap](../README.md) · [Factory Kargo](kargo/)
+CI writes the published OCI chart version to the [software-factory Application](../../factory/deploy/application.yaml), and ArgoCD syncs that revision. The Kargo Application installs CRDs only (`workloads.install: false`); no controller pods run yet. Its bootstrap sequence brings up the controllers ArgoCD needs to reconcile the rest of the tree. [Factory bootstrap](../README.md) · [Factory Kargo](kargo/)
 
 ## 5. Storage
 
-CloudNativePG manages the factory, kagent and Authentik databases. Garage stores workload objects and PostgreSQL archives on the home nodes, so those archives share the cluster's failure domain. [Factory storage and recovery](../ARCHITECTURE.md#state-and-recovery)
+CloudNativePG manages the factory, kagent, Authentik and [Grimoire](../../grimoire/data/resources/database.yaml) databases. The primary Garage stores workload objects and PostgreSQL archives with two copies on the home nodes, so those archives share the cluster's failure domain. A second, one-copy snapshot Garage (`garage-snapshots`) on agent nodes stores Substrate actor snapshots. [Factory storage and recovery](../ARCHITECTURE.md#state-and-recovery)
 
 ## 6. Scheduling and capacity
 

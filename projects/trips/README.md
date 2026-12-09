@@ -37,17 +37,20 @@ fields, and that a derivative with EXIF stops the export.
 
 ## Cutover
 
-[HOME-554](https://factory-plan.jomcgi.dev/factory/issue/HOME-554) owns the
-cutover. The production hub routing stays in place until step 4.
+[HOME-554](https://factory-plan.jomcgi.dev/factory/issue/HOME-554) owns any
+future deployment. The hub retired on 2026-11-25 and Trips is not deployed on
+the factory cluster, so no live hub routing or uploads remain to quiesce. The
+steps below record the restore and enablement procedure from retained backups:
 
 1. Size and mount the private `trips-originals` PVC for the source bucket,
-   including upload headroom. With hub uploads quiesced, run `migrate.sh` with
-   PostgreSQL service names in `HUB_PGSERVICE` and `FACTORY_PGSERVICE`, the
-   rclone bucket path in `HUB_ORIGINALS_REMOTE`, and the private mount path in
-   `TRIPS_ORIGINALS`. Run as UID 65532 or give that user access after copying.
+   including upload headroom. Run `migrate.sh` against the restored hub backup
+   and factory database using PostgreSQL service names in `HUB_PGSERVICE` and
+   `FACTORY_PGSERVICE`, the rclone bucket path in `HUB_ORIGINALS_REMOTE`, and
+   the private mount path in `TRIPS_ORIGINALS`. Run as UID 65532 or give that
+   user access after copying.
    The script restores to an empty schema, compares ordered row digests, and
    verifies the private files by downloading source bytes. Keep the source
-   available for rollback. Reconcile any later hub writes before cutover.
+   backups available for rollback.
    Load the approved slugs and (trip_slug,id) pairs into public_trips and
    public_points. Review highlight/default image references with each slug.
 2. Set `workloadsEnabled`. Run a one-off export. Verify the manifest's JSON

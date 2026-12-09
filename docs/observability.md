@@ -7,9 +7,9 @@ The factory home cluster has two telemetry paths:
   alert-relay to the homelab Discord channel.
 - **Honeycomb.** One OpenTelemetry Collector chart
   (`projects/home-cluster/platform/otel-collector/chart/`, applied with `values.yaml` then
-  `values-factory.yaml`) runs a trace gateway, a node DaemonSet for
-  warning-and-above pod logs and node metrics, and a cluster agent for
-  API server metrics and Kubernetes events.
+  `values-factory.yaml`) runs a trace gateway, a node DaemonSet (pod logs,
+  filtered k3s API audit events, Discord turn summaries and node metrics),
+  and a cluster agent for API server metrics and Kubernetes events.
 
 The GKE hub collector, its Honeycomb trigger and the monolith health alerts
 retired with the hub (HOME-262); tag `hub-final` keeps them.
@@ -20,7 +20,8 @@ retired with the hub (HOME-262); tag `hub-final` keeps them.
 graph LR
     SVC[factory connector, broker, reviewer] -->|OTLP traces| GW[collector gateway]
     GW -->|OTLP over HTTP| H[Honeycomb]
-    PODS["/var/log/pods"] -->|warn+ lines| LA[node DaemonSet]
+    PODS["/var/log/pods"] -->|warn+ lines, discord turns| LA[node DaemonSet]
+    AUDIT["/var/log/k3s-audit"] -->|filtered audit| LA
     NODE[host, Cilium, Hubble metrics] --> LA
     LA -->|factory-k8s-logs, factory-metrics| H
     API[API server, events] --> CA[cluster agent] -->|factory-metrics, factory-k8s-events| H
@@ -67,8 +68,12 @@ A node-level log agent (a DaemonSet in the same chart, enabled by
 `logs.enabled` in `values-factory.yaml`) tails `/var/log/pods` for the
 namespaces in `logs.namespaces`, less `logs.excludeNamespaces`, and exports
 warning-and-above lines directly to the Honeycomb `factory-k8s-logs` dataset,
-using the same ingest key as the gateway. It does not pass
-through the gateway, so it opens no OTLP logs path for workloads.
+using the same ingest key as the gateway. `values-factory.yaml` also runs two
+narrower pipelines to `factory-k8s-logs`: `logs/audit` tails filtered k3s API
+audit events from `/var/log/k3s-audit`, and `logs/discord-turns` ships
+INFO-level `"discord turn"` records from `factory-discord/discord-bridge`.
+The DaemonSet sends directly to Honeycomb, so it opens no OTLP logs path for
+workloads.
 
 The Honeycomb environment makes one dataset per `service.name`, up to 100
 datasets. So every pod log line gets the logs dataset name as its
@@ -79,9 +84,10 @@ container) to split them by workload.
 Levels come from JSON `level`/`severity`/`levelname` fields, a leading level
 token on plain-text lines (Python, zap console, Envoy, logfmt), or, for lines
 with no level at all, an error/traceback heuristic whose matches are marked
-`log.level_source=heuristic`. Everything below WARN is dropped at the node.
-Lines carrying `trace_id` pivot to the trace datasets; pod logs from other
-namespaces, and anything below WARN, still stay only in the pod logs.
+`log.level_source=heuristic`. The general pod-log pipeline drops everything
+below WARN at the node. Lines carrying `trace_id` pivot to the trace
+datasets; pod logs from excluded namespaces, and lines below WARN outside
+`logs/discord-turns`, stay only in the pod logs.
 
 ## Alerting
 

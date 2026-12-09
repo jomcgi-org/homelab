@@ -17,7 +17,8 @@ flowchart LR
 
 ## Direction
 
-[HOME-560](https://factory-plan.jomcgi.dev/factory/issue/HOME-560) stages the factory service with its workloads disabled.
-[HOME-554](https://factory-plan.jomcgi.dev/factory/issue/HOME-554) migrates the
-data, checks parity through an authenticated shadow route, then switches the
-private upload route and enables the daily export and mirror.
+Trips is not deployed on the factory cluster, and the hub retired on 2026-11-25
+(no live hub routing or uploads remain to quiesce).
+[HOME-560](https://factory-plan.jomcgi.dev/factory/issue/HOME-560) staged the
+factory chart, and [HOME-554](https://factory-plan.jomcgi.dev/factory/issue/HOME-554)
+tracks any future restoration from the retained backups and Garage buckets.
