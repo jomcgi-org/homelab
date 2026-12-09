@@ -2049,7 +2049,8 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	// A call that stalls after the commit must not reach kagent after the
 	// attempt can close as not_started. The deadline makes such a stall an
 	// ambiguous error, which the read-only reconciliation handles.
-	left := issuedAt.Add(kagent.CoderSendTimeout).Sub(e.cfg.Now())
+	notAfter := issuedAt.Add(kagent.CoderSendTimeout)
+	left := notAfter.Sub(e.cfg.Now())
 	if left <= 0 {
 		e.m.Sends.WithLabelValues(a.Kind, "ambiguous").Inc()
 		e.log.WarnContext(ctx, "send deadline passed before the call; reconciling the original message read-only", "run", r.ID, "message_id", a.MessageID)
@@ -2066,6 +2067,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 			"factory.jomcgi.dev/issue":      wi.IssueKey,
 			"factory.jomcgi.dev/repository": b.Owner + "/" + b.Repo,
 			"factory.jomcgi.dev/branch":     wi.Branch,
+			"factory.jomcgi.dev/not-after":  notAfter.UTC().Format(time.RFC3339Nano),
 		},
 	})
 	switch {

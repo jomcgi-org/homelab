@@ -413,4 +413,8 @@ func TestWriterSentAtIsTheIssueCommit(t *testing.T) {
 	if want := start.Add(100 * time.Second); !sentAt.Equal(want) {
 		t.Fatalf("sent_at = %s, want %s (the clock at MarkIssued)", sentAt, want)
 	}
+	want := sentAt.Add(kagent.CoderSendTimeout).UTC().Format(time.RFC3339Nano)
+	if got := v.kg.Sends()[0].msg.Metadata["factory.jomcgi.dev/not-after"]; got != want {
+		t.Fatalf("not-after = %v, want %s", got, want)
+	}
 }

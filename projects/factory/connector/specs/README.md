@@ -95,9 +95,9 @@ not a pass.
 
 | ID | Assumption | Where the code relies on it |
 |---|---|---|
-| T1 | `sent_at` is the clock just before the `MarkIssued` commit. No copy of a send reaches kagent later than `sent_at` + `kagent.CoderSendTimeout` (90 s): the send's context has that deadline. `DispatchWindow` (at least 90 s + 2 min reservation + 30 s skew = 240 s) after `sent_at`, every copy is a saved task or is never saved. | anchor `T1` in [`tla-manifest.toml`](tla-manifest.toml) |
+| T1 | `sent_at` is the clock just before the `MarkIssued` commit. The connector bounds its send context by `sent_at` + `kagent.CoderSendTimeout` (90 s) and sends that UTC timestamp as `factory.jomcgi.dev/not-after`. `DispatchWindow` (at least 90 s + 2 min reservation + 30 s skew = 240 s) after `sent_at`, every copy is a saved task or is never saved. | anchor `T1` in [`tla-manifest.toml`](tla-manifest.toml) |
 | T2 | `TaskLease` is at least `DispatchWindow`, so a `lease_expired` cancellation never decides inside the window. `config.Parse` rejects other values. `stepCancellation` also waits for `DispatchWindow` itself. | anchor `T2` in the manifest |
-| K3 | kagent starts its two-minute dispatch reservation no later than the connector's send deadline. A request that the router parks starts its reservation before the client stops waiting. This repo cannot check it: the reservation start is inside kagent and its router. [HOME-1393](https://factory-plan.jomcgi.dev/factory/issue/HOME-1393) proposes a server-side not-after time in the message metadata. | T1 |
+| K3 | kagent starts its two-minute dispatch reservation no later than the connector's send deadline. A router can hold a request past the client deadline. Until the deployed kagent fork enforces the metadata deadline at first save before native execution, the dispatch-window proof still depends on this assumption. | T1 |
 | K1 | kagent saves at most one task per message ID and one non-quiescent task per session. | `kagent.Send` contract |
 | K2 | A terminal task, or a session that kagent reports deleted, has stopped executing. Substrate's NodeGone path does not fully prove this ([ARCHITECTURE.md](../ARCHITECTURE.md#task-reconciliation)). | `confirmCancel`, `forceDelete` |
 | D1 | `Writer.Tx` checks the epoch and commits the write atomically on the lock's connection. | anchor `D1` in the manifest |
