@@ -40,10 +40,10 @@ type GoalReasons struct {
 }
 
 var (
-	firstPersonOpening = regexp.MustCompile(`(?i)^(i|we)\b`)
-	auditHash          = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	headSHA            = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	repoName           = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	narrationOpening = regexp.MustCompile(`(?i)^(?:(?:i|we)(?:[’']ll| will| am going to| are going to)\s+(?:verify|trace|check|inspect|review|read|look|examine)\b[^.!?]*[.!?]?|i read the issue\.)\s*`)
+	auditHash        = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	headSHA          = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	repoName         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
 // invariant: FACT-302
@@ -73,7 +73,29 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		best.Issue != issue || best.Digest != selected.Digest || auditID(best.MessageID, best.TaskID) != selected.AuditID {
 		return GoalReasons{}, false, nil
 	}
-	reasons := strings.TrimSpace(best.Ownership + best.InheritedEvidence + replyReasons(best.Reply))
+	reply := replyReasons(best.Reply)
+	if selected.Overall == goalNotMet {
+		lines := strings.Split(reply, "\n")
+		for i, line := range lines {
+			detail, labelled := strings.CutPrefix(strings.TrimSpace(line), "Overall: ")
+			if labelled {
+				// A streamed reply can repeat the label after its preamble.
+				if last := strings.LastIndex(detail, "Overall: "); last >= 0 {
+					detail = detail[last+len("Overall: "):]
+				}
+			}
+			clean := narrationOpening.ReplaceAllString(detail, "")
+			if clean == detail && !labelled {
+				continue
+			}
+			if clean == "" {
+				clean = "stated goal not met."
+			}
+			lines[i] = "Overall: " + clean
+		}
+		reply = strings.Join(lines, "\n")
+	}
+	reasons := strings.TrimSpace(best.Ownership + best.InheritedEvidence + reply)
 	var issueLines, roleLines []string
 	for _, line := range strings.Split(reasons, "\n") {
 		if id, _, _, ok := parseRoleLine(line); ok && selected.RoleVerdicts[id] != "" {
@@ -107,9 +129,7 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 				continue
 			}
 			overall = "Overall: " + clip(detail, 400)
-			if firstPersonOpening.MatchString(detail) {
-				overall = "Overall: stated goal not met."
-			} else if labelled {
+			if labelled && detail != "stated goal not met." {
 				break
 			}
 		}
