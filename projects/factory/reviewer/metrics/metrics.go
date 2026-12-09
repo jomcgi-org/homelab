@@ -26,11 +26,12 @@ type Metrics struct {
 	ArbiterDecisions *prometheus.CounterVec // binding, decision
 
 	// Session paths and usage of reviews (review/session.go).
-	ReviewSessions  *prometheus.CounterVec   // binding, path, reason
-	ReviewTaskBytes *prometheus.HistogramVec // binding, path
-	ReviewTokens    *prometheus.CounterVec   // binding, path, kind
-	ReviewUsage     *prometheus.CounterVec   // binding, path, usage
-	SessionsDeleted *prometheus.CounterVec   // binding, reason
+	ReviewSessions   *prometheus.CounterVec // binding, path, reason
+	CheckerQueueWait prometheus.Histogram
+	ReviewTaskBytes  *prometheus.HistogramVec // binding, path
+	ReviewTokens     *prometheus.CounterVec   // binding, path, kind
+	ReviewUsage      *prometheus.CounterVec   // binding, path, usage
+	SessionsDeleted  *prometheus.CounterVec   // binding, reason
 
 	// Heads that waited past the starvation bound (HOME-1728).
 	StarvedHeads         *prometheus.GaugeVec // binding
@@ -122,6 +123,9 @@ func New(reg prometheus.Registerer) *Metrics {
 				"unchanged_tree, or why the task did not resume (none, retry, disabled, foreign, size, " +
 				"unaccounted, missing, deleted, crashed, failed, revision, unreadable, refused).",
 		}, []string{"binding", "path", "reason"}),
+		CheckerQueueWait: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "factory_reviewer_checker_queue_wait_seconds", Help: "Seconds spent waiting for the checker slot, including unsuccessful waits.", Buckets: []float64{.01, .1, 1, 5, 15, 30, 60},
+		}),
 		ReviewTaskBytes: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "factory_reviewer_review_task_bytes",
 			Help: "Bytes of text and data kagent keeps on a completed review's task (prompt, replies, tool calls and " +
@@ -158,7 +162,7 @@ func New(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.SemgrepErrors, m.ReviewsStarted, m.ReviewsCompleted, m.Findings, m.Withdrawals, m.HumanGates, m.Retries, m.SplitRequests, m.InFlight, m.Enqueues, m.MergeGroupChecks,
-			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ArbiterDecisions, m.ReviewSessions, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
+			m.GitHubErrors, m.KagentErrors, m.Conditional, m.CommentWrites, m.ObservedBlocks, m.ArbiterDecisions, m.ReviewSessions, m.CheckerQueueWait, m.ReviewTaskBytes, m.ReviewTokens, m.ReviewUsage,
 			m.SessionsDeleted, m.StarvedHeads, m.OldestStarvedSeconds)
 	}
 	return m
