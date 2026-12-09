@@ -652,7 +652,7 @@ use_repo(oci, "codex_harness", "codex_harness_linux_amd64")
 # harness_image_test checks it.
 oci.pull(
     name = "claude_harness",
-    digest = "sha256:aa3654090a426abd1ac2e985a8a432f05e86f58f69202b80a3e45086234303c9",
+    digest = "sha256:0f772a3854b18f3bf1f8eb23b4114cb92a1c2d5b4776fcf06cdd86ef49b6aaf0",
     image = "ghcr.io/jomcgi-org/kagent/claude-harness",
     platforms = ["linux/amd64"],
 )
