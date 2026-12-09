@@ -4157,6 +4157,30 @@ func TestBusyRestartResumesSiblingHistoryScan(t *testing.T) {
 	failIf(t, e.recoveryOf(b, pr) != recoveryClear || h.gh.check(shaA).Conclusion != ConclusionSuccess, "complete non-sharing histories did not preserve the pass")
 }
 
+func TestRestartWithTruncatedSiblingHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		earlier string
+		want    recovery
+	}{
+		{"no visible match", strings.Repeat("c", 40), recoveryUnknown},
+		{"visible shared head", shaA, recoveryShared},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPR7Harness(t)
+			e, ctx, _ := restartAfterPass(t, h, func() {
+				next := strings.Repeat("b", 40)
+				h.gh.addPR(&fakePR{Number: 8, Closed: true, Head: next, Heads: []string{tc.earlier, next}, TimelineTruncated: true})
+			})
+			e.Tick(ctx)
+			got := e.recoveryOf(&e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA})
+			if got != tc.want {
+				t.Fatalf("recovered %v from truncated sibling timeline, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLostSharedHoldAfterDuplicateForcePush(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closed=%t", closed), func(t *testing.T) {
