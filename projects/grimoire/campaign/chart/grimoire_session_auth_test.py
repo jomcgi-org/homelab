@@ -57,7 +57,9 @@ def test_oidc_refreshes_tokens_and_answers_fetches_with_401():
     }
 
 
-EDGE_PROXY_REF = [{"group": "", "kind": "Service", "name": "edge-proxy", "port": 443}]
+EDGE_PROXY_REF = [
+    {"group": "", "kind": "Service", "name": "edge-proxy", "port": 443, "weight": 1}
+]
 
 
 def test_the_controller_discovers_nothing():
