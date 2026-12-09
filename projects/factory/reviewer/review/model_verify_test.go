@@ -19,6 +19,8 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/reviewer/metrics"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // modelSidecar stands in for model-server: one check at a time, 503 when
@@ -163,6 +165,42 @@ func TestModelVerifierQueuesConcurrentReviews(t *testing.T) {
 	if _, err := e.verifyModelRuns(t.Context(), &e.cfg.Bindings[0], shaB, []modelRun{miss}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("a review that never reached the checker verified its runs")
 	}
+}
+
+func TestCheckerQueueWaitMetric(t *testing.T) {
+	url, _ := modelSidecar(t, 0, func(run modelRun) (int, modelRun) { run.Status = "complete"; return http.StatusOK, run })
+	e := modelEngine(t, url)
+	registry := prometheus.NewRegistry()
+	e.m = metrics.New(registry)
+	verify := func(head string) error {
+		_, err := e.verifyModelRuns(t.Context(), &e.cfg.Bindings[0], head, []modelRun{{Head: head, Mode: "check", Config: "work_item_writer.cfg"}})
+		return err
+	}
+	if err := verify(shaA); err != nil {
+		t.Fatal(err)
+	}
+	e.modelSlot <- struct{}{}
+	e.modelQueueTimeout = 20 * time.Millisecond
+	if err := verify(shaA); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(shaB); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting head returned %v", err)
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == "factory_reviewer_checker_queue_wait_seconds" {
+			h := family.GetMetric()[0].GetHistogram()
+			if h.GetSampleCount() != 2 || h.GetSampleSum() < e.modelQueueTimeout.Seconds() {
+				t.Fatalf("got %d waits totaling %g seconds, want an admission and a timeout", h.GetSampleCount(), h.GetSampleSum())
+			}
+			return
+		}
+	}
+	t.Fatal("checker queue wait histogram missing from registry")
 }
 
 // Scale the wait in this integration test so CI need not hold a slot for minutes.
