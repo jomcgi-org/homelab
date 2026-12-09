@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +80,12 @@ func PrepareOwnerServer(issuer string, resolve func(context.Context, string, str
 	parsed, err := url.Parse(issuer)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || strings.ContainsAny(issuer, "?#") {
 		return nil, nil, errors.New("invalid task pin issuer URL")
+	}
+	if port := parsed.Port(); port != "" || strings.HasSuffix(parsed.Host, ":") {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return nil, nil, errors.New("invalid task pin issuer URL")
+		}
 	}
 	verifier, err := actorjwt.New(actorjwt.Options{Issuer: issuer, Audience: audience, CAFile: caFile, Logger: log})
 	if err != nil {
