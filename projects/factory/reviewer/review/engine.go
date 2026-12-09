@@ -3532,7 +3532,8 @@ heads:
 	if prior.Gate != nil {
 		gate.Findings = prior.Gate.Findings
 	}
-	prior.Gate, prior.TaskID, prior.LegacyTask = gate, saved.TaskID, saved.LegacyTask
+	prior.Gate = gate
+	prior.TaskID, prior.LegacyTask, prior.InterdiffTask = saved.TaskID, saved.LegacyTask, saved.InterdiffTask
 	prior.IssueDigest, prior.IssuesPending = saved.IssueDigest, saved.IssuesPending
 	prior.PendingResolutions = saved.PendingResolutions
 	prior.Round = saved.Round
