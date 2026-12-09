@@ -105,3 +105,9 @@ bzl_library(
     srcs = ["consumer_dns_inputs.bzl"],
     visibility = ["//visibility:public"],
 )
+
+filegroup(
+    name = "policy_resources",
+    srcs = glob(["resources/**"]),
+    visibility = ["//projects/factory/chart:__pkg__"],
+)

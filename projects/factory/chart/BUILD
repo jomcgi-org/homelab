@@ -573,8 +573,10 @@ py_test(
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
-        "//projects/home-cluster/platform/prometheus/resources:scrape-ingress.yaml",
+        "//projects/home-cluster/platform/network-policy:policy_resources",
+        "//projects/home-cluster/platform/prometheus/stack:kustomize_inputs",
         "@multitool//tools/helm",
+        "@multitool//tools/kustomize",
     ] + glob([
         "charts/**",
         "crds/**",
@@ -584,10 +586,10 @@ py_test(
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)",
     },
     deps = [
         ":render_helper",
         "@pip//pytest",
-        "@pip//pyyaml",
     ],
 )
