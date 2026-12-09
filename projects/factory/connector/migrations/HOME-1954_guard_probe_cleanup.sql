@@ -4,5 +4,8 @@ CREATE TABLE factory_private.guard_probe_cleanup (
     agent text NOT NULL,
     session_id text NOT NULL,
     caller text NOT NULL,
+    revision text NOT NULL DEFAULT '',
+    expected_tip text NOT NULL DEFAULT '',
+    cleanup_attempt integer NOT NULL DEFAULT 0,
     retry_at timestamptz NOT NULL
 );

@@ -48,7 +48,16 @@ if [[ $phase != cleanup ]]; then
 		exit 0
 	fi
 fi
-git push --force-with-lease="$ref:$tip" origin ":$ref"
+# Recovery can repeat cleanup after the first deletion reached GitHub.
+if [[ $phase == cleanup ]]; then
+	current=$(git ls-remote --refs origin "$ref")
+	if [[ -n $current ]]; then
+		[[ $current == "$tip"$'\t'"$ref" ]]
+		git push --force-with-lease="$ref:$tip" origin ":$ref"
+	fi
+else
+	git push --force-with-lease="$ref:$tip" origin ":$ref"
+fi
 # A successful lookup with empty output confirms deletion on the read path.
 remaining=$(git ls-remote --refs origin "$ref")
 if [[ -n $remaining ]]; then

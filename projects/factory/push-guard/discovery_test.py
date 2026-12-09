@@ -381,6 +381,9 @@ case "$1 $2" in
 '-c user.name=canary') echo test-tip ;;
 'ls-remote --exit-code') printf 'test-tip\\t%s\\n' "$5" ;;
 'ls-remote --refs')
+    if [ "$FACTORY_PUSH_PHASE" = cleanup ] && [ ! -f "$DELETE_MARKER" ]; then
+        printf 'test-tip\\t%s\\n' "$4"; exit 0
+    fi
     test -f "$DELETE_MARKER" || exit 3
     if [ "$RETAINED" = yes ]; then printf 'test-tip\\t%s\\n' "$4"; fi ;;
 'push --force-with-lease='*) case "$4" in :*) touch "$DELETE_MARKER";; esac ;;
