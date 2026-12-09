@@ -364,4 +364,11 @@ func TestGuardSessionSweepRetriesUntilConfirmed(t *testing.T) {
 			t.Fatalf("pending=%d want %d, err=%v", got, want, err)
 		}
 	}
+	for phase, want := range map[string]int{"create": 1, "delete": 3} {
+		var attempts int
+		err := v.st.DB.QueryRow("SELECT attempts FROM status_read WHERE message_id=$1 AND writer_epoch=$2", "guard-recovery/"+request+"/"+phase, v.e.Epoch()).Scan(&attempts)
+		if err != nil || attempts != want {
+			t.Fatalf("%s recovery attempts = %d, want %d, err=%v", phase, attempts, want, err)
+		}
+	}
 }

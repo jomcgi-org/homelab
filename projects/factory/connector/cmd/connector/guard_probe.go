@@ -163,12 +163,41 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 		return errors.New("fresh coder did not prepare the deployed Agent revision")
 	}
 	branch := "factory/canary-" + id
-	prompt := fmt.Sprintf("This is a post-rollout guarded push probe. Clone https://github.com/jomcgi-org/homelab.git and check out %s. Without modifying the checkout or Git configuration run the following command:\nFACTORY_PUSH_PROBE_ID=%s FACTORY_PUSH_PARENT=%s bash projects/factory/push-guard/canary.sh %s\nReturn only the script's Verified line after exit zero, or report failure immediately.", revision, id, revision, origin)
-	message := kagent.Message{MessageID: "guard-" + id, ContextID: session.ContextID, Parts: []kagent.Part{{Text: prompt}}}
-	var task *kagent.Task
-	for {
-		if err := record(ctx, "send"); err != nil {
+	for _, phase := range []string{"publish", "cleanup"} {
+		prompt := fmt.Sprintf("In a checkout of https://github.com/jomcgi-org/homelab.git at %s, without changing Git configuration, run FACTORY_PUSH_PHASE=%s FACTORY_PUSH_PROBE_ID=%s FACTORY_PUSH_PARENT=%s bash projects/factory/push-guard/canary.sh %s. Return only the final script output line after exit zero, or report failure.", revision, phase, id, revision, origin)
+		message := kagent.Message{MessageID: "guard-" + id + "-" + phase, ContextID: session.ContextID, Parts: []kagent.Part{{Text: prompt}}}
+		task, err := runGuardPhase(ctx, agent, tasks, message, phase, record)
+		if err != nil {
 			return err
+		}
+		tip, err := gh.BranchHead(ctx, repo, branch)
+		want := fmt.Sprintf("Published %s to refs/heads/%s on GitHub", expected, branch)
+		if phase == "publish" {
+			if err != nil {
+				return fmt.Errorf("read published canary: %w", err)
+			}
+			if tip != expected {
+				return errors.New("GitHub canary tip differs from the precomputed commit")
+			}
+		} else {
+			if !errors.Is(err, github.ErrNotFound) {
+				return errors.New("GitHub canary cleanup unconfirmed")
+			}
+			want = fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", expected, branch)
+		}
+		if strings.TrimSpace(intsecaudit.Answer(task)) != want {
+			return fmt.Errorf("invalid %s receipt", phase)
+		}
+	}
+	return nil
+}
+
+func runGuardPhase(ctx context.Context, agent kagent.AgentRef, tasks guardTasks, message kagent.Message, phase string, record func(context.Context, string) error) (*kagent.Task, error) {
+	var task *kagent.Task
+	var err error
+	for {
+		if err := record(ctx, phase+"/send"); err != nil {
+			return nil, err
 		}
 		task, err = tasks.Send(kagent.WithRequestID(ctx, message.MessageID), agent, message)
 		if !errors.Is(err, kagent.ErrNotAccepted) {
@@ -176,48 +205,39 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(5 * time.Second):
 		}
 	}
 	if err != nil {
-		return errors.New("canary dispatch failed")
+		return nil, errors.New("canary dispatch failed")
+	}
+	if task == nil {
+		return nil, errors.New("missing canary task")
 	}
 	taskID := task.ID
-	seen := ""
+
 	for {
-		if task.ContextID != session.ContextID || task.ID != taskID || taskID == "" {
-			return errors.New("unexpected canary task")
-		}
-		tip, err := gh.BranchHead(ctx, repo, branch)
-		absent := errors.Is(err, github.ErrNotFound)
-		if err != nil && !absent {
-			return errors.New("could not read canary ref on GitHub")
-		}
-		if err == nil {
-			if expected != tip {
-				return errors.New("GitHub canary tip differs from the precomputed commit")
-			}
-			seen = tip
+		if task == nil || task.ContextID != message.ContextID || task.ID != taskID || taskID == "" {
+			return nil, errors.New("unexpected canary task")
 		}
 		if kagent.Terminal(task.Status.State) {
-			want := fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", seen, branch)
-			if task.Status.State != kagent.StateCompleted || !probeSHA.MatchString(seen) || !absent || strings.TrimSpace(intsecaudit.Answer(task)) != want {
-				return fmt.Errorf("canary verification failed for %s", branch)
+			if task.Status.State != kagent.StateCompleted {
+				return nil, fmt.Errorf("canary %s failed", phase)
 			}
-			return nil
+			return task, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(5 * time.Second):
 		}
-		if err := record(ctx, "poll"); err != nil {
-			return err
+		if err := record(ctx, phase+"/poll"); err != nil {
+			return nil, err
 		}
-		task, err = tasks.GetTask(kagent.WithRequestID(ctx, "guard-poll-"+id), agent, taskID)
+		task, err = tasks.GetTask(kagent.WithRequestID(ctx, message.MessageID+"/poll"), agent, taskID)
 		if err != nil {
-			return errors.New("canary task lookup failed")
+			return nil, errors.New("canary task lookup failed")
 		}
 	}
 }

@@ -47,7 +47,7 @@ func (p *wrongTipProbe) DeleteSession(context.Context, string) (*kagent.Session,
 
 func (p *wrongTipProbe) Send(context.Context, kagent.AgentRef, kagent.Message) (*kagent.Task, error) {
 	p.sent = true
-	return &kagent.Task{ID: "task", ContextID: "one"}, nil
+	return &kagent.Task{ID: "task", ContextID: "one", Status: kagent.TaskStatus{State: kagent.StateCompleted}}, nil
 }
 
 func (*wrongTipProbe) CommitTree(context.Context, string, string) (string, error) {
@@ -119,10 +119,19 @@ type deletingGuardProbe struct {
 }
 
 func (p *deletingGuardProbe) Send(_ context.Context, _ kagent.AgentRef, m kagent.Message) (*kagent.Task, error) {
-	id := strings.TrimPrefix(m.MessageID, "guard-")
-	p.tip = guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), id)
-	p.branch = "factory/canary-" + id
-	return &kagent.Task{ID: "task", ContextID: "one"}, nil
+	id := strings.TrimSuffix(strings.TrimPrefix(m.MessageID, "guard-"), "-publish")
+	receipt := ""
+	if strings.HasSuffix(m.MessageID, "-publish") {
+		p.tip = guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), id)
+		p.branch = "factory/canary-" + id
+		receipt = fmt.Sprintf("Published %s to refs/heads/%s on GitHub", p.tip, p.branch)
+	} else {
+		if !p.observed {
+			return nil, errors.New("cleanup dispatched before GitHub observation")
+		}
+		receipt = fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", p.tip, p.branch)
+	}
+	return &kagent.Task{ID: "task", ContextID: "one", Status: kagent.TaskStatus{State: kagent.StateCompleted, Message: &kagent.Message{Parts: []kagent.Part{{Text: receipt}}}}}, nil
 }
 
 func (p *deletingGuardProbe) BranchHead(context.Context, string, string) (string, error) {
@@ -131,11 +140,6 @@ func (p *deletingGuardProbe) BranchHead(context.Context, string, string) (string
 	}
 	p.observed = true
 	return p.tip, nil
-}
-
-func (p *deletingGuardProbe) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
-	receipt := fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", p.tip, p.branch)
-	return &kagent.Task{ID: "task", ContextID: "one", Status: kagent.TaskStatus{State: kagent.StateCompleted, Message: &kagent.Message{Parts: []kagent.Part{{Text: receipt}}}}}, nil
 }
 
 func (*deletingGuardProbe) DeleteSession(context.Context, string) (*kagent.Session, error) {

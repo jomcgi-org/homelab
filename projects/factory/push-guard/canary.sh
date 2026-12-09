@@ -33,12 +33,20 @@ if [[ -n ${FACTORY_PUSH_PARENT:-} ]]; then
 fi
 tip=$(git -c user.name=canary -c user.email=canary@localhost commit-tree \
 	'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "$message")
-git push --force-with-lease="$ref:" origin "$tip:$ref"
-observed=$(git ls-remote --exit-code --refs origin "$ref")
-[[ $observed == "$tip"$'\t'"$ref" ]]
-# Allow the connector to independently observe this exact ref before cleanup.
-if [[ -n ${FACTORY_PUSH_PROBE_ID:-} ]]; then
-	sleep 45
+phase=${FACTORY_PUSH_PHASE:-full}
+case "$phase" in
+full) ;;
+publish | cleanup) [[ -n ${FACTORY_PUSH_PARENT:-} && -n ${FACTORY_PUSH_PROBE_ID:-} ]] ;;
+*) exit 1 ;;
+esac
+if [[ $phase != cleanup ]]; then
+	git push --force-with-lease="$ref:" origin "$tip:$ref"
+	observed=$(git ls-remote --exit-code --refs origin "$ref")
+	[[ $observed == "$tip"$'\t'"$ref" ]]
+	if [[ $phase == publish ]]; then
+		echo "Published $tip to $ref on GitHub"
+		exit 0
+	fi
 fi
 git push --force-with-lease="$ref:$tip" origin ":$ref"
 # A successful lookup with empty output confirms deletion on the read path.
