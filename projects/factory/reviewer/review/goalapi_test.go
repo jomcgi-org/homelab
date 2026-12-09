@@ -22,7 +22,7 @@ func TestGoalReasonsAPIServesTheSelectedReplyForAHead(t *testing.T) {
 	detail := strings.Repeat("The retry still fails. ", 9) + "Release the reservation."
 	h.k.goalReplies = []string{
 		goalReply(`{"criteria":[{"criterion":1,"verdict":"met"},{"criterion":2,"verdict":"not_met"}],"overall":"not_met"}`),
-		"Overall: I'll verify the stated commit.\nCriterion 1: " + detail + "\nCriterion 2: missing retry.\n" + goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"},{"criterion":2,"verdict":"not_met"}],"overall":"not_met"}`),
+		"Overall: Does the retry work?Overall: I'll verify the stated commit. Retries leak reservations.\nCriterion 1: " + detail + "\nCriterion 2: missing retry.\n" + goalReply(`{"criteria":[{"criterion":1,"verdict":"not_met"},{"criterion":2,"verdict":"not_met"}],"overall":"not_met"}`),
 	}
 	e, ctx, _ := h.start()
 	h.k.finish(runReview(t, h, e, ctx, 7, head), kagent.StateCompleted, report(t, passing))
@@ -42,9 +42,13 @@ func TestGoalReasonsAPIServesTheSelectedReplyForAHead(t *testing.T) {
 		return resp, g
 	}
 	resp, g := get(http.MethodGet, "repository="+testRepo+"&pullRequest=7&head="+head)
-	if resp.StatusCode != http.StatusOK || len(g.Findings) != 3 || g.Findings[0] != "Overall: stated goal not met." || g.Findings[1] != "Criterion 1: "+detail || g.Findings[2] != "Criterion 2: missing retry." || g.Phase != "confirmation" ||
+	if resp.StatusCode != http.StatusOK || len(g.Findings) != 3 || g.Findings[0] != "Overall: Retries leak reservations." || g.Findings[1] != "Criterion 1: "+detail || g.Findings[2] != "Criterion 2: missing retry." || g.Phase != "confirmation" ||
 		g.Issue != "HOME-58" || g.Digest == "" || g.Head != head || resp.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("answer = %d %+v", resp.StatusCode, g)
+	}
+	if strings.Contains(g.Reasons, "Does the retry work?") || strings.Contains(g.Reasons, "verify the stated commit") || strings.Contains(g.Reasons, "I read the issue") ||
+		!strings.Contains(g.Reasons, "Retries leak reservations.") || !strings.Contains(g.Reasons, detail) {
+		t.Fatalf("unexpected full reasons: %q", g.Reasons)
 	}
 	dir := h.cfg.GoalAudit.(*FileGoalAudit).dir
 	if err := os.Rename(dir, dir+".offline"); err != nil {
