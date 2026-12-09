@@ -318,3 +318,46 @@ def test_activation_requires_matching_reviewer_policy(field, value):
     record[field] = value
     with pytest.raises(ValueError):
         worker.validate_policy(record)
+
+
+@pytest.mark.parametrize("match", [True, False])
+def test_recover_revert_bounds_full_page(monkeypatch, match):
+    monkeypatch.setenv("REVERT_LOGIN", "worker")
+    services = worker.Services()
+    pr = {"number": 1, "merge_commit_sha": "abc", "base": {"ref": "main"}}
+    candidate = {
+        "user": {"login": "worker"},
+        "head": {"repo": {"full_name": worker.REPO}},
+        "base": pr["base"],
+        "body": services.revert_body(pr),
+        "number": 9,
+    }
+    page = [dict(candidate, body="unrelated")] * 100
+    if match:
+        page[-1] = candidate
+    services.github = Mock(side_effect=[page])
+    if match:
+        assert services.recover_revert(pr) == 9
+    else:
+        with pytest.raises(RuntimeError, match="unconfirmed revert submission"):
+            services.recover_revert(pr)
+    services.github.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "edited,body", [("2026-01-01T00:01:00Z", "/veto"), (None, "/veto please")]
+)
+def test_veto_requires_original_exact_comment(monkeypatch, edited, body):
+    monkeypatch.setenv("JOE_USER_ID", "joe")
+    created = "2026-01-01T00:00:00Z"
+    comment = dict(
+        kind="comment",
+        issueId=12,
+        actorUserId="joe",
+        createdAt=created,
+        editedAt=edited,
+        body=body,
+    )
+    services = worker.Services()
+    services.tracker = Mock(return_value={"items": [comment]})
+    assert not services.veto(12, worker.timestamp(created))

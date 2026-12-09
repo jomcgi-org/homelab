@@ -91,23 +91,26 @@ class Services:
     def recover_revert(self, pr):
         # A previous send may have succeeded before its receipt was saved.
         # Inspect the exact actor, repository and merge commit before adopting it.
-        page = 1
-        while True:
-            candidates = self.github(
-                f"/repos/{REPO}/pulls?state=all&per_page=100&page={page}"
-            )
-            for candidate in candidates:
-                if (
-                    candidate["user"]["login"] == os.environ["REVERT_LOGIN"]
-                    and candidate["head"]["repo"]
-                    and candidate["head"]["repo"]["full_name"] == REPO
-                    and candidate["base"]["ref"] == pr["base"]["ref"]
-                    and candidate["body"] == self.revert_body(pr)
-                ):
-                    return int(candidate["number"])
-            if len(candidates) < 100:
-                raise RuntimeError("unconfirmed revert submission")
-            page += 1
+        query = urlencode(
+            {
+                "state": "all",
+                "base": pr["base"]["ref"],
+                "per_page": 100,
+                "sort": "created",
+                "direction": "desc",
+            }
+        )
+        candidates = self.github(f"/repos/{REPO}/pulls?{query}")
+        for candidate in candidates:
+            if (
+                candidate["user"]["login"] == os.environ["REVERT_LOGIN"]
+                and candidate["head"]["repo"]
+                and candidate["head"]["repo"]["full_name"] == REPO
+                and candidate["base"]["ref"] == pr["base"]["ref"]
+                and candidate["body"] == self.revert_body(pr)
+            ):
+                return int(candidate["number"])
+        raise RuntimeError("unconfirmed revert submission")
 
     def revert(self, pr):
         result = self.github(

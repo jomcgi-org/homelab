@@ -39,6 +39,7 @@ serializes timer runs and retains its private state directory between runs.
 
 Set `REVERT_LOGIN` to the GitHub login that issues revert PRs. After an
 ambiguous submission, the next poll looks for that author's revert of the
-exact merge. If GitHub rejected it, resolve the rejection, verify no PR
+exact merge among the newest 100 PRs targeting the same base branch. An older
+revert requires manual confirmation. If GitHub rejected it, resolve the rejection, verify no PR
 exists and reset `revert_sent` to zero for that decision in the journal
 before retrying. Discord delivery is at least once across process crashes.
