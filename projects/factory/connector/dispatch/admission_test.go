@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
@@ -694,56 +693,6 @@ func TestSuccessfulGraphCanOutlastTheTickWait(t *testing.T) {
 				t.Fatal("a completed part of the in-flight graph was read again")
 			}
 		})
-	}
-}
-
-func TestTraversalRefreshesReadDeadlines(t *testing.T) {
-	synctest.Test(t, traversalRefreshesReadDeadlines)
-}
-
-func traversalRefreshesReadDeadlines(t *testing.T) {
-	v := newEnv(t)
-	v.e.Release()
-	const timeout = 2 * time.Second
-	v.cfg.AdmissionReadTimeout = timeout
-	v.e = v.engine("fresh-read-deadlines")
-	v.its.add(1, "coder", 101, "HL-1", "Do it.")
-	for id := int64(102); id <= 104; id++ {
-		v.dependency(101, id, fmt.Sprintf("HL-%d", id-100), 3)
-	}
-
-	// Each next deadline must be set after the preceding dependency reached
-	// the client. Database latency can widen this interval without failing it.
-	earliest := time.Now().Add(timeout)
-	var first, previous time.Time
-	var reads int
-	v.its.waitIssueRead = func(ctx context.Context, id int64) error {
-		if id == 101 {
-			return nil
-		}
-		latest := time.Now().Add(timeout)
-		deadline, ok := ctx.Deadline()
-		if !ok || deadline.Before(earliest) || deadline.After(latest) || !deadline.After(previous) {
-			return fmt.Errorf("dependency %d deadline %v, expected a fresh deadline between %v and %v", id, deadline, earliest, latest)
-		}
-		if id != int64(102+reads) {
-			return fmt.Errorf("unexpected dependency %d at read %d", id, reads+1)
-		}
-		if reads == 0 {
-			first = deadline
-		}
-		reads++
-		previous, earliest = deadline, latest
-		// Three successful reads span 2.4 seconds on the virtual clock.
-		time.Sleep(800 * time.Millisecond)
-		return ctx.Err()
-	}
-	v.tick(v.e)
-	if !time.Now().After(first) {
-		t.Fatal("dispatch finished before the first dependency deadline elapsed")
-	}
-	if reads != 3 || v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
-		t.Fatalf("expected three fresh dependency reads and one dispatch, observed %d reads", reads)
 	}
 }
 

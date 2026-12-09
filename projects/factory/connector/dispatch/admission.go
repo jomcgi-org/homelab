@@ -159,7 +159,20 @@ func (e *Engine) beginAdmissionRead(ctx context.Context, r *store.Run, operation
 	return e.guard(ctx)
 }
 
-func (e *Engine) admissionIssue(ctx context.Context, r *store.Run, id int64) (*itsaplan.Issue, error) {
+// admissionPersistence contains the durable operations used on the successful
+// admission path. Live polls always use the engine's fenced implementation.
+type admissionPersistence interface {
+	readAdmissionWithDeadline(context.Context, context.Context, *store.Run, string, string, func(context.Context) error) error
+	postAdmission(context.Context, *store.Run) (bool, error)
+	releaseAdmission(context.Context, *store.Run, map[int64]activationRelease) error
+}
+
+type admissionPoll struct {
+	*Engine
+	persistence admissionPersistence
+}
+
+func (e admissionPoll) admissionIssue(ctx context.Context, r *store.Run, id int64) (*itsaplan.Issue, error) {
 	var is *itsaplan.Issue
 	err := e.readAdmission(ctx, r, "issue", strconv.FormatInt(id, 10), func(callCtx context.Context) error {
 		var err error
@@ -231,7 +244,7 @@ func trustedWriter(project *itsaplan.Project, userID string) bool {
 	return false
 }
 
-func (e *Engine) admissionColumns(ctx context.Context, r *store.Run, project string) ([]itsaplan.Column, error) {
+func (e admissionPoll) admissionColumns(ctx context.Context, r *store.Run, project string) ([]itsaplan.Column, error) {
 	var columns []itsaplan.Column
 	err := e.readAdmission(ctx, r, "columns", project, func(callCtx context.Context) error {
 		var err error
@@ -248,8 +261,12 @@ func (e *Engine) admissionColumns(ctx context.Context, r *store.Run, project str
 // live even when a traversal outlasts the lease. Revalidate under the lock
 // before using the response; a changed or stopped run discards the entire poll.
 func (e *Engine) readAdmission(ctx context.Context, r *store.Run, operation, resource string, read func(context.Context) error) error {
+	return (admissionPoll{e, e}).readAdmission(ctx, r, operation, resource, read)
+}
+
+func (e admissionPoll) readAdmission(ctx context.Context, r *store.Run, operation, resource string, read func(context.Context) error) error {
 	return admissionread.Do(ctx, e.cfg.AdmissionReadTimeout, func(callCtx context.Context) error {
-		return e.readAdmissionWithDeadline(ctx, callCtx, r, operation, resource, read)
+		return e.persistence.readAdmissionWithDeadline(ctx, callCtx, r, operation, resource, read)
 	})
 }
 
@@ -294,13 +311,14 @@ type admissionNotice struct {
 // admit checks only runs with no delivery attempt, before resolving a work
 // item can reassign/cancel another task or clear a grant. Reads are never cached
 // across polls or restart. Completed issues break dependency chains.
-func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
+func (e *Engine) admit(ctx context.Context, r *store.Run, persistence admissionPersistence) (bool, error) {
+	poll := admissionPoll{e, persistence}
 	b, err := e.bindingFor(r)
 	if err != nil || r.IssueID == 0 {
 		return true, nil // dispatch reports the invalid binding or issue
 	}
 	e.admissionPolled.Store(r.ID, time.Now())
-	root, err := e.admissionIssue(ctx, r, r.IssueID)
+	root, err := poll.admissionIssue(ctx, r, r.IssueID)
 	if err != nil {
 		return false, e.admissionFailure(ctx, r, "Waiting for the issue brief and dependency relations to be readable.", err, briefNotice(r))
 	}
@@ -308,7 +326,7 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	if root.Identifier != r.IssueKey {
 		return false, e.holdAdmission(ctx, r, "Waiting for the issue to match the claimed repository binding.", nil)
 	}
-	columns, err := e.admissionColumns(ctx, r, b.ItsaplanProject)
+	columns, err := poll.admissionColumns(ctx, r, b.ItsaplanProject)
 	if err != nil {
 		return false, e.admissionFailure(ctx, r, "Waiting for the issue's current workflow state.", err)
 	}
@@ -344,7 +362,7 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 			var err error
 			blocker = cache[link.Issue.ID]
 			if blocker == nil {
-				blocker, err = e.admissionIssue(ctx, r, link.Issue.ID)
+				blocker, err = poll.admissionIssue(ctx, r, link.Issue.ID)
 				if err == nil && cache != nil {
 					cache[blocker.ID] = blocker
 				}
@@ -413,14 +431,14 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	}
 	// Drain the frozen journal before task events can use its offsets, even
 	// when the blocker completed while an event acknowledgement was lost.
-	if gone, err := e.postAdmission(ctx, r); err != nil || gone {
+	if gone, err := persistence.postAdmission(ctx, r); err != nil || gone {
 		return false, err
 	}
 	// A graph can finish after the tick that started it. Refresh the workflow
 	// and root before release. v1.10.0 listIssueLinks joins every direct
 	// blocker's column in one SQL statement, so this last response checks all
 	// completion evidence together, including a blocker reopened mid-poll.
-	columns, err = e.admissionColumns(ctx, r, b.ItsaplanProject)
+	columns, err = poll.admissionColumns(ctx, r, b.ItsaplanProject)
 	if err != nil {
 		return false, e.admissionFailure(ctx, r, "Waiting for the issue's current workflow state.", err)
 	}
@@ -428,7 +446,7 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	for _, c := range columns {
 		states[c.ID] = c.StateType
 	}
-	current, err := e.admissionIssue(ctx, r, r.IssueID)
+	current, err := poll.admissionIssue(ctx, r, r.IssueID)
 	if err != nil {
 		return false, e.admissionFailure(ctx, r, "Waiting for the issue's current workflow state.", err, briefNotice(r))
 	}
@@ -483,8 +501,16 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	if w, _ := ctx.Value(triageQueueKey{}).(*triageWindow); !w.take(r.ID) {
 		return false, e.holdAdmission(ctx, r, triageQueueHold(w.n), nil)
 	}
-	if err := e.guard(ctx); err != nil {
+	if err := persistence.releaseAdmission(ctx, r, released); err != nil {
 		return false, err
+	}
+	r.AdmissionIssue = current
+	return true, nil
+}
+
+func (e *Engine) releaseAdmission(ctx context.Context, r *store.Run, released map[int64]activationRelease) error {
+	if err := e.guard(ctx); err != nil {
+		return err
 	}
 	var releases []activationRelease
 	for _, rel := range released {
@@ -507,7 +533,7 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 		}
 		return e.st.SetAdmissionHold(ctx, tx, r.ID, "", e.cfg.Now())
 	}); err != nil {
-		return false, err
+		return err
 	}
 	for _, rel := range releases {
 		e.log.InfoContext(ctx, "admission started a run before its blocker's activation",
@@ -517,8 +543,7 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	if !keepGrantHold {
 		r.HoldReason = ""
 	}
-	r.AdmissionIssue = current
-	return true, nil
+	return nil
 }
 
 // terminalRoot ends a first delegation whose issue people completed or

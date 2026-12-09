@@ -361,7 +361,7 @@ func (e *Engine) rateWorkItem(ctx context.Context, r *store.Run, b *Binding, ite
 	issue := r.AdmissionIssue
 	if issue == nil {
 		var err error
-		issue, err = e.admissionIssue(ctx, r, r.IssueID)
+		issue, err = (admissionPoll{e, e}).admissionIssue(ctx, r, r.IssueID)
 		if err != nil {
 			return err
 		}
