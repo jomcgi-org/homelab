@@ -186,14 +186,10 @@ kagent:
   # Every agent runtime's limits, the codex agent's size (kagent 1.0.1 sets
   # one for all Agents).
   config:
-    # The Codex harness from fork build 3f2b3d0a5dc5: Codex 0.169.1 in place
-    # of 0.161.0. The Claude harness from fork build 60d24e95ff59
-    # (jomcgi-org/kagent#20, build run
-    # https://github.com/jomcgi-org/kagent/actions/runs/48301243892): Claude
-    # Code 2.1.329 in place of 2.1.285, and handles follow-up turns after
-    # background tasks instead of failing on session_started after a result.
-    # The controller starts only when `release` equals its own version, so it
-    # names the controller's fork build, not 1.0.1.
+    # Codex from fork build 3f2b3d0a5dc5 (Codex 0.169.1). Claude from fork
+    # build 60d24e95ff59 (jomcgi-org/kagent#20, Claude Code 2.1.329 + follow-up
+    # turns after background tasks). The controller starts only when `release`
+    # equals its own version, so it names the controller build, not 1.0.1.
     harnessImages:
       release: 1.0.1-jomcgi.004cfdd39039
       codex: ghcr.io/jomcgi-org/kagent/codex-harness@sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903
