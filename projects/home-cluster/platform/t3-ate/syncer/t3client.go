@@ -3,6 +3,7 @@ package syncer
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"time"
 
 	"nhooyr.io/websocket"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/acp"
 )
 
 // T3ClientConfig configures a local T3 Code WebSocket RPC client.
@@ -55,9 +58,46 @@ type ImportSessionResult struct {
 	Imported bool   `json:"imported"`
 }
 
+// ThreadShell captures the subset of T3 Code's OrchestrationV2ThreadShell
+// needed to reconcile imported actor thread titles and settled state.
+type ThreadShell struct {
+	ID              string  `json:"id"`
+	ProjectID       string  `json:"projectId"`
+	Title           string  `json:"title"`
+	ArchivedAt      *string `json:"archivedAt"`
+	SettledOverride *string `json:"settledOverride"`
+	SettledAt       *string `json:"settledAt"`
+}
+
 // T3Importer imports native ACP sessions into a T3 Code project.
 type T3Importer interface {
 	ImportSession(ctx context.Context, input ImportSessionInput) (*ImportSessionResult, error)
+}
+
+// T3ThreadManager is an optional extension of T3Importer for listing existing
+// threads in a project and reconciling their titles and settled/active state.
+type T3ThreadManager interface {
+	ListProjectThreads(ctx context.Context, projectID string) ([]ThreadShell, error)
+	RenameThread(ctx context.Context, threadID, title string) error
+	SetThreadSettled(ctx context.Context, threadID string, settled bool) error
+}
+
+// ParseImportedActorSessionID extracts (atespace, actorName) from a T3 Code
+// deterministic imported ACP thread ID for the given provider instanceId.
+func ParseImportedActorSessionID(threadID, instanceID string) (atespace, actorName string, ok bool) {
+	prefix := fmt.Sprintf("thread:provider:acpRegistry:provider-instance:%s:native-thread:", strings.TrimSpace(instanceID))
+	if !strings.HasPrefix(threadID, prefix) {
+		return "", "", false
+	}
+	encoded := strings.TrimPrefix(threadID, prefix)
+	if encoded == "" {
+		return "", "", false
+	}
+	sessionID, err := url.PathUnescape(encoded)
+	if err != nil {
+		return "", "", false
+	}
+	return acp.ParseActorSessionID(sessionID)
 }
 
 // T3RPCClient calls T3 Code's Effect RPC endpoints over WebSocket.
@@ -153,9 +193,113 @@ func (c *T3RPCClient) RefreshProviders(ctx context.Context, instanceID string) e
 	return err
 }
 
-// Call opens an authenticated WebSocket connection to T3 Code, executes one
-// Effect RPC request, and returns the raw JSON success value.
-func (c *T3RPCClient) Call(ctx context.Context, tag string, payload any) (json.RawMessage, error) {
+// ListProjectThreads fetches all non-archived thread shells in the target
+// project from T3 Code's orchestration.subscribeShell initial snapshot.
+func (c *T3RPCClient) ListProjectThreads(ctx context.Context, projectID string) ([]ThreadShell, error) {
+	conn, err := c.dialRPC(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = conn.Close(websocket.StatusNormalClosure, "done")
+	}()
+
+	reqID := strconv.FormatUint(c.reqSeq.Add(1), 10)
+	reqFrame := map[string]any{
+		"_tag": "Request",
+		"id":   reqID,
+		"tag":  "orchestration.subscribeShell",
+		"payload": map[string]any{
+			"omitIdleSubagents": true,
+			"omitOlderSettled":  false,
+		},
+		"headers": []any{},
+	}
+	encoded, err := json.Marshal(reqFrame)
+	if err != nil {
+		return nil, fmt.Errorf("marshal subscribeShell request: %w", err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, encoded); err != nil {
+		return nil, fmt.Errorf("write subscribeShell request: %w", err)
+	}
+
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read subscribeShell response: %w", err)
+		}
+		msgs, err := decodeRPCMessages(data)
+		if err != nil {
+			continue
+		}
+		for _, msg := range msgs {
+			if msg.RequestID != reqID {
+				continue
+			}
+			switch msg.Tag {
+			case "Chunk":
+				for _, val := range msg.Values {
+					var item struct {
+						Kind     string `json:"kind"`
+						Snapshot *struct {
+							Threads []ThreadShell `json:"threads"`
+						} `json:"snapshot"`
+					}
+					if err := json.Unmarshal(val, &item); err != nil {
+						continue
+					}
+					if item.Kind == "snapshot" && item.Snapshot != nil {
+						var filtered []ThreadShell
+						for _, th := range item.Snapshot.Threads {
+							if th.ProjectID == projectID && th.ArchivedAt == nil {
+								filtered = append(filtered, th)
+							}
+						}
+						return filtered, nil
+					}
+				}
+			case "Exit":
+				if msg.Exit.Tag != "Success" {
+					return nil, fmt.Errorf("T3 RPC orchestration.subscribeShell failed: %s", compactError(msg.Exit.Cause))
+				}
+				return nil, nil
+			}
+		}
+	}
+}
+
+// RenameThread updates an existing thread's title via orchestration.dispatchCommand.
+func (c *T3RPCClient) RenameThread(ctx context.Context, threadID, title string) error {
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":      "thread.metadata.update",
+		"commandId": newCommandID(),
+		"threadId":  threadID,
+		"title":     title,
+	})
+	return err
+}
+
+// SetThreadSettled marks an existing thread as settled (inactive/done) or active
+// via orchestration.dispatchCommand.
+func (c *T3RPCClient) SetThreadSettled(ctx context.Context, threadID string, settled bool) error {
+	if settled {
+		_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+			"type":      "thread.settle",
+			"commandId": newCommandID(),
+			"threadId":  threadID,
+		})
+		return err
+	}
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":      "thread.unsettle",
+		"commandId": newCommandID(),
+		"threadId":  threadID,
+		"reason":    "user",
+	})
+	return err
+}
+
+func (c *T3RPCClient) dialRPC(ctx context.Context) (*websocket.Conn, error) {
 	token, err := c.getBearerToken(ctx)
 	if err != nil {
 		return nil, err
@@ -186,10 +330,20 @@ func (c *T3RPCClient) Call(ctx context.Context, tag string, payload any) (json.R
 	if err != nil {
 		return nil, fmt.Errorf("dial T3 websocket %s: %w", sanitizeWSURL(wsURL), err)
 	}
+	conn.SetReadLimit(16 << 20)
+	return conn, nil
+}
+
+// Call opens an authenticated WebSocket connection to T3 Code, executes one
+// Effect RPC request, and returns the raw JSON success value.
+func (c *T3RPCClient) Call(ctx context.Context, tag string, payload any) (json.RawMessage, error) {
+	conn, err := c.dialRPC(ctx)
+	if err != nil {
+		return nil, err
+	}
 	defer func() {
 		_ = conn.Close(websocket.StatusNormalClosure, "done")
 	}()
-	conn.SetReadLimit(16 << 20)
 
 	reqID := strconv.FormatUint(c.reqSeq.Add(1), 10)
 	reqFrame := map[string]any{
@@ -230,6 +384,17 @@ func (c *T3RPCClient) Call(ctx context.Context, tag string, payload any) (json.R
 			return nil, fmt.Errorf("T3 RPC %s failed: %s", tag, compactError(msg.Exit.Cause))
 		}
 	}
+}
+
+func newCommandID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("cmd-%d", time.Now().UnixNano())
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
+		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 var errUnauthorized = errors.New("unauthorized")
@@ -406,9 +571,10 @@ func runTokenCommand(ctx context.Context, command string) (string, error) {
 }
 
 type rpcServerMessage struct {
-	Tag       string          `json:"_tag"`
-	RequestID string          `json:"requestId"`
-	Exit      rpcExitEnvelope `json:"exit"`
+	Tag       string            `json:"_tag"`
+	RequestID string            `json:"requestId"`
+	Exit      rpcExitEnvelope   `json:"exit"`
+	Values    []json.RawMessage `json:"values"`
 }
 
 type rpcExitEnvelope struct {

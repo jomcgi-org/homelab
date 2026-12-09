@@ -13,7 +13,7 @@ import (
 )
 
 // Config controls which bridge threads and factory Substrate actors are
-// automatically imported into a T3 Code project.
+// automatically imported and kept in sync inside a T3 Code project.
 type Config struct {
 	Bridge     acp.BridgeClient
 	Importer   T3Importer
@@ -24,24 +24,29 @@ type Config struct {
 	IncludeOwnThreads bool
 	IncludeCrashed    bool
 	IncludeSuspended  int
+	SyncTitles        bool
+	SyncSettled       bool
 	LogOut            io.Writer
 }
 
 // SyncStats summarizes one sync pass.
 type SyncStats struct {
-	Considered int
-	Imported   int
-	Existing   int
-	Skipped    int
-	Errors     int
+	Considered     int
+	Imported       int
+	Existing       int
+	Skipped        int
+	Renamed        int
+	SettledChanged int
+	Errors         int
 }
 
-// Syncer polls t3-ate-bridge and imports matching sessions into T3 Code.
+// Syncer polls t3-ate-bridge and imports/reconciles matching sessions in T3 Code.
 type Syncer struct {
 	cfg Config
 
-	mu       sync.Mutex
-	imported map[string]struct{}
+	mu        sync.Mutex
+	imported  map[string]struct{}
+	lastState map[string]string
 }
 
 // New creates a Syncer.
@@ -62,19 +67,23 @@ func New(cfg Config) (*Syncer, error) {
 		cfg.LogOut = io.Discard
 	}
 	return &Syncer{
-		cfg:      cfg,
-		imported: make(map[string]struct{}),
+		cfg:       cfg,
+		imported:  make(map[string]struct{}),
+		lastState: make(map[string]string),
 	}, nil
 }
 
-// SyncOnce performs a single poll-and-import pass.
+// SyncOnce performs a single poll, import, and state-reconciliation pass.
 func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 	var stats SyncStats
 
-	candidates, err := s.collectCandidates(ctx)
+	candidates, actorsByRef, err := s.collectCandidates(ctx)
 	if err != nil {
 		return stats, err
 	}
+
+	mgr, hasMgr := s.cfg.Importer.(T3ThreadManager)
+	newlyImported := make(map[string]struct{})
 
 	stats.Considered = len(candidates)
 	for _, cand := range candidates {
@@ -101,17 +110,141 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 
 		s.mu.Lock()
 		s.imported[cand.SessionID] = struct{}{}
+		if res != nil && res.ThreadID != "" && cand.IsActor {
+			s.lastState[res.ThreadID] = cand.ActorState
+		}
 		s.mu.Unlock()
 
 		if res != nil && res.Imported {
 			stats.Imported++
+			newlyImported[res.ThreadID] = struct{}{}
 			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: imported %s -> thread %s (%s)\n", cand.SessionID, res.ThreadID, cand.Title)
+			if hasMgr && s.cfg.SyncSettled && cand.IsActor && acp.ActorShouldBeSettled(cand.ActorState) {
+				if err := mgr.SetThreadSettled(ctx, res.ThreadID, true); err != nil {
+					stats.Errors++
+					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: settle %s: %v\n", res.ThreadID, err)
+				} else {
+					stats.SettledChanged++
+				}
+			}
 		} else {
 			stats.Existing++
 		}
 	}
 
+	if hasMgr && (s.cfg.SyncTitles || s.cfg.SyncSettled) {
+		s.reconcileExistingThreads(ctx, mgr, actorsByRef, newlyImported, &stats)
+	}
+
 	return stats, nil
+}
+
+func (s *Syncer) reconcileExistingThreads(
+	ctx context.Context,
+	mgr T3ThreadManager,
+	actorsByRef map[string]protocol.ActorSummary,
+	newlyImported map[string]struct{},
+	stats *SyncStats,
+) {
+	threads, err := mgr.ListProjectThreads(ctx, s.cfg.ProjectID)
+	if err != nil {
+		stats.Errors++
+		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: list project threads: %v\n", err)
+		return
+	}
+
+	for _, th := range threads {
+		if _, fresh := newlyImported[th.ID]; fresh {
+			continue
+		}
+		atespace, actorName, ok := ParseImportedActorSessionID(th.ID, s.cfg.InstanceID)
+		if !ok {
+			continue
+		}
+		if s.cfg.Atespace != "" && atespace != s.cfg.Atespace {
+			continue
+		}
+
+		var desiredState, desiredTitle string
+		if actor, exists := actorsByRef[atespace+"/"+actorName]; exists {
+			desiredState = strings.ToUpper(strings.TrimSpace(actor.State))
+			if desiredState == "" {
+				desiredState = "UNKNOWN"
+			}
+			desiredTitle = acp.FormatActorSessionTitle(actor)
+		} else {
+			desiredState = acp.ActorStateDeleted
+			desiredTitle = acp.FormatActorSessionTitle(protocol.ActorSummary{
+				ActorInfo: protocol.ActorInfo{
+					Atespace: atespace,
+					Name:     actorName,
+					State:    acp.ActorStateDeleted,
+				},
+			})
+		}
+
+		prevAtespace, _, prevTitleState, titleManaged := acp.ParseManagedActorTitle(th.Title)
+		isManaged := titleManaged && prevAtespace == atespace
+
+		s.mu.Lock()
+		prevKnownState, hasKnownState := s.lastState[th.ID]
+		s.mu.Unlock()
+
+		var stateChanged bool
+		switch {
+		case isManaged:
+			stateChanged = prevTitleState != desiredState
+		case hasKnownState:
+			stateChanged = prevKnownState != desiredState
+		default:
+			stateChanged = false
+		}
+
+		reconcileErr := false
+		if s.cfg.SyncTitles && isManaged && th.Title != desiredTitle {
+			if err := mgr.RenameThread(ctx, th.ID, desiredTitle); err != nil {
+				stats.Errors++
+				reconcileErr = true
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: rename %s: %v\n", th.ID, err)
+			} else {
+				stats.Renamed++
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: renamed %s -> %s\n", th.ID, desiredTitle)
+			}
+		}
+
+		if s.cfg.SyncSettled {
+			wantSettled := acp.ActorShouldBeSettled(desiredState)
+			isSettled := th.SettledOverride != nil && *th.SettledOverride == "settled"
+			isUntouched := th.SettledOverride == nil
+
+			switch {
+			case wantSettled && !isSettled && (isUntouched || stateChanged):
+				if err := mgr.SetThreadSettled(ctx, th.ID, true); err != nil {
+					stats.Errors++
+					reconcileErr = true
+					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: settle %s: %v\n", th.ID, err)
+				} else {
+					stats.SettledChanged++
+					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: settled %s (%s)\n", th.ID, desiredState)
+				}
+			case !wantSettled && isSettled && stateChanged:
+				if err := mgr.SetThreadSettled(ctx, th.ID, false); err != nil {
+					stats.Errors++
+					reconcileErr = true
+					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: unsettle %s: %v\n", th.ID, err)
+				} else {
+					stats.SettledChanged++
+					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: unsettled %s (%s)\n", th.ID, desiredState)
+				}
+			}
+		}
+
+		if !reconcileErr {
+			s.mu.Lock()
+			s.lastState[th.ID] = desiredState
+			s.mu.Unlock()
+		}
+	}
 }
 
 // Run loops SyncOnce on the given interval until ctx is canceled.
@@ -140,22 +273,25 @@ func (s *Syncer) Run(ctx context.Context, interval time.Duration) error {
 }
 
 type syncCandidate struct {
-	SessionID string
-	Title     string
-	UpdatedAt string
+	SessionID  string
+	Title      string
+	UpdatedAt  string
+	IsActor    bool
+	ActorState string
 }
 
-func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, error) {
+func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[string]protocol.ActorSummary, error) {
 	var (
 		out                []syncCandidate
 		seenThreadSessions = make(map[string]struct{})
 		seenActorNames     = make(map[string]struct{})
+		actorsByRef        = make(map[string]protocol.ActorSummary)
 	)
 
 	if s.cfg.IncludeOwnThreads {
 		threadsResp, err := s.cfg.Bridge.ListThreads(ctx, "")
 		if err != nil {
-			return nil, fmt.Errorf("list bridge threads: %w", err)
+			return nil, nil, fmt.Errorf("list bridge threads: %w", err)
 		}
 		for _, t := range threadsResp.Threads {
 			if t.SessionID == "" {
@@ -183,7 +319,7 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, error)
 
 	actorsResp, err := s.cfg.Bridge.ListActors(ctx, s.cfg.Atespace)
 	if err != nil {
-		return nil, fmt.Errorf("list bridge actors: %w", err)
+		return nil, nil, fmt.Errorf("list bridge actors: %w", err)
 	}
 
 	actors := make([]protocol.ActorSummary, len(actorsResp.Actors))
@@ -195,6 +331,8 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, error)
 		if a.Atespace == "" || a.Name == "" {
 			continue
 		}
+		actorsByRef[a.Atespace+"/"+a.Name] = a
+
 		if a.OwnedByBridge {
 			if _, dup := seenThreadSessions[a.SessionID]; dup {
 				continue
@@ -205,6 +343,9 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, error)
 		}
 
 		state := strings.ToUpper(strings.TrimSpace(a.State))
+		if state == "" {
+			state = "UNKNOWN"
+		}
 		switch {
 		case acp.IsActiveActorState(state):
 			// Always sync live/running actors.
@@ -222,10 +363,12 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, error)
 		}
 
 		out = append(out, syncCandidate{
-			SessionID: acp.FormatActorSessionID(a.Atespace, a.Name),
-			Title:     acp.FormatActorSessionTitle(a),
+			SessionID:  acp.FormatActorSessionID(a.Atespace, a.Name),
+			Title:      acp.FormatActorSessionTitle(a),
+			IsActor:    true,
+			ActorState: state,
 		})
 	}
 
-	return out, nil
+	return out, actorsByRef, nil
 }

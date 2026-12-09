@@ -90,6 +90,54 @@ func FormatActorSessionTitle(a protocol.ActorSummary) string {
 	return fmt.Sprintf("%s %s · %s (%s)", icon, a.Atespace, shortName, state)
 }
 
+// ActorStateDeleted represents a previously imported Substrate actor that no
+// longer exists in the cluster.
+const ActorStateDeleted = "DELETED"
+
+// ActorShouldBeSettled reports whether an actor state maps to a settled
+// (inactive/done) T3 thread rather than an active thread needing attention.
+// Active/in-flight actors and CRASHED actors stay active; SUSPENDED and DELETED
+// actors settle.
+func ActorShouldBeSettled(state string) bool {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "SUSPENDED", ActorStateDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseManagedActorTitle parses a title formatted by FormatActorSessionTitle
+// ("<icon> <atespace> · <shortName> (<STATE>)"). Returns ok=false if the user
+// manually renamed the thread to a custom title.
+func ParseManagedActorTitle(title string) (atespace, shortName, state string, ok bool) {
+	trimmed := strings.TrimSpace(title)
+	var rest string
+	for _, icon := range []string{"🟢 ", "🔴 ", "🟡 ", "⏸ ", "⚪ ", "⚫ "} {
+		if strings.HasPrefix(trimmed, icon) {
+			rest = strings.TrimPrefix(trimmed, icon)
+			break
+		}
+	}
+	if rest == "" {
+		return "", "", "", false
+	}
+	a, afterDot, found := strings.Cut(rest, " · ")
+	if !found || strings.TrimSpace(a) == "" {
+		return "", "", "", false
+	}
+	openIdx := strings.LastIndex(afterDot, " (")
+	if openIdx <= 0 || !strings.HasSuffix(afterDot, ")") {
+		return "", "", "", false
+	}
+	sn := strings.TrimSpace(afterDot[:openIdx])
+	st := strings.ToUpper(strings.TrimSpace(afterDot[openIdx+2 : len(afterDot)-1]))
+	if sn == "" || st == "" {
+		return "", "", "", false
+	}
+	return strings.TrimSpace(a), sn, st, true
+}
+
 func actorStateIcon(state string) string {
 	switch state {
 	case "RUNNING", "BOOTING", "STARTING", "RESUMING":
@@ -100,6 +148,8 @@ func actorStateIcon(state string) string {
 		return "🟡"
 	case "SUSPENDED":
 		return "⏸"
+	case ActorStateDeleted:
+		return "⚫"
 	default:
 		return "⚪"
 	}
