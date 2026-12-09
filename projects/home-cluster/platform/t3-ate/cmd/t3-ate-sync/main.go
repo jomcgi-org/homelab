@@ -35,6 +35,8 @@ func main() {
 		includeOwnThreads bool
 		includeCrashed    bool
 		includeSuspended  int
+		syncTitles        bool
+		syncSettled       bool
 		intervalFlag      time.Duration
 		onceFlag          bool
 		refreshFirstFlag  bool
@@ -57,6 +59,8 @@ func main() {
 	fs.BoolVar(&includeOwnThreads, "include-own-threads", true, "Also import bridge-owned kagent threads into the target project")
 	fs.BoolVar(&includeCrashed, "include-crashed", true, "Import crashed factory actors into the target project")
 	fs.IntVar(&includeSuspended, "include-suspended", 5, "Maximum number of most-recent suspended factory actors to import (0 disables)")
+	fs.BoolVar(&syncTitles, "sync-titles", true, "Update managed actor thread titles when actor state changes (preserves manual renames)")
+	fs.BoolVar(&syncSettled, "sync-settled", true, "Reflect actor state in T3 active/settled status (RUNNING/CRASHED=active, SUSPENDED/DELETED=settled)")
 	fs.DurationVar(&intervalFlag, "interval", 15*time.Second, "Polling interval in daemon mode")
 	fs.BoolVar(&onceFlag, "once", false, "Run a single sync pass and exit")
 	fs.BoolVar(&refreshFirstFlag, "refresh-provider", false, "Call server.refreshProviders for the ATE instance before syncing")
@@ -117,6 +121,8 @@ func main() {
 		IncludeOwnThreads: includeOwnThreads,
 		IncludeCrashed:    includeCrashed,
 		IncludeSuspended:  includeSuspended,
+		SyncTitles:        syncTitles,
+		SyncSettled:       syncSettled,
 		LogOut:            os.Stderr,
 	})
 	if err != nil {
@@ -139,8 +145,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d errors=%d\n",
-			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Errors)
+		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d renamed=%d settled=%d errors=%d\n",
+			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Renamed, stats.SettledChanged, stats.Errors)
 		if stats.Errors > 0 {
 			os.Exit(1)
 		}

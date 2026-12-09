@@ -186,3 +186,311 @@ func TestT3RPCClientImportSessionRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected ImportSessionResult: %+v", res)
 	}
 }
+
+type fakeThreadManager struct {
+	threads     map[string]*ThreadShell
+	importCalls []ImportSessionInput
+	renames     map[string]string
+	settleCalls []settleCall
+	instanceID  string
+	projectID   string
+}
+
+type settleCall struct {
+	threadID string
+	settled  bool
+}
+
+func newFakeThreadManager(projectID, instanceID string) *fakeThreadManager {
+	return &fakeThreadManager{
+		threads:    make(map[string]*ThreadShell),
+		renames:    make(map[string]string),
+		instanceID: instanceID,
+		projectID:  projectID,
+	}
+}
+
+func fakeImportedThreadID(instanceID, sessionID string) string {
+	// Match T3 Code's url.PathEscape encoding of actor:<atespace>/<name>.
+	escaped := ""
+	for i := 0; i < len(sessionID); i++ {
+		switch sessionID[i] {
+		case ':':
+			escaped += "%3A"
+		case '/':
+			escaped += "%2F"
+		default:
+			escaped += string(sessionID[i])
+		}
+	}
+	return "thread:provider:acpRegistry:provider-instance:" + instanceID + ":native-thread:" + escaped
+}
+
+func (f *fakeThreadManager) ImportSession(_ context.Context, input ImportSessionInput) (*ImportSessionResult, error) {
+	f.importCalls = append(f.importCalls, input)
+	tid := fakeImportedThreadID(input.InstanceID, input.SessionID)
+	if _, exists := f.threads[tid]; exists {
+		return &ImportSessionResult{ThreadID: tid, Imported: false}, nil
+	}
+	f.threads[tid] = &ThreadShell{
+		ID:        tid,
+		ProjectID: input.ProjectID,
+		Title:     input.Title,
+	}
+	return &ImportSessionResult{ThreadID: tid, Imported: true}, nil
+}
+
+func (f *fakeThreadManager) ListProjectThreads(_ context.Context, projectID string) ([]ThreadShell, error) {
+	var out []ThreadShell
+	for _, th := range f.threads {
+		if th.ProjectID == projectID && th.ArchivedAt == nil {
+			cp := *th
+			out = append(out, cp)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeThreadManager) RenameThread(_ context.Context, threadID, title string) error {
+	f.renames[threadID] = title
+	if th, ok := f.threads[threadID]; ok {
+		th.Title = title
+	}
+	return nil
+}
+
+func (f *fakeThreadManager) SetThreadSettled(_ context.Context, threadID string, settled bool) error {
+	f.settleCalls = append(f.settleCalls, settleCall{threadID: threadID, settled: settled})
+	if th, ok := f.threads[threadID]; ok {
+		v := "active"
+		if settled {
+			v = "settled"
+		}
+		th.SettledOverride = &v
+	}
+	return nil
+}
+
+func strPtr(s string) *string { return &s }
+
+func TestReconcileTitlesAndSettledRespectingManualOverrides(t *testing.T) {
+	const (
+		projectID  = "proj-factory"
+		instanceID = "acpRegistry_ate"
+	)
+
+	mgr := newFakeThreadManager(projectID, instanceID)
+	tidRunningToSusp := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a01-1111-7000-8000-000000000001")
+	tidSuspToRunning := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a02-1111-7000-8000-000000000002")
+	tidDisappeared := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a03-1111-7000-8000-000000000003")
+	tidManualRename := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a04-1111-7000-8000-000000000004")
+	tidManualSettledCrash := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a05-1111-7000-8000-000000000005")
+	tidManualUnsettledSusp := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a06-1111-7000-8000-000000000006")
+	tidUntouchedSusp := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a07-1111-7000-8000-000000000007")
+
+	mgr.threads[tidRunningToSusp] = &ThreadShell{ID: tidRunningToSusp, ProjectID: projectID, Title: "🟢 factory-r-homelab · session-01a25a01 (RUNNING)"}
+	mgr.threads[tidSuspToRunning] = &ThreadShell{ID: tidSuspToRunning, ProjectID: projectID, Title: "⏸ factory-r-homelab · session-01a25a02 (SUSPENDED)", SettledOverride: strPtr("settled")}
+	mgr.threads[tidDisappeared] = &ThreadShell{ID: tidDisappeared, ProjectID: projectID, Title: "🟢 factory-r-homelab · session-01a25a03 (RUNNING)"}
+	mgr.threads[tidManualRename] = &ThreadShell{ID: tidManualRename, ProjectID: projectID, Title: "investigating cgroup bug"}
+	mgr.threads[tidManualSettledCrash] = &ThreadShell{ID: tidManualSettledCrash, ProjectID: projectID, Title: "🔴 factory-r-homelab · session-01a25a05 (CRASHED)", SettledOverride: strPtr("settled")}
+	mgr.threads[tidManualUnsettledSusp] = &ThreadShell{ID: tidManualUnsettledSusp, ProjectID: projectID, Title: "⏸ factory-r-homelab · session-01a25a06 (SUSPENDED)", SettledOverride: strPtr("active")}
+	mgr.threads[tidUntouchedSusp] = &ThreadShell{ID: tidUntouchedSusp, ProjectID: projectID, Title: "⏸ factory-r-homelab · session-01a25a07 (SUSPENDED)", SettledOverride: nil}
+
+	bridge := &stubBridge{
+		actors: []protocol.ActorSummary{
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a01-1111-7000-8000-000000000001", State: "SUSPENDED"}},
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a02-1111-7000-8000-000000000002", State: "RUNNING"}},
+			// 01a25a03 disappeared -> DELETED
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a04-1111-7000-8000-000000000004", State: "SUSPENDED"}},
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a05-1111-7000-8000-000000000005", State: "CRASHED"}},
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a06-1111-7000-8000-000000000006", State: "SUSPENDED"}},
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a07-1111-7000-8000-000000000007", State: "SUSPENDED"}},
+			// Brand new suspended actor -> should be imported AND immediately settled.
+			{ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25a99-1111-7000-8000-000000000099", State: "SUSPENDED"}},
+		},
+	}
+
+	s, err := New(Config{
+		Bridge:           bridge,
+		Importer:         mgr,
+		ProjectID:        projectID,
+		InstanceID:       instanceID,
+		IncludeCrashed:   true,
+		IncludeSuspended: 10,
+		SyncTitles:       true,
+		SyncSettled:      true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	stats, err := s.SyncOnce(context.Background())
+	if err != nil {
+		t.Fatalf("SyncOnce: %v", err)
+	}
+	if stats.Errors != 0 {
+		t.Fatalf("unexpected errors: %+v", stats)
+	}
+
+	// 1. RUNNING -> SUSPENDED: renamed and settled.
+	if got := mgr.threads[tidRunningToSusp].Title; got != "⏸ factory-r-homelab · session-01a25a01 (SUSPENDED)" {
+		t.Errorf("running->suspended title = %q", got)
+	}
+	if got := mgr.threads[tidRunningToSusp].SettledOverride; got == nil || *got != "settled" {
+		t.Errorf("running->suspended expected settled, got %v", got)
+	}
+
+	// 2. SUSPENDED -> RUNNING: renamed and unsettled.
+	if got := mgr.threads[tidSuspToRunning].Title; got != "🟢 factory-r-homelab · session-01a25a02 (RUNNING)" {
+		t.Errorf("suspended->running title = %q", got)
+	}
+	if got := mgr.threads[tidSuspToRunning].SettledOverride; got == nil || *got != "active" {
+		t.Errorf("suspended->running expected active, got %v", got)
+	}
+
+	// 3. Disappeared actor -> DELETED and settled.
+	if got := mgr.threads[tidDisappeared].Title; got != "⚫ factory-r-homelab · session-01a25a03 (DELETED)" {
+		t.Errorf("disappeared title = %q", got)
+	}
+	if got := mgr.threads[tidDisappeared].SettledOverride; got == nil || *got != "settled" {
+		t.Errorf("disappeared expected settled, got %v", got)
+	}
+
+	// 4. Manual rename must NEVER be overwritten.
+	if got := mgr.threads[tidManualRename].Title; got != "investigating cgroup bug" {
+		t.Errorf("manual rename clobbered: got %q", got)
+	}
+
+	// 5. Manually settled CRASHED thread stays settled (no state transition).
+	if got := mgr.threads[tidManualSettledCrash].SettledOverride; got == nil || *got != "settled" {
+		t.Errorf("manual settled CRASHED thread was unsettled: %v", got)
+	}
+
+	// 6. Manually unsettled SUSPENDED thread stays active (no state transition).
+	if got := mgr.threads[tidManualUnsettledSusp].SettledOverride; got == nil || *got != "active" {
+		t.Errorf("manual unsettled SUSPENDED thread was re-settled: %v", got)
+	}
+
+	// 7. Untouched SUSPENDED thread (settledOverride == nil) gets settled.
+	if got := mgr.threads[tidUntouchedSusp].SettledOverride; got == nil || *got != "settled" {
+		t.Errorf("untouched SUSPENDED thread expected settled, got %v", got)
+	}
+
+	// 8. Brand-new imported SUSPENDED thread is settled immediately.
+	tidNewSusp := fakeImportedThreadID(instanceID, "actor:factory-r-homelab/session-01a25a99-1111-7000-8000-000000000099")
+	if th, ok := mgr.threads[tidNewSusp]; !ok || th.SettledOverride == nil || *th.SettledOverride != "settled" {
+		t.Errorf("newly imported SUSPENDED thread expected settled, got %+v", th)
+	}
+
+	// 9. Second pass with no changes produces zero renames and zero settle calls.
+	prevRenames := len(mgr.renames)
+	prevSettles := len(mgr.settleCalls)
+	stats2, err := s.SyncOnce(context.Background())
+	if err != nil {
+		t.Fatalf("second SyncOnce: %v", err)
+	}
+	if stats2.Renamed != 0 || stats2.SettledChanged != 0 || len(mgr.renames) != prevRenames || len(mgr.settleCalls) != prevSettles {
+		t.Fatalf("expected steady-state pass with zero mutations, got stats=%+v", stats2)
+	}
+}
+
+func TestT3RPCClientThreadManagementRoundTrip(t *testing.T) {
+	var seenCommands []map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/auth/websocket-ticket/rpc", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ticket":"ticket-xyz"}`))
+	})
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		var req struct {
+			Tag     string         `json:"tag"`
+			ID      string         `json:"id"`
+			Payload map[string]any `json:"payload"`
+		}
+		if err := json.Unmarshal(data, &req); err != nil {
+			return
+		}
+		switch req.Tag {
+		case "orchestration.subscribeShell":
+			chunk := map[string]any{
+				"_tag":      "Chunk",
+				"requestId": req.ID,
+				"values": []any{
+					map[string]any{
+						"kind": "snapshot",
+						"snapshot": map[string]any{
+							"threads": []ThreadShell{
+								{ID: "thr-1", ProjectID: "proj-1", Title: "🟢 factory-r-homelab · session-1 (RUNNING)"},
+								{ID: "thr-other", ProjectID: "proj-2", Title: "other project"},
+								{ID: "thr-archived", ProjectID: "proj-1", Title: "archived", ArchivedAt: strPtr("2026-12-09T00:00:00Z")},
+							},
+						},
+					},
+				},
+			}
+			out, _ := json.Marshal(chunk)
+			_ = conn.Write(r.Context(), websocket.MessageText, out)
+		case "orchestration.dispatchCommand":
+			seenCommands = append(seenCommands, req.Payload)
+			resp := map[string]any{
+				"_tag":      "Exit",
+				"requestId": req.ID,
+				"exit": map[string]any{
+					"_tag":  "Success",
+					"value": map[string]any{"sequence": 42},
+				},
+			}
+			out, _ := json.Marshal(resp)
+			_ = conn.Write(r.Context(), websocket.MessageText, out)
+		}
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client, err := NewT3RPCClient(T3ClientConfig{
+		Origin:   srv.URL,
+		TokenCmd: "printf 'test-token'",
+	})
+	if err != nil {
+		t.Fatalf("NewT3RPCClient: %v", err)
+	}
+
+	threads, err := client.ListProjectThreads(context.Background(), "proj-1")
+	if err != nil {
+		t.Fatalf("ListProjectThreads: %v", err)
+	}
+	if len(threads) != 1 || threads[0].ID != "thr-1" {
+		t.Fatalf("expected only non-archived proj-1 thread, got %+v", threads)
+	}
+
+	if err := client.RenameThread(context.Background(), "thr-1", "⏸ factory-r-homelab · session-1 (SUSPENDED)"); err != nil {
+		t.Fatalf("RenameThread: %v", err)
+	}
+	if err := client.SetThreadSettled(context.Background(), "thr-1", true); err != nil {
+		t.Fatalf("SetThreadSettled(true): %v", err)
+	}
+	if err := client.SetThreadSettled(context.Background(), "thr-1", false); err != nil {
+		t.Fatalf("SetThreadSettled(false): %v", err)
+	}
+
+	if len(seenCommands) != 3 {
+		t.Fatalf("expected 3 dispatch commands, got %d", len(seenCommands))
+	}
+	if seenCommands[0]["type"] != "thread.metadata.update" ||
+		seenCommands[1]["type"] != "thread.settle" ||
+		seenCommands[2]["type"] != "thread.unsettle" ||
+		seenCommands[2]["reason"] != "user" {
+		t.Fatalf("unexpected commands dispatched: %+v", seenCommands)
+	}
+}

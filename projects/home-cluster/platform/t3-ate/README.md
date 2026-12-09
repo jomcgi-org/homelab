@@ -131,7 +131,10 @@ t3-ate-sync --once --project-id <t3-project-id>
 t3-ate-sync --project-id <t3-project-id> --interval 15s
 ```
 
-`t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket and calls T3 Code's `acpRegistry.importSession` WebSocket RPC idempotently (`existing` threads are skipped, `RUNNING` and `CRASHED` actors plus the newest `--include-suspended` actors are imported).
+`t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket and calls T3 Code's WebSocket RPCs idempotently:
+- Imports `RUNNING`, `CRASHED`, and the newest `--include-suspended` factory actors via `server.importAcpRegistrySession`.
+- Updates managed thread titles on state transitions (`🟢 RUNNING` → `⏸ SUSPENDED`, `🔴 CRASHED`, or `⚫ DELETED`) via `thread.metadata.update`, while preserving any custom manual renames (`--sync-titles`, default `true`).
+- Mirrors actor lifecycle into T3's Active vs Settled sections (`RUNNING`/`CRASHED` active, `SUSPENDED`/`DELETED` settled) via `thread.settle` / `thread.unsettle` on state transitions, while respecting manual settle/unsettle overrides (`--sync-settled`, default `true`).
 
 ## Configuration & Pluggable Auth
 
