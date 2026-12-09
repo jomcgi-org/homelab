@@ -2,12 +2,11 @@ import os
 from pathlib import Path
 
 import pytest
-import yaml
 
 from projects.factory.chart.render_helper import render
 
 CHART = Path(__file__).parent
-SCRAPE = Path("projects/home-cluster/platform/prometheus/resources/scrape-ingress.yaml")
+PLATFORM = Path("projects/home-cluster/platform")
 NS = "k8s:io.kubernetes.pod.namespace"
 NAME = "app.kubernetes.io/name"
 INSTANCE = "app.kubernetes.io/instance"
@@ -111,9 +110,19 @@ def test_broker_ingress(leaderboard):
         assert_ingress([*rules, {"fromEntities": ["all"]}], expected)
 
 
+def platform_policies(path):
+    documents = render(
+        [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", str(PLATFORM / path)]
+    )
+    return list(broker_ingress_policies(documents))
+
+
+def test_platform_network_policy_broker_ingress():
+    assert platform_policies("network-policy/resources") == []
+
+
 def test_prometheus_scrape_ingress():
-    with SCRAPE.open() as stream:
-        (policy,) = broker_ingress_policies(yaml.safe_load_all(stream))
+    (policy,) = platform_policies("prometheus/stack")
     assert policy["kind"] == "CiliumClusterwideNetworkPolicy"
     assert policy["spec"]["endpointSelector"] == {
         "matchLabels": {NS: "factory", NAME: "factory-broker"}
