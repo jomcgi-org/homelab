@@ -58,6 +58,10 @@ def test_toolchain_grant_stays_with_the_opted_in_coding_binding() -> None:
         ) == enabled
         prompt = agent["spec"]["template"]["inline"]["systemPrompt"]
         assert ("toolchain/bootstrap.sh" in prompt) == enabled
+        assert (
+            "python3 -m pytest projects/factory/chart/broker_admission_test.py"
+            in prompt
+        ) == enabled
 
 
 def _helm_args(
