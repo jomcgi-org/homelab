@@ -1396,6 +1396,22 @@ func TestAuditArchiveExhaustionReleasesPlannerSlot(t *testing.T) {
 	}
 }
 
+func TestMixedTriageClearsLowYield(t *testing.T) {
+	db := plannerRuntimeEnv(t).st.DB
+	if _, err := db.Exec(`UPDATE planner_schedule SET low_yield=3 WHERE name='smoke';
+ INSERT INTO planner_run(run_id,schedule,triage_snapshot,processed,dropped,report_status,failure)
+ VALUES('mixed','smoke','{}',true,1,'failed','TRIAGE-1 not_met');
+ INSERT INTO triage_action(run_id,op,target,args,reason,state_before,result)
+ VALUES('mixed','delegate','HOME-1','{}','ready','{}','observed');
+ SELECT finish_planner_run('mixed')`); err != nil {
+		t.Fatal(err)
+	}
+	var streak int
+	if err := db.QueryRow(`SELECT low_yield FROM planner_schedule WHERE name='smoke'`).Scan(&streak); err != nil || streak != 0 {
+		t.Fatalf("mixed triage streak=%d: %v", streak, err)
+	}
+}
+
 func TestQuietVerifiedAuditClearsLowYield(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	db := v.st.DB
