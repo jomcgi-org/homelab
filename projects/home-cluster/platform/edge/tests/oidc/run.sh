@@ -170,8 +170,10 @@ for _ in {1..30}; do
 done
 python3 session.py
 
-# Admission evaluates the production socket guard against the API server.
+# Admission evaluates the production socket guards against the API server.
 kubectl -n t3 create serviceaccount t3-relay
+kubectl create namespace t3-ate
+kubectl -n t3-ate create serviceaccount t3-ate-bridge
 kubectl apply -f "$projects/home-cluster/platform/edge-admission/resources/policies.yaml"
 cat >"$tmp/socket-probe.yaml" <<'YAML'
 apiVersion: v1
@@ -221,7 +223,66 @@ for mount in / /run /var/run /var/run/t3-cluster/t3.sock; do
 		echo "unexpected hostPath admission: $mount" >&2
 		exit 1
 	fi
-	[[ "$output" == *'Only the t3 relay may mount'* ]]
+	if [[ "$mount" == /var/run/t3-cluster/t3.sock ]]; then
+		[[ "$output" == *'Only the t3 relay may mount'* ]]
+	else
+		[[ "$output" == *'Only the t3 relay may mount'* || "$output" == *'Only the t3-ate bridge may mount'* ]]
+	fi
+done
+
+# Admission evaluates the production t3-ate socket guard against the API server.
+cat >"$tmp/t3-ate-socket-probe.yaml" <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: t3-ate-socket-probe
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: ReplicaSet
+      name: t3-ate-bridge-test
+      uid: 22222222-2222-2222-2222-222222222222
+      controller: true
+spec:
+  serviceAccountName: t3-ate-bridge
+  containers:
+    - name: probe
+      image: busybox
+      volumeMounts:
+        - name: socket
+          mountPath: /socket
+  volumes:
+    - name: socket
+      hostPath:
+        path: /run/t3-ate-bridge
+        type: Directory
+YAML
+denied=false
+for _ in {1..15}; do
+	if output=$(kubectl -n t3-ate create --dry-run=server -f "$tmp/t3-ate-socket-probe.yaml" 2>&1); then
+		sleep 1
+	elif [[ "$output" == *'Only the t3-ate bridge may mount'* ]]; then
+		denied=true
+		break
+	else
+		printf '%s\n' "$output" >&2
+		exit 1
+	fi
+done
+[[ "$denied" == true ]]
+kubectl -n t3-ate create --dry-run=server -f "$tmp/t3-ate-socket-probe.yaml" \
+	--as=system:serviceaccount:kube-system:replicaset-controller
+for mount in / /run /var/run /run/t3-ate-client /var/run/t3-ate-bridge/bridge.sock; do
+	if output=$(sed "s|path: /run/t3-ate-bridge|path: $mount|" "$tmp/t3-ate-socket-probe.yaml" |
+		kubectl -n t3-ate create --dry-run=server -f - \
+			--as=system:serviceaccount:kube-system:replicaset-controller 2>&1); then
+		echo "unexpected t3-ate hostPath admission: $mount" >&2
+		exit 1
+	fi
+	if [[ "$mount" == /run/t3-ate-client || "$mount" == /var/run/t3-ate-bridge/bridge.sock ]]; then
+		[[ "$output" == *'Only the t3-ate bridge may mount'* ]]
+	else
+		[[ "$output" == *'Only the t3-ate bridge may mount'* || "$output" == *'Only the t3 relay may mount'* ]]
+	fi
 done
 
 # Admission admits only the Scotland route's rate-limit patches, exactly.
