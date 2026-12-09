@@ -81,314 +81,179 @@ def oom_expert_routing() -> Figure:
 def homelab_edge_topology() -> Figure:
     f = Figure(
         720,
-        344,
-        "One outbound tunnel and Envoy Gateway front cluster services; jomcgi.dev serves from R2",
+        244,
+        "One outbound tunnel fronts the cluster; jomcgi.dev serves straight from R2",
     )
 
-    # 1. Cloudflare Edge
-    f.box(16, 72, 152, 144)
-    f.hline(16, 168, 98)
-    f.hline(16, 168, 156)
-    f.text(92, 89, "CLOUDFLARE EDGE", anchor="middle", weight="bold")
-    f.lines(
-        92,
-        115,
-        ["Static Worker", "jomcgi.dev", "from R2 snapshots"],
-        anchor="middle",
-    )
-    f.lines(
-        92,
-        173,
-        ["Edge TLS & Tunnel", "outbound only", "no public home IP"],
-        anchor="middle",
-    )
-    f.keyed(92, 38, "1", 92, 72)
+    # 1. Cloudflare
+    f.box(16, 64, 136, 112)
+    f.hline(16, 152, 90)
+    f.hline(16, 152, 133)
+    f.text(84, 81, "CLOUDFLARE", anchor="middle", weight="bold")
+    f.text(84, 116, "jomcgi.dev (R2)", anchor="middle")
+    f.text(84, 159, "tunnel edge", anchor="middle")
+    f.keyed(84, 28, "1", 84, 64)
 
-    # Home network trust boundary (split around tunnel label and mirror bus)
-    f.axis(198, 46, 164)
-    f.axis(198, 198, 250)
-    f.text(198, 266, "HOME EDGE", anchor="middle")
-
-    # Tunnel arrow
-    f.arrow(168, 186, 228, 186)
-    f.text(198, 178, "tunnel", anchor="middle")
+    # Home edge trust boundary
+    f.text(184, 44, "HOME EDGE", anchor="middle")
+    f.axis(184, 52, 132)
+    f.axis(184, 166, 200)
+    f.arrow(152, 155, 216, 155)
+    f.text(184, 147, "tunnel", anchor="middle")
 
     # 2. Envoy Gateway
-    f.box(228, 104, 144, 144)
-    f.hline(228, 372, 130)
-    f.hline(228, 372, 190)
-    f.text(300, 121, "ENVOY GATEWAY", anchor="middle", weight="bold")
+    f.box(216, 82, 136, 94)
+    f.hline(216, 352, 108)
+    f.text(284, 99, "ENVOY GATEWAY", anchor="middle", weight="bold")
     f.lines(
-        300,
-        147,
-        ["single choke point", "Authentik OIDC", "sentinel route"],
-        anchor="middle",
-    )
-    f.lines(
-        300,
-        211,
-        ["edge-admission", "policy rules"],
-        anchor="middle",
-    )
-    f.keyed(300, 68, "2", 300, 104)
-
-    # Envoy -> Workloads fanout (generous 56px gap for 'routes' label)
-    f.line(372, 176, 400, 176)
-    f.line(400, 122, 400, 224)
-    f.arrow(400, 122, 428, 122)
-    f.arrow(400, 176, 428, 176)
-    f.arrow(400, 224, 428, 224)
-    f.text(400, 108, "routes", anchor="middle")
-
-    # 3. Workloads
-    f.box(428, 72, 124, 176)
-    f.hline(428, 552, 98)
-    f.hline(428, 552, 148)
-    f.hline(428, 552, 198)
-    f.text(490, 89, "WORKLOADS", anchor="middle", weight="bold")
-    f.lines(490, 118, ["Factory & ops", "OIDC + hooks"], anchor="middle")
-    f.lines(490, 168, ["grimoire", "friends OIDC"], anchor="middle")
-    f.lines(490, 218, ["scotland-mcp", "rate-limited"], anchor="middle")
-    f.keyed(490, 38, "3", 490, 72)
-
-    # Workloads -> Stateful
-    f.arrow(552, 123, 586, 123)
-    f.text(569, 115, "SQL", anchor="middle")
-    f.arrow(552, 173, 586, 173)
-    f.text(569, 165, "S3", anchor="middle")
-
-    # 4. Stateful layer
-    f.box(586, 72, 120, 176)
-    f.hline(586, 706, 98)
-    f.hline(586, 706, 148)
-    f.hline(586, 706, 198)
-    f.text(646, 89, "STATEFUL", anchor="middle", weight="bold")
-    f.lines(646, 118, ["CloudNativePG", "4 clusters"], anchor="middle")
-    f.lines(646, 168, ["Garage main", "RF=2 consistent"], anchor="middle")
-    f.lines(646, 218, ["snapshots", "RF=1 agents"], anchor="middle")
-    f.keyed(646, 38, "4", 646, 72)
-
-    # 5. Async mirror path to R2
-    f.path_arrow([(646, 248), (646, 292), (92, 292), (92, 216)], dashed=True)
-    f.text(
-        396,
         284,
-        "factory-public mirrors JSON snapshots to R2",
+        134,
+        ["Authentik OIDC", "route policy"],
+        step=20,
         anchor="middle",
     )
-    f.keyed(396, 322, "5", 396, 292)
+    f.keyed(284, 28, "2", 284, 82)
+
+    f.arrow(352, 130, 406, 130)
+    f.text(379, 122, "routes", anchor="middle")
+
+    # 3. 3 k3s nodes
+    f.box(406, 64, 126, 112)
+    f.hline(406, 532, 90)
+    f.hline(406, 532, 133)
+    f.text(469, 81, "3 K3S NODES", anchor="middle", weight="bold")
+    f.text(469, 116, "factory + ops", anchor="middle")
+    f.text(469, 159, "apps + MCP", anchor="middle")
+    f.keyed(469, 28, "3", 469, 64)
+
+    f.arrow(532, 130, 582, 130)
+    f.text(557, 122, "SQL/S3", anchor="middle")
+
+    # 4. Postgres + Garage
+    f.box(582, 64, 122, 112)
+    f.hline(582, 704, 90)
+    f.hline(582, 704, 133)
+    f.text(643, 81, "STATE", anchor="middle", weight="bold")
+    f.text(643, 116, "Postgres (4)", anchor="middle")
+    f.text(643, 159, "Garage (2)", anchor="middle")
+    f.keyed(643, 28, "4", 643, 64)
+
+    # Async snapshot mirror to R2
+    f.path_arrow([(643, 176), (643, 222), (84, 222), (84, 176)], dashed=True)
+    f.text(379, 214, "JSON snapshots to R2", anchor="middle")
     return f
 
 
 def homelab_factory_loop() -> Figure:
     f = Figure(
         720,
-        352,
-        "Separate identities plan, code, review, build, and deploy each change",
+        216,
+        "Separate identities code, push, review, and deploy each change",
     )
 
-    # Top row: 1. itsaplan -> 2. gVisor coder -> 3. push-guard -> 4. GitHub PR
-    f.box(14, 62, 144, 86)
-    f.hline(14, 158, 88)
-    f.text(86, 79, "ITSAPLAN", anchor="middle", weight="bold")
-    f.lines(
-        86,
-        104,
-        ["4 intake doors", "connector claims", "up to 30 issues"],
-        anchor="middle",
-    )
-    f.keyed(86, 30, "1", 86, 62)
+    # 1. itsaplan
+    f.box(12, 62, 104, 76)
+    f.hline(12, 116, 88)
+    f.text(64, 79, "ITSAPLAN", anchor="middle", weight="bold")
+    f.text(64, 117, "backlog", anchor="middle")
+    f.keyed(64, 28, "1", 64, 62)
 
-    f.arrow(158, 105, 194, 105)
-    f.text(176, 97, "run", anchor="middle")
+    f.arrow(116, 100, 160, 100)
+    f.text(138, 92, "claim", anchor="middle")
 
-    f.box(194, 62, 154, 86)
-    f.hatch(194, 62, 154)
-    f.hline(194, 348, 88)
-    f.text(271, 79, "GVISOR CODER", anchor="middle", weight="bold")
-    f.lines(
-        271,
-        104,
-        ["gpt-6.2-astra", "1-32 worker pods", "no real secrets"],
-        anchor="middle",
-    )
-    f.keyed(271, 30, "2", 271, 55)
+    # 2. Coder
+    f.box(160, 62, 104, 76)
+    f.hatch(160, 62, 104)
+    f.hline(160, 264, 88)
+    f.text(212, 79, "CODER", anchor="middle", weight="bold")
+    f.lines(212, 108, ["gVisor", "no secrets"], step=18, anchor="middle")
+    f.keyed(212, 28, "2", 212, 55)
 
-    f.arrow(348, 105, 386, 105)
-    f.text(367, 97, "push", anchor="middle")
+    f.arrow(264, 100, 308, 100)
+    f.text(286, 92, "push", anchor="middle")
 
-    f.box(386, 62, 128, 86)
-    f.hline(386, 514, 88)
-    f.text(450, 79, "PUSH-GUARD", anchor="middle", weight="bold")
-    f.lines(
-        450,
-        104,
-        ["factory/ prefix", "blob scan", "force-with-lease"],
-        anchor="middle",
-    )
-    f.keyed(450, 30, "3", 450, 62)
+    # 3. Push-guard
+    f.box(308, 62, 104, 76)
+    f.hline(308, 412, 88)
+    f.text(360, 79, "PUSH-GUARD", anchor="middle", weight="bold")
+    f.lines(360, 108, ["factory/", "blob scan"], step=18, anchor="middle")
+    f.keyed(360, 28, "3", 360, 62)
 
-    f.arrow(514, 105, 574, 105)
-    f.text(544, 97, "forward", anchor="middle")
+    f.arrow(412, 100, 456, 100)
+    f.text(434, 92, "PR", anchor="middle")
 
-    f.box(574, 62, 132, 86)
-    f.hline(574, 706, 88)
-    f.text(640, 79, "GITHUB PR", anchor="middle", weight="bold")
-    f.lines(
-        640,
-        104,
-        ["factory bot PRs", "HMAC webhooks", "merge queue"],
-        anchor="middle",
-    )
-    f.keyed(640, 30, "4", 640, 62)
+    # 4. Review + CI
+    f.box(456, 62, 104, 76)
+    f.hline(456, 560, 88)
+    f.text(508, 79, "REVIEW + CI", anchor="middle", weight="bold")
+    f.lines(508, 108, ["2nd bot", "Bazel"], step=18, anchor="middle")
+    f.keyed(508, 28, "4", 508, 62)
 
-    # Vertical transition down on right
-    f.arrow(640, 148, 640, 206)
-    f.text(648, 181, "NOTIFY")
+    f.arrow(560, 100, 604, 100)
+    f.text(582, 92, "merge", anchor="middle")
 
-    # Bottom row: 5. Review & CI -> 6. Merge & Deploy -> 7. Hindsight; 8. Arbiter
-    f.box(574, 206, 132, 86)
-    f.hline(574, 706, 232)
-    f.text(640, 223, "REVIEW & CI", anchor="middle", weight="bold")
-    f.lines(
-        640,
-        248,
-        ["Codex gpt-6.2-sol", "read-only git", "BuildBuddy CI"],
-        anchor="middle",
-    )
-    f.keyed(640, 324, "5", 640, 292)
+    # 5. ArgoCD
+    f.box(604, 62, 104, 76)
+    f.hline(604, 708, 88)
+    f.text(656, 79, "ARGOCD", anchor="middle", weight="bold")
+    f.text(656, 117, "deploy", anchor="middle")
+    f.keyed(656, 28, "5", 656, 62)
 
-    f.arrow(574, 249, 514, 249)
-    f.text(544, 241, "merge", anchor="middle")
-
-    f.box(386, 206, 128, 86)
-    f.hline(386, 514, 232)
-    f.text(450, 223, "DEPLOY & CHECK", anchor="middle", weight="bold")
-    f.lines(
-        450,
-        248,
-        ["ArgoCD rollout", "72h verdicts", "storyboard JSON"],
-        anchor="middle",
-    )
-    f.keyed(450, 324, "6", 450, 292)
-
-    f.arrow(386, 249, 348, 249)
-    f.text(367, 241, "retain", anchor="middle")
-
-    f.box(194, 206, 154, 86)
-    f.hline(194, 348, 232)
-    f.text(271, 223, "HINDSIGHT", anchor="middle", weight="bold")
-    f.lines(
-        271,
-        248,
-        ["code: merged only", "agent cap: 10/hr", "voyage-4-large"],
-        anchor="middle",
-    )
-    f.keyed(271, 324, "7", 271, 292)
-
-    f.arrow(271, 206, 271, 148, dashed=True, both=True)
-    f.text(279, 181, "recall")
-
-    f.box(14, 206, 144, 86)
-    f.hline(14, 158, 232)
-    f.text(86, 223, "ARBITER / DECIDE", anchor="middle", weight="bold")
-    f.lines(
-        86,
-        248,
-        ["0 write tokens", "clears scope holds", "human policy gate"],
-        anchor="middle",
-    )
-    f.keyed(86, 324, "8", 86, 292)
-
-    f.arrow(86, 148, 86, 206, dashed=True, both=True)
-    f.text(94, 181, "holds")
+    # Merged lessons return path
+    f.path_arrow([(656, 138), (656, 192), (212, 192), (212, 138)], dashed=True)
+    f.text(434, 184, "merged lessons (Hindsight)", anchor="middle")
     return f
 
 
 def homelab_sandbox_walls() -> Figure:
     f = Figure(
         720,
-        264,
-        "Three walls keep untrusted agent code away from secrets and policy files",
+        212,
+        "Agents never hold real tokens and cannot approve their own policy files",
     )
 
-    # 1. gVisor Sandbox
-    f.box(14, 62, 162, 148)
-    f.hatch(14, 62, 162)
-    f.hline(14, 176, 88)
-    f.text(95, 79, "GVISOR SANDBOX", anchor="middle", weight="bold")
-    f.lines(
-        95,
-        110,
-        [
-            "runsc kernel wall",
-            "placeholder tokens",
-            "capped agent retain",
-            "read-only MCP",
-            "default-deny net",
-        ],
-        step=18,
-        anchor="middle",
-    )
-    f.keyed(95, 30, "1", 95, 55)
+    # 1. Sandbox
+    f.box(16, 62, 180, 110)
+    f.hatch(16, 62, 180)
+    f.hline(16, 196, 88)
+    f.text(106, 79, "SANDBOX", anchor="middle", weight="bold")
+    f.lines(106, 118, ["gVisor kernel", "fake tokens"], step=24, anchor="middle")
+    f.keyed(106, 28, "1", 106, 55)
 
-    # Trust boundary 1 (split around arrow labels; 74px gap)
-    f.axis(213, 46, 94)
-    f.axis(213, 126, 154)
-    f.axis(213, 186, 228)
-    f.text(213, 246, "SANDBOX EDGE", anchor="middle")
-    f.arrow(176, 118, 250, 118)
-    f.text(213, 110, "HTTPS", anchor="middle")
-    f.arrow(176, 178, 250, 178)
-    f.text(213, 170, "git push", anchor="middle")
+    # Egress boundary
+    f.text(233, 44, "EGRESS", anchor="middle")
+    f.axis(233, 52, 86)
+    f.axis(233, 118, 132)
+    f.axis(233, 166, 192)
+    f.arrow(196, 108, 270, 108)
+    f.text(233, 100, "HTTPS", anchor="middle")
+    f.arrow(196, 154, 270, 154)
+    f.text(233, 146, "git", anchor="middle")
 
-    # 2. Egress and Push Gates
-    f.box(250, 62, 198, 148)
-    f.hline(250, 448, 88)
-    f.hline(250, 448, 149)
-    f.text(349, 79, "EGRESS & PUSH GATES", anchor="middle", weight="bold")
-    f.lines(
-        349,
-        106,
-        ["atenet-egress + scan", "injects real tokens", "Betterleaks fail-closed"],
-        anchor="middle",
-    )
-    f.lines(
-        349,
-        167,
-        ["push-guard", "factory/ + blob scan", "force-with-lease"],
-        anchor="middle",
-    )
-    f.keyed(349, 30, "2", 349, 62)
+    # 2. Proxies
+    f.box(270, 62, 180, 110)
+    f.hline(270, 450, 88)
+    f.hline(270, 450, 130)
+    f.text(360, 79, "PROXIES", anchor="middle", weight="bold")
+    f.text(360, 113, "atenet-egress + scan", anchor="middle")
+    f.text(360, 155, "push-guard", anchor="middle")
+    f.keyed(360, 28, "2", 360, 62)
 
-    # Trust boundary 2 (split around arrow labels; 74px gap)
-    f.axis(485, 46, 94)
-    f.axis(485, 126, 154)
-    f.axis(485, 186, 228)
-    f.text(485, 246, "POLICY GATE", anchor="middle")
-    f.arrow(448, 118, 522, 118)
-    f.text(485, 110, "allowlist", anchor="middle")
-    f.arrow(448, 178, 522, 178)
-    f.text(485, 170, "PR diff", anchor="middle")
+    # Policy boundary
+    f.text(487, 44, "POLICY", anchor="middle")
+    f.axis(487, 52, 108)
+    f.axis(487, 142, 192)
+    f.arrow(450, 130, 524, 130)
+    f.text(487, 122, "PR diff", anchor="middle")
 
-    # 3. Approval Firewall
-    f.box(522, 62, 184, 148)
-    f.hline(522, 706, 88)
-    f.hline(522, 706, 149)
-    f.text(614, 79, "APPROVAL FIREWALL", anchor="middle", weight="bold")
-    f.lines(
-        614,
-        106,
-        ["factory-review-broker", "isolated namespace", "separate GitHub App"],
-        anchor="middle",
-    )
-    f.lines(
-        614,
-        167,
-        ["DefaultHumanGatePaths", "exact-head jomcgi OK", "chart/gate locked"],
-        anchor="middle",
-    )
-    f.keyed(614, 30, "3", 614, 62)
+    # 3. Review bot
+    f.box(524, 62, 180, 110)
+    f.hline(524, 704, 88)
+    f.hline(524, 704, 130)
+    f.text(614, 79, "REVIEW BOT", anchor="middle", weight="bold")
+    f.text(614, 113, "own GitHub App", anchor="middle")
+    f.text(614, 155, "human-gated paths", anchor="middle")
+    f.keyed(614, 28, "3", 614, 62)
     return f
 
 

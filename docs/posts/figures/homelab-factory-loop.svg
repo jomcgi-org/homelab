@@ -1,138 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 352" role="img" aria-label="Separate identities plan, code, review, build, and deploy each change">
-  <rect x="14" y="62" width="144" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="14" y1="88" x2="158" y2="88" stroke="currentColor" stroke-width="1.25"/>
-  <text x="86" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">ITSAPLAN</text>
-  <text x="86" y="104" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">4 intake doors</text>
-  <text x="86" y="118" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">connector claims</text>
-  <text x="86" y="132" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">up to 30 issues</text>
-  <circle cx="86" cy="30" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="1"/>
-  <text x="86" y="34" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">1</text>
-  <line x1="86.0" y1="39.0" x2="86" y2="62" stroke="currentColor" stroke-width="1"/>
-  <circle cx="86" cy="62" r="2" fill="currentColor"/>
-  <line x1="158" y1="105" x2="194" y2="105" stroke="currentColor" stroke-width="1"/>
-  <line x1="194" y1="105" x2="189.95491502812527" y2="107.93892626146237" stroke="currentColor" stroke-width="1"/>
-  <line x1="194" y1="105" x2="189.95491502812527" y2="102.06107373853763" stroke="currentColor" stroke-width="1"/>
-  <text x="176" y="97" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">run</text>
-  <rect x="194" y="62" width="154" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="194" y1="62" x2="201" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="202" y1="62" x2="209" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="210" y1="62" x2="217" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="218" y1="62" x2="225" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="226" y1="62" x2="233" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="234" y1="62" x2="241" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="242" y1="62" x2="249" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="250" y1="62" x2="257" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="258" y1="62" x2="265" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="266" y1="62" x2="273" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="274" y1="62" x2="281" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="282" y1="62" x2="289" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="290" y1="62" x2="297" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="298" y1="62" x2="305" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="306" y1="62" x2="313" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="314" y1="62" x2="321" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="322" y1="62" x2="329" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="330" y1="62" x2="337" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="338" y1="62" x2="345" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="346" y1="62" x2="348" y2="55" stroke="currentColor" stroke-width="1"/>
-  <line x1="194" y1="88" x2="348" y2="88" stroke="currentColor" stroke-width="1.25"/>
-  <text x="271" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">GVISOR CODER</text>
-  <text x="271" y="104" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">gpt-6.2-astra</text>
-  <text x="271" y="118" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">1-32 worker pods</text>
-  <text x="271" y="132" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">no real secrets</text>
-  <circle cx="271" cy="30" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="2"/>
-  <text x="271" y="34" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">2</text>
-  <line x1="271.0" y1="39.0" x2="271" y2="55" stroke="currentColor" stroke-width="1"/>
-  <circle cx="271" cy="55" r="2" fill="currentColor"/>
-  <line x1="348" y1="105" x2="386" y2="105" stroke="currentColor" stroke-width="1"/>
-  <line x1="386" y1="105" x2="381.95491502812524" y2="107.93892626146237" stroke="currentColor" stroke-width="1"/>
-  <line x1="386" y1="105" x2="381.95491502812524" y2="102.06107373853763" stroke="currentColor" stroke-width="1"/>
-  <text x="367" y="97" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">push</text>
-  <rect x="386" y="62" width="128" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="386" y1="88" x2="514" y2="88" stroke="currentColor" stroke-width="1.25"/>
-  <text x="450" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">PUSH-GUARD</text>
-  <text x="450" y="104" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">factory/ prefix</text>
-  <text x="450" y="118" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">blob scan</text>
-  <text x="450" y="132" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">force-with-lease</text>
-  <circle cx="450" cy="30" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="3"/>
-  <text x="450" y="34" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">3</text>
-  <line x1="450.0" y1="39.0" x2="450" y2="62" stroke="currentColor" stroke-width="1"/>
-  <circle cx="450" cy="62" r="2" fill="currentColor"/>
-  <line x1="514" y1="105" x2="574" y2="105" stroke="currentColor" stroke-width="1"/>
-  <line x1="574" y1="105" x2="569.9549150281252" y2="107.93892626146237" stroke="currentColor" stroke-width="1"/>
-  <line x1="574" y1="105" x2="569.9549150281252" y2="102.06107373853763" stroke="currentColor" stroke-width="1"/>
-  <text x="544" y="97" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">forward</text>
-  <rect x="574" y="62" width="132" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="574" y1="88" x2="706" y2="88" stroke="currentColor" stroke-width="1.25"/>
-  <text x="640" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">GITHUB PR</text>
-  <text x="640" y="104" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">factory bot PRs</text>
-  <text x="640" y="118" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">HMAC webhooks</text>
-  <text x="640" y="132" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">merge queue</text>
-  <circle cx="640" cy="30" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="4"/>
-  <text x="640" y="34" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">4</text>
-  <line x1="640.0" y1="39.0" x2="640" y2="62" stroke="currentColor" stroke-width="1"/>
-  <circle cx="640" cy="62" r="2" fill="currentColor"/>
-  <line x1="640" y1="148" x2="640" y2="206" stroke="currentColor" stroke-width="1"/>
-  <line x1="640" y1="206" x2="637.0610737385376" y2="201.95491502812527" stroke="currentColor" stroke-width="1"/>
-  <line x1="640" y1="206" x2="642.9389262614624" y2="201.95491502812527" stroke="currentColor" stroke-width="1"/>
-  <text x="648" y="181" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">NOTIFY</text>
-  <rect x="574" y="206" width="132" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="574" y1="232" x2="706" y2="232" stroke="currentColor" stroke-width="1.25"/>
-  <text x="640" y="223" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">REVIEW &amp; CI</text>
-  <text x="640" y="248" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">Codex gpt-6.2-sol</text>
-  <text x="640" y="262" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">read-only git</text>
-  <text x="640" y="276" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">BuildBuddy CI</text>
-  <circle cx="640" cy="324" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="5"/>
-  <text x="640" y="328" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">5</text>
-  <line x1="640.0" y1="315.0" x2="640" y2="292" stroke="currentColor" stroke-width="1"/>
-  <circle cx="640" cy="292" r="2" fill="currentColor"/>
-  <line x1="574" y1="249" x2="514" y2="249" stroke="currentColor" stroke-width="1"/>
-  <line x1="514" y1="249" x2="518.0450849718748" y2="246.06107373853763" stroke="currentColor" stroke-width="1"/>
-  <line x1="514" y1="249" x2="518.0450849718748" y2="251.93892626146237" stroke="currentColor" stroke-width="1"/>
-  <text x="544" y="241" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">merge</text>
-  <rect x="386" y="206" width="128" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="386" y1="232" x2="514" y2="232" stroke="currentColor" stroke-width="1.25"/>
-  <text x="450" y="223" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">DEPLOY &amp; CHECK</text>
-  <text x="450" y="248" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">ArgoCD rollout</text>
-  <text x="450" y="262" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">72h verdicts</text>
-  <text x="450" y="276" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">storyboard JSON</text>
-  <circle cx="450" cy="324" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="6"/>
-  <text x="450" y="328" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">6</text>
-  <line x1="450.0" y1="315.0" x2="450" y2="292" stroke="currentColor" stroke-width="1"/>
-  <circle cx="450" cy="292" r="2" fill="currentColor"/>
-  <line x1="386" y1="249" x2="348" y2="249" stroke="currentColor" stroke-width="1"/>
-  <line x1="348" y1="249" x2="352.04508497187476" y2="246.06107373853763" stroke="currentColor" stroke-width="1"/>
-  <line x1="348" y1="249" x2="352.04508497187476" y2="251.93892626146237" stroke="currentColor" stroke-width="1"/>
-  <text x="367" y="241" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">retain</text>
-  <rect x="194" y="206" width="154" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="194" y1="232" x2="348" y2="232" stroke="currentColor" stroke-width="1.25"/>
-  <text x="271" y="223" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">HINDSIGHT</text>
-  <text x="271" y="248" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">code: merged only</text>
-  <text x="271" y="262" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">agent cap: 10/hr</text>
-  <text x="271" y="276" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">voyage-4-large</text>
-  <circle cx="271" cy="324" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="7"/>
-  <text x="271" y="328" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">7</text>
-  <line x1="271.0" y1="315.0" x2="271" y2="292" stroke="currentColor" stroke-width="1"/>
-  <circle cx="271" cy="292" r="2" fill="currentColor"/>
-  <line x1="271" y1="206" x2="271" y2="148" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3"/>
-  <line x1="271" y1="148" x2="273.93892626146237" y2="152.04508497187473" stroke="currentColor" stroke-width="1"/>
-  <line x1="271" y1="148" x2="268.06107373853763" y2="152.04508497187473" stroke="currentColor" stroke-width="1"/>
-  <line x1="271" y1="206" x2="268.06107373853763" y2="201.95491502812527" stroke="currentColor" stroke-width="1"/>
-  <line x1="271" y1="206" x2="273.93892626146237" y2="201.95491502812527" stroke="currentColor" stroke-width="1"/>
-  <text x="279" y="181" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">recall</text>
-  <rect x="14" y="206" width="144" height="86" fill="none" stroke="currentColor" stroke-width="1.25"/>
-  <line x1="14" y1="232" x2="158" y2="232" stroke="currentColor" stroke-width="1.25"/>
-  <text x="86" y="223" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">ARBITER / DECIDE</text>
-  <text x="86" y="248" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">0 write tokens</text>
-  <text x="86" y="262" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">clears scope holds</text>
-  <text x="86" y="276" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">human policy gate</text>
-  <circle cx="86" cy="324" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="8"/>
-  <text x="86" y="328" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">8</text>
-  <line x1="86.0" y1="315.0" x2="86" y2="292" stroke="currentColor" stroke-width="1"/>
-  <circle cx="86" cy="292" r="2" fill="currentColor"/>
-  <line x1="86" y1="148" x2="86" y2="206" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3"/>
-  <line x1="86" y1="206" x2="83.06107373853763" y2="201.95491502812527" stroke="currentColor" stroke-width="1"/>
-  <line x1="86" y1="206" x2="88.93892626146237" y2="201.95491502812527" stroke="currentColor" stroke-width="1"/>
-  <line x1="86" y1="148" x2="88.93892626146237" y2="152.04508497187473" stroke="currentColor" stroke-width="1"/>
-  <line x1="86" y1="148" x2="83.06107373853763" y2="152.04508497187473" stroke="currentColor" stroke-width="1"/>
-  <text x="94" y="181" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="start">holds</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 216" role="img" aria-label="Separate identities code, push, review, and deploy each change">
+  <rect x="12" y="62" width="104" height="76" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <line x1="12" y1="88" x2="116" y2="88" stroke="currentColor" stroke-width="1.25"/>
+  <text x="64" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">ITSAPLAN</text>
+  <text x="64" y="117" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">backlog</text>
+  <circle cx="64" cy="28" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="1"/>
+  <text x="64" y="32" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">1</text>
+  <line x1="64.0" y1="37.0" x2="64" y2="62" stroke="currentColor" stroke-width="1"/>
+  <circle cx="64" cy="62" r="2" fill="currentColor"/>
+  <line x1="116" y1="100" x2="160" y2="100" stroke="currentColor" stroke-width="1"/>
+  <line x1="160" y1="100" x2="155.95491502812527" y2="102.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="160" y1="100" x2="155.95491502812527" y2="97.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="138" y="92" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">claim</text>
+  <rect x="160" y="62" width="104" height="76" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <line x1="160" y1="62" x2="167" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="168" y1="62" x2="175" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="176" y1="62" x2="183" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="184" y1="62" x2="191" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="192" y1="62" x2="199" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="200" y1="62" x2="207" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="208" y1="62" x2="215" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="216" y1="62" x2="223" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="224" y1="62" x2="231" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="232" y1="62" x2="239" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="240" y1="62" x2="247" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="248" y1="62" x2="255" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="256" y1="62" x2="263" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="264" y1="62" x2="264" y2="55" stroke="currentColor" stroke-width="1"/>
+  <line x1="160" y1="88" x2="264" y2="88" stroke="currentColor" stroke-width="1.25"/>
+  <text x="212" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">CODER</text>
+  <text x="212" y="108" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">gVisor</text>
+  <text x="212" y="126" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">no secrets</text>
+  <circle cx="212" cy="28" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="2"/>
+  <text x="212" y="32" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">2</text>
+  <line x1="212.0" y1="37.0" x2="212" y2="55" stroke="currentColor" stroke-width="1"/>
+  <circle cx="212" cy="55" r="2" fill="currentColor"/>
+  <line x1="264" y1="100" x2="308" y2="100" stroke="currentColor" stroke-width="1"/>
+  <line x1="308" y1="100" x2="303.95491502812524" y2="102.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="308" y1="100" x2="303.95491502812524" y2="97.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="286" y="92" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">push</text>
+  <rect x="308" y="62" width="104" height="76" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <line x1="308" y1="88" x2="412" y2="88" stroke="currentColor" stroke-width="1.25"/>
+  <text x="360" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">PUSH-GUARD</text>
+  <text x="360" y="108" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">factory/</text>
+  <text x="360" y="126" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">blob scan</text>
+  <circle cx="360" cy="28" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="3"/>
+  <text x="360" y="32" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">3</text>
+  <line x1="360.0" y1="37.0" x2="360" y2="62" stroke="currentColor" stroke-width="1"/>
+  <circle cx="360" cy="62" r="2" fill="currentColor"/>
+  <line x1="412" y1="100" x2="456" y2="100" stroke="currentColor" stroke-width="1"/>
+  <line x1="456" y1="100" x2="451.95491502812524" y2="102.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="456" y1="100" x2="451.95491502812524" y2="97.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="434" y="92" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">PR</text>
+  <rect x="456" y="62" width="104" height="76" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <line x1="456" y1="88" x2="560" y2="88" stroke="currentColor" stroke-width="1.25"/>
+  <text x="508" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">REVIEW + CI</text>
+  <text x="508" y="108" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">2nd bot</text>
+  <text x="508" y="126" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">Bazel</text>
+  <circle cx="508" cy="28" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="4"/>
+  <text x="508" y="32" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">4</text>
+  <line x1="508.0" y1="37.0" x2="508" y2="62" stroke="currentColor" stroke-width="1"/>
+  <circle cx="508" cy="62" r="2" fill="currentColor"/>
+  <line x1="560" y1="100" x2="604" y2="100" stroke="currentColor" stroke-width="1"/>
+  <line x1="604" y1="100" x2="599.9549150281252" y2="102.93892626146237" stroke="currentColor" stroke-width="1"/>
+  <line x1="604" y1="100" x2="599.9549150281252" y2="97.06107373853763" stroke="currentColor" stroke-width="1"/>
+  <text x="582" y="92" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">merge</text>
+  <rect x="604" y="62" width="104" height="76" fill="none" stroke="currentColor" stroke-width="1.25"/>
+  <line x1="604" y1="88" x2="708" y2="88" stroke="currentColor" stroke-width="1.25"/>
+  <text x="656" y="79" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle" font-weight="bold">ARGOCD</text>
+  <text x="656" y="117" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">deploy</text>
+  <circle cx="656" cy="28" r="9" fill="none" stroke="currentColor" stroke-width="1" data-key="5"/>
+  <text x="656" y="32" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">5</text>
+  <line x1="656.0" y1="37.0" x2="656" y2="62" stroke="currentColor" stroke-width="1"/>
+  <circle cx="656" cy="62" r="2" fill="currentColor"/>
+  <polyline points="656,138 656,192 212,192 212,138" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="4 3"/>
+  <line x1="212" y1="138" x2="214.93892626146237" y2="142.04508497187473" stroke="currentColor" stroke-width="1"/>
+  <line x1="212" y1="138" x2="209.06107373853763" y2="142.04508497187473" stroke="currentColor" stroke-width="1"/>
+  <text x="434" y="184" font-family="ui-monospace, SF Mono, Cascadia Mono, Menlo, monospace" font-size="11" fill="currentColor" text-anchor="middle">merged lessons (Hindsight)</text>
 </svg>
