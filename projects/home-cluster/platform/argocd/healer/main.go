@@ -66,6 +66,7 @@ type (
 				Operation struct {
 					Info []struct{ Name, Value string }
 				}
+				RetryCount int
 				Phase      string
 				StartedAt  time.Time
 				SyncResult struct {
@@ -166,8 +167,7 @@ func checkedSync(path, rev string, a application) (string, error) {
 	}
 	q.Set("revision", rev)
 	if a.Operation != nil {
-		// Resolve the configured target before interrupting an operation. A
-		// replacement across revisions uses a separate recovery procedure.
+		// Resolve the configured target before interrupting the stale operation.
 		target := a.Spec.Source.TargetRevision
 		if target == "" {
 			target = "HEAD"
@@ -190,7 +190,7 @@ func checkedSync(path, rev string, a application) (string, error) {
 		return "", err
 	}
 	if a.Operation != nil && render.Revision != rev {
-		return "", fmt.Errorf("configured target differs from running revision")
+		return "", fmt.Errorf("configured target differs from reserved revision")
 	}
 	if len(render.Manifests) == 0 {
 		return "", fmt.Errorf("empty manifest set")
@@ -219,11 +219,11 @@ func checkedSync(path, rev string, a application) (string, error) {
 
 func eligible(a application, rev string) bool {
 	state := a.Status.OperationState
-	if a.Spec.Project != "default" || len(a.Spec.Sources) != 0 || a.Operation == nil || a.revision() != rev || rev == "" || state.Phase != "Running" || state.StartedAt.IsZero() || time.Since(state.StartedAt) < time.Hour {
+	if a.Spec.Project != "default" || len(a.Spec.Sources) != 0 || a.Operation == nil || a.revision() != rev || rev == "" || state.Phase != "Running" || state.StartedAt.IsZero() || (state.RetryCount < 3 && time.Since(state.StartedAt) < time.Hour) {
 		return false
 	}
 	var op struct{ Sync *struct{ Revision string } }
-	if json.Unmarshal(*a.Operation, &op) != nil || op.Sync == nil || op.Sync.Revision != rev {
+	if json.Unmarshal(*a.Operation, &op) != nil || op.Sync == nil || op.Sync.Revision == "" || op.Sync.Revision == rev {
 		return false
 	}
 	for _, r := range state.SyncResult.Resources {
