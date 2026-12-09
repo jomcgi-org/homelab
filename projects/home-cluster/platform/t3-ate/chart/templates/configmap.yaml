@@ -2,6 +2,7 @@
   "defaultAgentId" (.Values.defaultAgentId | default "")
   "agents" (.Values.agents | default list)
   "monitorAtespaces" (.Values.monitorAtespaces | default list)
+  "delegatedIdentities" (.Values.delegatedIdentities | default list)
 -}}
 apiVersion: v1
 kind: ConfigMap

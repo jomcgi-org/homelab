@@ -82,7 +82,10 @@ type ActorSummary struct {
 	ActorInfo
 	AgentID       string `json:"agentId,omitempty"`
 	SessionID     string `json:"sessionId,omitempty"`
+	SessionName   string `json:"sessionName,omitempty"`
+	Owner         string `json:"owner,omitempty"`
 	OwnedByBridge bool   `json:"ownedByBridge,omitempty"`
+	Interactive   bool   `json:"interactive,omitempty"`
 }
 
 // ActorsResponse is returned by GET /v1/actors.
@@ -124,6 +127,8 @@ type ThreadSummary struct {
 	Crashed      bool      `json:"crashed,omitempty"`
 	CreatedAt    time.Time `json:"createdAt,omitempty"`
 	ActorName    string    `json:"actorName"`
+	Owner        string    `json:"owner,omitempty"`
+	Delegated    bool      `json:"delegated,omitempty"`
 }
 
 // ThreadsResponse is returned by GET /v1/threads.
@@ -144,6 +149,8 @@ type ThreadDetail struct {
 	PreparedRevision string            `json:"preparedRevision,omitempty"`
 	FailureReason    string            `json:"failureReason,omitempty"`
 	FailureMsg       string            `json:"failureMsg,omitempty"`
+	ActiveTaskID     string            `json:"activeTaskId,omitempty"`
+	ActiveTaskState  string            `json:"activeTaskState,omitempty"`
 	Actor            *ActorInfo        `json:"actor,omitempty"`
 	EgressPolicy     *EgressPolicyInfo `json:"egressPolicy,omitempty"`
 }
@@ -171,9 +178,10 @@ type ImageInput struct {
 
 // TurnRequest is sent to POST /v1/threads/{sessionId}/turns.
 type TurnRequest struct {
-	MessageID string       `json:"messageId"`
-	Text      string       `json:"text"`
-	Images    []ImageInput `json:"images,omitempty"`
+	MessageID       string       `json:"messageId"`
+	Text            string       `json:"text"`
+	Images          []ImageInput `json:"images,omitempty"`
+	InterruptActive bool         `json:"interruptActive,omitempty"`
 }
 
 // TurnEvent is one JSON payload in a text/event-stream turn response.

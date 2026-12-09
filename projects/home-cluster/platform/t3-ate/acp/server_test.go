@@ -53,9 +53,11 @@ type mockBridge struct {
 	actorDetails      map[string]*protocol.ActorDetailResponse
 	actorSuspendCalls []string
 	actorRevertCalls  []string
+	watchCalls        []string
 
-	nextSeq   int
-	runTurnFn func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error
+	nextSeq       int
+	runTurnFn     func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error
+	watchThreadFn func(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error
 }
 
 func newMockBridge() *mockBridge {
@@ -193,6 +195,21 @@ func (m *mockBridge) RunTurn(ctx context.Context, sessionID string, req protocol
 		return fn(ctx, sessionID, req, onEvent)
 	}
 	if err := onEvent(protocol.TurnEvent{Type: protocol.EventText, Text: "ok"}); err != nil {
+		return err
+	}
+	return onEvent(protocol.TurnEvent{Type: protocol.EventDone, StopReason: protocol.StopEndTurn})
+}
+
+func (m *mockBridge) WatchThread(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error {
+	m.mu.Lock()
+	m.watchCalls = append(m.watchCalls, sessionID)
+	fn := m.watchThreadFn
+	m.mu.Unlock()
+
+	if fn != nil {
+		return fn(ctx, sessionID, onEvent)
+	}
+	if err := onEvent(protocol.TurnEvent{Type: protocol.EventText, Text: "watching"}); err != nil {
 		return err
 	}
 	return onEvent(protocol.TurnEvent{Type: protocol.EventDone, StopReason: protocol.StopEndTurn})
@@ -585,8 +602,8 @@ func TestInitializeAuthenticateAndLazySessionNew(t *testing.T) {
 		t.Fatalf("expected available_commands_update for %s, got sid=%s update=%v", newRes.SessionID, sid, upd)
 	}
 	cmds, _ := upd["availableCommands"].([]any)
-	if len(cmds) != 7 {
-		t.Errorf("expected 7 slash commands advertised, got %d", len(cmds))
+	if len(cmds) != 11 {
+		t.Errorf("expected 11 slash commands advertised, got %d", len(cmds))
 	}
 }
 
@@ -1945,4 +1962,209 @@ func TestSessionListAndLoadFactoryActors(t *testing.T) {
 	if out := sendPrompt(10, "<t3_code_instructions>meta</t3_code_instructions>\n\n<user_request>\n/ate-egress\n</user_request> <runtime_info>info</runtime_info>"); !strings.Contains(out, "github.com") {
 		t.Fatalf("wrapped /ate-egress prompt unexpected:\n%s", out)
 	}
+}
+
+func TestInteractiveFactoryActorSessionHistoryWatchSteerAndRestart(t *testing.T) {
+	mb := newMockBridge()
+	const (
+		atespace       = "factory-r-homelab"
+		actorName      = "session-01a29999-42ec-7cbe-9624-2bc7e50f8c5b"
+		kagentSessID   = "01a29999-42ec-7cbe-9624-2bc7e50f8c5b"
+		actorSessionID = "actor:factory-r-homelab/session-01a29999-42ec-7cbe-9624-2bc7e50f8c5b"
+	)
+
+	actorSummary := protocol.ActorSummary{
+		ActorInfo: protocol.ActorInfo{
+			Atespace:      atespace,
+			Name:          actorName,
+			State:         "RUNNING",
+			AssignedNode:  "worker-02",
+			SnapshotCount: 4,
+			Available:     true,
+		},
+		SessionID:   kagentSessID,
+		SessionName: "PR #42: fix ingress TLS",
+		AgentID:     "factory-r-homelab/homelab-codex",
+		Owner:       "factory/factory-connector",
+		Interactive: true,
+	}
+	mb.actorsResp = &protocol.ActorsResponse{Actors: []protocol.ActorSummary{actorSummary}}
+	mb.actorDetails = map[string]*protocol.ActorDetailResponse{
+		atespace + "/" + actorName: {ActorSummary: actorSummary},
+	}
+	mb.details[kagentSessID] = &protocol.ThreadDetail{
+		ThreadSummary: protocol.ThreadSummary{
+			SessionID:    kagentSessID,
+			AgentID:      "factory-r-homelab/homelab-codex",
+			Name:         "PR #42: fix ingress TLS",
+			Owner:        "factory/factory-connector",
+			Delegated:    true,
+			RuntimeState: "ready",
+		},
+		ActiveTaskID:    "task-live-1",
+		ActiveTaskState: "WORKING",
+	}
+	mb.histories[kagentSessID] = &protocol.HistoryResponse{
+		SessionID: kagentSessID,
+		Messages: []protocol.HistoryMessage{
+			{Role: "user", Text: "Please investigate the TLS flake on PR #42"},
+			{Role: "agent", Text: "Found the root cause in cert-manager solver."},
+		},
+	}
+
+	h := startTestHarness(t, mb, "")
+
+	// 1. session/list uses SessionName for the sidebar title.
+	h.sendRequest(1, MethodSessionList, map[string]any{"cwd": "/home/jomcgi/factory"})
+	resp, _ := h.readUntilResponse("1")
+	if resp.Error != nil {
+		t.Fatalf("session/list error: %+v", resp.Error)
+	}
+	var listRes SessionListResult
+	if err := json.Unmarshal(resp.Result, &listRes); err != nil {
+		t.Fatalf("unmarshal session/list: %v", err)
+	}
+	if len(listRes.Sessions) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(listRes.Sessions))
+	}
+	wantTitle := "🟢 factory-r-homelab · PR #42: fix ingress TLS (RUNNING)"
+	if listRes.Sessions[0].Title != wantTitle {
+		t.Fatalf("session/list title = %q, want %q", listRes.Sessions[0].Title, wantTitle)
+	}
+
+	// 2. session/load replays actor overview + kagent conversation history.
+	h.sendRequest(2, MethodSessionLoad, map[string]any{
+		"sessionId": actorSessionID,
+		"cwd":       "/home/jomcgi/factory",
+	})
+	resp, notifs := h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("session/load error: %+v", resp.Error)
+	}
+	if len(notifs) != 3 {
+		t.Fatalf("expected 3 replay notifications (overview + 2 history msgs), got %d", len(notifs))
+	}
+	_, u0 := decodeUpdate(t, notifs[0])
+	_, u1 := decodeUpdate(t, notifs[1])
+	_, u2 := decodeUpdate(t, notifs[2])
+	if !strings.Contains(u0["content"].(map[string]any)["text"].(string), "Interactive factory session") {
+		t.Fatalf("overview missing interactive hint: %+v", u0)
+	}
+	if u1["sessionUpdate"] != UpdateUserMessageChunk || !strings.Contains(u1["content"].(map[string]any)["text"].(string), "TLS flake") {
+		t.Fatalf("history msg 1 unexpected: %+v", u1)
+	}
+	if u2["sessionUpdate"] != UpdateAgentMessageChunk || !strings.Contains(u2["content"].(map[string]any)["text"].(string), "cert-manager") {
+		t.Fatalf("history msg 2 unexpected: %+v", u2)
+	}
+	_ = h.readMessage() // drain available_commands_update
+
+	sendPrompt := func(id int, text string) (string, string) {
+		t.Helper()
+		h.sendRequest(id, MethodSessionPrompt, map[string]any{
+			"sessionId": actorSessionID,
+			"prompt":    []map[string]any{{"type": "text", "text": text}},
+		})
+		r, ns := h.readUntilResponse(fmt.Sprintf("%d", id))
+		if r.Error != nil {
+			t.Fatalf("prompt %q error: %+v", text, r.Error)
+		}
+		var pr SessionPromptResult
+		_ = json.Unmarshal(r.Result, &pr)
+		var b strings.Builder
+		for _, n := range ns {
+			_, upd := decodeUpdate(t, n)
+			if upd["sessionUpdate"] == UpdateAgentMessageChunk {
+				if c, ok := upd["content"].(map[string]any); ok {
+					if s, ok := c["text"].(string); ok {
+						b.WriteString(s)
+					}
+				}
+			}
+		}
+		return b.String(), pr.StopReason
+	}
+
+	// 3. /ate-history renders formatted transcript.
+	if out, _ := sendPrompt(3, "/ate-history"); !strings.Contains(out, "cert-manager solver") || !strings.Contains(out, "TLS flake") {
+		t.Fatalf("/ate-history output unexpected:\n%s", out)
+	}
+
+	// 4. /ate-watch attaches read-only; cancelling watch must NOT call bridge.CancelTurn.
+	watchStarted := make(chan struct{})
+	mb.watchThreadFn = func(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error {
+		_ = onEvent(protocol.TurnEvent{Type: protocol.EventStarted, TaskID: "task-live-1"})
+		_ = onEvent(protocol.TurnEvent{Type: protocol.EventText, Text: "streaming live step..."})
+		close(watchStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	h.sendRequest(4, MethodSessionPrompt, map[string]any{
+		"sessionId": actorSessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/ate-watch"}},
+	})
+	<-watchStarted
+	h.sendNotification(MethodSessionCancel, map[string]any{"sessionId": actorSessionID})
+	resp, _ = h.readUntilResponse("4")
+	if resp.Error != nil {
+		t.Fatalf("/ate-watch cancel error: %+v", resp.Error)
+	}
+	var watchRes SessionPromptResult
+	_ = json.Unmarshal(resp.Result, &watchRes)
+	if watchRes.StopReason != protocol.StopCancelled {
+		t.Fatalf("/ate-watch stopReason = %q, want %q", watchRes.StopReason, protocol.StopCancelled)
+	}
+	mb.mu.Lock()
+	cancelCount := len(mb.cancelCalls)
+	mb.mu.Unlock()
+	if cancelCount != 0 {
+		t.Fatalf("cancelling /ate-watch must NOT call bridge.CancelTurn, got %d cancelCalls", cancelCount)
+	}
+
+	// 5. /ate-watch on an idle session (409 Conflict) returns a friendly message instead of RPC error.
+	mb.watchThreadFn = func(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error {
+		return &BridgeError{StatusCode: http.StatusConflict, Code: "no_active_turn", Message: "no active task"}
+	}
+	if out, sr := sendPrompt(5, "/ate-watch"); sr != protocol.StopEndTurn || !strings.Contains(out, "No active task is currently running") {
+		t.Fatalf("idle /ate-watch unexpected: stop=%q out=%q", sr, out)
+	}
+
+	// 6. Direct guidance AND /ate-steer both call RunTurn on the backing kagent session with InterruptActive=true.
+	if out, sr := sendPrompt(6, "Please add a unit test for the cert solver"); sr != protocol.StopEndTurn || out != "ok" {
+		t.Fatalf("direct guidance unexpected: stop=%q out=%q", sr, out)
+	}
+	if out, sr := sendPrompt(7, "/ate-steer Focus on edge cases"); sr != protocol.StopEndTurn || out != "ok" {
+		t.Fatalf("/ate-steer unexpected: stop=%q out=%q", sr, out)
+	}
+	mb.mu.Lock()
+	if len(mb.turnCalls) != 2 {
+		mb.mu.Unlock()
+		t.Fatalf("expected 2 RunTurn calls, got %d", len(mb.turnCalls))
+	}
+	if mb.turnCalls[0].sessionID != kagentSessID || !mb.turnCalls[0].req.InterruptActive || mb.turnCalls[0].req.Text != "Please add a unit test for the cert solver" {
+		mb.mu.Unlock()
+		t.Fatalf("turnCall[0] unexpected: %+v", mb.turnCalls[0])
+	}
+	if mb.turnCalls[1].sessionID != kagentSessID || !mb.turnCalls[1].req.InterruptActive || mb.turnCalls[1].req.Text != "Focus on edge cases" {
+		mb.mu.Unlock()
+		t.Fatalf("turnCall[1] unexpected: %+v", mb.turnCalls[1])
+	}
+	mb.mu.Unlock()
+
+	// 7. /ate-restart <prompt> on a crashed session calls RevertThread first, then RunTurn.
+	mb.mu.Lock()
+	mb.details[kagentSessID].Crashed = true
+	mb.mu.Unlock()
+	if out, sr := sendPrompt(8, "/ate-restart Re-run bb test now"); sr != protocol.StopEndTurn || out != "ok" {
+		t.Fatalf("/ate-restart unexpected: stop=%q out=%q", sr, out)
+	}
+	mb.mu.Lock()
+	if len(mb.revertCalls) != 1 || mb.revertCalls[0] != kagentSessID {
+		mb.mu.Unlock()
+		t.Fatalf("expected RevertThread on %s before restart turn, got %+v", kagentSessID, mb.revertCalls)
+	}
+	if len(mb.turnCalls) != 3 || mb.turnCalls[2].req.Text != "Re-run bb test now" || !mb.turnCalls[2].req.InterruptActive {
+		mb.mu.Unlock()
+		t.Fatalf("restart turnCall unexpected: %+v", mb.turnCalls)
+	}
+	mb.mu.Unlock()
 }

@@ -188,9 +188,16 @@ type fakeA2A struct {
 	cancelTaskFn func(ctx context.Context, agent kagent.AgentRef, taskID string) (*kagent.Task, error)
 	subscribeFn  func(ctx context.Context, agent kagent.AgentRef, taskID string, onEvent func(kagent.StreamEvent)) (*kagent.Task, error)
 
+	tasks       map[string]*kagent.Task
 	sendCount   int
 	lastMsg     kagent.Message
 	cancelCalls []string
+}
+
+func newFakeA2A() *fakeA2A {
+	return &fakeA2A{
+		tasks: make(map[string]*kagent.Task),
+	}
 }
 
 func (f *fakeA2A) Send(ctx context.Context, agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
@@ -208,9 +215,19 @@ func (f *fakeA2A) Send(ctx context.Context, agent kagent.AgentRef, msg kagent.Me
 func (f *fakeA2A) GetTask(ctx context.Context, agent kagent.AgentRef, taskID string) (*kagent.Task, error) {
 	f.mu.Lock()
 	fn := f.getTaskFn
+	var found *kagent.Task
+	if f.tasks != nil {
+		if t, ok := f.tasks[taskID]; ok {
+			cp := *t
+			found = &cp
+		}
+	}
 	f.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, agent, taskID)
+	}
+	if found != nil {
+		return found, nil
 	}
 	return nil, kagent.ErrTaskNotFound
 }
@@ -1544,4 +1561,238 @@ func TestAuthMiddleware(t *testing.T) {
 			t.Fatalf("unexpected principal: %+v", seenPrincipal)
 		}
 	})
+}
+
+func TestDelegatedIdentitySessionEnrichmentSteeringWatchAndDeleteGuardrail(t *testing.T) {
+	cfg := Config{
+		DefaultAgentID: "factory-r-homelab/homelab-codex",
+		Agents: []protocol.AgentDescriptor{
+			{
+				ID:        "factory-r-homelab/homelab-codex",
+				Namespace: "factory-r-homelab",
+				Name:      "homelab-codex",
+				Atespace:  "factory-r-homelab",
+			},
+			{
+				ID:        "discord-explorer/explorer",
+				Namespace: "discord-explorer",
+				Name:      "explorer",
+				Atespace:  "discord-explorer",
+			},
+		},
+		DelegatedIdentities: []DelegatedIdentity{
+			{
+				Namespace:      "factory",
+				ServiceAccount: "factory-connector",
+				AgentIDs:       []string{"factory-r-homelab/homelab-codex"},
+			},
+		},
+	}
+
+	primarySessions := newFakeSessions()
+	primaryA2A := newFakeA2A()
+
+	delegSessions := newFakeSessions()
+	delegSessions.sessions["fact-sess-1"] = &kagent.Session{
+		ID:             "fact-sess-1",
+		ContextID:      "fact-sess-1",
+		AgentNamespace: "factory-r-homelab",
+		AgentName:      "homelab-codex",
+		Name:           "Fix bazel cache in PR #9790",
+		State:          kagent.RuntimeReady,
+		CreatedAt:      time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC),
+	}
+
+	delegA2A := newFakeA2A()
+	activeState := kagent.StateWorking
+	delegA2A.tasks["task-running"] = &kagent.Task{
+		ID:        "task-running",
+		ContextID: "fact-sess-1",
+		Status:    kagent.TaskStatus{State: activeState, Timestamp: "2026-12-09T09:05:00Z"},
+		History: []*kagent.Message{
+			{Role: "ROLE_USER", Parts: []kagent.Part{{Text: "Fix bazel cache"}}},
+		},
+		Artifacts: []*kagent.Artifact{
+			{ArtifactID: "a0", Parts: []kagent.Part{{Text: "Inspecting WORKSPACE..."}}},
+		},
+	}
+	delegA2A.listTasksFn = func(_ context.Context, _ kagent.AgentRef, contextID, _, _ string) (*kagent.TaskPage, error) {
+		if contextID != "fact-sess-1" {
+			return &kagent.TaskPage{}, nil
+		}
+		delegA2A.mu.Lock()
+		defer delegA2A.mu.Unlock()
+		return &kagent.TaskPage{Tasks: []*kagent.Task{delegA2A.tasks["task-running"]}}, nil
+	}
+	delegA2A.cancelTaskFn = func(_ context.Context, _ kagent.AgentRef, taskID string) (*kagent.Task, error) {
+		delegA2A.mu.Lock()
+		defer delegA2A.mu.Unlock()
+		if taskID == "task-running" {
+			delegA2A.tasks["task-running"].Status.State = kagent.StateCanceled
+			return delegA2A.tasks["task-running"], nil
+		}
+		return &kagent.Task{ID: taskID, Status: kagent.TaskStatus{State: kagent.StateCanceled}}, nil
+	}
+
+	ateFake := &fakeAte{
+		actorsByAtespace: map[string][]protocol.ActorInfo{
+			"factory-r-homelab": {
+				{
+					Atespace:  "factory-r-homelab",
+					Name:      "session-fact-sess-1",
+					State:     "RUNNING",
+					Available: true,
+				},
+			},
+		},
+		actor: &protocol.ActorInfo{
+			Atespace:  "factory-r-homelab",
+			Name:      "session-fact-sess-1",
+			State:     "RUNNING",
+			Available: true,
+		},
+	}
+
+	svc, err := NewService(cfg, primarySessions, primaryA2A, ateFake, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.PollInterval = 5 * time.Millisecond
+	svc.SendRetryInitial = 5 * time.Millisecond
+
+	if err := svc.AddDelegatedClient(DelegatedClient{
+		Owner:    "factory/factory-connector",
+		AgentIDs: []string{"factory-r-homelab/homelab-codex"},
+		Sessions: delegSessions,
+		A2A:      delegA2A,
+	}); err != nil {
+		t.Fatalf("AddDelegatedClient: %v", err)
+	}
+
+	// 1. ListActors enriches delegated factory session metadata.
+	actorsResp, err := svc.ListActors(context.Background(), "")
+	if err != nil {
+		t.Fatalf("ListActors: %v", err)
+	}
+	if len(actorsResp.Actors) != 1 {
+		t.Fatalf("actors count = %d, want 1", len(actorsResp.Actors))
+	}
+	a := actorsResp.Actors[0]
+	if a.OwnedByBridge || !a.Interactive || a.Owner != "factory/factory-connector" || a.SessionName != "Fix bazel cache in PR #9790" || a.SessionID != "fact-sess-1" {
+		t.Fatalf("unexpected enriched actor: %+v", a)
+	}
+
+	// 2. GetThread and GetHistory resolve transparently via delegated owner.
+	detail, err := svc.GetThread(context.Background(), "fact-sess-1")
+	if err != nil {
+		t.Fatalf("GetThread: %v", err)
+	}
+	if !detail.Delegated || detail.Owner != "factory/factory-connector" || detail.ActiveTaskID != "task-running" {
+		t.Fatalf("unexpected thread detail: %+v", detail)
+	}
+
+	hist, err := svc.GetHistory(context.Background(), "fact-sess-1")
+	if err != nil {
+		t.Fatalf("GetHistory: %v", err)
+	}
+	if len(hist.Messages) != 2 || hist.Messages[0].Role != "user" || hist.Messages[1].Text != "Inspecting WORKSPACE..." {
+		t.Fatalf("unexpected history: %+v", hist.Messages)
+	}
+
+	// 3. WatchThread streams active task and disconnecting NEVER cancels the remote task.
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	watchStarted := make(chan struct{})
+	delegA2A.subscribeFn = func(ctx context.Context, _ kagent.AgentRef, taskID string, onEvent func(kagent.StreamEvent)) (*kagent.Task, error) {
+		if taskID == "task-running" {
+			close(watchStarted)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return &kagent.Task{ID: taskID, Status: kagent.TaskStatus{State: kagent.StateCompleted}}, nil
+	}
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- svc.WatchThread(watchCtx, "fact-sess-1", func(protocol.TurnEvent) error { return nil })
+	}()
+	<-watchStarted
+	watchCancel()
+	<-watchDone
+	delegA2A.mu.Lock()
+	cancelCountAfterWatch := len(delegA2A.cancelCalls)
+	delegA2A.mu.Unlock()
+	if cancelCountAfterWatch != 0 {
+		t.Fatalf("WatchThread disconnect cancelled remote task! cancelCalls=%d", cancelCountAfterWatch)
+	}
+
+	// 4. DeleteThread refuses delegated session unless force=true.
+	if _, err := svc.DeleteThread(context.Background(), "fact-sess-1", false); !errors.Is(err, ErrConflict) {
+		t.Fatalf("DeleteThread(force=false) err = %v, want ErrConflict", err)
+	}
+
+	// 5. RunTurn with InterruptActive cancels active task, emits [steering], and dispatches guidance.
+	delegA2A.sendFn = func(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+		return &kagent.Task{
+			ID:        "task-steered",
+			ContextID: msg.ContextID,
+			Status:    kagent.TaskStatus{State: kagent.StateCompleted},
+			Artifacts: []*kagent.Artifact{
+				{ArtifactID: "a1", Parts: []kagent.Part{{Text: "Understood, pivoting now."}}},
+			},
+		}, nil
+	}
+	var events []protocol.TurnEvent
+	if err := svc.RunTurn(context.Background(), "fact-sess-1", protocol.TurnRequest{
+		Text:            "Focus on the Helm chart instead",
+		InterruptActive: true,
+	}, func(ev protocol.TurnEvent) error {
+		events = append(events, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("RunTurn(InterruptActive): %v", err)
+	}
+	sawSteering := false
+	sawText := false
+	for _, ev := range events {
+		if ev.Type == protocol.EventPhase && ev.Phase == "steering" {
+			sawSteering = true
+		}
+		if ev.Type == protocol.EventText && strings.Contains(ev.Text, "pivoting now") {
+			sawText = true
+		}
+	}
+	if !sawSteering || !sawText {
+		t.Fatalf("expected steering phase and steered reply, got events=%+v", events)
+	}
+	delegA2A.mu.Lock()
+	cancelCalls := append([]string(nil), delegA2A.cancelCalls...)
+	delegA2A.mu.Unlock()
+	if len(cancelCalls) != 1 || cancelCalls[0] != "task-running" {
+		t.Fatalf("cancelCalls = %v, want [task-running]", cancelCalls)
+	}
+
+	// 6. HTTP GET /v1/threads/{id}/watch returns 409 conflict when no active task is running.
+	srv := httptest.NewServer(Handler(svc))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/v1/threads/fact-sess-1/watch")
+	if err != nil {
+		t.Fatalf("GET /watch: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("GET /watch idle status = %d, want 409", resp.StatusCode)
+	}
+
+	// 7. HTTP GET /v1/threads?includeDelegated=true returns the delegated session.
+	resp2, err := http.Get(srv.URL + "/v1/threads?includeDelegated=true")
+	if err != nil {
+		t.Fatalf("GET /threads?includeDelegated=true: %v", err)
+	}
+	defer resp2.Body.Close()
+	var listResp protocol.ThreadsResponse
+	if err := json.NewDecoder(resp2.Body).Decode(&listResp); err != nil {
+		t.Fatalf("decode threads: %v", err)
+	}
+	if len(listResp.Threads) != 1 || listResp.Threads[0].SessionID != "fact-sess-1" || !listResp.Threads[0].Delegated {
+		t.Fatalf("unexpected delegated threads response: %+v", listResp.Threads)
+	}
 }

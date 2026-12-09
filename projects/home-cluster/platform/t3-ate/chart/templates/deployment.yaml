@@ -59,6 +59,12 @@ spec:
             - {{ printf "--kagent-url=%s" .Values.kagent.url | quote }}
             - {{ printf "--kagent-grpc=%s" .Values.kagent.grpc | quote }}
             - --kagent-token-file=/var/run/secrets/kagent/token
+            {{- if .Values.delegatedIdentities }}
+            - {{ printf "--kagent-token-audience=%s" .Values.kagent.tokenAudience | quote }}
+            - {{ printf "--kube-api-url=%s" .Values.kubeApi.url | quote }}
+            - --kube-token-file=/var/run/secrets/kube-api/token
+            - --kube-ca-file=/var/run/secrets/kube-api/ca.crt
+            {{- end }}
             {{- if .Values.ate.enabled }}
             - {{ printf "--ate-endpoint=%s" .Values.ate.endpoint | quote }}
             - {{ printf "--ate-server-name=%s" .Values.ate.serverName | quote }}
@@ -131,6 +137,11 @@ spec:
             - name: kagent-token
               mountPath: /var/run/secrets/kagent
               readOnly: true
+            {{- if .Values.delegatedIdentities }}
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kube-api
+              readOnly: true
+            {{- end }}
             {{- if .Values.ate.enabled }}
             - name: ate-token
               mountPath: /var/run/secrets/ate
@@ -154,6 +165,19 @@ spec:
                   audience: {{ .Values.kagent.tokenAudience }}
                   expirationSeconds: 3600
                   path: token
+        {{- if .Values.delegatedIdentities }}
+        - name: kube-api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 3600
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}
         {{- if .Values.ate.enabled }}
         - name: ate-token
           projected:

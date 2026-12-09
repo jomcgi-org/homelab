@@ -103,7 +103,11 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 
 | Command | Arguments | Action |
 | --- | --- | --- |
-| `/ate-status` | — | Show kagent session state, Substrate actor state, assigned node/worker, snapshot count, local git context, and egress summary |
+| `/ate-status` | — | Show kagent session state, active task, Substrate actor state, assigned node/worker, snapshot count, local git context, and egress summary |
+| `/ate-history` | `[N\|all]` | Show conversation transcript from kagent (default last 20 messages) |
+| `/ate-watch` | — | Attach read-only to the live running task on this session (cancelling watch disconnects locally without stopping the agent) |
+| `/ate-steer` | `<guidance>` | Interrupt an active task (if running) and interject with additional guidance mid-session |
+| `/ate-restart` | `[prompt]` | Recover/restart a crashed or suspended session from its durable snapshot and optionally send a new prompt |
 | `/ate-egress` | — | Show the full Substrate `EgressPolicy` allowlist (protocols, hostnames, ports, credential injection) |
 | `/ate-suspend` | `[async\|sync]` | Suspend the Substrate actor now (default `async`) to release worker compute while keeping snapshots |
 | `/ate-revert` | — | Recover a crashed kagent session and Substrate actor from its last durable snapshot |
@@ -115,8 +119,9 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 
 `t3-ate-acp` exposes both bridge-owned kagent sessions and cluster/factory Substrate actors (`actor:<atespace>/<name>`) through ACP `session/list`, `session/load`, and `session/resume`:
 
-- Opening a factory actor thread replays its live state, node/worker placement, snapshot count, crash message (if any), and `EgressPolicy`.
-- Inside an actor thread, type `status`, `suspend [async|sync]`, `revert`, `/ate-egress`, or `/ate-factory` directly to inspect or intervene.
+- **Scoped delegated factory session access:** When `delegatedIdentities` is configured on `t3-ate-bridge`, the bridge uses namespaced, `resourceNames`-scoped Kubernetes `TokenRequest` RBAC (`create` on `serviceaccounts/token` for specific factory caller ServiceAccounts, keeping `automountServiceAccountToken: false`) to mint short-lived `kagent-invocation` tokens. This unlocks full interactive visibility into factory-created `kagent` sessions without giving `t3-ate-bridge` cluster-wide RBAC.
+- Opening an interactive factory actor thread replays its live actor overview **and** its `kagent` conversation transcript.
+- Inside an interactive actor thread, type guidance directly to continue or steer mid-run (cancelling an active task cleanly before dispatching your message, or auto-reverting if crashed), or run `history`, `watch` (read-only live tail), `steer <msg>`, `restart [prompt]`, `status`, `suspend`, `revert`, `/ate-egress`, or `/ate-factory`. Actors without a configured delegated identity automatically fall back to monitor/control mode.
 
 To automatically populate a dedicated non-git T3 project (for example `Factory`) with active, crashed, and recent suspended factory actors as sidebar threads, build and run `t3-ate-sync`:
 
@@ -132,13 +137,13 @@ t3-ate-sync --project-id <t3-project-id> --interval 15s
 ```
 
 `t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket and calls T3 Code's WebSocket RPCs idempotently:
-- Imports `RUNNING`, `CRASHED`, and the newest `--include-suspended` factory actors via `server.importAcpRegistrySession`.
-- Updates managed thread titles on state transitions (`🟢 RUNNING` → `⏸ SUSPENDED`, `🔴 CRASHED`, or `⚫ DELETED`) via `thread.metadata.update`, while preserving any custom manual renames (`--sync-titles`, default `true`).
+- Imports `RUNNING`, `CRASHED`, and the newest `--include-suspended` factory actors via `server.importAcpRegistrySession`, using the real `kagent` session name when available.
+- Updates managed thread titles on state transitions (`🟢 RUNNING` → `⏸ SUSPENDED`, `🔴 CRASHED`, or `⚫ DELETED`) and session-name upgrades via `thread.metadata.update`, while preserving any custom manual renames (`--sync-titles`, default `true`).
 - Mirrors actor lifecycle into T3's Active vs Settled sections (`RUNNING`/`CRASHED` active, `SUSPENDED`/`DELETED` settled) via `thread.settle` / `thread.unsettle` on state transitions, while respecting manual settle/unsettle overrides (`--sync-settled`, default `true`).
 
 ## Configuration & Pluggable Auth
 
-The allowlist of targetable kagent Agents (`defaultAgentId`, `agents`, optional `repoPatterns`, and optional `monitorAtespaces`) is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
+The allowlist of targetable kagent Agents (`defaultAgentId`, `agents`, optional `repoPatterns`, optional `monitorAtespaces`, and optional `delegatedIdentities`) is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
 
 For non-socket HTTP(S) deployments, `t3-ate-bridge` supports pluggable inbound authentication via `--auth-mode` (`none`, `bearer` with `--auth-token-file`, or `header` behind a trusted authenticating reverse proxy with `--auth-user-header` / `--auth-groups-header`), paired with `--token-file` or `--token-cmd` on `t3-ate-acp`.
 

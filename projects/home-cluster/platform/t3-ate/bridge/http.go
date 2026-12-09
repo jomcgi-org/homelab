@@ -66,7 +66,9 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 		if filter == "" {
 			filter = r.URL.Query().Get("agentId")
 		}
-		resp, err := svc.ListThreads(r.Context(), filter)
+		inc := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("includeDelegated")))
+		includeDelegated := inc == "true" || inc == "1"
+		resp, err := svc.ListThreadsWithOptions(r.Context(), filter, includeDelegated)
 		if err != nil {
 			writeServiceError(svc.logger, w, err)
 			return
@@ -106,6 +108,17 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 		writeJSON(w, http.StatusOK, hist)
 	})
 
+	mux.HandleFunc("GET /v1/threads/{id}/watch", func(w http.ResponseWriter, r *http.Request) {
+		prepared, err := svc.prepareWatch(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		serveSSEStream(w, r, svc.logger, prepared.sess.ID, "watch", func(emit func(protocol.TurnEvent) error) error {
+			return svc.executeWatch(r.Context(), prepared, emit)
+		})
+	})
+
 	mux.HandleFunc("POST /v1/threads/{id}/turns", func(w http.ResponseWriter, r *http.Request) {
 		var req protocol.TurnRequest
 		if err := decodeJSONBody(w, r, maxTurnBodyBytes, false, &req); err != nil {
@@ -121,78 +134,9 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 			return
 		}
 
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			writeError(w, http.StatusInternalServerError, "streaming_unsupported", "response writer does not support flushing")
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(http.StatusOK)
-		flusher.Flush()
-
-		var writeMu sync.Mutex
-		writeSSE := func(payload []byte) error {
-			writeMu.Lock()
-			defer writeMu.Unlock()
-			if _, err := w.Write(payload); err != nil {
-				return err
-			}
-			flusher.Flush()
-			return nil
-		}
-
-		emit := func(ev protocol.TurnEvent) error {
-			data, err := json.Marshal(ev)
-			if err != nil {
-				return err
-			}
-			line := make([]byte, 0, len("data: ")+len(data)+2)
-			line = append(line, "data: "...)
-			line = append(line, data...)
-			line = append(line, '\n', '\n')
-			return writeSSE(line)
-		}
-
-		stopKeepalive := make(chan struct{})
-		var keepaliveWG sync.WaitGroup
-		if interval := sseKeepaliveInterval; interval > 0 {
-			keepaliveWG.Add(1)
-			go func() {
-				defer keepaliveWG.Done()
-				ticker := time.NewTicker(interval)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-stopKeepalive:
-						return
-					case <-r.Context().Done():
-						return
-					case <-ticker.C:
-						if err := writeSSE([]byte(": keepalive\n\n")); err != nil {
-							return
-						}
-					}
-				}
-			}()
-		}
-
-		turnErr := svc.executeTurn(r.Context(), prepared, emit)
-
-		close(stopKeepalive)
-		keepaliveWG.Wait()
-
-		if turnErr != nil && r.Context().Err() == nil {
-			svc.logger.Error("turn execution failed", "sessionId", prepared.sess.ID, "error", turnErr)
-			_ = emit(protocol.TurnEvent{
-				Type:       protocol.EventDone,
-				StopReason: "error",
-				Error:      sanitizeClientError(turnErr),
-			})
-		}
+		serveSSEStream(w, r, svc.logger, prepared.sess.ID, "turn", func(emit func(protocol.TurnEvent) error) error {
+			return svc.executeTurn(r.Context(), prepared, emit)
+		})
 	})
 
 	mux.HandleFunc("POST /v1/threads/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +230,90 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 	})
 
 	return AuthMiddleware(auth, svc.logger, mux)
+}
+
+func serveSSEStream(
+	w http.ResponseWriter,
+	r *http.Request,
+	logger *slog.Logger,
+	sessionID string,
+	kind string,
+	run func(emit func(protocol.TurnEvent) error) error,
+) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming_unsupported", "response writer does not support flushing")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	var writeMu sync.Mutex
+	writeSSE := func(payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if _, err := w.Write(payload); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+
+	emit := func(ev protocol.TurnEvent) error {
+		data, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		line := make([]byte, 0, len("data: ")+len(data)+2)
+		line = append(line, "data: "...)
+		line = append(line, data...)
+		line = append(line, '\n', '\n')
+		return writeSSE(line)
+	}
+
+	stopKeepalive := make(chan struct{})
+	var keepaliveWG sync.WaitGroup
+	if interval := sseKeepaliveInterval; interval > 0 {
+		keepaliveWG.Add(1)
+		go func() {
+			defer keepaliveWG.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopKeepalive:
+					return
+				case <-r.Context().Done():
+					return
+				case <-ticker.C:
+					if err := writeSSE([]byte(": keepalive\n\n")); err != nil {
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	streamErr := run(emit)
+
+	close(stopKeepalive)
+	keepaliveWG.Wait()
+
+	if streamErr != nil && r.Context().Err() == nil {
+		if logger != nil {
+			logger.Error(kind+" execution failed", "sessionId", sessionID, "error", streamErr)
+		}
+		_ = emit(protocol.TurnEvent{
+			Type:       protocol.EventDone,
+			StopReason: "error",
+			Error:      sanitizeClientError(streamErr),
+		})
+	}
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, limit int64, allowEmpty bool, out any) error {

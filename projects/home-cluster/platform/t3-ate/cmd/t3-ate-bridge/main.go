@@ -25,23 +25,27 @@ import (
 )
 
 type options struct {
-	configPath       string
-	kagentURL        string
-	kagentGRPC       string
-	kagentTokenFile  string
-	ateEndpoint      string
-	ateServerName    string
-	ateCAFile        string
-	ateTokenFile     string
-	unixSocket       string
-	unixSocketMode   string
-	listen           string
-	apiUnixOnly      bool
-	probePath        string
-	authMode         string
-	authTokenFile    string
-	authUserHeader   string
-	authGroupsHeader string
+	configPath          string
+	kagentURL           string
+	kagentGRPC          string
+	kagentTokenFile     string
+	kagentTokenAudience string
+	kubeAPIURL          string
+	kubeTokenFile       string
+	kubeCAFile          string
+	ateEndpoint         string
+	ateServerName       string
+	ateCAFile           string
+	ateTokenFile        string
+	unixSocket          string
+	unixSocketMode      string
+	listen              string
+	apiUnixOnly         bool
+	probePath           string
+	authMode            string
+	authTokenFile       string
+	authUserHeader      string
+	authGroupsHeader    string
 }
 
 func main() {
@@ -118,6 +122,45 @@ func run(args []string, logger *slog.Logger) error {
 	svc, err := bridge.NewService(*cfg, sessions, a2a, ateCtl, logger)
 	if err != nil {
 		return err
+	}
+
+	if len(cfg.DelegatedIdentities) > 0 {
+		if opts.kubeTokenFile == "" {
+			logger.Warn("delegatedIdentities configured but --kube-token-file is empty; delegated factory kagent sessions disabled",
+				"count", len(cfg.DelegatedIdentities))
+		} else {
+			minter, merr := bridge.NewTokenRequestMinter(bridge.TokenRequestConfig{
+				APIServerURL:    opts.kubeAPIURL,
+				CallerTokenFile: opts.kubeTokenFile,
+				CAFile:          opts.kubeCAFile,
+				Audience:        opts.kagentTokenAudience,
+			})
+			if merr != nil {
+				return fmt.Errorf("init kube tokenrequest minter: %w", merr)
+			}
+			for _, ident := range cfg.DelegatedIdentities {
+				tokSrc := minter.TokenSource(ident.Namespace, ident.ServiceAccount)
+				dSessions, derr := kagent.DialSessions(opts.kagentGRPC, tokSrc)
+				if derr != nil {
+					return fmt.Errorf("dial delegated kagent sessions for %s: %w", ident.Key(), derr)
+				}
+				defer func(c *kagent.Sessions) { _ = c.Close() }(dSessions)
+				dA2A := &kagent.A2A{
+					BaseURL:     opts.kagentURL,
+					Tokens:      tokSrc,
+					SendTimeout: kagent.CoderSendTimeout,
+				}
+				if addErr := svc.AddDelegatedClient(bridge.DelegatedClient{
+					Owner:    ident.Key(),
+					AgentIDs: ident.AgentIDs,
+					Sessions: dSessions,
+					A2A:      dA2A,
+				}); addErr != nil {
+					return addErr
+				}
+				logger.Info("registered delegated factory identity", "owner", ident.Key(), "agents", ident.AgentIDs)
+			}
+		}
 	}
 
 	auth, err := bridge.NewAuthenticator(bridge.AuthConfig{
@@ -256,6 +299,10 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.kagentURL, "kagent-url", firstEnv("T3_ATE_KAGENT_URL"), "kagent A2A HTTP base URL (env: T3_ATE_KAGENT_URL)")
 	fs.StringVar(&opts.kagentGRPC, "kagent-grpc", firstEnv("T3_ATE_KAGENT_GRPC"), "kagent SessionService gRPC target (env: T3_ATE_KAGENT_GRPC)")
 	fs.StringVar(&opts.kagentTokenFile, "kagent-token-file", firstEnv("T3_ATE_KAGENT_TOKEN_FILE"), "Path to projected bearer token for kagent (env: T3_ATE_KAGENT_TOKEN_FILE)")
+	fs.StringVar(&opts.kagentTokenAudience, "kagent-token-audience", envOrDefault("T3_ATE_KAGENT_TOKEN_AUDIENCE", "kagent-invocation"), "Audience requested when minting delegated kagent tokens (env: T3_ATE_KAGENT_TOKEN_AUDIENCE)")
+	fs.StringVar(&opts.kubeAPIURL, "kube-api-url", envOrDefault("T3_ATE_KUBE_API_URL", "https://kubernetes.default.svc:443"), "Kubernetes API server URL for delegated ServiceAccount TokenRequests (env: T3_ATE_KUBE_API_URL)")
+	fs.StringVar(&opts.kubeTokenFile, "kube-token-file", firstEnv("T3_ATE_KUBE_TOKEN_FILE"), "Path to projected kube-apiserver bearer token for TokenRequest minting (env: T3_ATE_KUBE_TOKEN_FILE)")
+	fs.StringVar(&opts.kubeCAFile, "kube-ca-file", firstEnv("T3_ATE_KUBE_CA_FILE"), "Path to Kubernetes API server CA bundle (env: T3_ATE_KUBE_CA_FILE)")
 	fs.StringVar(&opts.ateEndpoint, "ate-endpoint", firstEnv("T3_ATE_ATE_ENDPOINT", "T3_ATE_ENDPOINT"), "Agent Substrate control gRPC endpoint (env: T3_ATE_ATE_ENDPOINT / T3_ATE_ENDPOINT)")
 	fs.StringVar(&opts.ateServerName, "ate-server-name", firstEnv("T3_ATE_ATE_SERVER_NAME", "T3_ATE_SERVER_NAME"), "TLS server name for Agent Substrate control API (env: T3_ATE_ATE_SERVER_NAME / T3_ATE_SERVER_NAME)")
 	fs.StringVar(&opts.ateCAFile, "ate-ca-file", firstEnv("T3_ATE_ATE_CA_FILE", "T3_ATE_CA_FILE"), "Path to CA bundle for Agent Substrate TLS (env: T3_ATE_ATE_CA_FILE / T3_ATE_CA_FILE)")

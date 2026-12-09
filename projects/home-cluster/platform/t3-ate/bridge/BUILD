@@ -7,6 +7,7 @@ go_library(
         "config.go",
         "http.go",
         "service.go",
+        "tokenrequest.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/bridge",
     visibility = ["//projects/home-cluster/platform/t3-ate:__subpackages__"],
@@ -20,7 +21,10 @@ go_library(
 
 go_test(
     name = "bridge_test",
-    srcs = ["service_test.go"],
+    srcs = [
+        "service_test.go",
+        "tokenrequest_test.go",
+    ],
     embed = [":bridge"],
     deps = [
         "//projects/factory/connector/kagent",
