@@ -20,9 +20,9 @@ Coding agents run as untrusted code inside gVisor (`runsc`) sandboxes behind fou
 
 ## Failure modes
 
-Three k3s servers share embedded etcd quorum: one is my workstation and two run sandboxed workers. Losing one node keeps Kubernetes quorum and public pages online; a home internet or power outage pauses live cluster apps while `jomcgi.dev` stays up on Cloudflare R2. After a December 3 NVMe saturation incident on my workstation, Garage split into durable RF=2 storage and ephemeral RF=1 agent snapshots on the two worker nodes.
+Three k3s servers share embedded etcd quorum: one is my workstation and two run sandboxed workers. Losing one node keeps Kubernetes quorum and public pages online; a home internet or power outage pauses live cluster apps while `jomcgi.dev` stays up on Cloudflare R2.
 
-## Notes from running it
+## Designed solutions
 
 Over 26 hours in November, the reviewer used 71% of my Codex calls (4,424 vs 1,755 for coders) because every push triggered a full re-review; `reuseUnchangedTree` and Postgres `NOTIFY` wakeups fixed it. A TLA+ model (`pool_sweep.tla`) caught a 3-step stale snapshot race in an `egress-scan` child pool before any re-enable after its November 24 run, alongside sibling models (`reaper_lease.tla`, `work_item_writer.tla`). When PRs hit holds, Arbiter (zero write tokens) resolves routine splits, routes policy calls to `/decide`, and `factory-connector` tracks 72-hour ArgoCD-verified `fix_verdicts` for `delivery-metrics` fixes.
 
