@@ -2092,6 +2092,27 @@ func TestLostHistoryGapKeepsAnOverflowedReviewsBlockers(t *testing.T) {
 	}
 }
 
+func TestRepeatedOverflowReplayKeepsInterdiffOwner(t *testing.T) {
+	h := newHarness(t)
+	addPR7(h)
+	withRuntime(h)
+	h.cfg.Bindings[0].InterdiffAgent = "reviewer-interdiff"
+	e := h.engine()
+	b := &e.cfg.Bindings[0]
+	r := Report{Summary: "Overflow", Findings: numbered(100, "a.go:correctness:"+strings.Repeat("shared", 80)+":%d")}
+	task := seedLegacyReport(t, h, shaA, r, State{}, ConclusionFailure)
+	h.k.tasks[task].agent = b.interdiffBinding().Agent
+	check := h.gh.checks[0]
+	check.Text = encodeState(State{TaskID: task, InterdiffTask: true, Blocking: r.Findings})
+	for range 2 {
+		saved := mustState(t, check.Text)
+		failIf(t, !saved.Overflow, "expected an overflow checkpoint")
+		got, rec := e.recoverState(context.Background(), b, github.PullRequest{Number: 7, HeadSHA: shaA}, &github.CheckRun{HeadSHA: shaA}, saved)
+		failIf(t, rec != replayDone || len(got.Blocking) != len(r.Findings), "failed to replay the interdiff report")
+		check.Text = encodeState(got)
+	}
+}
+
 // TestTasklessCheckpointIsNotCoveredByAnotherReport: an incomplete
 // checkpoint with no task reference cannot be replayed. Another report on
 // the same head must not stand in for the findings it dropped.
