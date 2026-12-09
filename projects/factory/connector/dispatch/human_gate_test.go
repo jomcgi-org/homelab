@@ -984,6 +984,18 @@ func TestHumanGateSkipsWorkItemWithOnlyARecutPullRequest(t *testing.T) {
 	v.poll()
 }
 
+const requestCards = `INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES($1,'triage','{"PRs":[{"Number":1,"Head":"sha-1","FindingIDs":["connector:gate","withdrawn"]}]}','{"actions":[],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate","withdrawn","fabricated"],"recommendation":"Review this finding."}]}')`
+
+func (v *env) requestTriageCards(run string) {
+	v.t.Helper()
+	if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run,issue_title,instructions) VALUES('triage','homelab:factory','delegate','1h','1h',1,'Check','Verify')`); err != nil {
+		v.t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(requestCards, run); err != nil {
+		v.t.Fatal(err)
+	}
+}
+
 func TestTriageCardCreatesTodoGateForVerifiedFinding(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		t.Run(fmt.Sprintf("headChanged=%t", moved), func(t *testing.T) {
@@ -1000,13 +1012,7 @@ func TestTriageCardCreatesTodoGateForVerifiedFinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := v.st.DB.Exec(`INSERT INTO planner_schedule(name,namespace,ceiling,min_interval,cooldown,per_run,issue_title,instructions) VALUES('triage','homelab:factory','delegate','1h','1h',1,'Check','Verify')`); err != nil {
-				t.Fatal(err)
-			}
-			const requestCards = `INSERT INTO planner_run(run_id,schedule,triage_snapshot,final_message) VALUES($1,'triage','{"PRs":[{"Number":1,"Head":"sha-1","FindingIDs":["connector:gate","withdrawn"]}]}','{"actions":[],"proposals":[],"cards":[{"pr":1,"findings":["connector:gate","withdrawn","fabricated"],"recommendation":"Review this finding."}]}')`
-			if _, err := v.st.DB.Exec(requestCards, "card"); err != nil {
-				t.Fatal(err)
-			}
+			v.requestTriageCards("card")
 			var sent []dispatch.TriageRunDigest
 			v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
 			v.tick(v.e)
@@ -1106,5 +1112,28 @@ func TestTriageCardCreatesTodoGateForVerifiedFinding(t *testing.T) {
 				t.Fatalf("restored=%d digests=%+v err=%v", restored, sent, err)
 			}
 		})
+	}
+}
+
+func TestTerminalPRSettlesCardOnlyReport(t *testing.T) {
+	v := newHumanGateEnv(t)
+	v.gh.close(1)
+	if _, err := v.st.DB.Exec("UPDATE pull_request SET state='closed' WHERE number=1"); err != nil {
+		t.Fatal(err)
+	}
+	v.requestTriageCards("card")
+	var sent []dispatch.TriageRunDigest
+	v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
+	v.tick(v.e)
+	v.poll()
+	var reportSent bool
+	var withdrawn int
+	if err := v.st.DB.QueryRow(`SELECT prepared AND sent,
+		(SELECT count(*) FROM triage_card WHERE run_id='card' AND published=false AND NOT ever_published)
+		FROM triage_report WHERE run_id='card'`).Scan(&reportSent, &withdrawn); err != nil {
+		t.Fatal(err)
+	}
+	if !reportSent || withdrawn != 2 || len(sent) != 0 || len(v.its.gateCreates) != 0 {
+		t.Fatalf("sent=%t withdrawn=%d digests=%v gates=%v", reportSent, withdrawn, sent, v.its.gateCreates)
 	}
 }
