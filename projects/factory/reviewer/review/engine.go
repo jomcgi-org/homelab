@@ -1506,6 +1506,7 @@ func (e *Engine) recoveryOf(b *Binding, pr github.PullRequest) recovery {
 // listing, and the PRs updated since the oldest PR it recovers, back to
 // covered.
 type recentPRs struct {
+	historyReads   int
 	open           []github.PullRequest
 	since, covered time.Time
 	// truncated marks a listing that hit its bound. It skipped the final
@@ -1546,7 +1547,7 @@ func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullReques
 		return true
 	}
 	r, err := e.readRecovery(ctx, b, pr, scan)
-	if err != nil {
+	if err != nil || r == recoveryPending {
 		return false
 	}
 	e.mu.Lock()
@@ -1642,17 +1643,19 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	}
 	// The commit lookup omits closed PRs and commits removed by force pushes.
 	// Each timeline snapshot read after startup covers the pre-restart events
-	// for every recovering PR. Limit the cost per binding on a busy repo.
-	const maxRecoveryHistories = 32
+	// for every recovering PR. Share the read budget across this poll and
+	// resume from cached snapshots on the next poll.
+	const maxHistoryReadsPerPoll = 32
 	for _, q := range scan.prs {
 		if q.Number == pr.Number || (!q.ClosedAt.IsZero() && q.ClosedAt.Before(pr.CreatedAt)) || q.UpdatedAt.Before(pr.CreatedAt) {
 			continue
 		}
 		other := b.recoveryHistories[q.Number]
 		if other == nil {
-			if len(b.recoveryHistories) >= maxRecoveryHistories {
-				return recoveryUnknown, nil
+			if scan.historyReads >= maxHistoryReadsPerPoll {
+				return recoveryPending, nil
 			}
+			scan.historyReads++
 			other, err = e.gh.PullRequestHeads(ctx, b.repo(), q.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 			if err != nil {
 				e.ghError(ctx, l, b, "pull_request_heads", err)

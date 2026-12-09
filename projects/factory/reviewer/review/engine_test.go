@@ -4141,6 +4141,22 @@ func TestDuplicateHoldSurvivesNewHeadsAndLostWritesAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestBusyRestartResumesSiblingHistoryScan(t *testing.T) {
+	h := newPR7Harness(t)
+	e, ctx, _ := restartAfterPass(t, h, func() {
+		for n := 8; n < 48; n++ {
+			h.gh.addPR(&fakePR{Number: n, Head: fmt.Sprintf("%040x", n), Draft: true})
+		}
+	})
+	pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+	b := &e.cfg.Bindings[0]
+	e.Tick(ctx)
+	failIf(t, e.recoveryOf(b, pr) != recoveryPending || len(b.recoveryHistories) != 32, "first poll did not pause at its budget")
+	failIf(t, len(h.gh.enqueues()) != 0, "partial recovery allowed enqueue")
+	e.Tick(ctx)
+	failIf(t, e.recoveryOf(b, pr) != recoveryClear || h.gh.check(shaA).Conclusion != ConclusionSuccess, "complete non-sharing histories did not preserve the pass")
+}
+
 func TestLostSharedHoldAfterDuplicateForcePush(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closed=%t", closed), func(t *testing.T) {
@@ -4161,6 +4177,7 @@ func TestLostSharedHoldAfterDuplicateForcePush(t *testing.T) {
 			h.startupRecovery = true
 			e, ctx, _ = h.start()
 			e.Tick(ctx)
+			failIf(t, e.recoveryOf(&e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA}) != recoveryShared, "the duplicate timeline did not prove the shared head")
 			failIf(t, h.gh.check(shaA).Conclusion != ConclusionFailure, "the old pass survived the restart")
 		})
 	}
