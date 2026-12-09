@@ -115,6 +115,7 @@ type Check struct {
 type Binding struct {
 	Runtime                *provenance.Runtime
 	startupBefore          *time.Time
+	recoveryHistories      map[int]*github.HeadHistory
 	closedScanDone         bool
 	closedScanSince        time.Time
 	closedScanAfter        time.Time
@@ -515,6 +516,7 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 	for i := range cfg.Bindings {
 		b := &cfg.Bindings[i]
 		b.startupBefore = nil
+		b.recoveryHistories = make(map[int]*github.HeadHistory)
 		b.closedScanDone = false
 		b.closedScanAfter = time.Time{}
 		b.closedPages = make(map[int]string)
@@ -1636,6 +1638,38 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	for _, q := range assoc {
 		if q.Number != pr.Number {
 			return recoveryShared, nil
+		}
+	}
+	// The commit lookup omits closed PRs and commits removed by force pushes.
+	// Each timeline snapshot read after startup covers the pre-restart events
+	// for every recovering PR. Limit the cost per binding on a busy repo.
+	const maxRecoveryHistories = 32
+	for _, q := range scan.prs {
+		if q.Number == pr.Number || (!q.ClosedAt.IsZero() && q.ClosedAt.Before(pr.CreatedAt)) || q.UpdatedAt.Before(pr.CreatedAt) {
+			continue
+		}
+		other := b.recoveryHistories[q.Number]
+		if other == nil {
+			if len(b.recoveryHistories) >= maxRecoveryHistories {
+				return recoveryUnknown, nil
+			}
+			other, err = e.gh.PullRequestHeads(ctx, b.repo(), q.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
+			if err != nil {
+				e.ghError(ctx, l, b, "pull_request_heads", err)
+				return recoveryPending, err
+			}
+			b.recoveryHistories[q.Number] = other
+		}
+		if heads[other.HeadSHA] {
+			return recoveryShared, nil
+		}
+		for _, h := range other.Heads {
+			if heads[h.SHA] {
+				return recoveryShared, nil
+			}
+		}
+		if other.Truncated {
+			return recoveryUnknown, nil
 		}
 	}
 	return recoveryClear, nil
