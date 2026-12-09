@@ -348,6 +348,16 @@ async def post_chat_message(
     )
 
 
+def _turn_error() -> str:
+    return format_sse(
+        "error",
+        {
+            "code": "error",
+            "message": "Something went wrong generating a reply. Please try again.",
+        },
+    )
+
+
 async def _turn_stream(
     db: Session,
     read_db: Session,
@@ -378,7 +388,12 @@ async def _turn_stream(
     # Cache lookup happens AFTER the per-session budget checks (run in the
     # handler before this generator) and BEFORE the slot, so a hit still
     # respects per-session limits yet is never shed as busy.
-    transcript = sessions.get_transcript(db, session)
+    try:
+        transcript = sessions.get_transcript(db, session)
+    except Exception:
+        logger.exception("grimoire_chat.message.transcript_read_error")
+        yield _turn_error()
+        return
     cache_key = cached = None
     if not transcript and not session.rolling_summary:
         cache_key, cached = cache.lookup(
@@ -503,13 +518,7 @@ async def _turn_stream(
         # Never surface internals; the user message stays persisted but no turn is
         # recorded (a failed generation is not charged a turn).
         logger.exception("grimoire_chat.message.error session=%s", session.id)
-        yield format_sse(
-            "error",
-            {
-                "code": "error",
-                "message": "Something went wrong generating a reply. Please try again.",
-            },
-        )
+        yield _turn_error()
     finally:
         limits.release_slot(slot)
 
