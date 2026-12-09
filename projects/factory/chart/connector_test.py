@@ -1572,7 +1572,12 @@ def test_guarded_probe_uses_shared_agent_and_policy_without_fix_verdicts():
         e["name"]: e.get("value") for c in pod["containers"] for e in c.get("env", [])
     }
     namespace = "factory-r-homelab"
-    _in(docs, "Agent", namespace, env["FACTORY_GUARDED_CODER"])
+    binding = next(
+        b
+        for b in _config(docs)["bindings"]
+        if b["name"] == env["FACTORY_GUARDED_BINDING"]
+    )
+    _in(docs, "Agent", namespace, binding["kagentAgent"])
     policy = _in(docs, "EgressPolicy", namespace, "github-git")
     assert env["FACTORY_GUARD_ORIGIN"] in [
         d["origin"] for d in policy["spec"]["destinations"] if "authentication" in d

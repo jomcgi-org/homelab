@@ -393,8 +393,8 @@ spec:
               value: {{ $.Values.connector.fixVerdicts.argoApplication | quote }}
             - name: FACTORY_GUARD_ORIGIN
               value: {{ include "factory.pushGuardOrigin" (dict "namespace" .namespace "clusterDomain" $.Values.clusterDomain) | quote }}
-            - name: FACTORY_GUARDED_CODER
-              value: {{ include "factory.bindingAgentName" . | quote }}
+            - name: FACTORY_GUARDED_BINDING
+              value: {{ .name | quote }}
             {{- end }}
             {{- end }}
             - name: FACTORY_CONNECTOR_KAGENT_URL

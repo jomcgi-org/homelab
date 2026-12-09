@@ -666,7 +666,10 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 				Bearer: &kagent.TokenSource{Path: cfg.BrokerTokenFile},
 			},
 		}
-		if agent := os.Getenv("FACTORY_GUARDED_CODER"); agent != "" {
+		for _, binding := range cfg.File.Bindings {
+			if binding.Name != os.Getenv("FACTORY_GUARDED_BINDING") {
+				continue
+			}
 			releaseReader, err := newArgoRelease(os.Getenv("FACTORY_GUARD_ARGO_NAMESPACE"), os.Getenv("FACTORY_GUARD_ARGO_APPLICATION"))
 			if err != nil {
 				return err
@@ -675,7 +678,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			go func() {
 				defer wg.Done()
 				watchGuardRollouts(ctx, log, releaseReader, beginAttempt, m.GuardProbeFailed, func(ctx context.Context, revision string) error {
-					return sharedGuardProbe(ctx, agent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, beginAttempt)
+					return sharedGuardProbe(ctx, binding.KagentAgent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, beginAttempt)
 				})
 			}()
 		}
