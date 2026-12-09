@@ -100,14 +100,14 @@ py_test(
     ],
 )
 
-bzl_library(
-    name = "consumer_dns_inputs",
-    srcs = ["consumer_dns_inputs.bzl"],
-    visibility = ["//visibility:public"],
-)
-
 filegroup(
     name = "policy_resources",
     srcs = glob(["resources/**"]),
     visibility = ["//projects/factory/chart:__pkg__"],
+)
+
+bzl_library(
+    name = "consumer_dns_inputs",
+    srcs = ["consumer_dns_inputs.bzl"],
+    visibility = ["//visibility:public"],
 )
