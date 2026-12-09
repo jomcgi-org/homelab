@@ -93,3 +93,11 @@ py_test(
     ],
     deps = ["@pip//pyyaml"],
 )
+
+py_test(
+    name = "python_pin_test",
+    srcs = ["python_pin_test.py"],
+    data = ["//:MODULE.bazel"],
+    env = {"MODULE_FILE": "$(rootpath //:MODULE.bazel)"},
+    deps = ["@pip//pytest"],
+)
