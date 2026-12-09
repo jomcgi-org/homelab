@@ -24,6 +24,7 @@ global in-flight slot is held for the whole stream and released in a finally.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -38,7 +39,9 @@ from auth.api import Authority, Principal, get_principal
 from auth.browser_cookie import browser_token
 from grimoire.access import get_authenticated_email
 from grimoire.db import get_session
+from grimoire.models import Entity, KnowledgeGrant
 from grimoire.router import _get_member_or_404, _request_user, _viewer_for_member
+from grimoire.visibility import visible_entities_query
 from grimoire_chat import (
     cache,
     inference,
@@ -47,7 +50,7 @@ from grimoire_chat import (
     sessions,
     summarizer,
 )
-from grimoire_chat.db import get_chat_session
+from grimoire_chat.db import get_chat_session, get_turn_read_session
 from grimoire_chat.models import ChatMessage, ChatSession
 from grimoire_chat.retrieval import RetrievalScope, RetrievedPassage
 
@@ -120,6 +123,37 @@ def authorize_member(
     member = _get_member_or_404(read_db, campaign_id, caller.email)
     viewer = _viewer_for_member(read_db, campaign_id, member)
     return RetrievalScope(campaign_id=campaign_id, viewer=viewer, member=member)
+
+
+def _history_scope(read_db: Session, scope: RetrievalScope) -> str:
+    """Bind free-form conversation text to the grants under which it was seen."""
+    permissions = {}
+    if scope.viewer != "dm":
+        query = visible_entities_query(
+            scope.campaign_id, scope.viewer
+        ).with_only_columns(
+            Entity.id, KnowledgeGrant.grant_scope, KnowledgeGrant.revealed_details
+        )
+        rows = read_db.exec(query).all()
+    else:
+        rows = []
+    for entity_id, grant_scope, details in rows:
+        # An entity visible without a grant is global and fully readable.
+        grant_scope = grant_scope or "full"
+        fields = (
+            [
+                hashlib.sha256(
+                    json.dumps([key, value], sort_keys=True).encode()
+                ).hexdigest()
+                for key, value in (details or {}).items()
+            ]
+            if grant_scope == "partial"
+            else []
+        )
+        permissions[entity_id] = [grant_scope, sorted(fields)]
+    return json.dumps(
+        [2, scope.viewer, permissions], sort_keys=True, separators=(",", ":")
+    )
 
 
 def _load_owned_session(
@@ -311,7 +345,7 @@ async def post_chat_message(
     payload: MessageRequest,
     caller: Caller = Depends(get_chat_caller),
     db: Session = Depends(get_chat_session),
-    read_db: Session = Depends(get_session),
+    read_db: Session = Depends(get_turn_read_session),
     header_session_id: str | None = Header(default=None, alias="X-Chat-Session-Id"),
 ) -> StreamingResponse:
     """Accept one user message for a session and stream the assistant reply.
@@ -383,33 +417,37 @@ async def _turn_stream(
     """
     # Retrieval is best-effort: an empty result simply yields an ungrounded turn.
     # Confinement is the member's visibility predicate, never a prompt rule.
+    history_scope = _history_scope(read_db, scope)
     retrieved = await retrieval.retrieve(read_db, message, scope=scope)
 
     # Cache lookup happens AFTER the per-session budget checks (run in the
     # handler before this generator) and BEFORE the slot, so a hit still
     # respects per-session limits yet is never shed as busy.
     try:
-        transcript = sessions.get_transcript(db, session)
+        transcript, has_stored_messages = sessions.get_transcript(
+            db, session, history_scope
+        )
     except Exception:
         logger.exception("grimoire_chat.message.transcript_read_error")
         yield _turn_error()
         return
     cache_key = cached = None
-    if not transcript and not session.rolling_summary:
+    if not has_stored_messages and not session.rolling_summary:
         cache_key, cached = cache.lookup(
             db,
             cache.scope_for(session.campaign_id, session.app_user_id),
             message,
             _system_prompt(),
             inference.MODEL,
-            cache.context_fingerprint(retrieved),
+            hashlib.sha256(history_scope.encode()).hexdigest()
+            + cache.context_fingerprint(retrieved),
         )
     # Only replay a cache entry with real content. An empty stored reply (a
     # transient empty generation that got cached) is treated as a miss so the
     # turn regenerates and re-stores a real answer, rather than replaying nothing
     # forever. Belt-and-braces with the store-side guard below.
     if cached is not None and cached.text.strip():
-        async for frame in _replay_cached(db, session, message, cached):
+        async for frame in _replay_cached(db, session, message, cached, history_scope):
             yield frame
         return
 
@@ -431,7 +469,11 @@ async def _turn_stream(
         # summary when the context grows large. The summary call runs under this
         # same held slot.
         summary, tail = await sessions.compact_if_needed(
-            db, session, transcript, summarize=summarizer.summarize
+            db,
+            session,
+            transcript,
+            history_scope=history_scope,
+            summarize=summarizer.summarize,
         )
         model_messages = _build_model_messages(summary, tail, message, retrieved)
 
@@ -440,6 +482,7 @@ async def _turn_stream(
         sessions.append_message(
             db,
             session,
+            history_scope=history_scope,
             role="user",
             content=message,
             tokens=limits.estimate_tokens(message),
@@ -466,6 +509,7 @@ async def _turn_stream(
         sessions.append_message(
             db,
             session,
+            history_scope=history_scope,
             role="assistant",
             content=reply,
             tokens=completion_tokens,
@@ -524,7 +568,11 @@ async def _turn_stream(
 
 
 async def _replay_cached(
-    db: Session, session: ChatSession, message: str, cached: cache.CachedResponse
+    db: Session,
+    session: ChatSession,
+    message: str,
+    cached: cache.CachedResponse,
+    history_scope: str,
 ):
     """Replay a cached answer over the SSE path: node_touched, token, done.
 
@@ -546,6 +594,7 @@ async def _replay_cached(
         sessions.append_message(
             db,
             session,
+            history_scope=history_scope,
             role="user",
             content=message,
             tokens=limits.estimate_tokens(message),
@@ -559,6 +608,7 @@ async def _replay_cached(
         sessions.append_message(
             db,
             session,
+            history_scope=history_scope,
             role="assistant",
             content=cached.text,
             tokens=reply_tokens,
@@ -609,11 +659,13 @@ def get_chat_transcript(
     member; the browser never sends history, so this is the only way to read it
     back.
     """
-    session, _scope = _load_owned_session(db, read_db, header_session_id, caller)
+    session, scope = _load_owned_session(db, read_db, header_session_id, caller)
 
+    history_scope = _history_scope(read_db, scope)
+    transcript, _ = sessions.get_transcript(db, session, history_scope)
     messages = [
-        {"role": m.role, "content": m.content, "touched": list(m.touched or [])}
-        for m in sessions.get_transcript(db, session)
+        {"role": m.role, "content": m.content, "touched": m.touched[1:]}
+        for m in transcript
         if m.role in ("user", "assistant")
     ]
     return {

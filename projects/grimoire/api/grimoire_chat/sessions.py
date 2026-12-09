@@ -13,6 +13,7 @@ module performs the IO and the state transitions.
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
@@ -92,6 +93,7 @@ def append_message(
     db: Session,
     session: ChatSession,
     *,
+    history_scope: str,
     role: str,
     content: str,
     tokens: int = 0,
@@ -109,7 +111,7 @@ def append_message(
         role=role,
         content=content,
         tokens=tokens,
-        touched=touched or [],
+        touched=[{"history_scope": history_scope}, *(touched or [])],
     )
     db.add(message)
     db.commit()
@@ -135,19 +137,53 @@ def record_turn(
     db.commit()
 
 
-def get_transcript(db: Session, session: ChatSession) -> list[ChatMessage]:
-    """All stored transcript messages for a session, oldest first.
+def _still_visible(stamp: str, current: tuple) -> bool:
+    # Unstamped rows and the old opaque fingerprints cannot prove coverage.
+    if not stamp.startswith("["):
+        return False
+    try:
+        version, viewer, previous = json.loads(stamp)
+    except (ValueError, TypeError):
+        return False
+    current_version, current_viewer, grants = current
+    if (
+        version != current_version
+        or viewer != current_viewer
+        or not isinstance(previous, dict)
+    ):
+        return False
+    ranks = {"hidden": 0, "name_only": 1, "partial": 2, "full": 3}
+    for entity, (before, old_fields) in previous.items():
+        after, fields = grants.get(entity, ("hidden", []))
+        if ranks[after] < ranks[before]:
+            return False
+        # Custom reveal fields can be absent even from the full entity.
+        if not set(old_fields).issubset(fields):
+            return False
+    return True
+
+
+def get_transcript(
+    db: Session, session: ChatSession, history_scope: str
+) -> tuple[list[ChatMessage], bool]:
+    """Return visible messages oldest first and whether any messages were stored.
 
     The server-authoritative history (the browser never sends history). Used to
     build the model context and to decide compaction.
     """
-    return list(
-        db.exec(
-            select(ChatMessage)
-            .where(ChatMessage.session_id == session.id)
-            .order_by(ChatMessage.id)
-        ).all()
-    )
+    rows = db.exec(
+        select(ChatMessage)
+        .where(ChatMessage.session_id == session.id)
+        .order_by(ChatMessage.id)
+    ).all()
+    current = json.loads(history_scope)
+    visible = [
+        row
+        for row in rows
+        if row.touched
+        and _still_visible(row.touched[0].get("history_scope", ""), current)
+    ]
+    return visible, bool(rows)
 
 
 async def compact_if_needed(
@@ -155,6 +191,7 @@ async def compact_if_needed(
     session: ChatSession,
     transcript: list[ChatMessage],
     *,
+    history_scope: str,
     summarize: Callable[[str | None, list[ChatMessage]], Awaitable[str]],
 ) -> tuple[str | None, list[ChatMessage]]:
     """Fold older turns into the rolling summary when the context is large.
@@ -177,7 +214,18 @@ async def compact_if_needed(
     unchanged. Frequency is naturally capped because after a compaction the live
     context is summary + tail, which stays below the trigger.
     """
-    summary = session.rolling_summary
+    prefix = "grant-snapshot-v2:" + history_scope + "\n"
+    stored = session.rolling_summary or ""
+    stamp, separator, content = stored.partition("\n")
+    summary = (
+        content
+        if separator
+        and stamp.startswith("grant-snapshot-v2:")
+        and _still_visible(
+            stamp.removeprefix("grant-snapshot-v2:"), json.loads(history_scope)
+        )
+        else None
+    )
     keep = limits.COMPACTION_KEEP_MESSAGES
 
     estimated = limits.estimate_tokens(summary or "") + sum(
@@ -190,7 +238,7 @@ async def compact_if_needed(
     recent = transcript[-keep:] if keep else []
 
     new_summary = await summarize(summary, older)
-    session.rolling_summary = new_summary
+    session.rolling_summary = prefix + new_summary
     session.last_seen_at = utc_now()
     db.add(session)
     db.commit()
