@@ -60,6 +60,9 @@ def snapshot(args):
         raise SystemExit("Serving configuration differs from candidate render")
     return {
         "gateway": gateway_rev,
+        "gateway_image": next(
+            c["image"] for c in gateway["containers"] if c["name"] == "agentgateway"
+        ),
         "receiver": receiver_rev,
         "config": config,
         "image": container["image"],
