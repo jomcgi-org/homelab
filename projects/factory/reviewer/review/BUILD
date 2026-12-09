@@ -145,6 +145,7 @@ go_test(
         "//projects/factory/reviewer/metrics",
         "//projects/factory/reviewer/reviewsim",
         "@com_github_bazelbuild_buildtools//build",
+        "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_opentelemetry_go_otel//:otel",
         "@io_opentelemetry_go_otel_sdk//trace",
