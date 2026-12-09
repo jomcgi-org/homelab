@@ -297,7 +297,7 @@ def test_summary_without_transcript_bypasses_opening_cache(world, client, monkey
     session_id = _open(client, world, "dm")
     session = world.session.get(ChatSession, session_id)
     summary = "The party met the bard."
-    session.rolling_summary = 'grant-snapshot-v2:[2,"dm",{}]\n' + summary
+    session.rolling_summary = 'grant-snapshot-v2:[3,"dm",{}]\n' + summary
     world.session.commit()
     assert _message(client, world, "dm", session_id, question).status_code == 200
     assert len(captured) == 2
@@ -345,14 +345,18 @@ def test_opening_turn_ignores_legacy_cache_entry(world, client, monkeypatch):
 )
 @pytest.mark.parametrize(
     "source",
-    ["full_a", "global", "partial_a"],
-    ids=["grant-deleted", "made-private", "global-custom-reveal"],
+    ["full_a", "global", "partial_a", "dm_last_grant"],
+    ids=["grant-deleted", "made-private", "global-custom-reveal", "dm-last-grant"],
 )
 def test_retract_after_turn_hides_history_summary_and_cached_reply(
     world, client, monkeypatch, compact, source
 ):
     captured = []
-    entity = world.rows[source]
+    role = "dm" if source == "dm_last_grant" else "player_a"
+    entity = world.rows["full_a" if source == "dm_last_grant" else source]
+    if source == "dm_last_grant":
+        entity.created_in_session = None
+        world.session.commit()
     if source == "partial_a":
         entity.is_global = True
         grant = world.session.exec(
@@ -361,10 +365,12 @@ def test_retract_after_turn_hides_history_summary_and_cached_reply(
         grant.revealed_details = {"custom rumour": "CANARY-FULL-A"}
         world.session.commit()
 
-        async def retrieve_custom(session, query, *, scope):
+    if source in ("partial_a", "dm_last_grant"):
+
+        async def retrieve_entity(session, query, *, scope):
             return [retrieval._resolve_entity(session, scope, entity.id, 0.0)]
 
-        monkeypatch.setattr(retrieval, "retrieve", retrieve_custom)
+        monkeypatch.setattr(retrieval, "retrieve", retrieve_entity)
     else:
         passage = RetrievedPassage(
             entity.id, entity.name, "CANARY-FULL-A", "entity", 1.0
@@ -373,8 +379,8 @@ def test_retract_after_turn_hides_history_summary_and_cached_reply(
     monkeypatch.setattr(
         inference, "stream_chat", _fake_stream(captured, "CANARY-FULL-A")
     )
-    session_id = _open(client, world, "player_a")
-    send = lambda message: _message(client, world, "player_a", session_id, message)
+    session_id = _open(client, world, role)
+    send = lambda message: _message(client, world, role, session_id, message)
     monkeypatch.setattr(router_module.limits, "COMPACTION_KEEP_MESSAGES", 0)
     monkeypatch.setattr(router_module.limits, "should_compact", lambda _: compact)
     summarize = AsyncMock(return_value="CANARY-SUMMARY")
@@ -384,7 +390,7 @@ def test_retract_after_turn_hides_history_summary_and_cached_reply(
     monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
     send("continue")
     assert ("CANARY-SUMMARY" if compact else "CANARY-FULL-A") in str(captured[-1])
-    assert "CANARY-FULL-A" in _transcript(client, world, "player_a", session_id).text
+    assert "CANARY-FULL-A" in _transcript(client, world, role, session_id).text
 
     if source == "global":
         entity.is_global = False
@@ -395,7 +401,7 @@ def test_retract_after_turn_hides_history_summary_and_cached_reply(
         world.session.delete(grant)
     world.session.commit()
 
-    assert _transcript(client, world, "player_a", session_id).json()["messages"] == []
+    assert _transcript(client, world, role, session_id).json()["messages"] == []
     send("continue")
     assert len(captured) == 3
     assert "CANARY" not in str(captured[-1])
@@ -490,6 +496,20 @@ def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
     ):
         assert _message(client, world, role, session_id, "goblins?").status_code == 200
         assert len(captured) == expected_calls
+
+    replay = _transcript(client, world, "dm", fresh_dm_session).json()["messages"]
+    assert [(m["role"], m["content"]) for m in replay] == [
+        ("user", "goblins?"),
+        ("assistant", _FAKE_REPLY),
+    ]
+    assert [note["id"] for note in replay[1]["touched"]] == ["chunk-a"]
+    _message(client, world, "dm", fresh_dm_session, "tell me more")
+    assert len(captured) == 4
+    assert [(m["role"], m["content"]) for m in captured[-1][-3:]] == [
+        ("user", "goblins?"),
+        ("assistant", _FAKE_REPLY),
+        ("user", "tell me more"),
+    ]
 
 
 # ---------------------------------------------------------------------------
