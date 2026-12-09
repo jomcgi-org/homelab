@@ -2,4 +2,4 @@ apiVersion: v2
 name: argocd-healer
 description: Bounded healer for stuck Argo CD syncs (docs/runbooks/argocd-outofsync.md, Healer)
 type: application
-version: 0.2.30
+version: 0.3.7
