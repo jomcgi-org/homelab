@@ -316,11 +316,11 @@ func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, bu
 	if err != nil {
 		return err
 	}
-	if err = e.guard(ctx); err != nil {
-		return err
-	}
 	*budget = *budget - 1
 	if id == "" {
+		if err := e.BeginStatusRead(ctx, "guard-recovery/"+request+"/create"); err != nil {
+			return err
+		}
 		session, err := e.sessions.CreateSession(ctx, agent, request)
 		if err != nil {
 			return err
@@ -332,9 +332,9 @@ func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, bu
 		if err := e.TrackGuardSession(ctx, request, agent, id, true); err != nil {
 			return err
 		}
-		if err := e.guard(ctx); err != nil {
-			return err
-		}
+	}
+	if err := e.BeginStatusRead(ctx, "guard-recovery/"+request+"/delete"); err != nil {
+		return err
 	}
 	deleted, err := e.sessions.DeleteSession(ctx, id)
 	if err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {

@@ -90,6 +90,18 @@ def test_receiver_cutover(tmp_path):
         owner["discord_configs"][0]["webhook_url_file"]
         == "/etc/alertmanager/delivery-owner/webhook-url"
     )
+    pod = deployment(desired, "alertmanager")["spec"]["template"]["spec"]
+    container = next(c for c in pod["containers"] if c["name"] == "alertmanager")
+    mount = next(
+        m
+        for m in container["volumeMounts"]
+        if m["mountPath"] == "/etc/alertmanager/delivery-owner"
+    )
+    secret = next(v["secret"] for v in pod["volumes"] if v["name"] == mount["name"])
+    assert secret["secretName"] == "alertmanager-discord"
+    assert {"key": "delivery-owner-webhook-url", "path": "webhook-url"} in secret[
+        "items"
+    ]
     discord = next(r for r in config["receivers"] if r["name"] == "discord")
     assert set(discord) == {"name", "discord_configs"}
     (destination,) = discord["discord_configs"]

@@ -360,8 +360,17 @@ def test_stage_discovery_emits_only_isolated_resources():
     assert policy["spec"] == shared[2]["spec"]
 
 
-@pytest.mark.parametrize("retained", [False, True])
-def test_canary_checks_github_after_successful_delete(tmp_path, retained):
+@pytest.mark.parametrize(
+    ("phase", "retained"),
+    [
+        ("full", False),
+        ("full", True),
+        ("publish", False),
+        ("cleanup", False),
+        ("cleanup", True),
+    ],
+)
+def test_canary_checks_github_after_successful_delete(tmp_path, phase, retained):
     git = tmp_path / "git"
     git.write_text(
         """#!/bin/sh
@@ -386,11 +395,17 @@ esac
             PATH=f"{tmp_path}:{os.environ['PATH']}",
             RETAINED="yes" if retained else "no",
             DELETE_MARKER=str(tmp_path / "deleted"),
-            FACTORY_PUSH_PROBE_ID="",
+            FACTORY_PUSH_PHASE=phase,
+            FACTORY_PUSH_PARENT="a" * 40,
+            FACTORY_PUSH_PROBE_ID="b" * 32,
         ),
         capture_output=True,
         text=True,
     )
+    if phase == "publish":
+        assert result.returncode == 0 and "Published test-tip" in result.stdout
+        assert not (tmp_path / "deleted").exists()
+        return
     assert (tmp_path / "deleted").exists(), result.stderr
     assert result.returncode == int(retained)
     assert ("Verified guarded push" in result.stdout) == (not retained)
