@@ -313,16 +313,41 @@ func (e *Engine) SetGuardRef(ctx context.Context, request, revision, expected st
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var key string
-		return tx.QueryRowContext(ctx, "UPDATE factory_private.guard_probe_cleanup SET revision=$3,expected_tip=$4 WHERE request_id=$1 AND caller=$2 RETURNING request_id", request, identity.Key(), revision, expected).Scan(&key)
+		return tx.QueryRowContext(ctx, "UPDATE factory_private.guard_probe_cleanup SET revision=COALESCE(NULLIF($3,''),revision),expected_tip=$4 WHERE request_id=$1 AND caller=$2 RETURNING request_id", request, identity.Key(), revision, expected).Scan(&key)
+	})
+}
+
+type GuardCleanup struct {
+	Agent                                        kagent.AgentRef
+	Session, Request, Revision, Expected, TaskID string
+	Attempt                                      int
+}
+type GuardProgress struct {
+	TaskID      string
+	Retry, Done bool
+}
+
+// CheckGuardCleanup gates a new verification on completion of earlier
+// cleanup for the same deployed revision, including session deletion.
+func (e *Engine) CheckGuardCleanup(ctx context.Context, revision string) error {
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM factory_private.guard_probe_cleanup WHERE revision=$1)", revision).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return errors.New("prior guarded push cleanup is pending for the deployed revision")
+		}
+		return nil
 	})
 }
 
 func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, budget *int) error {
-	var request, id, revision, expected string
+	var request, id, revision, expected, taskID string
 	var attempt int
 	var agent kagent.AgentRef
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET cleanup_attempt=cleanup_attempt+1,retry_at=now()+interval '3 minutes' WHERE request_id=(SELECT request_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING request_id,namespace,agent,session_id,revision,expected_tip,cleanup_attempt`, caller).Scan(&request, &agent.Namespace, &agent.Name, &id, &revision, &expected, &attempt)
+		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET retry_at=now()+interval '3 minutes' WHERE request_id=(SELECT request_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING request_id,namespace,agent,session_id,revision,expected_tip,cleanup_attempt,task_id`, caller).Scan(&request, &agent.Namespace, &agent.Name, &id, &revision, &expected, &attempt, &taskID)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -347,12 +372,22 @@ func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, bu
 			return err
 		}
 	}
-	if revision != "" {
+	if expected != "" {
 		if e.RecoverGuardRef == nil {
 			return errors.New("guard ref cleanup unavailable")
 		}
-		if err := e.RecoverGuardRef(ctx, agent, id, request, revision, expected, attempt); err != nil {
+		progress, err := e.RecoverGuardRef(ctx, GuardCleanup{Agent: agent, Session: id, Request: request, Revision: revision, Expected: expected, Attempt: attempt, TaskID: taskID})
+		if err != nil {
 			return err
+		}
+		if !progress.Done {
+			return e.w.Tx(ctx, func(tx *sql.Tx) error {
+				if progress.Retry {
+					attempt++
+				}
+				_, err := tx.ExecContext(ctx, "UPDATE factory_private.guard_probe_cleanup SET task_id=$3,cleanup_attempt=$4 WHERE request_id=$1 AND caller=$2", request, caller, progress.TaskID, attempt)
+				return err
+			})
 		}
 		if err := e.SetGuardRef(ctx, request, "", ""); err != nil {
 			return err

@@ -241,3 +241,46 @@ func TestMalformedPublishReceiptStillCleansRef(t *testing.T) {
 		t.Fatalf("err=%v pending=%t cleaned=%t", err, pending, p.cleaned)
 	}
 }
+
+type activeGuardCleanup struct {
+	sends, polls, reads int
+	guardGitHub
+}
+
+func (p *activeGuardCleanup) Send(_ context.Context, _ kagent.AgentRef, m kagent.Message) (*kagent.Task, error) {
+	p.sends++
+	return &kagent.Task{ID: "cleanup-task", ContextID: m.ContextID}, nil
+}
+
+func (p *activeGuardCleanup) GetTask(_ context.Context, _ kagent.AgentRef, id string) (*kagent.Task, error) {
+	p.polls++
+	task := &kagent.Task{ID: id, ContextID: "session"}
+	if p.polls == 2 {
+		task.Status.State = kagent.StateCompleted
+	}
+	return task, nil
+}
+
+func (p *activeGuardCleanup) BranchHead(context.Context, string, string) (string, error) {
+	p.reads++
+	return "", github.ErrNotFound
+}
+
+func TestRecoveryAdvancesActiveTaskAcrossSweeps(t *testing.T) {
+	p := new(activeGuardCleanup)
+	c := dispatch.GuardCleanup{Request: "guard-test", Session: "session", Attempt: 1}
+	begin := func(context.Context, string) error { return nil }
+	for sweep := 1; sweep <= 3; sweep++ {
+		progress, err := advanceGuardCleanup(context.Background(), c, "https://receiver.example", p, p, begin)
+		if err != nil || p.sends != 1 || p.polls != sweep-1 {
+			t.Fatalf("sweep %d: sends=%d polls=%d error=%v", sweep, p.sends, p.polls, err)
+		}
+		if sweep < 3 && (progress.TaskID != "cleanup-task" || progress.Done || p.reads != 0) {
+			t.Fatalf("active cleanup advanced: %+v", progress)
+		}
+		if sweep == 3 && (!progress.Done || p.reads != 1) {
+			t.Fatalf("missing GitHub confirmation: %+v", progress)
+		}
+		c.TaskID = progress.TaskID
+	}
+}
