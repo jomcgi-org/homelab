@@ -188,3 +188,14 @@ filegroup(
         "//projects/factory/reviewer/specs:__pkg__",
     ],
 )
+
+# Standalone so the deadline stress check never runs the integration TestMain.
+go_test(
+    name = "admission_deadline_test",
+    srcs = ["admission_deadline_test.go"],
+    embed = [":dispatch"],
+    deps = [
+        "//projects/factory/connector/itsaplan",
+        "//projects/factory/connector/store",
+    ],
+)  # keep

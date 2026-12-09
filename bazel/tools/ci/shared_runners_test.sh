@@ -100,6 +100,16 @@ if [[ "$*" == 'test --config=ci //projects/factory/connector/dispatch/internal/a
     for ((i=0; i<count; i++)); do echo '--- PASS: TestAdmissionReadDeadlines (0.01s)'; done >"bazel-testlogs/$log"
     exit 0
 fi
+if [[ "$*" == 'test --config=ci //projects/factory/connector/dispatch:admission_deadline_test --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --flaky_test_attempts=1 --test_output=errors --remote_download_regex='* ]]; then
+    log=projects/factory/connector/dispatch/admission_deadline_test/test.log
+    download=${!#}
+    [[ "$log" =~ ${download#*=} ]]
+    mkdir -p "bazel-testlogs/${log%/*}"
+    count=200
+    if [[ "${SHORT_TEST:-}" == TestTraversalRefreshesReadDeadlines ]]; then count=199; fi
+    for ((i=0; i<count; i++)); do echo '--- PASS: TestTraversalRefreshesReadDeadlines (0.01s)'; done >"bazel-testlogs/$log"
+    exit 0
+fi
 if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $* " == *' --test_arg=-test.count=200 '* ]]; then
     echo dispatch-repeat >>"$LOG"
     if [[ "${REPEAT_STATUS:-0}" != 0 ]]; then exit "$REPEAT_STATUS"; fi
@@ -116,7 +126,7 @@ if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $
     if [[ -n "${download:-}" && "$log" =~ $download ]]; then
         mkdir -p "bazel-testlogs/${log%/*}"
         {
-            for name in TestTraversalRefreshesReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+            for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
                 [[ "$name" =~ $selector && -n "$selector" ]] || continue
                 count=200
                 if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
