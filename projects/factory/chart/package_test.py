@@ -65,6 +65,22 @@ def test_application_keeps_git_values_until_a_compatible_release_exists() -> Non
     assert _DEPLOY.is_file()
 
 
+def test_readme_model_choice_matches_homelab_roles() -> None:
+    readme = Path(os.environ.get("ROOT_README", _CHART.parents[2] / "README.md"))
+    (row,) = (
+        line
+        for line in readme.read_text().splitlines()
+        if line.startswith("| Model choice |")
+    )
+    agents = yaml.safe_load(_DEPLOY.read_text())["agents"]
+    planner = agents["planner"]
+    assert f"reviewer on `{agents['reviewer']['model']}`" in row
+    assert (
+        f"scheduled planner on {planner['harness'].title()} with `{planner['model']}`"
+        in row
+    )
+
+
 def _render(chart: Path, values: Path, *overrides: str) -> str:
     app = yaml.safe_load(_APPLICATION.read_text())
     helm = app["spec"]["sources"][0]["helm"]

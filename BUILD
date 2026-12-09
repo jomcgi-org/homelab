@@ -159,3 +159,8 @@ exports_files(
         "//bazel/tools/format/document_bundles:__pkg__",
     ],
 )
+
+exports_files(
+    ["README.md"],
+    visibility = ["//projects/factory/chart:__pkg__"],
+)

@@ -105,6 +105,7 @@ py_test(
         "testdata/activation.rendered.txt",
         ":chart",
         ":chart.package",
+        "//:README.md",
         "//projects/factory/deploy:application.yaml",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
@@ -113,6 +114,7 @@ py_test(
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
