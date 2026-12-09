@@ -45,3 +45,7 @@ spec:
             - port: "443"
               protocol: TCP
     {{- end }}
+    {{- if .Values.delegatedIdentities }}
+    - toEntities:
+        - kube-apiserver
+    {{- end }}

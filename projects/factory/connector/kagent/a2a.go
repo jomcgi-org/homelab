@@ -179,10 +179,11 @@ func (t *Task) HasMessage(id string) bool {
 	return false
 }
 
-// TokenSource reads the projected ServiceAccount token, re-reading the file
-// as the kubelet rotates it.
+// TokenSource reads the projected ServiceAccount token from Path (re-reading as
+// the kubelet rotates it) or fetches a dynamically minted token via Fetch.
 type TokenSource struct {
-	Path string
+	Path  string
+	Fetch func() (string, error)
 
 	mu      sync.Mutex
 	token   string
@@ -192,6 +193,17 @@ type TokenSource struct {
 
 // Token returns the current bearer token.
 func (s *TokenSource) Token() (string, error) {
+	if s.Fetch != nil {
+		tok, err := s.Fetch()
+		if err != nil {
+			return "", fmt.Errorf("kagent: fetch token: %w", err)
+		}
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			return "", fmt.Errorf("kagent: fetch token: empty token")
+		}
+		return tok, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	refresh := s.refresh

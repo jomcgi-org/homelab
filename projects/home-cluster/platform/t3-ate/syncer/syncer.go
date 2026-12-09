@@ -165,6 +165,9 @@ func (s *Syncer) reconcileExistingThreads(
 			continue
 		}
 
+		prevAtespace, prevLabel, prevTitleState, titleManaged := acp.ParseManagedActorTitle(th.Title)
+		isManaged := titleManaged && prevAtespace == atespace
+
 		var desiredState, desiredTitle string
 		if actor, exists := actorsByRef[atespace+"/"+actorName]; exists {
 			desiredState = strings.ToUpper(strings.TrimSpace(actor.State))
@@ -174,17 +177,18 @@ func (s *Syncer) reconcileExistingThreads(
 			desiredTitle = acp.FormatActorSessionTitle(actor)
 		} else {
 			desiredState = acp.ActorStateDeleted
-			desiredTitle = acp.FormatActorSessionTitle(protocol.ActorSummary{
+			deletedActor := protocol.ActorSummary{
 				ActorInfo: protocol.ActorInfo{
 					Atespace: atespace,
 					Name:     actorName,
 					State:    acp.ActorStateDeleted,
 				},
-			})
+			}
+			if isManaged && prevLabel != "" {
+				deletedActor.SessionName = prevLabel
+			}
+			desiredTitle = acp.FormatActorSessionTitle(deletedActor)
 		}
-
-		prevAtespace, _, prevTitleState, titleManaged := acp.ParseManagedActorTitle(th.Title)
-		isManaged := titleManaged && prevAtespace == atespace
 
 		s.mu.Lock()
 		prevKnownState, hasKnownState := s.lastState[th.ID]

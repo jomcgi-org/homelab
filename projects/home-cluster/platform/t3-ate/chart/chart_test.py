@@ -269,3 +269,83 @@ def test_ghcr_pull_secret_and_admission_allowlist() -> None:
     allow_cm = _one(admission_docs, "ConfigMap", "onepassword-allowed-items")
     allowed = allow_cm["data"]["t3-ate"].splitlines()
     assert item_path in allowed
+
+
+def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> None:
+    # Default render (empty delegatedIdentities) emits no RBAC or kube-apiserver egress.
+    default_docs = _render()
+    assert not [d for d in default_docs if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")]
+
+    # Deploy values enable strictly scoped TokenRequest RBAC for the 3 factory callers.
+    docs = _render(use_deploy_values=True)
+    assert not [d for d in docs if d["kind"] in ("ClusterRole", "ClusterRoleBinding")]
+
+    roles = {d["metadata"]["namespace"]: d for d in docs if d["kind"] == "Role"}
+    assert set(roles) == {"factory", "factory-discord"}
+    assert roles["factory"]["metadata"]["name"] == "t3-ate-bridge-token-minter"
+    assert roles["factory"]["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["serviceaccounts/token"],
+            "verbs": ["create"],
+            "resourceNames": ["factory-connector", "factory-reviewer"],
+        }
+    ]
+    assert roles["factory-discord"]["metadata"]["name"] == "t3-ate-bridge-token-minter"
+    assert roles["factory-discord"]["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["serviceaccounts/token"],
+            "verbs": ["create"],
+            "resourceNames": ["discord-bridge"],
+        }
+    ]
+
+    bindings = {d["metadata"]["namespace"]: d for d in docs if d["kind"] == "RoleBinding"}
+    assert set(bindings) == {"factory", "factory-discord"}
+    for ns, rb in bindings.items():
+        assert rb["metadata"]["name"] == "t3-ate-bridge-token-minter"
+        assert rb["roleRef"] == {
+            "apiGroup": "rbac.authorization.k8s.io",
+            "kind": "Role",
+            "name": "t3-ate-bridge-token-minter",
+        }
+        assert rb["subjects"] == [
+            {
+                "kind": "ServiceAccount",
+                "name": "t3-ate-bridge",
+                "namespace": "t3-ate",
+            }
+        ]
+
+    deploy = _one(docs, "Deployment", "t3-ate-bridge")
+    pod = deploy["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    (container,) = pod["containers"]
+    for expected in (
+        "--kagent-token-audience=kagent-invocation",
+        "--kube-api-url=https://kubernetes.default.svc:443",
+        "--kube-token-file=/var/run/secrets/kube-api/token",
+        "--kube-ca-file=/var/run/secrets/kube-api/ca.crt",
+    ):
+        assert expected in container["args"]
+
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert "kube-api-access" in volumes
+    assert volumes["kube-api-access"]["projected"]["sources"] == [
+        {"serviceAccountToken": {"expirationSeconds": 3600, "path": "token"}},
+        {
+            "configMap": {
+                "name": "kube-root-ca.crt",
+                "items": [{"key": "ca.crt", "path": "ca.crt"}],
+            }
+        },
+    ]
+
+    cnp = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+    assert {"toEntities": ["kube-apiserver"]} in cnp["egress"]
+
+    cm = _one(docs, "ConfigMap", "t3-ate-bridge")
+    cfg = json.loads(cm["data"]["config.json"])
+    assert len(cfg["delegatedIdentities"]) == 3
+

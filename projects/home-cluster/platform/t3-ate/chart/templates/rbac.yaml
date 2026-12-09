@@ -1,0 +1,47 @@
+{{- if .Values.delegatedIdentities }}
+{{- $byNamespace := dict }}
+{{- range .Values.delegatedIdentities }}
+{{- $ns := .namespace }}
+{{- $sa := .serviceAccount }}
+{{- $list := index $byNamespace $ns | default list }}
+{{- if not (has $sa $list) }}
+{{- $list = append $list $sa }}
+{{- end }}
+{{- $_ := set $byNamespace $ns $list }}
+{{- end }}
+{{- range $ns := (keys $byNamespace | sortAlpha) }}
+{{- $sas := index $byNamespace $ns | sortAlpha }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "t3-ate.fullname" $ }}-token-minter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "t3-ate.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+    resourceNames:
+      {{- range $sas }}
+      - {{ . | quote }}
+      {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "t3-ate.fullname" $ }}-token-minter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "t3-ate.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "t3-ate.fullname" $ }}-token-minter
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "t3-ate.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

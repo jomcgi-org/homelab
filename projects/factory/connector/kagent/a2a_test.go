@@ -619,3 +619,30 @@ func TestPinPromptSessionDeletedRequestID(t *testing.T) {
 		}
 	})
 }
+
+func TestTokenSourceFetch(t *testing.T) {
+	calls := 0
+	src := &TokenSource{
+		Fetch: func() (string, error) {
+			calls++
+			return fmt.Sprintf("  minted-%d\n", calls), nil
+		},
+	}
+	tok1, err := src.Token()
+	if err != nil || tok1 != "minted-1" {
+		t.Fatalf("Token() #1 = (%q, %v), want (minted-1, nil)", tok1, err)
+	}
+	tok2, err := src.freshToken()
+	if err != nil || tok2 != "minted-2" {
+		t.Fatalf("freshToken() = (%q, %v), want (minted-2, nil)", tok2, err)
+	}
+
+	emptySrc := &TokenSource{Fetch: func() (string, error) { return "   ", nil }}
+	if _, err := emptySrc.Token(); err == nil {
+		t.Fatal("expected error for empty fetched token")
+	}
+	errSrc := &TokenSource{Fetch: func() (string, error) { return "", errors.New("boom") }}
+	if _, err := errSrc.Token(); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v, want wrapped boom", err)
+	}
+}

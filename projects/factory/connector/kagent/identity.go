@@ -109,6 +109,17 @@ func tokenForContext(ctx context.Context, source *TokenSource) (string, error) {
 }
 
 func (s *TokenSource) freshToken() (string, error) {
+	if s.Fetch != nil {
+		tok, err := s.Fetch()
+		if err != nil {
+			return "", err
+		}
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			return "", fmt.Errorf("empty token")
+		}
+		return tok, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := os.ReadFile(s.Path)

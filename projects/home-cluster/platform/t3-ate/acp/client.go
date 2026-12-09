@@ -30,6 +30,7 @@ type BridgeClient interface {
 	GetThread(ctx context.Context, sessionID string) (*protocol.ThreadDetail, error)
 	GetHistory(ctx context.Context, sessionID string) (*protocol.HistoryResponse, error)
 	RunTurn(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error
+	WatchThread(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error
 	CancelTurn(ctx context.Context, sessionID, taskID string) (*protocol.ActionResponse, error)
 	SuspendThread(ctx context.Context, sessionID, mode string) (*protocol.ActionResponse, error)
 	RevertThread(ctx context.Context, sessionID string) (*protocol.ActionResponse, error)
@@ -333,6 +334,32 @@ func (c *HTTPClient) GetHistory(ctx context.Context, sessionID string) (*protoco
 func (c *HTTPClient) RunTurn(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
 	path := "/v1/threads/" + url.PathEscape(sessionID) + "/turns"
 	httpReq, err := c.newRequest(ctx, http.MethodPost, path, req)
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Accept", "text/event-stream")
+	httpReq.Header.Set("Cache-Control", "no-cache")
+
+	resp, err := c.streamHTTP.Do(httpReq)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return decodeBridgeError(resp)
+	}
+
+	return readSSEStream(ctx, resp.Body, onEvent)
+}
+
+// WatchThread streams SSE TurnEvent frames from GET /v1/threads/{sessionId}/watch.
+func (c *HTTPClient) WatchThread(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error {
+	path := "/v1/threads/" + url.PathEscape(sessionID) + "/watch"
+	httpReq, err := c.newRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}

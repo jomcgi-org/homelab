@@ -494,3 +494,68 @@ func TestT3RPCClientThreadManagementRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected commands dispatched: %+v", seenCommands)
 	}
 }
+
+func TestSyncerSessionNameUpgradeAndPreservationOnDelete(t *testing.T) {
+	const (
+		projectID  = "proj-factory"
+		instanceID = "acpRegistry_ate"
+	)
+
+	mgr := newFakeThreadManager(projectID, instanceID)
+	actorID := "actor:factory-r-homelab/session-01a25b01-1111-7000-8000-000000000001"
+	tid := fakeImportedThreadID(instanceID, actorID)
+	mgr.threads[tid] = &ThreadShell{
+		ID:        tid,
+		ProjectID: projectID,
+		Title:     "🟢 factory-r-homelab · session-01a25b01 (RUNNING)",
+	}
+
+	bridge := &stubBridge{
+		actors: []protocol.ActorSummary{
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace: "factory-r-homelab",
+					Name:     "session-01a25b01-1111-7000-8000-000000000001",
+					State:    "RUNNING",
+				},
+				SessionName: "PR #99: migrate ingress",
+			},
+		},
+	}
+
+	s, err := New(Config{
+		Bridge:           bridge,
+		Importer:         mgr,
+		ProjectID:        projectID,
+		InstanceID:       instanceID,
+		IncludeCrashed:   true,
+		IncludeSuspended: 10,
+		SyncTitles:       true,
+		SyncSettled:      true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Pass 1: upgrades UUID title to human-readable SessionName.
+	if _, err := s.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("SyncOnce pass 1: %v", err)
+	}
+	wantUpgraded := "🟢 factory-r-homelab · PR #99: migrate ingress (RUNNING)"
+	if got := mgr.threads[tid].Title; got != wantUpgraded {
+		t.Fatalf("pass 1 title = %q, want %q", got, wantUpgraded)
+	}
+
+	// Pass 2: actor disappears -> keeps human-readable SessionName in DELETED title and settles.
+	bridge.actors = nil
+	if _, err := s.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("SyncOnce pass 2: %v", err)
+	}
+	wantDeleted := "⚫ factory-r-homelab · PR #99: migrate ingress (DELETED)"
+	if got := mgr.threads[tid].Title; got != wantDeleted {
+		t.Fatalf("pass 2 title = %q, want %q", got, wantDeleted)
+	}
+	if got := mgr.threads[tid].SettledOverride; got == nil || *got != "settled" {
+		t.Fatalf("pass 2 expected settled, got %v", got)
+	}
+}

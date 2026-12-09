@@ -32,10 +32,23 @@ type ServerConfig struct {
 }
 
 type activeTurnState struct {
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	taskID    string
-	cancelled bool
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	taskID        string
+	cancelled     bool
+	readOnlyWatch bool
+}
+
+func (a *activeTurnState) setReadOnlyWatch(v bool) {
+	a.mu.Lock()
+	a.readOnlyWatch = v
+	a.mu.Unlock()
+}
+
+func (a *activeTurnState) isReadOnlyWatch() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.readOnlyWatch
 }
 
 func (a *activeTurnState) setTaskID(id string) {
@@ -458,6 +471,23 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 			Content:       TextContent{Type: "text", Text: formatActorSessionOverview(detail)},
 			Meta:          map[string]any{"isReplay": true},
 		})
+		if detail != nil && detail.Interactive && detail.SessionID != "" {
+			if history, histErr := s.bridge.GetHistory(ctx, detail.SessionID); histErr == nil && history != nil {
+				for _, msg := range history.Messages {
+					chunkType := UpdateAgentMessageChunk
+					if strings.EqualFold(msg.Role, "user") {
+						chunkType = UpdateUserMessageChunk
+					}
+					s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+						SessionUpdate: chunkType,
+						Content:       TextContent{Type: "text", Text: msg.Text},
+						Meta:          map[string]any{"isReplay": true},
+					})
+				}
+			} else if histErr != nil {
+				fmt.Fprintf(s.errOut, "t3-ate-acp: load history for actor %s/%s (session %s): %v\n", atespace, actorName, detail.SessionID, histErr)
+			}
+		}
 	} else if kagentID != "" {
 		history, err := s.bridge.GetHistory(ctx, kagentID)
 		if err != nil {
@@ -720,10 +750,30 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		return
 	}
 
+	executeAction := func(action actorPromptAction) {
+		switch action.kind {
+		case actorActionReply:
+			s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+				SessionUpdate: UpdateAgentMessageChunk,
+				Content:       TextContent{Type: "text", Text: action.reply},
+			})
+			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+		case actorActionWatch:
+			turnState.setReadOnlyWatch(true)
+			s.streamTurnEvents(turnCtx, params.SessionID, action.kagentSessionID, turnState, true, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
+				return s.bridge.WatchThread(turnCtx, action.kagentSessionID, onEvent)
+			})
+		case actorActionSendTurn:
+			s.streamTurnEvents(turnCtx, params.SessionID, action.kagentSessionID, turnState, false, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
+				return s.bridge.RunTurn(turnCtx, action.kagentSessionID, action.turnReq, onEvent)
+			})
+		}
+	}
+
 	// Built-in /ate-* slash commands run directly without materializing a session.
 	if len(turnReq.Images) == 0 {
 		if cmd, args, ok := parseSlashCommand(turnReq.Text); ok {
-			reply, cmdErr := s.handleSlashCommand(turnCtx, params.SessionID, cmd, args)
+			action, cmdErr := s.planSlashCommand(turnCtx, params.SessionID, turnReq.MessageID, cmd, args)
 			if cmdErr != nil {
 				if turnState.isCancelled() || errors.Is(cmdErr, context.Canceled) {
 					respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
@@ -732,18 +782,16 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 				respondError(ErrCodeServerError, cmdErr.Error())
 				return
 			}
-			s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
-				SessionUpdate: UpdateAgentMessageChunk,
-				Content:       TextContent{Type: "text", Text: reply},
-			})
-			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+			executeAction(action)
 			return
 		}
 	}
 
-	// Imported factory Substrate actor sessions run in monitor/control mode.
+	// Imported factory Substrate actor sessions support interactive kagent
+	// steering, live watch, history, and restart when backed by a delegated
+	// identity, with automatic monitor/control fallback otherwise.
 	if atespace, actorName, isActor := s.sessionActorRef(params.SessionID); isActor {
-		reply, actorErr := s.handleActorPrompt(turnCtx, atespace, actorName, turnReq.Text)
+		action, actorErr := s.planActorPrompt(turnCtx, params.SessionID, atespace, actorName, turnReq)
 		if actorErr != nil {
 			if turnState.isCancelled() || errors.Is(actorErr, context.Canceled) {
 				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
@@ -752,11 +800,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 			respondError(ErrCodeServerError, actorErr.Error())
 			return
 		}
-		s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
-			SessionUpdate: UpdateAgentMessageChunk,
-			Content:       TextContent{Type: "text", Text: reply},
-		})
-		respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+		executeAction(action)
 		return
 	}
 
@@ -802,6 +846,21 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		}
 	}
 
+	s.streamTurnEvents(turnCtx, params.SessionID, kagentID, turnState, false, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
+		return s.bridge.RunTurn(turnCtx, kagentID, turnReq, onEvent)
+	})
+}
+
+func (s *Server) streamTurnEvents(
+	_ context.Context,
+	acpSessionID string,
+	kagentSessionID string,
+	turnState *activeTurnState,
+	isWatch bool,
+	respondResult func(SessionPromptResult),
+	respondError func(int, string),
+	streamFn func(onEvent func(protocol.TurnEvent) error) error,
+) {
 	openTools := make(map[string]bool)
 	var openOrder []string
 	var (
@@ -811,7 +870,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		toolSeq    int
 	)
 
-	runErr := s.bridge.RunTurn(turnCtx, kagentID, turnReq, func(ev protocol.TurnEvent) error {
+	runErr := streamFn(func(ev protocol.TurnEvent) error {
 		if ev.TaskID != "" {
 			turnState.setTaskID(ev.TaskID)
 		}
@@ -822,21 +881,21 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		case protocol.EventPhase:
 			msg := formatPhaseMessage(ev.Phase, ev.Detail)
 			if msg != "" {
-				s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+				s.emitSessionUpdate(acpSessionID, MessageChunkUpdate{
 					SessionUpdate: UpdateAgentThoughtChunk,
 					Content:       TextContent{Type: "text", Text: msg},
 				})
 			}
 		case protocol.EventThought:
 			if ev.Text != "" {
-				s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+				s.emitSessionUpdate(acpSessionID, MessageChunkUpdate{
 					SessionUpdate: UpdateAgentThoughtChunk,
 					Content:       TextContent{Type: "text", Text: ev.Text},
 				})
 			}
 		case protocol.EventText:
 			if ev.Text != "" {
-				s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+				s.emitSessionUpdate(acpSessionID, MessageChunkUpdate{
 					SessionUpdate: UpdateAgentMessageChunk,
 					Content:       TextContent{Type: "text", Text: ev.Text},
 				})
@@ -859,7 +918,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 			if title == "" {
 				title = "tool"
 			}
-			s.emitSessionUpdate(params.SessionID, ToolCallUpdate{
+			s.emitSessionUpdate(acpSessionID, ToolCallUpdate{
 				SessionUpdate: UpdateToolCall,
 				ToolCallID:    toolID,
 				Title:         title,
@@ -883,9 +942,9 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 				RawOutput:     ev.ToolOutput,
 				Content:       formatToolOutputContent(ev.ToolOutput),
 			}
-			s.emitSessionUpdate(params.SessionID, update)
+			s.emitSessionUpdate(acpSessionID, update)
 		case protocol.EventUsage:
-			s.emitSessionUpdate(params.SessionID, UsageUpdate{
+			s.emitSessionUpdate(acpSessionID, UsageUpdate{
 				SessionUpdate: UpdateUsageUpdate,
 				Used:          ev.InputTokens + ev.OutputTokens,
 				Meta: map[string]any{
@@ -920,7 +979,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 			if !openTools[id] {
 				continue
 			}
-			s.emitSessionUpdate(params.SessionID, ToolCallStatusUpdate{
+			s.emitSessionUpdate(acpSessionID, ToolCallStatusUpdate{
 				SessionUpdate: UpdateToolCallUpdate,
 				ToolCallID:    id,
 				Status:        settleStatus,
@@ -933,6 +992,33 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		return
 	}
 	if runErr != nil {
+		if isWatch {
+			var bErr *BridgeError
+			if errors.As(runErr, &bErr) {
+				switch bErr.StatusCode {
+				case http.StatusConflict:
+					s.emitSessionUpdate(acpSessionID, MessageChunkUpdate{
+						SessionUpdate: UpdateAgentMessageChunk,
+						Content: TextContent{
+							Type: "text",
+							Text: fmt.Sprintf("No active task is currently running on session `%s`. Use `/ate-history` to review past messages or send a message to continue.", kagentSessionID),
+						},
+					})
+					respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+					return
+				case http.StatusNotFound:
+					s.emitSessionUpdate(acpSessionID, MessageChunkUpdate{
+						SessionUpdate: UpdateAgentMessageChunk,
+						Content: TextContent{
+							Type: "text",
+							Text: fmt.Sprintf("Live watch is unavailable for session `%s` (%s).", kagentSessionID, bErr.Message),
+						},
+					})
+					respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+					return
+				}
+			}
+		}
 		respondError(ErrCodeServerError, fmt.Sprintf("turn failed: %v", runErr))
 		return
 	}
@@ -972,9 +1058,10 @@ func (s *Server) handleSessionCancel(ctx context.Context, req *Request) {
 
 	if activeTurn != nil {
 		taskID := activeTurn.getTaskID()
+		readOnly := activeTurn.isReadOnlyWatch()
 		activeTurn.markCancelled()
 
-		if kagentID != "" {
+		if kagentID != "" && !readOnly {
 			s.wg.Add(1)
 			go func(sessionID, task string) {
 				defer s.wg.Done()
@@ -1022,17 +1109,22 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 		if getErr != nil {
 			return "", "", fmt.Errorf("actor session %q not found (%v)", requestedID, getErr)
 		}
+		resolvedKagentID := ""
+		if detail != nil && detail.Interactive && detail.SessionID != "" {
+			resolvedKagentID = detail.SessionID
+		}
 		s.mu.Lock()
 		s.sessions[requestedID] = &sessionState{
-			acpSessionID:   requestedID,
-			agentID:        detail.AgentID,
-			actorAtespace:  atespace,
-			actorName:      actorName,
-			cwd:            cwd,
-			gitContextSent: true,
+			acpSessionID:    requestedID,
+			kagentSessionID: resolvedKagentID,
+			agentID:         detail.AgentID,
+			actorAtespace:   atespace,
+			actorName:       actorName,
+			cwd:             cwd,
+			gitContextSent:  true,
 		}
 		s.mu.Unlock()
-		return "", detail.AgentID, nil
+		return resolvedKagentID, detail.AgentID, nil
 	}
 
 	threadsResp, err := s.bridge.ListThreads(ctx, "")

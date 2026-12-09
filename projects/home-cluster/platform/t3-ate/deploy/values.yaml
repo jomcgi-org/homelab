@@ -52,3 +52,22 @@ agents:
     repoPatterns:
       - github.com/jomcgi-org/homelab
       - github.com/jomcgi/homelab
+
+# Factory caller ServiceAccounts whose kagent sessions t3-ate-bridge can inspect,
+# watch live, revert, and steer interactively from T3 Code (via resourceNames-
+# scoped TokenRequest RBAC).
+delegatedIdentities:
+  - namespace: factory
+    serviceAccount: factory-connector
+    agentIds:
+      - factory-r-homelab/homelab-codex
+      - factory-r-homelab-planner/homelab-planner
+  - namespace: factory
+    serviceAccount: factory-reviewer
+    agentIds:
+      - factory-r-homelab-review/homelab-reviewer
+  - namespace: factory-discord
+    serviceAccount: discord-bridge
+    agentIds:
+      - discord-explorer/explorer
+      - factory-discord-operator/bosun-operator

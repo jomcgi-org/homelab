@@ -13,14 +13,30 @@ import (
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
+// DelegatedIdentity identifies an explicitly allowlisted factory caller
+// ServiceAccount whose kagent sessions t3-ate-bridge can inspect, watch,
+// revert, and steer via scoped Kubernetes TokenRequest tokens.
+type DelegatedIdentity struct {
+	Namespace      string   `json:"namespace"`
+	ServiceAccount string   `json:"serviceAccount"`
+	AgentIDs       []string `json:"agentIds,omitempty"`
+}
+
+// Key returns the canonical "<namespace>/<serviceAccount>" identity key.
+func (d DelegatedIdentity) Key() string {
+	return d.Namespace + "/" + d.ServiceAccount
+}
+
 // Config defines the bridge's allowlisted kagent Agents, optional monitor-only
-// Substrate atespaces, and default agent.
+// Substrate atespaces, optional delegated factory caller identities, and
+// default agent.
 // Endpoint addresses (kagent URL/gRPC, ate endpoint) are always injected via
 // flags or environment variables rather than hardcoded in Go source.
 type Config struct {
-	DefaultAgentID   string                     `json:"defaultAgentId,omitempty"`
-	Agents           []protocol.AgentDescriptor `json:"agents"`
-	MonitorAtespaces []string                   `json:"monitorAtespaces,omitempty"`
+	DefaultAgentID      string                     `json:"defaultAgentId,omitempty"`
+	Agents              []protocol.AgentDescriptor `json:"agents"`
+	MonitorAtespaces    []string                   `json:"monitorAtespaces,omitempty"`
+	DelegatedIdentities []DelegatedIdentity        `json:"delegatedIdentities,omitempty"`
 }
 
 // LoadConfig reads, parses, normalizes, and validates a JSON Config file.
@@ -124,6 +140,47 @@ func (c *Config) Normalize() error {
 			cleaned = append(cleaned, ns)
 		}
 		c.MonitorAtespaces = cleaned
+	}
+
+	if len(c.DelegatedIdentities) > 0 {
+		seenDeleg := make(map[string]struct{}, len(c.DelegatedIdentities))
+		cleaned := make([]DelegatedIdentity, 0, len(c.DelegatedIdentities))
+		for i, d := range c.DelegatedIdentities {
+			d.Namespace = strings.TrimSpace(d.Namespace)
+			d.ServiceAccount = strings.TrimSpace(d.ServiceAccount)
+			if err := protocol.ValidateSessionID(d.Namespace); err != nil {
+				return fmt.Errorf("bridge: delegatedIdentities[%d]: invalid namespace %q: %w", i, d.Namespace, err)
+			}
+			if err := protocol.ValidateSessionID(d.ServiceAccount); err != nil {
+				return fmt.Errorf("bridge: delegatedIdentities[%d]: invalid serviceAccount %q: %w", i, d.ServiceAccount, err)
+			}
+			key := d.Key()
+			if _, dup := seenDeleg[key]; dup {
+				return fmt.Errorf("bridge: duplicate delegatedIdentity %q", key)
+			}
+			seenDeleg[key] = struct{}{}
+			if len(d.AgentIDs) > 0 {
+				seenAgent := make(map[string]struct{}, len(d.AgentIDs))
+				agentIDs := make([]string, 0, len(d.AgentIDs))
+				for _, aid := range d.AgentIDs {
+					aid = strings.TrimSpace(aid)
+					if aid == "" {
+						continue
+					}
+					if _, ok := seen[aid]; !ok {
+						return fmt.Errorf("bridge: delegatedIdentity %q: agentId %q is not in allowlisted agents", key, aid)
+					}
+					if _, dup := seenAgent[aid]; dup {
+						continue
+					}
+					seenAgent[aid] = struct{}{}
+					agentIDs = append(agentIDs, aid)
+				}
+				d.AgentIDs = agentIDs
+			}
+			cleaned = append(cleaned, d)
+		}
+		c.DelegatedIdentities = cleaned
 	}
 
 	c.DefaultAgentID = strings.TrimSpace(c.DefaultAgentID)

@@ -76,6 +76,21 @@ agents: []
 # Extra Substrate atespaces (beyond allowlisted agents) visible in /ate-factory.
 monitorAtespaces: []
 
+# Kubernetes API endpoint used when delegatedIdentities is non-empty to mint
+# short-lived audience-bound kagent tokens via TokenRequest.
+kubeApi:
+  url: https://kubernetes.default.svc:443
+
+# Explicitly allowlisted factory caller ServiceAccounts whose kagent sessions
+# t3-ate-bridge may inspect, watch, revert, and steer via tightly scoped
+# namespaced RBAC (create on serviceaccounts/token restricted by resourceNames).
+# Example:
+#   - namespace: factory
+#     serviceAccount: factory-connector
+#     agentIds:
+#       - factory-r-homelab/homelab-codex
+delegatedIdentities: []
+
 resources:
   requests:
     cpu: 25m

@@ -13,6 +13,10 @@ import (
 const (
 	cmdAteStatus  = "ate-status"
 	cmdAteEgress  = "ate-egress"
+	cmdAteHistory = "ate-history"
+	cmdAteWatch   = "ate-watch"
+	cmdAteSteer   = "ate-steer"
+	cmdAteRestart = "ate-restart"
 	cmdAteSuspend = "ate-suspend"
 	cmdAteRevert  = "ate-revert"
 	cmdAteDelete  = "ate-delete"
@@ -25,7 +29,26 @@ func availableCommands() []AvailableCommand {
 	return []AvailableCommand{
 		{
 			Name:        cmdAteStatus,
-			Description: "Show kagent session state, Substrate actor state/node/worker/snapshots, git context, and egress summary",
+			Description: "Show kagent session state, active task, Substrate actor state/node/worker/snapshots, git context, and egress summary",
+		},
+		{
+			Name:        cmdAteHistory,
+			Description: "Show conversation transcript from kagent (optional: number of recent messages or 'all')",
+			Input:       &CommandInput{Hint: "[N|all]"},
+		},
+		{
+			Name:        cmdAteWatch,
+			Description: "Attach read-only to the live running task on this session (cancelling watch does not stop the agent)",
+		},
+		{
+			Name:        cmdAteSteer,
+			Description: "Interrupt an active task (if running) and interject with additional guidance mid-session",
+			Input:       &CommandInput{Hint: "<guidance message>"},
+		},
+		{
+			Name:        cmdAteRestart,
+			Description: "Recover/restart a crashed or suspended session and optionally send a new prompt",
+			Input:       &CommandInput{Hint: "[prompt]"},
 		},
 		{
 			Name:        cmdAteEgress,
@@ -72,7 +95,8 @@ func parseSlashCommand(text string) (name, args string, ok bool) {
 	}
 	cmd := strings.ToLower(fields[0])
 	switch cmd {
-	case cmdAteStatus, cmdAteEgress, cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors:
+	case cmdAteStatus, cmdAteEgress, cmdAteHistory, cmdAteWatch, cmdAteSteer, cmdAteRestart,
+		cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors:
 		argStr := strings.TrimSpace(rest[len(fields[0]):])
 		return cmd, argStr, true
 	default:
@@ -80,59 +104,200 @@ func parseSlashCommand(text string) (name, args string, ok bool) {
 	}
 }
 
-func (s *Server) handleSlashCommand(ctx context.Context, acpSessionID, cmd, args string) (string, error) {
+func (s *Server) planSlashCommand(ctx context.Context, acpSessionID, messageID, cmd, args string) (actorPromptAction, error) {
 	if atespace, actorName, isActor := s.sessionActorRef(acpSessionID); isActor {
 		switch cmd {
 		case cmdAteStatus:
-			detail, err := s.bridge.GetActor(ctx, atespace, actorName)
-			if err != nil {
-				return "", err
-			}
-			return formatActorSessionOverview(detail), nil
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      "status",
+			})
 		case cmdAteEgress:
 			detail, err := s.bridge.GetActor(ctx, atespace, actorName)
 			if err != nil {
-				return "", err
+				return actorPromptAction{}, err
 			}
-			return formatEgressPolicyMarkdown(&protocol.ThreadDetail{
-				ThreadSummary: protocol.ThreadSummary{
-					SessionID: fallback(detail.SessionID, atespace+"/"+actorName),
-					AgentID:   fallback(detail.AgentID, atespace),
-				},
-				EgressPolicy: detail.EgressPolicy,
-			}), nil
+			return actorPromptAction{
+				kind: actorActionReply,
+				reply: formatEgressPolicyMarkdown(&protocol.ThreadDetail{
+					ThreadSummary: protocol.ThreadSummary{
+						SessionID: fallback(detail.SessionID, atespace+"/"+actorName),
+						AgentID:   fallback(detail.AgentID, atespace),
+					},
+					EgressPolicy: detail.EgressPolicy,
+				}),
+			}, nil
+		case cmdAteHistory:
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      strings.TrimSpace("history " + args),
+			})
+		case cmdAteWatch:
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      "watch",
+			})
+		case cmdAteSteer:
+			guidance := strings.TrimSpace(args)
+			if guidance == "" {
+				return actorPromptAction{kind: actorActionReply, reply: "Usage: `/ate-steer <guidance message>`"}, nil
+			}
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      "steer " + guidance,
+			})
+		case cmdAteRestart:
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      strings.TrimSpace("restart " + args),
+			})
 		case cmdAteSuspend:
-			if strings.TrimSpace(args) != "" {
-				return s.handleActorPrompt(ctx, atespace, actorName, "suspend "+args)
-			}
-			return s.handleActorPrompt(ctx, atespace, actorName, "suspend")
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      strings.TrimSpace("suspend " + args),
+			})
 		case cmdAteRevert:
-			return s.handleActorPrompt(ctx, atespace, actorName, "revert")
+			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
+				MessageID: messageID,
+				Text:      "revert",
+			})
 		case cmdAteDelete:
-			return fmt.Sprintf("Cannot delete external factory actor `%s/%s` from a T3 thread. Use `/ate-suspend` or `/ate-revert` instead.", atespace, actorName), nil
+			return actorPromptAction{
+				kind:  actorActionReply,
+				reply: fmt.Sprintf("Cannot delete external factory actor `%s/%s` from a T3 thread. Use `/ate-suspend` or `/ate-revert` instead.", atespace, actorName),
+			}, nil
 		}
 	}
 
 	kagentSessionID, agentID := s.sessionSnapshot(acpSessionID)
 
+	var (
+		reply string
+		err   error
+	)
 	switch cmd {
 	case cmdAteStatus:
-		return s.cmdStatus(ctx, acpSessionID, kagentSessionID, agentID)
+		reply, err = s.cmdStatus(ctx, acpSessionID, kagentSessionID, agentID)
 	case cmdAteEgress:
-		return s.cmdEgress(ctx, kagentSessionID, agentID)
+		reply, err = s.cmdEgress(ctx, kagentSessionID, agentID)
+	case cmdAteHistory:
+		reply, err = s.cmdHistory(ctx, kagentSessionID, args)
+	case cmdAteWatch:
+		if kagentSessionID == "" {
+			return actorPromptAction{kind: actorActionReply, reply: "No kagent session exists yet for this thread."}, nil
+		}
+		return actorPromptAction{
+			kind:            actorActionWatch,
+			kagentSessionID: kagentSessionID,
+		}, nil
+	case cmdAteSteer:
+		guidance := strings.TrimSpace(args)
+		if guidance == "" {
+			return actorPromptAction{kind: actorActionReply, reply: "Usage: `/ate-steer <guidance message>`"}, nil
+		}
+		if kagentSessionID == "" {
+			return actorPromptAction{kind: actorActionReply, reply: "No kagent session exists yet for this thread. Send a message first to create one."}, nil
+		}
+		return actorPromptAction{
+			kind:            actorActionSendTurn,
+			kagentSessionID: kagentSessionID,
+			turnReq: protocol.TurnRequest{
+				MessageID:       messageID,
+				Text:            guidance,
+				InterruptActive: true,
+			},
+		}, nil
+	case cmdAteRestart:
+		if kagentSessionID == "" {
+			return actorPromptAction{kind: actorActionReply, reply: "No kagent session exists yet for this thread. Send a message first to create one."}, nil
+		}
+		return s.planRestart(ctx, kagentSessionID, messageID, args)
 	case cmdAteSuspend:
-		return s.cmdSuspend(ctx, kagentSessionID, args)
+		reply, err = s.cmdSuspend(ctx, kagentSessionID, args)
 	case cmdAteRevert:
-		return s.cmdRevert(ctx, kagentSessionID)
+		reply, err = s.cmdRevert(ctx, kagentSessionID)
 	case cmdAteDelete:
-		return s.cmdDelete(ctx, acpSessionID, kagentSessionID, args)
+		reply, err = s.cmdDelete(ctx, acpSessionID, kagentSessionID, args)
 	case cmdAteAgents:
-		return s.cmdAgents(ctx, agentID)
+		reply, err = s.cmdAgents(ctx, agentID)
 	case cmdAteFactory, cmdAteActors:
-		return s.cmdFactory(ctx, args)
+		reply, err = s.cmdFactory(ctx, args)
 	default:
-		return fmt.Sprintf("Unknown command `/%s`.", cmd), nil
+		reply = fmt.Sprintf("Unknown command `/%s`.", cmd)
 	}
+	if err != nil {
+		return actorPromptAction{}, err
+	}
+	return actorPromptAction{kind: actorActionReply, reply: reply}, nil
+}
+
+func (s *Server) cmdHistory(ctx context.Context, kagentSessionID, args string) (string, error) {
+	if kagentSessionID == "" {
+		return "No kagent session exists yet for this thread.", nil
+	}
+	limit := 20
+	showAll := false
+	trimmed := strings.TrimSpace(args)
+	if trimmed != "" {
+		if strings.EqualFold(trimmed, "all") {
+			showAll = true
+		} else {
+			n, err := strconv.Atoi(trimmed)
+			if err != nil || n <= 0 {
+				return "Usage: `/ate-history [N|all]`", nil
+			}
+			if n > 200 {
+				n = 200
+			}
+			limit = n
+		}
+	}
+
+	hist, err := s.bridge.GetHistory(ctx, kagentSessionID)
+	if err != nil {
+		return "", err
+	}
+	if hist == nil || len(hist.Messages) == 0 {
+		return fmt.Sprintf("### Session History (`%s`)\n\nNo messages recorded in this kagent session yet.", kagentSessionID), nil
+	}
+
+	msgs := hist.Messages
+	total := len(msgs)
+	start := 0
+	if !showAll && len(msgs) > limit {
+		start = len(msgs) - limit
+		msgs = msgs[start:]
+	}
+
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("### Session History (`%s`)\n\n", kagentSessionID))
+	if start > 0 {
+		b.WriteString(fmt.Sprintf("*Showing last %d of %d messages (run `/ate-history all` for full transcript).*\n\n", len(msgs), total))
+	} else {
+		b.WriteString(fmt.Sprintf("*%d message(s).*\n\n", total))
+	}
+
+	for i, m := range msgs {
+		roleLabel := "Agent"
+		if strings.EqualFold(m.Role, "user") {
+			roleLabel = "User"
+		} else if strings.TrimSpace(m.Role) != "" && !strings.EqualFold(m.Role, "agent") && !strings.EqualFold(m.Role, "assistant") {
+			roleLabel = m.Role
+		}
+		header := fmt.Sprintf("#### %d. %s", start+i+1, roleLabel)
+		if ts := strings.TrimSpace(m.Timestamp); ts != "" {
+			header += fmt.Sprintf(" · `%s`", ts)
+		}
+		b.WriteString(header + "\n")
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			text = "*(empty message)*"
+		} else if !showAll && len([]rune(text)) > 3000 {
+			text = strings.TrimSpace(truncateRunes(text, 3000)) + "\n\n*(truncated — run `/ate-history all` for full text)*"
+		}
+		b.WriteString(text + "\n\n")
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
 }
 
 func (s *Server) cmdStatus(ctx context.Context, acpSessionID, kagentSessionID, agentID string) (string, error) {
@@ -283,8 +448,18 @@ func formatThreadStatusMarkdown(d *protocol.ThreadDetail) string {
 	b.WriteString("### ate.dev Session Status\n\n")
 	b.WriteString(fmt.Sprintf("- **Session:** `%s`\n", d.SessionID))
 	b.WriteString(fmt.Sprintf("- **Agent:** `%s`\n", d.AgentID))
+	if d.Owner != "" {
+		if d.Delegated {
+			b.WriteString(fmt.Sprintf("- **Owner:** `%s` *(delegated)*\n", d.Owner))
+		} else {
+			b.WriteString(fmt.Sprintf("- **Owner:** `%s`\n", d.Owner))
+		}
+	}
 	if d.RuntimeState != "" {
 		b.WriteString(fmt.Sprintf("- **Runtime State:** `%s`\n", d.RuntimeState))
+	}
+	if d.ActiveTaskID != "" {
+		b.WriteString(fmt.Sprintf("- **Active Task:** `%s` (`%s`)\n", d.ActiveTaskID, fallback(d.ActiveTaskState, "WORKING")))
 	}
 	if d.PreparedRevision != "" {
 		b.WriteString(fmt.Sprintf("- **Prepared Revision:** `%s`\n", d.PreparedRevision))
@@ -617,6 +792,12 @@ func formatActorsMarkdown(resp *protocol.ActorsResponse, filter string) string {
 				} else {
 					owner = "t3-ate"
 				}
+			} else if a.Owner != "" {
+				if a.Interactive {
+					owner = fmt.Sprintf("`%s` *(interactive)*", a.Owner)
+				} else {
+					owner = fmt.Sprintf("`%s`", a.Owner)
+				}
 			} else if a.AgentID != "" {
 				owner = fmt.Sprintf("factory (`%s`)", a.AgentID)
 			}
@@ -628,8 +809,12 @@ func formatActorsMarkdown(resp *protocol.ActorsResponse, filter string) string {
 			if strings.EqualFold(state, "CRASHED") {
 				state = "**CRASHED**"
 			}
-			b.WriteString(fmt.Sprintf("| `%s` | `%s` | %s | %s | `%s` | %d |\n",
-				a.Atespace, a.Name, state, owner, placement, a.SnapshotCount))
+			actorCol := fmt.Sprintf("`%s`", a.Name)
+			if label := formatActorSessionLabel(a.SessionName); label != "" {
+				actorCol = fmt.Sprintf("`%s` · %s", a.Name, strings.ReplaceAll(label, "|", "\\|"))
+			}
+			b.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | `%s` | %d |\n",
+				a.Atespace, actorCol, state, owner, placement, a.SnapshotCount))
 		}
 
 		// Surface crash messages explicitly underneath the table so operators spot failures immediately.
@@ -664,9 +849,19 @@ func formatActorsMarkdown(resp *protocol.ActorsResponse, filter string) string {
 func formatActorDetailMarkdown(d *protocol.ActorDetailResponse) string {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("### Substrate Actor `%s/%s`\n\n", d.Atespace, d.Name))
-	if d.OwnedByBridge {
+	if label := formatActorSessionLabel(d.SessionName); label != "" {
+		b.WriteString(fmt.Sprintf("- **Session Name:** %s\n", label))
+	}
+	switch {
+	case d.OwnedByBridge:
 		b.WriteString("- **Owner:** `t3-ate` (this bridge)\n")
-	} else {
+	case d.Owner != "":
+		if d.Interactive {
+			b.WriteString(fmt.Sprintf("- **Owner:** `%s` *(delegated · interactive)*\n", d.Owner))
+		} else {
+			b.WriteString(fmt.Sprintf("- **Owner:** `%s`\n", d.Owner))
+		}
+	default:
 		b.WriteString("- **Owner:** `factory/external`\n")
 	}
 	if d.AgentID != "" {

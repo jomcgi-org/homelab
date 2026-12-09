@@ -65,12 +65,39 @@ var (
 	_ A2AClient    = (*kagent.A2A)(nil)
 )
 
+// DelegatedClient binds an allowlisted factory caller identity to its kagent
+// SessionStore and A2AClient pair minted via Kubernetes TokenRequest.
+type DelegatedClient struct {
+	Owner    string
+	AgentIDs []string
+	Sessions SessionStore
+	A2A      A2AClient
+}
+
+type sessionOwner struct {
+	owner     string
+	delegated bool
+	sessions  SessionStore
+	a2a       A2AClient
+	agentIDs  map[string]struct{}
+}
+
+func (o sessionOwner) allowsAgent(agentID string) bool {
+	if len(o.agentIDs) == 0 {
+		return true
+	}
+	_, ok := o.agentIDs[agentID]
+	return ok
+}
+
 const (
 	defaultSendRetryInitial = 500 * time.Millisecond
 	defaultSendRetryMax     = 5 * time.Second
 	defaultSendRetryBudget  = 2 * time.Minute
 	defaultPollInterval     = 1 * time.Second
+	defaultSteerCancelWait  = 30 * time.Second
 	maxPaginationPages      = 100
+	bridgeOwnerName         = "t3-ate"
 )
 
 // Service implements the core bridge domain operations over kagent and ate.
@@ -87,9 +114,12 @@ type Service struct {
 	SendRetryMax     time.Duration
 	SendRetryBudget  time.Duration
 	PollInterval     time.Duration
+	SteerCancelWait  time.Duration
 
-	mu          sync.Mutex
-	activeTasks map[string]string // sessionID -> active taskID
+	mu            sync.Mutex
+	activeTasks   map[string]string // sessionID -> active taskID
+	delegated     []sessionOwner
+	sessionOwners map[string]string // sessionID -> owner key
 }
 
 // NewService constructs a validated Service. ateCtl may be nil when the bridge
@@ -118,11 +148,15 @@ func NewService(cfg Config, sessions SessionStore, a2a A2AClient, ateCtl AteCont
 	monCopy := make([]string, len(cfg.MonitorAtespaces))
 	copy(monCopy, cfg.MonitorAtespaces)
 
+	delegCopy := make([]DelegatedIdentity, len(cfg.DelegatedIdentities))
+	copy(delegCopy, cfg.DelegatedIdentities)
+
 	return &Service{
 		cfg: Config{
-			DefaultAgentID:   cfg.DefaultAgentID,
-			Agents:           agentsCopy,
-			MonitorAtespaces: monCopy,
+			DefaultAgentID:      cfg.DefaultAgentID,
+			Agents:              agentsCopy,
+			MonitorAtespaces:    monCopy,
+			DelegatedIdentities: delegCopy,
 		},
 		agents:           agentMap,
 		sessions:         sessions,
@@ -133,8 +167,72 @@ func NewService(cfg Config, sessions SessionStore, a2a A2AClient, ateCtl AteCont
 		SendRetryMax:     defaultSendRetryMax,
 		SendRetryBudget:  defaultSendRetryBudget,
 		PollInterval:     defaultPollInterval,
+		SteerCancelWait:  defaultSteerCancelWait,
 		activeTasks:      make(map[string]string),
+		sessionOwners:    make(map[string]string),
 	}, nil
+}
+
+// AddDelegatedClient registers a delegated factory caller identity so the bridge
+// can inspect, watch, revert, and steer sessions owned by that ServiceAccount.
+func (s *Service) AddDelegatedClient(dc DelegatedClient) error {
+	owner := strings.TrimSpace(dc.Owner)
+	if owner == "" || owner == bridgeOwnerName {
+		return fmt.Errorf("bridge: invalid delegated owner %q", dc.Owner)
+	}
+	if dc.Sessions == nil || dc.A2A == nil {
+		return fmt.Errorf("bridge: delegated client %q requires both Sessions and A2A", owner)
+	}
+	var allowed map[string]struct{}
+	if len(dc.AgentIDs) > 0 {
+		allowed = make(map[string]struct{}, len(dc.AgentIDs))
+		for _, aid := range dc.AgentIDs {
+			aid = strings.TrimSpace(aid)
+			if aid == "" {
+				continue
+			}
+			if _, ok := s.agents[aid]; !ok {
+				return fmt.Errorf("bridge: delegated client %q: agent %q not in allowlist", owner, aid)
+			}
+			allowed[aid] = struct{}{}
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.delegated {
+		if existing.owner == owner {
+			return fmt.Errorf("bridge: duplicate delegated client %q", owner)
+		}
+	}
+	s.delegated = append(s.delegated, sessionOwner{
+		owner:     owner,
+		delegated: true,
+		sessions:  dc.Sessions,
+		a2a:       dc.A2A,
+		agentIDs:  allowed,
+	})
+	return nil
+}
+
+func (s *Service) primaryOwner() sessionOwner {
+	return sessionOwner{
+		owner:     bridgeOwnerName,
+		delegated: false,
+		sessions:  s.sessions,
+		a2a:       s.a2a,
+	}
+}
+
+func (s *Service) delegatedOwnersSnapshot() []sessionOwner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.delegated) == 0 {
+		return nil
+	}
+	out := make([]sessionOwner, len(s.delegated))
+	copy(out, s.delegated)
+	return out
 }
 
 // Agents returns the allowlisted kagent Agents and default agent ID.
@@ -147,10 +245,16 @@ func (s *Service) Agents() protocol.AgentsResponse {
 	}
 }
 
-// ListThreads paginates sessions across allowlisted agents (or a single
-// allowlisted agent when agentFilter is non-empty), omits Gone sessions, and
-// sorts newest-first by CreatedAt.
+// ListThreads paginates bridge-owned sessions across allowlisted agents (or a
+// single allowlisted agent when agentFilter is non-empty), omits Gone sessions,
+// and sorts newest-first by CreatedAt.
 func (s *Service) ListThreads(ctx context.Context, agentFilter string) (protocol.ThreadsResponse, error) {
+	return s.ListThreadsWithOptions(ctx, agentFilter, false)
+}
+
+// ListThreadsWithOptions lists bridge-owned sessions and, when includeDelegated
+// is true, also lists sessions owned by configured delegated factory identities.
+func (s *Service) ListThreadsWithOptions(ctx context.Context, agentFilter string, includeDelegated bool) (protocol.ThreadsResponse, error) {
 	var targets []protocol.AgentDescriptor
 	if filter := strings.TrimSpace(agentFilter); filter != "" {
 		a, ok := s.agents[filter]
@@ -163,24 +267,38 @@ func (s *Service) ListThreads(ctx context.Context, agentFilter string) (protocol
 	}
 
 	threads := make([]protocol.ThreadSummary, 0)
+	seenSessions := make(map[string]struct{})
+	primary := s.primaryOwner()
 	for _, agent := range targets {
-		ref := kagent.AgentRef{Namespace: agent.Namespace, Name: agent.Name}
-		var pageToken string
-		for page := 0; page < maxPaginationPages; page++ {
-			sessions, next, err := s.sessions.ListSessions(ctx, ref, pageToken)
-			if err != nil {
-				return protocol.ThreadsResponse{}, fmt.Errorf("bridge: list sessions for %s: %w", agent.ID, err)
-			}
-			for _, sess := range sessions {
-				if sess == nil || sess.Gone() {
+		listed, err := s.listOwnerAgentSessions(ctx, primary, agent)
+		if err != nil {
+			return protocol.ThreadsResponse{}, fmt.Errorf("bridge: list sessions for %s: %w", agent.ID, err)
+		}
+		for _, t := range listed {
+			seenSessions[t.SessionID] = struct{}{}
+			threads = append(threads, t)
+		}
+	}
+
+	if includeDelegated {
+		for _, owner := range s.delegatedOwnersSnapshot() {
+			for _, agent := range targets {
+				if !owner.allowsAgent(agent.ID) {
 					continue
 				}
-				threads = append(threads, sessionSummary(sess, agent))
+				listed, err := s.listOwnerAgentSessions(ctx, owner, agent)
+				if err != nil {
+					s.logger.Warn("failed to list delegated kagent sessions", "owner", owner.owner, "agent", agent.ID, "error", err)
+					continue
+				}
+				for _, t := range listed {
+					if _, dup := seenSessions[t.SessionID]; dup {
+						continue
+					}
+					seenSessions[t.SessionID] = struct{}{}
+					threads = append(threads, t)
+				}
 			}
-			if next == "" || next == pageToken {
-				break
-			}
-			pageToken = next
 		}
 	}
 
@@ -192,6 +310,32 @@ func (s *Service) ListThreads(ctx context.Context, agentFilter string) (protocol
 	})
 
 	return protocol.ThreadsResponse{Threads: threads}, nil
+}
+
+func (s *Service) listOwnerAgentSessions(ctx context.Context, owner sessionOwner, agent protocol.AgentDescriptor) ([]protocol.ThreadSummary, error) {
+	ref := kagent.AgentRef{Namespace: agent.Namespace, Name: agent.Name}
+	var (
+		out       []protocol.ThreadSummary
+		pageToken string
+	)
+	for page := 0; page < maxPaginationPages; page++ {
+		sessions, next, err := owner.sessions.ListSessions(ctx, ref, pageToken)
+		if err != nil {
+			return nil, err
+		}
+		for _, sess := range sessions {
+			if sess == nil || sess.Gone() {
+				continue
+			}
+			s.setSessionOwner(sess.ID, owner.owner)
+			out = append(out, sessionSummary(sess, agent, owner))
+		}
+		if next == "" || next == pageToken {
+			break
+		}
+		pageToken = next
+	}
+	return out, nil
 }
 
 // CreateThread creates a new kagent session for an allowlisted agent, optionally
@@ -228,23 +372,25 @@ func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadReq
 		}
 	}
 
-	return s.enrichSession(ctx, sess, agent), nil
+	primary := s.primaryOwner()
+	s.setSessionOwner(sess.ID, primary.owner)
+	return s.enrichSession(ctx, sess, agent, primary), nil
 }
 
 // GetThread returns one session's detail enriched with Agent Substrate metadata
 // after verifying its agent is in the allowlist.
 func (s *Service) GetThread(ctx context.Context, sessionID string) (protocol.ThreadDetail, error) {
-	sess, agent, err := s.getAllowedSession(ctx, sessionID)
+	sess, agent, owner, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ThreadDetail{}, err
 	}
-	return s.enrichSession(ctx, sess, agent), nil
+	return s.enrichSession(ctx, sess, agent, owner), nil
 }
 
 // GetHistory returns the chronological user/assistant message history for a
 // session by paginating its A2A tasks.
 func (s *Service) GetHistory(ctx context.Context, sessionID string) (protocol.HistoryResponse, error) {
-	sess, agent, err := s.getAllowedSession(ctx, sessionID)
+	sess, agent, owner, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.HistoryResponse{}, err
 	}
@@ -255,7 +401,7 @@ func (s *Service) GetHistory(ctx context.Context, sessionID string) (protocol.Hi
 	var tasks []*kagent.Task
 	var pageToken string
 	for page := 0; page < maxPaginationPages; page++ {
-		tp, err := s.a2a.ListTasks(ctx, ref, contextID, "", pageToken)
+		tp, err := owner.a2a.ListTasks(ctx, ref, contextID, "", pageToken)
 		if err != nil {
 			if errors.Is(err, kagent.ErrTaskNotFound) {
 				break
@@ -280,7 +426,7 @@ func (s *Service) GetHistory(ctx context.Context, sessionID string) (protocol.Hi
 			continue
 		}
 		if len(t.History) == 0 && len(t.Artifacts) == 0 && t.Status.Message == nil && t.ID != "" {
-			full, err := s.a2a.GetTask(ctx, ref, t.ID)
+			full, err := owner.a2a.GetTask(ctx, ref, t.ID)
 			if err != nil {
 				if errors.Is(err, kagent.ErrTaskNotFound) {
 					continue
@@ -340,13 +486,15 @@ func (s *Service) GetHistory(ctx context.Context, sessionID string) (protocol.Hi
 }
 
 type preparedTurn struct {
-	sess  *kagent.Session
-	agent protocol.AgentDescriptor
-	msg   kagent.Message
+	sess            *kagent.Session
+	agent           protocol.AgentDescriptor
+	owner           sessionOwner
+	msg             kagent.Message
+	interruptActive bool
 }
 
 func (s *Service) prepareTurn(ctx context.Context, sessionID string, req protocol.TurnRequest) (*preparedTurn, error) {
-	sess, agent, err := s.getAllowedSession(ctx, sessionID)
+	sess, agent, owner, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -375,8 +523,10 @@ func (s *Service) prepareTurn(ctx context.Context, sessionID string, req protoco
 	}
 
 	return &preparedTurn{
-		sess:  sess,
-		agent: agent,
+		sess:            sess,
+		agent:           agent,
+		owner:           owner,
+		interruptActive: req.InterruptActive,
 		msg: kagent.Message{
 			MessageID: msgID,
 			ContextID: sessionContextID(sess),
@@ -402,6 +552,7 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 	}
 	sess := p.sess
 	agent := p.agent
+	owner := p.owner
 	ref := kagent.AgentRef{Namespace: agent.Namespace, Name: agent.Name}
 
 	if sess.Crashed() {
@@ -412,7 +563,7 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		}); err != nil {
 			return err
 		}
-		reverted, err := s.sessions.RevertSession(ctx, sess.ID)
+		reverted, err := owner.sessions.RevertSession(ctx, sess.ID)
 		if err != nil {
 			return fmt.Errorf("bridge: revert crashed session %s: %w", sess.ID, err)
 		}
@@ -425,7 +576,13 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		p.msg.ContextID = sessionContextID(sess)
 	}
 
-	task, err := s.sendWithPlacementRetry(ctx, sess.ID, ref, p.msg, emit)
+	if p.interruptActive {
+		if _, err := s.interruptActiveTask(ctx, owner, ref, sess.ID, p.msg.ContextID, emit); err != nil {
+			return err
+		}
+	}
+
+	task, err := s.sendWithPlacementRetry(ctx, owner, sess.ID, ref, p.msg, p.interruptActive, emit)
 	if err != nil {
 		return err
 	}
@@ -439,8 +596,82 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		}
 		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if _, cerr := s.a2a.CancelTask(cancelCtx, ref, task.ID); cerr != nil && !errors.Is(cerr, kagent.ErrTaskNotFound) {
+		if _, cerr := owner.a2a.CancelTask(cancelCtx, ref, task.ID); cerr != nil && !errors.Is(cerr, kagent.ErrTaskNotFound) {
 			s.logger.Warn("failed to cancel kagent task after client disconnect", "sessionId", sess.ID, "taskId", task.ID, "error", cerr)
+		}
+	}
+
+	return s.streamTaskToTerminal(ctx, owner.a2a, ref, task, emit, cancelRemoteOnDisconnect)
+}
+
+type preparedWatch struct {
+	sess  *kagent.Session
+	agent protocol.AgentDescriptor
+	owner sessionOwner
+	task  *kagent.Task
+}
+
+func (s *Service) prepareWatch(ctx context.Context, sessionID string) (*preparedWatch, error) {
+	sess, agent, owner, err := s.resolveAllowedSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if sess.Gone() {
+		return nil, fmt.Errorf("%w: session %s", ErrSessionGone, sess.ID)
+	}
+	ref := kagent.AgentRef{Namespace: agent.Namespace, Name: agent.Name}
+	active, err := s.findActiveTask(ctx, owner.a2a, ref, sess.ID, sessionContextID(sess))
+	if err != nil {
+		return nil, fmt.Errorf("bridge: find active task for %s: %w", sess.ID, err)
+	}
+	if active == nil {
+		return nil, fmt.Errorf("%w: session %s has no active task", ErrNoActiveTurn, sess.ID)
+	}
+	return &preparedWatch{
+		sess:  sess,
+		agent: agent,
+		owner: owner,
+		task:  active,
+	}, nil
+}
+
+// WatchThread attaches read-only to a session's currently running A2A task and
+// streams incremental TurnEvents until the task completes or ctx is cancelled.
+// Unlike RunTurn, disconnecting a watch stream never cancels the remote task.
+func (s *Service) WatchThread(ctx context.Context, sessionID string, emit func(protocol.TurnEvent) error) error {
+	prepared, err := s.prepareWatch(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return s.executeWatch(ctx, prepared, emit)
+}
+
+func (s *Service) executeWatch(ctx context.Context, p *preparedWatch, emit func(protocol.TurnEvent) error) error {
+	if emit == nil {
+		emit = func(protocol.TurnEvent) error { return nil }
+	}
+	ref := kagent.AgentRef{Namespace: p.agent.Namespace, Name: p.agent.Name}
+	task := p.task
+	if len(task.Artifacts) == 0 && task.ID != "" {
+		if full, err := p.owner.a2a.GetTask(ctx, ref, task.ID); err == nil && full != nil {
+			task = full
+		}
+	}
+	// Disconnecting a read-only watcher must NEVER cancel the remote factory task.
+	return s.streamTaskToTerminal(ctx, p.owner.a2a, ref, task, emit, nil)
+}
+
+func (s *Service) streamTaskToTerminal(
+	ctx context.Context,
+	a2aClient A2AClient,
+	ref kagent.AgentRef,
+	task *kagent.Task,
+	emit func(protocol.TurnEvent) error,
+	onDisconnect func(),
+) error {
+	notifyDisconnect := func() {
+		if onDisconnect != nil {
+			onDisconnect()
 		}
 	}
 
@@ -448,20 +679,20 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		Type:   protocol.EventStarted,
 		TaskID: task.ID,
 	}); err != nil {
-		cancelRemoteOnDisconnect()
+		notifyDisconnect()
 		return err
 	}
 
 	tracker := newTurnTracker(task.ID, emit)
 	tracker.applyTask(task)
 	if tracker.emitErr != nil {
-		cancelRemoteOnDisconnect()
+		notifyDisconnect()
 		return tracker.emitErr
 	}
 
 	if !kagent.Terminal(task.Status.State) {
 		subCtx, subCancel := context.WithCancel(ctx)
-		finalTask, subErr := s.a2a.Subscribe(subCtx, ref, task.ID, func(ev kagent.StreamEvent) {
+		finalTask, subErr := a2aClient.Subscribe(subCtx, ref, task.ID, func(ev kagent.StreamEvent) {
 			if tracker.emitErr != nil {
 				return
 			}
@@ -473,7 +704,7 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		subCancel()
 
 		if tracker.emitErr != nil {
-			cancelRemoteOnDisconnect()
+			notifyDisconnect()
 			return tracker.emitErr
 		}
 
@@ -485,14 +716,14 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 				return tracker.emitErr
 			}
 		case errors.Is(subErr, kagent.ErrStreamIdle) || errors.Is(subErr, kagent.ErrStreamEnded):
-			polled, pollErr := s.pollUntilTerminal(ctx, ref, task.ID, tracker)
+			polled, pollErr := s.pollUntilTerminal(ctx, a2aClient, ref, task.ID, tracker)
 			if pollErr != nil {
-				cancelRemoteOnDisconnect()
+				notifyDisconnect()
 				return pollErr
 			}
 			task = polled
 		case subErr != nil:
-			cancelRemoteOnDisconnect()
+			notifyDisconnect()
 			return fmt.Errorf("bridge: subscribe task %s: %w", task.ID, subErr)
 		}
 	}
@@ -507,7 +738,125 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 	})
 }
 
-func (s *Service) sendWithPlacementRetry(ctx context.Context, sessionID string, ref kagent.AgentRef, msg kagent.Message, emit func(protocol.TurnEvent) error) (*kagent.Task, error) {
+func (s *Service) interruptActiveTask(
+	ctx context.Context,
+	owner sessionOwner,
+	ref kagent.AgentRef,
+	sessionID, contextID string,
+	emit func(protocol.TurnEvent) error,
+) (bool, error) {
+	active, err := s.findActiveTask(ctx, owner.a2a, ref, sessionID, contextID)
+	if err != nil {
+		s.logger.Warn("failed to check active task before steering", "sessionId", sessionID, "error", err)
+		return false, nil
+	}
+	if active == nil {
+		return false, nil
+	}
+
+	if emitErr := emit(protocol.TurnEvent{
+		Type:   protocol.EventPhase,
+		TaskID: active.ID,
+		Phase:  "steering",
+		Detail: fmt.Sprintf("canceling active task %s before sending guidance", active.ID),
+	}); emitErr != nil {
+		return false, emitErr
+	}
+
+	task, err := owner.a2a.CancelTask(ctx, ref, active.ID)
+	if err != nil && !errors.Is(err, kagent.ErrTaskNotFound) {
+		return false, fmt.Errorf("bridge: cancel active task %s for steering: %w", active.ID, err)
+	}
+	if task != nil && kagent.Terminal(task.Status.State) {
+		return true, nil
+	}
+
+	if err := s.waitForTaskTerminal(ctx, owner.a2a, ref, active.ID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Service) findActiveTask(ctx context.Context, a2aClient A2AClient, ref kagent.AgentRef, sessionID, contextID string) (*kagent.Task, error) {
+	if localID := s.getActiveTask(sessionID); localID != "" {
+		if t, err := a2aClient.GetTask(ctx, ref, localID); err == nil && t != nil && !kagent.Terminal(t.Status.State) {
+			return t, nil
+		}
+	}
+
+	var pageToken string
+	for page := 0; page < maxPaginationPages; page++ {
+		tp, err := a2aClient.ListTasks(ctx, ref, contextID, "", pageToken)
+		if err != nil {
+			if errors.Is(err, kagent.ErrTaskNotFound) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		if tp == nil {
+			return nil, nil
+		}
+		for _, t := range tp.Tasks {
+			if t == nil || t.ID == "" {
+				continue
+			}
+			if t.Status.State != "" && !kagent.Terminal(t.Status.State) {
+				return t, nil
+			}
+		}
+		if tp.NextPageToken == "" || tp.NextPageToken == pageToken {
+			break
+		}
+		pageToken = tp.NextPageToken
+	}
+	return nil, nil
+}
+
+func (s *Service) waitForTaskTerminal(ctx context.Context, a2aClient A2AClient, ref kagent.AgentRef, taskID string) error {
+	interval := s.PollInterval
+	if interval <= 0 {
+		interval = defaultPollInterval
+	}
+	waitBudget := s.SteerCancelWait
+	if waitBudget <= 0 {
+		waitBudget = defaultSteerCancelWait
+	}
+	deadline := time.Now().Add(waitBudget)
+
+	for {
+		task, err := a2aClient.GetTask(ctx, ref, taskID)
+		if err != nil {
+			if errors.Is(err, kagent.ErrTaskNotFound) {
+				return nil
+			}
+			return fmt.Errorf("bridge: wait for cancelled task %s: %w", taskID, err)
+		}
+		if task == nil || kagent.Terminal(task.Status.State) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w: active task %s did not terminate after cancel", ErrConflict, taskID)
+		}
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *Service) sendWithPlacementRetry(
+	ctx context.Context,
+	owner sessionOwner,
+	sessionID string,
+	ref kagent.AgentRef,
+	msg kagent.Message,
+	interruptActive bool,
+	emit func(protocol.TurnEvent) error,
+) (*kagent.Task, error) {
 	initial := s.SendRetryInitial
 	if initial <= 0 {
 		initial = defaultSendRetryInitial
@@ -525,10 +874,11 @@ func (s *Service) sendWithPlacementRetry(ctx context.Context, sessionID string, 
 	backoff := initial
 	emittedResuming := false
 	notAcceptedAttempts := 0
+	steeredOnConflict := false
 	const maxNotAcceptedRetries = 3
 
 	for {
-		task, err := s.a2a.Send(ctx, ref, msg)
+		task, err := owner.a2a.Send(ctx, ref, msg)
 		if err == nil {
 			return task, nil
 		}
@@ -538,8 +888,18 @@ func (s *Service) sendWithPlacementRetry(ctx context.Context, sessionID string, 
 			return nil, fmt.Errorf("bridge: send message: %w", err)
 		}
 		if isNotAccepted {
+			if interruptActive && !steeredOnConflict {
+				steeredOnConflict = true
+				interrupted, ierr := s.interruptActiveTask(ctx, owner, ref, sessionID, msg.ContextID, emit)
+				if ierr != nil {
+					return nil, ierr
+				}
+				if interrupted {
+					continue
+				}
+			}
 			notAcceptedAttempts++
-			if sess, getErr := s.sessions.GetSession(ctx, sessionID); getErr == nil && sess != nil {
+			if sess, getErr := owner.sessions.GetSession(ctx, sessionID); getErr == nil && sess != nil {
 				if sess.Gone() {
 					return nil, fmt.Errorf("%w: session %s", ErrSessionGone, sessionID)
 				}
@@ -582,14 +942,14 @@ func (s *Service) sendWithPlacementRetry(ctx context.Context, sessionID string, 
 	}
 }
 
-func (s *Service) pollUntilTerminal(ctx context.Context, ref kagent.AgentRef, taskID string, tracker *turnTracker) (*kagent.Task, error) {
+func (s *Service) pollUntilTerminal(ctx context.Context, a2aClient A2AClient, ref kagent.AgentRef, taskID string, tracker *turnTracker) (*kagent.Task, error) {
 	interval := s.PollInterval
 	if interval <= 0 {
 		interval = defaultPollInterval
 	}
 
 	for {
-		task, err := s.a2a.GetTask(ctx, ref, taskID)
+		task, err := a2aClient.GetTask(ctx, ref, taskID)
 		if err != nil {
 			return nil, fmt.Errorf("bridge: poll task %s: %w", taskID, err)
 		}
@@ -617,7 +977,7 @@ func (s *Service) pollUntilTerminal(ctx context.Context, ref kagent.AgentRef, ta
 // session after verifying the session's agent is allowlisted and the task
 // belongs to the session.
 func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (protocol.ActionResponse, error) {
-	sess, agent, err := s.getAllowedSession(ctx, sessionID)
+	sess, agent, owner, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
@@ -631,8 +991,13 @@ func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (pro
 	activeID := s.getActiveTask(sess.ID)
 	if taskID == "" {
 		taskID = activeID
+		if taskID == "" {
+			if active, ferr := s.findActiveTask(ctx, owner.a2a, ref, sess.ID, sessionContextID(sess)); ferr == nil && active != nil {
+				taskID = active.ID
+			}
+		}
 	} else if taskID != activeID {
-		existing, getErr := s.a2a.GetTask(ctx, ref, taskID)
+		existing, getErr := owner.a2a.GetTask(ctx, ref, taskID)
 		if getErr != nil {
 			if errors.Is(getErr, kagent.ErrTaskNotFound) {
 				return protocol.ActionResponse{}, fmt.Errorf("%w: %w", ErrNotFound, getErr)
@@ -647,7 +1012,7 @@ func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (pro
 		return protocol.ActionResponse{}, fmt.Errorf("%w: session %s", ErrNoActiveTurn, sess.ID)
 	}
 
-	task, err := s.a2a.CancelTask(ctx, ref, taskID)
+	task, err := owner.a2a.CancelTask(ctx, ref, taskID)
 	if err != nil {
 		if errors.Is(err, kagent.ErrTaskNotFound) {
 			return protocol.ActionResponse{}, fmt.Errorf("%w: %w", ErrNotFound, err)
@@ -668,7 +1033,7 @@ func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (pro
 // SuspendThread requests Agent Substrate to snapshot and suspend the actor
 // backing sessionID.
 func (s *Service) SuspendThread(ctx context.Context, sessionID, mode string) (protocol.ActionResponse, error) {
-	sess, agent, err := s.getAllowedSession(ctx, sessionID)
+	sess, agent, _, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
@@ -702,7 +1067,7 @@ func (s *Service) SuspendThread(ctx context.Context, sessionID, mode string) (pr
 // RevertThread reverts a session to its last durable snapshot via kagent and
 // refreshes actor info when the ate controller is configured.
 func (s *Service) RevertThread(ctx context.Context, sessionID string) (protocol.ActionResponse, error) {
-	sess, agent, err := s.getAllowedSession(ctx, sessionID)
+	sess, agent, owner, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
@@ -710,7 +1075,7 @@ func (s *Service) RevertThread(ctx context.Context, sessionID string) (protocol.
 		return protocol.ActionResponse{}, fmt.Errorf("%w: session %s", ErrSessionGone, sess.ID)
 	}
 
-	reverted, err := s.sessions.RevertSession(ctx, sess.ID)
+	reverted, err := owner.sessions.RevertSession(ctx, sess.ID)
 	if err != nil {
 		return protocol.ActionResponse{}, fmt.Errorf("bridge: revert session %s: %w", sess.ID, err)
 	}
@@ -742,17 +1107,21 @@ func (s *Service) RevertThread(ctx context.Context, sessionID string) (protocol.
 }
 
 // DeleteThread deletes a kagent session (forcefully when force is true) after
-// verifying the session's agent is in the allowlist.
+// verifying the session's agent is in the allowlist. Delegated factory sessions
+// require force=true to prevent accidental destruction of factory runs.
 func (s *Service) DeleteThread(ctx context.Context, sessionID string, force bool) (protocol.ActionResponse, error) {
-	sess, _, err := s.getAllowedSession(ctx, sessionID)
+	sess, _, owner, err := s.resolveAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
+	if owner.delegated && !force {
+		return protocol.ActionResponse{}, fmt.Errorf("%w: refusing to delete delegated session %s owned by %s without force=true", ErrConflict, sess.ID, owner.owner)
+	}
 
 	if force {
-		_, err = s.sessions.ForceDeleteSession(ctx, sess.ID)
+		_, err = owner.sessions.ForceDeleteSession(ctx, sess.ID)
 	} else {
-		_, err = s.sessions.DeleteSession(ctx, sess.ID)
+		_, err = owner.sessions.DeleteSession(ctx, sess.ID)
 	}
 	if err != nil {
 		if errors.Is(err, kagent.ErrSessionNotFound) {
@@ -770,7 +1139,8 @@ func (s *Service) DeleteThread(ctx context.Context, sessionID string, force bool
 
 // ListActors lists Agent Substrate actors across allowlisted atespaces (or one
 // allowlisted atespace when atespaceFilter is non-empty), tagging actors owned
-// by the bridge's own kagent sessions and sorting active/crashed actors first.
+// by the bridge or configured delegated identities and sorting active/crashed
+// actors first.
 func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protocol.ActorsResponse, error) {
 	if s.ate == nil {
 		return protocol.ActorsResponse{}, ErrAteUnavailable
@@ -789,14 +1159,14 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 		targetSpaces = s.cfg.AllowedAtespaces()
 	}
 
-	// Best-effort lookup of the bridge's own kagent sessions so actors started
-	// from T3 are clearly distinguished from factory-owned actors.
-	ownedByActor := make(map[string]protocol.ThreadSummary)
-	if threadsResp, err := s.ListThreads(ctx, ""); err == nil {
+	// Best-effort lookup of bridge-owned AND delegated kagent sessions so actors
+	// carry their real kagent session names, owners, and interactive capabilities.
+	sessionsByActor := make(map[string]protocol.ThreadSummary)
+	if threadsResp, err := s.ListThreadsWithOptions(ctx, "", true); err == nil {
 		for _, t := range threadsResp.Threads {
 			if agent, ok := s.agents[t.AgentID]; ok {
 				key := agent.Atespace + "/" + t.ActorName
-				ownedByActor[key] = t
+				sessionsByActor[key] = t
 			}
 		}
 	}
@@ -833,10 +1203,13 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 			summary := protocol.ActorSummary{
 				ActorInfo: info,
 			}
-			if sess, ok := ownedByActor[info.Atespace+"/"+info.Name]; ok {
-				summary.OwnedByBridge = true
+			if sess, ok := sessionsByActor[info.Atespace+"/"+info.Name]; ok {
+				summary.OwnedByBridge = !sess.Delegated
+				summary.Owner = sess.Owner
 				summary.SessionID = sess.SessionID
+				summary.SessionName = sess.Name
 				summary.AgentID = sess.AgentID
+				summary.Interactive = true
 			} else {
 				if sid, ok := strings.CutPrefix(info.Name, "session-"); ok && sid != "" {
 					summary.SessionID = sid
@@ -900,9 +1273,12 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 	summary := protocol.ActorSummary{ActorInfo: *info}
 	if sid, ok := strings.CutPrefix(name, "session-"); ok && sid != "" {
 		summary.SessionID = sid
-		if sess, agent, gerr := s.getAllowedSession(ctx, sid); gerr == nil && sess != nil {
-			summary.OwnedByBridge = true
+		if sess, agent, owner, gerr := s.resolveAllowedSession(ctx, sid); gerr == nil && sess != nil {
+			summary.OwnedByBridge = !owner.delegated
+			summary.Owner = owner.owner
+			summary.SessionName = sess.Name
 			summary.AgentID = agent.ID
+			summary.Interactive = true
 		}
 	}
 	if summary.AgentID == "" {
@@ -1009,35 +1385,89 @@ func actorStateRank(state string) int {
 }
 
 func (s *Service) getAllowedSession(ctx context.Context, sessionID string) (*kagent.Session, protocol.AgentDescriptor, error) {
-	if err := protocol.ValidateSessionID(sessionID); err != nil {
-		return nil, protocol.AgentDescriptor{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
-	}
-
-	sess, err := s.sessions.GetSession(ctx, sessionID)
-	if err != nil {
-		if errors.Is(err, kagent.ErrSessionNotFound) {
-			return nil, protocol.AgentDescriptor{}, fmt.Errorf("%w: %w", ErrNotFound, err)
-		}
-		return nil, protocol.AgentDescriptor{}, fmt.Errorf("bridge: get session %s: %w", sessionID, err)
-	}
-	if sess == nil {
-		return nil, protocol.AgentDescriptor{}, fmt.Errorf("%w: session %s", ErrNotFound, sessionID)
-	}
-
-	agentID := protocol.AgentID(sess.AgentNamespace, sess.AgentName)
-	agent, ok := s.agents[agentID]
-	if !ok {
-		return nil, protocol.AgentDescriptor{}, fmt.Errorf("%w: %s", ErrAgentNotAllowed, agentID)
-	}
-	return sess, agent, nil
+	sess, agent, _, err := s.resolveAllowedSession(ctx, sessionID)
+	return sess, agent, err
 }
 
-func (s *Service) enrichSession(ctx context.Context, sess *kagent.Session, agent protocol.AgentDescriptor) protocol.ThreadDetail {
+func (s *Service) resolveAllowedSession(ctx context.Context, sessionID string) (*kagent.Session, protocol.AgentDescriptor, sessionOwner, error) {
+	if err := protocol.ValidateSessionID(sessionID); err != nil {
+		return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+
+	validateMatch := func(sess *kagent.Session, owner sessionOwner) (*kagent.Session, protocol.AgentDescriptor, sessionOwner, error) {
+		agentID := protocol.AgentID(sess.AgentNamespace, sess.AgentName)
+		agent, ok := s.agents[agentID]
+		if !ok {
+			return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: %s", ErrAgentNotAllowed, agentID)
+		}
+		if owner.delegated && !owner.allowsAgent(agentID) {
+			return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: %s for owner %s", ErrAgentNotAllowed, agentID, owner.owner)
+		}
+		s.setSessionOwner(sess.ID, owner.owner)
+		return sess, agent, owner, nil
+	}
+
+	delegated := s.delegatedOwnersSnapshot()
+	cachedOwner := s.getSessionOwner(sessionID)
+
+	// Fast path: if we already know this session belongs to a delegated owner,
+	// query that owner directly first.
+	if cachedOwner != "" && cachedOwner != bridgeOwnerName {
+		for _, owner := range delegated {
+			if owner.owner != cachedOwner {
+				continue
+			}
+			sess, err := owner.sessions.GetSession(ctx, sessionID)
+			if err == nil && sess != nil {
+				return validateMatch(sess, owner)
+			}
+			if err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+				s.logger.Warn("cached delegated session lookup failed", "sessionId", sessionID, "owner", owner.owner, "error", err)
+			}
+			break
+		}
+	}
+
+	primary := s.primaryOwner()
+	sess, err := primary.sessions.GetSession(ctx, sessionID)
+	if err == nil && sess != nil {
+		return validateMatch(sess, primary)
+	}
+	if err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+		return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("bridge: get session %s: %w", sessionID, err)
+	}
+
+	for _, owner := range delegated {
+		if owner.owner == cachedOwner {
+			continue
+		}
+		dsess, derr := owner.sessions.GetSession(ctx, sessionID)
+		if derr == nil && dsess != nil {
+			return validateMatch(dsess, owner)
+		}
+		if derr != nil && !errors.Is(derr, kagent.ErrSessionNotFound) {
+			s.logger.Warn("delegated session lookup failed", "sessionId", sessionID, "owner", owner.owner, "error", derr)
+		}
+	}
+
+	if err != nil {
+		return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: session %s", ErrNotFound, sessionID)
+}
+
+func (s *Service) enrichSession(ctx context.Context, sess *kagent.Session, agent protocol.AgentDescriptor, owner sessionOwner) protocol.ThreadDetail {
 	detail := protocol.ThreadDetail{
-		ThreadSummary:    sessionSummary(sess, agent),
+		ThreadSummary:    sessionSummary(sess, agent, owner),
 		PreparedRevision: sess.PreparedRevision,
 		FailureReason:    sess.FailureReason,
 		FailureMsg:       sess.FailureMsg,
+	}
+
+	ref := kagent.AgentRef{Namespace: agent.Namespace, Name: agent.Name}
+	if active, err := s.findActiveTask(ctx, owner.a2a, ref, sess.ID, sessionContextID(sess)); err == nil && active != nil {
+		detail.ActiveTaskID = active.ID
+		detail.ActiveTaskState = active.Status.State
 	}
 
 	actorName := protocol.ActorName(sess.ID)
@@ -1103,7 +1533,22 @@ func (s *Service) getActiveTask(sessionID string) string {
 	return s.activeTasks[sessionID]
 }
 
-func sessionSummary(sess *kagent.Session, agent protocol.AgentDescriptor) protocol.ThreadSummary {
+func (s *Service) setSessionOwner(sessionID, owner string) {
+	if sessionID == "" || owner == "" {
+		return
+	}
+	s.mu.Lock()
+	s.sessionOwners[sessionID] = owner
+	s.mu.Unlock()
+}
+
+func (s *Service) getSessionOwner(sessionID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessionOwners[sessionID]
+}
+
+func sessionSummary(sess *kagent.Session, agent protocol.AgentDescriptor, owner sessionOwner) protocol.ThreadSummary {
 	agentID := agent.ID
 	if sess.AgentNamespace != "" && sess.AgentName != "" {
 		agentID = protocol.AgentID(sess.AgentNamespace, sess.AgentName)
@@ -1117,6 +1562,8 @@ func sessionSummary(sess *kagent.Session, agent protocol.AgentDescriptor) protoc
 		Crashed:      sess.Crashed(),
 		CreatedAt:    sess.CreatedAt,
 		ActorName:    protocol.ActorName(sess.ID),
+		Owner:        owner.owner,
+		Delegated:    owner.delegated,
 	}
 }
 
