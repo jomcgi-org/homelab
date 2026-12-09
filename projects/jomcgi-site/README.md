@@ -159,9 +159,10 @@ entry from [pages.tsx](web/src/pages.tsx) before it is shipped.
 
 | URL                       | HTML entry                                                | Page module                                                                |
 | ------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `/blog`                   | [blog.html](web/blog.html)                                | [blog-page.tsx](web/src/blog-page.tsx)                                     |
-| `/blog/ember-conformance` | [ember-conformance.html](web/blog/ember-conformance.html) | [blog-ember-conformance-page.tsx](web/src/blog-ember-conformance-page.tsx) |
-| `/blog/125b-on-a-4090`    | [125b-on-a-4090.html](web/blog/125b-on-a-4090.html)       | [blog-125b-on-a-4090-page.tsx](web/src/blog-125b-on-a-4090-page.tsx)       |
+| `/blog`                     | [blog.html](web/blog.html)                                      | [blog-page.tsx](web/src/blog-page.tsx)                                           |
+| `/blog/homelab-walkthrough` | [homelab-walkthrough.html](web/blog/homelab-walkthrough.html)   | [blog-homelab-walkthrough-page.tsx](web/src/blog-homelab-walkthrough-page.tsx)   |
+| `/blog/ember-conformance`   | [ember-conformance.html](web/blog/ember-conformance.html)       | [blog-ember-conformance-page.tsx](web/src/blog-ember-conformance-page.tsx)       |
+| `/blog/125b-on-a-4090`      | [125b-on-a-4090.html](web/blog/125b-on-a-4090.html)             | [blog-125b-on-a-4090-page.tsx](web/src/blog-125b-on-a-4090-page.tsx)             |
 
 Each entry script imports its own page. The browser hydrates the rendered
 HTML; the index applies `?tag=` and follows browser history. Add an HTML
