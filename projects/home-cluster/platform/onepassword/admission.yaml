@@ -53,6 +53,8 @@ data:
     vaults/k8s-homelab/items/factory-hindsight
   hindsight-discord: |-
     vaults/k8s-homelab/items/factory-discord-llm
+  inference: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
   jomcgi-site-dev: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
     vaults/k8s-homelab/items/jomcgi-site-cloudflare
