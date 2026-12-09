@@ -85,7 +85,9 @@ verification key with the key blob on fetched main. A gateway or receiver
 prerequisite can roll with the existing binding and receipt. A changed binding
 requires a matching receipt. On a receipt change, PR CI compares the receiver
 pins and the mounted gateway ConfigMap name against the proposed renders. The initial entry records the
-existing main configuration. Ordinary Argo syncs require no receipt Job. Verify a fresh
-shared coder's push URL after promotion. Stop the isolated session and run
+existing main configuration. Ordinary Argo syncs require no receipt Job. After promotion, the delivery owner starts a fresh shared homelab coder and runs
+`projects/factory/push-guard/canary.sh "$receiver_origin"` there, with the
+HTTPS origin from the deployed Git policy. Check its exit status. Success
+confirms the push URL, expected GitHub tip and deletion of the temporary ref. Stop the isolated session and run
 `kubectl delete -f candidate.json` after success or rollback. A failed write
 canary can leave its temporary branch; check its tip before deleting it.

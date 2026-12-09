@@ -25,4 +25,10 @@ git push --force-with-lease="$ref:" origin "$tip:$ref"
 observed=$(git ls-remote --exit-code --refs origin "$ref")
 [[ $observed == "$tip"$'\t'"$ref" ]]
 git push --force-with-lease="$ref:$tip" origin ":$ref"
+# A successful lookup with empty output confirms deletion on the read path.
+remaining=$(git ls-remote --refs origin "$ref")
+if [[ -n $remaining ]]; then
+	echo "Temporary ref $ref still exists on GitHub after deletion" >&2
+	exit 1
+fi
 echo "Verified guarded push of $tip to $ref on GitHub"
