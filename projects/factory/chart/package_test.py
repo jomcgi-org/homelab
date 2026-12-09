@@ -72,7 +72,8 @@ def test_readme_model_choice_matches_homelab_roles() -> None:
         for line in readme.read_text().splitlines()
         if line.startswith("| Model choice |")
     )
-    agents = yaml.safe_load(_DEPLOY.read_text())["agents"]
+    deployment = yaml.safe_load(_DEPLOY.read_text())
+    agents = deployment["agents"]
     planner = agents["planner"]
     source = "projects/factory/chart/values-homelab.yaml"
     lines = (
@@ -80,20 +81,31 @@ def test_readme_model_choice_matches_homelab_roles() -> None:
         .read_text()
         .splitlines()
     )
+
+    def linked_settings(label: str):
+        link = re.escape(f"[{label}]({source}#L")
+        match = re.search(link + r"(\d+)-L(\d+)\)", row)
+        assert match, f"missing {label} link"
+        start, end = map(int, match.groups())
+        assert 1 <= start <= end <= len(lines)
+        return yaml.safe_load("\n".join(lines[start - 1 : end]))
+
     labels = {
         "reviewer": f"reviewer on `{agents['reviewer']['model']}`",
         "planner": f"scheduled planner on {planner['harness'].title()} with `{planner['model']}`",
     }
     for role, label in labels.items():
-        link = re.escape(f"[{label}]({source}#L")
-        match = re.search(link + r"(\d+)-L(\d+)\)", row)
-        assert match, f"missing {role} settings link"
-        start, end = map(int, match.groups())
-        assert 1 <= start <= end <= len(lines)
-        snippet = yaml.safe_load("\n".join(lines[start - 1 : end]))[role]
+        snippet = linked_settings(label)[role]
         assert snippet["model"] == agents[role]["model"]
         if role == "planner":
             assert snippet["harness"] == planner["harness"]
+
+    arms = deployment["connector"]["bindings"]["homelab"]["arms"]
+    assert linked_settings("Coder trial weights") == arms
+    weights = {arm["name"]: arm["weight"] for arm in arms}
+    assert weights.pop("control") == 100
+    assert set(weights.values()) == {0}
+    assert "put 100% on `control` and 0% on each alternative" in row
 
 
 def _render(chart: Path, values: Path, *overrides: str) -> str:
