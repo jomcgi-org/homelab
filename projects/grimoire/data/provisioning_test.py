@@ -176,7 +176,7 @@ def test_embedding_egress_is_limited_to_runtime_accounts():
         "grimoire-api-embeddings": {
             "matchLabels": {
                 "io.cilium.k8s.policy.serviceaccount": "grimoire-api",
-                "app.kubernetes.io/name": "grimoire-api",
+                "app.kubernetes.io/name": "grimoire-campaign",
             }
         },
         "grimoire-worker": {

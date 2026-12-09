@@ -490,6 +490,15 @@ def test_the_service_account_policies_exist_and_separate_the_roles():
         assert shared[account]["spec"]["endpointSelector"] == {
             "matchLabels": {"io.cilium.k8s.policy.serviceaccount": account}
         }
+    pod = by_kind(render(), "Deployment")[API]["spec"]["template"]
+    assert shared["grimoire-api-embeddings"]["spec"]["endpointSelector"] == {
+        "matchLabels": {
+            "io.cilium.k8s.policy.serviceaccount": pod["spec"]["serviceAccountName"],
+            "app.kubernetes.io/name": pod["metadata"]["labels"][
+                "app.kubernetes.io/name"
+            ],
+        }
+    }
     accounts = [
         doc["metadata"]["name"]
         for doc in yaml.safe_load_all(
