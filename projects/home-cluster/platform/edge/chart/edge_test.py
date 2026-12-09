@@ -45,7 +45,7 @@ def docs():
 
 
 INTERNAL_OIDC_BACKEND = [
-    {"group": "", "kind": "Service", "name": "edge-proxy", "port": 443}
+    {"group": "", "kind": "Service", "name": "edge-proxy", "port": 443, "weight": 1}
 ]
 
 

@@ -134,6 +134,8 @@ spec:
           kind: Service
           name: {{ $.Values.proxy.serviceName }}
           port: 443
+          # The CRD default; stated so the live policy matches the render.
+          weight: 1
     clientID: {{ .clientID }}
     clientSecret:
       name: {{ .clientSecretName }}
@@ -172,6 +174,7 @@ spec:
               kind: Service
               name: {{ $.Values.proxy.serviceName }}
               port: 443
+              weight: 1
         extractFrom:
           cookies:
             - grimoire-id-token

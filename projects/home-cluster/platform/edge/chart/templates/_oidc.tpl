@@ -12,6 +12,8 @@ provider:
       kind: Service
       name: {{ .Values.proxy.serviceName }}
       port: 443
+      # The CRD default; stated so the live policy matches the render.
+      weight: 1
 clientID: {{ .Values.authentik.oidc.clientID }}
 clientSecret:
   name: {{ .Values.authentik.oidc.clientSecretName }}
@@ -56,6 +58,7 @@ jwt:
             kind: Service
             name: {{ .Values.proxy.serviceName }}
             port: 443
+            weight: 1
       claimToHeaders:
         - claim: sub
           header: X-Runbook-User

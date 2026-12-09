@@ -65,6 +65,7 @@ spec:
               kind: Service
               name: {{ .Values.proxy.serviceName }}
               port: 443
+              weight: 1
   authorization:
     defaultAction: Deny
     rules:
