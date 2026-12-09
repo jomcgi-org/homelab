@@ -187,6 +187,9 @@ func TestFocusedHeadUpdateAcrossRepositories(t *testing.T) {
 
 func TestServedQueueAcrossReconcileRetry(t *testing.T) {
 	h := newPR7Harness(t)
+	second := h.cfg.Bindings[0]
+	second.Name, second.BaseBranch = "release", "release"
+	h.cfg.Bindings = append(h.cfg.Bindings, second)
 	h.cfg.Concurrency = 1
 	h.cfg.Timeout = time.Hour
 	e, ctx, stop := h.start()

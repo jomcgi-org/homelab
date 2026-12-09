@@ -753,7 +753,11 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 	// candidates unread until their queue disposition has been evaluated.
 	unreadPRs := make(map[int]bool)
 	if focus != nil && complete {
-		unreadQueue[repo] = unreadPRs
+		if previous := unreadQueue[repo]; previous != nil {
+			unreadPRs = previous
+		} else {
+			unreadQueue[repo] = unreadPRs
+		}
 		for _, pr := range prs {
 			if focus.covers(pr) && pr.BaseRef == b.BaseBranch && pr.HeadSHA != "" && !pr.Draft {
 				unreadPRs[pr.Number] = true
