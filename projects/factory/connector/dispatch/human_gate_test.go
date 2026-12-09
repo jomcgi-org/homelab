@@ -1116,24 +1116,32 @@ func TestTriageCardCreatesTodoGateForVerifiedFinding(t *testing.T) {
 }
 
 func TestTerminalPRSettlesCardOnlyReport(t *testing.T) {
-	v := newHumanGateEnv(t)
-	v.gh.close(1)
-	if _, err := v.st.DB.Exec("UPDATE pull_request SET state='closed' WHERE number=1"); err != nil {
-		t.Fatal(err)
-	}
-	v.requestTriageCards("card")
-	var sent []dispatch.TriageRunDigest
-	v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
-	v.tick(v.e)
-	v.poll()
-	var reportSent bool
-	var withdrawn int
-	if err := v.st.DB.QueryRow(`SELECT prepared AND sent,
+	for _, state := range []string{"closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			v := newHumanGateEnv(t)
+			if state == "merged" {
+				v.gh.merge(1, "merged-sha")
+			} else {
+				v.gh.close(1)
+			}
+			if _, err := v.st.DB.Exec("UPDATE pull_request SET state=$1 WHERE number=1", state); err != nil {
+				t.Fatal(err)
+			}
+			v.requestTriageCards("card")
+			var sent []dispatch.TriageRunDigest
+			v.e.NotifyTriageRun = func(_ context.Context, d dispatch.TriageRunDigest) error { sent = append(sent, d); return nil }
+			v.tick(v.e)
+			v.poll()
+			var reportSent bool
+			var withdrawn int
+			if err := v.st.DB.QueryRow(`SELECT prepared AND sent,
 		(SELECT count(*) FROM triage_card WHERE run_id='card' AND published=false AND NOT ever_published)
 		FROM triage_report WHERE run_id='card'`).Scan(&reportSent, &withdrawn); err != nil {
-		t.Fatal(err)
-	}
-	if !reportSent || withdrawn != 2 || len(sent) != 0 || len(v.its.gateCreates) != 0 {
-		t.Fatalf("sent=%t withdrawn=%d digests=%v gates=%v", reportSent, withdrawn, sent, v.its.gateCreates)
+				t.Fatal(err)
+			}
+			if !reportSent || withdrawn != 2 || len(sent) != 0 || len(v.its.gateCreates) != 0 {
+				t.Fatalf("sent=%t withdrawn=%d digests=%v gates=%v", reportSent, withdrawn, sent, v.its.gateCreates)
+			}
+		})
 	}
 }
