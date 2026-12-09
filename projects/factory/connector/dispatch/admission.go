@@ -13,6 +13,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch/internal/admissionread"
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/tracing"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
@@ -247,8 +248,12 @@ func (e *Engine) admissionColumns(ctx context.Context, r *store.Run, project str
 // live even when a traversal outlasts the lease. Revalidate under the lock
 // before using the response; a changed or stopped run discards the entire poll.
 func (e *Engine) readAdmission(ctx context.Context, r *store.Run, operation, resource string, read func(context.Context) error) error {
-	callCtx, cancel := context.WithTimeout(ctx, e.cfg.AdmissionReadTimeout)
-	defer cancel()
+	return admissionread.Do(ctx, e.cfg.AdmissionReadTimeout, func(callCtx context.Context) error {
+		return e.readAdmissionWithDeadline(ctx, callCtx, r, operation, resource, read)
+	})
+}
+
+func (e *Engine) readAdmissionWithDeadline(ctx, callCtx context.Context, r *store.Run, operation, resource string, read func(context.Context) error) error {
 	if err := e.beginAdmissionRead(callCtx, r, operation, resource); err != nil {
 		return err
 	}

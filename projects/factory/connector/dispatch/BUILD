@@ -51,6 +51,7 @@ go_library(
         "//projects/factory-storyboard/publishrule",
         "//projects/factory/acceptance",
         "//projects/factory/connector/buildbuddy",
+        "//projects/factory/connector/dispatch/internal/admissionread",
         "//projects/factory/connector/github",
         "//projects/factory/connector/holdruling",
         "//projects/factory/connector/internal/tracing",
