@@ -335,75 +335,59 @@ func (e *Engine) admit(ctx context.Context, r *store.Run) (bool, error) {
 	var notices []admissionNotice
 	released := map[int64]activationRelease{}
 	cache, _ := ctx.Value(blockerCacheKey{}).(map[int64]*itsaplan.Issue)
-	var visit func(*itsaplan.Issue) error
-	visit = func(is *itsaplan.Issue) error {
-		if _, seen := graph[is.ID]; seen {
-			return nil
-		}
-		graph[is.ID] = nil
-		for _, link := range is.Links {
-			if !link.BlockedBy() {
-				continue
+	err = admissionread.Walk(root, graph, func(is *itsaplan.Issue, link itsaplan.IssueLink) (*itsaplan.Issue, error) {
+		blocker := issues[link.Issue.ID]
+		if blocker == nil {
+			if len(issues) >= 256 {
+				return nil, errors.New("dependency graph exceeds 256 issues")
 			}
-			if link.Issue.ID <= 0 {
-				return errors.New("blocked_by link has no issue ID")
-			}
-			blocker := issues[link.Issue.ID]
+			var err error
+			blocker = cache[link.Issue.ID]
 			if blocker == nil {
-				if len(issues) >= 256 {
-					return errors.New("dependency graph exceeds 256 issues")
-				}
-				var err error
-				blocker = cache[link.Issue.ID]
-				if blocker == nil {
-					blocker, err = e.admissionIssue(ctx, r, link.Issue.ID)
-					if err == nil && cache != nil {
-						cache[blocker.ID] = blocker
-					}
-				}
-				if err != nil {
-					return err
-				}
-				issues[blocker.ID] = blocker
-			}
-			// itsaplan only permits links within a project. A changed project
-			// or unknown column is incomplete evidence, never completion.
-			if !strings.HasPrefix(blocker.Identifier, b.ItsaplanProject+"-") || states[blocker.ColumnID] == "" {
-				return fmt.Errorf("unknown project or column for %s", blocker.Identifier)
-			}
-			state := states[blocker.ColumnID]
-			if state == "completed" {
-				continue
-			}
-			// Start on merge: a direct blocker whose delivery merged and
-			// that waits only for its Activate follow-up satisfies admission.
-			if is.ID == root.ID {
-				key, err := e.mergedAwaitingActivation(ctx, r, b, blocker, states)
-				if err != nil {
-					return err
-				}
-				if key != "" {
-					released[blocker.ID] = activationRelease{blocker: blocker.Identifier, activation: key, blockerID: blocker.ID}
-					continue
+				blocker, err = e.admissionIssue(ctx, r, link.Issue.ID)
+				if err == nil && cache != nil {
+					cache[blocker.ID] = blocker
 				}
 			}
-			graph[is.ID] = append(graph[is.ID], blocker.ID)
-			if is.ID == root.ID {
-				waiting = append(waiting, blocker.Identifier)
+			if err != nil {
+				return nil, err
 			}
-			if state == "canceled" {
-				notices = append(notices, admissionNotice{
-					key: fmt.Sprintf("comment/admission/canceled/%d/%d", r.ID, blocker.ID), issueID: r.IssueID,
-					body: fmt.Sprintf("Run held: dependency %s is canceled, not completed. A person must decide whether to complete it or remove the blocked-by relation.", blocker.Identifier),
-				})
+			issues[blocker.ID] = blocker
+		}
+		// itsaplan only permits links within a project. A changed project
+		// or unknown column is incomplete evidence, never completion.
+		if !strings.HasPrefix(blocker.Identifier, b.ItsaplanProject+"-") || states[blocker.ColumnID] == "" {
+			return nil, fmt.Errorf("unknown project or column for %s", blocker.Identifier)
+		}
+		state := states[blocker.ColumnID]
+		if state == "completed" {
+			return nil, nil
+		}
+		// Start on merge: a direct blocker whose delivery merged and
+		// that waits only for its Activate follow-up satisfies admission.
+		if is.ID == root.ID {
+			key, err := e.mergedAwaitingActivation(ctx, r, b, blocker, states)
+			if err != nil {
+				return nil, err
 			}
-			if err := visit(blocker); err != nil {
-				return err
+			if key != "" {
+				released[blocker.ID] = activationRelease{blocker: blocker.Identifier, activation: key, blockerID: blocker.ID}
+				return nil, nil
 			}
 		}
-		return nil
-	}
-	if err := visit(root); err != nil {
+		graph[is.ID] = append(graph[is.ID], blocker.ID)
+		if is.ID == root.ID {
+			waiting = append(waiting, blocker.Identifier)
+		}
+		if state == "canceled" {
+			notices = append(notices, admissionNotice{
+				key: fmt.Sprintf("comment/admission/canceled/%d/%d", r.ID, blocker.ID), issueID: r.IssueID,
+				body: fmt.Sprintf("Run held: dependency %s is canceled, not completed. A person must decide whether to complete it or remove the blocked-by relation.", blocker.Identifier),
+			})
+		}
+		return blocker, nil
+	})
+	if err != nil {
 		return false, e.admissionFailure(ctx, r, "Waiting for complete dependency evidence from itsaplan.", err)
 	}
 	for _, cycle := range dependencyCycles(graph) {

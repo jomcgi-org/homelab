@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch/internal/admissionread"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/holdruling"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -1296,14 +1297,20 @@ func (e *Engine) step(ctx context.Context, r *store.Run) (result error) {
 					return e.failRun(ctx, e.st.DB, r, store.ErrSuperseded.Error())
 				}
 			}
-			if ready, err := e.admit(ctx, r); err != nil || !ready {
-				return err
-			}
-			if r.WorkItemID == 0 {
-				return e.dispatch(ctx, r)
-			}
+			return admissionread.AfterAdmission(ctx, func(ctx context.Context) (bool, error) {
+				return e.admit(ctx, r)
+			}, func(ctx context.Context) error {
+				if r.WorkItemID == 0 {
+					return e.dispatch(ctx, r)
+				}
+				return e.stepByState(ctx, r)
+			})
 		}
 	}
+	return e.stepByState(ctx, r)
+}
+
+func (e *Engine) stepByState(ctx context.Context, r *store.Run) error {
 	switch r.State {
 	case store.RunClaimed:
 		return e.dispatch(ctx, r)
