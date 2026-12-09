@@ -10,7 +10,9 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type wrongTipProbe struct {
@@ -47,6 +49,16 @@ func (*wrongTipProbe) BranchHead(context.Context, string, string) (string, error
 	return strings.Repeat("c", 40), nil
 }
 
+type cancelAfterGaugeSet struct {
+	prometheus.Gauge
+	cancel context.CancelFunc
+}
+
+func (g cancelAfterGaugeSet) Set(value float64) {
+	g.Gauge.Set(value)
+	g.cancel()
+}
+
 func TestRolloutDispatchRejectsWrongTipAndRetainsActiveSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -60,14 +72,17 @@ func TestRolloutDispatchRejectsWrongTipAndRetainsActiveSession(t *testing.T) {
 		pending = keep
 		return nil
 	}
-	watchGuardRollouts(ctx, slog.Default(), p, begin, prometheus.NewGauge(prometheus.GaugeOpts{Name: "failed"}), func(run context.Context, rev string) error {
-		defer cancel()
+	failed := metrics.New(nil).GuardProbeFailed
+	watchGuardRollouts(ctx, slog.Default(), p, begin, cancelAfterGaugeSet{failed, cancel}, func(run context.Context, rev string) error {
 		err := sharedGuardProbe(run, "shared", "https://receiver.example", rev, p, p, p, track, begin)
 		if err == nil || !strings.Contains(err.Error(), "differs from the precomputed commit") {
 			t.Fatalf("wrong tip accepted or unexpected error: %v", err)
 		}
 		return err
 	})
+	if got := testutil.ToFloat64(failed); got != 1 {
+		t.Fatalf("guarded push failure gauge = %v, want 1", got)
+	}
 	if !p.sent || !pending {
 		t.Fatalf("dispatch=%v pending cleanup=%v", p.sent, pending)
 	}
