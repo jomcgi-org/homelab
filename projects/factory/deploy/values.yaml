@@ -21,6 +21,8 @@ postgres:
 # gateway (kagent.config.runtimeDefaults.traceRelay, HOME-862). Actor pods
 # get no route to it.
 networkPolicy:
+  t3AteBridge:
+    enabled: true
   otlp:
     endpoints:
       - matchLabels:

@@ -562,6 +562,12 @@ def test_controller_admits_only_bearer_paths() -> None:
                 },
                 {
                     "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "t3-ate",
+                        "app.kubernetes.io/name": "t3-ate-bridge",
+                    }
+                },
+                {
+                    "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "ate-system",
                         "app": "atenet-egress",
                     }
@@ -4849,7 +4855,7 @@ def test_tool_guidance_uses_read_only_review_binding() -> None:
 
 
 def test_network_policy_t3_ate_bridge_toggle() -> None:
-    off_docs = _render()
+    off_docs = _render(["networkPolicy.t3AteBridge.enabled=false"])
     off_cnp = _in(off_docs, "CiliumNetworkPolicy", "kagent", "kagent-controller")
     assert not any(
         ep.get("matchLabels", {}).get("k8s:io.kubernetes.pod.namespace") == "t3-ate"
@@ -4857,7 +4863,7 @@ def test_network_policy_t3_ate_bridge_toggle() -> None:
         for ep in rule.get("fromEndpoints", [])
     )
 
-    on_docs = _render(["networkPolicy.t3AteBridge.enabled=true"])
+    on_docs = _render()
     on_cnp = _in(on_docs, "CiliumNetworkPolicy", "kagent", "kagent-controller")
     assert {
         "matchLabels": {
