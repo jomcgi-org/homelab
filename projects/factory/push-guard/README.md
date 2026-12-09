@@ -88,8 +88,10 @@ pins and the mounted gateway ConfigMap name against the proposed renders. The in
 existing main configuration. Ordinary Argo syncs require no receipt Job. With guarded pushes enabled, the connector polls the factory Application for a
 healthy, synced release. For each new deployment it starts a fresh session on
 the shared coder and runs the canary from the deployed Git revision. The
-connector checks the temporary ref independently on GitHub, compares its tip
-with the completed canary receipt, and verifies deletion. A failed check raises
+connector computes the expected Git commit ID before dispatch from the deployed
+parent, its tree and a fresh nonce. It checks that exact tip on GitHub and
+confirms the ref disappears. The writer tracks the session before dispatch and
+retries refused deletions in its session sweep. A failed check raises
 `FactoryGuardedPushProbeFailed` and retries after five minutes. The connector
 rechecks the current deployment after a writer restart.
 

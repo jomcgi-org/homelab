@@ -17,12 +17,22 @@ cd "$tmp"
 git remote add origin "$repo"
 [[ $(git remote get-url --push origin) == "$receiver" ]]
 [[ $(git remote get-url origin) == "$repo" ]]
-git fetch -q --depth=1 origin refs/heads/main
+parent=${FACTORY_PUSH_PARENT:-refs/heads/main}
+if [[ -n ${FACTORY_PUSH_PARENT:-} ]]; then
+	[[ $parent =~ ^[0-9a-f]{40}$ ]]
+fi
+git fetch -q --depth=1 origin "$parent"
 probe_id=${FACTORY_PUSH_PROBE_ID:-$(cat /proc/sys/kernel/random/uuid)}
 [[ $probe_id =~ ^[a-f0-9-]{32,36}$ ]]
 ref=refs/heads/factory/canary-$probe_id
+message="test(factory): verify guarded push"
+if [[ -n ${FACTORY_PUSH_PARENT:-} ]]; then
+	message+=" $probe_id"
+	export GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000"
+	export GIT_AUTHOR_NAME=canary GIT_COMMITTER_NAME=canary GIT_AUTHOR_EMAIL=canary@localhost GIT_COMMITTER_EMAIL=canary@localhost
+fi
 tip=$(git -c user.name=canary -c user.email=canary@localhost commit-tree \
-	'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "test(factory): verify guarded push")
+	'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "$message")
 git push --force-with-lease="$ref:" origin "$tip:$ref"
 observed=$(git ls-remote --exit-code --refs origin "$ref")
 [[ $observed == "$tip"$'\t'"$ref" ]]

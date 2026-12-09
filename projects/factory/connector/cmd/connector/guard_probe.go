@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -56,7 +57,29 @@ func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch
 	}
 }
 
-func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions *kagent.Sessions, tasks *kagent.A2A, gh *github.Client, begin func(context.Context, string) error) (result error) {
+// Git hashes the object header and canonical commit bytes. All inputs are
+// chosen before dispatch; GitHub supplies the deployed parent's tree.
+func guardCommit(parent, tree, nonce string) string {
+	const identity = "canary <canary@localhost> 1700000000 +0000"
+	body := fmt.Sprintf("tree %s\nparent %s\nauthor %s\ncommitter %s\n\ntest(factory): verify guarded push %s\n", tree, parent, identity, identity, nonce)
+	return fmt.Sprintf("%x", sha1.Sum([]byte(fmt.Sprintf("commit %d\x00%s", len(body), body))))
+}
+
+type guardSessions interface {
+	CreateSession(context.Context, kagent.AgentRef, string) (*kagent.Session, error)
+	AgentRevision(context.Context, kagent.AgentRef) (string, error)
+	DeleteSession(context.Context, string) (*kagent.Session, error)
+}
+type guardTasks interface {
+	Send(context.Context, kagent.AgentRef, kagent.Message) (*kagent.Task, error)
+	GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error)
+}
+type guardGitHub interface {
+	BranchHead(context.Context, string, string) (string, error)
+	CommitTree(context.Context, string, string) (string, error)
+}
+
+func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, bool) error, begin func(context.Context, string) error) (result error) {
 	if !probeSHA.MatchString(revision) {
 		return errors.New("invalid values revision")
 	}
@@ -64,6 +87,11 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 	rand.Read(nonce[:])
 	id := hex.EncodeToString(nonce[:])
 	const repo = "jomcgi-org/homelab"
+	tree, err := gh.CommitTree(ctx, repo, revision)
+	if err != nil || !probeSHA.MatchString(tree) {
+		return errors.New("cannot resolve deployed commit tree")
+	}
+	expected := guardCommit(revision, tree, id)
 	agent := kagent.AgentRef{Namespace: "factory-r-homelab", Name: name}
 	record := func(ctx context.Context, phase string) error { return begin(ctx, "guard-probe/"+id+"/"+phase) }
 	if err := record(ctx, "create"); err != nil {
@@ -79,12 +107,19 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
 		defer cancel()
+		var deleted *kagent.Session
 		err := record(clean, "delete")
 		if err == nil {
-			_, err = sessions.DeleteSession(clean, session.ID)
+			deleted, err = sessions.DeleteSession(clean, session.ID)
+		}
+		if (err == nil && deleted != nil && deleted.State == kagent.RuntimeDeleted) || errors.Is(err, kagent.ErrSessionNotFound) {
+			err = track(clean, session.ID, false)
 		}
 		result = errors.Join(result, err)
 	}()
+	if err := track(ctx, session.ID, true); err != nil {
+		return err
+	}
 	if err := record(ctx, "agent"); err != nil {
 		return err
 	}
@@ -93,7 +128,7 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 		return errors.New("fresh coder did not prepare the deployed Agent revision")
 	}
 	branch := "factory/canary-" + id
-	prompt := fmt.Sprintf("This is a post-rollout guarded push probe. Clone https://github.com/jomcgi-org/homelab.git and check out %s. Without modifying the checkout or Git configuration run the following command:\nFACTORY_PUSH_PROBE_ID=%s bash projects/factory/push-guard/canary.sh %s\nReturn only the script's Verified line after exit zero, or report failure immediately.", revision, id, origin)
+	prompt := fmt.Sprintf("This is a post-rollout guarded push probe. Clone https://github.com/jomcgi-org/homelab.git and check out %s. Without modifying the checkout or Git configuration run the following command:\nFACTORY_PUSH_PROBE_ID=%s FACTORY_PUSH_PARENT=%s bash projects/factory/push-guard/canary.sh %s\nReturn only the script's Verified line after exit zero, or report failure immediately.", revision, id, revision, origin)
 	message := kagent.Message{MessageID: "guard-" + id, ContextID: session.ContextID, Parts: []kagent.Part{{Text: prompt}}}
 	var task *kagent.Task
 	for {
@@ -125,8 +160,8 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 			return errors.New("could not read canary ref on GitHub")
 		}
 		if err == nil {
-			if seen != "" && seen != tip {
-				return errors.New("canary tip changed")
+			if expected != tip {
+				return errors.New("GitHub canary tip differs from the precomputed commit")
 			}
 			seen = tip
 		}

@@ -68,6 +68,7 @@ go_test(
         "atedb_test.go",
         "auto_attest_test.go",
         "decision_test.go",
+        "guard_probe_test.go",
         "heal_test.go",
         "intsec_writer_test.go",
         "main_test.go",

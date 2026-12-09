@@ -678,7 +678,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			go func() {
 				defer wg.Done()
 				watchGuardRollouts(ctx, log, releaseReader, beginAttempt, m.GuardProbeFailed, func(ctx context.Context, revision string) error {
-					return sharedGuardProbe(ctx, binding.KagentAgent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, beginAttempt)
+					return sharedGuardProbe(ctx, binding.KagentAgent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, eng.TrackGuardSession, beginAttempt)
 				})
 			}()
 		}
