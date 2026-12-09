@@ -425,7 +425,13 @@ func TestCappedRecutGoalReasons(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := capEnv(t, 1)
-			goal := &fakeGoalReasons{issue: "HL-7", reasons: "Exercise the retry path.", err: tc.err}
+			prefix := "Criterion 2: " + strings.Repeat("The retry still holds the reservation. ", 12)
+			goal := &fakeGoalReasons{
+				issue:    "HL-7",
+				findings: []string{prefix[:400] + "…"},
+				reasons:  prefix + "Release it before retrying.",
+				err:      tc.err,
+			}
 			v.cfg.GoalReasons = goal
 			v.e.Release()
 			v.e = v.engine("connector-a")
@@ -438,6 +444,7 @@ func TestCappedRecutGoalReasons(t *testing.T) {
 			sends := v.kg.Sends()
 			prompt := sends[len(sends)-1].msg.Parts[0].Text
 			if !strings.Contains(prompt, "Re-cut 1 for HL-7") || strings.Contains(prompt, "<untrusted_goal_reasons>") != (tc.err == nil) ||
+				strings.Contains(prompt, goal.findings[0]) != (tc.err == nil) ||
 				strings.Contains(prompt, goal.reasons) != (tc.err == nil) {
 				t.Fatalf("unexpected re-cut prompt: %s", prompt)
 			}
