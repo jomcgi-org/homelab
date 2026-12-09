@@ -59,9 +59,7 @@ describe("PostHomelabWalkthroughPage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Home internet or power outage" }),
     );
-    expect(
-      screen.getByText(/Online on Cloudflare Workers \+ R2/),
-    ).toBeTruthy();
+    expect(screen.getByText(/Online on Cloudflare Workers \+ R2/)).toBeTruthy();
 
     fireEvent.click(
       screen.getByRole("button", { name: /05 Designed solutions/ }),
