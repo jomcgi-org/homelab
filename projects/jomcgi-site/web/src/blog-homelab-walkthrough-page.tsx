@@ -560,10 +560,7 @@ export function PostHomelabWalkthroughPage() {
               {outage.services.map((service) => (
                 <li key={service.name} className="wt-outage-row">
                   <span className="wt-outage-name">{service.name}</span>
-                  <span
-                    className="wt-status-pill"
-                    data-health={service.state}
-                  >
+                  <span className="wt-status-pill" data-health={service.state}>
                     <span className="wt-status-dot" />
                     {HEALTH_LABEL[service.state]}
                   </span>
