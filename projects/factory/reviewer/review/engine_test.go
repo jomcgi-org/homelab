@@ -83,6 +83,7 @@ func TestAuthorshipWaiver(t *testing.T) {
 		{name: "activity read error", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/activity", 502) }},
 		{name: "commit read error", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/pulls/7/commits", 502) }},
 		{name: "config read error", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/contents/renovate.json", 403) }},
+		{name: "base config not found", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/contents/renovate.json", 404) }},
 		{name: "truncated history", change: func(_ *harness, pr *fakePR) { pr.Activity = pr.Activity[:2] }},
 		{name: "missing history", change: func(_ *harness, pr *fakePR) { pr.Activity = nil }},
 		{name: "head mismatch", change: func(_ *harness, pr *fakePR) { pr.Activity[0].After = "new-head" }},

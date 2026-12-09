@@ -153,7 +153,7 @@ type fakeGitHub struct {
 func newFakeGitHub(t *testing.T) (*fakeGitHub, *httptest.Server) {
 	f := &fakeGitHub{
 		t: t, prs: map[int]*fakePR{}, statuses: map[string][]map[string]any{}, baseHead: "base-1",
-		baseFiles: map[string]string{}, headFiles: map[string]string{}, queued: map[int]string{}, queueHead: map[int]string{}, cited: map[int]map[string]any{},
+		baseFiles: map[string]string{"renovate.json": "{}"}, headFiles: map[string]string{}, queued: map[int]string{}, queueHead: map[int]string{}, cited: map[int]map[string]any{},
 		fail: map[string]int{}, failGQL: map[string]bool{},
 		now: time.Now,
 	}
