@@ -168,6 +168,10 @@ The bindings the review broker mints the reviewer App's read-only agent token
 (github-git, contents: read) for, as JSON: each repository's review namespace,
 and the planner's namespace when planner.enabled (HOME-40). Only the review
 broker holds the reviewer App key (HOME-294-1).
+broker-admission.yaml derives its allowed namespaces from this helper. When changing
+them, check the independent exact list in broker_admission_test.py against the intended
+namespaces and run //projects/factory/chart:broker_admission_test before the first push.
+Locally: python3 -m pytest projects/factory/chart/broker_admission_test.py
 */}}
 {{- define "factory.reviewBrokerBindings" -}}
 {{- $out := list -}}
