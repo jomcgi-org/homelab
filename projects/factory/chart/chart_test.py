@@ -4828,6 +4828,7 @@ def test_tool_guidance_uses_read_only_review_binding() -> None:
         "at least 5 calls or 3 distinct lessons",
         "seven-day call and lesson counts",
         "IDs of the lessons it supersedes",
+        "distinct supporting lesson document_id values for the same pattern",
         "exact prompt text to insert or replace",
     ):
         assert requirement in job["prompt"]
