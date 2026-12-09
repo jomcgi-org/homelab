@@ -153,18 +153,23 @@ func TestStartupFailureBeforeHandoff(t *testing.T) {
 	}
 	defer old.Release()
 
-	for _, tc := range []struct{ name, extra, want string }{
-		{"binding", "    maxEngineeringRetries: -1", "maxEngineeringRetries"},
-		{"schedule", "plannerSchedules:\n  - {name: audit, namespace: audit:check, issueTitle: audit, instructions: check, minInterval: 1h, cooldown: 1h, perRun: 1, maxPerDay: 2147483648, maxPerWeek: 1, maxDelegatedPerDay: 1}", "integer range"},
-		{"kube", "", "cluster config unavailable"},
-		{"verifier", "", "task pin verifier: invalid task pin issuer URL"},
-		{"keys", "", "missing itsaplan API keys"},
+	type startupCase struct{ name, extra, issuer, want string }
+	cases := []startupCase{
+		{"binding", "    maxEngineeringRetries: -1", "", "maxEngineeringRetries"},
+		{"schedule", "plannerSchedules:\n  - {name: audit, namespace: audit:check, issueTitle: audit, instructions: check, minInterval: 1h, cooldown: 1h, perRun: 1, maxPerDay: 2147483648, maxPerWeek: 1, maxDelegatedPerDay: 1}", "", "integer range"},
+		{"kube", "", "", "cluster config unavailable"},
+		{"keys", "", "", "missing itsaplan API keys"},
+	}
+	for _, issuer := range []string{
+		":invalid", "http://idp", "https:///issuer", "https://user@idp",
+		"https://idp?query", "https://idp#fragment", "https://idp:",
+		"https://idp:0", "https://idp:65536",
 	} {
+		cases = append(cases, startupCase{"verifier/" + issuer, "", issuer, "task pin verifier: invalid task pin issuer URL"})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("FACTORY_TASK_PIN_ACTOR_ISSUER", "")
-			if tc.name == "verifier" {
-				t.Setenv("FACTORY_TASK_PIN_ACTOR_ISSUER", ":invalid")
-			}
+			t.Setenv("FACTORY_TASK_PIN_ACTOR_ISSUER", tc.issuer)
 			cluster := func() (*rest.Config, error) {
 				if tc.name == "kube" {
 					return nil, errors.New(tc.want)
