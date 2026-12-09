@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -143,14 +144,17 @@ func TestModelVerifierQueuesConcurrentReviews(t *testing.T) {
 			t.Fatalf("queued review failed: %v", err)
 		}
 	}
-	if admitted.Load() != 8 {
-		t.Fatalf("admitted %d checks, want 8", admitted.Load())
+	if admitted.Load() != 2 {
+		t.Fatalf("admitted %d checks, want 2", admitted.Load())
 	}
 	// A review whose context ends while it waits fails; it never passes.
 	e.modelSlot <- struct{}{}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := e.verifyModelRuns(ctx, &e.cfg.Bindings[0], shaA, runs); err == nil {
+	if _, err := e.verifyModelRuns(t.Context(), &e.cfg.Bindings[0], shaA, runs); err != nil {
+		t.Fatal(err)
+	}
+	e.modelQueueTimeout = 50 * time.Millisecond
+	miss := modelRun{Head: shaB, Mode: "check", Config: "work_item_writer.cfg"}
+	if _, err := e.verifyModelRuns(t.Context(), &e.cfg.Bindings[0], shaB, []modelRun{miss}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("a review that never reached the checker verified its runs")
 	}
 }

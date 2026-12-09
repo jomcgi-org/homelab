@@ -345,7 +345,10 @@ type Engine struct {
 
 	// modelSlot queues independent model checks: the sidecar runs one at a
 	// time, so concurrent reviews wait here instead of on its busy reply.
-	modelSlot chan struct{}
+	modelSlot         chan struct{}
+	modelQueueTimeout time.Duration
+	receiptMu         sync.Mutex
+	receipts          map[[3]string]modelRun
 
 	mu             sync.Mutex
 	inflight       map[headKey]*running
@@ -552,7 +555,9 @@ func New(cfg Config, gh GitHub, tasks Tasks, m *metrics.Metrics, log *slog.Logge
 		heads: map[prKey]string{}, comments: map[prKey]*commentState{}, commentLimits: map[prKey]bool{}, commentReplays: map[prKey]int64{},
 		swept: map[string]time.Time{}, sweeping: map[string]bool{},
 		backlog: map[headKey]bool{}, freed: map[string]bool{}, slotFree: make(chan struct{}, 1), checksRead: map[headKey]bool{}, starved: map[string]map[int]starvedHead{},
-		modelSlot: make(chan struct{}, 1),
+		modelSlot:         make(chan struct{}, 1),
+		modelQueueTimeout: time.Minute,
+		receipts:          make(map[[3]string]modelRun),
 	}
 }
 
@@ -4395,14 +4400,7 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 	if len(runs) == 0 {
 		return nil, nil
 	}
-	if e.modelSlot != nil {
-		select {
-		case e.modelSlot <- struct{}{}:
-			defer func() { <-e.modelSlot }()
-		case <-ctx.Done():
-			return nil, errors.New("checker queue: " + ctx.Err().Error())
-		}
-	}
+	held := false
 	endpoint := e.cfg.modelVerifierURL
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8097"
@@ -4411,47 +4409,88 @@ func (e *Engine) verifyModelRuns(ctx context.Context, b *Binding, head string, r
 	cache := map[string][]byte{}
 	verified := make([]modelRun, 0, len(runs))
 	for _, run := range runs {
-		blobs := map[string][]byte{}
-		m := modelForConfig(run.Config)
-		for _, name := range []string{m.name + ".tla", run.Config, run.Input, m.module} {
-			if name == "" {
-				continue
+		key := [3]string{b.repo(), head, modelKey(run)}
+		cached := func() (modelRun, bool) {
+			e.receiptMu.Lock()
+			defer e.receiptMu.Unlock()
+			r, ok := e.receipts[key]
+			return r, ok
+		}
+		actual, ok := cached()
+		if !ok && !held && e.modelSlot != nil {
+			start := time.Now()
+			wait, cancel := context.WithTimeout(ctx, e.modelQueueTimeout)
+			select {
+			case e.modelSlot <- struct{}{}:
+				held = true
+				defer func() { <-e.modelSlot }()
+			case <-wait.Done():
 			}
-			path := m.dir + name
-			if name == m.module {
-				path = "bazel/tla/packs/" + name
+			err := wait.Err()
+			cancel()
+			e.m.CheckerQueueWait.Observe(time.Since(start).Seconds())
+			if err != nil {
+				return nil, fmt.Errorf("checker queue: %w", err)
 			}
-			if _, ok := cache[path]; !ok {
-				data, err := e.gh.FileContent(ctx, b.repo(), path, head)
-				if err != nil {
-					return nil, errors.New("cannot read model input at the reviewed head")
+			actual, ok = cached()
+		}
+		if !ok {
+			blobs := map[string][]byte{}
+			m := modelForConfig(run.Config)
+			for _, name := range []string{m.name + ".tla", run.Config, run.Input, m.module} {
+				if name == "" {
+					continue
 				}
-				cache[path] = data
+				path := m.dir + name
+				if name == m.module {
+					path = "bazel/tla/packs/" + name
+				}
+				if _, ok := cache[path]; !ok {
+					data, err := e.gh.FileContent(ctx, b.repo(), path, head)
+					if err != nil {
+						return nil, errors.New("cannot read model input at the reviewed head")
+					}
+					cache[path] = data
+				}
+				blobs[name] = cache[path]
 			}
-			blobs[name] = cache[path]
-		}
-		payload, err := json.Marshal(struct {
-			Head, Mode, Config, Input string
-			Blobs                     map[string][]byte
-		}{head, run.Mode, run.Config, run.Input, blobs})
-		if err != nil {
-			return nil, err
-		}
-		resp, err := requestModelCheck(ctx, &client, endpoint, payload)
-		if err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
-		resp.Body.Close()
-		var actual modelRun
-		if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil {
-			return nil, errors.New("checker receipt missing or incomplete")
+			payload, err := json.Marshal(struct {
+				Head, Mode, Config, Input string
+				Blobs                     map[string][]byte
+			}{head, run.Mode, run.Config, run.Input, blobs})
+			if err != nil {
+				return nil, err
+			}
+			resp, err := requestModelCheck(ctx, &client, endpoint, payload)
+			if err != nil {
+				return nil, err
+			}
+			data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
+			resp.Body.Close()
+			if err != nil || len(data) > 65536 || resp.StatusCode != 200 || json.Unmarshal(data, &actual) != nil {
+				return nil, errors.New("checker receipt missing or incomplete")
+			}
 		}
 		// A run the service derived has no claimed result and takes the
 		// sidecar's verdict. An agent's claimed result must match it.
 		if actual.Head != head || actual.Mode != run.Mode || actual.Config != run.Config || actual.Input != run.Input ||
 			(run.Status != "" && (actual.Status != run.Status || actual.Invariant != run.Invariant)) || (actual.Status == "violation") != (actual.Trace != "") {
 			return nil, errors.New("checker receipt inconsistent with the reported run")
+		}
+		if !ok {
+			single := Report{ModelRuns: []modelRun{actual}, SimulationHead: head}
+			if err := single.applyModelRuns(head, nil); err != nil {
+				return nil, err
+			}
+			e.receiptMu.Lock()
+			if len(e.receipts) >= 256 {
+				for victim := range e.receipts {
+					delete(e.receipts, victim)
+					break
+				}
+			}
+			e.receipts[key] = actual
+			e.receiptMu.Unlock()
 		}
 		verified = append(verified, actual)
 	}
