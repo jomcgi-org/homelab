@@ -104,11 +104,11 @@ durable lessons. Factory prompts choose the work and its sequence.
   ownership and task limits. Never bypass gates or clear explicit holds.
 - CI owns chart version increases, deployment pin advances and image pushes;
   lowering a deployment pin remains the revert lever.
-- Secrets use the 1Password Operator. Git declares External Secrets Operator
-  and the `factory-credentials` namespace to mint short-lived credentials
-  from them. On 2026-11-18 External Secrets Operator was not running on
-  the cluster (HOME-67). Internet traffic uses Cloudflare.
-  Preserve authentication and public/private data boundaries.
+- Secrets use the 1Password Operator. External Secrets Operator runs on the
+  cluster and mints short-lived GitHub App tokens in `factory-credentials`
+  for Dependabot sync and triage (HOME-1161). Main broker keys stay on
+  1Password. Internet traffic uses Cloudflare. Preserve authentication and
+  public/private data boundaries.
   [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-67#comment-425).
 - `human` means human-owned; `needs-human` requests a decision. Explicit
   handoff is required to change human ownership; removing the label does not

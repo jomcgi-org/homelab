@@ -13,7 +13,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | Component | Purpose |
 | --- | --- |
 | [argocd](argocd/) | Reconciles the cluster from Git. Its root is `projects/home-cluster/root/`, which syncs `projects/home-cluster/`. |
-| [kargo](kargo/) | Promotion controller. No pipelines yet (HOME-116). |
+| [kargo](kargo/) | Promotion CRDs only (`workloads.install: false`). No controller pods or pipelines run yet (HOME-116). |
 | [renovate](renovate/) | Daily dependency updates and weekly apko lock maintenance as CronJobs. |
 | [authentik](authentik/) | Identity provider at `factory-auth.jomcgi.dev`. Providers and applications are blueprints in `chart/factory-blueprints/`. |
 | [kube-access](kube-access/) | RBAC for kubectl through Authentik at `factory-kube.jomcgi.dev`. |
@@ -45,7 +45,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [priority](priority/) | The factory-platform PriorityClass. |
 | [pod-host-access](pod-host-access/) | Warns and audits when application pods request host access or privilege. |
 | [cloudnative-pg](cloudnative-pg/) | Postgres operator. Every database is a CNPG `Cluster`. |
-| [garage](garage/) | S3 object store with two copies per object. Workload buckets and WAL archives. |
+| [garage](garage/) | S3 object store with two copies per object for workload buckets and WAL archives, plus a separate one-copy (`replication_factor = 1`) snapshot Garage in `garage-snapshots` on agent nodes. |
 
 ## Observability
 

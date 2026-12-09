@@ -57,7 +57,7 @@ clusters and scale `argocd-application-controller` to 1. Argo CD then
 restores the replicas from git. To read old data without the hub, restore a
 backup into a throwaway CNPG cluster.
 
-`auth.`, `friends.`, `private.` and `mcp.jomcgi.dev` have no DNS records.
+`auth.`, `private.` and `mcp.jomcgi.dev` have no DNS records; `friends.jomcgi.dev` publishes a redirect to `grimoire.jomcgi.dev`.
 #8720 deleted the hub directories; tag `hub-final` keeps them. Still to
 remove: the hub's Cloudflare tunnel and the monitors for the hub health paths
 ([HOME-865](https://factory-plan.jomcgi.dev/factory/issue/HOME-865)).
@@ -229,11 +229,11 @@ kubectl get nodes -L factory.jomcgi.dev/agents
 ### First rollout
 
 1. Label the agent nodes (the command above). Without the label, every
-   agent pod and the atelet stay Pending after the sync.
-2. Sync. Each WorkerPool rolls its workers onto agent nodes. The DaemonSet
-   controller deletes the atelet pod on the workstation node. Sessions on a
-   worker that is replaced crash and recover through the reaper (factory
-   ARCHITECTURE.md, "Worker reaper").
+   agent WorkerPool pod stays Pending after the sync.
+2. Sync. Each WorkerPool rolls its workers onto agent nodes. `atelet` stays on
+   every node, including the workstation node, so `DeleteActor` can terminate
+   actors on any node (HOME-1516). Sessions on a worker that is replaced crash
+   and recover through the reaper (factory ARCHITECTURE.md, "Worker reaper").
 3. The snapshot Garage goes from three pods to two. Its PVCs use
    `local-path`, so a PV stays on the node that first ran the pod. If a pod
    stays Pending because its PV is on the workstation node, delete that
@@ -250,13 +250,14 @@ kubectl get nodes -L factory.jomcgi.dev/agents
    No snapshot is lost: Substrate does not use this Garage before its
    cutover. If `garage status` shows a layout that names a node that is
    gone, replace that node as [Object storage](#object-storage) describes.
-4. Check: `kubectl get pods -A -o wide -l ate.dev/worker-pool` and
-   `kubectl -n ate-system get pods -l app=atelet -o wide` show only agent
-   nodes.
+4. Check: `kubectl get pods -A -o wide -l ate.dev/worker-pool` shows only agent
+   nodes (except `homelab-reviewer` when agent nodes are full), and
+   `kubectl -n ate-system get pods -l app=atelet -o wide` shows one pod on
+   every node.
 
-The `/var/lib/ate` image on the workstation node stays mounted. It keeps
-the old snapshots and actor state, and no atelet uses them. To free the
-space is a separate step.
+The `/var/lib/ate` image on the workstation node stays mounted for the local
+`atelet`, which handles any fallback reviewer actors or `DeleteActor` cleanup
+on that node.
 
 ### Join or leave the pool
 
@@ -267,10 +268,9 @@ space is a separate step.
   nodes, and assign the new Garage node in its layout (garage-init does not
   change an existing layout).
 - **Leave.** Remove the label (`kubectl label node <name>
-  factory.jomcgi.dev/agents-`). The DaemonSet controller deletes the
-  atelet there at once, so the workers on that node lose their sandboxes.
-  Delete those worker pods
-  (`kubectl delete pod -A -l ate.dev/worker-pool --field-selector spec.nodeName=<name>`):
+  factory.jomcgi.dev/agents-`). `atelet` stays running on that node so
+  `DeleteActor` can finish cleanup (HOME-1516). Delete the worker pods on that
+  node (`kubectl delete pod -A -l ate.dev/worker-pool --field-selector spec.nodeName=<name>`):
   their pools start them on the other agent nodes. Running pods otherwise
   stay, because the affinity is checked only at scheduling. To keep a
   joining server out after a rebuild, change `bootstrap-nodes.sh`.
@@ -607,7 +607,8 @@ Node-1 operator sessions use the local k3s API. The node-1 helper asks k3s
 for a ten-minute token for `kube-system/factory-node1-sessions`, then returns
 the token and its expiry to kubectl. The account reuses the
 `factory-sessions` roles. Its grants cover cluster reads, the tracker
-relay, the named tracker Secret and read-only Prometheus queries. The
+relay, `pods/portforward` on `jomcgi-site-dev/site-preview-0` (HOME-877),
+the named tracker Secret and read-only Prometheus queries. The
 helper uses the root-only k3s kubeconfig with a fixed TokenRequest and
 takes no arguments. Systemd exposes the helper over a root-owned Unix socket at
 `/run/factory-session-token/token.sock` (`factory-session-token.socket` and
@@ -937,7 +938,7 @@ Secret key presence are checked after deployment.
 
 ## Agent Substrate
 
-To upgrade Substrate, rerun `projects/home-cluster/platform/substrate/render-upstream.sh` and review the rendered diff. The script renders the release charts, then applies the fork overlay: the `ateapi`, `atecontroller` and `atelet` images and the WorkerPool CRD come from jomcgi-org/substrate at `1e7a877d0`. The overlay is not opt-in. Every run renders the fork images. To return to the release, revert the change or edit the script. Verify the installation:
+To upgrade Substrate, rerun `projects/home-cluster/platform/substrate/render-upstream.sh` and review the rendered diff. The script renders the release charts, then applies the fork overlay: the `ateapi`, `atecontroller` and `atelet` images and the WorkerPool CRD come from jomcgi-org/substrate at `8aafbf76824720abb3de915653df15b35ea620ce` (`fork-8aafbf768247`). The overlay is not opt-in. Every run renders the fork images. To return to the release, revert the change or edit the script. Verify the installation:
 
 ```bash
 export KUBECONFIG=~/.kube/factory.yaml
@@ -1163,7 +1164,7 @@ flowchart LR
    | Field | Before | After | Why |
    | --- | --- | --- | --- |
    | limits | 2 CPU, 1280Mi | 9 CPU, 2Gi | seed (1000m, 512 MiB cap) and 8 children (1000m, 144 MiB booked each) |
-   | requests | 100m, 256Mi | 4 CPU, 1Gi (memory resized 2026-11-24 to 640Mi) | a scheduling reservation. 4 CPU matches the in-flight cap of 4: a 500m request would give four scans half a core's shares under contention. 640Mi covers the measured peak of 592 MiB |
+   | requests | 100m, 256Mi | 100m CPU, 640Mi (initially 4 CPU, 1Gi; memory resized 2026-11-24 to 640Mi and CPU lowered to 100m in HOME-1653) | a scheduling reservation. 100m CPU reflects the 7-day p95 under 20m after the engine teardown; 640Mi covers the measured peak of 592 MiB |
    | `nodeAffinity` | none | require `factory.jomcgi.dev/agents=true` | Since 2026-12-03 ([Agent nodes](#agent-nodes)). Before, a soft preference put the pool on the operator workstation node, which had the most request room |
 
    Request room on 2026-11-23, after the re-pin (allocatable minus requests,
@@ -1177,9 +1178,10 @@ flowchart LR
 
    The pod fits each node, so the required agent label alone decides where it runs. The scheduler
    starts one pod and nothing rolls: no WorkerPool is edited but this one. Read
-   the room again before you merge. `kvm-pool.yaml` states the same numbers.
+   the room again before you merge. `kvm-pool.yaml` currently requests `100m` CPU
+   and `640Mi` memory (HOME-1653).
 
-   Trade-off (2026-11-23; the memory request is now 640Mi): the request takes
+   Trade-off (2026-11-23; now `100m` CPU and `640Mi` memory): the initial 1Gi request took
    1Gi of node-1's request room (5237Mi to 4213Mi). At the full coder peak (10 to 12 workers at 768Mi each, and a fifth
    reviewer) one or two coder workers may stay Pending for lack of request room.
    Nothing is evicted: requests only decide scheduling, and the running pods
@@ -1206,9 +1208,9 @@ flowchart LR
    ```
 
    The worker image is the `workerImage` of `kvm-pool.yaml`:
-   `ateworker-gvisor:fork-c7f37a993862@sha256:e6d5716a…e4c1`, from the
-   re-pins (#8623, then the re-pin of step 8). Check that the pod's `imageID` ends in that digest.
-   A pod on the old digest (`65f14b69…`) means the pool did not take the pin.
+   `ateworker-gvisor:fork-8aafbf768247@sha256:3a1db9bd…07e9` (commit
+   `8aafbf76824720abb3de915653df15b35ea620ce`). Check that the pod's `imageID`
+   ends in that digest. A pod on an older digest means the pool did not take the pin.
 
    The worker pod runs with `/dev/kvm` (the `ate.dev/kvm` limit),
    `--fork-platform=kvm`, the KVM capabilities and seccomp Unconfined. forkd
@@ -1468,17 +1470,19 @@ Fork `51d92eb8fdc8` (on `fork/seed-slice1`) adds P-384 CA pools
 P-384. Every signer takes a P-384 leaf from any CA, so the CA pools stay as
 they are. HOME-1426 rotates them.
 
-The re-pin moves ateapi, atecontroller, atelet and the `gvisor-fork` worker
-to `fork-51d92eb8fdc8`. The completed Jobs `gvisor-fork-conformance-7` and
-`gvisor-fork-x5-6` keep their `fork-c7f37a993862` CLI: a Job's pod template
-cannot change. The new flag changes the worker pod template, so the controller
-rolls the workers of every WorkerPool.
+The HOME-1425 re-pin moved ateapi, atecontroller, atelet and the `gvisor-fork`
+worker to `fork-51d92eb8fdc8`; HOME-1426 below moved the current live pin to
+`8aafbf76824720abb3de915653df15b35ea620ce` (`fork-8aafbf768247`). The completed
+Jobs `gvisor-fork-conformance-7` and `gvisor-fork-x5-6` keep their
+`fork-c7f37a993862` CLI: a Job's pod template cannot change. The new flag
+changes the worker pod template, so the controller rolls the workers of every
+WorkerPool.
 
 Verify, read-only:
 
 ```sh
 kubectl get workerpools -A                     # every pool Ready
-kubectl -n ate-system get pods -l 'app in (ate-api-server,ate-controller,atelet)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].imageID}{"\n"}{end}'   # fork-51d92eb8fdc8 digests
+kubectl -n ate-system get pods -l 'app in (ate-api-server,ate-controller,atelet)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].imageID}{"\n"}{end}'   # fork-8aafbf768247 digests
 kubectl get deploy -A -l ate.dev/worker-pool -o jsonpath='{range .items[*]}{.metadata.name} {.spec.template.spec.volumes[?(@.projected)].projected.sources[*].podCertificate.keyType}{"\n"}{end}'   # ECDSAP384
 ```
 
@@ -1894,8 +1898,9 @@ KUBECONFIG=~/.kube/factory.yaml kubectl -n prometheus port-forward svc/prometheu
 The Runbook link opens a read-only page at `factory-runbooks.jomcgi.dev`.
 Without a session, Envoy redirects the browser to Authentik before serving
 the page. After sign-in, Envoy checks the verified token’s `groups` claim.
-Only members of `authentik Admins` can read a runbook. An authenticated
-user outside that group receives HTTP 403. The runbook HTTPRoute attaches
+Only members of `authentik Admins` and `factory-operators` can read a runbook
+(matching `edge-authentik-oidc`). An authenticated user outside those groups
+receives HTTP 403. The runbook HTTPRoute attaches
 to the edge Gateway and inherits its default-deny SecurityPolicy. See the
 [runbook route](platform/grafana/resources/runbooks-route.yaml),
 [gateway policy](platform/edge/chart/templates/security-policy.yaml)
@@ -2733,7 +2738,8 @@ and check **Reviews in flight**. The **Reviewer** section shows completed review
 findings and errors. [Prometheus](platform/prometheus/resources/prometheus.yml)
 scrapes the reviewer on port 9090. Viewing those metrics needs no kubectl
 port-forward; the [sessions role](platform/kube-access/resources/sessions.yaml)
-grants port-forward access only to the tracker relay.
+grants `pods/portforward` only to the tracker relay and
+`jomcgi-site-dev/site-preview-0` (HOME-877).
 
 Disable through a deploy-values PR setting `reviewer.enabled: false`.
 ArgoCD removes the service and its network grants; the ServiceAccount and

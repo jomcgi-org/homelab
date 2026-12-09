@@ -1,9 +1,10 @@
 # Factory storyboard
 
-The storyboard reads versioned, sanitized snapshots without connecting to
-private factory APIs. This first part of
-[HOME-68](https://factory-plan.jomcgi.dev/factory/issue/HOME-68) defines the
-wire contract and invented fixtures. The Astryx reader is part of the
+The storyboard publishes versioned, sanitized snapshots every five minutes via
+Garage and R2 to `https://jomcgi.dev/factory` without connecting to private
+factory APIs. This package defines the wire contract, the publisher and
+synthetic test fixtures ([HOME-68](https://factory-plan.jomcgi.dev/factory/issue/HOME-68)).
+The Astryx reader is part of the
 [`jomcgi.dev` site](../jomcgi-site/README.md#factory-preview-home-224), under `/factory` (HOME-224).
 
 **Why.** The contract replaces the monolith's publication payloads. A mutable
@@ -21,7 +22,7 @@ become HTML, Markdown, CSS or a URL.
 
 The independent schema test validates the fixtures with draft-07 JSON Schema,
 checks their hashes and cross-links, and exercises rejected inputs. The
-[README](README.md) describes fixture updates and the future Worker contract.
+[README](README.md) describes fixture updates and the live publishing contract.
 
 | Component | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- |
@@ -62,13 +63,12 @@ from its PR polls, so the publisher needs no GitHub access. Each verdict is a
 `review` event. Its round is the view's `review_round`: the connector's
 review rounds before the verdict, plus 1 (HOME-1074). A rebase head or a
 human-gate hold keeps the round before it, as `review_rounds` does.
-`PUBLISH_REVIEW_DETAIL=true` also publishes PR titles and review findings,
-after the same redaction and secret scan as issue text; a matched text keeps
-only the event header. The site rejects unknown fields, so the flag waited
-for a prod site build with this schema (chart 0.165.6).
-Every five minutes it commits immutable objects and then the manifest to
-Garage. The existing mirror copies them to R2. The site checks each hash
-before it copies the object into its deployment.
+`PUBLISH_REVIEW_DETAIL: "true"` is live and publishes PR titles and review
+findings after the same redaction and secret scan as issue text; a matched
+text keeps only the event header. Every five minutes the publisher commits
+immutable objects and then the manifest to Garage. The mirror copies them to
+R2 for `https://jomcgi.dev/factory`, and the site checks each hash before it
+copies an object into its deployment.
 
 One more HOME view, `public.storyboard_run_usage`, exposes per-run token usage
 (`input_tokens`, `cached_input_tokens`, `output_tokens`), origin, model, arm

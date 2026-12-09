@@ -11,7 +11,7 @@ flowchart LR
     H -->|Postgres :5432| DB[factory-db: factory_discord_hindsight]
     H -->|HTTPS :443, dedicated key| O[openrouter.ai]
     K[hindsight-discord key Job] -->|copies tenant-api-key| S[factory-discord/hindsight-discord-key]
-    S -->|mounted by future bridge| D
+    S -->|mounted by live Discord bridge| D
 ```
 
 The bridge is HOME-162. The only consumer copy of the tenant key is Secret
@@ -42,7 +42,8 @@ fresh session on the prepared agent revision. Disable the binding and retire
 those sessions before restoring shared routing or a broader token policy.
 
 Hindsight stores retained image bytes in the private Garage bucket `discord-media`,
-by document and content hash. `factory-db` holds no image bytes. GPT-4.1 mini
+by document and content hash. `factory-db` holds no image bytes.
+`deepseek/deepseek-v4.1-flash-1017` (`HINDSIGHT_API_LLM_VISION: "true"`)
 reads images through the dedicated OpenRouter credential. This backend accepts
 multimodal retain requests. The Discord bridge currently sends text, and its history
 importer records attachment filenames. HOME-580 activates Discord image intake
@@ -153,7 +154,7 @@ against the rendered RBAC, including reruns and stale copies. It also checks
 that both Jobs mount the generated script ConfigMap. `boundary_test.py` runs
 the pinned image in PR CI with dummy credentials and LLM verification disabled
 only in the test process.
-It checks REST authentication, recall and both disabled MCP routes.
+It checks REST authentication, the live `/mcp/` recall binding (`HINDSIGHT_API_MCP_ENABLED_TOOLS=recall`) and bank or tool refusals.
 
 ### Validate image retention after rollout
 

@@ -461,12 +461,11 @@ descendants reach the Worker too, which answers the page or the 404 page.
 The edge tests check this alongside the query-safe wildcard routes from
 HOME-203.
 
-Local artifact checks do not establish a live migration. Production serving
-still depends on the `edge.serveRoutes` switch and promotion described above.
-After the dev deploy, the HOME-207 delivery owner verifies these six URLs on
-`next.jomcgi.dev`, including rendered content without JavaScript, the drafts
-meta/header rules, catalog bytes and browser accessibility. That live check
-remains pending until this revision is deployed.
+The six Scotland and drafts URLs are live in production since 2026-11-20 with
+`edge.serveRoutes: true`. PostSync `site-check` verifies each deployed release
+on `next.jomcgi.dev` and `jomcgi.dev`, including rendered content without
+JavaScript, the drafts meta/header rules, catalog bytes and browser
+accessibility.
 
 ## Local preview (HOME-877)
 
@@ -475,7 +474,7 @@ directory in a checkout:
 
 ```bash
 projects/jomcgi-site/preview/preview.sh                   # default pages
-projects/jomcgi-site/preview/preview.sh /docs /stars      # these pages
+projects/jomcgi-site/preview/preview.sh /homelab /stars   # these pages
 projects/jomcgi-site/preview/preview.sh --comment         # and the PR comment
 projects/jomcgi-site/preview/preview.sh --help            # all options
 ```
@@ -590,7 +589,7 @@ A bar with Overview, Work and Metrics stays at the top of every factory page
 flowchart LR
   Manifest["/data/factory/manifest.json"] -->|object paths| Reader["Factory reader"]
   Story["story object"] -->|index of every issue| Reader
-  Objects["issue and session objects"] -->|"read for one page, 6 at a time"| Reader
+  Objects["issue and session objects"] -->|"read for one page, 16 at a time"| Reader
 ```
 
 The reader uses `projects/factory-storyboard/schema` and polls each minute.

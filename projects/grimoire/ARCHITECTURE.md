@@ -50,7 +50,7 @@ Each block lists routes relative to its prefix. Identical paths on different ups
 
 ### Live gated corpus under `/api/grimoire`
 
-The FastAPI package at `projects/grimoire/api/grimoire` serves the following reads. Image streaming is planned separately.
+The FastAPI package at `projects/grimoire/api/grimoire` serves the following reads, including image streaming at `GET /chunks/{chunk_id}/image`.
 
 The same app serves the corpus views: the client-side Svelte bundle at `projects/grimoire/web/corpus`, with the paths of "Page ownership" at the root of the corpus host ([README](web/corpus/README.md)). Its fallback returns the bundle's shell for a view path and never answers under `/api`.
 
@@ -75,7 +75,7 @@ GET /search
 
 ### Live campaign and operator API under `/api/grimoire`
 
-The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. `grimoire/app_campaign.py` registers the routes below on its own app, separate from the corpus app. The chart at `projects/grimoire/campaign` serves that app, with every workload off. Every route on it needs a verified human identity from the app itself, without an edge gate. The alias review routes take the bearer token of an operator. This includes the four library reads (`GET /books`, `/books/{book_id}/sections`, `/books/{book_id}/read` and `/chunks/{chunk_id}/image`), which the hub left to its private gateway. Two routes are open by design, because the join-link token in the body is the authority: `POST /join-links/inspect` and `POST /join-links/enroll`. An operator files feedback as a HOME issue in itsaplan (see "Feedback filing"). A session end queues fact extraction only when `GRIMOIRE_FACT_EXTRACTION_ENABLED` is `true`. Set it after the queue table exists.
+The same package holds the campaign services these routes call: dice, initiative, session events, handouts, journal, voices, sheets, character facts, play embeddings and campaign search. `grimoire/app_campaign.py` registers the routes below on its own app, separate from the corpus app. The chart at `projects/grimoire/campaign` defaults every workload off. The deployed `grimoire-campaign` Application runs `api.replicas: 1`, resumes `grimoire-redact-transcripts`, serves `https://grimoire.jomcgi.dev` and enables `feedbackFiling`. Every route on it needs a verified human identity from the app itself, without an edge gate. The alias review routes take the bearer token of an operator. This includes the four library reads (`GET /books`, `/books/{book_id}/sections`, `/books/{book_id}/read` and `/chunks/{chunk_id}/image`), which the hub left to its private gateway. Two routes are open by design, because the join-link token in the body is the authority: `POST /join-links/inspect` and `POST /join-links/enroll`. An operator files feedback as a HOME issue in itsaplan (see "Feedback filing"). A session end queues fact extraction only when `GRIMOIRE_FACT_EXTRACTION_ENABLED` is `true`. Set it after the queue table exists.
 
 The same app serves the friends bundle at `projects/grimoire/web/friends` (`grimoire/web.py`) at the root, the base of the live friends routes in "Page ownership". `GRIMOIRE_FRIENDS_WEB_DIR` names the built bundle. A bundle built for another base fails at startup. The API routes register first, then the join landing, then the fallback. The fallback returns the shell for an app path, a 404 for a missing asset, and never answers under `/api`, `/internal` or `/library`. Every response is `private` and holds no campaign data. The bundle routes check no identity.
 
@@ -250,7 +250,7 @@ flowchart LR
 4. Turn a service on with its route off. Check representative vector searches, reader links and images in the cluster.
 5. Turn its route on. Confirm the access boundaries on the production host.
 
-Each service takes steps 4 and 5 on its own: the corpus first, then the campaign, operator and account tools. Enable writers and schedules once, after the campaign routes pass.
+Each service takes steps 4 and 5 on its own. The friends campaign service (`grimoire.jomcgi.dev`) went live first, while `grimoire-corpus` remains off (`enabled: false`, `route.enabled: false`). Enable remaining writers and schedules once their dependencies are ready.
 
 Rollback is the route value: turn it off, and the data stays. For a bad restore, restore the run again into a new database. The retained hub Postgres volumes and object store are the last resort; restoring them needs the hub brought back under [HOME-128](https://factory-plan.jomcgi.dev/factory/issue/HOME-128).
 

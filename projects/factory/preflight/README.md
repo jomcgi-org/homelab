@@ -4,7 +4,7 @@ Three command-line tools that give an invariant agent cheap, bounded context
 before it reads code (HOME-1438). They use only the Python standard library.
 Design and reasons: [invariant agents](../../../docs/agents/invariant-agents.md).
 
-No chart, binding or agent uses these tools yet. A later change wires them.
+The weekly Fable reliability agent (`fable.enabled: true`, `fable.workersAI: true`) runs `preflight.surface_scan` and `preflight.preload_protocol` live.
 
 ## Quickstart
 

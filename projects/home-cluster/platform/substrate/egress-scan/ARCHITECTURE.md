@@ -2,13 +2,14 @@
 
 The egress scanner decides whether an actor's outbound HTTP request carries a
 credential. It is an Envoy External Authorization v3 gRPC server in `ate-system`
-that the egress gateway calls before it forwards a request. It matches Gitleaks
-rules in process. A second scan tier (`semgrep.go`) posts the scanned text to one HTTP endpoint
-and merges the engine verdict. This note designs that endpoint: a warm pool of
-single-use gVisor children that run the Semgrep Pro Secrets engine. The tier is
-off since 2026-11-24 (Decided 9). Its code left the scanner (Decided 10; the last
-commit that holds it is `61a15fffb6`), and the design below is deferred. Names such as
-`semgrep.go`, `engineText` and `factory_egress_scan_semgrep_*` point at that commit.
+that the egress gateway calls before it forwards a request. It matches Betterleaks
+rules in process (Gitleaks stays available as a revert lever). A second scan tier
+(`semgrep.go`) posted the scanned text to one HTTP endpoint and merged the engine
+verdict. This note designs that endpoint: a warm pool of single-use gVisor children
+that run the Semgrep Pro Secrets engine. The tier is off since 2026-11-24 (Decided 9).
+Its code left the scanner (Decided 10; the last commit that holds it is `61a15fffb6`),
+and the design below is deferred. Names such as `semgrep.go`, `engineText` and
+`factory_egress_scan_semgrep_*` point at that commit.
 
 ```mermaid
 flowchart LR
@@ -27,25 +28,26 @@ flowchart LR
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| egress-scan | Gitleaks verdict, plus the engine tier when on. Gitleaks and the engine run at the same time | `main.go`, `scan.go`, `semgrep.go` | live chart `0.7.26` (CI bumps it), image by digest | Request bytes from actors, through the gateway | None. `automountServiceAccountToken` is false |
+| egress-scan | Live Betterleaks verdict in process (Gitleaks kept as a revert lever) | `main.go`, `scan.go`, `detect/` | live chart `0.75.30` (CI bumps it), image by digest | Request bytes from actors, through the gateway | None. `automountServiceAccountToken` is false |
 | engine-gate | StatefulSet, one replica. Keeps a pool of waiting children, sends one body to one child, relays the engine reply | `gate/` ([README](gate/README.md)) | image `ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate`, pinned by digest in `gate/manifests/kustomization.yaml`, a hand pin that `resources_test.py` checks against the Bazel image digest | Text from egress-scan, which holds actor bytes | ate API token (editor of one atespace), router client certificate |
 | atenet-router | Routes a request to an actor by `ate-target-actor`. Resumes a suspended actor | `../resources/upstream/substrate/atenet-router.yaml` | Substrate chart `1.0.1` | Any client with an allowed SPIFFE ID | Pod identity certificate for atunnel |
-| Pool worker | Staged off. Holds the seed and forks the children | `../gvisor-fork/kvm-pool.yaml` | fork build `8cf248b96e08`, gVisor `0250f9acf` | None: only the router reaches it | KVM device, capabilities for forkd |
+| Pool worker | Live (`replicas: 1`, limits `9 CPU / 2Gi`, requests `100m CPU / 640Mi`, on agent nodes; fork templates remain absent). Holds the seed and forks children | `../gvisor-fork/kvm-pool.yaml` | fork build `fork-8aafbf768247`, gVisor `0250f9acf` | None: only the router reaches it | KVM device, capabilities for forkd |
 | Engine image | Designed. Semgrep Pro Secrets engine, rules and a small server | none yet | Semgrep `1.186.0` | Request text, after the child's seccomp filter is on | A token file, real or placeholder (see "Pro engine image") |
 
-The gateway calls the scanner for two routes
-(`../resources/egress-scan/gateway-policy.yaml`):
+The gateway calls the scanner for three routes
+(`../resources/egress-scan/gateway-policy.yaml` and `gateway-policy-tls.yaml`):
 
-- Hindsight, `hindsight-api.hindsight.svc:8888`.
-- Bosun's browser, `browser-mcp.factory-discord.svc:8080` (HOME-932). These calls
-  carry the URLs and text that the agent types into pages. Joe chose to scan
-  the agent's calls to the browser, not the page traffic: the browser holds no
-  credentials ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-932#comment-13043)).
+- Hindsight, `hindsight-api.hindsight.svc:8888` (80 ms timeout).
+- Bosun's browser, `browser-mcp.factory-discord.svc:8080` (HOME-932,
+  80 ms timeout). These calls carry the URLs and text that the agent types into
+  pages. Joe chose to scan the agent's calls to the browser because the browser
+  holds no credentials ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-932#comment-13043)).
+- Bosun's gloves-off LLM endpoint, `api.abliteration.ai:443` (HOME-938, 2 s route
+  deadline and 2005 ms gateway timeout for full LLM sessions up to 512 KiB).
 
-Both routes use `failureMode: deny`, the same body limit and the same timeout.
-Other egress is not scanned. So the scanner, and the gate behind it, see the text
-of those requests, and the observe data and the enforce decision describe that
-traffic. The observe data and the enforce decision came before the browser route.
+All three routes use `failureMode: deny` and the 512 KiB body limit.
+Other egress is not scanned. The observe data and enforce decision came before
+the browser and abliteration routes.
 
 The scanner pods run under gVisor (`runtimeClassName: gvisor`). They reach the gate
 and DNS only because Cilium sets `socketLB.hostNamespaceOnly: true`
@@ -310,7 +312,7 @@ the actor. Until then a replacement can be refused.
 | Booked memory | Seed 512 MiB + 8 x 144 MiB = 1664 MiB | 128 MiB limit plus 16 MiB overhead. Capacity is the pod limit minus a 64 MiB reserve: 1984 MiB for 2 GiB |
 | Expected use | 358 + 4 x 37 + 4 x 4 + 64 = 586 MB | 16 KiB bodies, `forkd` and worker 64 MB |
 | Pod request | 640Mi memory, 100m CPU | Scheduling reservation. Memory is the tight dimension. The pod's measured peak is 592 MiB over 9 h (steady 461 MiB). CPU is the 7-day p95 with a floor: under 20m at peak to 2026-12-04, after the engine teardown (HOME-1653) |
-| Staged pool today | 2 CPU limit, 1280Mi limit, 256Mi request | Books the seed and one child. It cannot hold the engine pool |
+| Live pool today | `replicas: 1` on agent nodes, `9 CPU / 2Gi` limits, `100m CPU / 640Mi` requests, pin `fork-8aafbf768247` | Books the seed and 8 children; fork templates remain absent |
 | Latency Jobs, default | K up to 4, batches of 4, one child of headroom: 5 children | 6000m booked with the seed. K=16 needs 17000m and 2816 MiB |
 
 The pool needs a resize before any latency run. That is a change to
@@ -564,7 +566,6 @@ closes.
 | Latency Jobs `gvisor-fork-latency-1` and `-data-1` | HOME-TBD | `staged off`, suspended and unwired |
 | Per-client atespace rule in the router | HOME-TBD | `designed`, replaces the two router grants (Decided 2) |
 | Windowed scan of large bodies, per-route config | HOME-TBD | `designed` ([DESIGN-large-bodies.md](DESIGN-large-bodies.md)) |
-| Detector interface, a decoder chain and Betterleaks beside Gitleaks | HOME-TBD | `designed` ([DESIGN-detectors.md](DESIGN-detectors.md)) |
 | Prior-art check: Pipelock as a detector service | HOME-TBD | `evaluated` ([DESIGN-prior-art.md](DESIGN-prior-art.md)) |
 
 ## Decision history

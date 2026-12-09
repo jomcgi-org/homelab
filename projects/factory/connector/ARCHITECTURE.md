@@ -94,9 +94,9 @@ Closing a stopped run permits no new schedule. Send admission locks the
 generation through the transaction that records `send_started_at`, under
 the writer fence. A stop that commits first prevents the send (HOME-151).
 
-## Planner proposals (staged off)
+## Planner proposals
 
-An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). The runtime is off until the connector config has a `planner` block. The `delivery-metrics` job gets one [verdict per fix](fix-verdicts.md) from its verified rollout (HOME-1522).
+An itsaplan `cron` run of `homelab-planner` starts one planner session ([flow, bounds and metrics](planner.md), HOME-40). The connector takes the analysis prompt, issue title and instructions from a reviewed schedule on the base branch. Planner output enters the delegated issue as quoted evidence. The factory triage job adds [allowlisted actions](triage.md) and sees work items that stall under the round caps. A schedule can name its own Agent and a repro gate; the weekly Fable job uses both ([prompt contract](fable.md)). `planner.enabled: true` is live in homelab with 7 recurring schedules. The `delivery-metrics` job gets one [verdict per fix](fix-verdicts.md) from its verified rollout (HOME-1522).
 
 **Why.** Joe chose delegated fixes for the three pilots ([decision](https://github.com/jomcgi-org/homelab/issues/7935#issuecomment-6891325789), HOME-45).
 A planner can copy an instruction from a CI log or a PR into its proposal, so the template on `main` supplies every instruction and the
@@ -320,7 +320,7 @@ the agent's reply showed the read was idempotent. Commit messages are already
 public, so this channel publishes nothing new
 ([HOME-107](https://factory-plan.jomcgi.dev/factory/issue/HOME-107)).
 
-**CI failures by name** (staged off behind `connector.buildbuddy`). A failed
+**CI failures by name** (live via `connector.buildbuddy` on `jomcgi.buildbuddy.io`). A failed
 required status linked to `https://<host>/invocation/<uuid>` makes the
 connector page BuildBuddy's GetLog API; each page is untrusted output. Only
 names that exist at the PR's `baseRefOid` on `main` pass. The prompt quotes
@@ -495,7 +495,7 @@ stateDiagram-v2
   of each dispatched run without a stop. A send expires without a task
   `intervals.taskLease` (5 min) after it went out. An accepted turn expires
   with no task event for `intervals.progressLease` (20 min), or for
-  `intervals.toolLease` (60 min) while a tool call is open. The longest quiet
+  `intervals.toolLease` (60 min default; `35m` in homelab) while a tool call is open. The longest quiet
   stretch of a turn that completed normally on 2026-11-16 was 8 min 16 s,
   and a 30-minute `ci` run keeps its slot. kagent keeps a tool call open
   when its runtime dies: on 2026-11-17 a replaced worker pod left one open
@@ -505,7 +505,7 @@ stateDiagram-v2
   a `lease_expired` cancellation that records the task size. An event before
   the first `CancelTask` withdraws it, and so does a turn that ends first.
 - A cancellation of any reason that kagent has not confirmed
-  `intervals.forceDelete` (10 min) after it was requested deletes the
+  `intervals.forceDelete` (10 min default; `3m` in homelab) after it was requested deletes the
   attempt's session with force
   ([sessions.proto](https://github.com/kagent-dev/kagent/blob/558e3d761d8ed2b0d23bfef1867a9d1915210121/proto/kagent/api/v1/sessions.proto#L120-L125)).
   The connector records the call in `session_deletion` (reason `stuck`,
@@ -586,8 +586,7 @@ a suspended session holds only disk, and old context is rarely worth more.
 | Direction | Tracks | State |
 | --- | --- | --- |
 | Fence old executions independently during recovery | HOME-38 | designed |
-| Name failed CI targets and tests in round prompts | HOME-125 | `staged off` behind `connector.buildbuddy` |
-| Factory triage job acts through a fixed [allowlist](triage.md) | HOME-386 | designed |
+| Expand factory triage job [allowlist](triage.md) beyond the live hourly `triage` schedule (`move`, `cancel` and `split` stay observe-only) | HOME-386 | partial (hourly `triage` live) |
 
 ## Decision history
 

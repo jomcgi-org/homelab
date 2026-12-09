@@ -1,10 +1,12 @@
 # Factory storyboard snapshots
 
-The public, read-only storyboard will tell the factory's story from goals
-through individual agent sessions. This package defines its snapshot contract
-and invented fixtures. No real sessions were used for the fixtures.
+The public, read-only storyboard publishes the factory's story from goals
+through individual agent sessions every five minutes (`PUBLISH_REVIEW_DETAIL: "true"`)
+via Garage and R2 to `https://jomcgi.dev/factory`. This package holds the
+publisher, the snapshot contract and synthetic test fixtures (no real sessions
+appear in the fixtures).
 
-HOME-68 added this contract and its fixtures. The reader lives at `/factory`
+HOME-68 added the contract and fixtures. The reader lives at `/factory`
 in `projects/jomcgi-site/web` (HOME-224). This package has no separate site.
 
 ## Snapshot contract

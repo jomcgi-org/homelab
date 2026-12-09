@@ -77,8 +77,9 @@ One Go binary, `cmd/connector`, in its own `scotland-connector` namespace.
 It serves two surfaces on port 8080 and nothing else:
 
 - `GET /v1/plan`, `POST /v1/check`, `GET /v1/light`, `GET /v1/aurora`,
-  `/v1/openapi.json` (the published contract) and `/v1/method`.
-- `POST /mcp`: tools `plan`, `check`, `light` and `aurora`.
+  `GET /v1/outlook`, `/v1/openapi.json` (the published contract) and `/v1/method`.
+- `POST /mcp`: tools `plan`, `check`, `light`, `aurora` and `outlook`; prompts
+  `plan-trip`, `check-walk` and `photo-light`; resources `scotland://reference/method` and `scotland://reference/openapi`.
 
 Health (`/healthz`), readiness (`/readyz`) and Prometheus metrics
 (`/metrics`) are on an admin listener, port 9090, that no Service or route
@@ -268,12 +269,10 @@ connector's traffic, set by assistants, onto MET's API under this service's
 identity, and add a failure mode the snapshots avoid. Weather between walk
 starts and dark-sky sites is not answered.
 
-**Why.** A path on the apex rather than its own hostname: the apex already
-resolves through the tunnel and carries the Cloudflare cache rule, so going
-public needed no DNS or dashboard change, at the cost of one prefix
-(`/scotland`) that is part of every connector URL and so cannot move once
-published. The public-tier rule that the apex has no `/api` concerns
-`monolith-public`'s own backend; this is a separate service on its own route.
+**Why.** The connector originally used `/scotland` on the apex so it could share
+the hub tunnel and cache rule without a DNS change. HOME-259 and HOME-540 moved
+the live service to its own hostname, `https://scotland-mcp.jomcgi.dev`, while
+`jomcgi.dev/scotland/mcp` and `jomcgi.dev/scotland/v1/*` answer 308 there.
 
 **Why.** A separate service rather than more routes on `monolith-public`: the
 connector takes unauthenticated traffic whose volume is set by assistants,
@@ -651,11 +650,11 @@ answer any request.
 
 - Namespace with Pod Security `restricted` enforced; pod runs as 65532 with
   a read-only root, no capabilities and no service account token.
-- Ingress NetworkPolicy admits only the Envoy Gateway data plane
-  (`envoy-gateway-system`, the `cloudflare-ingress` owning-gateway labels)
-  on 8080. Egress allow-list (DNS, then 443 to public addresses only) is
-  rendered but staged off until a resolver address on the target cluster
-  is validated (#7248).
+- Ingress NetworkPolicy admits only the Envoy Gateway data plane on 8080; chart
+  defaults target `envoy-gateway-system` (`cloudflare-ingress`), and `factory/values.yaml`
+  overrides this to namespace `edge` (`owning-gateway-name: edge`,
+  `owning-gateway-namespace: edge`). Egress allow-list (DNS, then 443 to public
+  addresses) is rendered but staged off until the resolver address is validated (#7248).
 - HPA 2 to 10 on container CPU at 60%, scaling up by up to 100% every 30
   seconds and down by one pod a minute; PDB `maxUnavailable: 1`; replicas
   spread across nodes. A new pod is ready after two R2 GETs. The hub copy
@@ -699,13 +698,12 @@ one about 0.2 ms (measured through the HTTP handler on a production-sized
 grid before the moon added about 13%), so the full assistant MCP budget across both Envoy replicas, about
 400 requests a second on average, is a fraction of one core; a burst of the
 whole minute's budget queues briefly rather than failing. The ceiling is the shared
-hub (one core node, two Envoy replicas, the tunnel), not this service, and
-the [Scotland cache rule](../jomcgi-site/edge/cache-rules.json) makes GETs on
-`scotland-mcp.jomcgi.dev` eligible for caching with the origin's edge and
-browser lifetimes. This covers outlook, the OpenAPI document, the method page
-and errors marked public. With warnings enabled, plan and light return
-`no-store`. Check and aurora also return `no-store`. POSTs, including MCP
-calls, always reach the origin.
+hub (one core node, two Envoy replicas, the tunnel). The
+[Scotland cache rule](../jomcgi-site/edge/cache-rules.json) (`scotland_api_cache`,
+staged off with `scotlandRollbackDigest: null`) caches eligible GETs on
+`scotland-mcp.jomcgi.dev` using origin edge and browser lifetimes: outlook,
+OpenAPI, method and public errors. With warnings enabled, plan, light, check
+and aurora return `no-store`, and POSTs (including MCP) always reach origin.
 
 **Why.** The pods hold no state and start in seconds, so the cheapest
 protection against a burst is more pods, and the cheapest protection
@@ -930,7 +928,7 @@ this table when the work ships or the issue closes without it.
 
 Use `outlook` (GET `/v1/outlook`) for seasonal planning. Compare historical CERRA totals for calendar months in an inclusive Europe/London date range of up to one year (default one year from today). Rate ranks clear-dark share among months with at least 300 dark hours. Absolute ranks total clear-dark hours. Missing climatology and weather are unknown. For spans up to seven days, local astronomy gives daily UTC intervals with sun below -12 degrees and moon below -0.833 degrees.
 
-## Planned roadworks are staged
+## Planned roadworks
 
 Refs #7529. The optional independent `RoadworksStore` conditionally reads
 `ROADWORKS_KEY` from `ROADWORKS_BUCKET` (default `stars/roadworks.json`),

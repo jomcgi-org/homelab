@@ -15,7 +15,7 @@ The [factory refresh](chart/values.yaml) runs every three hours at minute 50. Du
 
 ## Activation (HOME-478)
 
-`refreshEnabled: true` turned on the refresh and the `inputs` hook. In wave 0, the hook imports both inputs with the read-only token `r2-s3-public-read`. If an import fails, the sync fails and the refresh CronJob does not sync. In wave 1, Argo CD syncs the refresh CronJob, so its first run finds both inputs.
+`refreshEnabled: true` is the chart default that enables the refresh and the `inputs` hook. `deploy/application.yaml` currently overrides this with `refreshEnabled: false`, pausing the `refresh` CronJob and `inputs` hook so only `grid` and `places` stay active. When `refreshEnabled: true`, the wave 0 hook imports both inputs with the read-only token `r2-s3-public-read`. If an import fails, the sync fails and the refresh CronJob does not sync. In wave 1, Argo CD syncs the refresh CronJob, so its first run finds both inputs.
 
 The `factory-public` release mirrors the Garage bucket `stars-forecast` to prefix `stars-forecast/` of R2 bucket `factory-public` (HOME-492). Its `stars-forecast` source runs since HOME-478. This chart holds no R2 write credential.
 

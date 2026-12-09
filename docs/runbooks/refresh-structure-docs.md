@@ -47,9 +47,10 @@ his input.
      new project missing? The tree deliberately shows "major dirs" only, so do
      NOT list every project, promote only ones the rest of the repo now
      depends on.
-   - **Infrastructure patterns table:** spot-check the volatile cells, model
-     name and serving stack (grep `inference/` values and the actual deployed
-     model), CI/GitOps/mesh tooling names. These drift silently.
+   - **Infrastructure patterns table:** spot-check the volatile cells, deployed
+     agent and memory models (`projects/factory/deploy/values.yaml` and
+     `projects/hindsight/`), and CI/GitOps/mesh tooling names. These drift
+     silently.
    - **Counts and superlatives** ("N apps", "the big one"), confirm or drop.
 
 3. **Make the smallest honest edit.** Change only what is wrong. Do not

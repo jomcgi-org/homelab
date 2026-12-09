@@ -142,7 +142,7 @@ behind Authentik, holds outstanding work. An issue's link is
 5 Canceled; priorities are `urgent`, `high`, `medium` and `low`.
 
 A session on Joe's account uses the API as `joe-sessions` ("Joe (sessions)"),
-signing in with `joe-sessions@jomcgi.dev`. itsaplan 1.10.0 allows no hyphen in
+signing in with `joe-sessions@jomcgi.dev`. itsaplan 1.13.0 allows no hyphen in
 a human username, so its mention handle is `@joesessions`. It is a regular
 member of HOME; it has no admin role in the factory workspace and is not an
 agent. Record Joe's decisions as `joe` or this sessions account and link the
@@ -226,9 +226,8 @@ after the rollback identity and permission checks pass.
   call `POST /api/auth/sign-out` when done. Sign-in is rate-limited (429), so
   use one sign-in per batch of calls.
 - Check `GET /me` returns a `user` with `name: "Joe (sessions)"`, `username: "joesessions"`,
-  `role: "user"` and `isAgent: false` before writing. After the first rollout,
-  post a comment on HOME-59 mentioning `@joe` and confirm its author is
-  "Joe (sessions)". Do not fall back to `factoryadmin` if this sign-in fails.
+  `role: "user"` and `isAgent: false` before writing. Do not fall back to
+  `factoryadmin` if this sign-in fails.
 - Read the board with `GET /projects/HOME/issues/board`; user IDs are under
   `assignees` in `GET /projects/HOME`.
 - Write with `POST /projects/HOME/issues` (`title`, `description`,
@@ -430,25 +429,9 @@ In any other state, a review can't restart the PR:
 
 Otherwise, stop the work as above and file what remains as a new HOME issue.
 
-The retiring hub factory reads the same labels on GitHub issues:
-
-Label an issue `human` when Joe or another person takes ownership, including
-implementation, coordination or observation acceptance. This label excludes
-both delivery and advisory refinement even when `agent-ready` is present.
-Add it before removing `agent-ready`; leave a comment naming the owner, why
-work is handed off and what remains. Assignment is useful but not required.
-`needs-human` means the factory needs a decision; `human` means a person owns
-the work. Agents must not add or remove `human` without an explicit handoff
-instruction, relabel owned work `agent-ready`, or start competing work.
-
-The factory fences new starts after observing `human`, reconciles existing
-attempts and their costs, then records cancellation with `human_handoff`
-evidence. This is neither a delivery success nor an escalation. Unknown
-invocations and reservations remain fenced until normal reconciliation proves
-their outcome. A handoff is sticky for an admitted receipt: removing the label
-does not resume it. Return work through explicit factory re-admission after
-the old task settles; removing `human` only restores intake eligibility.
-Issues and existing PRs stay open for the human owner.
+The hub factory retired (HOME-262). Its GitHub issue label rules (`human`,
+`needs-human`, `agent-ready`) stay at tag
+[`hub-final`](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/monolith/factory/orchestration/FACTORY.md).
 
 ## Knowledge and production evidence
 
@@ -468,7 +451,7 @@ when its row applies.
 |------|------|
 | Working under `projects/jomcgi-site/web/`, `projects/factory-landing/web/` or `projects/grimoire/web/friends/` | that directory's `AGENTS.md` |
 | Factory: connector, broker, reviewer, agents, chart | [factory architecture](../../projects/factory/ARCHITECTURE.md); `projects/factory/REVIEW.md` for its review rules |
-| Factory home cluster request path, authentication and storage | [Platform §1, Clusters](../../projects/home-cluster/platform/ARCHITECTURE.md#1-clusters) · [Factory cluster architecture](../../projects/home-cluster/ARCHITECTURE.md) |
+| Factory home cluster request path, authentication and storage | [Platform §1, Cluster](../../projects/home-cluster/platform/ARCHITECTURE.md#1-cluster) · [Factory cluster architecture](../../projects/home-cluster/ARCHITECTURE.md) |
 | Factory home cluster bootstrap and recovery | [Operator steps](../../projects/home-cluster/README.md) |
 | The earlier hub factory (retired) | [FACTORY.md](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/monolith/factory/orchestration/FACTORY.md) at tag `hub-final` |
 | A red CI run you need to diagnose | `docs/agents/ci-triage.md` |

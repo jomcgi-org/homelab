@@ -27,9 +27,11 @@ operator, Polylane agent and monolith controls are at tag
 
 Every external credential enters the cluster as an `OnePasswordItem` CR
 synced by the 1Password Connect operator; its bootstrap secrets are created
-out of band (`projects/home-cluster/platform/onepassword/`). Git also declares
-External Secrets Operator and the isolated `factory-credentials` namespace to
-mint short-lived credentials ([credential design](../projects/home-cluster/platform/external-secrets/README.md)).
+out of band (`projects/home-cluster/platform/onepassword/`). External Secrets
+Operator is `live` in `external-secrets` and mints short-lived Dependabot
+GitHub App tokens in `factory-credentials`; main broker keys and the R2
+cutover stay `designed`
+([credential design](../projects/home-cluster/platform/external-secrets/README.md)).
 Never hardcode a secret; values files reference 1Password item paths or a
 `secretRef`.
 
@@ -53,6 +55,8 @@ database role and no backend route.
   assignments. The PR content scan in `buildbuddy.yaml` reports the same
   markers. Only the 1Password admission list may add vault item paths
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162)).
+  The 1Password admission list runs in `Warn` and `Audit` mode (it does not
+  `Deny`).
   It is a fixed marker list: an identifier matching no marker publishes
   verbatim. #5275 closed completed for that content gate; this
   residual limitation has no open tracker.

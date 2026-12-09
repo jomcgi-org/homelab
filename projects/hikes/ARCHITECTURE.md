@@ -1,6 +1,6 @@
 # Walk snapshot publication
 
-The factory chart deploys a bootstrap hook and three CronJobs with the Go entry point in `projects/scotland-connector/cmd/hikes-writer`. While Garage has no generation, the bootstrap seeds from the hub's schema-v2 `stars/walks.json` and runs the first catalogue. It reads the unchanged public copy at `https://jomcgi.dev/data/hikes/latest.json` over HTTPS, with no credential. The monthly catalogue job follows WalkHighlands area, sub-area and route links, then merges metadata by the hub's coordinate UUID. The refresh fetches locationforecast/2.0/complete on a shared rate limiter. Each successful response replaces one walk's daylight hours. The hourly prune filters elapsed hours.
+The factory chart deploys a bootstrap hook and six active CronJobs (`hikes-catalogue`, `hikes-refresh`, `hikes-prune`, `hikes-roadworks`, `hikes-ukv` and `hikes-transport`, plus optional `hikes-sepa` off) with the Go entry point in `projects/scotland-connector/cmd/hikes-writer`. While Garage has no generation, the bootstrap seeds from the hub's schema-v2 `stars/walks.json` and runs the first catalogue. It reads the unchanged public copy at `https://jomcgi.dev/data/hikes/latest.json` over HTTPS, with no credential. The monthly catalogue job follows WalkHighlands area, sub-area and route links, then merges metadata by the hub's coordinate UUID. The refresh fetches locationforecast/2.0/complete on a shared rate limiter. Each successful response replaces one walk's daylight hours. The hourly prune filters elapsed hours.
 
 The last complete Garage snapshot supplies the next job's state. Jobs hash and spool schema-v2 JSON one walk at a time, upload the immutable object, then replace the manifest. Each job takes an exclusive Linux flock on the same local-path volume before it reads the generation, and holds it through publication. The bootstrap first checks for `latest.json` without the lock and stops if it exists. The claim pins concurrent pods to the same node, and process exit releases the lock. A source mirror in the `factory-public` release copies payloads, then the manifest, to prefix `hikes/` of R2 bucket `factory-public`. This namespace holds no R2 credential (HOME-492). Readers validate the referenced digest.
 
@@ -23,7 +23,7 @@ flowchart LR
 
 ## Direction
 
-The factory manifest becomes the public source after reader parity and cache policy verification.
+Both `jomcgi-site` and `scotland-connector` read `factory-public/hikes/latest.json`, and the hub is retired (HOME-262).
 
 ## Same-corpus replay
 
