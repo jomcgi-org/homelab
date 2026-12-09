@@ -11,7 +11,7 @@
   min-height: calc(100dvh - 6.5rem);
   display: flex;
   flex-direction: column;
-  gap: 1.1rem;
+  gap: 0.85rem;
 }
 
 /* Override the narrow prose line-measure cap for interactive deck layouts. */
@@ -37,7 +37,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1.25rem;
-  padding-bottom: 0.75rem;
+  padding-bottom: 0.65rem;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -66,7 +66,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.38rem 0.72rem;
+  padding: 0.36rem 0.7rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border);
   background: var(--color-background-surface);
@@ -77,9 +77,9 @@
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .wt-chapter-btn:hover {
@@ -123,47 +123,31 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.75rem;
   min-width: 0;
-  animation: wt-slide-enter 180ms ease-out;
 }
 
 .wt-slide[hidden] {
   display: none;
 }
 
-@keyframes wt-slide-enter {
-  from {
-    transform: translateY(6px);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wt-slide {
-    animation: none;
-  }
-}
-
 .wt-slide-head {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.2rem;
 }
 
 .wt-slide-head h2 {
   margin: 0;
-  font-size: clamp(1.35rem, 2.2vw, 1.7rem);
+  font-size: clamp(1.3rem, 2vw, 1.65rem);
   letter-spacing: -0.025em;
 }
 
 .wt-slide-sub {
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: 0.94rem;
-  line-height: 1.45;
+  font-size: 0.92rem;
+  line-height: 1.4;
   max-width: 64rem;
 }
 
@@ -364,8 +348,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.12rem;
-  padding: 0.55rem 0.75rem;
+  gap: 0.1rem;
+  padding: 0.42rem 0.7rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
@@ -422,7 +406,7 @@
 .wt-map-workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 23rem;
+  grid-template-columns: minmax(0, 1fr) 24rem;
   align-items: stretch;
 }
 
@@ -444,8 +428,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
-  padding: 0.55rem 1.05rem;
+  gap: 0.4rem 1rem;
+  padding: 0.45rem 0.95rem;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background-muted);
   font-family: var(--font-family-code);
@@ -488,7 +472,8 @@
   flex: 1;
   display: flex;
   align-items: center;
-  padding: 1rem 0.9rem;
+  justify-content: center;
+  padding: 0.65rem 0.8rem;
   overflow-x: auto;
   min-width: 0;
   background: var(--color-background-surface);
@@ -498,6 +483,7 @@
   display: block;
   width: 100%;
   min-width: 640px;
+  max-height: 28rem;
   height: auto;
 }
 
@@ -669,8 +655,8 @@
 .wt-inspector-pane {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
-  padding: 0.95rem 1.05rem 1.05rem;
+  gap: 0.5rem;
+  padding: 0.7rem 0.9rem 0.75rem;
   border-left: 1px solid var(--color-border);
   background: var(--color-background-muted);
   min-width: 0;
@@ -685,10 +671,11 @@
 
 .wt-inspector-controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-height: 2rem;
 }
 
 .wt-step-count {
@@ -696,28 +683,31 @@
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--color-text-primary);
+  white-space: nowrap;
 }
 
 .wt-controls {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.3rem;
+  flex-shrink: 0;
 }
 
 .wt-btn {
-  padding: 0.32rem 0.65rem;
+  padding: 0.26rem 0.58rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
   color: var(--color-text-primary);
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease;
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .wt-btn:hover:not(:disabled) {
@@ -744,53 +734,57 @@
 
 .wt-inspector-tagline {
   margin: 0;
-  font-size: 0.86rem;
-  line-height: 1.45;
+  font-size: 0.82rem;
+  line-height: 1.38;
   color: var(--color-text-secondary);
-  min-height: 2.6rem;
+  min-height: 2.3rem;
 }
 
 .wt-inspector-card {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-element);
   background: var(--color-background-surface);
-  padding: 0.9rem 0.95rem;
+  padding: 0.7rem 0.85rem;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  min-height: 12.25rem;
+  gap: 0.4rem;
+  min-height: 14.25rem;
 }
 
 .wt-step-title {
   margin: 0;
-  font-size: 0.98rem;
+  font-size: 0.94rem;
   font-weight: 600;
   line-height: 1.3;
   color: var(--color-text-primary);
+  min-height: 2.85rem;
 }
 
 .wt-step-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  align-content: flex-start;
+  gap: 0.3rem;
+  min-height: 3.1rem;
 }
 
 .wt-chip {
   display: inline-flex;
   align-items: center;
-  padding: 0.16rem 0.5rem;
+  padding: 0.14rem 0.48rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border-emphasized);
   background: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
+  line-height: 1.3;
   color: var(--color-text-primary);
 }
 
 .wt-step-body {
   margin: 0;
-  font-size: 0.9rem;
-  line-height: 1.5;
+  font-size: 0.85rem;
+  line-height: 1.42;
   color: var(--color-text-primary);
 }
 
@@ -798,30 +792,31 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
-  gap: 0.35rem;
+  gap: 0.25rem;
   margin-top: auto;
-  min-height: 8.5rem;
+  min-height: 7.5rem;
 }
 
 .wt-dot-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.3rem 0.55rem;
+  gap: 0.38rem;
+  padding: 0.2rem 0.5rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border);
   background: var(--color-background-surface);
   color: var(--color-text-secondary);
   font-family: var(--font-family-code);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
   transition:
-    border-color 150ms ease,
-    color 150ms ease,
-    background-color 150ms ease;
+    border-color 140ms ease,
+    color 140ms ease,
+    background-color 140ms ease;
 }
 
 .wt-dot-btn:hover {
@@ -861,7 +856,7 @@
 .wt-boundary-workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: 21rem minmax(0, 1fr);
+  grid-template-columns: 22.5rem minmax(0, 1fr);
   align-items: stretch;
 }
 
@@ -1045,21 +1040,21 @@
 }
 
 .wt-attack-verdict {
-  padding: 1.2rem 1.25rem;
+  padding: 1.15rem 1.25rem;
   border-top: 1px solid var(--color-border);
   background: var(--color-background-muted);
-  min-height: 10.5rem;
+  min-height: 11.25rem;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 0.6rem;
+  justify-content: flex-start;
+  gap: 0.5rem;
 }
 
 .wt-attack-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.55rem 0.85rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
 }
 
 .wt-attack-badge {
@@ -1079,13 +1074,15 @@
   margin: 0;
   font-family: var(--font-family-code);
   font-size: 0.84rem;
+  line-height: 1.4;
+  min-height: 1.2rem;
   color: var(--color-text-secondary);
 }
 
 .wt-attack-why {
   margin: 0;
-  font-size: 0.96rem;
-  line-height: 1.55;
+  font-size: 0.95rem;
+  line-height: 1.5;
   color: var(--color-text-primary);
   max-width: 56rem;
 }
@@ -1104,7 +1101,7 @@
 }
 
 .wt-seg-btn {
-  padding: 0.62rem 0.9rem;
+  padding: 0.55rem 0.9rem;
   border-radius: var(--radius-element);
   border: 1px solid var(--color-border-emphasized);
   background: var(--color-background-surface);
@@ -1114,9 +1111,9 @@
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .wt-seg-btn:hover {
@@ -1135,14 +1132,16 @@
 }
 
 .wt-outage-summary {
-  min-height: 4rem;
+  align-items: flex-start;
+  padding: 0.75rem 1.15rem;
+  min-height: 4.1rem;
 }
 
 .wt-cluster-strip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.75rem;
-  padding: 1.2rem;
+  gap: 0.65rem;
+  padding: 0.9rem 1.15rem;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -1155,11 +1154,11 @@
 .wt-node-card {
   border: 2px solid var(--color-border-emphasized);
   border-radius: var(--radius-element);
-  padding: 0.85rem 0.9rem;
+  padding: 0.72rem 0.85rem;
   background: var(--color-background-surface);
   transition:
-    border-color 180ms ease,
-    background-color 180ms ease;
+    border-color 160ms ease,
+    background-color 160ms ease;
 }
 
 .wt-node-card[data-down="true"] {
@@ -1170,15 +1169,15 @@
 
 .wt-node-card-name {
   font-weight: 600;
-  font-size: 0.92rem;
-  margin-bottom: 0.2rem;
+  font-size: 0.9rem;
+  margin-bottom: 0.15rem;
 }
 
 .wt-node-card-role {
   font-family: var(--font-family-code);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: var(--color-text-secondary);
-  margin-bottom: 0.55rem;
+  margin-bottom: 0.45rem;
 }
 
 .wt-status-pill {
@@ -1212,9 +1211,9 @@
 .wt-outage-list {
   list-style: none;
   margin: 0;
-  padding: 1rem 1.2rem 1.2rem;
+  padding: 0.7rem 1.15rem 0.85rem;
   display: grid;
-  gap: 0.65rem;
+  gap: 0.4rem;
 }
 
 .wt-outage-row {
@@ -1222,10 +1221,10 @@
   grid-template-columns: 13rem 7rem minmax(0, 1fr);
   align-items: baseline;
   gap: 0.85rem;
-  min-height: 2.1rem;
-  padding-block: 0.25rem;
+  min-height: 2rem;
+  padding-block: 0.2rem;
   border-bottom: 1px solid var(--color-border);
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
 .wt-outage-row:last-child {
