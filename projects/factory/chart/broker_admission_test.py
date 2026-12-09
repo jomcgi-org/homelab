@@ -8,6 +8,17 @@ import pytest
 from projects.factory.chart.render_helper import render
 
 
+def test_review_binding_documents_admission_test():
+    helpers = Path(__file__).parent / "templates/_helpers.tpl"
+    before, definition, _ = helpers.read_text().partition(
+        '{{- define "factory.reviewBrokerBindings"'
+    )
+    assert definition
+    comment = before.rstrip().removesuffix("*/}}").rsplit("{{/*", 1)[-1]
+    assert "broker-admission.yaml" in comment
+    assert "//projects/factory/chart:broker_admission_test" in comment
+
+
 def _policy(name):
     chart = Path(__file__).resolve().parent
     docs = render(
