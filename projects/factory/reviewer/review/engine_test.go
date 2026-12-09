@@ -4202,6 +4202,43 @@ func TestRestartWithTruncatedSiblingHistory(t *testing.T) {
 	}
 }
 
+func TestRestartResumesWithTruncatedSiblingHistories(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		earlier string
+		want    recovery
+	}{
+		{"no visible match", strings.Repeat("c", 40), recoveryUnknown},
+		{"visible shared head", shaA, recoveryShared},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPR7Harness(t)
+			e, ctx, _ := restartAfterPass(t, h, func() {
+				closedAt := h.gh.now()
+				for n := 8; n < 40; n++ {
+					h.gh.addPR(&fakePR{Number: n, Closed: true, Created: closedAt, ClosedAt: closedAt, Head: fmt.Sprintf("%040x", n), TimelineTruncated: n == 8})
+				}
+				next := strings.Repeat("b", 40)
+				h.gh.addPR(&fakePR{Number: 40, Closed: true, Created: closedAt, ClosedAt: closedAt, Head: next, Heads: []string{tc.earlier, next}, TimelineTruncated: true})
+			})
+			e.Tick(ctx)
+			b := &e.cfg.Bindings[0]
+			pr := github.PullRequest{Number: 7, HeadSHA: shaA}
+			failIf(t, e.recoveryOf(b, pr) != recoveryPending || len(b.recoveryHistories) != 32 || b.recoveryHistories[40] != nil, "first poll did not pause before the final sibling")
+			failIf(t, len(h.gh.enqueues()) != 0, "partial recovery allowed enqueue")
+			e.Tick(ctx)
+			got := e.recoveryOf(b, pr)
+			if got != tc.want {
+				t.Fatalf("recovered %v from truncated sibling timeline, want %v", got, tc.want)
+			}
+			failIf(t, b.recoveryHistories[40] == nil || len(h.gh.enqueues()) != 0, "resumed scan missed the final sibling or allowed enqueue")
+			if tc.want == recoveryShared {
+				failIf(t, h.gh.check(shaA).Conclusion != ConclusionFailure, "shared hold did not replace the old pass")
+			}
+		})
+	}
+}
+
 func TestLostSharedHoldAfterDuplicateForcePush(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closed=%t", closed), func(t *testing.T) {
