@@ -114,7 +114,7 @@ if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $
     if [[ -n "${download:-}" && "$log" =~ $download ]]; then
         mkdir -p "bazel-testlogs/${log%/*}"
         {
-            for name in TestTraversalRefreshesReadDeadlines TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+            for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
                 count=200
                 if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
                 for ((i=0; i<count; i++)); do echo "--- PASS: $name (0.01s)"; done
@@ -167,13 +167,13 @@ grep -qxF promotion "$LOG"
 RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == promotion ]]
 DISPATCH_CHANGED=1 run 0
-for name in TestAdmissionReadDeadlines TestTraversalRefreshesReadDeadlines TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+for name in TestAdmissionReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
 	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
 done
 DISPATCH_CHANGED=1 SHORT_TEST=TestAdmissionReadDeadlines run 1
 grep -qxF "fixture-head TestAdmissionReadDeadlines: 199/200 passed" "$tmp/out"
-DISPATCH_CHANGED=1 SHORT_TEST=TestTraversalRefreshesReadDeadlines run 1
-grep -qxF "fixture-head TestTraversalRefreshesReadDeadlines: 199/200 passed" "$tmp/out"
+DISPATCH_CHANGED=1 SHORT_TEST=TestBlockedAdmissionReadKeepsLease run 1
+grep -qxF "fixture-head TestBlockedAdmissionReadKeepsLease: 199/200 passed" "$tmp/out"
 short=TestLegacyPlaceholderWaitsForIssueBeforeRetry
 DISPATCH_CHANGED=1 SHORT_TEST="$short" run 1
 grep -qxF "fixture-head $short: 199/200 passed" "$tmp/out"
