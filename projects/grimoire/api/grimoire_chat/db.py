@@ -22,3 +22,12 @@ def get_chat_session():
     """FastAPI dependency: a Session for the grimoire_chat tables."""
     with Session(get_chat_engine()) as session:
         yield session
+
+
+def get_turn_read_session():
+    """Read membership, grants and retrieved passages from one MVCC snapshot."""
+    bind = engine()
+    if bind.dialect.name == "postgresql":
+        bind = bind.execution_options(isolation_level="REPEATABLE READ")
+    with Session(bind) as session:
+        yield session

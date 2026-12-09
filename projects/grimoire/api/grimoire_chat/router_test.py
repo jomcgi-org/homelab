@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import select
 
 import grimoire_chat
+from grimoire.models import Entity, KnowledgeGrant
 from grimoire.app_campaign import register as register_campaign
 from grimoire_chat import cache, inference, retrieval
 from grimoire_chat import router as router_module
@@ -37,11 +38,11 @@ PREFIX = "/internal/grimoire-chat"
 _FAKE_REPLY = "A goblin is a small humanoid."
 
 
-def _fake_stream(captured=None):
+def _fake_stream(captured=None, reply=_FAKE_REPLY):
     async def _gen(messages, *, max_tokens):
         if captured is not None:
             captured.append(messages)
-        yield inference.TokenDelta(text=_FAKE_REPLY)
+        yield inference.TokenDelta(text=reply)
         yield inference.Usage(prompt_tokens=10, completion_tokens=5)
 
     return _gen
@@ -246,7 +247,7 @@ def test_turn_grounds_only_on_granted_rows(world, client, monkeypatch, role, vis
 
 
 def test_transcript_read_failure_returns_retryable_error(world, client, monkeypatch):
-    def fail_read(db, session):
+    def fail_read(db, session, history_scope):
         raise RuntimeError("transcript read failed")
 
     monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
@@ -296,11 +297,26 @@ def test_summary_without_transcript_bypasses_opening_cache(world, client, monkey
     session_id = _open(client, world, "dm")
     session = world.session.get(ChatSession, session_id)
     summary = "The party met the bard."
-    session.rolling_summary = summary
+    session.rolling_summary = 'grant-snapshot-v2:[2,"dm",{}]\n' + summary
     world.session.commit()
     assert _message(client, world, "dm", session_id, question).status_code == 200
     assert len(captured) == 2
     assert any(summary in m["content"] for m in captured[1] if m["role"] == "system")
+
+
+def test_hidden_transcript_still_bypasses_opening_cache(world, client, monkeypatch):
+    captured = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    first = _open(client, world, "player_a")
+    _message(client, world, "player_a", first, "continue")
+    sid = _open(client, world, "player_a")
+    world.session.add(ChatMessage(session_id=sid, role="user", content="Legacy turn"))
+    world.session.commit()
+    assert _transcript(client, world, "player_a", sid).json()["messages"] == []
+    _message(client, world, "player_a", sid, "continue")
+    assert len(captured) == 2
+    assert "Legacy turn" not in str(captured[-1])
 
 
 def test_opening_turn_ignores_legacy_cache_entry(world, client, monkeypatch):
@@ -322,6 +338,137 @@ def test_opening_turn_ignores_legacy_cache_entry(world, client, monkeypatch):
     response = _message(client, world, "dm", session_id, message)
     assert _FAKE_REPLY in response.text
     assert "legacy follow-up answer" not in response.text
+
+
+@pytest.mark.parametrize(
+    "compact", [False, True], ids=["recent-turns", "rolling-summary"]
+)
+@pytest.mark.parametrize(
+    "source",
+    ["full_a", "global", "partial_a"],
+    ids=["grant-deleted", "made-private", "global-custom-reveal"],
+)
+def test_retract_after_turn_hides_history_summary_and_cached_reply(
+    world, client, monkeypatch, compact, source
+):
+    captured = []
+    entity = world.rows[source]
+    if source == "partial_a":
+        entity.is_global = True
+        grant = world.session.exec(
+            select(KnowledgeGrant).where(KnowledgeGrant.entity_id == entity.id)
+        ).one()
+        grant.revealed_details = {"custom rumour": "CANARY-FULL-A"}
+        world.session.commit()
+
+        async def retrieve_custom(session, query, *, scope):
+            return [retrieval._resolve_entity(session, scope, entity.id, 0.0)]
+
+        monkeypatch.setattr(retrieval, "retrieve", retrieve_custom)
+    else:
+        passage = RetrievedPassage(
+            entity.id, entity.name, "CANARY-FULL-A", "entity", 1.0
+        )
+        monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([passage]))
+    monkeypatch.setattr(
+        inference, "stream_chat", _fake_stream(captured, "CANARY-FULL-A")
+    )
+    session_id = _open(client, world, "player_a")
+    send = lambda message: _message(client, world, "player_a", session_id, message)
+    monkeypatch.setattr(router_module.limits, "COMPACTION_KEEP_MESSAGES", 0)
+    monkeypatch.setattr(router_module.limits, "should_compact", lambda _: compact)
+    summarize = AsyncMock(return_value="CANARY-SUMMARY")
+    monkeypatch.setattr(router_module.summarizer, "summarize", summarize)
+    send("What do I know about the keeper?")
+    assert "CANARY-FULL-A" in str(captured[-1])
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    send("continue")
+    assert ("CANARY-SUMMARY" if compact else "CANARY-FULL-A") in str(captured[-1])
+    assert "CANARY-FULL-A" in _transcript(client, world, "player_a", session_id).text
+
+    if source == "global":
+        entity.is_global = False
+    else:
+        grant = world.session.exec(
+            select(KnowledgeGrant).where(KnowledgeGrant.entity_id == entity.id)
+        ).one()
+        world.session.delete(grant)
+    world.session.commit()
+
+    assert _transcript(client, world, "player_a", session_id).json()["messages"] == []
+    send("continue")
+    assert len(captured) == 3
+    assert "CANARY" not in str(captured[-1])
+    assert summarize.await_count == int(compact)
+
+
+@pytest.mark.parametrize(
+    "change", ["new", "upgrade", "detail_added", "detail_replaced"]
+)
+def test_previous_turns_and_summary_follow_grant_coverage(
+    world, client, monkeypatch, change
+):
+    captured = []
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(router_module.limits, "COMPACTION_KEEP_MESSAGES", 0)
+    monkeypatch.setattr(router_module.limits, "should_compact", lambda _: True)
+    summarize = AsyncMock(return_value="Earlier map rumour")
+    monkeypatch.setattr(router_module.summarizer, "summarize", summarize)
+    sid = _open(client, world, "player_a")
+    grant = world.session.exec(
+        select(KnowledgeGrant).where(
+            KnowledgeGrant.entity_id == world.rows["partial_a"].id
+        )
+    ).one()
+    if change == "upgrade":
+        # With no custom fields to lose, full access strictly widens this grant.
+        grant.revealed_details = {}
+        world.session.commit()
+    _message(client, world, "player_a", sid, "First turn")
+    _message(client, world, "player_a", sid, "Fold this")
+    if change == "new":
+        entity = Entity(entity_type="npc", name="Archivist", is_global=False)
+        world.session.add(entity)
+        world.session.flush()
+        world.session.add(
+            KnowledgeGrant(
+                campaign_id=grant.campaign_id,
+                player_character_id=grant.player_character_id,
+                entity_id=entity.id,
+                grant_scope="full",
+            )
+        )
+    elif change == "upgrade":
+        grant.grant_scope = "full"
+    elif change == "detail_added":
+        grant.revealed_details = {**grant.revealed_details, "location": "library"}
+    else:
+        grant.revealed_details = {"rumour": "keeps bees"}
+    world.session.commit()
+
+    visible = change != "detail_replaced"
+    transcript = _transcript(client, world, "player_a", sid).json()
+    assert ("First turn" in str(transcript["messages"])) == visible
+    monkeypatch.setattr(router_module.limits, "should_compact", lambda _: False)
+    _message(client, world, "player_a", sid, "Continue")
+    assert ("Earlier map rumour" in str(captured[-1])) == visible
+    assert ("First turn" in str(captured[-1])) == visible
+
+
+def test_unstamped_history_and_summary_are_excluded(world, client, monkeypatch):
+    sid = _open(client, world, "player_a")
+    world.session.add(
+        ChatMessage(session_id=sid, role="assistant", content="LEGACY-TURN")
+    )
+    world.session.get(ChatSession, sid).rolling_summary = "LEGACY-SUMMARY"
+    world.session.commit()
+    captured = []
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    assert _transcript(client, world, "player_a", sid).json()["messages"] == []
+    _message(client, world, "player_a", sid, "continue")
+    assert "LEGACY" not in str(captured[0])
 
 
 def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):

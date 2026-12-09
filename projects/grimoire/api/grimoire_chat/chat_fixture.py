@@ -39,7 +39,7 @@ from grimoire.models import (
 )
 from grimoire.sqlite_fixture import sqlite_session
 from grimoire_chat import models as _chat_models  # noqa: F401  (registers tables)
-from grimoire_chat.db import get_chat_session
+from grimoire_chat.db import get_chat_session, get_turn_read_session
 
 ROLES = ("dm", "player_a", "player_b", "no_character", "outsider", "other_dm")
 
@@ -57,6 +57,7 @@ class ChatWorld:
         app = FastAPI()
         register(app)
         app.dependency_overrides[get_session] = lambda: self.session
+        app.dependency_overrides[get_turn_read_session] = lambda: self.session
         app.dependency_overrides[get_chat_session] = lambda: self.session
 
         def principal(request: Request) -> Principal:

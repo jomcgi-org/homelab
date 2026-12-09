@@ -190,3 +190,29 @@ def test_a_new_role_has_no_access_after_table_creation(connection):
             ),
             {"role": role, "table": f"grimoire_chat.{table}"},
         ).scalar()
+
+
+def test_turn_reads_keep_the_permission_snapshot(pg, monkeypatch):
+    from contextlib import closing
+
+    from grimoire_chat import db
+
+    engine = create_engine(pg.url)
+    monkeypatch.setattr(db, "engine", lambda: engine)
+    # A second transaction commits a permission between stamping and retrieval.
+    with engine.begin() as writer:
+        writer.execute(text("CREATE TABLE chat_permission_probe (entity_id integer)"))
+    try:
+        with closing(db.get_turn_read_session()) as reads:
+            reader = next(reads)
+            query = text("SELECT entity_id FROM chat_permission_probe")
+            assert reader.execute(query).all() == []
+            with engine.begin() as writer:
+                writer.execute(text("INSERT INTO chat_permission_probe VALUES (1)"))
+            assert reader.execute(query).all() == []
+        with closing(db.get_turn_read_session()) as reads:
+            assert next(reads).execute(query).scalar_one() == 1
+    finally:
+        with engine.begin() as writer:
+            writer.execute(text("DROP TABLE chat_permission_probe"))
+        engine.dispose()
