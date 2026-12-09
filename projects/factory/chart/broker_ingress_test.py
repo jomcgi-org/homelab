@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -117,8 +118,38 @@ def platform_policies(path):
     return list(broker_ingress_policies(documents))
 
 
+def assert_no_platform_broker_ingress(resources):
+    grants = [policy["metadata"]["name"] for policy in platform_policies(resources)]
+    assert not grants, f"Unexpected broker ingress from {grants}"
+
+
 def test_platform_network_policy_broker_ingress():
-    assert platform_policies("network-policy/resources") == []
+    assert_no_platform_broker_ingress("network-policy/resources")
+
+
+def test_rejects_broker_grant_in_baseline(tmp_path):
+    resources = tmp_path / "resources"
+    shutil.copytree(PLATFORM / "network-policy/resources", resources)
+    with (resources / "baseline.yaml").open("a") as baseline:
+        baseline.write(
+            """
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: unexpected-broker-grant
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-broker
+  ingress:
+    - fromEntities: [all]
+"""
+        )
+    with pytest.raises(
+        AssertionError, match="Unexpected broker ingress.*unexpected-broker-grant"
+    ):
+        assert_no_platform_broker_ingress(resources)
 
 
 def test_prometheus_scrape_ingress():
