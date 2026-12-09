@@ -4,41 +4,38 @@ import { PostHomelabWalkthroughPage } from "./blog-homelab-walkthrough-page";
 import { Root } from "./root";
 
 describe("PostHomelabWalkthroughPage", () => {
-  it("steps through journeys and jumps when clicking service nodes", () => {
+  it("steps through journeys including DLP + Hindsight and jumps on node click", () => {
     render(
       <Root>
         <PostHomelabWalkthroughPage />
       </Root>,
     );
 
-    expect(screen.getByText(/Step 1 \/ 7/)).toBeTruthy();
+    expect(screen.getByText(/Step 1 \/ 8/)).toBeTruthy();
     expect(screen.getByText(/1\. Ticket claimed from itsaplan/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText(/Step 2 \/ 7/)).toBeTruthy();
+    expect(screen.getByText(/Step 2 \/ 8/)).toBeTruthy();
     expect(screen.getByText(/2\. gVisor coder writes the patch/)).toBeTruthy();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /Friends app \(grimoire\)/ }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /Memory & DLP scan/ }));
     expect(screen.getByText(/Step 1 \/ 5/)).toBeTruthy();
-    expect(
-      screen.getByText(/1\. Friend opens grimoire\.jomcgi\.dev/),
-    ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Envoy Gateway/ }));
+    fireEvent.click(screen.getByRole("button", { name: /egress-scan \(DLP\)/ }));
     expect(screen.getByText(/Step 3 \/ 5/)).toBeTruthy();
     expect(
-      screen.getByText(/3\. Envoy Gateway enforces Authentik OIDC/),
+      screen.getByText(/3\. egress-scan runs Betterleaks fail-closed/),
     ).toBeTruthy();
   });
 
-  it("updates security walls and outage states on click", () => {
+  it("updates sandbox boundaries and failure modes on click", () => {
     render(
       <Root>
         <PostHomelabWalkthroughPage />
       </Root>,
     );
+
+    expect(screen.getByText("Blocked by egress-scan (DLP)")).toBeTruthy();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Edit REVIEW.md and self-approve" }),
@@ -46,10 +43,10 @@ describe("PostHomelabWalkthroughPage", () => {
     expect(screen.getByText("Locked by exact-head human gate")).toBeTruthy();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Cut home internet / power" }),
+      screen.getByRole("button", { name: "Home internet or power outage" }),
     );
     expect(
-      screen.getByText(/100% up on Cloudflare Workers \+ R2/),
+      screen.getByText(/Online on Cloudflare Workers \+ R2/),
     ).toBeTruthy();
   });
 });
