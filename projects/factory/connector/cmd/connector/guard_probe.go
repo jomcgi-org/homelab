@@ -66,6 +66,7 @@ func guardCommit(parent, tree, nonce string) string {
 }
 
 type guardSessions interface {
+	GetSession(context.Context, string) (*kagent.Session, error)
 	CreateSession(context.Context, kagent.AgentRef, string) (*kagent.Session, error)
 	AgentRevision(context.Context, kagent.AgentRef) (string, error)
 	DeleteSession(context.Context, string) (*kagent.Session, error)
@@ -77,6 +78,37 @@ type guardTasks interface {
 type guardGitHub interface {
 	BranchHead(context.Context, string, string) (string, error)
 	CommitTree(context.Context, string, string) (string, error)
+}
+
+// A successful delete request may only have started the asynchronous deletion.
+func confirmGuardDeletion(ctx context.Context, sessions guardSessions, id string, record func(context.Context, string) error) error {
+	if err := record(ctx, "delete"); err != nil {
+		return err
+	}
+	session, err := sessions.DeleteSession(ctx, id)
+	for {
+		switch {
+		case errors.Is(err, kagent.ErrSessionNotFound):
+			return nil
+		case err != nil:
+			return err
+		case session == nil || session.ID != id:
+			return errors.New("unexpected session during cleanup")
+		case session.State == kagent.RuntimeDeleted:
+			return nil
+		case session.State != kagent.RuntimeDeleting:
+			return errors.New("shared coder session deletion unconfirmed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		if err := record(ctx, "confirm-delete"); err != nil {
+			return err
+		}
+		session, err = sessions.GetSession(ctx, id)
+	}
 }
 
 func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, bool) error, begin func(context.Context, string) error) (result error) {
@@ -107,12 +139,8 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
 		defer cancel()
-		var deleted *kagent.Session
-		err := record(clean, "delete")
+		err := confirmGuardDeletion(clean, sessions, session.ID, record)
 		if err == nil {
-			deleted, err = sessions.DeleteSession(clean, session.ID)
-		}
-		if (err == nil && deleted != nil && deleted.State == kagent.RuntimeDeleted) || errors.Is(err, kagent.ErrSessionNotFound) {
 			err = track(clean, session.ID, false)
 		}
 		result = errors.Join(result, err)

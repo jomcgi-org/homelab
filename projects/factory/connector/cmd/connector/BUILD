@@ -90,6 +90,7 @@ go_test(
     deps = [
         "//projects/factory/connector/config",
         "//projects/factory/connector/dispatch",
+        "//projects/factory/connector/github",
         "//projects/factory/connector/internal/pgtest",
         "//projects/factory/connector/internal/reaper",
         "//projects/factory/connector/intsecaudit",

@@ -130,6 +130,13 @@ The deadline change added 0.5% states to the CI bounds. The large bound used
 scheduled runner needs more workers or a smaller bound. If it stops early,
 the driver reports INCOMPLETE.
 
+Guarded rollout probes create sessions outside the work item's recorded
+session and attempt set. Their cleanup queue is scoped to the pinned caller.
+The writer claims a due row under its epoch and checks the epoch before
+requesting deletion. The queue transition is covered by
+`TestGuardSessionSweepRetriesUntilConfirmed` in `dispatch/sessions_test.go`;
+it does not advance a work item or change its session in this model.
+
 ## session_slots.tla
 
 A model of coder slots and the kagent session lifecycle (HOME-1516). On

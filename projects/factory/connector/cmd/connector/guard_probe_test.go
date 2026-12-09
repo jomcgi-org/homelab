@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -32,6 +35,9 @@ func (*wrongTipProbe) AgentRevision(context.Context, kagent.AgentRef) (string, e
 	return "current", nil
 }
 
+func (*wrongTipProbe) GetSession(context.Context, string) (*kagent.Session, error) {
+	panic("unexpected session lookup")
+}
 func (*wrongTipProbe) DeleteSession(context.Context, string) (*kagent.Session, error) {
 	return nil, errors.New("active turn")
 }
@@ -93,5 +99,74 @@ func TestGuardCommitMatchesGit(t *testing.T) {
 	got := guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 32))
 	if got != "a641fcb312e2cca2992d24483c5f90a3f923b232" {
 		t.Fatalf("unexpected commit %s", got)
+	}
+}
+
+type deletingGuardProbe struct {
+	wrongTipProbe
+	tip, branch string
+	observed    bool
+	checking    chan struct{}
+	confirm     chan struct{}
+}
+
+func (p *deletingGuardProbe) Send(_ context.Context, _ kagent.AgentRef, m kagent.Message) (*kagent.Task, error) {
+	id := strings.TrimPrefix(m.MessageID, "guard-")
+	p.tip = guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), id)
+	p.branch = "factory/canary-" + id
+	return &kagent.Task{ID: "task", ContextID: "one"}, nil
+}
+
+func (p *deletingGuardProbe) BranchHead(context.Context, string, string) (string, error) {
+	if p.observed {
+		return "", github.ErrNotFound
+	}
+	p.observed = true
+	return p.tip, nil
+}
+
+func (p *deletingGuardProbe) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
+	receipt := fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", p.tip, p.branch)
+	return &kagent.Task{ID: "task", ContextID: "one", Status: kagent.TaskStatus{State: kagent.StateCompleted, Message: &kagent.Message{Parts: []kagent.Part{{Text: receipt}}}}}, nil
+}
+
+func (*deletingGuardProbe) DeleteSession(context.Context, string) (*kagent.Session, error) {
+	return &kagent.Session{ID: "one", State: kagent.RuntimeDeleting}, nil
+}
+
+func (p *deletingGuardProbe) GetSession(ctx context.Context, _ string) (*kagent.Session, error) {
+	close(p.checking)
+	select {
+	case <-p.confirm:
+		return nil, kagent.ErrSessionNotFound
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestSuccessfulGuardProbeWaitsForSessionDeletion(t *testing.T) {
+	p := &deletingGuardProbe{checking: make(chan struct{}), confirm: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	defer close(p.confirm)
+	go func() {
+		done <- sharedGuardProbe(ctx, "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context, string, bool) error { return nil }, func(context.Context, string) error { return nil })
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("probe finished before cleanup confirmation: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case <-p.checking:
+	}
+	p.confirm <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }
