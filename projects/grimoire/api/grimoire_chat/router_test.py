@@ -8,6 +8,7 @@ hub's router tests.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -25,10 +26,10 @@ from sqlmodel import select
 
 import grimoire_chat
 from grimoire.app_campaign import register as register_campaign
-from grimoire_chat import inference, retrieval
+from grimoire_chat import cache, inference, retrieval
 from grimoire_chat import router as router_module
 from grimoire_chat.chat_fixture import chat_world
-from grimoire_chat.models import ChatMessage, ChatSession
+from grimoire_chat.models import ChatMessage, ChatResponseCache, ChatSession
 from grimoire_chat.retrieval import RetrievedPassage
 from grimoire_chat.router import router
 
@@ -256,6 +257,33 @@ def test_same_followup_uses_each_sessions_history(world, client, monkeypatch):
 
         user_messages = [m["content"] for m in captured[-1] if m["role"] == "user"]
         assert user_messages == [subject, "What about him?"]
+
+    stored = world.session.exec(select(ChatResponseCache)).all()
+    assert {row.normalized_message for row in stored} == {
+        "tell me about the king.",
+        "tell me about the bard.",
+    }
+
+
+def test_opening_turn_ignores_legacy_cache_entry(world, client, monkeypatch):
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream())
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    session_id = _open(client, world, "dm")
+    session = world.session.get(ChatSession, session_id)
+    message = "What about him?"
+    # Before opening-turn isolation, empty retrieval hashed an empty byte string.
+    legacy_key, _ = cache.lookup(
+        world.session,
+        cache.scope_for(session.campaign_id, session.app_user_id),
+        message,
+        router_module._system_prompt(),
+        inference.MODEL,
+        hashlib.sha256(b"").hexdigest(),
+    )
+    cache.store(world.session, legacy_key, "legacy follow-up answer", [])
+    response = _message(client, world, "dm", session_id, message)
+    assert _FAKE_REPLY in response.text
+    assert "legacy follow-up answer" not in response.text
 
 
 def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
