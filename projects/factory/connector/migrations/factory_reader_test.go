@@ -597,7 +597,7 @@ func TestFactoryReaderReadsNoPrivateRelation(t *testing.T) {
 	}
 	private := names(t, db, `SELECT c.relname FROM pg_class c
  WHERE c.relnamespace = 'factory_private'::regnamespace AND c.relkind = 'r' ORDER BY 1`)
-	if strings.Join(private, ",") != "admission_hold_interval,coder_pool_history,coder_slot_interval,issue_withheld,session_merge_links" {
+	if strings.Join(private, ",") != "admission_hold_interval,coder_pool_history,coder_slot_interval,guard_probe_cleanup,issue_withheld,session_merge_links" {
 		t.Errorf("factory_private tables = %v", private)
 	}
 }
