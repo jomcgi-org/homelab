@@ -7,17 +7,21 @@ tmp=$(mktemp -d)
 grafana="grafana-test-$$"
 mcp="grafana-mcp-test-$$"
 trap 'docker rm -f "$mcp" "$grafana" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/run" "$tmp/provision/datasources"
-chmod 755 "$tmp" "$tmp/run"
+mkdir -p "$tmp/run" "$tmp/auth-ca" "$tmp/provision/datasources"
+chmod 755 "$tmp" "$tmp/run" "$tmp/auth-ca"
 for key in admin-password secret-key client-secret; do
 	openssl rand -hex 32 >"$tmp/run/$key"
 done
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=factory-auth-test-ca' \
+	-keyout "$tmp/ca.key" -out "$tmp/auth-ca/ca.crt" 2>/dev/null
+chmod 644 "$tmp/auth-ca/ca.crt"
 cp "$root/datasources.yaml" "$tmp/provision/datasources/prometheus.yaml"
 grafana_image=$(awk '/image: docker.io\/grafana\/grafana:/ {print $2; exit}' "$root/grafana.yaml")
 mcp_image=$(awk '/image: docker.io\/grafana\/mcp-grafana:/ {print $2; exit}' "$root/mcp-grafana.yaml")
 python_image=$(awk '/image: docker.io\/library\/python:/ {print $2; exit}' "$root/grafana.yaml")
 docker run -d --name "$grafana" -v "$tmp/run:/run/grafana:ro" \
-	-v "$tmp/run:/etc/grafana/oidc:ro" -v "$root/grafana.ini:/etc/grafana/grafana.ini:ro" \
+	-v "$tmp/run:/etc/grafana/oidc:ro" -v "$tmp/auth-ca:/etc/grafana/auth-ca:ro" \
+	-v "$root/grafana.ini:/etc/grafana/grafana.ini:ro" \
 	-v "$tmp/provision:/etc/grafana/provisioning:ro" "$grafana_image" >/dev/null
 client=(docker run --rm --network "container:$grafana" -v "$PWD:/test:ro" -v "$root:/resources:ro" -v "$tmp:/fixture" -v "$tmp/run:/run/grafana:ro")
 "${client[@]}" "$python_image" python /test/provision.py

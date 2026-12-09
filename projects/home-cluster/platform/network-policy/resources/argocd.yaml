@@ -125,8 +125,9 @@ spec:
               protocol: TCP
 ---
 # The UI and API, through the edge Gateway only (projects/home-cluster/platform/edge/).
-# argocd-server reaches Authentik at its public URL, as a browser does, because
-# the OIDC issuer must match.
+# argocd-server reaches Authentik at its public hostname (so the OIDC issuer
+# matches), which CoreDNS rewrites to the edge Gateway's in-cluster HTTPS
+# listener (container port 10443) rather than hairpinning via Cloudflare.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -149,18 +150,10 @@ spec:
   egress:
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s:k8s-app: kube-dns
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
       toPorts:
         - ports:
-            - port: "53"
-              protocol: ANY
-          rules:
-            dns:
-              - matchName: factory-auth.jomcgi.dev
-    - toFQDNs:
-        - matchName: factory-auth.jomcgi.dev
-      toPorts:
-        - ports:
-            - port: "443"
+            - port: "10443"
               protocol: TCP

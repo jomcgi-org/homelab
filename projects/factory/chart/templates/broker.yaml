@@ -74,6 +74,8 @@ gets no planner binding.
     "audience" "factory-broker"
     "caFile" "/run/substrate-servicedns/trust-bundle.pem"
     "allowedAtespaces" $atespaces)
+  "adminJwt" (dict
+    "caFile" "/run/factory-auth-ca/ca.crt")
   "tokenReview" (dict "audience" "factory-broker" "adminSubjects" $adminSubjects "connectorSubjects" $connectorSubjects)
   "bindings" $bindings
 }}
@@ -436,6 +438,9 @@ spec:
             - name: substrate-servicedns
               mountPath: /run/substrate-servicedns
               readOnly: true
+            - name: factory-auth-ca
+              mountPath: /run/factory-auth-ca
+              readOnly: true
             {{- if $b.claude.enabled }}
             - name: claude-cvp
               mountPath: /etc/{{ $claudeSecret }}
@@ -469,6 +474,14 @@ spec:
                     matchLabels:
                       podcert.ate.dev/canarying: live
                   path: trust-bundle.pem
+        # Internal CA trust bundle, to verify the admin JWT issuer
+        # (factory-auth.jomcgi.dev served internally through the edge proxy).
+        - name: factory-auth-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  name: factory-auth-internal
+                  path: ca.crt
         {{- if $github }}
         - name: github-app
           secret:

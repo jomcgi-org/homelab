@@ -31,17 +31,6 @@ spec:
             - port: "3000"
               protocol: TCP
   egress:
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s:k8s-app: kube-dns
-      toPorts:
-        - ports:
-            - port: "53"
-              protocol: ANY
-          rules:
-            dns:
-              - matchName: factory-auth.jomcgi.dev
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:
@@ -55,12 +44,16 @@ spec:
         - ports:
             - port: "9090"
               protocol: TCP
-    # The OIDC token and userinfo endpoints, by their public name. It
-    # resolves to Cloudflare's anycast addresses, so this admits any site
-    # Cloudflare serves there.
-    - toFQDNs:
-        - matchName: factory-auth.jomcgi.dev
+    # The OIDC token and userinfo endpoints at factory-auth.jomcgi.dev.
+    # CoreDNS rewrites the hostname to the edge Gateway's in-cluster HTTPS
+    # listener (container port 10443), so traffic stays in-cluster rather than
+    # hairpinning through Cloudflare's anycast addresses.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
       toPorts:
         - ports:
-            - port: "443"
+            - port: "10443"
               protocol: TCP

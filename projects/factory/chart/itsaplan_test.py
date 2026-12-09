@@ -1165,8 +1165,17 @@ def test_policies_select_their_pods() -> None:
 def test_api_egress_is_database_s3_and_issuer() -> None:
     spec = _one(_render(), "CiliumNetworkPolicy", "factory-itsaplan-api")["spec"]
     ports = [r["toPorts"][0]["ports"][0]["port"] for r in spec["egress"]]
-    assert ports == ["8085", "5432", "3900", "443"]
-    assert spec["egress"][3]["toFQDNs"] == [{"matchName": "factory-auth.jomcgi.dev"}]
+    assert ports == ["8085", "5432", "3900", "10443"]
+    assert "toFQDNs" not in spec["egress"][3]
+    assert spec["egress"][3]["toEndpoints"] == [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "edge",
+                "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+            }
+        }
+    ]
     assert spec["egress"][1]["toEndpoints"] == [
         {
             "matchLabels": {
@@ -1175,6 +1184,35 @@ def test_api_egress_is_database_s3_and_issuer() -> None:
             }
         }
     ]
+
+
+def test_api_mounts_factory_auth_internal_ca() -> None:
+    docs = _render()
+    pod = _one(docs, "Deployment", "factory-itsaplan-api")["spec"]["template"]["spec"]
+    api = pod["containers"][0]
+    env = {e["name"]: e.get("value") for e in api["env"]}
+    assert env["NODE_EXTRA_CA_CERTS"] == "/run/factory-auth-ca/ca.crt"
+    assert {
+        "name": "factory-auth-ca",
+        "mountPath": "/run/factory-auth-ca",
+        "readOnly": True,
+    } in api["volumeMounts"]
+    ca_volume = next(v for v in pod["volumes"] if v["name"] == "factory-auth-ca")
+    assert ca_volume["projected"]["sources"] == [
+        {
+            "clusterTrustBundle": {
+                "name": "factory-auth-internal",
+                "path": "ca.crt",
+            }
+        }
+    ]
+    config = json.loads(
+        _one(docs, "ConfigMap", "factory-itsaplan-scripts")["data"]["config.json"]
+    )
+    assert (
+        config["oidc"]["discoveryUrl"]
+        == "https://factory-auth.jomcgi.dev/application/o/factory-itsaplan/.well-known/openid-configuration"
+    )
 
 
 def test_kagent_namespace_is_refused() -> None:

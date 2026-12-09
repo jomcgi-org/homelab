@@ -1,0 +1,224 @@
+{{- /*
+Internal PKI and trust distribution for in-cluster OIDC calls to
+factory-auth.jomcgi.dev (served on Gateway/edge's auth-internal HTTPS listener).
+
+cert-manager mints a self-signed internal CA (Secret/factory-auth-internal-ca)
+and a leaf TLS certificate for factory-auth.jomcgi.dev
+(Secret/factory-auth-internal-tls). The least-privilege Job
+factory-auth-trust-sync copies ca.crt from the CA Secret into:
+  1. ConfigMap/factory-auth-internal-ca in edge (for BackendTLSPolicy below,
+     with /data ignored by the edge Application).
+  2. ClusterTrustBundle/factory-auth-internal (mounted by in-cluster OIDC
+     callers across namespaces via projected.sources[].clusterTrustBundle).
+*/}}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: factory-auth-internal-bootstrap
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: factory-auth-internal-ca
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  isCA: true
+  commonName: factory-auth-internal-ca
+  duration: 87600h
+  renewBefore: 8760h
+  secretName: factory-auth-internal-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: factory-auth-internal-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: factory-auth-internal-ca
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  ca:
+    secretName: factory-auth-internal-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: factory-auth-internal-tls
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  dnsNames:
+    - {{ .Values.authentik.hostname }}
+  duration: 2160h
+  renewBefore: 720h
+  secretName: factory-auth-internal-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - server auth
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: factory-auth-internal-ca
+---
+# Placeholder ConfigMap owned by the chart; factory-auth-trust-sync writes
+# ca.crt here and the edge Application ignores /data.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-auth-internal-ca
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: factory-auth-trust-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: factory-auth-trust-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [factory-auth-internal-ca]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [factory-auth-internal-ca]
+    verbs: [get, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: factory-auth-trust-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: factory-auth-trust-sync
+subjects:
+  - kind: ServiceAccount
+    name: factory-auth-trust-sync
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: factory-auth-trust-sync
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  # RBAC cannot scope create by resourceNames; updates are pinned by name below.
+  - apiGroups: [certificates.k8s.io]
+    resources: [clustertrustbundles]
+    verbs: [create]
+  - apiGroups: [certificates.k8s.io]
+    resources: [clustertrustbundles]
+    resourceNames: [factory-auth-internal]
+    verbs: [get, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: factory-auth-trust-sync
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: factory-auth-trust-sync
+subjects:
+  - kind: ServiceAccount
+    name: factory-auth-trust-sync
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-auth-trust-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  factory_auth_trust_sync.py: |-
+    {{- .Files.Get "files/factory_auth_trust_sync.py" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: factory-auth-trust-sync
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # A Job's pod template is immutable; a changed script replaces the Job.
+    argocd.argoproj.io/sync-options: Replace=true,Force=true
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: factory-auth-trust-sync
+      annotations:
+        checksum/script: {{ .Files.Get "files/factory_auth_trust_sync.py" | sha256sum }}
+    spec:
+      serviceAccountName: factory-auth-trust-sync
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: trust-sync
+          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
+          command: [python3, -I, -u, /scripts/factory_auth_trust_sync.py]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: factory-auth-trust-sync

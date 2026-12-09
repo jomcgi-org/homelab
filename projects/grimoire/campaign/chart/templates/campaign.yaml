@@ -24,6 +24,7 @@ ServiceAccounts, sets the switches and completes the policies.
 {{- $env = append $env (dict "name" "GRIMOIRE_AUTH_AUDIENCE" "value" $auth.clientID) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_AUTH_JWKS_URL" "value" $auth.jwksUri) }}
 {{- $env = append $env (dict "name" "GRIMOIRE_AUTH_ORIGIN" "value" $auth.origin) }}
+{{- $env = append $env (dict "name" "SSL_CERT_FILE" "value" "/run/factory-auth-ca/ca.crt") }}
 {{- if .Values.browser.origin }}
 {{- /* The one origin whose pages may present the session cookie. Unset, the
 API never treats the cookie as a credential. */}}
@@ -94,6 +95,10 @@ API never treats the cookie as a credential. */}}
 {{- $source := dict "secretRef" (dict "name" $.Values.storage.api) }}
 {{- $derivatives := dict "prefix" "DERIVATIVES_" "secretRef" (dict "name" $.Values.storage.derivatives) }}
 {{- $_ := set $container "envFrom" (list $source $derivatives) }}
+{{- /* Internal CA for in-cluster HTTPS to factory-auth.jomcgi.dev through the edge Gateway. */}}
+{{- $authCa := dict "name" "factory-auth-ca" "projected" (dict "sources" (list (dict "clusterTrustBundle" (dict "name" "factory-auth-internal" "path" "ca.crt")))) }}
+{{- $_ := set $pod "volumes" (append ($pod.volumes | default list) $authCa) }}
+{{- $_ := set $container "volumeMounts" (append ($container.volumeMounts | default list) (dict "name" "factory-auth-ca" "mountPath" "/run/factory-auth-ca" "readOnly" true)) }}
 {{- if $filing.enabled }}
 {{- /* A mounted key, read on each call, so a rotation needs no restart. */}}
 {{- $secret := dict "secretName" (required "feedbackFiling.secretName is required" $filing.secretName) "optional" true "items" (list (dict "key" "apiKey" "path" "apiKey")) }}
@@ -109,19 +114,8 @@ API never treats the cookie as a credential. */}}
 {{- $_ := set $container "envFrom" (list (dict "secretRef" (dict "name" $.Values.storage.worker))) }}
 {{- end }}
 {{- if eq $object.kind "CiliumNetworkPolicy" }}
-{{- /* The pod resolves the database and Garage Services too, so the DNS
-rule allows every name, as the namespace's other policies do. */}}
-{{- $egress := list }}
-{{- range $rule := $object.spec.egress }}
-{{- $port := (first (first $rule.toPorts).ports).port }}
-{{- if eq $port "53" }}
-{{- $_ := set (first $rule.toPorts) "rules" (dict "dns" (list (dict "matchPattern" "*"))) }}
-{{- end }}
-{{- $egress = append $egress $rule }}
-{{- end }}
 {{- $database := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "cnpg.io/cluster" $.Values.database.cluster))) "toPorts" (list (dict "ports" (list (dict "port" "5432" "protocol" "TCP")))) }}
-{{- $egress = append $egress $database }}
-{{- $_ := set $object.spec "egress" $egress }}
+{{- $_ := set $object.spec "egress" (append $object.spec.egress $database) }}
 {{- end }}
 ---
 {{ toYaml $object }}

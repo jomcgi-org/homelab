@@ -141,6 +141,9 @@ spec:
               mountPath: /config/packages/bedroom.yaml
               subPath: bedroom-package.yaml
               readOnly: true
+            - name: factory-auth-ca
+              mountPath: /run/factory-auth-ca
+              readOnly: true
       volumes:
         - name: config
           persistentVolumeClaim:
@@ -148,6 +151,12 @@ spec:
         - name: configuration
           configMap:
             name: home-assistant
+        - name: factory-auth-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  name: factory-auth-internal
+                  path: ca.crt
 ---
 apiVersion: v1
 kind: Service
@@ -189,6 +198,18 @@ spec:
       toPorts:
         - ports:
             - port: "1883"
+              protocol: TCP
+    # Authentik OIDC discovery, token exchange and JWKS through the edge
+    # Gateway's internal HTTPS listener (CoreDNS rewrites factory-auth.jomcgi.dev
+    # to edge-proxy).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
+      toPorts:
+        - ports:
+            - port: "10443"
               protocol: TCP
     # Integrations and version checks are on the internet.
     - toEntities: [world]

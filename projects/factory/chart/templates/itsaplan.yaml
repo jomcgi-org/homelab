@@ -287,6 +287,8 @@ spec:
             - name: FACTORY_RUN_PHASE_URL
               value: {{ printf "http://factory-connector-status.%s.svc:8085/run-phases" .Values.broker.namespace | quote }}
             {{- end }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /run/factory-auth-ca/ca.crt
           # The root answers 200 once the server listens.
           readinessProbe:
             httpGet:
@@ -313,6 +315,9 @@ spec:
               subPath: {{ $file }}
               readOnly: true
             {{- end }}
+            - name: factory-auth-ca
+              mountPath: /run/factory-auth-ca
+              readOnly: true
             - name: tmp
               mountPath: /tmp
             - name: backups
@@ -321,6 +326,12 @@ spec:
         - name: deferred
           configMap:
             name: {{ $name }}-deferred
+        - name: factory-auth-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  name: factory-auth-internal
+                  path: ca.crt
         - name: tmp
           emptyDir: {}
         - name: backups

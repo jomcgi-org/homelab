@@ -7,6 +7,11 @@ provider:
   authorizationEndpoint: {{ printf "%s/authorize/" $issuerBase }}
   tokenEndpoint: {{ printf "%s/token/" $issuerBase }}
   endSessionEndpoint: {{ printf "%s/%s/end-session/" $issuerBase .Values.authentik.oidc.applicationSlug }}
+  backendRefs:
+    - group: ""
+      kind: Service
+      name: {{ .Values.proxy.serviceName }}
+      port: 443
 clientID: {{ .Values.authentik.oidc.clientID }}
 clientSecret:
   name: {{ .Values.authentik.oidc.clientSecretName }}
@@ -46,6 +51,11 @@ jwt:
         uri: {{ printf "%sjwks/" $issuer }}
         # The CRD default; stated so the live policy matches the render.
         cacheDuration: 300s
+        backendRefs:
+          - group: ""
+            kind: Service
+            name: {{ .Values.proxy.serviceName }}
+            port: 443
       claimToHeaders:
         - claim: sub
           header: X-Runbook-User

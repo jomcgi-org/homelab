@@ -85,17 +85,51 @@ def test_argocd_dns_matches_only_declared_destinations():
     for policy in yaml.safe_load_all(policies.read_text()):
         egress = policy["spec"].get("egress", [])
         declared = [fqdn for rule in egress for fqdn in rule.get("toFQDNs", [])]
-        if declared:
-            entries = [
-                entry
-                for rule in egress
-                for port in rule.get("toPorts", [])
-                for entry in port.get("rules", {}).get("dns", [])
-            ]
-            assert entries == declared
-            for entry in entries:
-                pattern = next(iter(entry.values()))
-                assert not fnmatch.fnmatchcase("unrelated.example.org", pattern)
+        entries = [
+            entry
+            for rule in egress
+            for port in rule.get("toPorts", [])
+            for entry in port.get("rules", {}).get("dns", [])
+        ]
+        assert entries == declared
+        for entry in entries:
+            pattern = next(iter(entry.values()))
+            assert not fnmatch.fnmatchcase("unrelated.example.org", pattern)
+
+
+@pytest.mark.parametrize(
+    ("policy_path", "policy_name"),
+    [
+        (PLATFORM / "network-policy/resources/argocd.yaml", "server-edge"),
+        (PLATFORM / "grafana/resources/network-policy.yaml", "grafana"),
+    ],
+)
+def test_oidc_clients_reach_edge_in_cluster(policy_path, policy_name):
+    policy = next(
+        doc
+        for doc in yaml.safe_load_all(policy_path.read_text())
+        if doc["metadata"]["name"] == policy_name
+    )
+    egress = policy["spec"]["egress"]
+    assert not [fqdn for rule in egress for fqdn in rule.get("toFQDNs", [])]
+    assert not [
+        entry
+        for rule in egress
+        for port in rule.get("toPorts", [])
+        for entry in port.get("rules", {}).get("dns", [])
+    ]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "edge",
+                    "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
+    } in egress
 
 
 def test_cloudflared_dns_covers_only_api_and_tunnel_discovery():

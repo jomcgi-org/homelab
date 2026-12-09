@@ -48,6 +48,7 @@ py_test(
     ],
     data = [
         ":chart",
+        "//projects/home-cluster/platform/edge:application.yaml",
         "//projects/home-cluster/platform/edge-admission/resources:policies.yaml",
         "//projects/home-cluster/platform/edge-admission/resources:route_hostnames_test.py",
         "//projects/home-cluster/platform/edge-tunnel/resources:route.yaml",
@@ -56,6 +57,7 @@ py_test(
         "@multitool//tools/helm",
     ],
     env = {
+        "EDGE_APPLICATION": "$(rootpath //projects/home-cluster/platform/edge:application.yaml)",
         "EDGE_ADMISSION": "$(rootpath //projects/home-cluster/platform/edge-admission/resources:policies.yaml)",
         "CLOUDFLARED_PDB": "$(rootpath //projects/home-cluster/platform/factory-edge/resources:cloudflared-pdb.yaml)",
         "EDGE_TUNNEL": "$(rootpath //projects/home-cluster/platform/edge-tunnel/resources:route.yaml)",
@@ -66,4 +68,14 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_test(
+    name = "factory_auth_trust_sync_test",
+    srcs = ["factory_auth_trust_sync_test.py"],
+    data = ["files/factory_auth_trust_sync.py"],
+    env = {
+        "SYNC_SCRIPT": "$(rootpath files/factory_auth_trust_sync.py)",
+    },
+    deps = ["@pip//pytest"],
 )

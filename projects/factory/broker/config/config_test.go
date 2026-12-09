@@ -209,3 +209,34 @@ func TestMountedAppIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminJWTConfig(t *testing.T) {
+	// Setting only adminJwt.caFile preserves the default issuer and audience.
+	cfg, err := Load(write(t, "broker.yaml", "namespace: factory\nadminJwt:\n  caFile: /run/factory-auth-ca/ca.crt\n"), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AdminJWT.Issuer != "https://factory-auth.jomcgi.dev/application/o/factory-edge/" ||
+		cfg.AdminJWT.Audience != "factory-edge" ||
+		cfg.AdminJWT.CAFile != "/run/factory-auth-ca/ca.crt" {
+		t.Fatalf("adminJwt = %+v", cfg.AdminJWT)
+	}
+	// Environment overrides apply on top of the file.
+	cfg, err = Load(write(t, "broker.yaml", "namespace: factory\n"), func(k string) string {
+		return map[string]string{"BROKER_ADMIN_JWT_CA_FILE": "/env/ca.crt"}[k]
+	})
+	if err != nil || cfg.AdminJWT.CAFile != "/env/ca.crt" {
+		t.Fatalf("adminJwt env = %+v, %v", cfg.AdminJWT, err)
+	}
+	// Invalid adminJwt issuer or empty audience is rejected.
+	for name, content := range map[string]string{
+		"http admin issuer": "namespace: f\nadminJwt: {issuer: 'http://auth.example'}\n",
+		"empty audience":    "namespace: f\nadminJwt: {audience: ''}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(write(t, "bad.yaml", content), func(string) string { return "" }); err == nil {
+				t.Fatal("Load accepted invalid adminJwt config")
+			}
+		})
+	}
+}

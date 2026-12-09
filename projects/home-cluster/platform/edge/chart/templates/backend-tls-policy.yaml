@@ -1,0 +1,22 @@
+{{- /*
+Envoy validates the auth-internal TLS certificate on edge-proxy:443 for its own
+OIDC token exchanges and JWKS fetches. Kept separate from
+factory-auth-internal-tls.yaml so the kind OIDC test can render it without
+cert-manager CRDs.
+*/}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: edge-factory-auth-internal
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: {{ .Values.proxy.serviceName }}
+  validation:
+    caCertificateRefs:
+      - group: ""
+        kind: ConfigMap
+        name: factory-auth-internal-ca
+    hostname: {{ .Values.authentik.hostname }}

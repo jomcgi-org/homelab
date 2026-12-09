@@ -11,6 +11,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
 # gazelle:exclude repo_root_sync_test.py
+# gazelle:exclude sync_internal_auth_test.py
 # The node installer executes these host helpers outside Bazel.
 # gazelle:exclude factory-session-token-client.py
 # gazelle:exclude factory-session-token.py
@@ -146,4 +147,18 @@ py_test(
         "repo-root-sync.timer",
     ],
     deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "sync_internal_auth_test",
+    srcs = ["sync_internal_auth_test.py"],
+    data = [
+        "authentication-config.yaml",
+        "bootstrap-nodes.sh",
+        "sync-internal-auth.sh",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

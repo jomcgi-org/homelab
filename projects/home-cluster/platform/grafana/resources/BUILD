@@ -38,7 +38,11 @@ py_test(
 py_test(
     name = "oauth_test",
     srcs = ["oauth_test.py"],
-    data = ["grafana.ini"],
+    data = [
+        "grafana.ini",
+        "grafana.yaml",
+    ],
+    deps = ["@pip//pyyaml"],
 )
 
 py_test(

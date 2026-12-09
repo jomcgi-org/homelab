@@ -52,6 +52,7 @@ type Config struct {
 	Codex       Codex       `json:"codex"`
 	Claude      Claude      `json:"claude"`
 	ActorJWT    ActorJWT    `json:"actorJwt"`
+	AdminJWT    AdminJWT    `json:"adminJwt"`
 	TokenReview TokenReview `json:"tokenReview"`
 	GitHub      GitHub      `json:"github"`
 	Bindings    []Binding   `json:"bindings"`
@@ -124,6 +125,16 @@ type ActorJWT struct {
 	// AllowedAtespaces restricts which actors may use the relay; empty
 	// allows any atespace the issuer signs for.
 	AllowedAtespaces []string `json:"allowedAtespaces"`
+}
+
+// AdminJWT configures OIDC JWT verification for browser admin requests
+// forwarded by the edge proxy.
+type AdminJWT struct {
+	Issuer   string `json:"issuer"`
+	Audience string `json:"audience"`
+	// CAFile verifies the issuer's TLS certificate (the internal CA
+	// ClusterTrustBundle). Empty uses the system roots.
+	CAFile string `json:"caFile"`
 }
 
 type TokenReview struct {
@@ -221,6 +232,10 @@ func Defaults() Config {
 			KeyRefreshInterval: Duration{5 * time.Minute},
 			MinKeyRefetch:      Duration{30 * time.Second},
 		},
+		AdminJWT: AdminJWT{
+			Issuer:   "https://factory-auth.jomcgi.dev/application/o/factory-edge/",
+			Audience: "factory-edge",
+		},
 		TokenReview: TokenReview{Audience: "factory-broker"},
 		GitHub: GitHub{
 			APIURL:           "https://api.github.com",
@@ -296,6 +311,9 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		"BROKER_ACTOR_JWT_ISSUER":   &cfg.ActorJWT.Issuer,
 		"BROKER_ACTOR_JWT_AUDIENCE": &cfg.ActorJWT.Audience,
 		"BROKER_ACTOR_JWT_CA_FILE":  &cfg.ActorJWT.CAFile,
+		"BROKER_ADMIN_JWT_ISSUER":   &cfg.AdminJWT.Issuer,
+		"BROKER_ADMIN_JWT_AUDIENCE": &cfg.AdminJWT.Audience,
+		"BROKER_ADMIN_JWT_CA_FILE":  &cfg.AdminJWT.CAFile,
 		"BROKER_CODEX_UPSTREAM_URL": &cfg.Codex.UpstreamURL,
 		"GITHUB_APP_ID":             &cfg.GitHub.AppID,
 		"GITHUB_INSTALLATION_ID":    &cfg.GitHub.InstallationID,
@@ -367,13 +385,13 @@ func (c Config) Validate() error {
 	if c.Codex.Grant == "" || c.Codex.SecretPrefix == "" {
 		errs = append(errs, errors.New("codex.grant and codex.secretPrefix are required"))
 	}
-	for _, u := range []string{c.Codex.UpstreamURL, c.Codex.AuthIssuer, c.ActorJWT.Issuer} {
+	for _, u := range []string{c.Codex.UpstreamURL, c.Codex.AuthIssuer, c.ActorJWT.Issuer, c.AdminJWT.Issuer} {
 		if parsed, err := url.Parse(u); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 			errs = append(errs, fmt.Errorf("%q must be an https URL", u))
 		}
 	}
-	if c.ActorJWT.Audience == "" || c.TokenReview.Audience == "" {
-		errs = append(errs, errors.New("actorJwt.audience and tokenReview.audience are required"))
+	if c.ActorJWT.Audience == "" || c.AdminJWT.Audience == "" || c.TokenReview.Audience == "" {
+		errs = append(errs, errors.New("actorJwt.audience, adminJwt.audience and tokenReview.audience are required"))
 	}
 	for name, d := range map[string]Duration{
 		"codex.refreshBeforeExpiry": c.Codex.RefreshBeforeExpiry, "codex.maxGrantAge": c.Codex.MaxGrantAge,

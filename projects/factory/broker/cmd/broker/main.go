@@ -244,7 +244,9 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	if err != nil {
 		return nil, err
 	}
-	adminVerifier, err := actorjwt.New(actorjwt.Options{Issuer: "https://factory-auth.jomcgi.dev/application/o/factory-edge/", Audience: "factory-edge"})
+	adminVerifier, err := actorjwt.New(actorjwt.Options{
+		Issuer: cfg.AdminJWT.Issuer, Audience: cfg.AdminJWT.Audience, CAFile: cfg.AdminJWT.CAFile, Logger: logger,
+	})
 	if err != nil {
 		return nil, err
 	}

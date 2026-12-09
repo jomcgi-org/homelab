@@ -66,3 +66,8 @@ ssh "${FIRST}" 'sudo cat /etc/rancher/k3s/k3s.yaml' |
 		>"${KUBECONFIG_OUT}"
 chmod 0600 "${KUBECONFIG_OUT}"
 KUBECONFIG="${KUBECONFIG_OUT}" kubectl get nodes -o wide
+
+if KUBECONFIG="${KUBECONFIG_OUT}" kubectl get clustertrustbundle factory-auth-internal >/dev/null 2>&1 &&
+	KUBECONFIG="${KUBECONFIG_OUT}" kubectl -n edge get svc edge-proxy >/dev/null 2>&1; then
+	KUBECONFIG="${KUBECONFIG_OUT}" NODES="${FIRST} ${JOINERS[*]}" bash "${HERE}/sync-internal-auth.sh"
+fi

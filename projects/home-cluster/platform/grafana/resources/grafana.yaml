@@ -140,6 +140,9 @@ spec:
             - name: oidc
               mountPath: /etc/grafana/oidc
               readOnly: true
+            - name: factory-auth-ca
+              mountPath: /etc/grafana/auth-ca
+              readOnly: true
             - name: run
               mountPath: /run/grafana
               readOnly: true
@@ -202,6 +205,12 @@ spec:
             items:
               - key: client-secret
                 path: client-secret
+        - name: factory-auth-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  name: factory-auth-internal
+                  path: ca.crt
         - name: run
           emptyDir:
             medium: Memory

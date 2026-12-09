@@ -44,23 +44,33 @@ def docs():
     }
 
 
+INTERNAL_OIDC_BACKEND = [
+    {"group": "", "kind": "Service", "name": "edge-proxy", "port": 443}
+]
+
+
 def assert_gateway_route_namespaces(listeners):
-    assert listeners
-    for listener in listeners:
-        namespaces = listener["allowedRoutes"]["namespaces"]
-        assert namespaces["from"] == "Selector"
-        [requirement] = namespaces["selector"]["matchExpressions"]
-        assert requirement["key"] == "kubernetes.io/metadata.name"
-        assert requirement["operator"] == "In"
-        assert set(requirement["values"]) == {
-            "edge",
-            "argocd",
-            "factory",
-            "grafana",
-            "trips",
-            "factory-landing",
-            "grimoire",
-        }
+    assert [listener["name"] for listener in listeners] == ["http", "auth-internal"]
+    http, auth_internal = listeners
+    namespaces = http["allowedRoutes"]["namespaces"]
+    assert namespaces["from"] == "Selector"
+    [requirement] = namespaces["selector"]["matchExpressions"]
+    assert requirement["key"] == "kubernetes.io/metadata.name"
+    assert requirement["operator"] == "In"
+    assert set(requirement["values"]) == {
+        "edge",
+        "argocd",
+        "factory",
+        "grafana",
+        "trips",
+        "factory-landing",
+        "grimoire",
+    }
+    assert auth_internal["hostname"] == "factory-auth.jomcgi.dev"
+    assert auth_internal["allowedRoutes"] == {
+        "kinds": [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"}],
+        "namespaces": {"from": "Same"},
+    }
 
 
 def test_gateway_route_namespaces(docs):
@@ -69,7 +79,7 @@ def test_gateway_route_namespaces(docs):
 
 def test_extra_route_namespace_fails(docs):
     listeners = deepcopy(docs["Gateway", "edge"]["spec"]["listeners"])
-    selector = listeners[-1]["allowedRoutes"]["namespaces"]["selector"]
+    selector = listeners[0]["allowedRoutes"]["namespaces"]["selector"]
     selector["matchExpressions"][0]["values"].append("unassigned")
     with pytest.raises(AssertionError):
         assert_gateway_route_namespaces(listeners)
@@ -91,6 +101,7 @@ def test_edge_guards(docs):
         "authorizationEndpoint": "https://factory-auth.jomcgi.dev/application/o/authorize/",
         "tokenEndpoint": "https://factory-auth.jomcgi.dev/application/o/token/",
         "endSessionEndpoint": "https://factory-auth.jomcgi.dev/application/o/factory-edge/end-session/",
+        "backendRefs": INTERNAL_OIDC_BACKEND,
     }
     assert policy["oidc"]["scopes"] == ["openid", "email", "profile"]
     assert policy["oidc"]["redirectURL"] == "https://%REQ(:authority)%/oauth2/callback"
@@ -107,7 +118,11 @@ def test_edge_guards(docs):
             "name": "authentik",
             "issuer": issuer,
             "audiences": [policy["oidc"]["clientID"]],
-            "remoteJWKS": {"uri": issuer + "jwks/", "cacheDuration": "300s"},
+            "remoteJWKS": {
+                "uri": issuer + "jwks/",
+                "cacheDuration": "300s",
+                "backendRefs": INTERNAL_OIDC_BACKEND,
+            },
             "claimToHeaders": [{"claim": "sub", "header": "X-Runbook-User"}],
             "extractFrom": {"cookies": [cookie]},
         }
@@ -780,7 +795,11 @@ def test_kube_api_requires_an_authentik_token_from_a_kube_group(docs):
                     "name": "authentik",
                     "issuer": issuer,
                     "audiences": ["factory-kubectl"],
-                    "remoteJWKS": {"uri": issuer + "jwks/", "cacheDuration": "300s"},
+                    "remoteJWKS": {
+                        "uri": issuer + "jwks/",
+                        "cacheDuration": "300s",
+                        "backendRefs": INTERNAL_OIDC_BACKEND,
+                    },
                 }
             ]
         },
@@ -1095,3 +1114,250 @@ def test_cloudflared_disruption_budget():
             "app.kubernetes.io/instance": "factory",
         }
     }
+
+
+def test_auth_internal_listener_and_client_ip_scope(docs):
+    listeners = {
+        listener["name"]: listener
+        for listener in docs["Gateway", "edge"]["spec"]["listeners"]
+    }
+    assert listeners["auth-internal"] == {
+        "name": "auth-internal",
+        "protocol": "HTTPS",
+        "port": 443,
+        "hostname": "factory-auth.jomcgi.dev",
+        "tls": {
+            "mode": "Terminate",
+            "certificateRefs": [
+                {
+                    "group": "",
+                    "kind": "Secret",
+                    "name": "factory-auth-internal-tls",
+                }
+            ],
+        },
+        "allowedRoutes": {
+            "kinds": [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"}],
+            "namespaces": {"from": "Same"},
+        },
+    }
+    client_ip = docs["ClientTrafficPolicy", "edge-client-ip"]["spec"]
+    assert client_ip["targetRefs"] == [
+        {
+            "group": "gateway.networking.k8s.io",
+            "kind": "Gateway",
+            "name": "edge",
+            "sectionName": "http",
+        }
+    ]
+
+
+def test_factory_auth_internal_pki_and_backend_tls(docs):
+    assert docs["Issuer", "factory-auth-internal-bootstrap"]["spec"] == {
+        "selfSigned": {}
+    }
+    ca_cert = docs["Certificate", "factory-auth-internal-ca"]["spec"]
+    assert ca_cert["isCA"] is True
+    assert ca_cert["duration"] == "87600h"
+    assert ca_cert["renewBefore"] == "8760h"
+    assert ca_cert["secretName"] == "factory-auth-internal-ca"
+    assert ca_cert["issuerRef"] == {
+        "group": "cert-manager.io",
+        "kind": "Issuer",
+        "name": "factory-auth-internal-bootstrap",
+    }
+    assert docs["Issuer", "factory-auth-internal-ca"]["spec"] == {
+        "ca": {"secretName": "factory-auth-internal-ca"}
+    }
+    leaf = docs["Certificate", "factory-auth-internal-tls"]["spec"]
+    assert leaf["dnsNames"] == ["factory-auth.jomcgi.dev"]
+    assert leaf["secretName"] == "factory-auth-internal-tls"
+    assert leaf["issuerRef"] == {
+        "group": "cert-manager.io",
+        "kind": "Issuer",
+        "name": "factory-auth-internal-ca",
+    }
+    cm = docs["ConfigMap", "factory-auth-internal-ca"]
+    assert cm["metadata"]["namespace"] == "edge"
+    assert "data" not in cm
+
+    tls = docs["BackendTLSPolicy", "edge-factory-auth-internal"]
+    assert tls["metadata"]["namespace"] == "edge"
+    assert tls["spec"] == {
+        "targetRefs": [{"group": "", "kind": "Service", "name": "edge-proxy"}],
+        "validation": {
+            "caCertificateRefs": [
+                {"group": "", "kind": "ConfigMap", "name": "factory-auth-internal-ca"}
+            ],
+            "hostname": "factory-auth.jomcgi.dev",
+        },
+    }
+
+    grimoire = docs["SecurityPolicy", "grimoire-campaign"]["spec"]
+    assert grimoire["oidc"]["provider"]["backendRefs"] == INTERNAL_OIDC_BACKEND
+    assert grimoire["jwt"]["providers"][0]["remoteJWKS"]["backendRefs"] == (
+        INTERNAL_OIDC_BACKEND
+    )
+
+    app_path = Path(
+        os.environ.get(
+            "EDGE_APPLICATION",
+            Path(__file__).resolve().parents[1] / "application.yaml",
+        )
+    )
+    app = yaml.safe_load(app_path.read_text())
+    assert {
+        "kind": "ConfigMap",
+        "name": "factory-auth-internal-ca",
+        "jsonPointers": ["/data"],
+    } in app["spec"]["ignoreDifferences"]
+
+
+def test_factory_auth_trust_sync_job_rbac_and_network_policy(docs):
+    role = docs["Role", "factory-auth-trust-sync"]
+    assert role["metadata"]["namespace"] == "edge"
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["factory-auth-internal-ca"],
+            "verbs": ["get"],
+        },
+        {
+            "apiGroups": [""],
+            "resources": ["configmaps"],
+            "resourceNames": ["factory-auth-internal-ca"],
+            "verbs": ["get", "update", "patch"],
+        },
+    ]
+    cluster_role = docs["ClusterRole", "factory-auth-trust-sync"]
+    assert cluster_role["rules"] == [
+        {
+            "apiGroups": ["certificates.k8s.io"],
+            "resources": ["clustertrustbundles"],
+            "verbs": ["create"],
+        },
+        {
+            "apiGroups": ["certificates.k8s.io"],
+            "resources": ["clustertrustbundles"],
+            "resourceNames": ["factory-auth-internal"],
+            "verbs": ["get", "update", "patch"],
+        },
+    ]
+    job = docs["Job", "factory-auth-trust-sync"]
+    assert job["metadata"]["namespace"] == "edge"
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "factory-auth-trust-sync"
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    (container,) = pod["containers"]
+    assert container["image"].startswith(
+        "docker.io/library/python:3.13-alpine3.22@sha256:"
+    )
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert container["securityContext"]["allowPrivilegeEscalation"] is False
+
+    cnp = docs["CiliumNetworkPolicy", "factory-auth-trust-sync"]
+    assert cnp["metadata"]["namespace"] == "edge"
+    assert cnp["spec"] == {
+        "endpointSelector": {
+            "matchLabels": {"app.kubernetes.io/name": "factory-auth-trust-sync"}
+        },
+        "egress": [
+            {
+                "toEntities": ["kube-apiserver"],
+                "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+            }
+        ],
+    }
+
+
+def test_proxy_network_policy_uses_auth_internal_without_cloudflare_hairpin(docs):
+    proxy = docs["CiliumNetworkPolicy", "proxy"]["spec"]
+    egress = proxy["egress"]
+    assert not any("toFQDNs" in rule for rule in egress)
+    assert not any(
+        any(
+            ep.get("matchLabels", {}).get("k8s:k8s-app") == "kube-dns"
+            for ep in rule.get("toEndpoints", [])
+        )
+        for rule in egress
+    )
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
+    } in egress
+
+    ingress = proxy["ingress"]
+    assert ingress == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "cfgate-system",
+                        "app.kubernetes.io/name": "cloudflared",
+                        "app.kubernetes.io/managed-by": "cfgate",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "10080", "protocol": "TCP"}]}],
+        },
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "argocd",
+                        "app.kubernetes.io/name": "argocd-server",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "grafana",
+                        "app.kubernetes.io/name": "grafana",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-itsaplan",
+                        "app.kubernetes.io/component": "api",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-broker",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "grimoire",
+                        "app.kubernetes.io/name": "grimoire-campaign",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "home-assistant",
+                        "app.kubernetes.io/name": "home-assistant",
+                    }
+                },
+            ],
+            "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
+        },
+        {
+            "fromEntities": ["host", "remote-node"],
+            "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
+        },
+    ]

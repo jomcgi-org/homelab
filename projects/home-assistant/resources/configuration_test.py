@@ -113,6 +113,64 @@ def test_configuration():
     validate(HERE)
 
 
+def test_oidc_trusts_internal_edge_ca():
+    config = yaml.load((HERE / "configuration.yaml").read_text(), Loader=Loader)
+    oidc = config["auth_oidc"]
+    assert oidc["discovery_url"] == (
+        "https://factory-auth.jomcgi.dev/application/o/factory-home-assistant/.well-known/openid-configuration"
+    )
+    assert oidc["network"] == {"tls_ca_path": "/run/factory-auth-ca/ca.crt"}
+
+    docs = [
+        doc
+        for doc in yaml.safe_load_all((HERE / "home-assistant.yaml").read_text())
+        if doc
+    ]
+    pod = next(doc for doc in docs if doc["kind"] == "Deployment")["spec"]["template"][
+        "spec"
+    ]
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "factory-auth-ca"]
+    assert volume == {
+        "name": "factory-auth-ca",
+        "projected": {
+            "sources": [
+                {
+                    "clusterTrustBundle": {
+                        "name": "factory-auth-internal",
+                        "path": "ca.crt",
+                    }
+                }
+            ]
+        },
+    }
+    container = next(c for c in pod["containers"] if c["name"] == "home-assistant")
+    (mount,) = [m for m in container["volumeMounts"] if m["name"] == "factory-auth-ca"]
+    assert mount == {
+        "name": "factory-auth-ca",
+        "mountPath": "/run/factory-auth-ca",
+        "readOnly": True,
+    }
+
+    policy = next(doc for doc in docs if doc["kind"] == "CiliumNetworkPolicy")["spec"]
+    edge_https = {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "edge",
+                    "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
+    }
+    assert edge_https in policy["egress"]
+    assert {
+        "toEntities": ["world"],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    } in policy["egress"]
+
+
 @pytest.fixture
 def resources(tmp_path):
     for path in HERE.glob("*.yaml"):

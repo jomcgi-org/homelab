@@ -34,10 +34,11 @@ auth:
   # GRIMOIRE_AUTH_ORIGIN: the Authentik origin of the invitation provider.
   origin: https://factory-auth.jomcgi.dev
   clientID: grimoire-friends
-  # The public JWKS, through Cloudflare and the edge like any client. The
+  # The JWKS, reached in-cluster through the edge Gateway's internal HTTPS
+  # listener (CoreDNS rewrites factory-auth.jomcgi.dev to edge-proxy). The
   # API has no direct path to the Authentik pods, so the edge's blocks on
   # the Authentik API and admin pages apply to it too. The API policy
-  # reaches only this host on 443 (workloads.grimoire-campaign.network).
+  # reaches only the edge proxy on 10443 (workloads.grimoire-campaign.network).
   jwksUri: https://factory-auth.jomcgi.dev/application/o/grimoire/jwks/
 
 # Feature switches of the campaign app. Every one is off.
@@ -185,10 +186,10 @@ workloads:
       egress:
         - peer: garage
           port: 3900
-        # The signing keys of the issuer (auth.jwksUri).
-        - peer: factory-auth
-          fqdn: factory-auth.jomcgi.dev
-          port: 443
+        # The signing keys of the issuer (auth.jwksUri), reached in-cluster
+        # through the edge Gateway's internal HTTPS listener (port 10443).
+        - peer: edge
+          port: 10443
 
   # The workers: the hub's Grimoire schedules and fact extraction. Each runs
   # one command of grimoire.jobs_main. No inference or embedding endpoint is

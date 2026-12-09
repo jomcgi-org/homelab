@@ -122,12 +122,18 @@ spec:
       name: grimoire-campaign
   oidc:
     # Listed, as in the gateway policy, so the controller makes no outbound
-    # calls. Envoy reaches the token endpoint through Cloudflare.
+    # calls. Envoy reaches the token endpoint through its own auth-internal
+    # HTTPS listener rather than hairpinning to Cloudflare.
     provider:
       issuer: {{ $issuer }}
       authorizationEndpoint: {{ printf "%s/authorize/" $issuerBase }}
       tokenEndpoint: {{ printf "%s/token/" $issuerBase }}
       endSessionEndpoint: {{ printf "%s/%s/end-session/" $issuerBase .applicationSlug }}
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $.Values.proxy.serviceName }}
+          port: 443
     clientID: {{ .clientID }}
     clientSecret:
       name: {{ .clientSecretName }}
@@ -161,6 +167,11 @@ spec:
           uri: {{ printf "%sjwks/" $issuer }}
           # The CRD default; stated so the live policy matches the render.
           cacheDuration: 300s
+          backendRefs:
+            - group: ""
+              kind: Service
+              name: {{ $.Values.proxy.serviceName }}
+              port: 443
         extractFrom:
           cookies:
             - grimoire-id-token

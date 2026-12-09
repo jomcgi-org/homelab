@@ -12,8 +12,9 @@ value (oidc-client-secret.yaml) so the policy is never invalid in normal
 operation.
 
 The endpoints are listed rather than discovered so the controller makes no
-outbound calls. Envoy reaches the token endpoint through Cloudflare, like a
-browser, because the issuer must be the public URL.
+outbound calls. Envoy reaches the token and JWKS endpoints through its own
+auth-internal HTTPS listener (edge-proxy:443) rather than hairpinning through
+Cloudflare.
 
 A new hostname needs its callback URL added to the factory-edge provider's
 redirect_uris (projects/home-cluster/platform/authentik/chart/factory-blueprints/).

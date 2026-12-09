@@ -30,6 +30,22 @@ argo-cd:
         memory: 128Mi
       limits:
         memory: 256Mi
+    # argocd-server's only external HTTPS peer is factory-auth.jomcgi.dev
+    # (OIDC), served in-cluster by Gateway/edge using the internal CA.
+    env:
+      - name: SSL_CERT_FILE
+        value: /etc/ssl/factory-auth-ca/ca.crt
+    volumeMounts:
+      - name: factory-auth-ca
+        mountPath: /etc/ssl/factory-auth-ca
+        readOnly: true
+    volumes:
+      - name: factory-auth-ca
+        projected:
+          sources:
+            - clusterTrustBundle:
+                name: factory-auth-internal
+                path: ca.crt
   repoServer:
     replicas: 1
     resources:

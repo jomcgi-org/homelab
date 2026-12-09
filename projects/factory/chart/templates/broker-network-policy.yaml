@@ -100,10 +100,20 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+    # The admin JWT issuer's discovery and keys (factory-auth.jomcgi.dev,
+    # served internally through the edge proxy).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
+      toPorts:
+        - ports:
+            - port: "10443"
+              protocol: TCP
     # OpenAI device login and refresh, the Codex backend, and GitHub App
     # token mints.
     - toFQDNs:
-        - matchName: factory-auth.jomcgi.dev
         - matchName: auth.openai.com
         - matchName: chatgpt.com
         - matchName: api.github.com

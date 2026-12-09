@@ -584,10 +584,29 @@ kubeconfig carries no CA.
 The API server reads `nodes/authentication-config.yaml` from
 `/etc/rancher/k3s/authentication-config.yaml`, and reloads it while it runs.
 Adding or removing its `kube-apiserver-arg` in `nodes/k3s-config.yaml` needs
-a k3s restart: rerun step 2 of "Bootstrap and rebuild". The API server
-fetches Authentik's keys from factory-auth.jomcgi.dev, through Cloudflare. A
-watch or `logs -f` with no traffic for about 100 seconds ends at Cloudflare;
-run it again.
+a k3s restart: rerun step 2 of "Bootstrap and rebuild". Because `kube-apiserver`
+runs on the host network (bypassing CoreDNS) and the internal CA is generated
+in-cluster, run [`nodes/sync-internal-auth.sh`](nodes/sync-internal-auth.sh)
+from the first server (with `KUBECONFIG=~/.kube/factory.yaml`) so the API server
+fetches Authentik's OIDC discovery and JWKS in-cluster through `edge-proxy`
+instead of hairpinning through Cloudflare:
+
+```bash
+KUBECONFIG=~/.kube/factory.yaml projects/home-cluster/nodes/sync-internal-auth.sh
+```
+
+It reads `edge/svc/edge-proxy`'s ClusterIP and
+`ClusterTrustBundle/factory-auth-internal`, writes
+`/etc/rancher/k3s/authentication-config.yaml` with
+`jwt[0].issuer.certificateAuthority` set (hot-reloaded without a k3s restart),
+and maintains a managed `# factory-auth-internal` entry for
+`factory-auth.jomcgi.dev` in `/etc/hosts` on every cluster server.
+Rerunning `bootstrap-nodes.sh` invokes it automatically once the service and
+bundle exist; rerun it manually after rotating `factory-auth-internal` or
+recreating `svc/edge-proxy`. To revert to fetching through Cloudflare, run
+`projects/home-cluster/nodes/sync-internal-auth.sh --revert`. A watch or
+`logs -f` with no traffic for about 100 seconds ends at Cloudflare; run it
+again.
 
 ### Pod Security
 
