@@ -99,15 +99,23 @@ func selectedReasons(s goalRecords, repo string, pr int, head, issue string, sel
 		reasons = strings.TrimSpace(summary.String())
 	}
 	if effective.Overall == goalNotMet {
-		overall := "Overall: stated goal not met."
+		var overall string
 		for _, line := range strings.Split(reasons, "\n") {
-			detail, ok := strings.CutPrefix(strings.TrimSpace(line), "Overall: ")
-			if ok && !firstPersonOpening.MatchString(detail) {
-				overall = "Overall: " + clip(detail, 400)
+			line = strings.TrimSpace(line)
+			detail, labelled := strings.CutPrefix(line, "Overall: ")
+			if detail == "" || strings.HasPrefix(line, "Criterion ") || (!labelled && overall != "") {
+				continue
+			}
+			overall = "Overall: " + clip(detail, 400)
+			if firstPersonOpening.MatchString(detail) {
+				overall = "Overall: stated goal not met."
+			} else if labelled {
 				break
 			}
 		}
-		findings = append(findings, overall)
+		if overall != "" {
+			findings = append(findings, overall)
+		}
 	}
 	for _, c := range effective.Criteria {
 		if c.Verdict != "not_met" {
