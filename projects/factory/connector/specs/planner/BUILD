@@ -40,6 +40,7 @@ tla_spec_tests(
         for bug, invariant in [
             ("concat_artifacts", "HealthyRunsNeverTripBreaker"),
             ("ignore_breaker", "NoAdmitWhenBreakerOpen"),
+            ("report_before_assessment", "AssessmentBeforeReport"),
             ("skip_single_slot", "SingleActiveRun"),
         ]
     ],

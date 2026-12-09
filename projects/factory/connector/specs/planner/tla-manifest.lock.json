@@ -80,6 +80,27 @@
       }
     },
     {
+      "name": "ReportResult",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner_runs.go",
+      "symbol": "Engine.activePlannerRuns",
+      "body": "sha256:b76f787d30aece108468e9a49e8019c496243ff3ebcdf3e1cc3f99b256a3aa6c",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "ReportResult",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/planner_runs.go",
+      "symbol": "Engine.reportPlannerRun",
+      "body": "sha256:fc9c0347626020c8970ceeddf3ec47e37dae4bb682e9f547f4faef54fdec738c",
+      "callee_slice": "sha256:2857b2cbf5971be4a39c149a1453eba2a768242f15091358a25b5461aabab26e",
+      "callees": {
+        "Engine.countRefusal": "sha256:a2fa711e167bdf92af855fabd8aa21003965d9a5549a60fdbb7dddcfc1fdb2f3",
+        "clip": "sha256:b3abbea6b5c221349ef21397af12c094bdbe24a536f9d320573a48b3feaa9039"
+      }
+    },
+    {
       "name": "FinishRun",
       "kind": "action",
       "file": "projects/factory/connector/dispatch/planner.go",
