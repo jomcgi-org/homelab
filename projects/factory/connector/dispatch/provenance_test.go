@@ -55,6 +55,9 @@ func (k *fakeKagent) CreateSession(_ context.Context, agent kagent.AgentRef, id 
 	if k.onPromptCreate != nil {
 		k.onPromptCreate(id)
 	}
+	if k.createErr != nil {
+		return nil, k.createErr
+	}
 	if sess := k.sessions[ctxID]; sess != nil {
 		return sess, nil
 	}
@@ -106,6 +109,104 @@ func TestPromptMismatchRetiresJournaledCreation(t *testing.T) {
 	v.tick(v.e)
 	if len(v.kg.Sends()) != 1 || keys[len(keys)-1] == keys[0] {
 		t.Fatal("replacement reused the retired creation request")
+	}
+}
+
+func TestDeletedPromptSessionRetiresJournaledCreation(t *testing.T) {
+	v := provenanceEnv(t)
+	var keys []string
+	v.kg.onPromptCreate = func(key string) {
+		var count int
+		if err := v.st.DB.QueryRow("SELECT count(*) FROM admission_read WHERE message_id=$1 AND operation='create-prompt-session'", key).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("creation journal count=%d err=%v", count, err)
+		}
+		keys = append(keys, key)
+	}
+	v.kg.createErr = fmt.Errorf("%w: rpc error: code = FailedPrecondition desc = request_id belongs to a deleted Session", kagent.ErrSessionUnrecoverable)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+
+	// Tick 1: admissions and runs both step the run once. Each CreateSession
+	// reports the request_id belongs to a deleted session, retiring the attempt
+	// with error_class=runtime_changed and queueing a runtime-after-<id>
+	// replacement preserving the issue brief without spending engineering_retries.
+	v.tick(v.e)
+	if len(keys) < 1 || len(v.kg.Sends()) != 0 {
+		t.Fatalf("after tick 1: keys=%d sends=%d, want >=1 keys and 0 sends", len(keys), len(v.kg.Sends()))
+	}
+	var ids []int64
+	rows, err := v.st.DB.Query("SELECT id FROM delivery_attempt WHERE run_id=1 ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if len(ids) != len(keys)+1 {
+		t.Fatalf("attempt ids after tick 1 = %v, want %d attempts", ids, len(keys)+1)
+	}
+	retired, err := v.st.GetAttempt(v.ctx, ids[len(ids)-2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := v.latest(1)
+	if retired.ContextID != "" || retired.State != store.AttemptFailed || retired.ErrorClass != "runtime_changed" {
+		t.Fatalf("retired attempt = %+v, want failed runtime_changed with empty context_id", retired)
+	}
+	wantDecision := fmt.Sprintf("runtime-after-%d", retired.ID)
+	if replacement.ID != ids[len(ids)-1] || replacement.State != store.AttemptSending || replacement.ContextID != "" ||
+		replacement.DecisionID != wantDecision || replacement.Context != retired.Context || !strings.Contains(replacement.Context, "HL-7") {
+		t.Fatalf("replacement attempt = %+v, want sending %s preserving brief %q", replacement, wantDecision, retired.Context)
+	}
+	if retries := v.work(101).EngineeringRetries; retries != 0 {
+		t.Fatalf("engineering_retries = %d after tick 1, want 0", retries)
+	}
+
+	// Tick 2: the replacement uses a fresh request_id and dispatches cleanly.
+	beforeKeys := len(keys)
+	v.kg.createErr = nil
+	v.tick(v.e)
+	if len(keys) != beforeKeys+1 || keys[len(keys)-1] == keys[0] {
+		t.Fatalf("keys after tick 2 = %v, want a distinct fresh request_id", keys)
+	}
+	if len(v.kg.Sends()) != 1 {
+		t.Fatalf("sends after tick 2 = %d, want 1", len(v.kg.Sends()))
+	}
+	dispatched := v.latest(1)
+	if dispatched.ID != replacement.ID || dispatched.State != store.AttemptAccepted || dispatched.ContextID != "ctx-"+keys[len(keys)-1] {
+		t.Fatalf("dispatched attempt = %+v, want accepted replacement on ctx-%s", dispatched, keys[len(keys)-1])
+	}
+	if retries := v.work(101).EngineeringRetries; retries != 0 {
+		t.Fatalf("engineering_retries = %d after tick 2, want 0", retries)
+	}
+}
+
+func TestConnectorResumeWithoutPRFallsBackToBaseBranch(t *testing.T) {
+	v := provenanceEnv(t)
+	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
+	// Claim the run and create its work_item, then switch it to a connector-origin
+	// run with no session and no PR (mirroring a resumed coder hold before first push).
+	v.kg.createErr = fmt.Errorf("pause before dispatch")
+	v.tick(v.e)
+	v.kg.createErr = nil
+	if _, err := v.st.DB.Exec(`UPDATE run SET origin='connector', trigger='review' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.st.DB.Exec(`UPDATE work_item SET session_id=NULL WHERE issue_id=101`); err != nil {
+		t.Fatal(err)
+	}
+
+	v.tick(v.e)
+	if len(v.kg.Sends()) != 1 {
+		t.Fatalf("sends = %d, want 1 (connector run without PR should fall back to main)", len(v.kg.Sends()))
+	}
+	att := v.latest(1)
+	if att.State != store.AttemptAccepted || att.Provenance.BaseSHA != strings.Repeat("a", 40) {
+		t.Fatalf("attempt = %+v, want accepted on base SHA %s", att, strings.Repeat("a", 40))
 	}
 }
 

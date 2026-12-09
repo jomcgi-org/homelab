@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -328,6 +329,10 @@ func servedPromptRevision(raw []byte, prompt string) (string, error) {
 // pinned to a known, different revision. Its request ID must be retired.
 var ErrCreatedRevisionMismatch = errors.New("created session pinned a different Agent revision")
 
+// ErrCreatedSessionDeleted means creation resolved to a deleted session. Its
+// request ID must be retired.
+var ErrCreatedSessionDeleted = errors.New("created session was deleted")
+
 type PromptSessionReader struct {
 	PromptRevision func(context.Context, AgentRef, string) (string, error)
 	GetSession     func(context.Context, string) (*Session, error)
@@ -345,11 +350,22 @@ func PinPromptSession(ctx context.Context, s PromptSessionReader, agent AgentRef
 	if existing == "" {
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(id+"\x00"+rev)))
 		sess, err = create(ctx, agent, key)
+		if errors.Is(err, ErrSessionUnrecoverable) && strings.Contains(err.Error(), "request_id belongs to a deleted Session") {
+			return "", fmt.Errorf("%w: %w", ErrCreatedSessionDeleted, err)
+		}
 	} else {
 		sess, err = s.GetSession(ctx, existing)
 	}
 	if err != nil {
 		return "", err
+	}
+	if existing == "" && sess != nil {
+		if sess.State == RuntimeDeleted {
+			return "", ErrCreatedSessionDeleted
+		}
+		if sess.State == RuntimeDeleting {
+			return "", errors.New("created session is deleting")
+		}
 	}
 	if sess == nil || sess.ContextID == "" || sess.ID != sess.ContextID || (existing != "" && existing != sess.ContextID) || sess.AgentNamespace != agent.Namespace || sess.AgentName != agent.Name {
 		return "", errors.New("session has not pinned the verified prompt revision")

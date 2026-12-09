@@ -77,5 +77,8 @@ func (e *Engine) FinishAdmission() error {
 	return err
 }
 
+// TriageDelegateLimit is the per-run delegate cap exposed for tests.
+const TriageDelegateLimit = triageDelegateLimit
+
 // ApplyTriageDelegate runs pending delegate actions (HOME-1634).
 func (e *Engine) ApplyTriageDelegate(ctx context.Context) error { return e.applyTriageDelegate(ctx) }

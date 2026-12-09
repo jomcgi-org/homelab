@@ -550,6 +550,7 @@ type fakeKagent struct {
 	onSessionRead   func(string)
 	onPromptRead    func()
 	createdRevision string
+	createErr       error
 	onPromptCreate  func(string)
 	servedPrompt    string
 	identity        kagent.CallerIdentity
