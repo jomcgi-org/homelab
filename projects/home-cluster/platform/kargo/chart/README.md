@@ -10,9 +10,10 @@ Tag `hub-final` keeps the retired hub's Kargo guide.
 
 ## Pipeline template
 
-Each Warehouse polls its OCI chart under `ghcr.io/jomcgi/homelab/charts` every
-five minutes, subject to its configured semver constraint and discovery limit.
-The chart name matches the pipeline name. Discovered versions become Freight.
+Each Warehouse polls the OCI chart selected by `promotion.pipelines[].chartRepo`.
+The [Warehouse template](templates/promotion.yaml#L134-L138) uses that URL directly.
+By default it polls every five minutes, subject to the configured semver constraint
+and discovery limit. Discovered versions become Freight.
 `ProjectConfig` enables auto-promotion separately for each Stage.
 
 Registry access is configured per pipeline. A pipeline that sets
