@@ -13,20 +13,25 @@ import (
 )
 
 // Config controls which bridge threads and factory Substrate actors are
-// automatically imported and kept in sync inside a T3 Code project.
+// automatically imported and kept in sync inside one or more T3 Code projects.
 type Config struct {
-	Bridge     acp.BridgeClient
-	Importer   T3Importer
-	ProjectID  string
-	InstanceID string
-	Atespace   string
+	Bridge        acp.BridgeClient
+	Importer      T3Importer
+	ProjectID     string
+	ProjectRoutes []ProjectRoute
+	InstanceID    string
+	Atespace      string
 
 	IncludeOwnThreads bool
 	IncludeCrashed    bool
 	IncludeSuspended  int
 	SyncTitles        bool
 	SyncSettled       bool
-	LogOut            io.Writer
+	// SmartTitles inspects kagent session prompts (cached per sessionId) to
+	// derive concise "<emoji> HOME-1963 - <Title>" titles and attach native PR,
+	// issue, model, and tag metadata when the importer implements T3ThreadEnricher.
+	SmartTitles bool
+	LogOut      io.Writer
 }
 
 // SyncStats summarizes one sync pass.
@@ -37,6 +42,7 @@ type SyncStats struct {
 	Skipped        int
 	Renamed        int
 	SettledChanged int
+	Enriched       int
 	Errors         int
 }
 
@@ -44,9 +50,11 @@ type SyncStats struct {
 type Syncer struct {
 	cfg Config
 
-	mu        sync.Mutex
-	imported  map[string]struct{}
-	lastState map[string]string
+	mu            sync.Mutex
+	imported      map[string]struct{}
+	lastState     map[string]string
+	metaCache     map[string]SessionMetadata
+	enrichedLinks map[string]struct{}
 }
 
 // New creates a Syncer.
@@ -67,10 +75,35 @@ func New(cfg Config) (*Syncer, error) {
 		cfg.LogOut = io.Discard
 	}
 	return &Syncer{
-		cfg:       cfg,
-		imported:  make(map[string]struct{}),
-		lastState: make(map[string]string),
+		cfg:           cfg,
+		imported:      make(map[string]struct{}),
+		lastState:     make(map[string]string),
+		metaCache:     make(map[string]SessionMetadata),
+		enrichedLinks: make(map[string]struct{}),
 	}, nil
+}
+
+// targetProjectIDs returns the deduplicated list of all T3 project IDs managed
+// by this Syncer (default ProjectID plus every ProjectRoute destination).
+func (s *Syncer) targetProjectIDs() []string {
+	seen := make(map[string]struct{}, 1+len(s.cfg.ProjectRoutes))
+	out := make([]string, 0, 1+len(s.cfg.ProjectRoutes))
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	add(s.cfg.ProjectID)
+	for _, r := range s.cfg.ProjectRoutes {
+		add(r.ProjectID)
+	}
+	return out
 }
 
 // SyncOnce performs a single poll, import, and state-reconciliation pass.
@@ -83,6 +116,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 	}
 
 	mgr, hasMgr := s.cfg.Importer.(T3ThreadManager)
+	enricher, hasEnricher := s.cfg.Importer.(T3ThreadEnricher)
 	newlyImported := make(map[string]struct{})
 
 	stats.Considered = len(candidates)
@@ -95,11 +129,18 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 			continue
 		}
 
+		title := cand.Title
+		var meta SessionMetadata
+		if s.cfg.SmartTitles && cand.IsActor {
+			meta = s.resolveSessionMetadata(ctx, cand.Actor)
+			title = FormatCompactActorTitle(cand.ActorState, meta.Label)
+		}
+
 		res, impErr := s.cfg.Importer.ImportSession(ctx, ImportSessionInput{
 			InstanceID: s.cfg.InstanceID,
-			ProjectID:  s.cfg.ProjectID,
+			ProjectID:  cand.ProjectID,
 			SessionID:  cand.SessionID,
-			Title:      cand.Title,
+			Title:      title,
 			UpdatedAt:  cand.UpdatedAt,
 		})
 		if impErr != nil {
@@ -118,7 +159,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 		if res != nil && res.Imported {
 			stats.Imported++
 			newlyImported[res.ThreadID] = struct{}{}
-			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: imported %s -> thread %s (%s)\n", cand.SessionID, res.ThreadID, cand.Title)
+			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: imported %s -> thread %s (%s)\n", cand.SessionID, res.ThreadID, title)
 			if hasMgr && s.cfg.SyncSettled && cand.IsActor && acp.ActorShouldBeSettled(cand.ActorState) {
 				if err := mgr.SetThreadSettled(ctx, res.ThreadID, true); err != nil {
 					stats.Errors++
@@ -127,26 +168,80 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 					stats.SettledChanged++
 				}
 			}
+			if hasEnricher && s.cfg.SmartTitles && cand.IsActor && res.ThreadID != "" {
+				s.enrichThread(ctx, enricher, ThreadShell{
+					ID:        res.ThreadID,
+					ProjectID: cand.ProjectID,
+				}, cand.Actor, meta, &stats)
+			}
 		} else {
 			stats.Existing++
 		}
 	}
 
-	if hasMgr && (s.cfg.SyncTitles || s.cfg.SyncSettled) {
-		s.reconcileExistingThreads(ctx, mgr, actorsByRef, newlyImported, &stats)
+	if hasMgr && (s.cfg.SyncTitles || s.cfg.SyncSettled || (s.cfg.SmartTitles && hasEnricher)) {
+		s.reconcileExistingThreads(ctx, mgr, enricher, hasEnricher, actorsByRef, newlyImported, &stats)
 	}
 
 	return stats, nil
 }
 
+func (s *Syncer) resolveSessionMetadata(ctx context.Context, actor protocol.ActorSummary) SessionMetadata {
+	sid := strings.TrimSpace(actor.SessionID)
+	if sid != "" {
+		s.mu.Lock()
+		cached, ok := s.metaCache[sid]
+		s.mu.Unlock()
+		if ok {
+			return cached
+		}
+	}
+
+	var msgs []protocol.HistoryMessage
+	if sid != "" {
+		hist, err := s.cfg.Bridge.GetHistory(ctx, sid)
+		if err == nil && hist != nil {
+			msgs = hist.Messages
+		}
+	}
+
+	meta := ExtractSessionMetadata(actor, msgs)
+	// Cache once we actually saw conversation messages (so brand-new actors
+	// whose first prompt hasn't landed yet can re-check on the next tick).
+	if sid != "" && len(msgs) > 0 {
+		s.mu.Lock()
+		s.metaCache[sid] = meta
+		s.mu.Unlock()
+	}
+	return meta
+}
+
+func (s *Syncer) listManagedThreads(ctx context.Context, mgr T3ThreadManager) ([]ThreadShell, error) {
+	projectIDs := s.targetProjectIDs()
+	if multi, ok := mgr.(T3MultiProjectThreadManager); ok {
+		return multi.ListProjectsThreads(ctx, projectIDs)
+	}
+	var all []ThreadShell
+	for _, pid := range projectIDs {
+		list, err := mgr.ListProjectThreads(ctx, pid)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, list...)
+	}
+	return all, nil
+}
+
 func (s *Syncer) reconcileExistingThreads(
 	ctx context.Context,
 	mgr T3ThreadManager,
+	enricher T3ThreadEnricher,
+	hasEnricher bool,
 	actorsByRef map[string]protocol.ActorSummary,
 	newlyImported map[string]struct{},
 	stats *SyncStats,
 ) {
-	threads, err := mgr.ListProjectThreads(ctx, s.cfg.ProjectID)
+	threads, err := s.listManagedThreads(ctx, mgr)
 	if err != nil {
 		stats.Errors++
 		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: list project threads: %v\n", err)
@@ -157,7 +252,7 @@ func (s *Syncer) reconcileExistingThreads(
 		if _, fresh := newlyImported[th.ID]; fresh {
 			continue
 		}
-		atespace, actorName, ok := ParseImportedActorSessionID(th.ID, s.cfg.InstanceID)
+		atespace, actorName, ok := ResolveImportedActorRef(th, s.cfg.InstanceID)
 		if !ok {
 			continue
 		}
@@ -165,29 +260,53 @@ func (s *Syncer) reconcileExistingThreads(
 			continue
 		}
 
-		prevAtespace, prevLabel, prevTitleState, titleManaged := acp.ParseManagedActorTitle(th.Title)
-		isManaged := titleManaged && prevAtespace == atespace
+		actor, exists := actorsByRef[atespace+"/"+actorName]
+
+		var prevLabel, prevTitleState string
+		var isManaged bool
+		if s.cfg.SmartTitles {
+			prevLabel, prevTitleState, _, isManaged = ParseManagedCompactTitle(th.Title, atespace)
+		} else {
+			prevAtespace, pl, ps, legacyManaged := acp.ParseManagedActorTitle(th.Title)
+			isManaged = legacyManaged && prevAtespace == atespace
+			prevLabel = pl
+			prevTitleState = ps
+		}
 
 		var desiredState, desiredTitle string
-		if actor, exists := actorsByRef[atespace+"/"+actorName]; exists {
+		var meta SessionMetadata
+		if exists {
 			desiredState = strings.ToUpper(strings.TrimSpace(actor.State))
 			if desiredState == "" {
 				desiredState = "UNKNOWN"
 			}
-			desiredTitle = acp.FormatActorSessionTitle(actor)
+			if s.cfg.SmartTitles {
+				meta = s.resolveSessionMetadata(ctx, actor)
+				desiredTitle = FormatCompactActorTitle(desiredState, meta.Label)
+			} else {
+				desiredTitle = acp.FormatActorSessionTitle(actor)
+			}
 		} else {
 			desiredState = acp.ActorStateDeleted
-			deletedActor := protocol.ActorSummary{
-				ActorInfo: protocol.ActorInfo{
-					Atespace: atespace,
-					Name:     actorName,
-					State:    acp.ActorStateDeleted,
-				},
+			if s.cfg.SmartTitles {
+				label := prevLabel
+				if label == "" {
+					label = shortenActorLabel(actorName)
+				}
+				desiredTitle = FormatCompactActorTitle(desiredState, label)
+			} else {
+				deletedActor := protocol.ActorSummary{
+					ActorInfo: protocol.ActorInfo{
+						Atespace: atespace,
+						Name:     actorName,
+						State:    acp.ActorStateDeleted,
+					},
+				}
+				if isManaged && prevLabel != "" {
+					deletedActor.SessionName = prevLabel
+				}
+				desiredTitle = acp.FormatActorSessionTitle(deletedActor)
 			}
-			if isManaged && prevLabel != "" {
-				deletedActor.SessionName = prevLabel
-			}
-			desiredTitle = acp.FormatActorSessionTitle(deletedActor)
 		}
 
 		s.mu.Lock()
@@ -197,7 +316,11 @@ func (s *Syncer) reconcileExistingThreads(
 		var stateChanged bool
 		switch {
 		case isManaged:
-			stateChanged = prevTitleState != desiredState
+			if s.cfg.SmartTitles {
+				stateChanged = ActorStateEmoji(prevTitleState) != ActorStateEmoji(desiredState)
+			} else {
+				stateChanged = prevTitleState != desiredState
+			}
 		case hasKnownState:
 			stateChanged = prevKnownState != desiredState
 		default:
@@ -243,12 +366,125 @@ func (s *Syncer) reconcileExistingThreads(
 			}
 		}
 
+		if hasEnricher && s.cfg.SmartTitles && exists {
+			s.enrichThread(ctx, enricher, th, actor, meta, stats)
+		}
+
 		if !reconcileErr {
 			s.mu.Lock()
 			s.lastState[th.ID] = desiredState
 			s.mu.Unlock()
 		}
 	}
+}
+
+func (s *Syncer) enrichThread(
+	ctx context.Context,
+	enricher T3ThreadEnricher,
+	th ThreadShell,
+	actor protocol.ActorSummary,
+	meta SessionMetadata,
+	stats *SyncStats,
+) {
+	// 1. Align thread model selection with the actor's real kagent agentId.
+	if agentID := strings.TrimSpace(actor.AgentID); agentID != "" {
+		needModel := th.ModelSelection == nil ||
+			th.ModelSelection.InstanceID != s.cfg.InstanceID ||
+			th.ModelSelection.Model != agentID
+		if needModel && !s.wasEnriched(th.ID, "model:"+agentID) {
+			if err := enricher.SetThreadModel(ctx, th.ID, s.cfg.InstanceID, agentID); err != nil {
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: set model %s (%s): %v\n", th.ID, agentID, err)
+			} else {
+				stats.Enriched++
+			}
+			s.markEnriched(th.ID, "model:"+agentID)
+		}
+
+		// 2. Tag thread with agentId so future tag filters / search work cleanly.
+		hasTag := false
+		for _, tag := range th.Tags {
+			if tag == agentID {
+				hasTag = true
+				break
+			}
+		}
+		if !hasTag && !s.wasEnriched(th.ID, "tag:"+agentID) {
+			if err := enricher.SetThreadTag(ctx, th.ID, agentID, true); err != nil {
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: tag %s (%s): %v\n", th.ID, agentID, err)
+			} else {
+				stats.Enriched++
+			}
+			s.markEnriched(th.ID, "tag:"+agentID)
+		}
+	}
+
+	// 3. Attach native GitHub PR link if present.
+	if meta.PRNumber > 0 && meta.PRRepo != "" && meta.PRURL != "" {
+		hasPR := false
+		for _, pr := range th.PullRequests {
+			if pr.Number == meta.PRNumber && strings.EqualFold(pr.Repository, meta.PRRepo) {
+				hasPR = true
+				break
+			}
+		}
+		prKey := fmt.Sprintf("pr:%s#%d", meta.PRRepo, meta.PRNumber)
+		if !hasPR && !s.wasEnriched(th.ID, prKey) {
+			if err := enricher.LinkPullRequest(ctx, th.ID, meta.PRHost, meta.PRRepo, meta.PRNumber, meta.PRURL); err != nil {
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: link PR %s (%s): %v\n", th.ID, prKey, err)
+			} else {
+				stats.Enriched++
+			}
+			s.markEnriched(th.ID, prKey)
+		}
+	}
+
+	// 4. Attach native issue link if present (e.g. itsaplan HOME-1963).
+	if meta.IssueKey != "" && meta.IssueURL != "" && meta.IssueTracker != "" && th.ProjectID != "" {
+		hasIssue := false
+		for _, iss := range th.Issues {
+			if strings.EqualFold(iss.Key, meta.IssueKey) {
+				hasIssue = true
+				break
+			}
+		}
+		issKey := "issue:" + meta.IssueKey
+		if !hasIssue && !s.wasEnriched(th.ID, issKey) {
+			title := meta.IssueTitle
+			if title == "" {
+				title = meta.Label
+			}
+			if err := enricher.LinkIssue(
+				ctx,
+				th.ID,
+				th.ProjectID,
+				meta.IssueTracker,
+				meta.IssueHost,
+				meta.IssueScope,
+				meta.IssueKey,
+				meta.IssueURL,
+				meta.IssueKey,
+				title,
+			); err != nil {
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: link issue %s (%s): %v\n", th.ID, meta.IssueKey, err)
+			} else {
+				stats.Enriched++
+			}
+			s.markEnriched(th.ID, issKey)
+		}
+	}
+}
+
+func (s *Syncer) wasEnriched(threadID, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.enrichedLinks[threadID+"|"+key]
+	return ok
+}
+
+func (s *Syncer) markEnriched(threadID, key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.enrichedLinks[threadID+"|"+key] = struct{}{}
 }
 
 // Run loops SyncOnce on the given interval until ctx is canceled.
@@ -278,10 +514,12 @@ func (s *Syncer) Run(ctx context.Context, interval time.Duration) error {
 
 type syncCandidate struct {
 	SessionID  string
+	ProjectID  string
 	Title      string
 	UpdatedAt  string
 	IsActor    bool
 	ActorState string
+	Actor      protocol.ActorSummary
 }
 
 func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[string]protocol.ActorSummary, error) {
@@ -309,8 +547,11 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 			if !t.CreatedAt.IsZero() {
 				updatedAt = t.CreatedAt.UTC().Format(time.RFC3339)
 			}
+			atespace, _, _ := strings.Cut(t.AgentID, "/")
+			projectID := ResolveProjectID(s.cfg.ProjectRoutes, s.cfg.ProjectID, atespace, t.AgentID)
 			out = append(out, syncCandidate{
 				SessionID: t.SessionID,
+				ProjectID: projectID,
 				Title:     title,
 				UpdatedAt: updatedAt,
 			})
@@ -330,7 +571,9 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 	copy(actors, actorsResp.Actors)
 	acp.SortActorsForSessionList(actors)
 
-	suspendedCount := 0
+	// Apply IncludeSuspended per target project so high-volume coder runs do not
+	// crowd out reviewer, planner, or Discord folders.
+	suspendedByProject := make(map[string]int)
 	for _, a := range actors {
 		if a.Atespace == "" || a.Name == "" {
 			continue
@@ -346,6 +589,7 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 			}
 		}
 
+		projectID := ResolveProjectID(s.cfg.ProjectRoutes, s.cfg.ProjectID, a.Atespace, a.AgentID)
 		state := strings.ToUpper(strings.TrimSpace(a.State))
 		if state == "" {
 			state = "UNKNOWN"
@@ -358,19 +602,21 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 				continue
 			}
 		case state == "SUSPENDED":
-			if s.cfg.IncludeSuspended <= 0 || suspendedCount >= s.cfg.IncludeSuspended {
+			if s.cfg.IncludeSuspended <= 0 || suspendedByProject[projectID] >= s.cfg.IncludeSuspended {
 				continue
 			}
-			suspendedCount++
+			suspendedByProject[projectID]++
 		default:
 			// Unknown non-suspended states are included so anomalies stay visible.
 		}
 
 		out = append(out, syncCandidate{
 			SessionID:  acp.FormatActorSessionID(a.Atespace, a.Name),
+			ProjectID:  projectID,
 			Title:      acp.FormatActorSessionTitle(a),
 			IsActor:    true,
 			ActorState: state,
+			Actor:      a,
 		})
 	}
 

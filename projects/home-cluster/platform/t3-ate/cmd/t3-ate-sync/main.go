@@ -19,6 +19,14 @@ const defaultSocketPath = "/run/t3-ate-client/bridge.sock"
 
 var version = "0.1.0"
 
+type stringSliceFlag []string
+
+func (f *stringSliceFlag) String() string { return strings.Join(*f, ",") }
+func (f *stringSliceFlag) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
+
 func main() {
 	var (
 		socketFlag        string
@@ -26,6 +34,7 @@ func main() {
 		tokenFileFlag     string
 		tokenCmdFlag      string
 		projectIDFlag     string
+		projectRouteFlags stringSliceFlag
 		instanceIDFlag    string
 		atespaceFlag      string
 		t3OriginFlag      string
@@ -37,9 +46,11 @@ func main() {
 		includeSuspended  int
 		syncTitles        bool
 		syncSettled       bool
+		smartTitles       bool
 		intervalFlag      time.Duration
 		onceFlag          bool
 		refreshFirstFlag  bool
+		migrateFromFlag   string
 		showVersion       bool
 	)
 
@@ -49,7 +60,8 @@ func main() {
 	fs.StringVar(&bridgeURLFlag, "bridge-url", "", "HTTP(S) URL for t3-ate-bridge (env: T3_ATE_BRIDGE_URL)")
 	fs.StringVar(&tokenFileFlag, "token-file", "", "Path to bearer token file for HTTP(S) bridge auth (env: T3_ATE_TOKEN_FILE)")
 	fs.StringVar(&tokenCmdFlag, "token-cmd", "", "Shell command printing a bearer token for HTTP(S) bridge auth (env: T3_ATE_TOKEN_CMD)")
-	fs.StringVar(&projectIDFlag, "project-id", "", "Target T3 Code projectId to import factory threads into (env: T3_PROJECT_ID)")
+	fs.StringVar(&projectIDFlag, "project-id", "", "Default target T3 Code projectId to import factory threads into (env: T3_PROJECT_ID)")
+	fs.Var(&projectRouteFlags, "project-route", "Repeatable <pattern>=<projectId> route mapping an atespace/agentId glob to a T3 project (env: T3_PROJECT_ROUTES, comma-separated)")
 	fs.StringVar(&instanceIDFlag, "instance-id", "acpRegistry_ate", "T3 Code ACP provider instanceId (env: T3_INSTANCE_ID)")
 	fs.StringVar(&atespaceFlag, "atespace", "", "Optional atespace filter for synced actors")
 	fs.StringVar(&t3OriginFlag, "t3-origin", "", "T3 Code server HTTP origin (auto-discovered from ~/.t3/userdata/server-runtime.json if empty)")
@@ -58,12 +70,14 @@ func main() {
 	fs.StringVar(&t3TokenCmdFlag, "t3-token-cmd", "", "Optional shell command printing a T3 Code bearer token")
 	fs.BoolVar(&includeOwnThreads, "include-own-threads", true, "Also import bridge-owned kagent threads into the target project")
 	fs.BoolVar(&includeCrashed, "include-crashed", true, "Import crashed factory actors into the target project")
-	fs.IntVar(&includeSuspended, "include-suspended", 5, "Maximum number of most-recent suspended factory actors to import (0 disables)")
+	fs.IntVar(&includeSuspended, "include-suspended", 5, "Maximum number of most-recent suspended factory actors to import per project (0 disables)")
 	fs.BoolVar(&syncTitles, "sync-titles", true, "Update managed actor thread titles when actor state changes (preserves manual renames)")
 	fs.BoolVar(&syncSettled, "sync-settled", true, "Reflect actor state in T3 active/settled status (RUNNING/CRASHED=active, SUSPENDED/DELETED=settled)")
+	fs.BoolVar(&smartTitles, "smart-titles", true, "Derive concise issue/PR titles from kagent prompts and attach model/tag/PR/issue metadata")
 	fs.DurationVar(&intervalFlag, "interval", 15*time.Second, "Polling interval in daemon mode")
 	fs.BoolVar(&onceFlag, "once", false, "Run a single sync pass and exit")
 	fs.BoolVar(&refreshFirstFlag, "refresh-provider", false, "Call server.refreshProviders for the ATE instance before syncing")
+	fs.StringVar(&migrateFromFlag, "migrate-from", "", "One-shot cleanup: delete 0-run auto-imported threads for this instanceId in the given legacy projectId before syncing (requires --once)")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -112,10 +126,30 @@ func main() {
 		os.Exit(1)
 	}
 
+	var rawRoutes []string
+	if envRoutes := strings.TrimSpace(os.Getenv("T3_PROJECT_ROUTES")); envRoutes != "" {
+		for _, entry := range strings.Split(envRoutes, ",") {
+			if t := strings.TrimSpace(entry); t != "" {
+				rawRoutes = append(rawRoutes, t)
+			}
+		}
+	}
+	rawRoutes = append(rawRoutes, projectRouteFlags...)
+	projectRoutes := make([]syncer.ProjectRoute, 0, len(rawRoutes))
+	for _, raw := range rawRoutes {
+		route, err := syncer.ParseProjectRoute(raw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
+			os.Exit(2)
+		}
+		projectRoutes = append(projectRoutes, route)
+	}
+
 	s, err := syncer.New(syncer.Config{
 		Bridge:            bridgeClient,
 		Importer:          t3Client,
 		ProjectID:         projectID,
+		ProjectRoutes:     projectRoutes,
 		InstanceID:        instanceID,
 		Atespace:          strings.TrimSpace(atespaceFlag),
 		IncludeOwnThreads: includeOwnThreads,
@@ -123,6 +157,7 @@ func main() {
 		IncludeSuspended:  includeSuspended,
 		SyncTitles:        syncTitles,
 		SyncSettled:       syncSettled,
+		SmartTitles:       smartTitles,
 		LogOut:            os.Stderr,
 	})
 	if err != nil {
@@ -139,14 +174,39 @@ func main() {
 		}
 	}
 
+	if migrateFromFlag != "" {
+		if !onceFlag {
+			fmt.Fprintln(os.Stderr, "t3-ate-sync: --migrate-from requires --once")
+			os.Exit(2)
+		}
+		oldThreads, err := t3Client.ListProjectThreads(ctx, migrateFromFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "t3-ate-sync: migrate-from list %s: %v\n", migrateFromFlag, err)
+			os.Exit(1)
+		}
+		deleted, skipped := 0, 0
+		for _, th := range oldThreads {
+			if th.ProviderInstanceID != instanceID || th.LatestRunID != nil {
+				skipped++
+				continue
+			}
+			if err := t3Client.DeleteThread(ctx, th.ID); err != nil {
+				fmt.Fprintf(os.Stderr, "t3-ate-sync: migrate-from delete %s: %v\n", th.ID, err)
+				continue
+			}
+			deleted++
+		}
+		fmt.Fprintf(os.Stderr, "t3-ate-sync: migrated from %s: deleted=%d preserved=%d\n", migrateFromFlag, deleted, skipped)
+	}
+
 	if onceFlag {
 		stats, err := s.SyncOnce(ctx)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d renamed=%d settled=%d errors=%d\n",
-			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Renamed, stats.SettledChanged, stats.Errors)
+		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d renamed=%d settled=%d enriched=%d errors=%d\n",
+			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Renamed, stats.SettledChanged, stats.Enriched, stats.Errors)
 		if stats.Errors > 0 {
 			os.Exit(1)
 		}

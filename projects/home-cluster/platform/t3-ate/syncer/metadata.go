@@ -1,0 +1,417 @@
+package syncer
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/acp"
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+// ProjectRoute maps an atespace or agentId glob pattern (e.g.
+// "factory-r-homelab", "discord-*", "factory-r-homelab-review/*") to a target
+// T3 Code projectId.
+type ProjectRoute struct {
+	Pattern   string
+	ProjectID string
+}
+
+// ParseProjectRoute parses a "<pattern>=<projectId>" routing rule.
+func ParseProjectRoute(raw string) (ProjectRoute, error) {
+	pat, proj, ok := strings.Cut(strings.TrimSpace(raw), "=")
+	pat = strings.TrimSpace(pat)
+	proj = strings.TrimSpace(proj)
+	if !ok || pat == "" || proj == "" {
+		return ProjectRoute{}, fmt.Errorf("invalid project route %q: expected <pattern>=<projectId>", raw)
+	}
+	return ProjectRoute{Pattern: pat, ProjectID: proj}, nil
+}
+
+// ResolveProjectID picks the first matching ProjectRoute for (atespace, agentID),
+// falling back to defaultProjectID when no route matches.
+func ResolveProjectID(routes []ProjectRoute, defaultProjectID, atespace, agentID string) string {
+	atespace = strings.TrimSpace(atespace)
+	agentID = strings.TrimSpace(agentID)
+	for _, r := range routes {
+		if r.Pattern == "" || r.ProjectID == "" {
+			continue
+		}
+		if matchRoutePattern(r.Pattern, agentID) || matchRoutePattern(r.Pattern, atespace) {
+			return r.ProjectID
+		}
+	}
+	return strings.TrimSpace(defaultProjectID)
+}
+
+func matchRoutePattern(pattern, value string) bool {
+	if value == "" {
+		return false
+	}
+	if pattern == value {
+		return true
+	}
+	if strings.HasSuffix(pattern, "*") && !strings.ContainsAny(pattern[:len(pattern)-1], "*?[") {
+		return strings.HasPrefix(value, pattern[:len(pattern)-1])
+	}
+	matched, err := path.Match(pattern, value)
+	return err == nil && matched
+}
+
+// SessionMetadata holds structured title, issue, and PR metadata extracted from
+// a kagent session's prompt history or session name.
+type SessionMetadata struct {
+	Label        string
+	IssueTracker string
+	IssueHost    string
+	IssueScope   string
+	IssueKey     string
+	IssueTitle   string
+	IssueURL     string
+	PRHost       string
+	PRRepo       string
+	PRNumber     int
+	PRURL        string
+}
+
+var (
+	reIssueQuoted    = regexp.MustCompile(`\bIssue\s+([A-Z][A-Z0-9]+-\d+)\s+"([^"\r\n]+)"`)
+	reRecutIssue     = regexp.MustCompile(`\bRe-cut\s+(\d+)\s+for\s+([A-Z][A-Z0-9]+-\d+)\b`)
+	reRebaseIssue    = regexp.MustCompile(`\bRebase\s+round\s+(\d+)\s+for\s+([A-Z][A-Z0-9]+-\d+)\b`)
+	reReviewRound    = regexp.MustCompile(`\bReview\s+round\s+(\d+)\s+for\s+([A-Z][A-Z0-9]+-\d+)\b`)
+	reGoalCheck      = regexp.MustCompile(`(?i)pull\s+request\s+#(\d+)\s+in\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+).*?meets\s+the\s+goal\s+of\s+its\s+issue\s+([A-Z][A-Z0-9]+-\d+)`)
+	reReviewPR       = regexp.MustCompile(`(?i)Review\s+pull\s+request\s+#(\d+)\s+in\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`)
+	reGitHubPRURL    = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
+	reFactoryRevName = regexp.MustCompile(`^factory-review/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(\d+)$`)
+	reAnyHomeIssue   = regexp.MustCompile(`\b(HOME-\d+)\b`)
+	reJSONChannel    = regexp.MustCompile(`"channel"\s*:\s*"([^"\\]+)"`)
+	reJSONMessage    = regexp.MustCompile(`"(?:message|content)"\s*:\s*"([^"\\]{1,200})`)
+)
+
+const (
+	defaultIssueTracker = "itsaplan"
+	defaultIssueHost    = "factory-plan.jomcgi.dev"
+)
+
+// ExtractSessionMetadata derives a concise sidebar label plus linked issue/PR
+// metadata from a Substrate actor summary and its kagent conversation history.
+func ExtractSessionMetadata(actor protocol.ActorSummary, msgs []protocol.HistoryMessage) SessionMetadata {
+	var meta SessionMetadata
+
+	// 1. Check structured session name first (e.g. factory-review/jomcgi-org/homelab/9798).
+	if m := reFactoryRevName.FindStringSubmatch(strings.TrimSpace(actor.SessionName)); len(m) == 3 {
+		if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+			setPR(&meta, "github.com", m[1], num)
+		}
+	}
+
+	firstUser := ""
+	for _, msg := range msgs {
+		if strings.EqualFold(strings.TrimSpace(msg.Role), "user") && strings.TrimSpace(msg.Text) != "" {
+			firstUser = msg.Text
+			break
+		}
+	}
+
+	if firstUser != "" {
+		// Extract PR from URL or prose across all user messages (prefer first user message, then scan later rounds).
+		if m := reGitHubPRURL.FindStringSubmatch(firstUser); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				setPR(&meta, "github.com", m[1], num)
+			}
+		} else if m := reReviewPR.FindStringSubmatch(firstUser); len(m) == 3 {
+			if num, err := strconv.Atoi(m[1]); err == nil && num > 0 {
+				setPR(&meta, "github.com", m[2], num)
+			}
+		} else if m := reGoalCheck.FindStringSubmatch(firstUser); len(m) == 4 {
+			if num, err := strconv.Atoi(m[1]); err == nil && num > 0 {
+				setPR(&meta, "github.com", m[2], num)
+			}
+		}
+		if meta.PRNumber == 0 {
+			for _, msg := range msgs {
+				if m := reGitHubPRURL.FindStringSubmatch(msg.Text); len(m) == 3 {
+					if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+						setPR(&meta, "github.com", m[1], num)
+						break
+					}
+				}
+			}
+		}
+
+		// Extract issue + label from structured factory prompt shapes.
+		switch {
+		case reIssueQuoted.MatchString(firstUser):
+			m := reIssueQuoted.FindStringSubmatch(firstUser)
+			setIssue(&meta, m[1], m[2])
+			meta.Label = fmt.Sprintf("%s - %s", m[1], cleanTitleText(m[2]))
+
+		case reGoalCheck.MatchString(firstUser):
+			m := reGoalCheck.FindStringSubmatch(firstUser)
+			setIssue(&meta, m[3], "")
+			meta.Label = fmt.Sprintf("%s - PR #%s (Goal check)", m[3], m[1])
+
+		case reRecutIssue.MatchString(firstUser):
+			m := reRecutIssue.FindStringSubmatch(firstUser)
+			setIssue(&meta, m[2], "")
+			if meta.PRNumber > 0 {
+				meta.Label = fmt.Sprintf("%s - PR #%d (Re-cut %s)", m[2], meta.PRNumber, m[1])
+			} else {
+				meta.Label = fmt.Sprintf("%s - Re-cut %s", m[2], m[1])
+			}
+
+		case reRebaseIssue.MatchString(firstUser):
+			m := reRebaseIssue.FindStringSubmatch(firstUser)
+			setIssue(&meta, m[2], "")
+			if meta.PRNumber > 0 {
+				meta.Label = fmt.Sprintf("%s - PR #%d (Rebase %s)", m[2], meta.PRNumber, m[1])
+			} else {
+				meta.Label = fmt.Sprintf("%s - Rebase %s", m[2], m[1])
+			}
+
+		case reReviewRound.MatchString(firstUser):
+			m := reReviewRound.FindStringSubmatch(firstUser)
+			setIssue(&meta, m[2], "")
+			if meta.PRNumber > 0 {
+				meta.Label = fmt.Sprintf("%s - PR #%d (Review %s)", m[2], meta.PRNumber, m[1])
+			} else {
+				meta.Label = fmt.Sprintf("%s - Review %s", m[2], m[1])
+			}
+
+		case reReviewPR.MatchString(firstUser):
+			m := reReviewPR.FindStringSubmatch(firstUser)
+			kind := "Review"
+			if strings.HasSuffix(actor.AgentID, "-interdiff") {
+				kind = "Interdiff"
+			}
+			meta.Label = fmt.Sprintf("PR #%s - %s", m[1], kind)
+
+		case strings.HasPrefix(strings.TrimSpace(firstUser), "Triage the HOME board"):
+			meta.Label = "HOME board triage"
+
+		case strings.Contains(firstUser, "most improve the factory's delivery metrics"):
+			meta.Label = "Factory delivery metrics"
+
+		case strings.HasPrefix(strings.TrimSpace(firstUser), "Find a documentation claim"):
+			meta.Label = "Docs drift audit"
+
+		case strings.HasPrefix(strings.TrimSpace(firstUser), "Find a factory delivery stage that fails"):
+			meta.Label = "Delivery failure audit"
+
+		case strings.HasPrefix(strings.TrimSpace(firstUser), "Compare the factory's trust rules"):
+			meta.Label = "Trust rules audit"
+
+		case strings.HasPrefix(strings.TrimSpace(actor.Atespace), "discord-"):
+			meta.Label = extractDiscordLabel(firstUser)
+
+		default:
+			if im := reAnyHomeIssue.FindStringSubmatch(firstUser); len(im) == 2 {
+				setIssue(&meta, im[1], "")
+				if meta.PRNumber > 0 {
+					meta.Label = fmt.Sprintf("%s - PR #%d", im[1], meta.PRNumber)
+				} else {
+					meta.Label = im[1]
+				}
+			} else {
+				meta.Label = extractFallbackPromptLabel(firstUser)
+			}
+		}
+	}
+
+	if meta.Label == "" {
+		if meta.PRNumber > 0 {
+			kind := "Review"
+			if strings.HasSuffix(actor.AgentID, "-interdiff") {
+				kind = "Interdiff"
+			}
+			meta.Label = fmt.Sprintf("PR #%d - %s", meta.PRNumber, kind)
+		} else if name := cleanSessionName(actor.SessionName); name != "" {
+			meta.Label = name
+		} else {
+			meta.Label = shortenActorLabel(actor.Name)
+		}
+	}
+
+	meta.Label = truncateTitleRunes(cleanTitleText(meta.Label), 72)
+	return meta
+}
+
+func setPR(meta *SessionMetadata, host, repo string, number int) {
+	meta.PRHost = host
+	meta.PRRepo = repo
+	meta.PRNumber = number
+	meta.PRURL = fmt.Sprintf("https://%s/%s/pull/%d", host, repo, number)
+}
+
+func setIssue(meta *SessionMetadata, key, title string) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return
+	}
+	meta.IssueKey = key
+	if strings.TrimSpace(title) != "" {
+		meta.IssueTitle = cleanTitleText(title)
+	}
+	if scope, _, ok := strings.Cut(key, "-"); ok && scope != "" {
+		meta.IssueScope = scope
+	}
+	if strings.HasPrefix(key, "HOME-") {
+		meta.IssueTracker = defaultIssueTracker
+		meta.IssueHost = defaultIssueHost
+		meta.IssueURL = fmt.Sprintf("https://%s/factory/issue/%s", defaultIssueHost, key)
+	}
+}
+
+func extractDiscordLabel(prompt string) string {
+	ch := ""
+	if m := reJSONChannel.FindStringSubmatch(prompt); len(m) == 2 {
+		ch = strings.TrimPrefix(strings.TrimSpace(m[1]), "#")
+	}
+	snippet := ""
+	if m := reJSONMessage.FindStringSubmatch(prompt); len(m) == 2 {
+		snippet = cleanTitleText(m[1])
+	}
+	switch {
+	case ch != "" && snippet != "":
+		return fmt.Sprintf("#%s - %s", ch, snippet)
+	case ch != "":
+		return "#" + ch
+	case snippet != "":
+		return snippet
+	default:
+		return ""
+	}
+}
+
+func extractFallbackPromptLabel(prompt string) string {
+	trimmed := strings.TrimSpace(prompt)
+	// Skip internal T3 instruction wrappers.
+	if strings.HasPrefix(trimmed, "<t3_code_instructions>") {
+		if idx := strings.Index(trimmed, "<user_request>"); idx >= 0 {
+			rest := strings.TrimSpace(trimmed[idx+len("<user_request>"):])
+			if end := strings.Index(rest, "</user_request>"); end >= 0 {
+				rest = strings.TrimSpace(rest[:end])
+			}
+			trimmed = rest
+		} else {
+			return ""
+		}
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(line, "#*- "))
+		if line == "" || strings.HasPrefix(line, "<") {
+			continue
+		}
+		return line
+	}
+	return ""
+}
+
+func cleanSessionName(sessionName string) string {
+	s := strings.TrimSpace(sessionName)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "[t3:") {
+		if end := strings.IndexByte(s, ']'); end > 0 && end < len(s)-1 {
+			s = strings.TrimSpace(s[end+1:])
+		}
+	}
+	if strings.HasPrefix(s, "<t3_code_instructions>") {
+		return ""
+	}
+	return cleanTitleText(s)
+}
+
+func shortenActorLabel(name string) string {
+	const prefix = "session-"
+	if strings.HasPrefix(name, prefix) {
+		rest := strings.TrimPrefix(name, prefix)
+		if idx := strings.IndexByte(rest, '-'); idx > 0 {
+			return prefix + rest[:idx]
+		}
+	}
+	return name
+}
+
+func cleanTitleText(s string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+}
+
+func truncateTitleRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	if max == 1 {
+		return "…"
+	}
+	return strings.TrimSpace(string(runes[:max-1])) + "…"
+}
+
+// ActorStateEmoji maps a Substrate actor state to the compact leading state
+// indicator used in T3 sidebar titles.
+func ActorStateEmoji(state string) string {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "RUNNING", "BOOTING", "STARTING", "RESUMING":
+		return "🟢"
+	case "SUSPENDING":
+		return "🟡"
+	case "SUSPENDED":
+		return "⏸"
+	case "CRASHED":
+		return "🔴"
+	case acp.ActorStateDeleted:
+		return "⚫"
+	default:
+		return "⚪"
+	}
+}
+
+// FormatCompactActorTitle renders a clean sidebar title: "<emoji> <label>".
+func FormatCompactActorTitle(state, label string) string {
+	label = cleanTitleText(label)
+	if label == "" {
+		label = "actor"
+	}
+	return ActorStateEmoji(state) + " " + label
+}
+
+// ParseManagedCompactTitle recognizes both legacy FormatActorSessionTitle
+// ("🟢 atespace · label (STATE)") and compact ("🟢 label") syncer-managed
+// titles, returning ok=false if the user manually renamed the thread.
+func ParseManagedCompactTitle(title, atespace string) (label, state string, isLegacy bool, ok bool) {
+	if prevAtespace, prevLabel, prevState, legacyOK := acp.ParseManagedActorTitle(title); legacyOK {
+		if atespace == "" || prevAtespace == atespace {
+			return prevLabel, prevState, true, true
+		}
+		return "", "", false, false
+	}
+
+	trimmed := strings.TrimSpace(title)
+	iconStates := []struct {
+		prefix string
+		state  string
+	}{
+		{"🟢 ", "RUNNING"},
+		{"🟡 ", "SUSPENDING"},
+		{"⏸ ", "SUSPENDED"},
+		{"🔴 ", "CRASHED"},
+		{"⚫ ", acp.ActorStateDeleted},
+		{"⚪ ", "UNKNOWN"},
+	}
+	for _, entry := range iconStates {
+		if strings.HasPrefix(trimmed, entry.prefix) {
+			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, entry.prefix))
+			if rest != "" {
+				return rest, entry.state, false, true
+			}
+		}
+	}
+	return "", "", false, false
+}

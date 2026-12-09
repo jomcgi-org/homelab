@@ -58,15 +58,41 @@ type ImportSessionResult struct {
 	Imported bool   `json:"imported"`
 }
 
+// ThreadModelSelection captures the modelSelection field on ThreadShell.
+type ThreadModelSelection struct {
+	InstanceID string `json:"instanceId"`
+	Model      string `json:"model"`
+}
+
+// ThreadPullRequestRef captures an existing linked PR on ThreadShell.
+type ThreadPullRequestRef struct {
+	Host       string `json:"host"`
+	Repository string `json:"repository"`
+	Number     int    `json:"number"`
+}
+
+// ThreadIssueRef captures an existing linked issue on ThreadShell.
+type ThreadIssueRef struct {
+	Key string `json:"key"`
+}
+
 // ThreadShell captures the subset of T3 Code's OrchestrationV2ThreadShell
-// needed to reconcile imported actor thread titles and settled state.
+// needed to reconcile imported actor thread titles, settled state, models,
+// tags, and PR/issue links.
 type ThreadShell struct {
-	ID              string  `json:"id"`
-	ProjectID       string  `json:"projectId"`
-	Title           string  `json:"title"`
-	ArchivedAt      *string `json:"archivedAt"`
-	SettledOverride *string `json:"settledOverride"`
-	SettledAt       *string `json:"settledAt"`
+	ID                     string                 `json:"id"`
+	ProjectID              string                 `json:"projectId"`
+	Title                  string                 `json:"title"`
+	ProviderInstanceID     string                 `json:"providerInstanceId"`
+	LatestRunID            *string                `json:"latestRunId"`
+	ArchivedAt             *string                `json:"archivedAt"`
+	SettledOverride        *string                `json:"settledOverride"`
+	SettledAt              *string                `json:"settledAt"`
+	ActiveProviderThreadID *string                `json:"activeProviderThreadId"`
+	ModelSelection         *ThreadModelSelection  `json:"modelSelection"`
+	PullRequests           []ThreadPullRequestRef `json:"pullRequests"`
+	Issues                 []ThreadIssueRef       `json:"issues"`
+	Tags                   []string               `json:"tags"`
 }
 
 // T3Importer imports native ACP sessions into a T3 Code project.
@@ -82,22 +108,59 @@ type T3ThreadManager interface {
 	SetThreadSettled(ctx context.Context, threadID string, settled bool) error
 }
 
+// T3MultiProjectThreadManager lists threads across multiple T3 projects in one
+// subscribeShell round-trip.
+type T3MultiProjectThreadManager interface {
+	T3ThreadManager
+	ListProjectsThreads(ctx context.Context, projectIDs []string) ([]ThreadShell, error)
+}
+
+// T3ThreadEnricher is an optional extension of T3Importer for setting a
+// thread's model selection, tags, and native PR/issue links.
+type T3ThreadEnricher interface {
+	SetThreadModel(ctx context.Context, threadID, instanceID, model string) error
+	SetThreadTag(ctx context.Context, threadID, tag string, tagged bool) error
+	LinkPullRequest(ctx context.Context, threadID, host, repo string, number int, prURL string) error
+	LinkIssue(ctx context.Context, threadID, projectID, tracker, host, scope, key, issueURL, displayKey, title string) error
+}
+
 // ParseImportedActorSessionID extracts (atespace, actorName) from a T3 Code
-// deterministic imported ACP thread ID for the given provider instanceId.
-func ParseImportedActorSessionID(threadID, instanceID string) (atespace, actorName string, ok bool) {
-	prefix := fmt.Sprintf("thread:provider:acpRegistry:provider-instance:%s:native-thread:", strings.TrimSpace(instanceID))
-	if !strings.HasPrefix(threadID, prefix) {
-		return "", "", false
+// deterministic imported ACP thread ID or providerThreadId for the given
+// provider instanceId.
+func ParseImportedActorSessionID(id, instanceID string) (atespace, actorName string, ok bool) {
+	inst := strings.TrimSpace(instanceID)
+	prefixes := []string{
+		fmt.Sprintf("thread:provider:acpRegistry:provider-instance:%s:native-thread:", inst),
+		fmt.Sprintf("provider-thread:provider:acpRegistry:provider-instance:%s:native-thread:", inst),
 	}
-	encoded := strings.TrimPrefix(threadID, prefix)
-	if encoded == "" {
-		return "", "", false
+	for _, prefix := range prefixes {
+		if !strings.HasPrefix(id, prefix) {
+			continue
+		}
+		encoded := strings.TrimPrefix(id, prefix)
+		if encoded == "" {
+			return "", "", false
+		}
+		sessionID, err := url.PathUnescape(encoded)
+		if err != nil {
+			return "", "", false
+		}
+		return acp.ParseActorSessionID(sessionID)
 	}
-	sessionID, err := url.PathUnescape(encoded)
-	if err != nil {
-		return "", "", false
+	return "", "", false
+}
+
+// ResolveImportedActorRef resolves (atespace, actorName) from a ThreadShell,
+// supporting both legacy deterministic thread IDs (T3 <= 0.1.9) and UUID
+// thread IDs backed by activeProviderThreadId (T3 >= 0.1.15).
+func ResolveImportedActorRef(th ThreadShell, instanceID string) (atespace, actorName string, ok bool) {
+	if a, n, matched := ParseImportedActorSessionID(th.ID, instanceID); matched {
+		return a, n, true
 	}
-	return acp.ParseActorSessionID(sessionID)
+	if th.ActiveProviderThreadID != nil {
+		return ParseImportedActorSessionID(*th.ActiveProviderThreadID, instanceID)
+	}
+	return "", "", false
 }
 
 // T3RPCClient calls T3 Code's Effect RPC endpoints over WebSocket.
@@ -183,9 +246,14 @@ func (c *T3RPCClient) ImportSession(ctx context.Context, input ImportSessionInpu
 	return &out, nil
 }
 
-// RefreshProviders triggers server.refreshProviders on the local T3 server.
+// RefreshProviders triggers server.refreshProviders on the local T3 server,
+// invalidating cached ACP model and slash-command probes so newly discovered
+// agents appear immediately in the model picker.
 func (c *T3RPCClient) RefreshProviders(ctx context.Context, instanceID string) error {
-	payload := map[string]any{}
+	payload := map[string]any{
+		"refreshModels": true,
+		"fresh":         true,
+	}
 	if strings.TrimSpace(instanceID) != "" {
 		payload["instanceId"] = strings.TrimSpace(instanceID)
 	}
@@ -193,9 +261,25 @@ func (c *T3RPCClient) RefreshProviders(ctx context.Context, instanceID string) e
 	return err
 }
 
-// ListProjectThreads fetches all non-archived thread shells in the target
+// ListProjectThreads fetches all non-archived thread shells in one target
 // project from T3 Code's orchestration.subscribeShell initial snapshot.
 func (c *T3RPCClient) ListProjectThreads(ctx context.Context, projectID string) ([]ThreadShell, error) {
+	return c.ListProjectsThreads(ctx, []string{projectID})
+}
+
+// ListProjectsThreads fetches all non-archived thread shells across the given
+// projectIDs in one orchestration.subscribeShell round-trip.
+func (c *T3RPCClient) ListProjectsThreads(ctx context.Context, projectIDs []string) ([]ThreadShell, error) {
+	wantProjects := make(map[string]struct{}, len(projectIDs))
+	for _, pid := range projectIDs {
+		if trimmed := strings.TrimSpace(pid); trimmed != "" {
+			wantProjects[trimmed] = struct{}{}
+		}
+	}
+	if len(wantProjects) == 0 {
+		return nil, nil
+	}
+
 	conn, err := c.dialRPC(ctx)
 	if err != nil {
 		return nil, err
@@ -251,7 +335,7 @@ func (c *T3RPCClient) ListProjectThreads(ctx context.Context, projectID string) 
 					if item.Kind == "snapshot" && item.Snapshot != nil {
 						var filtered []ThreadShell
 						for _, th := range item.Snapshot.Threads {
-							if th.ProjectID == projectID && th.ArchivedAt == nil {
+							if _, ok := wantProjects[th.ProjectID]; ok && th.ArchivedAt == nil {
 								filtered = append(filtered, th)
 							}
 						}
@@ -295,6 +379,79 @@ func (c *T3RPCClient) SetThreadSettled(ctx context.Context, threadID string, set
 		"commandId": newCommandID(),
 		"threadId":  threadID,
 		"reason":    "user",
+	})
+	return err
+}
+
+// SetThreadModel sets a thread's active model selection (e.g. actual kagent agentId).
+func (c *T3RPCClient) SetThreadModel(ctx context.Context, threadID, instanceID, model string) error {
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":      "thread.model-selection.set",
+		"commandId": newCommandID(),
+		"threadId":  threadID,
+		"modelSelection": map[string]any{
+			"instanceId": instanceID,
+			"model":      model,
+		},
+	})
+	return err
+}
+
+// SetThreadTag adds or removes a single-line tag on a thread.
+func (c *T3RPCClient) SetThreadTag(ctx context.Context, threadID, tag string, tagged bool) error {
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":      "thread.tag.set",
+		"commandId": newCommandID(),
+		"threadId":  threadID,
+		"tag":       tag,
+		"tagged":    tagged,
+	})
+	return err
+}
+
+// LinkPullRequest attaches a GitHub/GitLab pull request link to a thread.
+func (c *T3RPCClient) LinkPullRequest(ctx context.Context, threadID, host, repo string, number int, prURL string) error {
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":       "thread.pull-request.link",
+		"commandId":  newCommandID(),
+		"threadId":   threadID,
+		"host":       host,
+		"repository": repo,
+		"number":     number,
+		"url":        prURL,
+		"source":     "agent",
+	})
+	return err
+}
+
+// LinkIssue attaches a tracker issue link (e.g. itsaplan HOME-1963) to a thread.
+func (c *T3RPCClient) LinkIssue(ctx context.Context, threadID, projectID, tracker, host, scope, key, issueURL, displayKey, title string) error {
+	if strings.TrimSpace(title) == "" {
+		title = displayKey
+	}
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":       "thread.issue.link",
+		"commandId":  newCommandID(),
+		"threadId":   threadID,
+		"tracker":    tracker,
+		"host":       host,
+		"scope":      scope,
+		"key":        key,
+		"projectId":  projectID,
+		"url":        issueURL,
+		"displayKey": displayKey,
+		"title":      title,
+		"source":     "agent",
+	})
+	return err
+}
+
+// DeleteThread deletes a thread via orchestration.dispatchCommand.
+func (c *T3RPCClient) DeleteThread(ctx context.Context, threadID string) error {
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":      "thread.delete",
+		"commandId": newCommandID(),
+		"threadId":  threadID,
 	})
 	return err
 }
