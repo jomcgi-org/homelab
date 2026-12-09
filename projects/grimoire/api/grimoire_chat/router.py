@@ -127,16 +127,21 @@ def authorize_member(
 
 def _history_scope(read_db: Session, scope: RetrievalScope) -> str:
     """Bind free-form conversation text to the grants under which it was seen."""
+    query = visible_entities_query(scope.campaign_id, scope.viewer)
+    if scope.viewer == "dm":
+        ids = read_db.execute(query.with_only_columns(Entity.id).distinct()).scalars()
+        # DM retrieval returns full entities. The earlier DM stamp tracked no IDs.
+        permissions = {entity_id: ["full", []] for entity_id in ids}
+        return json.dumps(
+            [3, scope.viewer, permissions], sort_keys=True, separators=(",", ":")
+        )
+
     permissions = {}
-    if scope.viewer != "dm":
-        query = visible_entities_query(
-            scope.campaign_id, scope.viewer
-        ).with_only_columns(
+    rows = read_db.exec(
+        query.with_only_columns(
             Entity.id, KnowledgeGrant.grant_scope, KnowledgeGrant.revealed_details
         )
-        rows = read_db.exec(query).all()
-    else:
-        rows = []
+    ).all()
     for entity_id, grant_scope, details in rows:
         # An entity visible without a grant is global and fully readable.
         grant_scope = grant_scope or "full"
