@@ -3,7 +3,7 @@
   "check": "max(factory_guarded_push_probe_failed)",
   "condition": "le",
   "limit": 0,
-  "steps": "Read the guarded push probe error in the factory connector log. Check the shared coder, gateway and receiver rollout. For a leftover canary ref, verify its tip before leased deletion. The connector retries failed verification after five minutes.",
+  "steps": "Read the guarded push probe error in the factory connector log. Check the shared coder, gateway and receiver rollout. For a leftover canary ref, verify its tip before leased deletion. After a connector ServiceAccount replacement, follow the retired caller recovery procedure in Guarded push canary for any outstanding row. The connector retries failed verification after five minutes.",
   "links": [
     {
       "label": "Guarded push canary",

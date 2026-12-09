@@ -88,7 +88,7 @@ func TestRolloutDispatchRejectsWrongTipAndRetainsActiveSession(t *testing.T) {
 		}
 	}
 	watchGuardRollouts(ctx, slog.Default(), p, begin, cancelAfterGaugeSet{failed, cancel}, time.After, func(run context.Context, rev string) error {
-		err := sharedGuardProbe(run, "shared", "https://receiver.example", rev, p, p, p, track, func(context.Context, string, string, string) error { return nil }, begin, failed)
+		err := sharedGuardProbe(run, "shared", "https://receiver.example", rev, p, p, p, func(context.Context) error { return nil }, track, func(context.Context, string, string, string) error { return nil }, begin, failed)
 		if err == nil || !strings.Contains(err.Error(), "differs from the precomputed commit") {
 			t.Fatalf("wrong tip accepted or unexpected error: %v", err)
 		}
@@ -169,7 +169,7 @@ func TestSuccessfulGuardProbeWaitsForSessionDeletion(t *testing.T) {
 	done := make(chan error, 1)
 	defer close(p.confirm)
 	go func() {
-		done <- sharedGuardProbe(ctx, "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context, string, kagent.AgentRef, string, bool) error { return nil }, func(context.Context, string, string, string) error { return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
+		done <- sharedGuardProbe(ctx, "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context) error { return nil }, func(context.Context, string, kagent.AgentRef, string, bool) error { return nil }, func(context.Context, string, string, string) error { return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
 	}()
 	select {
 	case err := <-done:
@@ -236,7 +236,7 @@ func TestMalformedPublishReceiptStillCleansRef(t *testing.T) {
 	p := &deletingGuardProbe{malformed: true, checking: make(chan struct{}), confirm: make(chan struct{})}
 	close(p.confirm)
 	pending := false
-	err := sharedGuardProbe(context.Background(), "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context, string, kagent.AgentRef, string, bool) error { return nil }, func(_ context.Context, _ string, rev, _ string) error { pending = rev != ""; return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
+	err := sharedGuardProbe(context.Background(), "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context) error { return nil }, func(context.Context, string, kagent.AgentRef, string, bool) error { return nil }, func(_ context.Context, _ string, rev, _ string) error { pending = rev != ""; return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
 	if err == nil || !strings.Contains(err.Error(), "invalid publish receipt") || pending || !p.cleaned {
 		t.Fatalf("err=%v pending=%t cleaned=%t", err, pending, p.cleaned)
 	}
@@ -282,5 +282,13 @@ func TestRecoveryAdvancesActiveTaskAcrossSweeps(t *testing.T) {
 			t.Fatalf("missing GitHub confirmation: %+v", progress)
 		}
 		c.TaskID = progress.TaskID
+	}
+}
+
+func TestSharedGuardProbeRequiresClearQueueBeforeDispatch(t *testing.T) {
+	pending := errors.New("outstanding cleanup")
+	err := sharedGuardProbe(context.Background(), "shared", "https://receiver.example", strings.Repeat("a", 40), nil, nil, nil, func(context.Context) error { return pending }, nil, nil, nil, nil)
+	if !errors.Is(err, pending) {
+		t.Fatalf("probe with pending cleanup returned %v", err)
 	}
 }

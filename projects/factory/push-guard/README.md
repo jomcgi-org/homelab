@@ -98,3 +98,28 @@ rechecks the current deployment after a writer restart.
 Stop the isolated session and run
 `kubectl delete -f candidate.json` after success or rollback. A failed write
 canary can leave its temporary branch; check its tip before deleting it.
+
+### Recover cleanup after a connector ServiceAccount replacement
+
+The delivery owner can reconcile a retired caller's row using the operator database connection and the kagent controller's authoritative session records. Inspect and save the exact row and its version in the private incident record:
+
+```sql
+SELECT xmin::text AS row_version, *
+FROM factory_private.guard_probe_cleanup
+WHERE retirement_evidence IS NULL;
+```
+
+1. Match the stored caller UID, issuer, authority and endpoints to the retired ServiceAccount and controller. Verify the old writer and its sessions can no longer dispatch or push.
+2. Resolve the create request under that original principal in the controller records, including when the response was lost and session_id is empty. Confirm that no create is in flight and that the session and runtime were deleted or never created. An absence reported to the replacement caller cannot establish this.
+3. Verify on GitHub that `refs/heads/factory/canary-<nonce>` is absent. The nonce is the suffix of the stored `guard-<nonce>` request ID. For a remaining ref, require the recorded expected tip and remove it with an exact lease, then check absence again. Keep the row pending if either check is inconclusive.
+4. Record the operator identity, retirement and both cleanup checks in the incident. In psql, bind the inspected request ID, caller, row version and private evidence reference to the variables below. Require one returned row. If the row changed, inspect and verify again.
+
+```sql
+UPDATE factory_private.guard_probe_cleanup
+SET retirement_evidence = :'evidence'
+WHERE request_id = :'request_id' AND caller = :'caller'
+  AND xmin::text = :'row_version' AND retirement_evidence IS NULL
+RETURNING request_id;
+```
+
+The connector retains the evidence on the row. A replacement writer can verify the rollout on its next poll. The original caller still has to complete its fenced sweep if it resumes.

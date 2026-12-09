@@ -448,3 +448,30 @@ func TestGuardCleanupWaitsForEveryRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRetiredGuardCallerRequiresCleanupEvidence(t *testing.T) {
+	v := newDeliveryEnv(t)
+	const request = "guard-unresolved"
+	if err := v.e.TrackGuardSession(v.ctx, request, kagent.AgentRef{Namespace: "factory-r-homelab", Name: "shared"}, "", true); err != nil {
+		t.Fatal(err)
+	}
+	original := v.kg.identity.ServiceAccountUID
+	v.kg.identity.ServiceAccountUID = "replacement"
+	if err := v.e.CheckGuardCleanup(v.ctx); err == nil {
+		t.Fatal("unverified retired create cleared the gate")
+	}
+	if _, err := v.st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	v.sweep()
+	if _, err := v.st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='operator checked controller and GitHub' WHERE request_id=$1", request); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.CheckGuardCleanup(v.ctx); err != nil {
+		t.Fatal(err)
+	}
+	v.kg.identity.ServiceAccountUID = original
+	if err := v.e.CheckGuardCleanup(v.ctx); err == nil {
+		t.Fatal("original caller bypassed its own cleanup")
+	}
+}
