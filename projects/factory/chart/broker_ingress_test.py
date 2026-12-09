@@ -127,11 +127,9 @@ def test_platform_network_policy_broker_ingress():
     assert_no_platform_broker_ingress("network-policy/resources")
 
 
-def test_rejects_broker_grant_in_baseline(tmp_path):
-    resources = tmp_path / "resources"
-    shutil.copytree(PLATFORM / "network-policy/resources", resources)
-    with (resources / "baseline.yaml").open("a") as baseline:
-        baseline.write(
+def append_broker_grant(path):
+    with path.open("a") as manifest:
+        manifest.write(
             """
 ---
 apiVersion: cilium.io/v2
@@ -146,14 +144,22 @@ spec:
     - fromEntities: [all]
 """
         )
+
+
+def test_rejects_broker_grant_in_baseline(tmp_path):
+    resources = tmp_path / "resources"
+    shutil.copytree(PLATFORM / "network-policy/resources", resources)
+    append_broker_grant(resources / "baseline.yaml")
     with pytest.raises(
         AssertionError, match="Unexpected broker ingress.*unexpected-broker-grant"
     ):
         assert_no_platform_broker_ingress(resources)
 
 
-def test_prometheus_scrape_ingress():
-    (policy,) = platform_policies("prometheus/stack")
+def assert_prometheus_scrape_ingress(stack):
+    policies = platform_policies(stack)
+    assert len(policies) == 1, [policy["metadata"]["name"] for policy in policies]
+    (policy,) = policies
     assert policy["kind"] == "CiliumClusterwideNetworkPolicy"
     assert policy["spec"]["endpointSelector"] == {
         "matchLabels": {NS: "factory", NAME: "factory-broker"}
@@ -161,3 +167,17 @@ def test_prometheus_scrape_ingress():
     assert_ingress(
         policy["spec"]["ingress"], {"8081": [{NS: "prometheus", NAME: "prometheus"}]}
     )
+
+
+def test_prometheus_scrape_ingress():
+    assert_prometheus_scrape_ingress("prometheus/stack")
+
+
+def test_rejects_second_broker_grant_in_prometheus_stack(tmp_path):
+    stack = tmp_path / "stack"
+    resources = tmp_path / "resources"
+    shutil.copytree(PLATFORM / "prometheus/stack", stack)
+    shutil.copytree(PLATFORM / "prometheus/resources", resources)
+    append_broker_grant(resources / "network-policy.yaml")
+    with pytest.raises(AssertionError, match="unexpected-broker-grant"):
+        assert_prometheus_scrape_ingress(stack)
