@@ -82,6 +82,35 @@ func TestGoalReasonsAPIServesTheSelectedReplyForAHead(t *testing.T) {
 	}
 }
 
+func TestOverallDiagnosisSurvivesNarration(t *testing.T) {
+	const diagnosis = "Reservations leak."
+	for name, reply := range map[string]string{
+		"colon":         "Overall: I'll check the retry path: " + diagnosis,
+		"let me":        "Overall: Let me verify the retry path. " + diagnosis,
+		"later verdict": "Overall: I'll inspect the retry path.\nOverall: " + diagnosis,
+	} {
+		t.Run(name, func(t *testing.T) {
+			audit, err := OpenGoalAudit(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := GoalAuditRecord{
+				Repository: "o/r", PullRequest: 7, Head: shaA, Issue: "HOME-1", Digest: "d1",
+				MessageID: "m", TaskID: "t", CreatedAt: time.Now(), Reply: reply,
+			}
+			if err := audit.Save(record); err != nil {
+				t.Fatal(err)
+			}
+			selected := &GoalCheck{AuditID: auditID("m", "t"), Head: shaA, Digest: "d1", Overall: goalNotMet}
+			g, ok, err := audit.reasons("o/r", 7, shaA, "HOME-1", selected)
+			if err != nil || !ok || len(g.Findings) != 1 || g.Findings[0] != "Overall: "+diagnosis ||
+				!strings.Contains(g.Reasons, diagnosis) || strings.Contains(g.Reasons, "retry path") {
+				t.Fatalf("feedback = %+v, ok = %v, err = %v", g, ok, err)
+			}
+		})
+	}
+}
+
 // TestJSONOnlyGoalAssessmentReturnsTicketFeedback summarizes the selected
 // check's verdicts when its reply has no reasons, and keeps the ticket reply
 // revision it judged.
