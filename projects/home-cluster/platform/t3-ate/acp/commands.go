@@ -58,7 +58,7 @@ func availableCommands() []AvailableCommand {
 }
 
 func parseSlashCommand(text string) (name, args string, ok bool) {
-	trimmed := strings.TrimSpace(text)
+	trimmed := strings.TrimSpace(stripPromptWrappers(text))
 	if !strings.HasPrefix(trimmed, "/") {
 		return "", "", false
 	}
@@ -81,6 +81,38 @@ func parseSlashCommand(text string) (name, args string, ok bool) {
 }
 
 func (s *Server) handleSlashCommand(ctx context.Context, acpSessionID, cmd, args string) (string, error) {
+	if atespace, actorName, isActor := s.sessionActorRef(acpSessionID); isActor {
+		switch cmd {
+		case cmdAteStatus:
+			detail, err := s.bridge.GetActor(ctx, atespace, actorName)
+			if err != nil {
+				return "", err
+			}
+			return formatActorSessionOverview(detail), nil
+		case cmdAteEgress:
+			detail, err := s.bridge.GetActor(ctx, atespace, actorName)
+			if err != nil {
+				return "", err
+			}
+			return formatEgressPolicyMarkdown(&protocol.ThreadDetail{
+				ThreadSummary: protocol.ThreadSummary{
+					SessionID: fallback(detail.SessionID, atespace+"/"+actorName),
+					AgentID:   fallback(detail.AgentID, atespace),
+				},
+				EgressPolicy: detail.EgressPolicy,
+			}), nil
+		case cmdAteSuspend:
+			if strings.TrimSpace(args) != "" {
+				return s.handleActorPrompt(ctx, atespace, actorName, "suspend "+args)
+			}
+			return s.handleActorPrompt(ctx, atespace, actorName, "suspend")
+		case cmdAteRevert:
+			return s.handleActorPrompt(ctx, atespace, actorName, "revert")
+		case cmdAteDelete:
+			return fmt.Sprintf("Cannot delete external factory actor `%s/%s` from a T3 thread. Use `/ate-suspend` or `/ate-revert` instead.", atespace, actorName), nil
+		}
+	}
+
 	kagentSessionID, agentID := s.sessionSnapshot(acpSessionID)
 
 	switch cmd {

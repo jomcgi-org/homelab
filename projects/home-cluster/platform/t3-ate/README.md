@@ -111,8 +111,31 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 | `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, repo patterns, and egress summaries |
 | `/ate-factory` (`/ate-actors`) | `[atespace \| inspect\|suspend\|revert <atespace>/<actor>]` | View live factory and T3 Substrate actors across allowlisted & monitored atespaces, inspect one actor's egress/placement, or suspend/revert it |
 
+## Factory Project & Live Thread Sync (`t3-ate-sync`)
+
+`t3-ate-acp` exposes both bridge-owned kagent sessions and cluster/factory Substrate actors (`actor:<atespace>/<name>`) through ACP `session/list`, `session/load`, and `session/resume`:
+
+- Opening a factory actor thread replays its live state, node/worker placement, snapshot count, crash message (if any), and `EgressPolicy`.
+- Inside an actor thread, type `status`, `suspend [async|sync]`, `revert`, `/ate-egress`, or `/ate-factory` directly to inspect or intervene.
+
+To automatically populate a dedicated non-git T3 project (for example `Factory`) with active, crashed, and recent suspended factory actors as sidebar threads, build and run `t3-ate-sync`:
+
+```bash
+bazel build //projects/home-cluster/platform/t3-ate/cmd/t3-ate-sync
+install -m 0755 bazel-bin/projects/home-cluster/platform/t3-ate/cmd/t3-ate-sync/t3-ate-sync_/t3-ate-sync ~/.local/bin/t3-ate-sync
+
+# One-shot sync into a T3 project:
+t3-ate-sync --once --project-id <t3-project-id>
+
+# Or run continuously (e.g., via systemd --user):
+t3-ate-sync --project-id <t3-project-id> --interval 15s
+```
+
+`t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket and calls T3 Code's `acpRegistry.importSession` WebSocket RPC idempotently (`existing` threads are skipped, `RUNNING` and `CRASHED` actors plus the newest `--include-suspended` actors are imported).
+
 ## Configuration & Pluggable Auth
 
 The allowlist of targetable kagent Agents (`defaultAgentId`, `agents`, optional `repoPatterns`, and optional `monitorAtespaces`) is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
 
 For non-socket HTTP(S) deployments, `t3-ate-bridge` supports pluggable inbound authentication via `--auth-mode` (`none`, `bearer` with `--auth-token-file`, or `header` behind a trusted authenticating reverse proxy with `--auth-user-header` / `--auth-groups-header`), paired with `--token-file` or `--token-cmd` on `t3-ate-acp`.
+

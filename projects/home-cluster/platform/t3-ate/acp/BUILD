@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "acp",
     srcs = [
+        "actors.go",
         "client.go",
         "commands.go",
         "git.go",

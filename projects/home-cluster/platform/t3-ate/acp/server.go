@@ -71,10 +71,16 @@ type sessionState struct {
 	kagentSessionID string
 	createRequestID string
 	agentID         string
+	actorAtespace   string
+	actorName       string
 	cwd             string
 	gitCtx          *GitContext
 	gitContextSent  bool
 	activeTurn      *activeTurnState
+}
+
+func (st *sessionState) isActorSession() bool {
+	return st != nil && st.actorAtespace != "" && st.actorName != ""
 }
 
 // Server runs an ACP JSON-RPC 2.0 loop over stdio backed by a BridgeClient.
@@ -332,12 +338,17 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 }
 
 func (s *Server) handleSessionList(ctx context.Context, req *Request) {
+	var params SessionListParams
 	if len(req.Params) > 0 && string(req.Params) != "null" {
-		var params SessionListParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/list params: "+err.Error())
 			return
 		}
+	}
+
+	fallbackCwd := strings.TrimSpace(params.Cwd)
+	if fallbackCwd == "" {
+		fallbackCwd = "/"
 	}
 
 	threadsResp, err := s.bridge.ListThreads(ctx, "")
@@ -346,6 +357,8 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 		return
 	}
 
+	seenThreadSessions := make(map[string]struct{}, len(threadsResp.Threads))
+	seenActorNames := make(map[string]struct{}, len(threadsResp.Threads))
 	sessions := make([]SessionInfo, 0, len(threadsResp.Threads))
 	for _, t := range threadsResp.Threads {
 		title := strings.TrimSpace(t.Name)
@@ -356,12 +369,57 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 		if !t.CreatedAt.IsZero() {
 			updatedAt = t.CreatedAt.UTC().Format(time.RFC3339)
 		}
+		cwd := strings.TrimSpace(s.knownCwd(t.SessionID))
+		if cwd == "" {
+			cwd = fallbackCwd
+		}
 		sessions = append(sessions, SessionInfo{
 			SessionID: t.SessionID,
-			Cwd:       s.knownCwd(t.SessionID),
+			Cwd:       cwd,
 			Title:     title,
 			UpdatedAt: updatedAt,
 		})
+		if t.SessionID != "" {
+			seenThreadSessions[t.SessionID] = struct{}{}
+		}
+		if t.ActorName != "" {
+			seenActorNames[t.ActorName] = struct{}{}
+		}
+	}
+
+	// Best-effort: surface cluster & factory Substrate actors in session/list so
+	// operators can import and monitor/control them as native T3 threads.
+	if actorsResp, actErr := s.bridge.ListActors(ctx, ""); actErr == nil && actorsResp != nil && len(actorsResp.Actors) > 0 {
+		actors := make([]protocol.ActorSummary, len(actorsResp.Actors))
+		copy(actors, actorsResp.Actors)
+		SortActorsForSessionList(actors)
+		for _, a := range actors {
+			if len(sessions) >= maxListedSessions {
+				break
+			}
+			if a.Atespace == "" || a.Name == "" {
+				continue
+			}
+			if a.OwnedByBridge {
+				if _, dup := seenThreadSessions[a.SessionID]; dup {
+					continue
+				}
+				if _, dup := seenActorNames[a.Name]; dup {
+					continue
+				}
+			}
+			sessions = append(sessions, SessionInfo{
+				SessionID: FormatActorSessionID(a.Atespace, a.Name),
+				Cwd:       fallbackCwd,
+				Title:     FormatActorSessionTitle(a),
+			})
+		}
+	} else if actErr != nil {
+		fmt.Fprintf(s.errOut, "t3-ate-acp: list actors during session/list: %v\n", actErr)
+	}
+
+	if len(sessions) > maxListedSessions {
+		sessions = sessions[:maxListedSessions]
 	}
 	s.writeResult(req.ID, SessionListResult{Sessions: sessions})
 }
@@ -389,7 +447,18 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 		return
 	}
 
-	if kagentID != "" {
+	if atespace, actorName, isActor := s.sessionActorRef(params.SessionID); isActor {
+		detail, detailErr := s.bridge.GetActor(ctx, atespace, actorName)
+		if detailErr != nil {
+			s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("load actor %s/%s: %v", atespace, actorName, detailErr))
+			return
+		}
+		s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+			SessionUpdate: UpdateAgentMessageChunk,
+			Content:       TextContent{Type: "text", Text: formatActorSessionOverview(detail)},
+			Meta:          map[string]any{"isReplay": true},
+		})
+	} else if kagentID != "" {
 		history, err := s.bridge.GetHistory(ctx, kagentID)
 		if err != nil {
 			s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("load thread history: %v", err))
@@ -408,6 +477,9 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 		}
 	}
 
+	if agentID == "" || !hasAgent(agentsResp.Agents, agentID) {
+		agentID = selectDefaultAgent(agentsResp, s.defaultAgent, "")
+	}
 	models, modes, configOptions := buildSessionMetadata(agentsResp.Agents, agentID)
 	s.writeResult(req.ID, SessionStateResult{
 		Models:        models,
@@ -440,6 +512,9 @@ func (s *Server) handleSessionResume(ctx context.Context, req *Request) {
 		return
 	}
 
+	if agentID == "" || !hasAgent(agentsResp.Agents, agentID) {
+		agentID = selectDefaultAgent(agentsResp, s.defaultAgent, "")
+	}
 	// Resume resolves the session WITHOUT replaying message history.
 	models, modes, configOptions := buildSessionMetadata(agentsResp.Agents, agentID)
 	s.writeResult(req.ID, SessionStateResult{
@@ -548,6 +623,19 @@ func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID stri
 			Message: fmt.Sprintf("cannot switch kagent agent while session %q has an active turn in progress", sessionID),
 		}
 	}
+	if sess.isActorSession() {
+		// T3 Code unconditionally calls session/set_config_option(model) after
+		// session/load on imported threads to sync the project's default model.
+		// Keep the actor binding unchanged and return valid config options so
+		// opening an imported factory actor thread succeeds cleanly.
+		current := sess.agentID
+		s.mu.Unlock()
+		if current == "" || !hasAgent(agentsResp.Agents, current) {
+			current = newAgentID
+		}
+		_, _, configOptions := buildSessionMetadata(agentsResp.Agents, current)
+		return configOptions, nil
+	}
 	if sess.kagentSessionID != "" && sess.agentID != newAgentID {
 		current := sess.agentID
 		s.mu.Unlock()
@@ -651,6 +739,25 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
 			return
 		}
+	}
+
+	// Imported factory Substrate actor sessions run in monitor/control mode.
+	if atespace, actorName, isActor := s.sessionActorRef(params.SessionID); isActor {
+		reply, actorErr := s.handleActorPrompt(turnCtx, atespace, actorName, turnReq.Text)
+		if actorErr != nil {
+			if turnState.isCancelled() || errors.Is(actorErr, context.Canceled) {
+				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
+				return
+			}
+			respondError(ErrCodeServerError, actorErr.Error())
+			return
+		}
+		s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+			SessionUpdate: UpdateAgentMessageChunk,
+			Content:       TextContent{Type: "text", Text: reply},
+		})
+		respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+		return
 	}
 
 	kagentID, agentID, createReqID := s.sessionCreateSnapshot(params.SessionID)
@@ -910,6 +1017,24 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 	}
 	s.mu.Unlock()
 
+	if atespace, actorName, ok := ParseActorSessionID(requestedID); ok {
+		detail, getErr := s.bridge.GetActor(ctx, atespace, actorName)
+		if getErr != nil {
+			return "", "", fmt.Errorf("actor session %q not found (%v)", requestedID, getErr)
+		}
+		s.mu.Lock()
+		s.sessions[requestedID] = &sessionState{
+			acpSessionID:   requestedID,
+			agentID:        detail.AgentID,
+			actorAtespace:  atespace,
+			actorName:      actorName,
+			cwd:            cwd,
+			gitContextSent: true,
+		}
+		s.mu.Unlock()
+		return "", detail.AgentID, nil
+	}
+
 	threadsResp, err := s.bridge.ListThreads(ctx, "")
 	if err != nil {
 		return "", "", fmt.Errorf("list threads while resolving %q: %w", requestedID, err)
@@ -987,6 +1112,15 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 	s.mu.Unlock()
 
 	return kagentID, agentID, nil
+}
+
+func (s *Server) sessionActorRef(acpSessionID string) (atespace, actorName string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, exists := s.sessions[acpSessionID]; exists && sess.isActorSession() {
+		return sess.actorAtespace, sess.actorName, true
+	}
+	return "", "", false
 }
 
 func (s *Server) sessionSnapshot(acpSessionID string) (kagentSessionID, agentID string) {
@@ -1342,6 +1476,13 @@ var promptWrapperTags = []string{
 	"t3_code_instructions",
 	"runtime_info",
 	"t3_workspace_git_context",
+	"pull_request_linking",
+	"ADDITIONAL_METADATA",
+}
+
+var promptUnwrapTags = []string{
+	"user_request",
+	"USER_REQUEST",
 }
 
 func stripPromptWrappers(text string) string {
@@ -1362,6 +1503,10 @@ func stripPromptWrappers(text string) string {
 			after := start + len(openTag) + end + len(closeTag)
 			out = out[:start] + out[after:]
 		}
+	}
+	for _, tag := range promptUnwrapTags {
+		out = strings.ReplaceAll(out, "<"+tag+">", "")
+		out = strings.ReplaceAll(out, "</"+tag+">", "")
 	}
 	return out
 }
