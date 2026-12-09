@@ -19,7 +19,7 @@ grants or conversation to another member. The key here is a hash of:
   grants, so a revoked grant or an edited entity changes the fingerprint and
   misses the old entry. It is stored in the hub's ``notes_watermark`` column.
 
-A cache hit still skips inference and the in-flight slot. Any database error
+Only opening turns are cached. A cache hit still skips inference and the in-flight slot. Any database error
 fails closed: the turn generates normally and stores nothing.
 """
 
@@ -94,6 +94,8 @@ def scope_for(campaign_id: str, app_user_id: str) -> str:
 def context_fingerprint(passages: Iterable) -> str:
     """Stable hash of the retrieved context a turn was grounded on."""
     digest = hashlib.sha256()
+    # Separate opening turns from legacy entries that could contain follow-up answers.
+    digest.update(b"opening-turn-v1\x00")
     for passage in passages:
         for part in (passage.kind, passage.ref_id, passage.title, passage.text):
             digest.update((part or "").encode("utf-8"))

@@ -254,16 +254,15 @@ def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
 
     dm_session = _open(client, world, "dm")
     player_session = _open(client, world, "player_b")
-    for role, session_id in (
-        ("dm", dm_session),
-        ("player_b", player_session),
-        ("dm", dm_session),
+    fresh_dm_session = _open(client, world, "dm")
+    for role, session_id, expected_calls in (
+        ("dm", dm_session, 1),
+        ("player_b", player_session, 2),
+        ("dm", dm_session, 3),  # Same question with history requires inference.
+        ("dm", fresh_dm_session, 3),  # An identical opening turn still hits.
     ):
         assert _message(client, world, role, session_id, "goblins?").status_code == 200
-
-    # The DM's second identical turn hits the cache; the player's turn with the
-    # same message and context does not reuse the DM's answer.
-    assert len(captured) == 2
+        assert len(captured) == expected_calls
 
 
 # ---------------------------------------------------------------------------

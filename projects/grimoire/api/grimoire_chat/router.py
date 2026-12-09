@@ -378,14 +378,17 @@ async def _turn_stream(
     # Cache lookup happens AFTER the per-session budget checks (run in the
     # handler before this generator) and BEFORE the slot, so a hit still
     # respects per-session limits yet is never shed as busy.
-    cache_key, cached = cache.lookup(
-        db,
-        cache.scope_for(session.campaign_id, session.app_user_id),
-        message,
-        _system_prompt(),
-        inference.MODEL,
-        cache.context_fingerprint(retrieved),
-    )
+    transcript = sessions.get_transcript(db, session)
+    cache_key = cached = None
+    if not transcript and not session.rolling_summary:
+        cache_key, cached = cache.lookup(
+            db,
+            cache.scope_for(session.campaign_id, session.app_user_id),
+            message,
+            _system_prompt(),
+            inference.MODEL,
+            cache.context_fingerprint(retrieved),
+        )
     # Only replay a cache entry with real content. An empty stored reply (a
     # transient empty generation that got cached) is treated as a miss so the
     # turn regenerates and re-stores a real answer, rather than replaying nothing
@@ -412,7 +415,6 @@ async def _turn_stream(
         # appending the new message, compacting older turns into the rolling
         # summary when the context grows large. The summary call runs under this
         # same held slot.
-        transcript = sessions.get_transcript(db, session)
         summary, tail = await sessions.compact_if_needed(
             db, session, transcript, summarize=summarizer.summarize
         )
@@ -462,7 +464,7 @@ async def _turn_stream(
         # Store the completed answer for this caller's future identical turns.
         # Only when the reply is non-empty: caching an empty reply would poison
         # the entry so every future identical turn replays nothing.
-        if reply.strip():
+        if cache_key is not None and reply.strip():
             cache.store(
                 db,
                 cache_key,
