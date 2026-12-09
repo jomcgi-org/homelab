@@ -27,8 +27,5 @@ py_test(
         "@multitool//tools/helm",
     ] + glob(["templates/**"]),
     env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
-    deps = [
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
+    deps = ["@pip//pyyaml"],
 )
