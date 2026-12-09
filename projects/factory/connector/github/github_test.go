@@ -562,6 +562,21 @@ func TestGraceDetailCredentialRetry(t *testing.T) {
 	})
 }
 
+func TestCompareReturnsResolvedBase(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"base_commit":{"sha":"main-tip"},"merge_base_commit":{"sha":"common-ancestor"},"commits":[{"sha":"pr-head"}]}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+	cmp, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "pr-head", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmp.BaseSHA != "main-tip" {
+		t.Fatalf("comparison base = %q, want main-tip", cmp.BaseSHA)
+	}
+}
+
 func TestCompareCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
 		_, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "head", before)

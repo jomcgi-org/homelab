@@ -6318,6 +6318,10 @@ func TestStaleBaseCheckFailure(t *testing.T) {
 				}
 			}
 			if tc.rebases == 1 {
+				rounds := v.rounds()
+				if len(rounds) != 1 || !strings.Contains(rounds[0].Prompt, "Rebuild this PR as one commit on base-1 ") {
+					t.Fatalf("expected a rebuild on the tested base-1 commit, got %+v", rounds)
+				}
 				v.gh.push("factory/HL-7", "sha-2", "fix: rebase")
 				v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "Rebased.", nil)
 				v.gh.status("sha-2", "pr-checks", "ci-bot", "failure")
