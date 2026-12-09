@@ -30,10 +30,15 @@ flowchart LR
   healthy yielding run (`reportStatus = "success"` and `dropped = 0`), and
   otherwise increments `lowYield` up to `BreakerThreshold`.
 
+For runs with a final message, `ProcessResult` commits the assessment. The
+`ReportResult` action can then publish the outcome independently of slot
+release. The model tracks reporting for the current run until the next admission.
+
 ## Properties
 
 | Property | Plain English |
 |---|---|
+| `AssessmentBeforeReport` | A finished task with a final message can report only after assessment. |
 | `SingleActiveRun` | At most one planner run holds the active slot at a time. |
 | `NoAdmitWhenBreakerOpen` | No run is admitted while `lowYield >= BreakerThreshold`. |
 | `NoSpuriousRejection` | A valid final text artifact is never rejected because earlier narration artifacts existed. |
@@ -48,6 +53,7 @@ genuine sequence of unhealthy runs tripped the breaker.
 | Config | Breakage | Fails |
 |---|---|---|
 | `planner_bug_concat_artifacts.cfg` | `taskAnswer` concatenates all artifacts, prepending intermediate narration to the final JSON array so healthy multi-step runs fail `PLANNER-1` and trip the breaker. | `HealthyRunsNeverTripBreaker` |
+| `planner_bug_report_before_assessment.cfg` | Reporting accepts a final message awaiting processing. | `AssessmentBeforeReport` |
 | `planner_bug_ignore_breaker.cfg` | Admission ignores `planner_breaker_open` after the streak reaches `BreakerThreshold`. | `NoAdmitWhenBreakerOpen` |
 | `planner_bug_skip_single_slot.cfg` | Admission skips the single-slot active run check. | `SingleActiveRun` |
 

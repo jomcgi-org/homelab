@@ -35,7 +35,7 @@ CONSTANTS
     BreakerThreshold,  \* consecutive low-yield runs that open the breaker
     Bug                \* "none" or one value of Bugs
 
-Bugs == {"concat_artifacts", "ignore_breaker", "skip_single_slot"}
+Bugs == {"concat_artifacts", "ignore_breaker", "skip_single_slot", "report_before_assessment"}
 
 ASSUME
     /\ MaxRuns \in Nat /\ MaxRuns >= 1
@@ -52,6 +52,7 @@ VARIABLES
     runYields,             \* current turn produces useful work when accepted
     extractedValid,        \* answer returned by taskAnswer parses as valid JSON
     dropped,               \* rejected result entries for the current run
+    reported,              \* the current result was sent to itsaplan
     reportStatus,          \* "none", "success", or "failed"
     unhealthyRuns,         \* count of completed turns that were not valid and yielding
     spuriousReject,        \* history: a valid final artifact was rejected by extraction
@@ -62,7 +63,7 @@ VARIABLES
 vars == <<
     phase, activeRuns, runCount, lowYield,
     hasNarration, finalValid, runYields, extractedValid,
-    dropped, reportStatus, unhealthyRuns,
+    dropped, reported, reportStatus, unhealthyRuns,
     spuriousReject, admittedWhileOpen,
     multiStepHealthyDone, breakerTripped
 >>
@@ -79,6 +80,7 @@ Init ==
     /\ runYields = FALSE
     /\ extractedValid = FALSE
     /\ dropped = 0
+    /\ reported = FALSE
     /\ reportStatus = "none"
     /\ unhealthyRuns = 0
     /\ spuriousReject = FALSE
@@ -103,6 +105,7 @@ AdmitRun ==
     /\ runYields' = FALSE
     /\ extractedValid' = FALSE
     /\ dropped' = 0
+    /\ reported' = FALSE
     /\ reportStatus' = "none"
     /\ UNCHANGED <<lowYield, unhealthyRuns, spuriousReject, multiStepHealthyDone, breakerTripped>>
 
@@ -123,9 +126,10 @@ ReadPlanner(narration, validFinal, yields) ==
                           ELSE IF unhealthyRuns < MaxRuns
                                  THEN unhealthyRuns + 1
                                  ELSE unhealthyRuns
+    /\ reportStatus' = IF Bug = "report_before_assessment" THEN "success" ELSE "none"
     /\ phase' = "awaiting_process"
     /\ UNCHANGED <<
-         activeRuns, runCount, lowYield, dropped, reportStatus,
+         activeRuns, runCount, lowYield, dropped, reported,
          spuriousReject, admittedWhileOpen, multiStepHealthyDone, breakerTripped
        >>
 
@@ -143,9 +147,21 @@ ProcessResult ==
     /\ phase' = "ready_to_finish"
     /\ UNCHANGED <<
          activeRuns, runCount, lowYield, hasNarration, finalValid,
-         runYields, extractedValid, unhealthyRuns, admittedWhileOpen,
+         runYields, extractedValid, reported, unhealthyRuns, admittedWhileOpen,
          multiStepHealthyDone, breakerTripped
        >>
+
+\* A completed task with a final message is eligible to report only after
+\* ProcessResult has committed its assessment. Reporting and slot release
+\* can occur in either order for this run.
+ReportResult ==
+    /\ ~reported
+    /\ reportStatus # "none"
+    /\ reported' = TRUE
+    /\ UNCHANGED <<phase, activeRuns, runCount, lowYield, hasNarration,
+                   finalValid, runYields, extractedValid, dropped, reportStatus,
+                   unhealthyRuns, spuriousReject, admittedWhileOpen,
+                   multiStepHealthyDone, breakerTripped>>
 
 \* finishPlannerRuns closes the processed run and updates the schedule's
 \* low-yield streak in Postgres (finish_planner_run).
@@ -166,12 +182,13 @@ FinishRun ==
     /\ phase' = IF activeRuns = 1 THEN "idle" ELSE "running"
     /\ UNCHANGED <<
          runCount, hasNarration, finalValid, runYields, extractedValid,
-         dropped, reportStatus, unhealthyRuns, spuriousReject, admittedWhileOpen
+         dropped, reported, reportStatus, unhealthyRuns, spuriousReject, admittedWhileOpen
        >>
 
 Next ==
     \/ AdmitRun
     \/ \E n \in BOOLEAN, v \in BOOLEAN, y \in BOOLEAN : ReadPlanner(n, v, y)
+    \/ ReportResult
     \/ ProcessResult
     \/ FinishRun
 
@@ -186,6 +203,7 @@ TypeOK ==
     /\ finalValid \in BOOLEAN
     /\ runYields \in BOOLEAN
     /\ extractedValid \in BOOLEAN
+    /\ reported \in BOOLEAN
     /\ dropped \in 0..1
     /\ reportStatus \in {"none", "success", "failed"}
     /\ unhealthyRuns \in 0..MaxRuns
@@ -193,6 +211,8 @@ TypeOK ==
     /\ admittedWhileOpen \in BOOLEAN
     /\ multiStepHealthyDone \in BOOLEAN
     /\ breakerTripped \in BOOLEAN
+
+AssessmentBeforeReport == reported => phase \in {"ready_to_finish", "idle"}
 
 \* Safety: at most one planner run holds the slot at a time.
 SingleActiveRun == activeRuns <= 1

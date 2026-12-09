@@ -39,6 +39,18 @@ file = "projects/factory/connector/planner/proposals.go"
 symbol = "ParseDetailed"
 
 [[anchor]]
+name = "ReportResult"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner_runs.go"
+symbol = "Engine.activePlannerRuns"
+
+[[anchor]]
+name = "ReportResult"
+kind = "action"
+file = "projects/factory/connector/dispatch/planner_runs.go"
+symbol = "Engine.reportPlannerRun"
+
+[[anchor]]
 name = "FinishRun"
 kind = "action"
 file = "projects/factory/connector/dispatch/planner.go"
