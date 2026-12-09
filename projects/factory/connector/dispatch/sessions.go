@@ -327,16 +327,16 @@ type GuardProgress struct {
 	Retry, Done bool
 }
 
-// CheckGuardCleanup gates a new verification on completion of earlier
-// cleanup for the same deployed revision, including session deletion.
-func (e *Engine) CheckGuardCleanup(ctx context.Context, revision string) error {
+// All rollouts share one failure gauge. Every outstanding cleanup row,
+// including a create with no response yet, must drain before another probe.
+func (e *Engine) CheckGuardCleanup(ctx context.Context) error {
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var pending bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM factory_private.guard_probe_cleanup WHERE revision=$1)", revision).Scan(&pending); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM factory_private.guard_probe_cleanup)").Scan(&pending); err != nil {
 			return err
 		}
 		if pending {
-			return errors.New("prior guarded push cleanup is pending for the deployed revision")
+			return errors.New("prior guarded push cleanup is pending")
 		}
 		return nil
 	})

@@ -686,7 +686,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 					if err != nil {
 						return err
 					}
-					if err := eng.CheckGuardCleanup(ctx, revision); err != nil {
+					if err := eng.CheckGuardCleanup(ctx); err != nil {
 						return err
 					}
 					return sharedGuardProbe(ctx, binding.KagentAgent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, eng.TrackGuardSession, eng.SetGuardRef, beginAttempt, m.GuardProbeFailed)
