@@ -1194,9 +1194,10 @@ func TestStoppedPRGraceRecordsTerminalRevalidation(t *testing.T) {
 					t.Fatalf("recorded %+v, comments %d, error %v", pr, v.gh.stopCommentCount, err)
 				}
 				if state == "merged" {
+					v.poll()
 					var notices int
 					key := fmt.Sprintf("comment/merged-stopped/%d", v.work(101).ID)
-					if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 0 {
+					if err := v.st.DB.QueryRowContext(v.ctx, "SELECT count(*) FROM outbox WHERE dedupe_key=$1", key).Scan(&notices); err != nil || notices != 1 {
 						t.Fatalf("stopped merge notices = %d, error %v", notices, err)
 					}
 					var at time.Time
