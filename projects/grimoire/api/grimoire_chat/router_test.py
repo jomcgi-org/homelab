@@ -244,6 +244,20 @@ def test_turn_grounds_only_on_granted_rows(world, client, monkeypatch, role, vis
     assert stored == touched
 
 
+def test_same_followup_uses_each_sessions_history(world, client, monkeypatch):
+    captured = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+
+    for subject in ("Tell me about the king.", "Tell me about the bard."):
+        session_id = _open(client, world, "dm")
+        for message in (subject, "What about him?"):
+            assert _message(client, world, "dm", session_id, message).status_code == 200
+
+        user_messages = [m["content"] for m in captured[-1] if m["role"] == "user"]
+        assert user_messages == [subject, "What about him?"]
+
+
 def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
     passages = [
         RetrievedPassage("chunk-a", "Book: Goblins", "goblin lore", "chunk", 0.9)
