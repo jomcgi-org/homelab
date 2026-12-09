@@ -40,7 +40,7 @@ type GoalReasons struct {
 }
 
 var (
-	narrationOpening = regexp.MustCompile(`(?i)^(?:(?:i|we)(?:[’']ll| will| am going to| are going to)\s+(?:verify|trace|check|inspect|review|read|look|examine)\b[^.!?]*[.!?]?|i read the issue\.)\s*`)
+	narrationOpening = regexp.MustCompile(`(?i)^(?:(?:(?:i|we)(?:[’']ll| will| am going to| are going to)|let me)\s+(?:verify|trace|check|inspect|review|read|look|examine)\b[^.!?:;,—–]*[.!?:;,—–]?|i read the issue\.)\s*`)
 	auditHash        = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	headSHA          = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	repoName         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
