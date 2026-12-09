@@ -110,6 +110,9 @@ spec:
             - name: discord
               mountPath: /etc/alertmanager/discord
               readOnly: true
+            - name: delivery-owner
+              mountPath: /etc/alertmanager/delivery-owner
+              readOnly: true
             - name: data
               mountPath: /alertmanager
       volumes:
@@ -122,6 +125,13 @@ spec:
             optional: true
             items:
               - key: direct-webhook-url
+                path: webhook-url
+        - name: delivery-owner
+          secret:
+            secretName: alertmanager-discord
+            optional: true
+            items:
+              - key: delivery-owner-webhook-url
                 path: webhook-url
         - name: data
           emptyDir: {}

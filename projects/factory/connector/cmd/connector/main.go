@@ -464,16 +464,17 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			return fmt.Errorf("github wake repositories: %w", err)
 		}
 	}
+	caller := &kagent.InvocationCredentials{
+		Tokens: tokens, Authority: cfg.KagentAuthority,
+		A2AEndpoint: cfg.KagentURL, GRPCTarget: cfg.KagentGRPCTarget,
+	}
 	eng := dispatch.New(dispatch.Config{
 		// Native Codex artifact text reaches itsaplan run events (#8017). The
 		// rollback target is chart 0.29.10, which resumes admitted journals
 		// but admits no new ones (ARCHITECTURE.md "Rollback transition").
 		ArtifactTranscripts: true,
 
-		Caller: &kagent.InvocationCredentials{
-			Tokens: tokens, Authority: cfg.KagentAuthority,
-			A2AEndpoint: cfg.KagentURL, GRPCTarget: cfg.KagentGRPCTarget,
-		},
+		Caller:                 caller,
 		Holder:                 cfg.Holder,
 		Agents:                 agents,
 		Bindings:               bindings,
@@ -678,6 +679,10 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			go func() {
 				defer wg.Done()
 				watchGuardRollouts(ctx, log, releaseReader, beginAttempt, m.GuardProbeFailed, time.After, func(ctx context.Context, revision string) error {
+					ctx, _, err := caller.Pin(ctx)
+					if err != nil {
+						return err
+					}
 					return sharedGuardProbe(ctx, binding.KagentAgent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, eng.TrackGuardSession, beginAttempt, m.GuardProbeFailed)
 				})
 			}()
