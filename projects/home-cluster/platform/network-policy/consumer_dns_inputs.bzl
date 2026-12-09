@@ -9,6 +9,8 @@ CONSUMER_DNS_INPUTS = [
     "//projects/factory-storyboard/deploy:application.yaml",
     "//projects/hikes/chart",
     "//projects/hikes/deploy:application.yaml",
+    "//projects/inference/chart",
+    "//projects/inference/deploy:application.yaml",
     "//projects/jomcgi-site/chart",
     "//projects/jomcgi-site/deploy:application.yaml",
     "//projects/jomcgi-site/deploy:application-prod.yaml",

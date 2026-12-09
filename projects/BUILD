@@ -107,6 +107,7 @@ py_test(
         "//projects/home-cluster/platform/renovate:factory_render_inputs",
         "//projects/home-cluster/platform/substrate/egress-scan/deploy:factory_render_inputs",
         "//projects/home-cluster/platform/t3-ate/deploy:factory_render_inputs",
+        "//projects/inference/deploy:factory_render_inputs",
         "//projects/jomcgi-site/deploy:factory_render_inputs",
         "//projects/personal-mcp/deploy:factory_render_inputs",
         "//projects/scotland-connector/deploy:factory_render_inputs",

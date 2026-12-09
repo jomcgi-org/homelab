@@ -1,0 +1,5 @@
+factory-library:
+  namespacePolicy:
+    hard:
+      requests.memory: 12Gi
+      limits.memory: 12Gi

@@ -19,6 +19,7 @@ APPLICATIONS = [
     "factory-public",
     "factory-storyboard",
     "hikes",
+    "inference",
     "jomcgi-site",
     "personal-mcp",
     "scotland-connector",

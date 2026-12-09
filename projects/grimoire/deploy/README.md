@@ -20,6 +20,8 @@ flowchart LR
   api -->|3900, corpus read key, campaign readwrite key| private[grimoire-private]
   api -->|3900, readwrite key| derivatives[grimoire-derivatives]
   worker -->|3900, readwrite key| private
+  api -->|8080| embed[inference embeddings]
+  worker -->|8080| embed
   owner[grimoire-restore] -->|5432| db
   owner -->|5432| recovered[(grimoire-recovered)]
   owner -->|443, read key| r2[R2 grimoire/migration/]
@@ -40,9 +42,10 @@ restore and grants Jobs run as `grimoire-restore`. All Garage buckets are
 private, and none has a public mirror. The R2 peer is the exact host
 `7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`. Only the
 restore's `fetch` container, the migration check and the object copy hold the
-R2 key. The object copy has its own Garage key and no database login. No
-identity has inference egress: the chart that configures an inference
-endpoint adds that exact peer to `grimoire-api` and `grimoire-worker`.
+R2 key. The object copy has its own Garage key and no database login. Workers can reach the embedding pods on TCP 8080.
+The search API needs both the `grimoire-api` service account and the pod label
+`app.kubernetes.io/name: grimoire-api` for the same access. The corpus reader
+uses the shared account with its own `grimoire-corpus` pod label.
 
 Garage must reconcile both image claims before the API serves images. Import
 `grimoire-api-s3` into the API environment and import `grimoire-derivatives-s3`

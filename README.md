@@ -102,6 +102,7 @@ projects/               # Services, operators and sites, each with its deploy co
 ├── factory/            #   Software factory: umbrella chart, connector, broker, reviewer, its databases
 ├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)
 ├── grimoire/           #   Grimoire and its data (database, buckets, identities)
+├── inference/          #   CPU embedding service for Grimoire using voyage-4-nano
 ├── hindsight/          #   Hindsight memory service for the factory agents
 ├── hindsight-discord/  #   Hindsight memory bank for the Discord agents
 ├── home-assistant/     #   Home Assistant and Zigbee2MQTT

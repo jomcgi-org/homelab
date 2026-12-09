@@ -37,6 +37,7 @@ resources:
   - ./prometheus # Prometheus and kube-state-metrics: the operators' metrics store
   - ./prometheus-adapter # External Metrics API for worker pool autoscaling; no HPA uses it yet
   - ./grafana # Grafana at factory-grafana.jomcgi.dev: dashboards over Prometheus
+  - ../../inference/deploy
   - ../../stars-forecast/deploy
   - ../../factory-public/deploy # Garage factory-public and its R2 mirror (HOME-243)
   - ../../hikes/deploy
@@ -66,3 +67,17 @@ patches:
         name: child
         annotations:
           argocd.argoproj.io/sync-options: Prune=false,Delete=false
+
+# Supply the single approved pull item from the admission inventory.
+replacements:
+  - source:
+      kind: ConfigMap
+      name: onepassword-allowed-items
+      fieldPath: data.inference
+    targets:
+      - select:
+          kind: Application
+          name: inference
+        fieldPaths: [spec.source.helm.valuesObject.pullCredentialItem]
+        options:
+          create: true

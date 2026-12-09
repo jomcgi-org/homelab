@@ -42,15 +42,22 @@ GARAGE = peer(
     {"k8s:io.kubernetes.pod.namespace": "garage", "app.kubernetes.io/name": "garage"},
     "3900",
 )
+EMBEDDINGS = peer(
+    {
+        "k8s:io.kubernetes.pod.namespace": "inference",
+        "app.kubernetes.io/name": "inference",
+        "app.kubernetes.io/component": "embeddings",
+    },
+    "8080",
+)
 # This account's R2 endpoint, where the hub writes the migration runs.
 R2_HOST = "7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com"
 R2 = (f"fqdn:{R2_HOST}", "443")
 R2_SECRET = "grimoire-migration-r2"
-# Every egress peer of each Job and runtime identity, besides DNS. No
-# inference endpoint is configured yet.
+# Every egress peer of each Job and runtime identity, besides DNS.
 PEERS = {
     "grimoire-api": {DATABASE, GARAGE},
-    "grimoire-worker": {DATABASE, GARAGE},
+    "grimoire-worker": {DATABASE, GARAGE, EMBEDDINGS},
     "grimoire-restore": {DATABASE, RECOVERED, R2},
     "grimoire-migration-check": {R2},
     "grimoire-object-copy": {R2, GARAGE},
@@ -129,6 +136,11 @@ def wave(doc):
 
 def peers(rule):
     ports = [port["port"] for entry in rule["toPorts"] for port in entry["ports"]]
+    assert all(
+        port["protocol"] == "TCP"
+        for entry in rule["toPorts"]
+        for port in entry["ports"]
+    ), rule
     assert len(ports) == 1, rule
     if "toEntities" in rule:
         return {(entity, ports[0]) for entity in rule["toEntities"]}
@@ -152,9 +164,32 @@ def test_each_identity_reaches_dns_and_only_its_peers(name):
     assert reached == PEERS[name]
 
 
-def test_no_policy_reaches_inference_or_the_world():
+def test_embedding_egress_is_limited_to_runtime_accounts():
+    callers = {}
+    for policy in resources("policy.yaml"):
+        rules = policy["spec"].get("egress", [])
+        for rule in rules:
+            if "inference" in yaml.safe_dump(rule):
+                assert peers(rule) == {EMBEDDINGS}
+                callers[policy["metadata"]["name"]] = policy["spec"]["endpointSelector"]
+    assert callers == {
+        "grimoire-api-embeddings": {
+            "matchLabels": {
+                "io.cilium.k8s.policy.serviceaccount": "grimoire-api",
+                "app.kubernetes.io/name": "grimoire-api",
+            }
+        },
+        "grimoire-worker": {
+            "matchLabels": {
+                "io.cilium.k8s.policy.serviceaccount": "grimoire-worker",
+            }
+        },
+    }
+
+
+def test_no_policy_reaches_the_world():
     specs = yaml.safe_dump([doc["spec"] for doc in resources("policy.yaml")])
-    for word in ("inference", "world", "toCIDR", "0.0.0.0"):
+    for word in ("world", "toCIDR", "0.0.0.0"):
         assert word not in specs
     # The R2 endpoint is the only host outside the cluster, for three identities.
     outside = {

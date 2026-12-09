@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-embeddings
+  labels:
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/instance: inference
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: embeddings
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inference
+      app.kubernetes.io/instance: inference
+      app.kubernetes.io/component: embeddings
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: inference
+        app.kubernetes.io/instance: inference
+        app.kubernetes.io/component: embeddings
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-imagepull-secret
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: llama-server
+          image: "ghcr.io/ggml-org/llama.cpp:server-cuda-b8643@sha256:ee54620034076d53fee9cd6acf8483902becd3d66acf77acc6ecfe5eefddaecb"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              MODEL=$(find /model-image -maxdepth 2 -name '*.gguf' ! -name 'mmproj*' -type f | sort | head -1)
+              if [ -z "$MODEL" ]; then
+                echo "ERROR: no .gguf file found under /model-image" >&2
+                exit 1
+              fi
+              echo "Auto-discovered embedding model: $MODEL"
+              exec /app/llama-server \
+                --model "$MODEL" \
+                --n-gpu-layers 0 --ctx-size 8192 \
+                --flash-attn off --cache-type-k f16 --cache-type-v f16 \
+                --threads 4 --host 0.0.0.0 --port 8080 \
+                --embedding --alias voyage-4-nano --metrics \
+                --ubatch-size 8192 --batch-size 8192
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            limits:
+              memory: 12Gi
+            requests:
+              cpu: 2
+              memory: 12Gi
+          volumeMounts:
+            - name: model
+              mountPath: /model-image
+              readOnly: true
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: model
+          image:
+            reference: ghcr.io/jomcgi/models/voyageai/voyage-4-nano:jsonmartin-gguf-q8-0
+            pullPolicy: IfNotPresent
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: "256Mi"

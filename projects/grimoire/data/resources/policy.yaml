@@ -1,8 +1,7 @@
 # The grimoire namespace's allowlist under the cluster-wide default-deny
 # (projects/home-cluster/platform/network-policy/). Each Job and runtime identity
 # states its own DNS rule, the same CoreDNS allowance as the baseline, so its
-# policy lists every peer it can reach. No identity has inference egress yet:
-# the runtime chart that configures an endpoint adds that exact peer. Only the
+# policy lists every peer it can reach. Only the
 # restore, the migration check and the object copy reach outside the cluster,
 # to R2.
 apiVersion: cilium.io/v2
@@ -113,6 +112,30 @@ spec:
             - port: "3900"
               protocol: TCP
 ---
+# The search API shares its account with the corpus reader. Only search needs embeddings.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: grimoire-api-embeddings
+  namespace: grimoire
+spec:
+  endpointSelector:
+    matchLabels:
+      io.cilium.k8s.policy.serviceaccount: grimoire-api
+      app.kubernetes.io/name: grimoire-api
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: inference
+            app.kubernetes.io/name: inference
+            app.kubernetes.io/component: embeddings
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
 # Workers read and write the database and grimoire-private.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -151,6 +174,15 @@ spec:
       toPorts:
         - ports:
             - port: "3900"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: inference
+            app.kubernetes.io/name: inference
+            app.kubernetes.io/component: embeddings
+      toPorts:
+        - ports:
+            - port: "8080"
               protocol: TCP
 ---
 # The owner identity (restore and grants Jobs): DNS, the two database
