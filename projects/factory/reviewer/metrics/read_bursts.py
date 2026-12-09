@@ -16,6 +16,7 @@ from urllib.request import urlopen
 
 
 def interval_counts(series, label):
+    baselines = Counter()
     counts = Counter()
     for item in series:
         samples = item["values"]
@@ -23,14 +24,14 @@ def interval_counts(series, label):
         first_end, first_value = samples[0]
         initial_count = int(float(first_value))
         if initial_count:
-            counts[None, first_end, operation] += initial_count
+            baselines[first_end, operation] += initial_count
         for (start, before), (end, after) in zip(samples, samples[1:]):
             delta = int(float(after)) - int(float(before))
             if delta < 0:
                 raise ValueError(f"counter reset for {label} at {end}")
             if delta:
                 counts[start, end, operation] += delta
-    return counts
+    return baselines, counts
 
 
 def utc(timestamp):
@@ -42,6 +43,7 @@ def main():
     parser.add_argument("prometheus_url")
     parser.add_argument("end", help="RFC3339 end time")
     args = parser.parse_args()
+    baselines = Counter()
     counts = Counter()
     for label, selector in [
         ("mint", 'factory_broker_github_mints_total{kind="reviewer",outcome="ok"}'),
@@ -56,17 +58,17 @@ def main():
             parser.exit(1, f"insufficient samples for {label}\n")
         if any(len(item["values"]) == 1 for item in series):
             print(f"incomplete comparison: single scrape for {label}")
-        counts.update(interval_counts(series, label))
+        initial, increments = interval_counts(series, label)
+        baselines.update(initial)
+        counts.update(increments)
+    print("first_scrape_utc operation_or_mint cumulative_baseline coverage")
+    for (end, operation), baseline in sorted(baselines.items()):
+        print(utc(end), operation, baseline, "unknown_before_first_scrape")
     print("start_utc end_utc operation_or_mint count coverage")
     for (start, end, operation), count in sorted(
         counts.items(), key=lambda row: row[0][1]
     ):
-        if start is None:
-            print(
-                "unknown", utc(end), operation, count, "incomplete_before_first_scrape"
-            )
-        else:
-            print(utc(start), utc(end), operation, count, "observed_interval")
+        print(utc(start), utc(end), operation, count, "observed_interval")
 
 
 if __name__ == "__main__":
