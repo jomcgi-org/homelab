@@ -302,5 +302,15 @@
     "spec": "projects/factory/connector/specs/escaped_defects/escaped_defects.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1520"
+  },
+  {
+    "name": "T3-to-ATE thread, session and turn lifecycle",
+    "owner_paths": [
+      "projects/home-cluster/platform/t3-ate/acp/server.go",
+      "projects/home-cluster/platform/t3-ate/acp/commands.go",
+      "projects/home-cluster/platform/t3-ate/bridge/service.go"
+    ],
+    "spec": "projects/home-cluster/platform/t3-ate/specs/thread_lifecycle.tla",
+    "simulation": "projects/home-cluster/platform/t3-ate/thread_lifecycle_replay_test.go"
   }
 ]

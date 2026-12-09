@@ -1,0 +1,145 @@
+spec = "thread_lifecycle.tla"
+
+[[anchor]]
+name = "SetAgent"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.setSessionAgent"
+
+[[anchor]]
+name = "StartCreate"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.handleSessionPrompt"
+
+[[anchor]]
+name = "FinishCreate"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "FinishCreate"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.CreateThread"
+
+[[anchor]]
+name = "CancelDuringCreate"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "StartTurn"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.prepareTurn"
+
+[[anchor]]
+name = "StartTurn"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.executeTurn"
+
+[[anchor]]
+name = "EmitToolCall"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "EmitToolResult"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "ReceiveDone"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "FinishTurn"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "StreamTruncated"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "CancelStreamingTurn"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.handleSessionCancel"
+
+[[anchor]]
+name = "CancelStreamingTurn"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.CancelTurn"
+
+[[anchor]]
+name = "SuspendActor"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/commands.go"
+symbol = "Server.cmdSuspend"
+
+[[anchor]]
+name = "SuspendActor"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.SuspendThread"
+
+[[anchor]]
+name = "ManualRevert"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/commands.go"
+symbol = "Server.cmdRevert"
+
+[[anchor]]
+name = "ManualRevert"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.RevertThread"
+
+[[anchor]]
+name = "DeleteSession"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/commands.go"
+symbol = "Server.cmdDelete"
+
+[[anchor]]
+name = "DeleteSession"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.unbindSession"
+
+[[anchor]]
+name = "DeleteSession"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.DeleteThread"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.handleSessionNew"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.resolveSession"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/bridge/service.go"
+symbol = "Service.getAllowedSession"
