@@ -1,6 +1,10 @@
 load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
+# files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
+# targets, and a BUILD file there would take them out of :chart.
+# gazelle:exclude files
+
 helm_chart(
     name = "chart",
     lint = False,
