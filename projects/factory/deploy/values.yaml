@@ -1140,17 +1140,17 @@ edge:
 # Mondays 04:17 UTC, Mythos through the broker, egress to github.com and the
 # Workers AI run paths (workersAI, as agents.codex.egress above), findings
 # to INTSEC as homelab-intsec. The image is the Claude+mandoline
-# harness built at 297369c50 (tag 2026.12.03.21.55.25-297369c50): Mandoline
+# harness built at 8001238fa (tag 2026.12.09.12.48.34-8001238fa): Mandoline
 # 0.27.1 behind the read-only `mandoline` wrapper, which counts calls in
 # factory-broker metrics (HOME-1460, HOME-1461). It is on the fork
 # claude-harness with Claude Code 2.1.329 (Mythos 5-2 needs >= 2.1.290) from
-# jomcgi-org/kagent#17, which logs the cause of a failed Claude result. It
+# jomcgi-org/kagent#20 (background-task follow-up turns and #17 error logs). It
 # holds Python, Go 1.26.0 and the Go module proxy for go.sum. Rebuild and
 # bump it when go.sum changes: the run comment flags a stale image.
 intsecAudit:
   enabled: true
   workersAI: true
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:04b61caee48916e429f4466c0864e570446bfa5d257a49a75b7d43662ddad7cb # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The INTSEC triage (HOME-86, chart templates/intsec-triage.yaml): every
 # 15 minutes, Mythos on the audit's image and namespace. Real findings become
@@ -1174,7 +1174,7 @@ intsecTriage:
 fable:
   enabled: true
   workersAI: true
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:04b61caee48916e429f4466c0864e570446bfa5d257a49a75b7d43662ddad7cb # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
 
 # The Arbiter (HOME-1445, chart templates/arbiter.yaml): a Claude Code Agent
 # in factory-arbiter on Opus 5.5 at effort xhigh (the chart defaults). The
@@ -1185,7 +1185,7 @@ fable:
 # egress gateway, and Substrate's credential policy has this namespace.
 arbiter:
   enabled: true
-  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:d6aa7f1133ad44c1489c31023a5f3c71c57332477c03a03af016863fffd82fa4 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+  harnessImage: ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:04b61caee48916e429f4466c0864e570446bfa5d257a49a75b7d43662ddad7cb # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   workersAI: true
 
 # The scheduled planner (HOME-40): one read-only Agent in
