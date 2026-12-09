@@ -1806,7 +1806,7 @@ func TestSessionListAndLoadFactoryActors(t *testing.T) {
 					Atespace:      "factory-r-homelab",
 					Name:          "session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b",
 					State:         "CRASHED",
-					AssignedNode:  "node-1",
+					AssignedNode:  "worker-01",
 					CrashMessage:  "worker pod evicted",
 					SnapshotCount: 2,
 					Available:     true,
