@@ -187,13 +187,17 @@ kagent:
   # one for all Agents).
   config:
     # The Codex harness from fork build 3f2b3d0a5dc5: Codex 0.169.1 in place
-    # of 0.161.0. The Claude harness from the controller's fork build: Claude
-    # Code 2.1.329 in place of 2.1.285. The controller starts only when
-    # `release` equals its own version, so it names the fork build, not 1.0.1.
+    # of 0.161.0. The Claude harness from fork build 60d24e95ff59
+    # (jomcgi-org/kagent#20, build run
+    # https://github.com/jomcgi-org/kagent/actions/runs/48301243892): Claude
+    # Code 2.1.329 in place of 2.1.285, and handles follow-up turns after
+    # background tasks instead of failing on session_started after a result.
+    # The controller starts only when `release` equals its own version, so it
+    # names the controller's fork build, not 1.0.1.
     harnessImages:
       release: 1.0.1-jomcgi.004cfdd39039
       codex: ghcr.io/jomcgi-org/kagent/codex-harness@sha256:407249f91ba0041dae48a4755c81fc5c93d9dc44ec23ee17c41dfa56ea1ca903
-      claude: ghcr.io/jomcgi-org/kagent/claude-harness@sha256:aa3654090a426abd1ac2e985a8a432f05e86f58f69202b80a3e45086234303c9
+      claude: ghcr.io/jomcgi-org/kagent/claude-harness@sha256:0f772a3854b18f3bf1f8eb23b4114cb92a1c2d5b4776fcf06cdd86ef49b6aaf0
     runtimeDefaults:
       cpu: "4"
       memory: 8Gi
@@ -999,7 +1003,7 @@ discord:
     # kagent's Claude harness (kagent.config.harnessImages.claude): Claude
     # Code 2.1.329, which the controller's strict pin requires. The research
     # needs git only, not the private audit image's tools.
-    harnessImage: ghcr.io/jomcgi-org/kagent/claude-harness@sha256:aa3654090a426abd1ac2e985a8a432f05e86f58f69202b80a3e45086234303c9 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
+    harnessImage: ghcr.io/jomcgi-org/kagent/claude-harness@sha256:0f772a3854b18f3bf1f8eb23b4114cb92a1c2d5b4776fcf06cdd86ef49b6aaf0 # ratchet-allow: image-digest (no chart images entry pins a harness image; bump it by PR)
   # The homelab server's Hermes agent (HOME-907): a persistent session that
   # suspends when idle. It answers Joe's tags in every server, in its one
   # session, in place of Bosun (Joe, 2026-11-27, HOME-909). Bosun's Agent
