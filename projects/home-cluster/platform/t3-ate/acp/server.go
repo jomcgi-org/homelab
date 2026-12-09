@@ -21,12 +21,14 @@ import (
 
 // ServerConfig configures an ACP stdio JSON-RPC 2.0 server.
 type ServerConfig struct {
-	Bridge       BridgeClient
-	In           io.Reader
-	Out          io.Writer
-	Err          io.Writer
-	Version      string
-	DefaultAgent string
+	Bridge            BridgeClient
+	In                io.Reader
+	Out               io.Writer
+	Err               io.Writer
+	Version           string
+	DefaultAgent      string
+	DisableGitContext bool
+	GitDetector       GitDetector
 }
 
 type activeTurnState struct {
@@ -70,17 +72,21 @@ type sessionState struct {
 	createRequestID string
 	agentID         string
 	cwd             string
+	gitCtx          *GitContext
+	gitContextSent  bool
 	activeTurn      *activeTurnState
 }
 
 // Server runs an ACP JSON-RPC 2.0 loop over stdio backed by a BridgeClient.
 type Server struct {
-	bridge       BridgeClient
-	in           io.Reader
-	out          io.Writer
-	errOut       io.Writer
-	version      string
-	defaultAgent string
+	bridge            BridgeClient
+	in                io.Reader
+	out               io.Writer
+	errOut            io.Writer
+	version           string
+	defaultAgent      string
+	disableGitContext bool
+	gitDetector       GitDetector
 
 	writeMu sync.Mutex
 
@@ -106,14 +112,20 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if version == "" {
 		version = "dev"
 	}
+	detector := cfg.GitDetector
+	if detector == nil {
+		detector = DetectGitContext
+	}
 	return &Server{
-		bridge:       cfg.Bridge,
-		in:           cfg.In,
-		out:          cfg.Out,
-		errOut:       errOut,
-		version:      version,
-		defaultAgent: strings.TrimSpace(cfg.DefaultAgent),
-		sessions:     make(map[string]*sessionState),
+		bridge:            cfg.Bridge,
+		in:                cfg.In,
+		out:               cfg.Out,
+		errOut:            errOut,
+		version:           version,
+		defaultAgent:      strings.TrimSpace(cfg.DefaultAgent),
+		disableGitContext: cfg.DisableGitContext,
+		gitDetector:       detector,
+		sessions:          make(map[string]*sessionState),
 	}, nil
 }
 
@@ -284,7 +296,16 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 		return
 	}
 
-	selectedAgent := selectDefaultAgent(agentsResp, s.defaultAgent)
+	var gitCtx *GitContext
+	var repoSlug string
+	if !s.disableGitContext && params.Cwd != "" {
+		gitCtx = s.gitDetector(ctx, params.Cwd)
+		if gitCtx != nil {
+			repoSlug = gitCtx.RepoSlug
+		}
+	}
+
+	selectedAgent := selectDefaultAgent(agentsResp, s.defaultAgent, repoSlug)
 	acpSessionID := "t3-" + uuid.NewString()
 
 	// Lazy materialization: record session locally WITHOUT calling POST /v1/threads.
@@ -296,6 +317,7 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 		createRequestID: acpSessionID,
 		agentID:         selectedAgent,
 		cwd:             params.Cwd,
+		gitCtx:          gitCtx,
 	}
 	s.mu.Unlock()
 
@@ -665,6 +687,14 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		}
 	}
 
+	if preamble := s.consumeFirstTurnGitPreamble(turnCtx, params.SessionID); preamble != "" {
+		if strings.TrimSpace(turnReq.Text) != "" {
+			turnReq.Text = preamble + "\n\n" + turnReq.Text
+		} else {
+			turnReq.Text = preamble
+		}
+	}
+
 	openTools := make(map[string]bool)
 	var openOrder []string
 	var (
@@ -922,6 +952,11 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 		return "", "", fmt.Errorf("session %q not found", requestedID)
 	}
 
+	var detectedGit *GitContext
+	if !s.disableGitContext && cwd != "" {
+		detectedGit = s.gitDetector(ctx, cwd)
+	}
+
 	s.mu.Lock()
 	var shared *sessionState
 	for _, existing := range s.sessions {
@@ -934,6 +969,9 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 		if cwd != "" {
 			shared.cwd = cwd
 		}
+		if detectedGit != nil {
+			shared.gitCtx = detectedGit
+		}
 		s.sessions[requestedID] = shared
 	} else {
 		s.sessions[requestedID] = &sessionState{
@@ -942,6 +980,8 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 			createRequestID: uuid.NewString(),
 			agentID:         agentID,
 			cwd:             cwd,
+			gitCtx:          detectedGit,
+			gitContextSent:  true,
 		}
 	}
 	s.mu.Unlock()
@@ -971,8 +1011,52 @@ func (s *Server) unbindSession(acpSessionID string) {
 	if sess, ok := s.sessions[acpSessionID]; ok {
 		sess.kagentSessionID = ""
 		sess.createRequestID = uuid.NewString()
+		sess.gitContextSent = false
 	}
 	s.mu.Unlock()
+}
+
+func (s *Server) consumeFirstTurnGitPreamble(ctx context.Context, acpSessionID string) string {
+	if s.disableGitContext {
+		return ""
+	}
+	s.mu.Lock()
+	sess, ok := s.sessions[acpSessionID]
+	if !ok || sess.gitContextSent {
+		s.mu.Unlock()
+		return ""
+	}
+	cwd := sess.cwd
+	cached := sess.gitCtx
+	s.mu.Unlock()
+
+	gc := cached
+	if cwd != "" {
+		if fresh := s.gitDetector(ctx, cwd); fresh != nil {
+			gc = fresh
+		}
+	}
+
+	s.mu.Lock()
+	if sess, ok := s.sessions[acpSessionID]; ok {
+		if gc != nil {
+			sess.gitCtx = gc
+		}
+		sess.gitContextSent = true
+	}
+	s.mu.Unlock()
+
+	return FormatGitContextPreamble(gc)
+}
+
+func (s *Server) sessionGitContext(acpSessionID string) *GitContext {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[acpSessionID]; ok && sess.gitCtx != nil {
+		cp := *sess.gitCtx
+		return &cp
+	}
+	return nil
 }
 
 func (s *Server) knownCwd(sessionID string) string {
@@ -1048,9 +1132,14 @@ func (s *Server) writeJSON(msg any) {
 	}
 }
 
-func selectDefaultAgent(resp *protocol.AgentsResponse, override string) string {
+func selectDefaultAgent(resp *protocol.AgentsResponse, override, repoSlug string) string {
 	if override != "" && hasAgent(resp.Agents, override) {
 		return override
+	}
+	if repoSlug != "" {
+		if matched := MatchAgentByRepo(resp.Agents, repoSlug); matched != "" {
+			return matched
+		}
 	}
 	if resp.DefaultAgentID != "" && hasAgent(resp.Agents, resp.DefaultAgentID) {
 		return resp.DefaultAgentID
@@ -1235,8 +1324,9 @@ func decodeBase64Data(raw, mimeType string) ([]byte, string, error) {
 
 func buildThreadTitle(acpSessionID, promptText string) string {
 	prefix := "[t3:" + acpSessionID + "]"
+	cleaned := stripPromptWrappers(promptText)
 	firstLine := ""
-	for _, line := range strings.Split(promptText, "\n") {
+	for _, line := range strings.Split(cleaned, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			firstLine = trimmed
 			break
@@ -1246,6 +1336,34 @@ func buildThreadTitle(acpSessionID, promptText string) string {
 		return prefix
 	}
 	return prefix + " " + truncateRunes(firstLine, 80)
+}
+
+var promptWrapperTags = []string{
+	"t3_code_instructions",
+	"runtime_info",
+	"t3_workspace_git_context",
+}
+
+func stripPromptWrappers(text string) string {
+	out := text
+	for _, tag := range promptWrapperTags {
+		openTag := "<" + tag + ">"
+		closeTag := "</" + tag + ">"
+		for {
+			start := strings.Index(out, openTag)
+			if start < 0 {
+				break
+			}
+			end := strings.Index(out[start+len(openTag):], closeTag)
+			if end < 0 {
+				out = out[:start]
+				break
+			}
+			after := start + len(openTag) + end + len(closeTag)
+			out = out[:start] + out[after:]
+		}
+	}
+	return out
 }
 
 func truncateRunes(s string, maxRunes int) string {

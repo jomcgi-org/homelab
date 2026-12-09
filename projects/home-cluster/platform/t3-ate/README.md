@@ -51,24 +51,24 @@ The cluster policies that must be in sync alongside `t3-ate`:
 
 ### 3. Grant Agent Substrate Atespace Access
 
-The `t3-ate-bridge` pod authenticates to `ate-api-server` with its projected ServiceAccount token (`system:serviceaccount:t3-ate:t3-ate-bridge`, audience `api.ate-system.svc`). Bind it in each allowlisted atespace so `/ate-status`, `/ate-egress`, and `/ate-suspend` can query and suspend actors:
+The `t3-ate-bridge` pod authenticates to `ate-api-server` with its projected ServiceAccount token (`system:serviceaccount:t3-ate:t3-ate-bridge`, audience `api.ate-system.svc`). Bind it in each allowlisted (and optional `monitorAtespaces`) atespace so `/ate-status`, `/ate-egress`, `/ate-suspend`, `/ate-revert`, and `/ate-factory` can query and control actors:
 
 ```bash
-# Editor role (enables /ate-status, /ate-egress, and /ate-suspend):
+# Editor role (enables /ate-status, /ate-egress, /ate-suspend, /ate-revert, and /ate-factory):
 for atespace in \
   discord-explorer \
   factory-discord-operator \
   factory-r-homelab-planner \
   factory-r-homelab-review \
   factory-r-homelab; do
-  kubectl ate rolebinding create "t3-ate-bridge-editor" \
+  kubectl ate create access-policy "t3-ate-bridge-editor" \
     --atespace "$atespace" \
     --role editor \
     --subject "system:serviceaccount:t3-ate:t3-ate-bridge"
 done
 ```
 
-For read-only inspection without `/ate-suspend`, bind `--role viewer` instead. Without an atespace binding, `t3-ate-bridge` still runs kagent turns normally and reports Substrate actor metadata as unavailable.
+For read-only inspection without suspend/revert, bind `--role viewer` instead. Without an atespace binding, `t3-ate-bridge` still runs kagent turns normally and reports Substrate actor metadata as unavailable.
 
 ### 4. Build and Register `t3-ate-acp` in T3 Code
 
@@ -81,26 +81,38 @@ sudo install -m 0755 bazel-bin/projects/home-cluster/platform/t3-ate/cmd/t3-ate-
 
 In T3 Code, add a **Local ACP command**:
 - **Command:** `/usr/local/bin/t3-ate-acp`
-- **Optional args:** `--agent discord-explorer/explorer` (overrides the bridge default agent)
+- **Optional args:** `--agent discord-explorer/explorer` (overrides the bridge default agent and repo auto-matching)
 - **Optional flags / env:**
   - `--socket` / `T3_ATE_SOCKET` (default: `/run/t3-ate-client/bridge.sock`)
-  - `--bridge-url` / `T3_ATE_BRIDGE_URL` (optional HTTP(S) endpoint for local testing)
+  - `--bridge-url` / `T3_ATE_BRIDGE_URL` (optional HTTP(S) endpoint for remote or local testing)
   - `--agent` / `T3_ATE_AGENT` (default agent override)
   - `--token-file` / `T3_ATE_TOKEN_FILE` (bearer token file when using `--bridge-url`)
+  - `--token-cmd` / `T3_ATE_TOKEN_CMD` (shell command printing a short-lived bearer token to stdout, cached 60s)
+  - `--no-git-context` / `T3_ATE_NO_GIT_CONTEXT` (disable automatic local git repo/branch/HEAD propagation on the first turn)
+
+## Workspace Git Context Propagation
+
+When a T3 thread starts inside a local git repository (unless `--no-git-context` is set):
+1. `t3-ate-acp` inspects `cwd` using read-only `git` commands (`remote.origin.url` with any credentials stripped, current branch, short `HEAD` SHA, and clean/dirty status).
+2. If an allowlisted agent defines `repoPatterns` matching the normalized repo slug (for example `github.com/jomcgi-org/homelab`), `t3-ate-acp` pre-selects that agent for the new thread (unless `--agent` was explicitly passed).
+3. On the first turn of a newly materialized thread, `t3-ate-acp` prepends a compact `<t3_workspace_git_context>` preamble so the remote sandbox knows which repo/branch/commit you are working from and that local uncommitted edits are not synced to the gVisor filesystem.
 
 ## Slash Commands
 
-Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect and control the backing kagent session and Substrate actor:
+Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect and control the backing kagent session and cluster Substrate actors:
 
 | Command | Arguments | Action |
 | --- | --- | --- |
-| `/ate-status` | — | Show kagent session state, Substrate actor state, assigned node/worker, snapshot count, and egress summary |
+| `/ate-status` | — | Show kagent session state, Substrate actor state, assigned node/worker, snapshot count, local git context, and egress summary |
 | `/ate-egress` | — | Show the full Substrate `EgressPolicy` allowlist (protocols, hostnames, ports, credential injection) |
 | `/ate-suspend` | `[async\|sync]` | Suspend the Substrate actor now (default `async`) to release worker compute while keeping snapshots |
 | `/ate-revert` | — | Recover a crashed kagent session and Substrate actor from its last durable snapshot |
 | `/ate-delete` | `[force]` | Delete the kagent session and Substrate actor; the next message starts fresh (and unlocks agent switching) |
-| `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, and egress summaries |
+| `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, repo patterns, and egress summaries |
+| `/ate-factory` (`/ate-actors`) | `[atespace \| inspect\|suspend\|revert <atespace>/<actor>]` | View live factory and T3 Substrate actors across allowlisted & monitored atespaces, inspect one actor's egress/placement, or suspend/revert it |
 
-## Configuration
+## Configuration & Pluggable Auth
 
-The allowlist of targetable kagent Agents is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml` (`defaultAgentId` and `agents`). Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
+The allowlist of targetable kagent Agents (`defaultAgentId`, `agents`, optional `repoPatterns`, and optional `monitorAtespaces`) is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
+
+For non-socket HTTP(S) deployments, `t3-ate-bridge` supports pluggable inbound authentication via `--auth-mode` (`none`, `bearer` with `--auth-token-file`, or `header` behind a trusted authenticating reverse proxy with `--auth-user-header` / `--auth-groups-header`), paired with `--token-file` or `--token-cmd` on `t3-ate-acp`.

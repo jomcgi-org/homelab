@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -32,6 +34,10 @@ type BridgeClient interface {
 	SuspendThread(ctx context.Context, sessionID, mode string) (*protocol.ActionResponse, error)
 	RevertThread(ctx context.Context, sessionID string) (*protocol.ActionResponse, error)
 	DeleteThread(ctx context.Context, sessionID string, force bool) (*protocol.ActionResponse, error)
+	ListActors(ctx context.Context, atespaceFilter string) (*protocol.ActorsResponse, error)
+	GetActor(ctx context.Context, atespace, name string) (*protocol.ActorDetailResponse, error)
+	SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error)
+	RevertActor(ctx context.Context, atespace, name string) (*protocol.ActionResponse, error)
 }
 
 // ClientConfig configures an HTTP/SSE BridgeClient.
@@ -44,6 +50,12 @@ type ClientConfig struct {
 	Token string
 	// TokenFile is an optional path to a file containing a bearer token (re-read per request for rotation).
 	TokenFile string
+	// TokenCmd is an optional shell command (executed via "sh -c") that prints a
+	// short-lived bearer token on stdout (e.g. OIDC/kubectl token helper). Output
+	// is cached for TokenCmdTTL (default 60s).
+	TokenCmd string
+	// TokenCmdTTL overrides the cache TTL for TokenCmd output (defaults to 60s).
+	TokenCmdTTL time.Duration
 	// RequestTimeout is the timeout for non-streaming control API requests (defaults to 60s).
 	// Streaming turn calls never enforce a client-level timeout.
 	RequestTimeout time.Duration
@@ -63,13 +75,24 @@ func (e *BridgeError) Error() string {
 	return fmt.Sprintf("bridge error (%d): %s", e.StatusCode, e.Message)
 }
 
+const (
+	defaultTokenCmdTTL     = 60 * time.Second
+	defaultTokenCmdTimeout = 10 * time.Second
+)
+
 // HTTPClient is a BridgeClient backed by HTTP/SSE over Unix domain sockets or HTTP(S).
 type HTTPClient struct {
 	baseURL     string
 	token       string
 	tokenFile   string
+	tokenCmd    string
+	tokenCmdTTL time.Duration
 	controlHTTP *http.Client
 	streamHTTP  *http.Client
+
+	tokenMu        sync.Mutex
+	cachedCmdToken string
+	cachedCmdUntil time.Time
 }
 
 // NewHTTPClient constructs an HTTPClient from cfg.
@@ -77,6 +100,10 @@ func NewHTTPClient(cfg ClientConfig) (*HTTPClient, error) {
 	timeout := cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second
+	}
+	tokenCmdTTL := cfg.TokenCmdTTL
+	if tokenCmdTTL <= 0 {
+		tokenCmdTTL = defaultTokenCmdTTL
 	}
 
 	var (
@@ -113,9 +140,11 @@ func NewHTTPClient(cfg ClientConfig) (*HTTPClient, error) {
 	}
 
 	return &HTTPClient{
-		baseURL:   baseURL,
-		token:     strings.TrimSpace(cfg.Token),
-		tokenFile: strings.TrimSpace(cfg.TokenFile),
+		baseURL:     baseURL,
+		token:       strings.TrimSpace(cfg.Token),
+		tokenFile:   strings.TrimSpace(cfg.TokenFile),
+		tokenCmd:    strings.TrimSpace(cfg.TokenCmd),
+		tokenCmdTTL: tokenCmdTTL,
 		controlHTTP: &http.Client{
 			Transport: transport,
 			Timeout:   timeout,
@@ -128,7 +157,10 @@ func NewHTTPClient(cfg ClientConfig) (*HTTPClient, error) {
 	}, nil
 }
 
-func (c *HTTPClient) bearerToken() (string, error) {
+func (c *HTTPClient) bearerToken(ctx context.Context) (string, error) {
+	if c.tokenCmd != "" {
+		return c.execTokenCmd(ctx)
+	}
 	if c.tokenFile != "" {
 		raw, err := os.ReadFile(c.tokenFile)
 		if err != nil {
@@ -137,6 +169,38 @@ func (c *HTTPClient) bearerToken() (string, error) {
 		return strings.TrimSpace(string(raw)), nil
 	}
 	return c.token, nil
+}
+
+func (c *HTTPClient) execTokenCmd(ctx context.Context) (string, error) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+
+	now := time.Now()
+	if c.cachedCmdToken != "" && now.Before(c.cachedCmdUntil) {
+		return c.cachedCmdToken, nil
+	}
+
+	cmdCtx, cancel := context.WithTimeout(ctx, defaultTokenCmdTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(cmdCtx, "sh", "-c", c.tokenCmd)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		errMsg := strings.TrimSpace(stderr.String())
+		if errMsg != "" {
+			return "", fmt.Errorf("run token command: %w (%s)", err, errMsg)
+		}
+		return "", fmt.Errorf("run token command: %w", err)
+	}
+	tok := strings.TrimSpace(stdout.String())
+	if tok == "" {
+		return "", errors.New("token command returned empty output")
+	}
+	c.cachedCmdToken = tok
+	c.cachedCmdUntil = time.Now().Add(c.tokenCmdTTL)
+	return tok, nil
 }
 
 func (c *HTTPClient) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
@@ -158,7 +222,7 @@ func (c *HTTPClient) newRequest(ctx context.Context, method, path string, body a
 	}
 	req.Header.Set("Accept", "application/json")
 
-	tok, err := c.bearerToken()
+	tok, err := c.bearerToken(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -387,6 +451,49 @@ func (c *HTTPClient) DeleteThread(ctx context.Context, sessionID string, force b
 		path += "?force=true"
 	}
 	if err := c.doJSON(ctx, http.MethodDelete, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListActors lists live Substrate actors across allowlisted atespaces via GET /v1/actors.
+func (c *HTTPClient) ListActors(ctx context.Context, atespaceFilter string) (*protocol.ActorsResponse, error) {
+	path := "/v1/actors"
+	if atespaceFilter != "" {
+		path += "?atespace=" + url.QueryEscape(atespaceFilter)
+	}
+	var out protocol.ActorsResponse
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetActor fetches full actor metadata and egress policy via GET /v1/actors/{atespace}/{name}.
+func (c *HTTPClient) GetActor(ctx context.Context, atespace, name string) (*protocol.ActorDetailResponse, error) {
+	var out protocol.ActorDetailResponse
+	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name)
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SuspendActor suspends an actor via POST /v1/actors/{atespace}/{name}/suspend.
+func (c *HTTPClient) SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error) {
+	var out protocol.ActionResponse
+	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name) + "/suspend"
+	if err := c.doJSON(ctx, http.MethodPost, path, protocol.SuspendRequest{Mode: mode}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// RevertActor reverts a crashed actor via POST /v1/actors/{atespace}/{name}/revert.
+func (c *HTTPClient) RevertActor(ctx context.Context, atespace, name string) (*protocol.ActionResponse, error) {
+	var out protocol.ActionResponse
+	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name) + "/revert"
+	if err := c.doJSON(ctx, http.MethodPost, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

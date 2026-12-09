@@ -69,8 +69,12 @@ tolerations:
 priorityClassName: factory-platform
 
 # Allowlisted kagent Agents exposed to T3 threads (overridden in deploy/values.yaml).
+# Each agent may optionally define repoPatterns (e.g. ["github.com/org/repo"]) to
+# auto-select when a T3 thread starts from a matching local git repository.
 defaultAgentId: ""
 agents: []
+# Extra Substrate atespaces (beyond allowlisted agents) visible in /ate-factory.
+monitorAtespaces: []
 
 resources:
   requests:

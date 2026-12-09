@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -16,13 +17,15 @@ const (
 	cmdAteRevert  = "ate-revert"
 	cmdAteDelete  = "ate-delete"
 	cmdAteAgents  = "ate-agents"
+	cmdAteFactory = "ate-factory"
+	cmdAteActors  = "ate-actors"
 )
 
 func availableCommands() []AvailableCommand {
 	return []AvailableCommand{
 		{
 			Name:        cmdAteStatus,
-			Description: "Show kagent session state, Substrate actor state/node/worker/snapshots, and egress policy summary",
+			Description: "Show kagent session state, Substrate actor state/node/worker/snapshots, git context, and egress summary",
 		},
 		{
 			Name:        cmdAteEgress,
@@ -46,6 +49,11 @@ func availableCommands() []AvailableCommand {
 			Name:        cmdAteAgents,
 			Description: "List all allowlisted kagent Agents and their atespaces",
 		},
+		{
+			Name:        cmdAteFactory,
+			Description: "View, inspect, suspend, or revert live factory and T3 Substrate actors across cluster atespaces",
+			Input:       &CommandInput{Hint: "[atespace | inspect|suspend|revert <atespace>/<actor>]"},
+		},
 	}
 }
 
@@ -64,7 +72,7 @@ func parseSlashCommand(text string) (name, args string, ok bool) {
 	}
 	cmd := strings.ToLower(fields[0])
 	switch cmd {
-	case cmdAteStatus, cmdAteEgress, cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents:
+	case cmdAteStatus, cmdAteEgress, cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors:
 		argStr := strings.TrimSpace(rest[len(fields[0]):])
 		return cmd, argStr, true
 	default:
@@ -77,7 +85,7 @@ func (s *Server) handleSlashCommand(ctx context.Context, acpSessionID, cmd, args
 
 	switch cmd {
 	case cmdAteStatus:
-		return s.cmdStatus(ctx, kagentSessionID, agentID)
+		return s.cmdStatus(ctx, acpSessionID, kagentSessionID, agentID)
 	case cmdAteEgress:
 		return s.cmdEgress(ctx, kagentSessionID, agentID)
 	case cmdAteSuspend:
@@ -88,12 +96,15 @@ func (s *Server) handleSlashCommand(ctx context.Context, acpSessionID, cmd, args
 		return s.cmdDelete(ctx, acpSessionID, kagentSessionID, args)
 	case cmdAteAgents:
 		return s.cmdAgents(ctx, agentID)
+	case cmdAteFactory, cmdAteActors:
+		return s.cmdFactory(ctx, args)
 	default:
 		return fmt.Sprintf("Unknown command `/%s`.", cmd), nil
 	}
 }
 
-func (s *Server) cmdStatus(ctx context.Context, kagentSessionID, agentID string) (string, error) {
+func (s *Server) cmdStatus(ctx context.Context, acpSessionID, kagentSessionID, agentID string) (string, error) {
+	gitCtx := s.sessionGitContext(acpSessionID)
 	if kagentSessionID == "" {
 		var b strings.Builder
 		b.WriteString("### ate.dev Session Status\n\n")
@@ -112,14 +123,22 @@ func (s *Server) cmdStatus(ctx context.Context, kagentSessionID, agentID string)
 				}
 			}
 		}
-		return b.String(), nil
+		if gitSection := formatGitContextSection(gitCtx); gitSection != "" {
+			b.WriteString("\n")
+			b.WriteString(gitSection)
+		}
+		return strings.TrimRight(b.String(), "\n"), nil
 	}
 
 	detail, err := s.bridge.GetThread(ctx, kagentSessionID)
 	if err != nil {
 		return "", err
 	}
-	return formatThreadStatusMarkdown(detail), nil
+	out := formatThreadStatusMarkdown(detail)
+	if gitSection := formatGitContextSection(gitCtx); gitSection != "" {
+		out += "\n\n" + strings.TrimRight(gitSection, "\n")
+	}
+	return out, nil
 }
 
 func (s *Server) cmdEgress(ctx context.Context, kagentSessionID, agentID string) (string, error) {
@@ -414,8 +433,285 @@ func formatAgentsMarkdown(resp *protocol.AgentsResponse, currentAgentID string) 
 		if a.EgressSummary != "" {
 			b.WriteString(fmt.Sprintf("  - egress: %s\n", a.EgressSummary))
 		}
+		if len(a.RepoPatterns) > 0 {
+			b.WriteString(fmt.Sprintf("  - auto-match repos: `%s`\n", strings.Join(a.RepoPatterns, "`, `")))
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+const factoryUsage = "Usage:\n" +
+	"- `/ate-factory` — list all live Substrate actors across allowlisted & monitored atespaces\n" +
+	"- `/ate-factory <atespace>` — filter actors by atespace\n" +
+	"- `/ate-factory inspect <atespace>/<actor>` — inspect one actor's full status and egress policy\n" +
+	"- `/ate-factory suspend <atespace>/<actor> [async|sync]` — suspend a running actor\n" +
+	"- `/ate-factory revert <atespace>/<actor>` — recover a crashed actor from its last snapshot"
+
+func (s *Server) cmdFactory(ctx context.Context, args string) (string, error) {
+	fields := strings.Fields(args)
+	if len(fields) == 0 {
+		resp, err := s.bridge.ListActors(ctx, "")
+		if err != nil {
+			return "", err
+		}
+		return formatActorsMarkdown(resp, ""), nil
+	}
+
+	sub := strings.ToLower(fields[0])
+	switch sub {
+	case "help", "-h", "--help":
+		return factoryUsage, nil
+	case "inspect", "show", "status", "get":
+		atespace, actor, rest, ok := parseActorRefArgs(fields[1:])
+		if !ok || len(rest) > 0 {
+			return "Usage: `/ate-factory inspect <atespace>/<actor>`", nil
+		}
+		detail, err := s.bridge.GetActor(ctx, atespace, actor)
+		if err != nil {
+			return "", err
+		}
+		return formatActorDetailMarkdown(detail), nil
+	case "suspend":
+		atespace, actor, rest, ok := parseActorRefArgs(fields[1:])
+		if !ok || len(rest) > 1 {
+			return "Usage: `/ate-factory suspend <atespace>/<actor> [async|sync]`", nil
+		}
+		mode := protocol.SuspendAsync
+		if len(rest) == 1 {
+			switch strings.ToLower(rest[0]) {
+			case protocol.SuspendAsync:
+				mode = protocol.SuspendAsync
+			case protocol.SuspendSync:
+				mode = protocol.SuspendSync
+			default:
+				return "Usage: `/ate-factory suspend <atespace>/<actor> [async|sync]`", nil
+			}
+		}
+		resp, err := s.bridge.SuspendActor(ctx, atespace, actor, mode)
+		if err != nil {
+			return "", err
+		}
+		return formatActionMarkdown(fmt.Sprintf("Substrate Actor Suspended (`%s/%s`)", atespace, actor), mode, resp), nil
+	case "revert":
+		atespace, actor, rest, ok := parseActorRefArgs(fields[1:])
+		if !ok || len(rest) > 0 {
+			return "Usage: `/ate-factory revert <atespace>/<actor>`", nil
+		}
+		resp, err := s.bridge.RevertActor(ctx, atespace, actor)
+		if err != nil {
+			return "", err
+		}
+		return formatActionMarkdown(fmt.Sprintf("Substrate Actor Reverted (`%s/%s`)", atespace, actor), "", resp), nil
+	default:
+		// Shorthand: `/ate-factory <atespace>/<actor>` inspects that actor directly;
+		// `/ate-factory <atespace>` lists actors in that atespace.
+		if len(fields) == 1 {
+			if atespace, actor, ok := splitActorRef(fields[0]); ok {
+				detail, err := s.bridge.GetActor(ctx, atespace, actor)
+				if err != nil {
+					return "", err
+				}
+				return formatActorDetailMarkdown(detail), nil
+			}
+			resp, err := s.bridge.ListActors(ctx, fields[0])
+			if err != nil {
+				return "", err
+			}
+			return formatActorsMarkdown(resp, fields[0]), nil
+		}
+		return factoryUsage, nil
+	}
+}
+
+func parseActorRefArgs(args []string) (atespace, actor string, rest []string, ok bool) {
+	if len(args) == 0 {
+		return "", "", nil, false
+	}
+	if a, n, splitOK := splitActorRef(args[0]); splitOK {
+		return a, n, args[1:], true
+	}
+	if len(args) >= 2 && strings.TrimSpace(args[0]) != "" && strings.TrimSpace(args[1]) != "" {
+		return strings.TrimSpace(args[0]), strings.TrimSpace(args[1]), args[2:], true
+	}
+	return "", "", nil, false
+}
+
+func splitActorRef(ref string) (atespace, actor string, ok bool) {
+	parts := strings.Split(strings.TrimSpace(ref), "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
+
+func formatActorsMarkdown(resp *protocol.ActorsResponse, filter string) string {
+	var b strings.Builder
+	if filter != "" {
+		b.WriteString(fmt.Sprintf("### Substrate Actors (`%s`)\n\n", filter))
+	} else {
+		b.WriteString("### Cluster & Factory Substrate Actors\n\n")
+	}
+
+	var running, crashed, suspended, other int
+	for _, a := range resp.Actors {
+		switch strings.ToUpper(strings.TrimSpace(a.State)) {
+		case "RUNNING":
+			running++
+		case "CRASHED":
+			crashed++
+		case "SUSPENDED":
+			suspended++
+		default:
+			other++
+		}
+	}
+
+	b.WriteString(fmt.Sprintf("**Total:** %d · **Running:** %d · **Crashed:** %d · **Suspended:** %d", len(resp.Actors), running, crashed, suspended))
+	if other > 0 {
+		b.WriteString(fmt.Sprintf(" · **Other:** %d", other))
+	}
+	b.WriteString("\n")
+
+	if len(resp.Actors) == 0 {
+		b.WriteString("\nNo live Substrate actors found.")
+	} else {
+		b.WriteString("\n| Atespace | Actor | State | Owner | Placement | Snapshots |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | ---: |\n")
+		for _, a := range resp.Actors {
+			owner := "factory/external"
+			if a.OwnedByBridge {
+				if a.AgentID != "" {
+					owner = fmt.Sprintf("t3-ate (`%s`)", a.AgentID)
+				} else {
+					owner = "t3-ate"
+				}
+			} else if a.AgentID != "" {
+				owner = fmt.Sprintf("factory (`%s`)", a.AgentID)
+			}
+			placement := strings.Join(nonEmpty(a.AssignedNode, a.WorkerPool), " / ")
+			if placement == "" {
+				placement = "—"
+			}
+			state := fallback(a.State, "UNKNOWN")
+			if strings.EqualFold(state, "CRASHED") {
+				state = "**CRASHED**"
+			}
+			b.WriteString(fmt.Sprintf("| `%s` | `%s` | %s | %s | `%s` | %d |\n",
+				a.Atespace, a.Name, state, owner, placement, a.SnapshotCount))
+		}
+
+		// Surface crash messages explicitly underneath the table so operators spot failures immediately.
+		var crashLines []string
+		for _, a := range resp.Actors {
+			if a.CrashMessage != "" {
+				crashLines = append(crashLines, fmt.Sprintf("- `%s/%s`: %s", a.Atespace, a.Name, a.CrashMessage))
+			}
+		}
+		if len(crashLines) > 0 {
+			b.WriteString("\n#### Crashed Actor Details\n")
+			b.WriteString(strings.Join(crashLines, "\n") + "\n")
+		}
+	}
+
+	if len(resp.AtespaceErrors) > 0 {
+		keys := make([]string, 0, len(resp.AtespaceErrors))
+		for k := range resp.AtespaceErrors {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		b.WriteString("\n#### Warnings\n")
+		for _, k := range keys {
+			b.WriteString(fmt.Sprintf("- `%s`: %s\n", k, resp.AtespaceErrors[k]))
+		}
+	}
+
+	b.WriteString("\n*Tip: `/ate-factory inspect <atespace>/<actor>` · `/ate-factory suspend <atespace>/<actor>` · `/ate-factory revert <atespace>/<actor>`*")
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatActorDetailMarkdown(d *protocol.ActorDetailResponse) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("### Substrate Actor `%s/%s`\n\n", d.Atespace, d.Name))
+	if d.OwnedByBridge {
+		b.WriteString("- **Owner:** `t3-ate` (this bridge)\n")
+	} else {
+		b.WriteString("- **Owner:** `factory/external`\n")
+	}
+	if d.AgentID != "" {
+		b.WriteString(fmt.Sprintf("- **Agent:** `%s`\n", d.AgentID))
+	}
+	if d.SessionID != "" {
+		b.WriteString(fmt.Sprintf("- **Session:** `%s`\n", d.SessionID))
+	}
+	if d.State != "" {
+		b.WriteString(fmt.Sprintf("- **State:** `%s`\n", d.State))
+	}
+	if d.AssignedNode != "" {
+		b.WriteString(fmt.Sprintf("- **Node:** `%s`\n", d.AssignedNode))
+	}
+	if d.WorkerPool != "" || d.WorkerPod != "" {
+		worker := strings.Join(nonEmpty(d.WorkerPool, d.WorkerPod), " / ")
+		b.WriteString(fmt.Sprintf("- **Worker:** `%s`\n", worker))
+	}
+	b.WriteString(fmt.Sprintf("- **Snapshots:** %d\n", d.SnapshotCount))
+	if d.CrashMessage != "" {
+		b.WriteString(fmt.Sprintf("- **Crash Message:** %s\n", d.CrashMessage))
+	}
+	if d.Error != "" {
+		b.WriteString(fmt.Sprintf("- **Actor Error:** %s\n", d.Error))
+	}
+
+	if d.EgressPolicy != nil {
+		b.WriteString("\n#### Egress Policy\n")
+		if !d.EgressPolicy.Available {
+			b.WriteString(fmt.Sprintf("- **Policy:** `%s` (unavailable", fallback(d.EgressPolicy.Name, "default")))
+			if d.EgressPolicy.Error != "" {
+				b.WriteString(": " + d.EgressPolicy.Error)
+			}
+			b.WriteString(")\n")
+		} else {
+			b.WriteString(fmt.Sprintf("- **Policy:** `%s` (%d rules)\n", fallback(d.EgressPolicy.Name, "default"), len(d.EgressPolicy.Rules)))
+			for i, r := range d.EgressPolicy.Rules {
+				proto := strings.ToUpper(fallback(r.Protocol, "tcp"))
+				hosts := strings.Join(r.Hostnames, ", ")
+				if hosts == "" {
+					hosts = "*"
+				}
+				ports := formatPorts(r.Ports, r.AllPorts)
+				effects := "none"
+				if r.HasEffects {
+					effects = "credential injection"
+				}
+				b.WriteString(fmt.Sprintf("%d. **%s** `%s` — ports: `%s` — effects: %s\n", i+1, proto, hosts, ports, effects))
+			}
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func formatGitContextSection(gc *GitContext) string {
+	if gc == nil || (gc.RemoteURL == "" && gc.Branch == "" && gc.CommitSHA == "") {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("#### Local Workspace Git Context\n")
+	if gc.RemoteURL != "" {
+		b.WriteString(fmt.Sprintf("- **Remote:** `%s`\n", gc.RemoteURL))
+	}
+	if gc.Branch != "" {
+		b.WriteString(fmt.Sprintf("- **Branch:** `%s`\n", gc.Branch))
+	} else if gc.CommitSHA != "" {
+		b.WriteString("- **Branch:** *(detached HEAD)*\n")
+	}
+	if gc.CommitSHA != "" {
+		b.WriteString(fmt.Sprintf("- **HEAD:** `%s`\n", gc.CommitSHA))
+	}
+	if gc.Dirty {
+		b.WriteString("- **Working Tree:** dirty *(local uncommitted changes are not synced to the remote sandbox)*\n")
+	} else {
+		b.WriteString("- **Working Tree:** clean\n")
+	}
+	return b.String()
 }
 
 func formatPorts(ports []int32, allPorts bool) string {

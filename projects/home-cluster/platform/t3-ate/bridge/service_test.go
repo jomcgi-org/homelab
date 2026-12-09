@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -245,13 +247,16 @@ func (f *fakeA2A) Subscribe(ctx context.Context, agent kagent.AgentRef, taskID s
 }
 
 type fakeAte struct {
-	mu           sync.Mutex
-	actor        *protocol.ActorInfo
-	actorErr     error
-	egress       *protocol.EgressPolicyInfo
-	egressErr    error
-	suspendCalls []suspendCall
-	suspendErr   error
+	mu               sync.Mutex
+	actor            *protocol.ActorInfo
+	actorErr         error
+	actorsByAtespace map[string][]protocol.ActorInfo
+	listErrors       map[string]error
+	egress           *protocol.EgressPolicyInfo
+	egressErr        error
+	suspendCalls     []suspendCall
+	suspendErr       error
+	revertCalls      []string
 }
 
 type suspendCall struct {
@@ -278,6 +283,17 @@ func (f *fakeAte) GetActor(_ context.Context, atespace, name string) (*protocol.
 	}, nil
 }
 
+func (f *fakeAte) ListActors(_ context.Context, atespace string) ([]protocol.ActorInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err, ok := f.listErrors[atespace]; ok {
+		return nil, err
+	}
+	out := make([]protocol.ActorInfo, len(f.actorsByAtespace[atespace]))
+	copy(out, f.actorsByAtespace[atespace])
+	return out, nil
+}
+
 func (f *fakeAte) SuspendActor(_ context.Context, atespace, name, mode string) (*protocol.ActorInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -294,6 +310,9 @@ func (f *fakeAte) SuspendActor(_ context.Context, atespace, name, mode string) (
 }
 
 func (f *fakeAte) RevertActor(_ context.Context, atespace, name string) (*protocol.ActorInfo, error) {
+	f.mu.Lock()
+	f.revertCalls = append(f.revertCalls, atespace+"/"+name)
+	f.mu.Unlock()
 	return &protocol.ActorInfo{Atespace: atespace, Name: name, State: "RUNNING", Available: true}, nil
 }
 
@@ -1319,4 +1338,210 @@ func TestHTTPHandlerSanitizesInternalErrors(t *testing.T) {
 	if !strings.Contains(string(body), "internal bridge error") {
 		t.Fatalf("expected sanitized error message, got: %s", string(body))
 	}
+}
+
+func TestActorsViewerAndControl(t *testing.T) {
+	fs := newFakeSessions()
+	fs.sessions["s-owned"] = &kagent.Session{
+		ID:             "s-owned",
+		ContextID:      "s-owned",
+		AgentNamespace: "factory-r-homelab",
+		AgentName:      "coder",
+		State:          kagent.RuntimeReady,
+	}
+	fate := &fakeAte{
+		actorsByAtespace: map[string][]protocol.ActorInfo{
+			"factory-r-homelab": {
+				{Atespace: "factory-r-homelab", Name: "session-s-owned", State: "RUNNING", AssignedNode: "w1", SnapshotCount: 2, Available: true},
+				{Atespace: "factory-r-homelab", Name: "session-factory-pr99", State: "CRASHED", CrashMessage: "exit 137", SnapshotCount: 1, Available: true},
+			},
+			"factory-extra": {
+				{Atespace: "factory-extra", Name: "session-extra-1", State: "SUSPENDED", SnapshotCount: 4, Available: true},
+			},
+		},
+	}
+
+	cfg := Config{
+		DefaultAgentID:   "factory-r-homelab/coder",
+		MonitorAtespaces: []string{"factory-extra"},
+		Agents: []protocol.AgentDescriptor{
+			{
+				ID:        "factory-r-homelab/coder",
+				Namespace: "factory-r-homelab",
+				Name:      "coder",
+				Atespace:  "factory-r-homelab",
+			},
+		},
+	}
+	svc, err := NewService(cfg, fs, &fakeA2A{}, fate, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	srv := httptest.NewServer(Handler(svc))
+	defer srv.Close()
+
+	// 1. GET /v1/actors aggregates allowlisted + monitorAtespaces, sorted CRASHED > RUNNING > SUSPENDED.
+	resp, err := http.Get(srv.URL + "/v1/actors")
+	if err != nil {
+		t.Fatalf("GET /v1/actors: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/actors status = %d, want 200", resp.StatusCode)
+	}
+	var list protocol.ActorsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatalf("decode actors: %v", err)
+	}
+	if len(list.Actors) != 3 {
+		t.Fatalf("len(actors) = %d, want 3: %+v", len(list.Actors), list.Actors)
+	}
+	if list.Actors[0].Name != "session-factory-pr99" || list.Actors[0].State != "CRASHED" || list.Actors[0].OwnedByBridge {
+		t.Errorf("actors[0] = %+v, want crashed factory actor first", list.Actors[0])
+	}
+	if list.Actors[1].Name != "session-s-owned" || !list.Actors[1].OwnedByBridge || list.Actors[1].SessionID != "s-owned" {
+		t.Errorf("actors[1] = %+v, want owned running actor second", list.Actors[1])
+	}
+	if list.Actors[2].Name != "session-extra-1" || list.Actors[2].Atespace != "factory-extra" {
+		t.Errorf("actors[2] = %+v, want monitored suspended actor third", list.Actors[2])
+	}
+
+	// 2. Non-allowlisted atespace returns 403.
+	resp403, err := http.Get(srv.URL + "/v1/actors?atespace=kube-system")
+	if err != nil {
+		t.Fatalf("GET disallowed atespace: %v", err)
+	}
+	resp403.Body.Close()
+	if resp403.StatusCode != http.StatusForbidden {
+		t.Fatalf("disallowed atespace status = %d, want 403", resp403.StatusCode)
+	}
+
+	// 3. GET /v1/actors/{atespace}/{name} returns actor + egress policy.
+	detailResp, err := http.Get(srv.URL + "/v1/actors/factory-r-homelab/session-s-owned")
+	if err != nil {
+		t.Fatalf("GET actor detail: %v", err)
+	}
+	defer detailResp.Body.Close()
+	if detailResp.StatusCode != http.StatusOK {
+		t.Fatalf("actor detail status = %d, want 200", detailResp.StatusCode)
+	}
+	var detail protocol.ActorDetailResponse
+	if err := json.NewDecoder(detailResp.Body).Decode(&detail); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if !detail.OwnedByBridge || detail.EgressPolicy == nil || !detail.EgressPolicy.Available {
+		t.Fatalf("unexpected actor detail: %+v", detail)
+	}
+
+	// 4. POST suspend and revert on an allowlisted actor.
+	suspResp, err := http.Post(srv.URL+"/v1/actors/factory-r-homelab/session-factory-pr99/suspend", "application/json", strings.NewReader(`{"mode":"sync"}`))
+	if err != nil {
+		t.Fatalf("POST suspend actor: %v", err)
+	}
+	suspResp.Body.Close()
+	if suspResp.StatusCode != http.StatusOK {
+		t.Fatalf("suspend actor status = %d, want 200", suspResp.StatusCode)
+	}
+	revResp, err := http.Post(srv.URL+"/v1/actors/factory-r-homelab/session-factory-pr99/revert", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST revert actor: %v", err)
+	}
+	revResp.Body.Close()
+	if revResp.StatusCode != http.StatusOK {
+		t.Fatalf("revert actor status = %d, want 200", revResp.StatusCode)
+	}
+	if len(fate.suspendCalls) != 1 || fate.suspendCalls[0].mode != "sync" {
+		t.Fatalf("suspendCalls = %+v, want 1 sync call", fate.suspendCalls)
+	}
+	if len(fate.revertCalls) != 1 || fate.revertCalls[0] != "factory-r-homelab/session-factory-pr99" {
+		t.Fatalf("revertCalls = %+v", fate.revertCalls)
+	}
+}
+
+func TestAuthMiddleware(t *testing.T) {
+	svc := newTestService(t, newFakeSessions(), &fakeA2A{}, &fakeAte{})
+
+	t.Run("bearer_file", func(t *testing.T) {
+		tokPath := filepath.Join(t.TempDir(), "token")
+		if err := os.WriteFile(tokPath, []byte("secret-token-123\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		auth, err := NewAuthenticator(AuthConfig{Mode: "bearer", TokenFile: tokPath})
+		if err != nil {
+			t.Fatalf("NewAuthenticator: %v", err)
+		}
+		srv := httptest.NewServer(HandlerWithAuth(svc, auth))
+		defer srv.Close()
+
+		// Healthz bypasses auth.
+		hz, err := http.Get(srv.URL + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hz.Body.Close()
+		if hz.StatusCode != http.StatusOK {
+			t.Fatalf("/healthz status = %d, want 200", hz.StatusCode)
+		}
+
+		// Missing token -> 401.
+		unauth, err := http.Get(srv.URL + "/v1/agents")
+		if err != nil {
+			t.Fatal(err)
+		}
+		unauth.Body.Close()
+		if unauth.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated /v1/agents status = %d, want 401", unauth.StatusCode)
+		}
+
+		// Valid bearer token -> 200.
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/agents", nil)
+		req.Header.Set("Authorization", "Bearer secret-token-123")
+		okResp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		okResp.Body.Close()
+		if okResp.StatusCode != http.StatusOK {
+			t.Fatalf("authenticated /v1/agents status = %d, want 200", okResp.StatusCode)
+		}
+	})
+
+	t.Run("trusted_header", func(t *testing.T) {
+		auth, err := NewAuthenticator(AuthConfig{
+			Mode:         "header",
+			UserHeader:   "X-Auth-User",
+			GroupsHeader: "X-Auth-Groups",
+		})
+		if err != nil {
+			t.Fatalf("NewAuthenticator: %v", err)
+		}
+		var seenPrincipal Principal
+		h := AuthMiddleware(auth, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seenPrincipal, _ = PrincipalFromContext(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}))
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+
+		r1, _ := http.Get(srv.URL + "/v1/agents")
+		r1.Body.Close()
+		if r1.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("missing user header status = %d, want 401", r1.StatusCode)
+		}
+
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/agents", nil)
+		req.Header.Set("X-Auth-User", "alice@example.com")
+		req.Header.Set("X-Auth-Groups", "platform, sre")
+		r2, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r2.Body.Close()
+		if r2.StatusCode != http.StatusOK {
+			t.Fatalf("header auth status = %d, want 200", r2.StatusCode)
+		}
+		if seenPrincipal.Subject != "alice@example.com" || len(seenPrincipal.Groups) != 2 {
+			t.Fatalf("unexpected principal: %+v", seenPrincipal)
+		}
+	})
 }

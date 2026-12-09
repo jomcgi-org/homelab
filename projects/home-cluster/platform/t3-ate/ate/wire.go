@@ -13,6 +13,7 @@ import (
 // gRPC full method paths for substrate.ateapi.v1.Control.
 const (
 	methodGetActor             = "/substrate.ateapi.v1.Control/GetActor"
+	methodListActors           = "/substrate.ateapi.v1.Control/ListActors"
 	methodSuspendActor         = "/substrate.ateapi.v1.Control/SuspendActor"
 	methodRevertActor          = "/substrate.ateapi.v1.Control/RevertActor"
 	methodGetActorEgressPolicy = "/substrate.ateapi.v1.Control/GetActorEgressPolicy"
@@ -109,6 +110,64 @@ func encodeGetActorEgressPolicyRequest(atespace, name, policyName string) []byte
 		b = protowire.AppendString(b, policyName)
 	}
 	return b
+}
+
+//	encodeListActorsRequest encodes ListActorsRequest {
+//	  string atespace = 1;
+//	  ListOptions options = 2 { int32 page_size = 1; string page_token = 2; };
+//	}.
+func encodeListActorsRequest(atespace string, pageSize int32, pageToken string) []byte {
+	var b []byte
+	if atespace != "" {
+		b = protowire.AppendTag(b, 1, protowire.BytesType)
+		b = protowire.AppendString(b, atespace)
+	}
+	var opts []byte
+	if pageSize > 0 {
+		opts = protowire.AppendTag(opts, 1, protowire.VarintType)
+		opts = protowire.AppendVarint(opts, uint64(pageSize))
+	}
+	if pageToken != "" {
+		opts = protowire.AppendTag(opts, 2, protowire.BytesType)
+		opts = protowire.AppendString(opts, pageToken)
+	}
+	if len(opts) > 0 {
+		b = protowire.AppendTag(b, 2, protowire.BytesType)
+		b = protowire.AppendBytes(b, opts)
+	}
+	return b
+}
+
+//	decodeListActorsResponse decodes ListActorsResponse {
+//	  repeated Actor actors = 1;
+//	  string next_page_token = 2;
+//	}.
+func decodeListActorsResponse(b []byte, defaultAtespace string) ([]protocol.ActorInfo, string, error) {
+	var actors []protocol.ActorInfo
+	var nextPageToken string
+	err := walk(b, func(num protowire.Number, typ protowire.Type, v []byte, _ uint64) error {
+		if typ != protowire.BytesType {
+			return nil
+		}
+		switch num {
+		case 1:
+			info, err := decodeActor(v)
+			if err != nil {
+				return err
+			}
+			if info.Atespace == "" {
+				info.Atespace = defaultAtespace
+			}
+			actors = append(actors, *info)
+		case 2:
+			nextPageToken = string(v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return actors, nextPageToken, nil
 }
 
 // decodeWrappedActor decodes a response message with `Actor actor = 1`
