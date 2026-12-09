@@ -4,6 +4,7 @@ import { ScotlandTermsPage } from "./scotland-terms-page";
 import { ScotlandPrivacyPage } from "./scotland-privacy-page";
 import { ScotlandPage } from "./scotland-page";
 import { BlogPage } from "./blog-page";
+import { PostHomelabWalkthroughPage } from "./blog-homelab-walkthrough-page";
 import { PostEmberConformancePage } from "./blog-ember-conformance-page";
 import { Post125bOnA4090Page } from "./blog-125b-on-a-4090-page";
 import { LlmLeaderboardPage } from "./llm-leaderboard-page";
@@ -41,6 +42,7 @@ export const PAGES: Record<string, () => React.JSX.Element> = {
   "scotland/privacy.html": ScotlandPrivacyPage,
   "scotland.html": ScotlandPage,
   "blog.html": BlogPage,
+  "blog/homelab-walkthrough.html": PostHomelabWalkthroughPage,
   "blog/ember-conformance.html": PostEmberConformancePage,
   "blog/125b-on-a-4090.html": Post125bOnA4090Page,
   "llm-leaderboard.html": LlmLeaderboardPage,
