@@ -17,5 +17,7 @@ def test_informal_proof_contract():
         "existing evidence rules",
         "proof in the proposal `body`",
         "only supporting repository URLs in `evidence`",
+        "entire `body` within 2,000 UTF-8 bytes",
+        "required reproduction steps and observed failure fit in the same budget",
     ):
         assert requirement in prose

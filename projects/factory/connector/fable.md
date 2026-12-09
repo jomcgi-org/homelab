@@ -37,7 +37,8 @@ you examine. Map each spec action to the code and cite the guard, effect and
 failure modes that justify each step. Turn every unsupported step into a test
 of the expected behaviour. Apply the existing evidence rules to its result.
 Put the proof in the proposal `body` and list only supporting repository URLs
-in `evidence`.
+in `evidence`. Keep the entire `body` within 2,000 UTF-8 bytes. Summarize the proof so
+any required reproduction steps and observed failure fit in the same budget.
 
 ## What you read
 
