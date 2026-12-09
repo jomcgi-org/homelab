@@ -109,6 +109,7 @@ exports_files(
         "//bazel/helm:__pkg__",
         "//projects/factory/harness/claude:__pkg__",
         "//projects/factory/harness/codex:__pkg__",
+        "//projects/factory/harness/model:__pkg__",
     ],
 )
 
