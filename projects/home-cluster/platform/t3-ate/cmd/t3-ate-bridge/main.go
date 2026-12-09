@@ -37,6 +37,7 @@ type options struct {
 	unixSocketMode  string
 	listen          string
 	apiUnixOnly     bool
+	probePath       string
 }
 
 func main() {
@@ -51,6 +52,10 @@ func run(args []string, logger *slog.Logger) error {
 	opts, err := parseFlags(args)
 	if err != nil {
 		return err
+	}
+
+	if opts.probePath != "" {
+		return runUnixProbe(opts.unixSocket, opts.probePath)
 	}
 
 	if opts.configPath == "" {
@@ -131,10 +136,21 @@ func run(args []string, logger *slog.Logger) error {
 				return fmt.Errorf("create unix socket parent dir %q: %w", dir, err)
 			}
 		}
-		if err := os.Remove(opts.unixSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove stale unix socket %q: %w", opts.unixSocket, err)
+		if fi, statErr := os.Lstat(opts.unixSocket); statErr == nil {
+			if fi.Mode()&os.ModeSocket == 0 {
+				return fmt.Errorf("refusing to remove non-socket path %q", opts.unixSocket)
+			}
+			if err := os.Remove(opts.unixSocket); err != nil {
+				return fmt.Errorf("remove stale unix socket %q: %w", opts.unixSocket, err)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("stat unix socket %q: %w", opts.unixSocket, statErr)
 		}
+		// Tighten umask around bind so the socket inode never briefly appears
+		// world-accessible before Chmod applies the requested mode.
+		oldMask := syscall.Umask(0o177)
 		ln, err := net.Listen("unix", opts.unixSocket)
+		syscall.Umask(oldMask)
 		if err != nil {
 			return fmt.Errorf("listen unix %q: %w", opts.unixSocket, err)
 		}
@@ -234,11 +250,44 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.unixSocketMode, "unix-socket-mode", envOrDefault("T3_ATE_UNIX_SOCKET_MODE", "0660"), "Octal file permissions for the Unix socket (env: T3_ATE_UNIX_SOCKET_MODE)")
 	fs.StringVar(&opts.listen, "listen", envOrDefault("T3_ATE_LISTEN", ":8080"), "TCP address to listen on (env: T3_ATE_LISTEN)")
 	fs.BoolVar(&opts.apiUnixOnly, "api-unix-only", envBool("T3_ATE_API_UNIX_ONLY", false), "Serve only /healthz and /readyz on TCP; serve API exclusively on Unix socket (env: T3_ATE_API_UNIX_ONLY)")
+	fs.StringVar(&opts.probePath, "probe", "", "Probe the given health path (e.g. /healthz or /readyz) over --unix-socket and exit")
 
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
 	return opts, nil
+}
+
+func runUnixProbe(socketPath, path string) error {
+	if socketPath == "" {
+		return errors.New("--probe requires --unix-socket")
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", socketPath)
+			},
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://t3-ate-bridge.unix"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("probe %s via %s: %w", path, socketPath, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("probe %s returned status %d", path, resp.StatusCode)
+	}
+	return nil
 }
 
 func firstEnv(keys ...string) string {

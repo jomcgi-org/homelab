@@ -67,6 +67,7 @@ func (a *activeTurnState) isCancelled() bool {
 type sessionState struct {
 	acpSessionID    string
 	kagentSessionID string
+	createRequestID string
 	agentID         string
 	cwd             string
 	activeTurn      *activeTurnState
@@ -120,30 +121,56 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 // Active prompt turns run in background goroutines so session/cancel notifications
 // on stdin are processed immediately.
 func (s *Server) Serve(ctx context.Context) error {
-	reader := bufio.NewReaderSize(s.in, 64*1024)
+	type readResult struct {
+		line []byte
+		err  error
+	}
+
+	lineCh := make(chan readResult, 1)
+	go func() {
+		defer close(lineCh)
+		reader := bufio.NewReaderSize(s.in, 64*1024)
+		for {
+			line, err := reader.ReadBytes('\n')
+			select {
+			case lineCh <- readResult{line: line, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
 	defer s.wg.Wait()
 
 	for {
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return ctx.Err()
-		}
-
-		line, err := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			trimmed := strings.TrimSpace(string(line))
-			if trimmed != "" {
-				s.handleLine(ctx, []byte(trimmed))
-			}
-		}
-
-		if err != nil {
-			if errors.Is(err, io.EOF) {
+		case res, ok := <-lineCh:
+			if !ok {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return nil
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if len(res.line) > 0 {
+				trimmed := strings.TrimSpace(string(res.line))
+				if trimmed != "" {
+					s.handleLine(ctx, []byte(trimmed))
+				}
 			}
-			return fmt.Errorf("read stdin: %w", err)
+			if res.err != nil {
+				if errors.Is(res.err, io.EOF) {
+					return nil
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return fmt.Errorf("read stdin: %w", res.err)
+			}
 		}
 	}
 }
@@ -265,9 +292,10 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 	// session/set_config_option to select the desired kagent Agent before first turn.
 	s.mu.Lock()
 	s.sessions[acpSessionID] = &sessionState{
-		acpSessionID: acpSessionID,
-		agentID:      selectedAgent,
-		cwd:          params.Cwd,
+		acpSessionID:    acpSessionID,
+		createRequestID: acpSessionID,
+		agentID:         selectedAgent,
+		cwd:             params.Cwd,
 	}
 	s.mu.Unlock()
 
@@ -491,6 +519,13 @@ func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID stri
 		s.mu.Unlock()
 		return nil, &RPCError{Code: ErrCodeServerError, Message: fmt.Sprintf("session %q not found", sessionID)}
 	}
+	if sess.activeTurn != nil {
+		s.mu.Unlock()
+		return nil, &RPCError{
+			Code:    ErrCodeServerError,
+			Message: fmt.Sprintf("cannot switch kagent agent while session %q has an active turn in progress", sessionID),
+		}
+	}
 	if sess.kagentSessionID != "" && sess.agentID != newAgentID {
 		current := sess.agentID
 		s.mu.Unlock()
@@ -596,12 +631,12 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		}
 	}
 
-	kagentID, agentID := s.sessionSnapshot(params.SessionID)
+	kagentID, agentID, createReqID := s.sessionCreateSnapshot(params.SessionID)
 	if kagentID == "" {
 		title := buildThreadTitle(params.SessionID, turnReq.Text)
 		detail, err := s.bridge.CreateThread(turnCtx, protocol.CreateThreadRequest{
 			AgentID:   agentID,
-			RequestID: params.SessionID,
+			RequestID: createReqID,
 			Title:     title,
 		})
 		if err != nil {
@@ -621,6 +656,13 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 			}
 		}
 		s.mu.Unlock()
+
+		// If cancel arrived right as CreateThread succeeded, keep the bound
+		// kagentSessionID so it is not orphaned, and exit cleanly as cancelled.
+		if turnState.isCancelled() || turnCtx.Err() != nil {
+			respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
+			return
+		}
 	}
 
 	openTools := make(map[string]bool)
@@ -628,6 +670,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	var (
 		stopReason string
 		doneErr    string
+		sawDone    bool
 		toolSeq    int
 	)
 
@@ -715,6 +758,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 				},
 			})
 		case protocol.EventDone:
+			sawDone = true
 			if ev.StopReason != "" {
 				stopReason = ev.StopReason
 			}
@@ -726,12 +770,13 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	})
 
 	wasCancelled := turnState.isCancelled() || errors.Is(runErr, context.Canceled) || stopReason == protocol.StopCancelled
+	truncated := runErr == nil && !sawDone && !wasCancelled
 
 	// Terminal settlement: guarantee every still-open tool call transitions to a
 	// terminal status before returning the session/prompt JSON-RPC response.
 	if len(openTools) > 0 {
 		settleStatus := protocol.ToolStatusCompleted
-		if wasCancelled || runErr != nil || doneErr != "" {
+		if wasCancelled || runErr != nil || doneErr != "" || truncated {
 			settleStatus = protocol.ToolStatusFailed
 		}
 		for _, id := range openOrder {
@@ -756,6 +801,10 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	}
 	if doneErr != "" {
 		respondError(ErrCodeServerError, doneErr)
+		return
+	}
+	if truncated {
+		respondError(ErrCodeServerError, "turn stream ended unexpectedly before completion")
 		return
 	}
 	if stopReason == "" {
@@ -817,6 +866,18 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 		s.mu.Unlock()
 		return kID, aID, nil
 	}
+	for _, existing := range s.sessions {
+		if existing.kagentSessionID != "" && existing.kagentSessionID == requestedID {
+			if cwd != "" {
+				existing.cwd = cwd
+			}
+			s.sessions[requestedID] = existing
+			kID := existing.kagentSessionID
+			aID := existing.agentID
+			s.mu.Unlock()
+			return kID, aID, nil
+		}
+	}
 	s.mu.Unlock()
 
 	threadsResp, err := s.bridge.ListThreads(ctx, "")
@@ -824,12 +885,23 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 		return "", "", fmt.Errorf("list threads while resolving %q: %w", requestedID, err)
 	}
 
-	aliasTag := "[t3:" + requestedID + "]"
+	// Pass 1: exact kagent SessionID match.
 	for _, t := range threadsResp.Threads {
-		if t.SessionID == requestedID || strings.Contains(t.Name, aliasTag) {
+		if t.SessionID == requestedID {
 			kagentID = t.SessionID
 			agentID = t.AgentID
 			break
+		}
+	}
+	// Pass 2: strict [t3:<acpSessionID>] title prefix match.
+	if kagentID == "" {
+		aliasTag := "[t3:" + requestedID + "]"
+		for _, t := range threadsResp.Threads {
+			if t.Name == aliasTag || strings.HasPrefix(t.Name, aliasTag+" ") {
+				kagentID = t.SessionID
+				agentID = t.AgentID
+				break
+			}
 		}
 	}
 
@@ -851,11 +923,26 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 	}
 
 	s.mu.Lock()
-	s.sessions[requestedID] = &sessionState{
-		acpSessionID:    requestedID,
-		kagentSessionID: kagentID,
-		agentID:         agentID,
-		cwd:             cwd,
+	var shared *sessionState
+	for _, existing := range s.sessions {
+		if existing.kagentSessionID == kagentID {
+			shared = existing
+			break
+		}
+	}
+	if shared != nil {
+		if cwd != "" {
+			shared.cwd = cwd
+		}
+		s.sessions[requestedID] = shared
+	} else {
+		s.sessions[requestedID] = &sessionState{
+			acpSessionID:    requestedID,
+			kagentSessionID: kagentID,
+			createRequestID: uuid.NewString(),
+			agentID:         agentID,
+			cwd:             cwd,
+		}
 	}
 	s.mu.Unlock()
 
@@ -863,18 +950,27 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 }
 
 func (s *Server) sessionSnapshot(acpSessionID string) (kagentSessionID, agentID string) {
+	kagentSessionID, agentID, _ = s.sessionCreateSnapshot(acpSessionID)
+	return kagentSessionID, agentID
+}
+
+func (s *Server) sessionCreateSnapshot(acpSessionID string) (kagentSessionID, agentID, createRequestID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sess, ok := s.sessions[acpSessionID]; ok {
-		return sess.kagentSessionID, sess.agentID
+		if sess.createRequestID == "" {
+			sess.createRequestID = uuid.NewString()
+		}
+		return sess.kagentSessionID, sess.agentID, sess.createRequestID
 	}
-	return "", ""
+	return "", "", uuid.NewString()
 }
 
 func (s *Server) unbindSession(acpSessionID string) {
 	s.mu.Lock()
 	if sess, ok := s.sessions[acpSessionID]; ok {
 		sess.kagentSessionID = ""
+		sess.createRequestID = uuid.NewString()
 	}
 	s.mu.Unlock()
 }

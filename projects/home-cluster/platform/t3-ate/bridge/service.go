@@ -420,7 +420,7 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		p.msg.ContextID = sessionContextID(sess)
 	}
 
-	task, err := s.sendWithPlacementRetry(ctx, ref, p.msg, emit)
+	task, err := s.sendWithPlacementRetry(ctx, sess.ID, ref, p.msg, emit)
 	if err != nil {
 		return err
 	}
@@ -428,16 +428,29 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 	s.setActiveTask(sess.ID, task.ID)
 	defer s.clearActiveTask(sess.ID, task.ID)
 
+	cancelRemoteOnDisconnect := func() {
+		if ctx.Err() == nil {
+			return
+		}
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, cerr := s.a2a.CancelTask(cancelCtx, ref, task.ID); cerr != nil && !errors.Is(cerr, kagent.ErrTaskNotFound) {
+			s.logger.Warn("failed to cancel kagent task after client disconnect", "sessionId", sess.ID, "taskId", task.ID, "error", cerr)
+		}
+	}
+
 	if err := emit(protocol.TurnEvent{
 		Type:   protocol.EventStarted,
 		TaskID: task.ID,
 	}); err != nil {
+		cancelRemoteOnDisconnect()
 		return err
 	}
 
 	tracker := newTurnTracker(task.ID, emit)
 	tracker.applyTask(task)
 	if tracker.emitErr != nil {
+		cancelRemoteOnDisconnect()
 		return tracker.emitErr
 	}
 
@@ -455,6 +468,7 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		subCancel()
 
 		if tracker.emitErr != nil {
+			cancelRemoteOnDisconnect()
 			return tracker.emitErr
 		}
 
@@ -468,10 +482,12 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		case errors.Is(subErr, kagent.ErrStreamIdle) || errors.Is(subErr, kagent.ErrStreamEnded):
 			polled, pollErr := s.pollUntilTerminal(ctx, ref, task.ID, tracker)
 			if pollErr != nil {
+				cancelRemoteOnDisconnect()
 				return pollErr
 			}
 			task = polled
 		case subErr != nil:
+			cancelRemoteOnDisconnect()
 			return fmt.Errorf("bridge: subscribe task %s: %w", task.ID, subErr)
 		}
 	}
@@ -486,7 +502,7 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 	})
 }
 
-func (s *Service) sendWithPlacementRetry(ctx context.Context, ref kagent.AgentRef, msg kagent.Message, emit func(protocol.TurnEvent) error) (*kagent.Task, error) {
+func (s *Service) sendWithPlacementRetry(ctx context.Context, sessionID string, ref kagent.AgentRef, msg kagent.Message, emit func(protocol.TurnEvent) error) (*kagent.Task, error) {
 	initial := s.SendRetryInitial
 	if initial <= 0 {
 		initial = defaultSendRetryInitial
@@ -503,19 +519,40 @@ func (s *Service) sendWithPlacementRetry(ctx context.Context, ref kagent.AgentRe
 	deadline := time.Now().Add(budget)
 	backoff := initial
 	emittedResuming := false
+	notAcceptedAttempts := 0
+	const maxNotAcceptedRetries = 3
 
 	for {
 		task, err := s.a2a.Send(ctx, ref, msg)
 		if err == nil {
 			return task, nil
 		}
-		if !errors.Is(err, kagent.ErrPlacementWait) && !errors.Is(err, kagent.ErrNotAccepted) {
+		isPlacement := errors.Is(err, kagent.ErrPlacementWait)
+		isNotAccepted := !isPlacement && errors.Is(err, kagent.ErrNotAccepted)
+		if !isPlacement && !isNotAccepted {
 			return nil, fmt.Errorf("bridge: send message: %w", err)
+		}
+		if isNotAccepted {
+			notAcceptedAttempts++
+			if sess, getErr := s.sessions.GetSession(ctx, sessionID); getErr == nil && sess != nil {
+				if sess.Gone() {
+					return nil, fmt.Errorf("%w: session %s", ErrSessionGone, sessionID)
+				}
+				if sess.Crashed() {
+					return nil, fmt.Errorf("%w: session %s crashed", ErrConflict, sessionID)
+				}
+				if sess.State == kagent.RuntimeReady {
+					return nil, fmt.Errorf("%w: session %s did not accept turn", ErrConflict, sessionID)
+				}
+			}
+			if notAcceptedAttempts > maxNotAcceptedRetries {
+				return nil, fmt.Errorf("%w: session %s did not accept turn", ErrConflict, sessionID)
+			}
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
-		if !emittedResuming {
+		if isPlacement && !emittedResuming {
 			if emitErr := emit(protocol.TurnEvent{
 				Type:   protocol.EventPhase,
 				Phase:  "resuming_actor",
@@ -572,25 +609,40 @@ func (s *Service) pollUntilTerminal(ctx context.Context, ref kagent.AgentRef, ta
 }
 
 // CancelTurn requests cancellation of the active (or specified) A2A task for a
-// session after verifying the session's agent is allowlisted.
+// session after verifying the session's agent is allowlisted and the task
+// belongs to the session.
 func (s *Service) CancelTurn(ctx context.Context, sessionID, taskID string) (protocol.ActionResponse, error) {
 	sess, agent, err := s.getAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
 
+	ref := kagent.AgentRef{
+		Namespace: agent.Namespace,
+		Name:      agent.Name,
+	}
+
 	taskID = strings.TrimSpace(taskID)
+	activeID := s.getActiveTask(sess.ID)
 	if taskID == "" {
-		taskID = s.getActiveTask(sess.ID)
+		taskID = activeID
+	} else if taskID != activeID {
+		existing, getErr := s.a2a.GetTask(ctx, ref, taskID)
+		if getErr != nil {
+			if errors.Is(getErr, kagent.ErrTaskNotFound) {
+				return protocol.ActionResponse{}, fmt.Errorf("%w: %w", ErrNotFound, getErr)
+			}
+			return protocol.ActionResponse{}, fmt.Errorf("bridge: verify task %s: %w", taskID, getErr)
+		}
+		if existing == nil || existing.ContextID != sessionContextID(sess) {
+			return protocol.ActionResponse{}, fmt.Errorf("%w: task %s does not belong to session %s", ErrNotFound, taskID, sess.ID)
+		}
 	}
 	if taskID == "" {
 		return protocol.ActionResponse{}, fmt.Errorf("%w: session %s", ErrNoActiveTurn, sess.ID)
 	}
 
-	task, err := s.a2a.CancelTask(ctx, kagent.AgentRef{
-		Namespace: agent.Namespace,
-		Name:      agent.Name,
-	}, taskID)
+	task, err := s.a2a.CancelTask(ctx, ref, taskID)
 	if err != nil {
 		if errors.Is(err, kagent.ErrTaskNotFound) {
 			return protocol.ActionResponse{}, fmt.Errorf("%w: %w", ErrNotFound, err)
@@ -614,6 +666,9 @@ func (s *Service) SuspendThread(ctx context.Context, sessionID, mode string) (pr
 	sess, agent, err := s.getAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
+	}
+	if sess.Gone() {
+		return protocol.ActionResponse{}, fmt.Errorf("%w: session %s", ErrSessionGone, sess.ID)
 	}
 	if s.ate == nil {
 		return protocol.ActionResponse{}, ErrAteUnavailable
@@ -645,6 +700,9 @@ func (s *Service) RevertThread(ctx context.Context, sessionID string) (protocol.
 	sess, agent, err := s.getAllowedSession(ctx, sessionID)
 	if err != nil {
 		return protocol.ActionResponse{}, err
+	}
+	if sess.Gone() {
+		return protocol.ActionResponse{}, fmt.Errorf("%w: session %s", ErrSessionGone, sess.ID)
 	}
 
 	reverted, err := s.sessions.RevertSession(ctx, sess.ID)
@@ -985,10 +1043,10 @@ type turnTracker struct {
 	emitErr error
 
 	artifactText map[string]string
-	sentText     map[string]int
+	emittedText  map[string]string
 
 	artifactThought map[string]string
-	sentThought     map[string]int
+	emittedThought  map[string]string
 
 	seenToolCalls   map[string]bool
 	seenToolResults map[string]bool
@@ -1002,9 +1060,9 @@ func newTurnTracker(taskID string, emit func(protocol.TurnEvent) error) *turnTra
 		taskID:          taskID,
 		emit:            emit,
 		artifactText:    make(map[string]string),
-		sentText:        make(map[string]int),
+		emittedText:     make(map[string]string),
 		artifactThought: make(map[string]string),
-		sentThought:     make(map[string]int),
+		emittedThought:  make(map[string]string),
 		seenToolCalls:   make(map[string]bool),
 		seenToolResults: make(map[string]bool),
 	}
@@ -1050,18 +1108,14 @@ func (t *turnTracker) applyArtifact(art *kagent.Artifact, appendParts bool) {
 	}
 	id := art.ArtifactID
 
-	textChunk := extractPlainText(art.Parts)
-	if textChunk != "" || !appendParts {
+	if textChunk := extractPlainText(art.Parts); textChunk != "" {
 		if appendParts {
 			t.artifactText[id] += textChunk
 		} else {
 			t.artifactText[id] = textChunk
 		}
-		full := t.artifactText[id]
-		sent := t.sentText[id]
-		if len(full) > sent {
-			delta := full[sent:]
-			t.sentText[id] = len(full)
+		if delta, next, ok := computeTextDelta(t.emittedText[id], t.artifactText[id]); ok {
+			t.emittedText[id] = next
 			t.send(protocol.TurnEvent{
 				Type:       protocol.EventText,
 				TaskID:     t.taskID,
@@ -1071,18 +1125,14 @@ func (t *turnTracker) applyArtifact(art *kagent.Artifact, appendParts bool) {
 		}
 	}
 
-	thoughtChunk := extractThoughtText(art.Parts)
-	if thoughtChunk != "" || !appendParts {
+	if thoughtChunk := extractThoughtText(art.Parts); thoughtChunk != "" {
 		if appendParts {
 			t.artifactThought[id] += thoughtChunk
 		} else {
 			t.artifactThought[id] = thoughtChunk
 		}
-		full := t.artifactThought[id]
-		sent := t.sentThought[id]
-		if len(full) > sent {
-			delta := full[sent:]
-			t.sentThought[id] = len(full)
+		if delta, next, ok := computeTextDelta(t.emittedThought[id], t.artifactThought[id]); ok {
+			t.emittedThought[id] = next
 			t.send(protocol.TurnEvent{
 				Type:       protocol.EventThought,
 				TaskID:     t.taskID,
@@ -1092,6 +1142,8 @@ func (t *turnTracker) applyArtifact(art *kagent.Artifact, appendParts bool) {
 		}
 	}
 
+	unnamedCallIdx := 0
+	unnamedRespIdx := 0
 	for _, p := range art.Parts {
 		pt, _ := p.Metadata[kagent.PartTypeKey].(string)
 		if pt != kagent.PartToolCall && pt != kagent.PartToolResponse {
@@ -1100,7 +1152,13 @@ func (t *turnTracker) applyArtifact(art *kagent.Artifact, appendParts bool) {
 		data, _ := p.Data.(map[string]any)
 		callID, _ := data["id"].(string)
 		if callID == "" {
-			callID = id
+			if pt == kagent.PartToolCall {
+				callID = fmt.Sprintf("%s#call-%d", id, unnamedCallIdx)
+				unnamedCallIdx++
+			} else {
+				callID = fmt.Sprintf("%s#call-%d", id, unnamedRespIdx)
+				unnamedRespIdx++
+			}
 		}
 		name, _ := data["name"].(string)
 
@@ -1138,6 +1196,32 @@ func (t *turnTracker) applyArtifact(art *kagent.Artifact, appendParts bool) {
 	}
 
 	t.applyUsageFromMetadata(art.Metadata)
+}
+
+// computeTextDelta returns the new UTF-8-safe suffix to emit when full extends
+// emitted. Non-prefix rewrites emit only the suffix after the longest common
+// rune prefix (never slicing inside a multi-byte UTF-8 sequence).
+func computeTextDelta(emitted, full string) (delta, next string, ok bool) {
+	if full == "" || full == emitted {
+		return "", emitted, false
+	}
+	if strings.HasPrefix(full, emitted) {
+		return full[len(emitted):], full, true
+	}
+	if strings.HasPrefix(emitted, full) {
+		return "", emitted, false
+	}
+	// Divergent non-append rewrite: emit after longest shared rune prefix.
+	eRunes := []rune(emitted)
+	fRunes := []rune(full)
+	common := 0
+	for common < len(eRunes) && common < len(fRunes) && eRunes[common] == fRunes[common] {
+		common++
+	}
+	if common >= len(fRunes) {
+		return "", emitted, false
+	}
+	return string(fRunes[common:]), full, true
 }
 
 func extractToolResult(data map[string]any) (output any, status string) {

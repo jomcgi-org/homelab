@@ -92,3 +92,33 @@ def test_application_hostnames(route_specs, namespace, predicate):
     )
     validations = route_specs["ValidatingAdmissionPolicy"]["validations"]
     assert expected in {" ".join(v["expression"].split()) for v in validations}
+
+
+def test_t3_ate_admission_policies_enforced():
+    docs = [
+        d
+        for d in yaml.safe_load_all(
+            Path(__file__).with_name("policies.yaml").read_text()
+        )
+        if d is not None
+    ]
+    by_name: dict[str, dict[str, dict]] = {}
+    for doc in docs:
+        by_name.setdefault(doc["metadata"]["name"], {})[doc["kind"]] = doc["spec"]
+
+    route_exprs = {
+        " ".join(v["expression"].split())
+        for v in by_name["factory-edge-routes"]["ValidatingAdmissionPolicy"][
+            "validations"
+        ]
+    }
+    assert "request.namespace != 't3-ate'" in route_exprs
+    assert any("b.namespace != 't3-ate'" in e for e in route_exprs)
+
+    for policy_name in ("factory-t3-ate-socket", "factory-t3-ate-bridge-owners"):
+        specs = by_name[policy_name]
+        assert specs["ValidatingAdmissionPolicy"]["failurePolicy"] == "Fail"
+        assert specs["ValidatingAdmissionPolicyBinding"]["validationActions"] == [
+            "Deny"
+        ]
+        assert specs["ValidatingAdmissionPolicyBinding"]["policyName"] == policy_name

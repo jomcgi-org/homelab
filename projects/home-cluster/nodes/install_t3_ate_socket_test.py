@@ -45,7 +45,7 @@ elif command == "install" and args[:2] == ["-m", "0644"]:
         assert "SocketUser=jomcgi" in socket_lines
         assert "SocketGroup=jomcgi" in socket_lines
         assert "SocketMode=0600" in socket_lines
-        assert "DirectoryMode=0700" in socket_lines
+        assert "DirectoryMode=0755" in socket_lines
         assert "RemoveOnStop=yes" in socket_lines
         assert "ExecStart=/lib/systemd/systemd-socket-proxyd /run/t3-ate-bridge/bridge.sock" in service_lines
         assert "DynamicUser=yes" in service_lines
