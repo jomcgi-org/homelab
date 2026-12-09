@@ -12,8 +12,10 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
+	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
+	"github.com/jomcgi/homelab/projects/factory/connector/store"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -290,5 +292,64 @@ func TestSharedGuardProbeRequiresClearQueueBeforeDispatch(t *testing.T) {
 	err := sharedGuardProbe(context.Background(), "shared", "https://receiver.example", strings.Repeat("a", 40), nil, nil, nil, func(context.Context) error { return pending }, nil, nil, nil, nil)
 	if !errors.Is(err, pending) {
 		t.Fatalf("probe with pending cleanup returned %v", err)
+	}
+}
+
+type guardCaller struct{ kagent.CallerIdentity }
+
+func (c *guardCaller) Pin(ctx context.Context) (context.Context, kagent.CallerIdentity, error) {
+	return ctx, c.CallerIdentity, nil
+}
+
+func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	defer st.WriterDB.Close()
+	caller := &guardCaller{kagent.CallerIdentity{Issuer: "issuer", ServiceAccountUID: "original", Authority: "authority", A2AEndpoint: "a2a", GRPCTarget: "grpc"}}
+	m := metrics.New(nil)
+	engine := dispatch.New(dispatch.Config{Caller: caller, Holder: "test"}, st, nil, nil, nil, nil, m, slog.Default())
+	if ok, err := engine.Acquire(ctx); !ok || err != nil {
+		t.Fatalf("acquire writer: %v", err)
+	}
+	defer engine.Release()
+	const request = "guard-old"
+	if err := engine.TrackGuardSession(ctx, request, kagent.AgentRef{Namespace: "factory-r-homelab", Name: "shared"}, "old-session", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetGuardRef(ctx, request, strings.Repeat("c", 40), strings.Repeat("d", 40)); err != nil {
+		t.Fatal(err)
+	}
+	caller.ServiceAccountUID = "replacement"
+	p := &deletingGuardProbe{checking: make(chan struct{}), confirm: make(chan struct{})}
+	close(p.confirm)
+	m.GuardProbeFailed.Set(1)
+	begin := func(context.Context, string) error { return nil }
+	var polls int
+	run, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	after := func(time.Duration) <-chan time.Time {
+		polls++
+		switch polls {
+		case 1:
+			if p.branch != "" || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+				t.Fatal("replacement dispatched or cleared alert before retired cleanup")
+			}
+			if _, err := st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='confirmed session and ref absent' WHERE request_id=$1", request); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			cancel()
+		}
+		return time.After(0)
+	}
+	watchGuardRollouts(run, slog.Default(), p, begin, m.GuardProbeFailed, after, func(ctx context.Context, revision string) error {
+		return sharedGuardProbe(ctx, "shared", "https://receiver.example", revision, p, p, p, engine.CheckGuardCleanup, engine.TrackGuardSession, engine.SetGuardRef, begin, m.GuardProbeFailed)
+	})
+	if polls != 2 || !p.cleaned || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+		t.Fatalf("replacement rollout failed after reconciliation: polls=%d cleaned=%t failed=%v", polls, p.cleaned, testutil.ToFloat64(m.GuardProbeFailed))
 	}
 }
