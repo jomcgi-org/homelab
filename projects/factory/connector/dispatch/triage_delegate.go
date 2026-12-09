@@ -15,7 +15,7 @@ import (
 
 // triageDelegateLimit bounds delegate actions in one run; free coding slots
 // bound them again at apply time (triage.md "Allowlist").
-const triageDelegateLimit = 4
+const triageDelegateLimit = 16
 
 type pendingDelegate struct {
 	ID           int64

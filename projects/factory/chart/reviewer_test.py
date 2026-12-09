@@ -100,21 +100,12 @@ def _helm_args(
         "agents.codex.autoscaling.enabled=false",
         "--set",
         "agents.reviewer.autoscaling.enabled=false",
-        # The deploy values run Claude for planner and reviewer; these tests
-        # start from the Codex+mandoline reviewer fixture and turn Claude on
-        # where they test it.
+        # The deploy values run the scheduled planner (HOME-40); planner_test.py
+        # covers it.
         "--set",
         "planner.enabled=false",
         "--set",
-        "agents.reviewer.harness=codex",
-        "--set",
-        "agents.reviewer.model=gpt-6.2-sol",
-        "--set",
-        "reviewer.harnessImage=ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:ac5a99cffb03813a7f359aa743772b1bcfe78af7a9cbbc88e60ec7c2511bf74c",
-        "--set",
         "broker.claude.enabled=false",
-        "--set-json",
-        "broker.claude.shedOnWarningAtespaces=[]",
         "--set",
         "discord.explorer.enabled=false",
         "--set",
@@ -958,20 +949,11 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
 
 
 def test_only_the_review_harness_takes_the_workload_image() -> None:
-    # Deploy values select the private Claude+mandoline image (HOME-1460): a
+    # Deploy values select the private reviewer image (HOME-1460): a
     # digest pin, so only the review Harness changes.
-    deploy = yaml.safe_load(_DEPLOY.read_text())
-    reviewer_agent = deploy["agents"]["reviewer"]
-    assert reviewer_agent["harness"] == "claude"
-    model = reviewer_agent["model"]
-    assert (
-        model
-        in deploy["broker"]["claude"]["modelAllowlist"][f"actor/{_REVIEW_NS}/session-*"]
-    )
-    assert _REVIEW_NS in deploy["broker"]["claude"]["shedOnWarningAtespaces"]
-    deployed = deploy["reviewer"]["harnessImage"]
+    deployed = yaml.safe_load(_DEPLOY.read_text())["reviewer"]["harnessImage"]
     assert re.fullmatch(
-        r"ghcr\.io/jomcgi/homelab/projects/factory/harness/claude@sha256:[0-9a-f]{64}",
+        r"ghcr\.io/jomcgi/homelab/projects/factory/reviewer/harness@sha256:[0-9a-f]{64}",
         deployed,
     )
     empty = [

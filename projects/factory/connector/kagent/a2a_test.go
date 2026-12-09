@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -561,4 +562,60 @@ func TestServedPromptRevision(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPinPromptSessionDeletedRequestID(t *testing.T) {
+	agent := AgentRef{Namespace: "factory", Name: "coder"}
+	deletedErr := fmt.Errorf("%w: rpc error: code = FailedPrecondition desc = request_id belongs to a deleted Session", ErrSessionUnrecoverable)
+	otherErr := fmt.Errorf("%w: rpc error: code = FailedPrecondition desc = runtime Actor is missing", ErrSessionUnrecoverable)
+	reader := PromptSessionReader{
+		PromptRevision: func(context.Context, AgentRef, string) (string, error) { return "rev-1", nil },
+		GetSession:     func(context.Context, string) (*Session, error) { return nil, deletedErr },
+	}
+
+	t.Run("deleted request_id error", func(t *testing.T) {
+		_, err := PinPromptSession(context.Background(), reader, agent, "msg-1", "", "prompt", func(context.Context, AgentRef, string) (*Session, error) {
+			return nil, deletedErr
+		})
+		if !errors.Is(err, ErrCreatedSessionDeleted) || !errors.Is(err, ErrSessionUnrecoverable) {
+			t.Fatalf("err = %v, want ErrCreatedSessionDeleted wrapping ErrSessionUnrecoverable", err)
+		}
+	})
+
+	t.Run("other unrecoverable error", func(t *testing.T) {
+		_, err := PinPromptSession(context.Background(), reader, agent, "msg-1", "", "prompt", func(context.Context, AgentRef, string) (*Session, error) {
+			return nil, otherErr
+		})
+		if err == nil || errors.Is(err, ErrCreatedSessionDeleted) || !errors.Is(err, ErrSessionUnrecoverable) {
+			t.Fatalf("err = %v, want non-deleted ErrSessionUnrecoverable", err)
+		}
+	})
+
+	t.Run("created session deleted state", func(t *testing.T) {
+		_, err := PinPromptSession(context.Background(), reader, agent, "msg-1", "", "prompt", func(context.Context, AgentRef, string) (*Session, error) {
+			return &Session{ID: "s1", ContextID: "s1", AgentNamespace: agent.Namespace, AgentName: agent.Name, PreparedRevision: "rev-1", State: RuntimeDeleted}, nil
+		})
+		if !errors.Is(err, ErrCreatedSessionDeleted) {
+			t.Fatalf("err = %v, want ErrCreatedSessionDeleted", err)
+		}
+	})
+
+	t.Run("created session deleting state", func(t *testing.T) {
+		_, err := PinPromptSession(context.Background(), reader, agent, "msg-1", "", "prompt", func(context.Context, AgentRef, string) (*Session, error) {
+			return &Session{ID: "s1", ContextID: "s1", AgentNamespace: agent.Namespace, AgentName: agent.Name, PreparedRevision: "rev-1", State: RuntimeDeleting}, nil
+		})
+		if err == nil || errors.Is(err, ErrCreatedSessionDeleted) {
+			t.Fatalf("err = %v, want non-ErrCreatedSessionDeleted error", err)
+		}
+	})
+
+	t.Run("existing session unrecoverable", func(t *testing.T) {
+		_, err := PinPromptSession(context.Background(), reader, agent, "msg-1", "existing-ctx", "prompt", func(context.Context, AgentRef, string) (*Session, error) {
+			t.Fatal("create called for existing session")
+			return nil, nil
+		})
+		if err == nil || errors.Is(err, ErrCreatedSessionDeleted) || !errors.Is(err, ErrSessionUnrecoverable) {
+			t.Fatalf("err = %v, want non-deleted ErrSessionUnrecoverable", err)
+		}
+	})
 }

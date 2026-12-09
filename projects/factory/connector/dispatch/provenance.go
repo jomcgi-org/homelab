@@ -167,12 +167,22 @@ func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.
 		case a.Kind == "continuation" && a.ContextID != "":
 			// A matching Agent revision cannot establish the old checkout SHA.
 			return "", errLegacyRuntime
-		case !r.Connector() && wi.SessionID == "":
-			if err := e.beginAdmissionRead(ctx, r, "provenance-base", b.repo()+"/"+b.BaseBranch); err != nil {
-				return "", err
+		case wi.SessionID == "":
+			fallback := !r.Connector()
+			if !fallback {
+				pr, prErr := e.st.PullRequestFor(ctx, wi.ID)
+				if prErr != nil {
+					return "", prErr
+				}
+				fallback = pr == nil
 			}
-			base, err = gh.BranchHead(ctx, b.repo(), b.BaseBranch)
-			analysisMain = base
+			if fallback {
+				if err := e.beginAdmissionRead(ctx, r, "provenance-base", b.repo()+"/"+b.BaseBranch); err != nil {
+					return "", err
+				}
+				base, err = gh.BranchHead(ctx, b.repo(), b.BaseBranch)
+				analysisMain = base
+			}
 		}
 	}
 	if err != nil {
@@ -291,7 +301,7 @@ func (e *Engine) replaceRuntimeAttempt(ctx context.Context, r *store.Run, wi *st
 	if err != nil {
 		return err
 	}
-	if errors.Is(cause, kagent.ErrCreatedRevisionMismatch) {
+	if errors.Is(cause, kagent.ErrCreatedRevisionMismatch) || errors.Is(cause, kagent.ErrCreatedSessionDeleted) {
 		return nil
 	} // Retry the replacement on the next poll.
 	return e.issue(ctx, r, wi, b, next)

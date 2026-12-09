@@ -2029,7 +2029,7 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	if errors.Is(err, errLegacyRuntime) {
 		return e.recoverHeld(ctx, r, wi, a, recoveryLifecycle)
 	}
-	if errors.Is(err, errRuntimeChanged) || errors.Is(err, kagent.ErrCreatedRevisionMismatch) {
+	if errors.Is(err, errRuntimeChanged) || errors.Is(err, kagent.ErrCreatedRevisionMismatch) || errors.Is(err, kagent.ErrCreatedSessionDeleted) {
 		return e.replaceRuntimeAttempt(ctx, r, wi, b, a, err)
 	}
 	if err != nil {

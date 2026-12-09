@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/planner"
 )
@@ -255,16 +257,16 @@ func TestTriageDelegateBoundBySlots(t *testing.T) {
 	}
 }
 
-// TestTriageDelegateRecordsPending covers the record step: at most four
-// delegate actions in one run wait for the apply step, and the rest are
-// refused.
+// TestTriageDelegateRecordsPending covers the record step: at most
+// TriageDelegateLimit delegate actions in one run wait for the apply step, and
+// the rest are refused.
 func TestTriageDelegateRecordsPending(t *testing.T) {
 	v := plannerRuntimeEnv(t)
 	v.e.Release()
 	v.cfg.PlannerSchedules[0].Actions = []string{"delegate"}
 	v.e = v.engine("offline")
 	var actions []string
-	for n := int64(1); n <= 5; n++ {
+	for n := int64(1); n <= dispatch.TriageDelegateLimit+1; n++ {
 		v.its.issues[n] = &itsaplan.Issue{ID: n, Identifier: fmt.Sprintf("HOME-%d", n), ColumnID: 1}
 		actions = append(actions, fmt.Sprintf(`{"op":"delegate","args":{},"target":"HOME-%d","reason":"ready"}`, n))
 	}
@@ -292,8 +294,9 @@ func TestTriageDelegateRecordsPending(t *testing.T) {
 		}
 		results = append(results, r)
 	}
-	if strings.Join(results, " ") != "pending pending pending pending refused" {
-		t.Fatalf("results = %v", results)
+	want := append(slices.Repeat([]string{"pending"}, dispatch.TriageDelegateLimit), "refused")
+	if !slices.Equal(results, want) {
+		t.Fatalf("results = %v, want %v", results, want)
 	}
 }
 

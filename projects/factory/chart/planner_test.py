@@ -68,8 +68,8 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         "kagent",
         "-f",
         str(_DEPLOY),
-        # The deploy values run Claude for planner and reviewer; these tests
-        # start from the chart's Codex defaults and turn Claude on where needed.
+        # Start from the chart's default Codex fixture and turn Claude on where
+        # needed.
         "--set",
         "agents.planner.harness=codex",
         "--set",
@@ -721,27 +721,22 @@ def test_workers_ai_opt_in_gives_only_the_planner_the_route(on: list[dict]) -> N
 
 
 def test_deployed_planner_runs_the_mandoline_image() -> None:
-    # The deploy values run the scheduled planner and memory auditor on the
-    # Claude+mandoline harness image and allowlist both session actors on the
-    # broker's Claude relay.
+    # HOME-1460: the deploy values run the scheduled planner and memory auditor
+    # on the private Codex+mandoline harness image.
     deploy = yaml.safe_load(_DEPLOY.read_text())
     planner_cfg = deploy["agents"]["planner"]
-    assert planner_cfg["harness"] == "claude"
+    assert planner_cfg["harness"] == "codex"
     model = planner_cfg["model"]
     deployed = deploy["planner"]["harnessImage"]
     assert deployed.startswith(
-        "ghcr.io/jomcgi/homelab/projects/factory/harness/claude@sha256:"
+        "ghcr.io/jomcgi/homelab/projects/factory/harness/codex@sha256:"
     )
-    allowlist = deploy["broker"]["claude"]["modelAllowlist"]
-    for ns in (_NS, "factory-memory-audit"):
-        assert model in allowlist[f"actor/{ns}/session-*"]
     memory_audit = {
         "memory-audit": deploy["connector"]["plannerAgents"]["memory-audit"]
     }
     docs = _helm(
         f"agents.planner.harness={planner_cfg['harness']}",
         f"agents.planner.model={model}",
-        "broker.claude.enabled=true",
         f"planner.harnessImage={deployed}",
         "connector.plannerAgents=" + json.dumps(memory_audit),
     )
@@ -752,7 +747,7 @@ def test_deployed_planner_runs_the_mandoline_image() -> None:
             if d["kind"] == "Harness" and d["metadata"]["namespace"] == ns
         ]
         assert harness["spec"]["workload"] == {"image": deployed}
-        assert harness["spec"]["claude"] == {}
+        assert harness["spec"]["codex"] == {}
     [agent] = [
         d for d in docs if d["kind"] == "Agent" and d["metadata"]["namespace"] == _NS
     ]
