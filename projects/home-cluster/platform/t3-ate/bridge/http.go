@@ -57,8 +57,8 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 	mux := http.NewServeMux()
 	registerHealthRoutes(mux)
 
-	mux.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, svc.Agents())
+	mux.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, svc.AgentsWithContext(r.Context()))
 	})
 
 	mux.HandleFunc("GET /v1/threads", func(w http.ResponseWriter, r *http.Request) {

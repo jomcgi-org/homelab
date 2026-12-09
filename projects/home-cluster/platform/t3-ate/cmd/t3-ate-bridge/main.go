@@ -124,6 +124,25 @@ func run(args []string, logger *slog.Logger) error {
 		return err
 	}
 
+	if cfg.DiscoverAllAgents {
+		if opts.kubeTokenFile == "" {
+			logger.Warn("discoverAllAgents configured but --kube-token-file is empty; dynamic cluster kagent agent discovery disabled")
+		} else {
+			discoverer, derr := bridge.NewKubeAgentDiscoverer(bridge.KubeAgentDiscovererConfig{
+				APIServerURL:    opts.kubeAPIURL,
+				CallerTokenFile: opts.kubeTokenFile,
+				CAFile:          opts.kubeCAFile,
+			})
+			if derr != nil {
+				return fmt.Errorf("init kube agent discoverer: %w", derr)
+			}
+			svc.SetAgentDiscoverer(discoverer)
+			logger.Info("enabled dynamic cluster kagent agent discovery",
+				"excludeNamespaces", cfg.ExcludeNamespaces,
+				"excludeAgents", cfg.ExcludeAgents)
+		}
+	}
+
 	if len(cfg.DelegatedIdentities) > 0 {
 		if opts.kubeTokenFile == "" {
 			logger.Warn("delegatedIdentities configured but --kube-token-file is empty; delegated factory kagent sessions disabled",

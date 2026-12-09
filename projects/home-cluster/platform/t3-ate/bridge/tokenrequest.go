@@ -59,15 +59,58 @@ type TokenRequestMinter struct {
 	cache map[string]cachedMintedToken
 }
 
-// NewTokenRequestMinter builds a validated TokenRequestMinter.
-func NewTokenRequestMinter(cfg TokenRequestConfig) (*TokenRequestMinter, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(cfg.APIServerURL), "/")
+func normalizeKubeAPIURL(raw string) (string, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if baseURL == "" {
 		baseURL = defaultKubeAPIURL
 	}
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-		return nil, fmt.Errorf("bridge: invalid kube api url %q", baseURL)
+		return "", fmt.Errorf("bridge: invalid kube api url %q", baseURL)
+	}
+	return baseURL, nil
+}
+
+func newKubeHTTPClient(caFile string, timeout time.Duration) (*http.Client, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caPath := strings.TrimSpace(caFile); caPath != "" {
+		caPEM, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("bridge: read kube ca file %q: %w", caPath, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, fmt.Errorf("bridge: parse kube ca bundle %q: no valid certificates", caPath)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: tlsCfg,
+			MaxIdleConns:    8,
+			IdleConnTimeout: 60 * time.Second,
+		},
+	}, nil
+}
+
+func readKubeCallerToken(path string) (string, error) {
+	rawCaller, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("bridge: read kube caller token: %w", err)
+	}
+	callerToken := strings.TrimSpace(string(rawCaller))
+	if callerToken == "" {
+		return "", fmt.Errorf("bridge: kube caller token file is empty")
+	}
+	return callerToken, nil
+}
+
+// NewTokenRequestMinter builds a validated TokenRequestMinter.
+func NewTokenRequestMinter(cfg TokenRequestConfig) (*TokenRequestMinter, error) {
+	baseURL, err := normalizeKubeAPIURL(cfg.APIServerURL)
+	if err != nil {
+		return nil, err
 	}
 
 	callerTokenFile := strings.TrimSpace(cfg.CallerTokenFile)
@@ -91,25 +134,9 @@ func NewTokenRequestMinter(cfg TokenRequestConfig) (*TokenRequestMinter, error) 
 
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-		if caPath := strings.TrimSpace(cfg.CAFile); caPath != "" {
-			caPEM, err := os.ReadFile(caPath)
-			if err != nil {
-				return nil, fmt.Errorf("bridge: read kube ca file %q: %w", caPath, err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(caPEM) {
-				return nil, fmt.Errorf("bridge: parse kube ca bundle %q: no valid certificates", caPath)
-			}
-			tlsCfg.RootCAs = pool
-		}
-		httpClient = &http.Client{
-			Timeout: defaultTokenRequestTimeout,
-			Transport: &http.Transport{
-				TLSClientConfig: tlsCfg,
-				MaxIdleConns:    8,
-				IdleConnTimeout: 60 * time.Second,
-			},
+		httpClient, err = newKubeHTTPClient(cfg.CAFile, defaultTokenRequestTimeout)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -182,13 +209,9 @@ func (m *TokenRequestMinter) MintToken(ctx context.Context, namespace, serviceAc
 	}
 	m.mu.Unlock()
 
-	rawCaller, err := os.ReadFile(m.callerTokenFile)
+	callerToken, err := readKubeCallerToken(m.callerTokenFile)
 	if err != nil {
-		return "", fmt.Errorf("bridge: read kube caller token: %w", err)
-	}
-	callerToken := strings.TrimSpace(string(rawCaller))
-	if callerToken == "" {
-		return "", fmt.Errorf("bridge: kube caller token file is empty")
+		return "", err
 	}
 
 	payload, err := json.Marshal(tokenRequestBody{

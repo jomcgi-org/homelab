@@ -97,17 +97,20 @@ const (
 	defaultPollInterval     = 1 * time.Second
 	defaultSteerCancelWait  = 30 * time.Second
 	maxPaginationPages      = 100
+	maxListConcurrency      = 8
 	bridgeOwnerName         = "t3-ate"
 )
 
 // Service implements the core bridge domain operations over kagent and ate.
 type Service struct {
-	cfg      Config
-	agents   map[string]protocol.AgentDescriptor
-	sessions SessionStore
-	a2a      A2AClient
-	ate      AteController
-	logger   *slog.Logger
+	cfg               Config
+	agents            map[string]protocol.AgentDescriptor
+	excludeNamespaces map[string]struct{}
+	excludeAgents     map[string]struct{}
+	sessions          SessionStore
+	a2a               A2AClient
+	ate               AteController
+	logger            *slog.Logger
 
 	// Tunable retry/polling timings (populated with defaults by NewService).
 	SendRetryInitial time.Duration
@@ -116,10 +119,12 @@ type Service struct {
 	PollInterval     time.Duration
 	SteerCancelWait  time.Duration
 
-	mu            sync.Mutex
-	activeTasks   map[string]string // sessionID -> active taskID
-	delegated     []sessionOwner
-	sessionOwners map[string]string // sessionID -> owner key
+	mu             sync.Mutex
+	activeTasks    map[string]string // sessionID -> active taskID
+	delegated      []sessionOwner
+	sessionOwners  map[string]string // sessionID -> owner key
+	discoverer     AgentDiscoverer
+	lastDiscovered []protocol.AgentDescriptor
 }
 
 // NewService constructs a validated Service. ateCtl may be nil when the bridge
@@ -139,10 +144,26 @@ func NewService(cfg Config, sessions SessionStore, a2a A2AClient, ateCtl AteCont
 	}
 
 	agentMap := make(map[string]protocol.AgentDescriptor, len(cfg.Agents))
-	agentsCopy := make([]protocol.AgentDescriptor, len(cfg.Agents))
-	copy(agentsCopy, cfg.Agents)
+	agentsCopy := cloneAgentDescriptors(cfg.Agents)
+	if agentsCopy == nil {
+		agentsCopy = []protocol.AgentDescriptor{}
+	}
 	for _, a := range agentsCopy {
 		agentMap[a.ID] = a
+	}
+
+	exNS := make(map[string]struct{}, len(cfg.ExcludeNamespaces))
+	exNSCopy := make([]string, len(cfg.ExcludeNamespaces))
+	copy(exNSCopy, cfg.ExcludeNamespaces)
+	for _, ns := range exNSCopy {
+		exNS[ns] = struct{}{}
+	}
+
+	exAgents := make(map[string]struct{}, len(cfg.ExcludeAgents))
+	exAgentsCopy := make([]string, len(cfg.ExcludeAgents))
+	copy(exAgentsCopy, cfg.ExcludeAgents)
+	for _, aid := range exAgentsCopy {
+		exAgents[aid] = struct{}{}
 	}
 
 	monCopy := make([]string, len(cfg.MonitorAtespaces))
@@ -154,23 +175,38 @@ func NewService(cfg Config, sessions SessionStore, a2a A2AClient, ateCtl AteCont
 	return &Service{
 		cfg: Config{
 			DefaultAgentID:      cfg.DefaultAgentID,
+			DiscoverAllAgents:   cfg.DiscoverAllAgents,
+			ExcludeNamespaces:   exNSCopy,
+			ExcludeAgents:       exAgentsCopy,
 			Agents:              agentsCopy,
 			MonitorAtespaces:    monCopy,
 			DelegatedIdentities: delegCopy,
 		},
-		agents:           agentMap,
-		sessions:         sessions,
-		a2a:              a2a,
-		ate:              ateCtl,
-		logger:           logger,
-		SendRetryInitial: defaultSendRetryInitial,
-		SendRetryMax:     defaultSendRetryMax,
-		SendRetryBudget:  defaultSendRetryBudget,
-		PollInterval:     defaultPollInterval,
-		SteerCancelWait:  defaultSteerCancelWait,
-		activeTasks:      make(map[string]string),
-		sessionOwners:    make(map[string]string),
+		agents:            agentMap,
+		excludeNamespaces: exNS,
+		excludeAgents:     exAgents,
+		sessions:          sessions,
+		a2a:               a2a,
+		ate:               ateCtl,
+		logger:            logger,
+		SendRetryInitial:  defaultSendRetryInitial,
+		SendRetryMax:      defaultSendRetryMax,
+		SendRetryBudget:   defaultSendRetryBudget,
+		PollInterval:      defaultPollInterval,
+		SteerCancelWait:   defaultSteerCancelWait,
+		activeTasks:       make(map[string]string),
+		sessionOwners:     make(map[string]string),
 	}, nil
+}
+
+// SetAgentDiscoverer attaches a dynamic cluster AgentDiscoverer so the service
+// enumerates all live kagent Agents (merged with any static cfg.Agents
+// metadata overrides). Passing nil disables dynamic discovery.
+func (s *Service) SetAgentDiscoverer(d AgentDiscoverer) {
+	s.mu.Lock()
+	s.discoverer = d
+	s.lastDiscovered = nil
+	s.mu.Unlock()
 }
 
 // AddDelegatedClient registers a delegated factory caller identity so the bridge
@@ -185,16 +221,29 @@ func (s *Service) AddDelegatedClient(dc DelegatedClient) error {
 	}
 	var allowed map[string]struct{}
 	if len(dc.AgentIDs) > 0 {
-		allowed = make(map[string]struct{}, len(dc.AgentIDs))
+		wildcard := false
+		parsed := make(map[string]struct{}, len(dc.AgentIDs))
 		for _, aid := range dc.AgentIDs {
 			aid = strings.TrimSpace(aid)
 			if aid == "" {
 				continue
 			}
-			if _, ok := s.agents[aid]; !ok {
-				return fmt.Errorf("bridge: delegated client %q: agent %q not in allowlist", owner, aid)
+			if aid == WildcardAgentID {
+				wildcard = true
+				continue
 			}
-			allowed[aid] = struct{}{}
+			if _, _, err := protocol.ParseAgentID(aid); err != nil {
+				return fmt.Errorf("bridge: delegated client %q: invalid agent %q: %w", owner, aid, err)
+			}
+			if !s.cfg.DiscoverAllAgents {
+				if _, ok := s.agents[aid]; !ok {
+					return fmt.Errorf("bridge: delegated client %q: agent %q not in allowlist", owner, aid)
+				}
+			}
+			parsed[aid] = struct{}{}
+		}
+		if !wildcard && len(parsed) > 0 {
+			allowed = parsed
 		}
 	}
 
@@ -235,13 +284,152 @@ func (s *Service) delegatedOwnersSnapshot() []sessionOwner {
 	return out
 }
 
-// Agents returns the allowlisted kagent Agents and default agent ID.
+func (s *Service) isExcluded(agent protocol.AgentDescriptor) bool {
+	if _, ok := s.excludeNamespaces[agent.Namespace]; ok {
+		return true
+	}
+	if _, ok := s.excludeAgents[agent.ID]; ok {
+		return true
+	}
+	return false
+}
+
+// currentCatalog returns the active Agent catalog (static allowlist, or merged
+// static overrides + dynamically discovered cluster kagent Agents), an ID
+// lookup map, and the effective default agent ID.
+func (s *Service) currentCatalog(ctx context.Context) ([]protocol.AgentDescriptor, map[string]protocol.AgentDescriptor, string) {
+	s.mu.Lock()
+	disc := s.discoverer
+	s.mu.Unlock()
+
+	if disc == nil {
+		out := cloneAgentDescriptors(s.cfg.Agents)
+		if out == nil {
+			out = []protocol.AgentDescriptor{}
+		}
+		return out, s.agents, s.cfg.DefaultAgentID
+	}
+
+	discovered, err := disc.ListAgents(ctx)
+	if err != nil {
+		s.logger.Warn("failed to discover cluster kagent agents; falling back to cached catalog", "error", err)
+		s.mu.Lock()
+		discovered = cloneAgentDescriptors(s.lastDiscovered)
+		s.mu.Unlock()
+	} else {
+		s.mu.Lock()
+		s.lastDiscovered = cloneAgentDescriptors(discovered)
+		s.mu.Unlock()
+	}
+
+	discByID := make(map[string]protocol.AgentDescriptor, len(discovered))
+	for _, a := range discovered {
+		if s.isExcluded(a) {
+			continue
+		}
+		discByID[a.ID] = a
+	}
+
+	merged := make([]protocol.AgentDescriptor, 0, len(s.cfg.Agents)+len(discByID))
+	byID := make(map[string]protocol.AgentDescriptor, len(s.cfg.Agents)+len(discByID))
+
+	// Static configured agents come first (preserving operator ordering and
+	// optional displayName/egressSummary/repoPatterns overrides), inheriting any
+	// missing native CRD fields (description, harness) from live discovery.
+	for _, static := range s.cfg.Agents {
+		if s.isExcluded(static) {
+			continue
+		}
+		entry := static
+		if len(static.RepoPatterns) > 0 {
+			entry.RepoPatterns = append([]string(nil), static.RepoPatterns...)
+		}
+		if live, ok := discByID[entry.ID]; ok {
+			if entry.Description == "" {
+				entry.Description = live.Description
+			}
+			if entry.Harness == "" {
+				entry.Harness = live.Harness
+			}
+		}
+		merged = append(merged, entry)
+		byID[entry.ID] = entry
+	}
+
+	// Append all remaining dynamically discovered agents sorted by ID.
+	extra := make([]protocol.AgentDescriptor, 0, len(discByID))
+	for id, live := range discByID {
+		if _, exists := byID[id]; exists {
+			continue
+		}
+		extra = append(extra, live)
+	}
+	sort.Slice(extra, func(i, j int) bool {
+		return extra[i].ID < extra[j].ID
+	})
+	for _, a := range extra {
+		merged = append(merged, a)
+		byID[a.ID] = a
+	}
+
+	defaultID := s.cfg.DefaultAgentID
+	if defaultID != "" {
+		if _, ok := byID[defaultID]; !ok && len(merged) > 0 {
+			defaultID = merged[0].ID
+		}
+	} else if len(merged) > 0 {
+		defaultID = merged[0].ID
+	}
+
+	return merged, byID, defaultID
+}
+
+func (s *Service) allowedAtespaces(ctx context.Context) []string {
+	agents, _, _ := s.currentCatalog(ctx)
+	seen := make(map[string]struct{}, len(agents)+len(s.cfg.MonitorAtespaces))
+	out := make([]string, 0, len(agents)+len(s.cfg.MonitorAtespaces))
+	for _, a := range agents {
+		if a.Atespace == "" {
+			continue
+		}
+		if _, ok := seen[a.Atespace]; !ok {
+			seen[a.Atespace] = struct{}{}
+			out = append(out, a.Atespace)
+		}
+	}
+	for _, ns := range s.cfg.MonitorAtespaces {
+		if ns == "" {
+			continue
+		}
+		if _, ok := seen[ns]; !ok {
+			seen[ns] = struct{}{}
+			out = append(out, ns)
+		}
+	}
+	return out
+}
+
+func (s *Service) atespaceAllowed(ctx context.Context, atespace string) bool {
+	for _, ns := range s.allowedAtespaces(ctx) {
+		if ns == atespace {
+			return true
+		}
+	}
+	return false
+}
+
+// Agents returns the available kagent Agents and default agent ID.
 func (s *Service) Agents() protocol.AgentsResponse {
-	out := make([]protocol.AgentDescriptor, len(s.cfg.Agents))
-	copy(out, s.cfg.Agents)
+	return s.AgentsWithContext(context.Background())
+}
+
+// AgentsWithContext returns the available kagent Agents (including dynamically
+// discovered cluster Agents when configured) and default agent ID.
+func (s *Service) AgentsWithContext(ctx context.Context) protocol.AgentsResponse {
+	agents, _, defaultID := s.currentCatalog(ctx)
 	return protocol.AgentsResponse{
-		DefaultAgentID: s.cfg.DefaultAgentID,
-		Agents:         out,
+		DefaultAgentID: defaultID,
+		Agents:         agents,
 	}
 }
 
@@ -255,50 +443,94 @@ func (s *Service) ListThreads(ctx context.Context, agentFilter string) (protocol
 // ListThreadsWithOptions lists bridge-owned sessions and, when includeDelegated
 // is true, also lists sessions owned by configured delegated factory identities.
 func (s *Service) ListThreadsWithOptions(ctx context.Context, agentFilter string, includeDelegated bool) (protocol.ThreadsResponse, error) {
+	agents, byID, _ := s.currentCatalog(ctx)
+
 	var targets []protocol.AgentDescriptor
 	if filter := strings.TrimSpace(agentFilter); filter != "" {
-		a, ok := s.agents[filter]
+		a, ok := byID[filter]
 		if !ok {
 			return protocol.ThreadsResponse{}, fmt.Errorf("%w: %s", ErrAgentNotAllowed, filter)
 		}
 		targets = []protocol.AgentDescriptor{a}
 	} else {
-		targets = s.cfg.Agents
+		targets = agents
 	}
 
-	threads := make([]protocol.ThreadSummary, 0)
-	seenSessions := make(map[string]struct{})
+	type listJob struct {
+		owner   sessionOwner
+		agent   protocol.AgentDescriptor
+		primary bool
+	}
+	type listResult struct {
+		threads []protocol.ThreadSummary
+		err     error
+	}
+
 	primary := s.primaryOwner()
+	jobs := make([]listJob, 0, len(targets))
 	for _, agent := range targets {
-		listed, err := s.listOwnerAgentSessions(ctx, primary, agent)
-		if err != nil {
-			return protocol.ThreadsResponse{}, fmt.Errorf("bridge: list sessions for %s: %w", agent.ID, err)
-		}
-		for _, t := range listed {
-			seenSessions[t.SessionID] = struct{}{}
-			threads = append(threads, t)
-		}
+		jobs = append(jobs, listJob{owner: primary, agent: agent, primary: true})
 	}
-
 	if includeDelegated {
 		for _, owner := range s.delegatedOwnersSnapshot() {
 			for _, agent := range targets {
 				if !owner.allowsAgent(agent.ID) {
 					continue
 				}
-				listed, err := s.listOwnerAgentSessions(ctx, owner, agent)
-				if err != nil {
-					s.logger.Warn("failed to list delegated kagent sessions", "owner", owner.owner, "agent", agent.ID, "error", err)
-					continue
-				}
-				for _, t := range listed {
-					if _, dup := seenSessions[t.SessionID]; dup {
-						continue
-					}
-					seenSessions[t.SessionID] = struct{}{}
-					threads = append(threads, t)
-				}
+				jobs = append(jobs, listJob{owner: owner, agent: agent, primary: false})
 			}
+		}
+	}
+
+	results := make([]listResult, len(jobs))
+	if len(jobs) <= 1 {
+		for i, job := range jobs {
+			listed, err := s.listOwnerAgentSessions(ctx, job.owner, job.agent)
+			results[i] = listResult{threads: listed, err: err}
+		}
+	} else {
+		workers := maxListConcurrency
+		if len(jobs) < workers {
+			workers = len(jobs)
+		}
+		jobCh := make(chan int, len(jobs))
+		for i := range jobs {
+			jobCh <- i
+		}
+		close(jobCh)
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for idx := range jobCh {
+					job := jobs[idx]
+					listed, err := s.listOwnerAgentSessions(ctx, job.owner, job.agent)
+					results[idx] = listResult{threads: listed, err: err}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	threads := make([]protocol.ThreadSummary, 0)
+	seenSessions := make(map[string]struct{})
+	for i, job := range jobs {
+		res := results[i]
+		if res.err != nil {
+			if job.primary {
+				return protocol.ThreadsResponse{}, fmt.Errorf("bridge: list sessions for %s: %w", job.agent.ID, res.err)
+			}
+			s.logger.Warn("failed to list delegated kagent sessions", "owner", job.owner.owner, "agent", job.agent.ID, "error", res.err)
+			continue
+		}
+		for _, t := range res.threads {
+			if _, dup := seenSessions[t.SessionID]; dup {
+				continue
+			}
+			seenSessions[t.SessionID] = struct{}{}
+			threads = append(threads, t)
 		}
 	}
 
@@ -338,14 +570,17 @@ func (s *Service) listOwnerAgentSessions(ctx context.Context, owner sessionOwner
 	return out, nil
 }
 
-// CreateThread creates a new kagent session for an allowlisted agent, optionally
-// names it, and enriches it with Agent Substrate actor and egress metadata.
+// CreateThread creates a new kagent session for an allowlisted or discovered
+// agent, optionally names it, and enriches it with Agent Substrate actor and
+// egress metadata.
 func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadRequest) (protocol.ThreadDetail, error) {
+	_, byID, defaultID := s.currentCatalog(ctx)
+
 	agentID := strings.TrimSpace(req.AgentID)
 	if agentID == "" {
-		agentID = s.cfg.DefaultAgentID
+		agentID = defaultID
 	}
-	agent, ok := s.agents[agentID]
+	agent, ok := byID[agentID]
 	if !ok {
 		return protocol.ThreadDetail{}, fmt.Errorf("%w: %s", ErrAgentNotAllowed, agentID)
 	}
@@ -1137,13 +1372,36 @@ func (s *Service) DeleteThread(ctx context.Context, sessionID string, force bool
 	}, nil
 }
 
-// ListActors lists Agent Substrate actors across allowlisted atespaces (or one
-// allowlisted atespace when atespaceFilter is non-empty), tagging actors owned
-// by the bridge or configured delegated identities and sorting active/crashed
-// actors first.
+// ListActors lists Agent Substrate actors across allowlisted or discovered
+// atespaces (or one atespace when atespaceFilter is non-empty), tagging actors
+// owned by the bridge or configured delegated identities and sorting
+// active/crashed actors first.
 func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protocol.ActorsResponse, error) {
 	if s.ate == nil {
 		return protocol.ActorsResponse{}, ErrAteUnavailable
+	}
+
+	agents, byID, _ := s.currentCatalog(ctx)
+
+	allowedSpaces := make([]string, 0, len(agents)+len(s.cfg.MonitorAtespaces))
+	allowedSpaceSet := make(map[string]struct{}, len(agents)+len(s.cfg.MonitorAtespaces))
+	for _, a := range agents {
+		if a.Atespace == "" {
+			continue
+		}
+		if _, ok := allowedSpaceSet[a.Atespace]; !ok {
+			allowedSpaceSet[a.Atespace] = struct{}{}
+			allowedSpaces = append(allowedSpaces, a.Atespace)
+		}
+	}
+	for _, ns := range s.cfg.MonitorAtespaces {
+		if ns == "" {
+			continue
+		}
+		if _, ok := allowedSpaceSet[ns]; !ok {
+			allowedSpaceSet[ns] = struct{}{}
+			allowedSpaces = append(allowedSpaces, ns)
+		}
 	}
 
 	var targetSpaces []string
@@ -1151,12 +1409,12 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 		if err := protocol.ValidateSessionID(filter); err != nil {
 			return protocol.ActorsResponse{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}
-		if !s.cfg.AtespaceAllowed(filter) {
+		if _, ok := allowedSpaceSet[filter]; !ok {
 			return protocol.ActorsResponse{}, fmt.Errorf("%w: atespace %s", ErrAgentNotAllowed, filter)
 		}
 		targetSpaces = []string{filter}
 	} else {
-		targetSpaces = s.cfg.AllowedAtespaces()
+		targetSpaces = allowedSpaces
 	}
 
 	// Best-effort lookup of bridge-owned AND delegated kagent sessions so actors
@@ -1164,17 +1422,17 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 	sessionsByActor := make(map[string]protocol.ThreadSummary)
 	if threadsResp, err := s.ListThreadsWithOptions(ctx, "", true); err == nil {
 		for _, t := range threadsResp.Threads {
-			if agent, ok := s.agents[t.AgentID]; ok {
+			if agent, ok := byID[t.AgentID]; ok {
 				key := agent.Atespace + "/" + t.ActorName
 				sessionsByActor[key] = t
 			}
 		}
 	}
 
-	// Map each atespace that uniquely corresponds to one allowlisted agent.
-	uniqueAgentBySpace := make(map[string]string, len(s.cfg.Agents))
-	spaceCount := make(map[string]int, len(s.cfg.Agents))
-	for _, a := range s.cfg.Agents {
+	// Map each atespace that uniquely corresponds to one known agent.
+	uniqueAgentBySpace := make(map[string]string, len(agents))
+	spaceCount := make(map[string]int, len(agents))
+	for _, a := range agents {
 		spaceCount[a.Atespace]++
 		uniqueAgentBySpace[a.Atespace] = a.ID
 	}
@@ -1184,19 +1442,54 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 		}
 	}
 
+	type spaceResult struct {
+		list []protocol.ActorInfo
+		err  error
+	}
+	spaceResults := make([]spaceResult, len(targetSpaces))
+	if len(targetSpaces) <= 1 {
+		for i, ns := range targetSpaces {
+			list, err := s.ate.ListActors(ctx, ns)
+			spaceResults[i] = spaceResult{list: list, err: err}
+		}
+	} else {
+		workers := maxListConcurrency
+		if len(targetSpaces) < workers {
+			workers = len(targetSpaces)
+		}
+		idxCh := make(chan int, len(targetSpaces))
+		for i := range targetSpaces {
+			idxCh <- i
+		}
+		close(idxCh)
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for idx := range idxCh {
+					list, err := s.ate.ListActors(ctx, targetSpaces[idx])
+					spaceResults[idx] = spaceResult{list: list, err: err}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
 	actors := make([]protocol.ActorSummary, 0)
 	var spaceErrors map[string]string
 
-	for _, ns := range targetSpaces {
-		list, err := s.ate.ListActors(ctx, ns)
-		if err != nil {
+	for i, ns := range targetSpaces {
+		res := spaceResults[i]
+		if res.err != nil {
 			if spaceErrors == nil {
 				spaceErrors = make(map[string]string)
 			}
-			spaceErrors[ns] = sanitizeClientError(err)
+			spaceErrors[ns] = sanitizeClientError(res.err)
 			continue
 		}
-		for _, info := range list {
+		for _, info := range res.list {
 			if info.Atespace == "" {
 				info.Atespace = ns
 			}
@@ -1240,12 +1533,12 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 }
 
 // GetActorDetail fetches live Substrate actor state and EgressPolicy for any
-// actor in an allowlisted atespace.
+// actor in an allowlisted or discovered atespace.
 func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (protocol.ActorDetailResponse, error) {
 	if s.ate == nil {
 		return protocol.ActorDetailResponse{}, ErrAteUnavailable
 	}
-	atespace, name, err := s.validateActorRef(atespace, name)
+	atespace, name, err := s.validateActorRef(ctx, atespace, name)
 	if err != nil {
 		return protocol.ActorDetailResponse{}, err
 	}
@@ -1282,9 +1575,10 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 		}
 	}
 	if summary.AgentID == "" {
+		agents, _, _ := s.currentCatalog(ctx)
 		var matched string
 		count := 0
-		for _, a := range s.cfg.Agents {
+		for _, a := range agents {
 			if a.Atespace == atespace {
 				matched = a.ID
 				count++
@@ -1301,12 +1595,12 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 	}, nil
 }
 
-// SuspendActorByRef suspends a Substrate actor in an allowlisted atespace.
+// SuspendActorByRef suspends a Substrate actor in an allowlisted or discovered atespace.
 func (s *Service) SuspendActorByRef(ctx context.Context, atespace, name, mode string) (protocol.ActionResponse, error) {
 	if s.ate == nil {
 		return protocol.ActionResponse{}, ErrAteUnavailable
 	}
-	atespace, name, err := s.validateActorRef(atespace, name)
+	atespace, name, err := s.validateActorRef(ctx, atespace, name)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
@@ -1330,12 +1624,12 @@ func (s *Service) SuspendActorByRef(ctx context.Context, atespace, name, mode st
 	}, nil
 }
 
-// RevertActorByRef reverts a crashed Substrate actor in an allowlisted atespace.
+// RevertActorByRef reverts a crashed Substrate actor in an allowlisted or discovered atespace.
 func (s *Service) RevertActorByRef(ctx context.Context, atespace, name string) (protocol.ActionResponse, error) {
 	if s.ate == nil {
 		return protocol.ActionResponse{}, ErrAteUnavailable
 	}
-	atespace, name, err := s.validateActorRef(atespace, name)
+	atespace, name, err := s.validateActorRef(ctx, atespace, name)
 	if err != nil {
 		return protocol.ActionResponse{}, err
 	}
@@ -1352,7 +1646,7 @@ func (s *Service) RevertActorByRef(ctx context.Context, atespace, name string) (
 	}, nil
 }
 
-func (s *Service) validateActorRef(atespace, name string) (string, string, error) {
+func (s *Service) validateActorRef(ctx context.Context, atespace, name string) (string, string, error) {
 	atespace = strings.TrimSpace(atespace)
 	name = strings.TrimSpace(name)
 	if err := protocol.ValidateSessionID(atespace); err != nil {
@@ -1361,7 +1655,7 @@ func (s *Service) validateActorRef(atespace, name string) (string, string, error
 	if err := protocol.ValidateSessionID(name); err != nil {
 		return "", "", fmt.Errorf("%w: invalid actor name %q", ErrInvalidInput, name)
 	}
-	if !s.cfg.AtespaceAllowed(atespace) {
+	if !s.atespaceAllowed(ctx, atespace) {
 		return "", "", fmt.Errorf("%w: atespace %s", ErrAgentNotAllowed, atespace)
 	}
 	return atespace, name, nil
@@ -1394,9 +1688,11 @@ func (s *Service) resolveAllowedSession(ctx context.Context, sessionID string) (
 		return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 
+	_, byID, _ := s.currentCatalog(ctx)
+
 	validateMatch := func(sess *kagent.Session, owner sessionOwner) (*kagent.Session, protocol.AgentDescriptor, sessionOwner, error) {
 		agentID := protocol.AgentID(sess.AgentNamespace, sess.AgentName)
-		agent, ok := s.agents[agentID]
+		agent, ok := byID[agentID]
 		if !ok {
 			return nil, protocol.AgentDescriptor{}, sessionOwner{}, fmt.Errorf("%w: %s", ErrAgentNotAllowed, agentID)
 		}

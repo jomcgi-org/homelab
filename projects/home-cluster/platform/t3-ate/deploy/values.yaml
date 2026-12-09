@@ -1,8 +1,9 @@
-# Initial allowlist of existing factory kagent Agents (projects/factory/deploy/values.yaml)
-# exposed to operator-node T3 Code threads through t3-ate-bridge.
-# Each Agent's atespace equals its Kubernetes namespace.
+# Operator super-user view: dynamically discover every cluster kagent Agent
+# (api.kagent.dev/v1alpha3) while keeping rich display/repo-matching overrides
+# below for frequently used agents. Each Agent's atespace equals its namespace.
 
 defaultAgentId: discord-explorer/explorer
+discoverAllAgents: true
 
 agents:
   - id: discord-explorer/explorer
@@ -55,19 +56,21 @@ agents:
 
 # Factory caller ServiceAccounts whose kagent sessions t3-ate-bridge can inspect,
 # watch live, revert, and steer interactively from T3 Code (via resourceNames-
-# scoped TokenRequest RBAC).
+# scoped TokenRequest RBAC). Wildcard agentIds ("*") automatically covers every
+# dynamically discovered kagent Agent in the cluster.
 delegatedIdentities:
   - namespace: factory
     serviceAccount: factory-connector
-    agentIds:
-      - factory-r-homelab/homelab-codex
-      - factory-r-homelab-planner/homelab-planner
+    agentIds: ["*"]
   - namespace: factory
     serviceAccount: factory-reviewer
-    agentIds:
-      - factory-r-homelab-review/homelab-reviewer
+    agentIds: ["*"]
+  - namespace: factory
+    serviceAccount: factory-intsec-audit
+    agentIds: ["*"]
+  - namespace: factory
+    serviceAccount: factory-intsec-triage
+    agentIds: ["*"]
   - namespace: factory-discord
     serviceAccount: discord-bridge
-    agentIds:
-      - discord-explorer/explorer
-      - factory-discord-operator/bosun-operator
+    agentIds: ["*"]

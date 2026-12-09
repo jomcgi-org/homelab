@@ -61,6 +61,8 @@ spec:
             - --kagent-token-file=/var/run/secrets/kagent/token
             {{- if .Values.delegatedIdentities }}
             - {{ printf "--kagent-token-audience=%s" .Values.kagent.tokenAudience | quote }}
+            {{- end }}
+            {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
             - {{ printf "--kube-api-url=%s" .Values.kubeApi.url | quote }}
             - --kube-token-file=/var/run/secrets/kube-api/token
             - --kube-ca-file=/var/run/secrets/kube-api/ca.crt
@@ -137,7 +139,7 @@ spec:
             - name: kagent-token
               mountPath: /var/run/secrets/kagent
               readOnly: true
-            {{- if .Values.delegatedIdentities }}
+            {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
             - name: kube-api-access
               mountPath: /var/run/secrets/kube-api
               readOnly: true
@@ -165,7 +167,7 @@ spec:
                   audience: {{ .Values.kagent.tokenAudience }}
                   expirationSeconds: 3600
                   path: token
-        {{- if .Values.delegatedIdentities }}
+        {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
         - name: kube-api-access
           projected:
             sources:

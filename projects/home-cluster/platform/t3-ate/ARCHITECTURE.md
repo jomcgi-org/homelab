@@ -68,7 +68,7 @@ flowchart TB
 
 ### Narrow egress, private image pull, and pinned identity (designed)
 
-- `t3-ate-bridge` egress is limited by Cilium to `kube-system/kube-dns:53`, `kagent/kagent-controller:8083` (admitted by `networkPolicy.t3AteBridge.enabled: true` in `projects/factory/deploy/values.yaml`), and `ate-system/ate-api-server:443` (admitted via namespace label `ate.dev/api-access: "true"`).
+- `t3-ate-bridge` egress is limited by Cilium to `kube-system/kube-dns:53`, `kagent/kagent-controller:8083` (admitted by `networkPolicy.t3AteBridge.enabled: true` in `projects/factory/deploy/values.yaml`), `ate-system/ate-api-server:443` (admitted via namespace label `ate.dev/api-access: "true"`), and `kube-apiserver` when `discoverAllAgents` (read-only `ClusterRole` on `api.kagent.dev/agents`) or `delegatedIdentities` (namespaced `resourceNames`-scoped `serviceaccounts/token` `TokenRequest`) is enabled.
 - `OnePasswordItem/ghcr-imagepull-secret` mirrors the `ghcr-read-permissions` item from the `k8s-homelab` 1Password vault (allowlisted for `t3-ate` in `projects/home-cluster/platform/onepassword/admission.yaml`) and is referenced by `imagePullSecrets`.
 - `ServiceAccount/t3-ate-bridge` disables default token automount and carries `Prune=false,Delete=false` and `helm.sh/resource-policy: keep` so its UID (which `kagent` binds to session ownership) is preserved across upgrades.
 - Deployment uses `replicas: 1` pinned to the operator workstation node (via `factory.jomcgi.dev/agents` `DoesNotExist` node affinity) with `strategy.type: Recreate` so an exiting pod unlinks `bridge.sock` before its replacement binds it.
@@ -77,7 +77,7 @@ flowchart TB
 
 ## Protocol and request flow
 
-1. **Discovery (`GET /v1/agents`)**: `t3-ate-bridge` loads `/etc/t3-ate/config.json` from its ConfigMap and rejects requests for any Agent not allowlisted.
+1. **Discovery (`GET /v1/agents`)**: `t3-ate-bridge` loads `/etc/t3-ate/config.json` from its ConfigMap and, when `discoverAllAgents: true`, dynamically lists `api.kagent.dev/v1alpha3` `Agent` resources across the cluster (merging optional static display/repo metadata overrides and applying any `excludeNamespaces`/`excludeAgents` filters).
 2. **Lazy thread creation (`POST /v1/threads`, `GET /v1/threads/{id}`)**: `t3-ate-acp` defers `kagent` session creation until the first non-slash prompt so passive probes create zero actors and users can switch agents before sending. Thread titles carry a `[t3:<acpSessionID>]` prefix for stateless `session/load` and `session/resume` across restarts.
 3. **Turn streaming (`POST /v1/threads/{id}/turns`)**: `t3-ate-bridge` streams `kagent` A2A events as SSE (`phase`, `started`, `text`, `thought`, `tool_call`, `tool_result`, `usage`, `done`), auto-reverts crashed sessions, and retries transient actor placement waits. `t3-ate-acp` translates SSE events into ACP `session/update` notifications.
 4. **Actor controls (`POST /v1/threads/{id}/{suspend,revert,cancel}`, `DELETE /v1/threads/{id}`)**: Slash commands (`/ate-status`, `/ate-egress`, `/ate-suspend`, `/ate-revert`, `/ate-delete`, `/ate-agents`) call bridge endpoints backed by `ate-api-server` and `kagent` `SessionService`.

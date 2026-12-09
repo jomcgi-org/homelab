@@ -69,15 +69,19 @@ tolerations:
 priorityClassName: factory-platform
 
 # Allowlisted kagent Agents exposed to T3 threads (overridden in deploy/values.yaml).
-# Each agent may optionally define repoPatterns (e.g. ["github.com/org/repo"]) to
-# auto-select when a T3 thread starts from a matching local git repository.
+# When discoverAllAgents is true, t3-ate-bridge dynamically lists all cluster
+# api.kagent.dev/v1alpha3 Agents and treats entries in `agents` as optional
+# metadata overrides (displayName, description, egressSummary, repoPatterns).
 defaultAgentId: ""
+discoverAllAgents: false
+excludeNamespaces: []
+excludeAgents: []
 agents: []
-# Extra Substrate atespaces (beyond allowlisted agents) visible in /ate-factory.
+# Extra Substrate atespaces (beyond allowlisted/discovered agents) visible in /ate-factory.
 monitorAtespaces: []
 
-# Kubernetes API endpoint used when delegatedIdentities is non-empty to mint
-# short-lived audience-bound kagent tokens via TokenRequest.
+# Kubernetes API endpoint used when delegatedIdentities or discoverAllAgents is
+# enabled (for scoped TokenRequest minting and/or read-only Agent discovery).
 kubeApi:
   url: https://kubernetes.default.svc:443
 

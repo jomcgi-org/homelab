@@ -119,7 +119,7 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 
 `t3-ate-acp` exposes both bridge-owned kagent sessions and cluster/factory Substrate actors (`actor:<atespace>/<name>`) through ACP `session/list`, `session/load`, and `session/resume`:
 
-- **Scoped delegated factory session access:** When `delegatedIdentities` is configured on `t3-ate-bridge`, the bridge uses namespaced, `resourceNames`-scoped Kubernetes `TokenRequest` RBAC (`create` on `serviceaccounts/token` for specific factory caller ServiceAccounts, keeping `automountServiceAccountToken: false`) to mint short-lived `kagent-invocation` tokens. This unlocks full interactive visibility into factory-created `kagent` sessions without giving `t3-ate-bridge` cluster-wide RBAC.
+- **Cluster-wide discovery & scoped delegated factory session access:** When `discoverAllAgents: true` is enabled on `t3-ate-bridge`, the bridge holds a read-only `ClusterRole` (`get`, `list` on `api.kagent.dev/agents` only) to dynamically discover every cluster `kagent` `Agent` and its native metadata, merging any rich overrides defined in `agents`. When `delegatedIdentities` is configured, the bridge uses namespaced, `resourceNames`-scoped Kubernetes `TokenRequest` RBAC (`create` on `serviceaccounts/token` for specific factory caller ServiceAccounts, keeping `automountServiceAccountToken: false`) to mint short-lived `kagent-invocation` tokens (with `agentIds: ["*"]` covering every discovered agent).
 - Opening an interactive factory actor thread replays its live actor overview **and** its `kagent` conversation transcript.
 - Inside an interactive actor thread, type guidance directly to continue or steer mid-run (cancelling an active task cleanly before dispatching your message, or auto-reverting if crashed), or run `history`, `watch` (read-only live tail), `steer <msg>`, `restart [prompt]`, `status`, `suspend`, `revert`, `/ate-egress`, or `/ate-factory`. Actors without a configured delegated identity automatically fall back to monitor/control mode.
 
@@ -143,7 +143,7 @@ t3-ate-sync --project-id <t3-project-id> --interval 15s
 
 ## Configuration & Pluggable Auth
 
-The allowlist of targetable kagent Agents (`defaultAgentId`, `agents`, optional `repoPatterns`, optional `monitorAtespaces`, and optional `delegatedIdentities`) is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
+Cluster discovery (`discoverAllAgents`, optional `excludeNamespaces`, optional `excludeAgents`), default/override agent metadata (`defaultAgentId`, `agents`, optional `repoPatterns`), optional `monitorAtespaces`, and optional `delegatedIdentities` (supporting `agentIds: ["*"]`) are configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
 
 For non-socket HTTP(S) deployments, `t3-ate-bridge` supports pluggable inbound authentication via `--auth-mode` (`none`, `bearer` with `--auth-token-file`, or `header` behind a trusted authenticating reverse proxy with `--auth-user-header` / `--auth-groups-header`), paired with `--token-file` or `--token-cmd` on `t3-ate-acp`.
 

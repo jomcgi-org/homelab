@@ -1,3 +1,31 @@
+{{- if .Values.discoverAllAgents }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "t3-ate.fullname" . }}-agent-reader
+  labels:
+    {{- include "t3-ate.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["api.kagent.dev"]
+    resources: ["agents"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "t3-ate.fullname" . }}-agent-reader
+  labels:
+    {{- include "t3-ate.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "t3-ate.fullname" . }}-agent-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "t3-ate.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if .Values.delegatedIdentities }}
 {{- $byNamespace := dict }}
 {{- range .Values.delegatedIdentities }}
