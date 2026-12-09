@@ -245,6 +245,26 @@ def test_turn_grounds_only_on_granted_rows(world, client, monkeypatch, role, vis
     assert stored == touched
 
 
+def test_transcript_read_failure_returns_retryable_error(world, client, monkeypatch):
+    def fail_read(db, session):
+        raise RuntimeError("transcript read failed")
+
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(router_module.sessions, "get_transcript", fail_read)
+    session_id = _open(client, world, "dm")
+    frames = _parse_sse(_message(client, world, "dm", session_id).text)
+    assert frames == [
+        {
+            "type": "error",
+            "data": {
+                "code": "error",
+                "message": "Something went wrong generating a reply. Please try again.",
+            },
+        }
+    ]
+    assert world.session.get(ChatSession, session_id).turn_count == 0
+
+
 def test_same_followup_uses_each_sessions_history(world, client, monkeypatch):
     captured = []
     monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
