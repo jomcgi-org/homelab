@@ -35,8 +35,9 @@ Before reading implementation code, collect the subsystem’s catalogue rows and
 spec invariants as hypotheses. Write a plain-language proof for each invariant
 you examine. Map each spec action to the code and cite the guard, effect and
 failure modes that justify each step. Turn every unsupported step into a test
-of the expected behaviour. Apply the existing evidence rules to its result
-and include the proof in the proposal evidence.
+of the expected behaviour. Apply the existing evidence rules to its result.
+Put the proof in the proposal `body` and list only supporting repository URLs
+in `evidence`.
 
 ## What you read
 
