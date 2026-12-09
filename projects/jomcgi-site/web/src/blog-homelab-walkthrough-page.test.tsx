@@ -22,7 +22,9 @@ describe("PostHomelabWalkthroughPage", () => {
       screen.getByRole("button", { name: /Friends app \(grimoire\)/ }),
     );
     expect(screen.getByText(/Step 1 \/ 5/)).toBeTruthy();
-    expect(screen.getByText(/1\. Friend opens grimoire\.jomcgi\.dev/)).toBeTruthy();
+    expect(
+      screen.getByText(/1\. Friend opens grimoire\.jomcgi\.dev/),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Envoy Gateway/ }));
     expect(screen.getByText(/Step 3 \/ 5/)).toBeTruthy();
