@@ -562,6 +562,12 @@ def test_controller_admits_only_bearer_paths() -> None:
                 },
                 {
                     "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "t3-ate",
+                        "app.kubernetes.io/name": "t3-ate-bridge",
+                    }
+                },
+                {
+                    "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "ate-system",
                         "app": "atenet-egress",
                     }
@@ -570,6 +576,10 @@ def test_controller_admits_only_bearer_paths() -> None:
             "toPorts": [{"ports": [{"port": "8083", "protocol": "TCP"}]}],
         }
     ]
+    default_controller = _one(
+        _render(binding=False), "CiliumNetworkPolicy", "kagent-controller"
+    )["spec"]
+    assert "t3-ate" not in yaml.safe_dump(default_controller)
 
     def to(selectors: list[dict[str, str]], port: str) -> dict[str, Any]:
         return {

@@ -47,6 +47,7 @@ resources:
   - ../../scotland-connector/deploy
   - ./edge-tunnel # Publishes the edge hostnames; deployed last, removed first
   - ./t3 # Relay to the node-1 T3 socket
+  - ./t3-ate/deploy # Bridge from operator-node T3 Code ACP sessions to kagent and Agent Substrate (ate.dev)
   - ../../home-assistant # Home Assistant at home.jomcgi.dev; Zigbee2MQTT on the node with the Zigbee dongle
   - ../../personal-mcp/deploy # Cluster-internal read-only Home Assistant MCP; staged with zero replicas and zero external ingress
   - ../../grimoire/data

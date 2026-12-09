@@ -156,6 +156,13 @@ networkPolicy:
     namespace: factory
     matchLabels:
       app.kubernetes.io/name: factory-connector
+  # The operator-node T3-to-ATE bridge (projects/home-cluster/platform/t3-ate), an
+  # optional bearer path into the controller.
+  t3AteBridge:
+    enabled: false
+    namespace: t3-ate
+    matchLabels:
+      app.kubernetes.io/name: t3-ate-bridge
   # OTLP receivers the controller exports to, as Cilium endpoint selectors.
   # Empty: no telemetry egress (the factory cluster has no trace gateway yet).
   otlp:

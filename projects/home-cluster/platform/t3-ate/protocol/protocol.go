@@ -1,0 +1,229 @@
+// Package protocol defines the JSON and SSE wire contract shared between the
+// in-cluster t3-ate-bridge service and the node-local t3-ate-acp provider.
+package protocol
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Event types emitted on POST /v1/threads/{sessionId}/turns (text/event-stream).
+const (
+	EventPhase      = "phase"
+	EventStarted    = "started"
+	EventText       = "text"
+	EventThought    = "thought"
+	EventToolCall   = "tool_call"
+	EventToolResult = "tool_result"
+	EventUsage      = "usage"
+	EventDone       = "done"
+)
+
+// Tool call lifecycle states in TurnEvent.ToolStatus.
+const (
+	ToolStatusInProgress = "in_progress"
+	ToolStatusCompleted  = "completed"
+	ToolStatusFailed     = "failed"
+)
+
+// Stop reasons in EventDone.
+const (
+	StopEndTurn   = "end_turn"
+	StopCancelled = "cancelled"
+	StopRefusal   = "refusal"
+	StopMaxTokens = "max_tokens"
+)
+
+// Suspend durability modes.
+const (
+	SuspendAsync = "async"
+	SuspendSync  = "sync"
+)
+
+// AgentDescriptor describes one allowlisted kagent Agent that T3 threads can
+// target. Each Agent runs in an Agent Substrate atespace equal to its namespace.
+type AgentDescriptor struct {
+	ID            string `json:"id"`
+	Namespace     string `json:"namespace"`
+	Name          string `json:"name"`
+	DisplayName   string `json:"displayName"`
+	Description   string `json:"description,omitempty"`
+	Atespace      string `json:"atespace"`
+	Harness       string `json:"harness,omitempty"`
+	EgressSummary string `json:"egressSummary,omitempty"`
+}
+
+// AgentsResponse is returned by GET /v1/agents.
+type AgentsResponse struct {
+	DefaultAgentID string            `json:"defaultAgentId"`
+	Agents         []AgentDescriptor `json:"agents"`
+}
+
+// ActorInfo describes the Agent Substrate (ate.dev) actor backing a kagent session.
+type ActorInfo struct {
+	Atespace      string `json:"atespace"`
+	Name          string `json:"name"`
+	State         string `json:"state"`
+	AssignedNode  string `json:"assignedNode,omitempty"`
+	WorkerPool    string `json:"workerPool,omitempty"`
+	WorkerPod     string `json:"workerPod,omitempty"`
+	CrashMessage  string `json:"crashMessage,omitempty"`
+	SnapshotCount int    `json:"snapshotCount,omitempty"`
+	Available     bool   `json:"available"`
+	Error         string `json:"error,omitempty"`
+}
+
+// EgressRuleInfo summarizes one Substrate EgressPolicy allow rule.
+type EgressRuleInfo struct {
+	Protocol   string   `json:"protocol"`
+	Hostnames  []string `json:"hostnames"`
+	Ports      []int32  `json:"ports,omitempty"`
+	AllPorts   bool     `json:"allPorts,omitempty"`
+	HasEffects bool     `json:"hasEffects,omitempty"`
+}
+
+// EgressPolicyInfo summarizes an actor's active Substrate EgressPolicy.
+type EgressPolicyInfo struct {
+	Name      string           `json:"name"`
+	Rules     []EgressRuleInfo `json:"rules,omitempty"`
+	Available bool             `json:"available"`
+	Error     string           `json:"error,omitempty"`
+}
+
+// ThreadSummary represents one kagent session exposed as a T3 thread.
+type ThreadSummary struct {
+	SessionID    string    `json:"sessionId"`
+	ContextID    string    `json:"contextId"`
+	AgentID      string    `json:"agentId"`
+	Name         string    `json:"name,omitempty"`
+	RuntimeState string    `json:"runtimeState"`
+	Crashed      bool      `json:"crashed,omitempty"`
+	CreatedAt    time.Time `json:"createdAt,omitempty"`
+	ActorName    string    `json:"actorName"`
+}
+
+// ThreadsResponse is returned by GET /v1/threads.
+type ThreadsResponse struct {
+	Threads []ThreadSummary `json:"threads"`
+}
+
+// CreateThreadRequest is sent to POST /v1/threads.
+type CreateThreadRequest struct {
+	AgentID   string `json:"agentId"`
+	RequestID string `json:"requestId,omitempty"`
+	Title     string `json:"title,omitempty"`
+}
+
+// ThreadDetail is returned by POST /v1/threads and GET /v1/threads/{sessionId}.
+type ThreadDetail struct {
+	ThreadSummary
+	PreparedRevision string            `json:"preparedRevision,omitempty"`
+	FailureReason    string            `json:"failureReason,omitempty"`
+	FailureMsg       string            `json:"failureMsg,omitempty"`
+	Actor            *ActorInfo        `json:"actor,omitempty"`
+	EgressPolicy     *EgressPolicyInfo `json:"egressPolicy,omitempty"`
+}
+
+// HistoryMessage is one user or assistant message replayed on session/load.
+type HistoryMessage struct {
+	Role      string `json:"role"`
+	Text      string `json:"text"`
+	TaskID    string `json:"taskId,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+}
+
+// HistoryResponse is returned by GET /v1/threads/{sessionId}/history.
+type HistoryResponse struct {
+	SessionID string           `json:"sessionId"`
+	Messages  []HistoryMessage `json:"messages"`
+}
+
+// ImageInput carries an inline image attachment for a prompt turn.
+type ImageInput struct {
+	Data      []byte `json:"data"`
+	MediaType string `json:"mediaType"`
+	Filename  string `json:"filename,omitempty"`
+}
+
+// TurnRequest is sent to POST /v1/threads/{sessionId}/turns.
+type TurnRequest struct {
+	MessageID string       `json:"messageId"`
+	Text      string       `json:"text"`
+	Images    []ImageInput `json:"images,omitempty"`
+}
+
+// TurnEvent is one JSON payload in a text/event-stream turn response.
+type TurnEvent struct {
+	Type         string `json:"type"`
+	TaskID       string `json:"taskId,omitempty"`
+	Phase        string `json:"phase,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	Text         string `json:"text,omitempty"`
+	ArtifactID   string `json:"artifactId,omitempty"`
+	ToolCallID   string `json:"toolCallId,omitempty"`
+	ToolName     string `json:"toolName,omitempty"`
+	ToolInput    any    `json:"toolInput,omitempty"`
+	ToolOutput   any    `json:"toolOutput,omitempty"`
+	ToolStatus   string `json:"toolStatus,omitempty"`
+	InputTokens  int64  `json:"inputTokens,omitempty"`
+	OutputTokens int64  `json:"outputTokens,omitempty"`
+	CachedTokens int64  `json:"cachedTokens,omitempty"`
+	StopReason   string `json:"stopReason,omitempty"`
+	TaskState    string `json:"taskState,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// CancelRequest is sent to POST /v1/threads/{sessionId}/cancel.
+type CancelRequest struct {
+	TaskID string `json:"taskId,omitempty"`
+}
+
+// SuspendRequest is sent to POST /v1/threads/{sessionId}/suspend.
+type SuspendRequest struct {
+	Mode string `json:"mode,omitempty"`
+}
+
+// ActionResponse is returned by suspend, revert, cancel, and delete endpoints.
+type ActionResponse struct {
+	SessionID string     `json:"sessionId"`
+	Actor     *ActorInfo `json:"actor,omitempty"`
+	Message   string     `json:"message,omitempty"`
+	Deleted   bool       `json:"deleted,omitempty"`
+}
+
+// ErrorResponse is the JSON error envelope returned on non-2xx responses.
+type ErrorResponse struct {
+	Code  string `json:"code,omitempty"`
+	Error string `json:"error"`
+}
+
+var safeIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ValidateSessionID rejects empty, path-traversing, or malformed session IDs.
+func ValidateSessionID(id string) error {
+	if !safeIDRe.MatchString(id) || strings.Contains(id, "..") {
+		return fmt.Errorf("invalid session id %q", id)
+	}
+	return nil
+}
+
+// ActorName returns the Agent Substrate actor name kagent assigns to a session.
+func ActorName(sessionID string) string {
+	return "session-" + strings.ToLower(strings.TrimSpace(sessionID))
+}
+
+// AgentID formats a canonical "<namespace>/<name>" agent identifier.
+func AgentID(namespace, name string) string {
+	return namespace + "/" + name
+}
+
+// ParseAgentID splits a canonical "<namespace>/<name>" agent identifier.
+func ParseAgentID(id string) (namespace, name string, err error) {
+	ns, n, ok := strings.Cut(id, "/")
+	if !ok || !safeIDRe.MatchString(ns) || !safeIDRe.MatchString(n) || strings.Contains(ns, "..") || strings.Contains(n, "..") {
+		return "", "", fmt.Errorf("invalid agent id %q", id)
+	}
+	return ns, n, nil
+}

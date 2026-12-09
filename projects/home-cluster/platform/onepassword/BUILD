@@ -31,6 +31,7 @@ exports_files(
         "//projects/grimoire/campaign/chart:__pkg__",
         "//projects/grimoire/corpus/chart:__pkg__",
         "//projects/home-cluster/platform/argocd/healer/chart:__pkg__",
+        "//projects/home-cluster/platform/t3-ate/chart:__pkg__",
     ],
 )
 

@@ -211,6 +211,28 @@
         "connector": {
           "$ref": "#/definitions/peer"
         },
+        "t3AteBridge": {
+          "type": "object",
+          "required": ["enabled", "namespace", "matchLabels"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "namespace": {
+              "type": "string",
+              "minLength": 1
+            },
+            "matchLabels": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
         "otlp": {
           "type": "object",
           "additionalProperties": false,

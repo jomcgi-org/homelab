@@ -1,0 +1,319 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+var _ AteController = (*ate.Client)(nil)
+
+const (
+	maxControlBodyBytes = 64 << 10 // 64 KiB for JSON control requests
+	maxTurnBodyBytes    = 10 << 20 // 10 MiB for turn requests with inline images
+)
+
+// sseKeepaliveInterval controls how often SSE comment keepalives are flushed.
+// Overridable in tests.
+var sseKeepaliveInterval = 20 * time.Second
+
+// HealthHandler returns an http.Handler serving only /healthz and /readyz.
+// Used for the TCP probe listener when --api-unix-only=true.
+func HealthHandler() http.Handler {
+	mux := http.NewServeMux()
+	registerHealthRoutes(mux)
+	return mux
+}
+
+func registerHealthRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+}
+
+// Handler builds the full bridge HTTP/SSE API handler over svc.
+func Handler(svc *Service) http.Handler {
+	mux := http.NewServeMux()
+	registerHealthRoutes(mux)
+
+	mux.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, svc.Agents())
+	})
+
+	mux.HandleFunc("GET /v1/threads", func(w http.ResponseWriter, r *http.Request) {
+		filter := r.URL.Query().Get("agent")
+		if filter == "" {
+			filter = r.URL.Query().Get("agentId")
+		}
+		resp, err := svc.ListThreads(r.Context(), filter)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/threads", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.CreateThreadRequest
+		if err := decodeJSONBody(w, r, maxControlBodyBytes, true, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		detail, err := svc.CreateThread(r.Context(), req)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, detail)
+	})
+
+	mux.HandleFunc("GET /v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		detail, err := svc.GetThread(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, detail)
+	})
+
+	mux.HandleFunc("GET /v1/threads/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		hist, err := svc.GetHistory(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, hist)
+	})
+
+	mux.HandleFunc("POST /v1/threads/{id}/turns", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.TurnRequest
+		if err := decodeJSONBody(w, r, maxTurnBodyBytes, false, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+
+		// Validate session, allowlist, gone state, and input before committing
+		// SSE response headers so rejection produces a clean HTTP status code.
+		prepared, err := svc.prepareTurn(r.Context(), r.PathValue("id"), req)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, "streaming_unsupported", "response writer does not support flushing")
+			return
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		flusher.Flush()
+
+		var writeMu sync.Mutex
+		writeSSE := func(payload []byte) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			if _, err := w.Write(payload); err != nil {
+				return err
+			}
+			flusher.Flush()
+			return nil
+		}
+
+		emit := func(ev protocol.TurnEvent) error {
+			data, err := json.Marshal(ev)
+			if err != nil {
+				return err
+			}
+			line := make([]byte, 0, len("data: ")+len(data)+2)
+			line = append(line, "data: "...)
+			line = append(line, data...)
+			line = append(line, '\n', '\n')
+			return writeSSE(line)
+		}
+
+		stopKeepalive := make(chan struct{})
+		var keepaliveWG sync.WaitGroup
+		if interval := sseKeepaliveInterval; interval > 0 {
+			keepaliveWG.Add(1)
+			go func() {
+				defer keepaliveWG.Done()
+				ticker := time.NewTicker(interval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-stopKeepalive:
+						return
+					case <-r.Context().Done():
+						return
+					case <-ticker.C:
+						if err := writeSSE([]byte(": keepalive\n\n")); err != nil {
+							return
+						}
+					}
+				}
+			}()
+		}
+
+		turnErr := svc.executeTurn(r.Context(), prepared, emit)
+
+		close(stopKeepalive)
+		keepaliveWG.Wait()
+
+		if turnErr != nil && r.Context().Err() == nil {
+			_ = emit(protocol.TurnEvent{
+				Type:       protocol.EventDone,
+				StopReason: "error",
+				Error:      turnErr.Error(),
+			})
+		}
+	})
+
+	mux.HandleFunc("POST /v1/threads/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.CancelRequest
+		if err := decodeJSONBody(w, r, maxControlBodyBytes, true, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		resp, err := svc.CancelTurn(r.Context(), r.PathValue("id"), req.TaskID)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/threads/{id}/suspend", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.SuspendRequest
+		if err := decodeJSONBody(w, r, maxControlBodyBytes, true, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		resp, err := svc.SuspendThread(r.Context(), r.PathValue("id"), req.Mode)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/threads/{id}/revert", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := svc.RevertThread(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("DELETE /v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("force")))
+		force := q == "true" || q == "1"
+		resp, err := svc.DeleteThread(r.Context(), r.PathValue("id"), force)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	return mux
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, limit int64, allowEmpty bool, out any) error {
+	if r.Body == nil {
+		if allowEmpty {
+			return nil
+		}
+		return fmt.Errorf("%w: empty request body", ErrInvalidInput)
+	}
+	limited := http.MaxBytesReader(w, r.Body, limit)
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		if allowEmpty {
+			return nil
+		}
+		return fmt.Errorf("%w: empty request body", ErrInvalidInput)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return fmt.Errorf("%w: invalid json: %v", ErrInvalidInput, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("%w: unexpected trailing data in json body", ErrInvalidInput)
+	}
+	return nil
+}
+
+func writeDecodeError(w http.ResponseWriter, err error) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds maximum allowed size")
+		return
+	}
+	writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+}
+
+func writeServiceError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	case errors.Is(err, ErrAgentNotAllowed):
+		writeError(w, http.StatusForbidden, "agent_not_allowed", err.Error())
+	case errors.Is(err, ate.ErrPermissionDenied):
+		writeError(w, http.StatusForbidden, "permission_denied", err.Error())
+	case errors.Is(err, ErrNotFound), errors.Is(err, kagent.ErrSessionNotFound), errors.Is(err, kagent.ErrTaskNotFound), errors.Is(err, ate.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, ErrSessionGone), errors.Is(err, ErrConflict), errors.Is(err, ErrNoActiveTurn), errors.Is(err, kagent.ErrSessionUnrecoverable):
+		writeError(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, ErrAteUnavailable), errors.Is(err, ErrUnavailable), errors.Is(err, ate.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "timeout", err.Error())
+	case errors.Is(err, context.Canceled):
+		writeError(w, http.StatusRequestTimeout, "cancelled", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, protocol.ErrorResponse{
+		Code:  code,
+		Error: msg,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":"internal_error","error":"failed to encode json response"}`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}

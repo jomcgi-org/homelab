@@ -66,6 +66,8 @@ SKIPPED_MANIFEST_SETS = {
     "projects/home-cluster/platform/cloudnative-pg/deploy/values.yaml": "Remote chart with no local Chart.yaml or render target.",
     "projects/home-cluster/platform/edge/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by its own :template_test and trialled on the factory cluster.",
     "projects/home-cluster/platform/external-secrets/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/home-cluster/platform/external-secrets/chart:external_secrets_test and :lint_test; server-side admission checks are documented in its README.",
+    "projects/home-cluster/platform/t3-ate/chart": "Factory-cluster chart; it renders CiliumNetworkPolicy, whose CRD schema is not among the pinned inputs. Rendered by //projects/home-cluster/platform/t3-ate/deploy:template_test and //projects/home-cluster/platform/t3-ate/chart:chart_test.",
+    "projects/home-cluster/platform/t3-ate/deploy/values.yaml": "The t3-ate chart's deploy values; see projects/home-cluster/platform/t3-ate/chart.",
     "projects/shared/helm/factory-library/admission/testdata/chart": "Render-only fixture for the factory library's admission rules, not deployed. //projects/shared/helm/factory-library/admission:admission_test renders it and applies it to a private Kubernetes API server.",
     "projects/shared/helm/factory-library": "Library chart, which renders nothing on its own. Workload renders and refusals are covered by //projects/shared/helm/factory-library:library_test; the first consumer is covered by //projects/factory-landing/chart:landing_test.",
 }

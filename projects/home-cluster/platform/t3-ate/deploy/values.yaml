@@ -1,0 +1,51 @@
+# Initial allowlist of existing factory kagent Agents (projects/factory/deploy/values.yaml)
+# exposed to operator-node T3 Code threads through t3-ate-bridge.
+# Each Agent's atespace equals its Kubernetes namespace.
+
+defaultAgentId: discord-explorer/explorer
+
+agents:
+  - id: discord-explorer/explorer
+    namespace: discord-explorer
+    name: explorer
+    atespace: discord-explorer
+    displayName: Research Explorer (Claude)
+    description: Read-only public GitHub research sandbox running Claude Code in gVisor.
+    harness: claude
+    egressSummary: Public GitHub read-only + broker Claude relay
+
+  - id: factory-discord-operator/bosun-operator
+    namespace: factory-discord-operator
+    name: bosun-operator
+    atespace: factory-discord-operator
+    displayName: Bosun Operator (Codex)
+    description: Operator conversation session running Codex through the factory broker.
+    harness: codex
+    egressSummary: Broker Codex relay only
+
+  - id: factory-r-homelab-planner/homelab-planner
+    namespace: factory-r-homelab-planner
+    name: homelab-planner
+    atespace: factory-r-homelab-planner
+    displayName: Homelab Planner (Claude)
+    description: Read-only planning analyst for jomcgi-org/homelab running Claude Code.
+    harness: claude
+    egressSummary: GitHub read-only + Workers AI + broker Claude relay
+
+  - id: factory-r-homelab-review/homelab-reviewer
+    namespace: factory-r-homelab-review
+    name: homelab-reviewer
+    atespace: factory-r-homelab-review
+    displayName: Homelab Reviewer (Claude)
+    description: Read-only PR reviewer for jomcgi-org/homelab running Claude Code.
+    harness: claude
+    egressSummary: GitHub read-only + Workers AI + broker Claude relay
+
+  - id: factory-r-homelab/homelab-codex
+    namespace: factory-r-homelab
+    name: homelab-codex
+    atespace: factory-r-homelab
+    displayName: Homelab Coder (Codex)
+    description: Homelab coding sandbox running Codex with guarded push and homelab toolchain.
+    harness: codex
+    egressSummary: Guarded Git push + Hindsight recall + homelab toolchain + broker Codex relay

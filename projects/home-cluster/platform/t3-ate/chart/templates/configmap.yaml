@@ -1,0 +1,14 @@
+{{- $config := dict
+  "defaultAgentId" (.Values.defaultAgentId | default "")
+  "agents" (.Values.agents | default list)
+-}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "t3-ate.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "t3-ate.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{ $config | toPrettyJson | nindent 4 | trim }}

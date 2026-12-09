@@ -1,0 +1,156 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "t3-ate.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "t3-ate.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # Recreate ensures the exiting pod unlinks bridge.sock before the replacement
+  # binds /run/t3-ate-bridge/bridge.sock on the shared operator hostPath.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "t3-ate.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "t3-ate.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "t3-ate.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: {{ include "t3-ate.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --config=/etc/t3-ate/config.json
+            - {{ printf "--kagent-url=%s" .Values.kagent.url | quote }}
+            - {{ printf "--kagent-grpc=%s" .Values.kagent.grpc | quote }}
+            - --kagent-token-file=/var/run/secrets/kagent/token
+            {{- if .Values.ate.enabled }}
+            - {{ printf "--ate-endpoint=%s" .Values.ate.endpoint | quote }}
+            - {{ printf "--ate-server-name=%s" .Values.ate.serverName | quote }}
+            - --ate-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem
+            - --ate-token-file=/var/run/secrets/ate/token
+            {{- end }}
+            {{- if .Values.unixSocket.enabled }}
+            - {{ printf "--unix-socket=%s/%s" .Values.unixSocket.hostDir .Values.unixSocket.filename | quote }}
+            - --unix-socket-mode=0660
+            {{- if .Values.unixSocket.apiUnixOnly }}
+            - --api-unix-only=true
+            {{- end }}
+            {{- end }}
+            - {{ printf "--listen=:%d" (int .Values.healthPort) | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ int .Values.healthPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/t3-ate
+              readOnly: true
+            - name: kagent-token
+              mountPath: /var/run/secrets/kagent
+              readOnly: true
+            {{- if .Values.ate.enabled }}
+            - name: ate-token
+              mountPath: /var/run/secrets/ate
+              readOnly: true
+            - name: ate-ca
+              mountPath: /var/run/secrets/ate-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.unixSocket.enabled }}
+            - name: socket-directory
+              mountPath: {{ .Values.unixSocket.hostDir }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "t3-ate.fullname" . }}
+        - name: kagent-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.kagent.tokenAudience }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- if .Values.ate.enabled }}
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.ate.tokenAudience }}
+                  expirationSeconds: 3600
+                  path: token
+        - name: ate-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.ate.caSignerName }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  optional: true
+                  path: trust-bundle.pem
+        {{- end }}
+        {{- if .Values.unixSocket.enabled }}
+        - name: socket-directory
+          hostPath:
+            path: {{ .Values.unixSocket.hostDir }}
+            type: Directory
+        {{- end }}

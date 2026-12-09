@@ -788,7 +788,11 @@ apko.translate_lock(
     name = "personal_mcp_lock",
     lock = "//projects/personal-mcp/image:apko.lock.json",
 )
-use_repo(apko, "code_runner_lock", "discord_render_lock", "egress_scan_engine_gate_lock", "factory_alert_relay_lock", "factory_broker_lock", "factory_codex_mode_lock", "factory_connector_lock", "factory_github_receiver_lock", "factory_landing_lock", "factory_push_guard_lock", "factory_reviewer_lock", "itsaplan_web_lock", "jomcgi_site_lock", "personal_mcp_lock", "scotland_connector_lock", "trips_lock")
+apko.translate_lock(
+    name = "t3_ate_lock",
+    lock = "//projects/home-cluster/platform/t3-ate/image:apko.lock.json",
+)
+use_repo(apko, "code_runner_lock", "discord_render_lock", "egress_scan_engine_gate_lock", "factory_alert_relay_lock", "factory_broker_lock", "factory_codex_mode_lock", "factory_connector_lock", "factory_github_receiver_lock", "factory_landing_lock", "factory_push_guard_lock", "factory_reviewer_lock", "itsaplan_web_lock", "jomcgi_site_lock", "personal_mcp_lock", "scotland_connector_lock", "t3_ate_lock", "trips_lock")
 
 multiarch_http_file(
     name = "goose",
