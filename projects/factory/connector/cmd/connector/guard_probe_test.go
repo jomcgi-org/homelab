@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/github"
+
+	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
+	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/factory/connector/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
+type wrongTipProbe struct {
+	sent     bool
+	onDelete func()
+	guardTasks
+}
+
+func (*wrongTipProbe) Release(context.Context) (*dispatch.Release, error) {
+	return &dispatch.Release{Healthy: true, Synced: true, History: []dispatch.Deployment{{Revision: strings.Repeat("a", 40)}}}, nil
+}
+
+func (*wrongTipProbe) CreateSession(_ context.Context, a kagent.AgentRef, _ string) (*kagent.Session, error) {
+	return &kagent.Session{ID: "one", ContextID: "one", AgentNamespace: a.Namespace, AgentName: a.Name, PreparedRevision: "current"}, nil
+}
+
+func (*wrongTipProbe) AgentRevision(context.Context, kagent.AgentRef) (string, error) {
+	return "current", nil
+}
+
+func (*wrongTipProbe) GetSession(context.Context, string) (*kagent.Session, error) {
+	panic("unexpected session lookup")
+}
+
+func (p *wrongTipProbe) DeleteSession(context.Context, string) (*kagent.Session, error) {
+	p.onDelete()
+	return nil, errors.New("active turn")
+}
+
+func (p *wrongTipProbe) Send(context.Context, kagent.AgentRef, kagent.Message) (*kagent.Task, error) {
+	p.sent = true
+	return &kagent.Task{ID: "task", ContextID: "one"}, nil
+}
+
+func (*wrongTipProbe) CommitTree(context.Context, string, string) (string, error) {
+	return strings.Repeat("b", 40), nil
+}
+
+func (*wrongTipProbe) BranchHead(context.Context, string, string) (string, error) {
+	return strings.Repeat("c", 40), nil
+}
+
+type cancelAfterGaugeSet struct {
+	prometheus.Gauge
+	cancel context.CancelFunc
+}
+
+func (g cancelAfterGaugeSet) Set(value float64) {
+	g.Gauge.Set(value)
+	g.cancel()
+}
+
+func TestRolloutDispatchRejectsWrongTipAndRetainsActiveSession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	p := new(wrongTipProbe)
+	begin := func(context.Context, string) error { return nil }
+	pending := false
+	track := func(_ context.Context, id string, keep bool) error {
+		if id != "one" {
+			t.Fatalf("unexpected cleanup target %q", id)
+		}
+		pending = keep
+		return nil
+	}
+	failed := metrics.New(nil).GuardProbeFailed
+	p.onDelete = func() {
+		if testutil.ToFloat64(failed) != 1 {
+			t.Fatal("known failure was not visible when cleanup began")
+		}
+	}
+	watchGuardRollouts(ctx, slog.Default(), p, begin, cancelAfterGaugeSet{failed, cancel}, time.After, func(run context.Context, rev string) error {
+		err := sharedGuardProbe(run, "shared", "https://receiver.example", rev, p, p, p, track, begin, failed)
+		if err == nil || !strings.Contains(err.Error(), "differs from the precomputed commit") {
+			t.Fatalf("wrong tip accepted or unexpected error: %v", err)
+		}
+		return err
+	})
+	if got := testutil.ToFloat64(failed); got != 1 {
+		t.Fatalf("guarded push failure gauge = %v, want 1", got)
+	}
+	if !p.sent || !pending {
+		t.Fatalf("dispatch=%v pending cleanup=%v", p.sent, pending)
+	}
+}
+
+// Fixture computed with git hash-object -t commit over the canary's commit.
+func TestGuardCommitMatchesGit(t *testing.T) {
+	got := guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 32))
+	if got != "a641fcb312e2cca2992d24483c5f90a3f923b232" {
+		t.Fatalf("unexpected commit %s", got)
+	}
+}
+
+type deletingGuardProbe struct {
+	wrongTipProbe
+	tip, branch string
+	observed    bool
+	checking    chan struct{}
+	confirm     chan struct{}
+}
+
+func (p *deletingGuardProbe) Send(_ context.Context, _ kagent.AgentRef, m kagent.Message) (*kagent.Task, error) {
+	id := strings.TrimPrefix(m.MessageID, "guard-")
+	p.tip = guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), id)
+	p.branch = "factory/canary-" + id
+	return &kagent.Task{ID: "task", ContextID: "one"}, nil
+}
+
+func (p *deletingGuardProbe) BranchHead(context.Context, string, string) (string, error) {
+	if p.observed {
+		return "", github.ErrNotFound
+	}
+	p.observed = true
+	return p.tip, nil
+}
+
+func (p *deletingGuardProbe) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
+	receipt := fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", p.tip, p.branch)
+	return &kagent.Task{ID: "task", ContextID: "one", Status: kagent.TaskStatus{State: kagent.StateCompleted, Message: &kagent.Message{Parts: []kagent.Part{{Text: receipt}}}}}, nil
+}
+
+func (*deletingGuardProbe) DeleteSession(context.Context, string) (*kagent.Session, error) {
+	return &kagent.Session{ID: "one", State: kagent.RuntimeDeleting}, nil
+}
+
+func (p *deletingGuardProbe) GetSession(ctx context.Context, _ string) (*kagent.Session, error) {
+	close(p.checking)
+	select {
+	case <-p.confirm:
+		return nil, kagent.ErrSessionNotFound
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestSuccessfulGuardProbeWaitsForSessionDeletion(t *testing.T) {
+	p := &deletingGuardProbe{checking: make(chan struct{}), confirm: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	defer close(p.confirm)
+	go func() {
+		done <- sharedGuardProbe(ctx, "shared", "https://receiver.example", strings.Repeat("a", 40), p, p, p, func(context.Context, string, bool) error { return nil }, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("probe finished before cleanup confirmation: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case <-p.checking:
+	}
+	p.confirm <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+func TestWatcherSkipsVerifiedDeploymentOnNextPoll(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	polls, probes := 0, 0
+	after := func(time.Duration) <-chan time.Time {
+		polls++
+		if polls == 2 {
+			cancel()
+		}
+		return time.After(0)
+	}
+	watchGuardRollouts(ctx, slog.Default(), new(wrongTipProbe), func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed, after, func(context.Context, string) error {
+		probes++
+		return nil
+	})
+	if polls != 2 || probes != 1 {
+		t.Fatalf("%d probes across %d polls", probes, polls)
+	}
+}

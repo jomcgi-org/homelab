@@ -85,7 +85,16 @@ verification key with the key blob on fetched main. A gateway or receiver
 prerequisite can roll with the existing binding and receipt. A changed binding
 requires a matching receipt. On a receipt change, PR CI compares the receiver
 pins and the mounted gateway ConfigMap name against the proposed renders. The initial entry records the
-existing main configuration. Ordinary Argo syncs require no receipt Job. Verify a fresh
-shared coder's push URL after promotion. Stop the isolated session and run
+existing main configuration. Ordinary Argo syncs require no receipt Job. With guarded pushes enabled, the connector polls the factory Application for a
+healthy, synced release. For each new deployment it starts a fresh session on
+the shared coder and runs the canary from the deployed Git revision. The
+connector computes the expected Git commit ID before dispatch from the deployed
+parent, its tree and a fresh nonce. It checks that exact tip on GitHub and
+confirms the ref disappears. The writer tracks the session before dispatch and
+retries refused deletions in its session sweep. A failed check raises
+`FactoryGuardedPushProbeFailed` and retries after five minutes. The connector
+rechecks the current deployment after a writer restart.
+
+Stop the isolated session and run
 `kubectl delete -f candidate.json` after success or rollback. A failed write
 canary can leave its temporary branch; check its tip before deleting it.

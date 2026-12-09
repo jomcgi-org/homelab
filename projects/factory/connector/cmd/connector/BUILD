@@ -6,6 +6,7 @@ go_library(
         "argo_release.go",
         "atedb.go",
         "auto_attest.go",
+        "guard_probe.go",
         "heal.go",
         "intsec_audit.go",
         "intsec_triage.go",
@@ -67,6 +68,7 @@ go_test(
         "atedb_test.go",
         "auto_attest_test.go",
         "decision_test.go",
+        "guard_probe_test.go",
         "heal_test.go",
         "intsec_writer_test.go",
         "main_test.go",
@@ -88,6 +90,7 @@ go_test(
     deps = [
         "//projects/factory/connector/config",
         "//projects/factory/connector/dispatch",
+        "//projects/factory/connector/github",
         "//projects/factory/connector/internal/pgtest",
         "//projects/factory/connector/internal/reaper",
         "//projects/factory/connector/intsecaudit",

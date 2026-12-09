@@ -7,6 +7,30 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      - series: 'factory_guarded_push_probe_failed{job="factory-connector"}'
+        values: "0 1 0"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: FactoryGuardedPushProbeFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: FactoryGuardedPushProbeFailed
+        exp_alerts:
+          - exp_labels:
+              job: factory-connector
+              severity: critical
+            exp_annotations:
+              graph: "max(factory_guarded_push_probe_failed)"
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed"
+              summary: "Shared homelab coder guarded push verification failed"
+              action: "Inspect the connector guarded push probe log and the gateway and receiver rollouts."
+      - eval_time: 2m
+        alertname: FactoryGuardedPushProbeFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'factory_connector_itsaplan_unavailable{job="factory-connector",phase="admissions"}'
         values: "1x10 stale"
     alert_rule_test:

@@ -69,6 +69,12 @@ func (e *Engine) sweepSessions(ctx context.Context) (result error) {
 	}
 	budget := maxSessionDeletes
 	var errs []error
+	if err := e.retryGuardSessionCleanup(ctx, identity.Key(), &budget); err != nil {
+		if fatal(err) {
+			return err
+		}
+		errs = append(errs, err)
+	}
 	if err := e.sweepArbiterSessions(ctx, identity, &budget); err != nil {
 		if fatal(err) {
 			return err
@@ -276,4 +282,46 @@ func (e *Engine) confirmDeletion(ctx context.Context, id string) error {
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		return e.st.ConfirmSessionDeletion(ctx, tx, id)
 	})
+}
+
+// TrackGuardSession records cleanup before sending any work to a probe session.
+// The deadline leaves the ten-minute probe and its inline deletion time to finish.
+func (e *Engine) TrackGuardSession(ctx context.Context, id string, pending bool) error {
+	ctx, identity, err := e.cfg.Caller.Pin(ctx)
+	if err != nil || !identity.Valid() {
+		return callerUncertain(err)
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		query := "DELETE FROM factory_private.guard_probe_cleanup WHERE session_id=$1 AND caller=$2"
+		if pending {
+			query = "INSERT INTO factory_private.guard_probe_cleanup(session_id,caller,retry_at) VALUES ($1,$2,now()+interval '13 minutes') ON CONFLICT DO NOTHING"
+		}
+		_, err := tx.ExecContext(ctx, query, id, identity.Key())
+		return err
+	})
+}
+
+func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, budget *int) error {
+	var id string
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET retry_at=now()+interval '3 minutes' WHERE session_id=(SELECT session_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING session_id`, caller).Scan(&id)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = e.guard(ctx); err != nil {
+		return err
+	}
+	*budget = *budget - 1
+	deleted, err := e.sessions.DeleteSession(ctx, id)
+	if err != nil && !errors.Is(err, kagent.ErrSessionNotFound) {
+		return err
+	}
+	if err == nil && (deleted == nil || deleted.State != kagent.RuntimeDeleted) {
+		return nil
+	}
+	return e.TrackGuardSession(ctx, id, false)
 }

@@ -79,6 +79,11 @@ def test_receiver_cutover(tmp_path):
         "matchers": ['alertname="AlertNotificationsFailing"'],
         "receiver": "discord",
     } in config["route"]["routes"]
+    assert {
+        "matchers": ['alertname="FactoryGuardedPushProbeFailed"'],
+        "receiver": "relay",
+        "group_wait": "0s",
+    } in config["route"]["routes"]
     discord = next(r for r in config["receivers"] if r["name"] == "discord")
     assert set(discord) == {"name", "discord_configs"}
     (destination,) = discord["discord_configs"]
