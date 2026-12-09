@@ -33,3 +33,9 @@ invariants:
     Retired with the Ships service (HOME-256).
   mechanism: []
   state: retired
+- id: ROOT-6
+  statement: The Python dependency manifest requires Pillow 13.0.0 or newer and both locks satisfy its requirement.
+  mechanism:
+  - pyproject.toml
+  test: //bazel/requirements:pillow_floor_test
+  state: live
