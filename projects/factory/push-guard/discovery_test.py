@@ -76,7 +76,10 @@ def test_release_requires_both_candidate_revisions(
     snapshot = runpy.run_path(str(Path(__file__).with_name("release-discovery")))[
         "snapshot"
     ]
-    gateway = {"volumes": [{"name": "config", "configMap": {"name": "candidate"}}]}
+    gateway = {
+        "volumes": [{"name": "config", "configMap": {"name": "candidate"}}],
+        "containers": [{"name": "agentgateway", "image": "gateway-image"}],
+    }
     receiver = {
         "containers": [
             {"name": "receiver", "image": "image", "args": ["--index-sha256", "index"]}
@@ -99,7 +102,9 @@ def test_release_requires_both_candidate_revisions(
         receiver_revision="2",
     )
     if gateway_revision == receiver_revision == "2":
-        assert snapshot(args)["receiver"] == ("rx", 1, "2")
+        receipt = snapshot(args)
+        assert receipt["gateway_image"] == "gateway-image"
+        assert receipt["receiver"] == ("rx", 1, "2")
     else:
         with pytest.raises(SystemExit, match="differs from candidate"):
             snapshot(args)

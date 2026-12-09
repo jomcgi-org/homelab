@@ -1565,7 +1565,12 @@ def test_the_application_sets_no_semgrep_values() -> None:
 def test_guarded_promotion_matches_rendered_gateway():
     receipt = json.loads(Path(os.environ["DISCOVERY_RECEIPT"]).read_text())
     deployment = _one(_docs(), "Deployment", "atenet-egress")
-    volumes = deployment["spec"]["template"]["spec"]["volumes"]
+    _check_gateway_receipt(deployment, receipt)
+
+
+def _check_gateway_receipt(deployment, receipt):
+    pod = deployment["spec"]["template"]["spec"]
+    volumes = pod["volumes"]
     (config,) = [v["configMap"]["name"] for v in volumes if v["name"] == "config"]
     expected = (
         "atenet-egress-guard-config-h4mbkf7d96"
@@ -1573,3 +1578,31 @@ def test_guarded_promotion_matches_rendered_gateway():
         else receipt["revisions"]["config"]
     )
     assert config == expected
+    (image,) = [c["image"] for c in pod["containers"] if c["name"] == "agentgateway"]
+    expected_image = (
+        "cr.agentgateway.dev/agentgateway:v1.7.0@"
+        "sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
+        if "baseline" in receipt
+        else receipt["revisions"]["gateway_image"]
+    )
+    assert image == expected_image
+
+
+def test_promotion_rejects_different_gateway_image():
+    deployment = {
+        "spec": {
+            "template": {
+                "spec": {
+                    "volumes": [
+                        {"name": "config", "configMap": {"name": "same-config"}}
+                    ],
+                    "containers": [{"name": "agentgateway", "image": "candidate"}],
+                }
+            }
+        }
+    }
+    receipt = {"revisions": {"config": "same-config", "gateway_image": "candidate"}}
+    _check_gateway_receipt(deployment, receipt)
+    receipt["revisions"]["gateway_image"] = "previous"
+    with pytest.raises(AssertionError):
+        _check_gateway_receipt(deployment, receipt)
