@@ -249,7 +249,7 @@ export const MAP_EDGES: MapEdge[] = [
 export const JOURNEYS: Journey[] = [
   {
     id: "factory-job",
-    label: "Factory job (ticket to deploy)",
+    label: "Factory job",
     kind: "Job",
     tagline:
       "Separate bots write code, push branches, review diffs, deploy, and update memory.",
@@ -421,7 +421,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "friends-app",
-    label: "Friends app (grimoire)",
+    label: "Friends app",
     kind: "Ingress",
     tagline: "Single outbound tunnel with Authentik OIDC on by default.",
     steps: [
@@ -474,7 +474,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "scotland-mcp",
-    label: "Public API (scotland-mcp)",
+    label: "Scotland MCP",
     kind: "Ingress",
     tagline:
       "Explicit unauthenticated route in Git with per-IP and assistant rate limits.",
@@ -785,38 +785,46 @@ export const OUTAGE_SCENARIOS: OutageScenario[] = [
       },
     ],
   },
-  {
-    id: "dec3-nvme",
-    label: "Dec 3 NVMe saturation (fixed)",
-    summary:
-      "Replicated agent snapshots in Garage (~21 MB/s) collided with a Postgres replica catch-up on my workstation and stalled the kubelet. Splitting Garage into durable RF=2 and ephemeral RF=1 on the two worker nodes removed snapshot writes from the workstation.",
-    nodesDown: ["workstation"],
-    services: [
-      {
-        name: "jomcgi.dev (R2)",
-        state: "up",
-        note: "Unaffected on Cloudflare edge",
-      },
-      {
-        name: "etcd & k3s API",
-        state: "up",
-        note: "2 worker nodes kept quorum",
-      },
-      {
-        name: "Postgres (4 clusters)",
-        state: "degraded",
-        note: "Replica catch-up triggered disk contention",
-      },
-      {
-        name: "Garage S3 (2 clusters)",
-        state: "up",
-        note: "Now split: durable RF=2 vs agent snapshots RF=1",
-      },
-      {
-        name: "Live cluster apps",
-        state: "up",
-        note: "Workstation no longer takes snapshot write load",
-      },
-    ],
-  },
 ];
+
+export type SlideId =
+  | "overview"
+  | "service-map"
+  | "sandbox-boundaries"
+  | "failure-modes"
+  | "designed-solutions";
+
+export interface WalkthroughSlide {
+  id: SlideId;
+  num: string;
+  label: string;
+}
+
+export const WALKTHROUGH_SLIDES: WalkthroughSlide[] = [
+  { id: "overview", num: "01", label: "Overview" },
+  { id: "service-map", num: "02", label: "Service map" },
+  { id: "sandbox-boundaries", num: "03", label: "Sandbox boundaries" },
+  { id: "failure-modes", num: "04", label: "Failure modes" },
+  { id: "designed-solutions", num: "05", label: "Designed solutions" },
+];
+
+export const OVERVIEW_PILLARS = [
+  {
+    stat: "3 k3s nodes",
+    title: "Embedded etcd at home",
+    detail:
+      "My workstation plus two worker nodes run 4 CloudNativePG clusters, 2 Garage S3 clusters, and ArgoCD GitOps.",
+  },
+  {
+    stat: "0 real keys in pods",
+    title: "gVisor coders + egress DLP",
+    detail:
+      "1-32 sandboxed workers only see placeholder tokens. atenet-egress, egress-scan (Betterleaks), and push-guard hold the real boundary.",
+  },
+  {
+    stat: "R2 edge + 1 tunnel",
+    title: "No open home ports",
+    detail:
+      "jomcgi.dev serves straight from Cloudflare R2. Live cluster apps ride one outbound cloudflared tunnel behind Authentik OIDC.",
+  },
+] as const;
