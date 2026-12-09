@@ -4141,6 +4141,31 @@ func TestDuplicateHoldSurvivesNewHeadsAndLostWritesAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestLostSharedHoldAfterDuplicateForcePush(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closed=%t", closed), func(t *testing.T) {
+			h := newPR7Harness(t)
+			e, ctx, stop := startPassedReview(t, h)
+			h.gh.addPR(&fakePR{Number: 8, Head: shaA})
+			h.gh.failCheckWrites(shaA, 502)
+			e.Tick(ctx)
+			failIf(t, h.gh.check(shaA).Conclusion != ConclusionSuccess, "expected the old pass to survive the failed write")
+			next := strings.Repeat("b", 40)
+			h.gh.push(8, next)
+			h.gh.withLock(func() {
+				h.gh.prs[8].AssociatedCommits = []string{next}
+				h.gh.prs[8].Closed = closed
+			})
+			stop()
+			h.gh.failCheckWrites(shaA, 0)
+			h.startupRecovery = true
+			e, ctx, _ = h.start()
+			e.Tick(ctx)
+			failIf(t, h.gh.check(shaA).Conclusion != ConclusionFailure, "the old pass survived the restart")
+		})
+	}
+}
+
 func TestInheritedRecoveryCannotBorrowAnotherPRsReviewSnapshot(t *testing.T) {
 	h := newPR7Harness(t)
 	h.gh.prs[7].TimelineTruncated = true // PR 7's context cannot be confirmed.

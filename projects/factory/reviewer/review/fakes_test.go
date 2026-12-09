@@ -58,10 +58,12 @@ type fakePR struct {
 	Files                []github.PullRequestFile
 	// Heads is the timeline's head history, oldest first; the current head
 	// is appended when it changes.
-	Heads         []string
-	Reviews       []github.PullRequestReview
-	LabelEvents   []github.LabelEvent
-	ReviewEditors map[int64]string
+	Heads []string
+	// AssociatedCommits overrides the commit lookup after a force push.
+	AssociatedCommits []string
+	Reviews           []github.PullRequestReview
+	LabelEvents       []github.LabelEvent
+	ReviewEditors     map[int64]string
 	// BodyEditor is the last editor of the PR body, a Bot login when
 	// BodyEditorBot; empty means never edited.
 	BodyEditor     string
@@ -437,7 +439,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sha := strings.TrimSuffix(strings.TrimPrefix(path, "/commits/"), "/pulls")
 		out := []map[string]any{}
 		for _, pr := range f.sortedPRs() {
-			if !pr.Closed && slices.Contains(pr.Heads, sha) {
+			commits := pr.AssociatedCommits
+			if commits == nil {
+				commits = pr.Heads
+			}
+			if !pr.Closed && slices.Contains(commits, sha) {
 				out = append(out, f.pullJSON(pr))
 			}
 		}
