@@ -274,7 +274,11 @@ def test_ghcr_pull_secret_and_admission_allowlist() -> None:
 def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> None:
     # Default render (empty delegatedIdentities) emits no RBAC or kube-apiserver egress.
     default_docs = _render()
-    assert not [d for d in default_docs if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")]
+    assert not [
+        d
+        for d in default_docs
+        if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")
+    ]
 
     # Deploy values enable strictly scoped TokenRequest RBAC for the 3 factory callers.
     docs = _render(use_deploy_values=True)
@@ -301,7 +305,9 @@ def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> Non
         }
     ]
 
-    bindings = {d["metadata"]["namespace"]: d for d in docs if d["kind"] == "RoleBinding"}
+    bindings = {
+        d["metadata"]["namespace"]: d for d in docs if d["kind"] == "RoleBinding"
+    }
     assert set(bindings) == {"factory", "factory-discord"}
     for ns, rb in bindings.items():
         assert rb["metadata"]["name"] == "t3-ate-bridge-token-minter"
@@ -348,4 +354,3 @@ def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> Non
     cm = _one(docs, "ConfigMap", "t3-ate-bridge")
     cfg = json.loads(cm["data"]["config.json"])
     assert len(cfg["delegatedIdentities"]) == 3
-
