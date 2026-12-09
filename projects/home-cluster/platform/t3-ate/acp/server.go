@@ -1,0 +1,1230 @@
+package acp
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+// ServerConfig configures an ACP stdio JSON-RPC 2.0 server.
+type ServerConfig struct {
+	Bridge       BridgeClient
+	In           io.Reader
+	Out          io.Writer
+	Err          io.Writer
+	Version      string
+	DefaultAgent string
+}
+
+type activeTurnState struct {
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	taskID    string
+	cancelled bool
+}
+
+func (a *activeTurnState) setTaskID(id string) {
+	if id == "" {
+		return
+	}
+	a.mu.Lock()
+	a.taskID = id
+	a.mu.Unlock()
+}
+
+func (a *activeTurnState) getTaskID() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.taskID
+}
+
+func (a *activeTurnState) markCancelled() {
+	a.mu.Lock()
+	a.cancelled = true
+	a.mu.Unlock()
+	a.cancel()
+}
+
+func (a *activeTurnState) isCancelled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cancelled
+}
+
+type sessionState struct {
+	acpSessionID    string
+	kagentSessionID string
+	agentID         string
+	cwd             string
+	activeTurn      *activeTurnState
+}
+
+// Server runs an ACP JSON-RPC 2.0 loop over stdio backed by a BridgeClient.
+type Server struct {
+	bridge       BridgeClient
+	in           io.Reader
+	out          io.Writer
+	errOut       io.Writer
+	version      string
+	defaultAgent string
+
+	writeMu sync.Mutex
+
+	mu       sync.Mutex
+	sessions map[string]*sessionState
+
+	wg sync.WaitGroup
+}
+
+// NewServer creates a new ACP Server.
+func NewServer(cfg ServerConfig) (*Server, error) {
+	if cfg.Bridge == nil {
+		return nil, errors.New("bridge client is required")
+	}
+	if cfg.In == nil || cfg.Out == nil {
+		return nil, errors.New("input and output streams are required")
+	}
+	errOut := cfg.Err
+	if errOut == nil {
+		errOut = io.Discard
+	}
+	version := strings.TrimSpace(cfg.Version)
+	if version == "" {
+		version = "dev"
+	}
+	return &Server{
+		bridge:       cfg.Bridge,
+		in:           cfg.In,
+		out:          cfg.Out,
+		errOut:       errOut,
+		version:      version,
+		defaultAgent: strings.TrimSpace(cfg.DefaultAgent),
+		sessions:     make(map[string]*sessionState),
+	}, nil
+}
+
+// Serve reads newline-delimited JSON-RPC 2.0 messages until EOF or ctx cancellation.
+// Active prompt turns run in background goroutines so session/cancel notifications
+// on stdin are processed immediately.
+func (s *Server) Serve(ctx context.Context) error {
+	reader := bufio.NewReaderSize(s.in, 64*1024)
+	defer s.wg.Wait()
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSpace(string(line))
+			if trimmed != "" {
+				s.handleLine(ctx, []byte(trimmed))
+			}
+		}
+
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("read stdin: %w", err)
+		}
+	}
+}
+
+func (s *Server) handleLine(ctx context.Context, raw []byte) {
+	var req Request
+	if err := json.Unmarshal(raw, &req); err != nil {
+		s.writeError(json.RawMessage("null"), ErrCodeParseError, "parse error: "+err.Error())
+		return
+	}
+	if req.JSONRPC != "" && req.JSONRPC != JSONRPCVersion {
+		if !req.IsNotification() {
+			s.writeError(req.ID, ErrCodeInvalidRequest, "unsupported jsonrpc version")
+		}
+		return
+	}
+	if req.Method == "" {
+		if !req.IsNotification() {
+			s.writeError(req.ID, ErrCodeInvalidRequest, "missing method")
+		}
+		return
+	}
+
+	switch req.Method {
+	case MethodInitialize:
+		s.handleInitialize(&req)
+	case MethodAuthenticate:
+		s.handleAuthenticate(&req)
+	case MethodSessionNew:
+		s.handleSessionNew(ctx, &req)
+	case MethodSessionList:
+		s.handleSessionList(ctx, &req)
+	case MethodSessionLoad:
+		s.handleSessionLoad(ctx, &req)
+	case MethodSessionResume:
+		s.handleSessionResume(ctx, &req)
+	case MethodSessionSetModel:
+		s.handleSessionSetModel(ctx, &req)
+	case MethodSessionSetMode:
+		s.handleSessionSetMode(&req)
+	case MethodSessionSetConfigOption:
+		s.handleSessionSetConfigOption(ctx, &req)
+	case MethodSessionPrompt:
+		s.handleSessionPrompt(ctx, &req)
+	case MethodSessionCancel:
+		s.handleSessionCancel(ctx, &req)
+	default:
+		if !req.IsNotification() {
+			s.writeError(req.ID, ErrCodeMethodNotFound, fmt.Sprintf("method not found: %s", req.Method))
+		}
+	}
+}
+
+func (s *Server) handleInitialize(req *Request) {
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		var params InitializeParams
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			s.writeError(req.ID, ErrCodeInvalidParams, "invalid initialize params: "+err.Error())
+			return
+		}
+	}
+
+	res := InitializeResult{
+		ProtocolVersion: ProtocolVersion,
+		AgentInfo: Implementation{
+			Name:    AgentName,
+			Title:   AgentTitle,
+			Version: s.version,
+		},
+		AgentCapabilities: AgentCapabilities{
+			LoadSession: true,
+			SessionCapabilities: &SessionCapabilities{
+				List:   &EmptyObject{},
+				Resume: &EmptyObject{},
+			},
+			PromptCapabilities: &PromptCapabilities{
+				Image:           true,
+				EmbeddedContext: true,
+			},
+		},
+		AuthMethods: []AuthMethod{},
+	}
+	s.writeResult(req.ID, res)
+}
+
+func (s *Server) handleAuthenticate(req *Request) {
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		var params AuthenticateParams
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			s.writeError(req.ID, ErrCodeInvalidParams, "invalid authenticate params: "+err.Error())
+			return
+		}
+	}
+	s.writeResult(req.ID, EmptyObject{})
+}
+
+func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
+	var params SessionNewParams
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/new params: "+err.Error())
+			return
+		}
+	}
+	// params.MCPServers is intentionally accepted and ignored: kagent sandboxes
+	// use ate-controlled MCPs rather than host-local T3 stdio MCP servers.
+
+	agentsResp, err := s.bridge.Agents(ctx)
+	if err != nil {
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list kagent agents: %v", err))
+		return
+	}
+
+	selectedAgent := selectDefaultAgent(agentsResp, s.defaultAgent)
+	acpSessionID := "t3-" + uuid.NewString()
+
+	// Lazy materialization: record session locally WITHOUT calling POST /v1/threads.
+	// This keeps passive T3 probes zero-cost and allows session/set_model or
+	// session/set_config_option to select the desired kagent Agent before first turn.
+	s.mu.Lock()
+	s.sessions[acpSessionID] = &sessionState{
+		acpSessionID: acpSessionID,
+		agentID:      selectedAgent,
+		cwd:          params.Cwd,
+	}
+	s.mu.Unlock()
+
+	models, modes, configOptions := buildSessionMetadata(agentsResp.Agents, selectedAgent)
+	s.writeResult(req.ID, SessionNewResult{
+		SessionID:     acpSessionID,
+		Models:        models,
+		Modes:         modes,
+		ConfigOptions: configOptions,
+	})
+	s.emitAvailableCommands(acpSessionID)
+}
+
+func (s *Server) handleSessionList(ctx context.Context, req *Request) {
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		var params SessionListParams
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/list params: "+err.Error())
+			return
+		}
+	}
+
+	threadsResp, err := s.bridge.ListThreads(ctx, "")
+	if err != nil {
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list threads: %v", err))
+		return
+	}
+
+	sessions := make([]SessionInfo, 0, len(threadsResp.Threads))
+	for _, t := range threadsResp.Threads {
+		title := strings.TrimSpace(t.Name)
+		if title == "" {
+			title = t.SessionID
+		}
+		updatedAt := ""
+		if !t.CreatedAt.IsZero() {
+			updatedAt = t.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		sessions = append(sessions, SessionInfo{
+			SessionID: t.SessionID,
+			Cwd:       s.knownCwd(t.SessionID),
+			Title:     title,
+			UpdatedAt: updatedAt,
+		})
+	}
+	s.writeResult(req.ID, SessionListResult{Sessions: sessions})
+}
+
+func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
+	var params SessionLoadParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/load params: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(params.SessionID) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId is required")
+		return
+	}
+
+	kagentID, agentID, err := s.resolveSession(ctx, params.SessionID, params.Cwd)
+	if err != nil {
+		s.writeError(req.ID, ErrCodeServerError, err.Error())
+		return
+	}
+
+	agentsResp, err := s.bridge.Agents(ctx)
+	if err != nil {
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list kagent agents: %v", err))
+		return
+	}
+
+	if kagentID != "" {
+		history, err := s.bridge.GetHistory(ctx, kagentID)
+		if err != nil {
+			s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("load thread history: %v", err))
+			return
+		}
+		for _, msg := range history.Messages {
+			chunkType := UpdateAgentMessageChunk
+			if strings.EqualFold(msg.Role, "user") {
+				chunkType = UpdateUserMessageChunk
+			}
+			s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+				SessionUpdate: chunkType,
+				Content:       TextContent{Type: "text", Text: msg.Text},
+				Meta:          map[string]any{"isReplay": true},
+			})
+		}
+	}
+
+	models, modes, configOptions := buildSessionMetadata(agentsResp.Agents, agentID)
+	s.writeResult(req.ID, SessionStateResult{
+		Models:        models,
+		Modes:         modes,
+		ConfigOptions: configOptions,
+	})
+	s.emitAvailableCommands(params.SessionID)
+}
+
+func (s *Server) handleSessionResume(ctx context.Context, req *Request) {
+	var params SessionResumeParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/resume params: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(params.SessionID) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId is required")
+		return
+	}
+
+	_, agentID, err := s.resolveSession(ctx, params.SessionID, params.Cwd)
+	if err != nil {
+		s.writeError(req.ID, ErrCodeServerError, err.Error())
+		return
+	}
+
+	agentsResp, err := s.bridge.Agents(ctx)
+	if err != nil {
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list kagent agents: %v", err))
+		return
+	}
+
+	// Resume resolves the session WITHOUT replaying message history.
+	models, modes, configOptions := buildSessionMetadata(agentsResp.Agents, agentID)
+	s.writeResult(req.ID, SessionStateResult{
+		Models:        models,
+		Modes:         modes,
+		ConfigOptions: configOptions,
+	})
+	s.emitAvailableCommands(params.SessionID)
+}
+
+func (s *Server) handleSessionSetModel(ctx context.Context, req *Request) {
+	var params SessionSetModelParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/set_model params: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.ModelID) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId and modelId are required")
+		return
+	}
+
+	configOptions, rpcErr := s.setSessionAgent(ctx, params.SessionID, params.ModelID)
+	if rpcErr != nil {
+		s.writeError(req.ID, rpcErr.Code, rpcErr.Message)
+		return
+	}
+
+	s.writeResult(req.ID, EmptyObject{})
+	s.emitSessionUpdate(params.SessionID, ConfigOptionUpdate{
+		SessionUpdate: UpdateConfigOptionUpdate,
+		ConfigOptions: configOptions,
+	})
+}
+
+func (s *Server) handleSessionSetConfigOption(ctx context.Context, req *Request) {
+	var params SessionSetConfigOptionParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/set_config_option params: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.ConfigID) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId and configId are required")
+		return
+	}
+	if params.ConfigID != ConfigIDModel {
+		s.writeError(req.ID, ErrCodeInvalidParams, fmt.Sprintf("unsupported config option %q", params.ConfigID))
+		return
+	}
+	if strings.TrimSpace(params.Value) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "value is required")
+		return
+	}
+
+	configOptions, rpcErr := s.setSessionAgent(ctx, params.SessionID, params.Value)
+	if rpcErr != nil {
+		s.writeError(req.ID, rpcErr.Code, rpcErr.Message)
+		return
+	}
+
+	s.writeResult(req.ID, SessionSetConfigOptionResult{ConfigOptions: configOptions})
+	s.emitSessionUpdate(params.SessionID, ConfigOptionUpdate{
+		SessionUpdate: UpdateConfigOptionUpdate,
+		ConfigOptions: configOptions,
+	})
+}
+
+func (s *Server) handleSessionSetMode(req *Request) {
+	var params SessionSetModeParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/set_mode params: "+err.Error())
+		return
+	}
+	s.mu.Lock()
+	_, ok := s.sessions[params.SessionID]
+	s.mu.Unlock()
+	if !ok {
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("session %q not found", params.SessionID))
+		return
+	}
+	if params.ModeID != ModeAteSandbox {
+		s.writeError(req.ID, ErrCodeInvalidParams, fmt.Sprintf("unsupported mode %q: only %q is supported (%s)", params.ModeID, ModeAteSandbox, ModeAteSandboxDescription))
+		return
+	}
+	s.writeResult(req.ID, EmptyObject{})
+}
+
+func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID string) ([]ConfigOption, *RPCError) {
+	agentsResp, err := s.bridge.Agents(ctx)
+	if err != nil {
+		return nil, &RPCError{Code: ErrCodeServerError, Message: fmt.Sprintf("list kagent agents: %v", err)}
+	}
+	if !hasAgent(agentsResp.Agents, newAgentID) {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: fmt.Sprintf("unknown kagent agent %q", newAgentID)}
+	}
+
+	s.mu.Lock()
+	sess, ok := s.sessions[sessionID]
+	if !ok {
+		s.mu.Unlock()
+		return nil, &RPCError{Code: ErrCodeServerError, Message: fmt.Sprintf("session %q not found", sessionID)}
+	}
+	if sess.kagentSessionID != "" && sess.agentID != newAgentID {
+		current := sess.agentID
+		s.mu.Unlock()
+		return nil, &RPCError{
+			Code:    ErrCodeServerError,
+			Message: fmt.Sprintf("cannot switch kagent agent from %q to %q: this thread is already bound to its kagent agent and atespace; start a new thread or run /ate-delete", current, newAgentID),
+		}
+	}
+	sess.agentID = newAgentID
+	s.mu.Unlock()
+
+	_, _, configOptions := buildSessionMetadata(agentsResp.Agents, newAgentID)
+	return configOptions, nil
+}
+
+func (s *Server) handleSessionPrompt(ctx context.Context, req *Request) {
+	var params SessionPromptParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/prompt params: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(params.SessionID) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId is required")
+		return
+	}
+
+	turnCtx, cancel := context.WithCancel(ctx)
+	turnState := &activeTurnState{cancel: cancel}
+
+	s.mu.Lock()
+	sess, ok := s.sessions[params.SessionID]
+	if !ok {
+		s.mu.Unlock()
+		cancel()
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("session %q not found", params.SessionID))
+		return
+	}
+	if sess.activeTurn != nil {
+		s.mu.Unlock()
+		cancel()
+		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("session %q already has an active turn in progress", params.SessionID))
+		return
+	}
+	sess.activeTurn = turnState
+	s.mu.Unlock()
+
+	// Copy req.ID so the goroutine owns its slice cleanly.
+	reqID := append(json.RawMessage(nil), req.ID...)
+	s.wg.Add(1)
+	go s.runPrompt(turnCtx, reqID, params, turnState)
+}
+
+func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, params SessionPromptParams, turnState *activeTurnState) {
+	var clearOnce sync.Once
+	clearActiveTurn := func() {
+		clearOnce.Do(func() {
+			turnState.cancel()
+			s.mu.Lock()
+			if sess, ok := s.sessions[params.SessionID]; ok && sess.activeTurn == turnState {
+				sess.activeTurn = nil
+			}
+			s.mu.Unlock()
+		})
+	}
+	defer func() {
+		clearActiveTurn()
+		s.wg.Done()
+	}()
+
+	respondResult := func(res SessionPromptResult) {
+		clearActiveTurn()
+		s.writeResult(reqID, res)
+	}
+	respondError := func(code int, msg string) {
+		clearActiveTurn()
+		s.writeError(reqID, code, msg)
+	}
+
+	turnReq, err := buildTurnRequest(params.Prompt)
+	if err != nil {
+		respondError(ErrCodeInvalidParams, err.Error())
+		return
+	}
+
+	// Built-in /ate-* slash commands run directly without materializing a session.
+	if len(turnReq.Images) == 0 {
+		if cmd, args, ok := parseSlashCommand(turnReq.Text); ok {
+			reply, cmdErr := s.handleSlashCommand(turnCtx, params.SessionID, cmd, args)
+			if cmdErr != nil {
+				if turnState.isCancelled() || errors.Is(cmdErr, context.Canceled) {
+					respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
+					return
+				}
+				respondError(ErrCodeServerError, cmdErr.Error())
+				return
+			}
+			s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+				SessionUpdate: UpdateAgentMessageChunk,
+				Content:       TextContent{Type: "text", Text: reply},
+			})
+			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
+			return
+		}
+	}
+
+	kagentID, agentID := s.sessionSnapshot(params.SessionID)
+	if kagentID == "" {
+		title := buildThreadTitle(params.SessionID, turnReq.Text)
+		detail, err := s.bridge.CreateThread(turnCtx, protocol.CreateThreadRequest{
+			AgentID:   agentID,
+			RequestID: params.SessionID,
+			Title:     title,
+		})
+		if err != nil {
+			if turnState.isCancelled() || errors.Is(err, context.Canceled) {
+				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
+				return
+			}
+			respondError(ErrCodeServerError, fmt.Sprintf("create thread: %v", err))
+			return
+		}
+		kagentID = detail.SessionID
+		s.mu.Lock()
+		if sess, ok := s.sessions[params.SessionID]; ok {
+			sess.kagentSessionID = kagentID
+			if detail.AgentID != "" {
+				sess.agentID = detail.AgentID
+			}
+		}
+		s.mu.Unlock()
+	}
+
+	openTools := make(map[string]bool)
+	var openOrder []string
+	var (
+		stopReason string
+		doneErr    string
+		toolSeq    int
+	)
+
+	runErr := s.bridge.RunTurn(turnCtx, kagentID, turnReq, func(ev protocol.TurnEvent) error {
+		if ev.TaskID != "" {
+			turnState.setTaskID(ev.TaskID)
+		}
+
+		switch ev.Type {
+		case protocol.EventStarted:
+			// TaskID already captured above.
+		case protocol.EventPhase:
+			msg := formatPhaseMessage(ev.Phase, ev.Detail)
+			if msg != "" {
+				s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+					SessionUpdate: UpdateAgentThoughtChunk,
+					Content:       TextContent{Type: "text", Text: msg},
+				})
+			}
+		case protocol.EventThought:
+			if ev.Text != "" {
+				s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+					SessionUpdate: UpdateAgentThoughtChunk,
+					Content:       TextContent{Type: "text", Text: ev.Text},
+				})
+			}
+		case protocol.EventText:
+			if ev.Text != "" {
+				s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+					SessionUpdate: UpdateAgentMessageChunk,
+					Content:       TextContent{Type: "text", Text: ev.Text},
+				})
+			}
+		case protocol.EventToolCall:
+			toolID := ev.ToolCallID
+			if toolID == "" {
+				toolSeq++
+				toolID = fmt.Sprintf("tc-%d", toolSeq)
+			}
+			status := ev.ToolStatus
+			if status == "" {
+				status = protocol.ToolStatusInProgress
+			}
+			if !isTerminalToolStatus(status) && !openTools[toolID] {
+				openTools[toolID] = true
+				openOrder = append(openOrder, toolID)
+			}
+			title := ev.ToolName
+			if title == "" {
+				title = "tool"
+			}
+			s.emitSessionUpdate(params.SessionID, ToolCallUpdate{
+				SessionUpdate: UpdateToolCall,
+				ToolCallID:    toolID,
+				Title:         title,
+				Kind:          inferToolKind(title),
+				Status:        status,
+				RawInput:      ev.ToolInput,
+			})
+		case protocol.EventToolResult:
+			toolID := ev.ToolCallID
+			status := ev.ToolStatus
+			if status == "" {
+				status = protocol.ToolStatusCompleted
+			}
+			if isTerminalToolStatus(status) {
+				delete(openTools, toolID)
+			}
+			update := ToolCallStatusUpdate{
+				SessionUpdate: UpdateToolCallUpdate,
+				ToolCallID:    toolID,
+				Status:        status,
+				RawOutput:     ev.ToolOutput,
+				Content:       formatToolOutputContent(ev.ToolOutput),
+			}
+			s.emitSessionUpdate(params.SessionID, update)
+		case protocol.EventUsage:
+			s.emitSessionUpdate(params.SessionID, UsageUpdate{
+				SessionUpdate: UpdateUsageUpdate,
+				Used:          ev.InputTokens + ev.OutputTokens,
+				Meta: map[string]any{
+					"inputTokens":  ev.InputTokens,
+					"outputTokens": ev.OutputTokens,
+					"cachedTokens": ev.CachedTokens,
+				},
+			})
+		case protocol.EventDone:
+			if ev.StopReason != "" {
+				stopReason = ev.StopReason
+			}
+			if ev.Error != "" {
+				doneErr = ev.Error
+			}
+		}
+		return nil
+	})
+
+	wasCancelled := turnState.isCancelled() || errors.Is(runErr, context.Canceled) || stopReason == protocol.StopCancelled
+
+	// Terminal settlement: guarantee every still-open tool call transitions to a
+	// terminal status before returning the session/prompt JSON-RPC response.
+	if len(openTools) > 0 {
+		settleStatus := protocol.ToolStatusCompleted
+		if wasCancelled || runErr != nil || doneErr != "" {
+			settleStatus = protocol.ToolStatusFailed
+		}
+		for _, id := range openOrder {
+			if !openTools[id] {
+				continue
+			}
+			s.emitSessionUpdate(params.SessionID, ToolCallStatusUpdate{
+				SessionUpdate: UpdateToolCallUpdate,
+				ToolCallID:    id,
+				Status:        settleStatus,
+			})
+		}
+	}
+
+	if wasCancelled {
+		respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
+		return
+	}
+	if runErr != nil {
+		respondError(ErrCodeServerError, fmt.Sprintf("turn failed: %v", runErr))
+		return
+	}
+	if doneErr != "" {
+		respondError(ErrCodeServerError, doneErr)
+		return
+	}
+	if stopReason == "" {
+		stopReason = protocol.StopEndTurn
+	}
+	respondResult(SessionPromptResult{StopReason: stopReason})
+}
+
+func (s *Server) handleSessionCancel(ctx context.Context, req *Request) {
+	var params SessionCancelParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		if !req.IsNotification() {
+			s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/cancel params: "+err.Error())
+		}
+		return
+	}
+
+	var (
+		activeTurn *activeTurnState
+		kagentID   string
+	)
+	s.mu.Lock()
+	if sess, ok := s.sessions[params.SessionID]; ok {
+		activeTurn = sess.activeTurn
+		kagentID = sess.kagentSessionID
+	}
+	s.mu.Unlock()
+
+	if activeTurn != nil {
+		taskID := activeTurn.getTaskID()
+		activeTurn.markCancelled()
+
+		if kagentID != "" {
+			s.wg.Add(1)
+			go func(sessionID, task string) {
+				defer s.wg.Done()
+				cancelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				if _, err := s.bridge.CancelTurn(cancelCtx, sessionID, task); err != nil {
+					fmt.Fprintf(s.errOut, "t3-ate-acp: cancel turn %s (task %s): %v\n", sessionID, task, err)
+				}
+			}(kagentID, taskID)
+		}
+	}
+
+	if !req.IsNotification() {
+		s.writeResult(req.ID, EmptyObject{})
+	}
+}
+
+func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (kagentID, agentID string, err error) {
+	s.mu.Lock()
+	if existing, ok := s.sessions[requestedID]; ok {
+		if cwd != "" {
+			existing.cwd = cwd
+		}
+		kID := existing.kagentSessionID
+		aID := existing.agentID
+		s.mu.Unlock()
+		return kID, aID, nil
+	}
+	s.mu.Unlock()
+
+	threadsResp, err := s.bridge.ListThreads(ctx, "")
+	if err != nil {
+		return "", "", fmt.Errorf("list threads while resolving %q: %w", requestedID, err)
+	}
+
+	aliasTag := "[t3:" + requestedID + "]"
+	for _, t := range threadsResp.Threads {
+		if t.SessionID == requestedID || strings.Contains(t.Name, aliasTag) {
+			kagentID = t.SessionID
+			agentID = t.AgentID
+			break
+		}
+	}
+
+	if kagentID == "" && protocol.ValidateSessionID(requestedID) == nil {
+		detail, getErr := s.bridge.GetThread(ctx, requestedID)
+		if getErr == nil {
+			kagentID = detail.SessionID
+			agentID = detail.AgentID
+		} else {
+			var bErr *BridgeError
+			if !errors.As(getErr, &bErr) || bErr.StatusCode != http.StatusNotFound {
+				return "", "", fmt.Errorf("session %q not found (%v)", requestedID, getErr)
+			}
+		}
+	}
+
+	if kagentID == "" {
+		return "", "", fmt.Errorf("session %q not found", requestedID)
+	}
+
+	s.mu.Lock()
+	s.sessions[requestedID] = &sessionState{
+		acpSessionID:    requestedID,
+		kagentSessionID: kagentID,
+		agentID:         agentID,
+		cwd:             cwd,
+	}
+	s.mu.Unlock()
+
+	return kagentID, agentID, nil
+}
+
+func (s *Server) sessionSnapshot(acpSessionID string) (kagentSessionID, agentID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[acpSessionID]; ok {
+		return sess.kagentSessionID, sess.agentID
+	}
+	return "", ""
+}
+
+func (s *Server) unbindSession(acpSessionID string) {
+	s.mu.Lock()
+	if sess, ok := s.sessions[acpSessionID]; ok {
+		sess.kagentSessionID = ""
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) knownCwd(sessionID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[sessionID]; ok {
+		return sess.cwd
+	}
+	for _, sess := range s.sessions {
+		if sess.kagentSessionID == sessionID {
+			return sess.cwd
+		}
+	}
+	return ""
+}
+
+func (s *Server) emitAvailableCommands(sessionID string) {
+	s.emitSessionUpdate(sessionID, AvailableCommandsUpdate{
+		SessionUpdate:     UpdateAvailableCommandsUpdate,
+		AvailableCommands: availableCommands(),
+	})
+}
+
+func (s *Server) emitSessionUpdate(sessionID string, update any) {
+	s.writeJSON(Notification{
+		JSONRPC: JSONRPCVersion,
+		Method:  MethodSessionUpdate,
+		Params: SessionUpdateNotification{
+			SessionID: sessionID,
+			Update:    update,
+		},
+	})
+}
+
+func (s *Server) writeResult(id json.RawMessage, result any) {
+	if result == nil {
+		result = EmptyObject{}
+	}
+	s.writeJSON(Response{
+		JSONRPC: JSONRPCVersion,
+		ID:      id,
+		Result:  result,
+	})
+}
+
+func (s *Server) writeError(id json.RawMessage, code int, message string) {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	s.writeJSON(Response{
+		JSONRPC: JSONRPCVersion,
+		ID:      id,
+		Error: &RPCError{
+			Code:    code,
+			Message: message,
+		},
+	})
+}
+
+func (s *Server) writeJSON(msg any) {
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		fmt.Fprintf(s.errOut, "t3-ate-acp: marshal message: %v\n", err)
+		return
+	}
+	raw = append(raw, '\n')
+
+	s.writeMu.Lock()
+	_, werr := s.out.Write(raw)
+	s.writeMu.Unlock()
+	if werr != nil {
+		fmt.Fprintf(s.errOut, "t3-ate-acp: write stdout: %v\n", werr)
+	}
+}
+
+func selectDefaultAgent(resp *protocol.AgentsResponse, override string) string {
+	if override != "" && hasAgent(resp.Agents, override) {
+		return override
+	}
+	if resp.DefaultAgentID != "" && hasAgent(resp.Agents, resp.DefaultAgentID) {
+		return resp.DefaultAgentID
+	}
+	if len(resp.Agents) > 0 {
+		return resp.Agents[0].ID
+	}
+	if override != "" {
+		return override
+	}
+	return resp.DefaultAgentID
+}
+
+func hasAgent(agents []protocol.AgentDescriptor, id string) bool {
+	for _, a := range agents {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func buildSessionMetadata(agents []protocol.AgentDescriptor, currentAgentID string) (*SessionModelState, *SessionModeState, []ConfigOption) {
+	availableModels := make([]ModelInfo, 0, len(agents))
+	selectOptions := make([]ConfigSelectOption, 0, len(agents))
+
+	for _, a := range agents {
+		name := fallback(a.DisplayName, a.ID)
+		desc := formatAgentDescription(a)
+		availableModels = append(availableModels, ModelInfo{
+			ModelID:     a.ID,
+			Name:        name,
+			Description: desc,
+		})
+		selectOptions = append(selectOptions, ConfigSelectOption{
+			Value:       a.ID,
+			Name:        name,
+			Description: desc,
+		})
+	}
+
+	models := &SessionModelState{
+		CurrentModelID:  currentAgentID,
+		AvailableModels: availableModels,
+	}
+
+	// Expose a single honest mode: Substrate EgressPolicy enforces permissions
+	// and credentials inside gVisor; never fake host-side approval modes.
+	modes := &SessionModeState{
+		CurrentModeID: ModeAteSandbox,
+		AvailableModes: []ModeInfo{
+			{
+				ID:          ModeAteSandbox,
+				Name:        ModeAteSandboxName,
+				Description: ModeAteSandboxDescription,
+			},
+		},
+	}
+
+	configOptions := []ConfigOption{
+		{
+			ID:           ConfigIDModel,
+			Name:         "kagent Agent",
+			Category:     "model",
+			Type:         "select",
+			CurrentValue: currentAgentID,
+			Options:      selectOptions,
+		},
+	}
+
+	return models, modes, configOptions
+}
+
+func formatAgentDescription(a protocol.AgentDescriptor) string {
+	atespace := fallback(a.Atespace, a.Namespace)
+	if a.Description != "" && atespace != "" {
+		return a.Description + " [atespace: " + atespace + "]"
+	}
+	if atespace != "" {
+		return "[atespace: " + atespace + "]"
+	}
+	return a.Description
+}
+
+func buildTurnRequest(blocks []ContentBlock) (protocol.TurnRequest, error) {
+	var (
+		textParts []string
+		images    []protocol.ImageInput
+	)
+
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			if b.Text != "" {
+				textParts = append(textParts, b.Text)
+			}
+		case "image":
+			data, mediaType, err := decodeBase64Data(b.Data, b.MimeType)
+			if err != nil {
+				return protocol.TurnRequest{}, fmt.Errorf("invalid image block: %w", err)
+			}
+			if mediaType == "" {
+				mediaType = "image/png"
+			}
+			images = append(images, protocol.ImageInput{
+				Data:      data,
+				MediaType: mediaType,
+				Filename:  b.Name,
+			})
+		case "resource_link":
+			label := fallback(b.Title, fallback(b.Name, b.URI))
+			var entry strings.Builder
+			if b.URI != "" {
+				entry.WriteString(fmt.Sprintf("[Resource: %s](%s)", label, b.URI))
+			} else if label != "" {
+				entry.WriteString(fmt.Sprintf("[Resource: %s]", label))
+			}
+			if b.Description != "" {
+				entry.WriteString(" — " + b.Description)
+			}
+			if entry.Len() > 0 {
+				textParts = append(textParts, entry.String())
+			}
+		case "resource":
+			if b.Resource == nil {
+				continue
+			}
+			if b.Resource.Text != "" {
+				header := b.Resource.URI
+				if header == "" {
+					header = "embedded-resource"
+				}
+				textParts = append(textParts, fmt.Sprintf("--- %s ---\n%s", header, b.Resource.Text))
+			} else if b.Resource.Blob != "" && strings.HasPrefix(strings.ToLower(b.Resource.MimeType), "image/") {
+				data, mediaType, err := decodeBase64Data(b.Resource.Blob, b.Resource.MimeType)
+				if err != nil {
+					return protocol.TurnRequest{}, fmt.Errorf("invalid embedded image resource: %w", err)
+				}
+				images = append(images, protocol.ImageInput{
+					Data:      data,
+					MediaType: mediaType,
+					Filename:  b.Resource.URI,
+				})
+			}
+		}
+	}
+
+	return protocol.TurnRequest{
+		MessageID: uuid.NewString(),
+		Text:      strings.Join(textParts, "\n\n"),
+		Images:    images,
+	}, nil
+}
+
+func decodeBase64Data(raw, mimeType string) ([]byte, string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if strings.HasPrefix(cleaned, "data:") {
+		if comma := strings.IndexByte(cleaned, ','); comma != -1 {
+			meta := cleaned[len("data:"):comma]
+			if semi := strings.IndexByte(meta, ';'); semi != -1 && mimeType == "" {
+				mimeType = meta[:semi]
+			}
+			cleaned = cleaned[comma+1:]
+		}
+	}
+	cleaned = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, cleaned)
+
+	data, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		data, err = base64.RawStdEncoding.DecodeString(cleaned)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	return data, mimeType, nil
+}
+
+func buildThreadTitle(acpSessionID, promptText string) string {
+	prefix := "[t3:" + acpSessionID + "]"
+	firstLine := ""
+	for _, line := range strings.Split(promptText, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			firstLine = trimmed
+			break
+		}
+	}
+	if firstLine == "" {
+		return prefix
+	}
+	return prefix + " " + truncateRunes(firstLine, 80)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes])
+}
+
+func formatPhaseMessage(phase, detail string) string {
+	phase = strings.TrimSpace(phase)
+	detail = strings.TrimSpace(detail)
+	switch {
+	case phase != "" && detail != "":
+		return fmt.Sprintf("[%s] %s\n", phase, detail)
+	case detail != "":
+		return detail + "\n"
+	case phase != "":
+		return fmt.Sprintf("[%s]\n", phase)
+	default:
+		return ""
+	}
+}
+
+func isTerminalToolStatus(status string) bool {
+	return status == protocol.ToolStatusCompleted || status == protocol.ToolStatusFailed
+}
+
+func inferToolKind(toolName string) string {
+	lower := strings.ToLower(toolName)
+	switch {
+	case strings.Contains(lower, "bash"), strings.Contains(lower, "exec"), strings.Contains(lower, "shell"), strings.Contains(lower, "run"), strings.Contains(lower, "command"):
+		return "execute"
+	case strings.Contains(lower, "read"), strings.Contains(lower, "view"), strings.Contains(lower, "cat"), strings.Contains(lower, "get"):
+		return "read"
+	case strings.Contains(lower, "edit"), strings.Contains(lower, "write"), strings.Contains(lower, "patch"), strings.Contains(lower, "replace"):
+		return "edit"
+	case strings.Contains(lower, "delete"), strings.Contains(lower, "remove"), strings.Contains(lower, "rm"):
+		return "delete"
+	case strings.Contains(lower, "search"), strings.Contains(lower, "grep"), strings.Contains(lower, "find"), strings.Contains(lower, "glob"):
+		return "search"
+	case strings.Contains(lower, "fetch"), strings.Contains(lower, "http"), strings.Contains(lower, "curl"), strings.Contains(lower, "web"):
+		return "fetch"
+	default:
+		return "other"
+	}
+}
+
+func formatToolOutputContent(out any) []ToolCallContent {
+	if out == nil {
+		return nil
+	}
+	var text string
+	switch v := out.(type) {
+	case string:
+		text = v
+	default:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			text = fmt.Sprintf("%v", v)
+		} else {
+			text = string(raw)
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	return []ToolCallContent{
+		{
+			Type: "content",
+			Content: TextContent{
+				Type: "text",
+				Text: text,
+			},
+		},
+	}
+}

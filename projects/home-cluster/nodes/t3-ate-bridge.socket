@@ -1,0 +1,13 @@
+[Unit]
+Description=Unix socket for the operator T3-to-ATE bridge proxy
+
+[Socket]
+ListenStream=/run/t3-ate-client/bridge.sock
+DirectoryMode=0700
+SocketMode=0600
+SocketUser=jomcgi
+SocketGroup=jomcgi
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

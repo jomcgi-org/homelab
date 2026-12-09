@@ -1,0 +1,13 @@
+[Unit]
+Description=Forward the operator T3-to-ATE client socket to the in-cluster bridge pod
+
+[Service]
+ExecStart=/lib/systemd/systemd-socket-proxyd /run/t3-ate-bridge/bridge.sock
+DynamicUser=yes
+SupplementaryGroups=t3-relay
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any

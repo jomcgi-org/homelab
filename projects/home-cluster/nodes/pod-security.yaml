@@ -38,3 +38,5 @@ plugins:
           - otel-collector
           # The relay mounts the node-1 socket directory /run/t3-cluster.
           - t3
+          # The T3-to-ATE bridge mounts the operator socket directory /run/t3-ate-bridge.
+          - t3-ate

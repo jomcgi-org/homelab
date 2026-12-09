@@ -1,0 +1,82 @@
+# In-cluster bridge exposing allowlisted kagent Agents and Agent Substrate
+# (ate.dev) actor controls to the operator node T3 Code ACP provider over a
+# host-proxied Unix domain socket.
+
+image:
+  # Overwritten at build time by helm_chart(images = ...): the published chart
+  # deploys by digest when stamped, never hand-pinned here.
+  repository: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/t3-ate
+  tag: "0.1.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: ghcr-imagepull-secret
+
+ghcrPullSecret:
+  enabled: true
+  name: ghcr-imagepull-secret
+  vault: k8s-homelab
+  item: ghcr-read-permissions
+
+serviceAccount:
+  # Fixed name matched by edge-admission's factory-t3-ate-socket policy and
+  # kept across upgrades so its ServiceAccount UID (kagent principal identity)
+  # is preserved.
+  name: t3-ate-bridge
+
+kagent:
+  namespace: kagent
+  url: http://kagent-controller.kagent.svc:8083
+  grpc: kagent-controller.kagent.svc:8083
+  tokenAudience: kagent-invocation
+
+ate:
+  enabled: true
+  namespace: ate-system
+  endpoint: dns:///api.ate-system.svc:443
+  serverName: api.ate-system.svc
+  tokenAudience: api.ate-system.svc
+  caSignerName: servicedns.podcert.ate.dev/identity
+
+unixSocket:
+  enabled: true
+  hostDir: /run/t3-ate-bridge
+  filename: bridge.sock
+  apiUnixOnly: true
+
+healthPort: 8080
+
+nodeSelector: {}
+
+# Pin to the operator workstation node, which is the only control-plane node
+# without factory.jomcgi.dev/agents (projects/home-cluster/nodes/k3s-agent-pool.yaml).
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: factory.jomcgi.dev/agents
+              operator: DoesNotExist
+
+# Pinned to the operator node; let the bridge reschedule even while that node
+# carries a disk-pressure taint, matching projects/home-cluster/platform/t3.
+tolerations:
+  - key: node.kubernetes.io/disk-pressure
+    operator: Exists
+    effect: NoSchedule
+
+priorityClassName: factory-platform
+
+# Allowlisted kagent Agents exposed to T3 threads (overridden in deploy/values.yaml).
+defaultAgentId: ""
+agents: []
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+    ephemeral-storage: 64Mi
+  limits:
+    memory: 256Mi
+    ephemeral-storage: 256Mi

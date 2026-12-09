@@ -34,6 +34,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [edge-admission](edge-admission/) | Admission policies that guard the edge in every namespace. |
 | [edge-tunnel](edge-tunnel/) | Publishes the edge hostnames. Deployed last, removed first. |
 | [t3](t3/) | Relays authenticated admin browser traffic to the T3 socket on the operator node. See [T3 browser access](../README.md#t3-browser-access). |
+| [t3-ate](t3-ate/) | Translates local T3 Code ACP sessions on the operator node to allowlisted `kagent` Agents and `ate.dev` actors over a host-proxied Unix socket. See [architecture](t3-ate/ARCHITECTURE.md). |
 
 ## Runtime and storage
 

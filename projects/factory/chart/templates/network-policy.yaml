@@ -70,6 +70,12 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
             app.kubernetes.io/name: factory-discord-bridge
         {{- end }}
+        {{- if ($np.t3AteBridge | default dict).enabled }}
+        # The operator-node T3-to-ATE bridge (projects/home-cluster/platform/t3-ate).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $np.t3AteBridge.namespace }}
+            {{- toYaml $np.t3AteBridge.matchLabels | nindent 12 }}
+        {{- end }}
         # Agent runtimes in Substrate actors reach the control plane through
         # the egress gateway.
         - matchLabels:

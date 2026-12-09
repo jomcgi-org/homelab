@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "bridge",
+    srcs = [
+        "config.go",
+        "http.go",
+        "service.go",
+    ],
+    importpath = "github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/bridge",
+    visibility = ["//projects/home-cluster/platform/t3-ate:__subpackages__"],
+    deps = [
+        "//projects/factory/connector/kagent",
+        "//projects/home-cluster/platform/t3-ate/ate",
+        "//projects/home-cluster/platform/t3-ate/protocol",
+        "@com_github_google_uuid//:uuid",
+    ],
+)
+
+go_test(
+    name = "bridge_test",
+    srcs = ["service_test.go"],
+    embed = [":bridge"],
+    deps = [
+        "//projects/factory/connector/kagent",
+        "//projects/home-cluster/platform/t3-ate/ate",
+        "//projects/home-cluster/platform/t3-ate/protocol",
+    ],
+)

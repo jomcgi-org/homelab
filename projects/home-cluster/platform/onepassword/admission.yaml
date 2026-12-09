@@ -76,6 +76,8 @@ data:
   stars-forecast: |-
     vaults/k8s-homelab/items/ghcr-read-permissions
     vaults/k8s-homelab/items/r2-s3-public-read
+  t3-ate: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy

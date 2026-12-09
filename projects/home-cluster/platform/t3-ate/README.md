@@ -1,0 +1,106 @@
+# T3-to-ATE Bridge (`t3-ate`)
+
+Connects local [T3 Code](https://t3.codes) sessions on the operator workstation node to in-cluster `kagent` Agents and [Agent Substrate (`ate.dev`)](https://ate.dev) gVisor actors without exposing any cluster ingress or kubeconfig credentials to T3. Trust boundaries and protocol design live in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+```mermaid
+flowchart LR
+  T3["T3 Code (operator node, user jomcgi)"]
+  ACP["t3-ate-acp (stdio ACP)"]
+  CSOCK["/run/t3-ate-client/bridge.sock\n(0600 jomcgi:jomcgi)"]
+  PROXY["t3-ate-bridge.service\n(systemd-socket-proxyd, grp t3-relay)"]
+  BSOCK["/run/t3-ate-bridge/bridge.sock\n(0660 65532:65532)"]
+  BRIDGE["t3-ate-bridge pod\n(ns: t3-ate, zero ingress)"]
+  KAGENT["kagent-controller\n(kagent:8083)"]
+  ATE["ate-api-server\n(ate-system:443)"]
+  ACTOR["gVisor Actor\n(ate worker pool)"]
+
+  T3 <-->|"ACP JSON-RPC (stdio)"| ACP
+  ACP <-->|"HTTP / SSE (AF_UNIX)"| CSOCK
+  CSOCK <--> PROXY
+  PROXY <--> BSOCK
+  BSOCK <--> BRIDGE
+  BRIDGE -->|"A2A + SessionService\n(aud: kagent-invocation)"| KAGENT
+  BRIDGE -->|"Actor + EgressPolicy gRPC\n(aud: api.ate-system.svc)"| ATE
+  KAGENT --> ACTOR
+  ATE --> ACTOR
+```
+
+## Setup
+
+### 1. Install the Operator-Node Unix Socket Proxy
+
+Run as `root` on the operator workstation node:
+
+```bash
+sudo projects/home-cluster/nodes/install-t3-ate-socket.sh --activate
+```
+
+This ensures the dedicated `t3-relay` group (GID `65532`, no host members) exists, installs `/etc/tmpfiles.d/t3-ate-bridge.conf` to create `/run/t3-ate-bridge` (`0770 root:t3-relay`) across reboots, and enables `t3-ate-bridge.socket` listening on `/run/t3-ate-client/bridge.sock` (`0600 jomcgi:jomcgi`).
+
+If `pod-security.yaml` has not yet been rolled out to the control plane with the `t3-ate` exemption, sync `projects/home-cluster/nodes/pod-security.yaml` and restart k3s before scheduling the pod.
+
+### 2. Deploy Cluster Manifests
+
+Argo CD deploys `t3-ate` from `projects/home-cluster/platform/t3-ate/deploy/application.yaml` (enrolled in `projects/home-cluster/platform/kustomization.yaml`) once the OCI chart and container image are published.
+
+The cluster policies that must be in sync alongside `t3-ate`:
+- `projects/factory/deploy/values.yaml` (`networkPolicy.t3AteBridge.enabled: true`) — admits `t3-ate/t3-ate-bridge` to `kagent-controller:8083`.
+- `projects/home-cluster/platform/edge-admission/resources/policies.yaml` — reserves `/run/t3-ate-bridge` for `t3-ate/t3-ate-bridge` and blocks routes in `t3-ate`.
+- `projects/home-cluster/platform/pod-host-access/resources/policies.yaml` — exempts `t3-ate` from hostPath audit warnings.
+- `projects/home-cluster/platform/onepassword/admission.yaml` — allows `t3-ate` to mirror `ghcr-imagepull-secret`.
+
+### 3. Grant Agent Substrate Atespace Access
+
+The `t3-ate-bridge` pod authenticates to `ate-api-server` with its projected ServiceAccount token (`system:serviceaccount:t3-ate:t3-ate-bridge`, audience `api.ate-system.svc`). Bind it in each allowlisted atespace so `/ate-status`, `/ate-egress`, and `/ate-suspend` can query and suspend actors:
+
+```bash
+# Editor role (enables /ate-status, /ate-egress, and /ate-suspend):
+for atespace in \
+  discord-explorer \
+  factory-discord-operator \
+  factory-r-homelab-planner \
+  factory-r-homelab-review \
+  factory-r-homelab; do
+  kubectl ate rolebinding create "t3-ate-bridge-editor" \
+    --atespace "$atespace" \
+    --role editor \
+    --subject "system:serviceaccount:t3-ate:t3-ate-bridge"
+done
+```
+
+For read-only inspection without `/ate-suspend`, bind `--role viewer` instead. Without an atespace binding, `t3-ate-bridge` still runs kagent turns normally and reports Substrate actor metadata as unavailable.
+
+### 4. Build and Register `t3-ate-acp` in T3 Code
+
+Build the node-local ACP binary on the operator workstation node:
+
+```bash
+bazel build //projects/home-cluster/platform/t3-ate/cmd/t3-ate-acp
+sudo install -m 0755 bazel-bin/projects/home-cluster/platform/t3-ate/cmd/t3-ate-acp/t3-ate-acp_/t3-ate-acp /usr/local/bin/t3-ate-acp
+```
+
+In T3 Code, add a **Local ACP command**:
+- **Command:** `/usr/local/bin/t3-ate-acp`
+- **Optional args:** `--agent discord-explorer/explorer` (overrides the bridge default agent)
+- **Optional flags / env:**
+  - `--socket` / `T3_ATE_SOCKET` (default: `/run/t3-ate-client/bridge.sock`)
+  - `--bridge-url` / `T3_ATE_BRIDGE_URL` (optional HTTP(S) endpoint for local testing)
+  - `--agent` / `T3_ATE_AGENT` (default agent override)
+  - `--token-file` / `T3_ATE_TOKEN_FILE` (bearer token file when using `--bridge-url`)
+
+## Slash Commands
+
+Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect and control the backing kagent session and Substrate actor:
+
+| Command | Arguments | Action |
+| --- | --- | --- |
+| `/ate-status` | — | Show kagent session state, Substrate actor state, assigned node/worker, snapshot count, and egress summary |
+| `/ate-egress` | — | Show the full Substrate `EgressPolicy` allowlist (protocols, hostnames, ports, credential injection) |
+| `/ate-suspend` | `[async\|sync]` | Suspend the Substrate actor now (default `async`) to release worker compute while keeping snapshots |
+| `/ate-revert` | — | Recover a crashed kagent session and Substrate actor from its last durable snapshot |
+| `/ate-delete` | `[force]` | Delete the kagent session and Substrate actor; the next message starts fresh (and unlocks agent switching) |
+| `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, and egress summaries |
+
+## Configuration
+
+The allowlist of targetable kagent Agents is configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml` (`defaultAgentId` and `agents`). Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.

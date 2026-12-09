@@ -27,6 +27,7 @@ def test_exemptions_are_the_reviewed_namespaces():
         "ate-system",
         "otel-collector",
         "t3",
+        "t3-ate",
     ]
     assert not exemptions["usernames"]
     assert not exemptions["runtimeClasses"]

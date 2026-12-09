@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: t3-ate
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # ArgoCD's built-in schema predates Kubernetes 1.37's clusterTrustBundle
+    # projected volume; let the API server compute the diff instead.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/jomcgi/homelab/charts
+      chart: t3-ate
+      targetRevision: 0.1.0
+      helm:
+        releaseName: t3-ate
+        valueFiles:
+          - $values/projects/home-cluster/platform/t3-ate/deploy/values.yaml
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: t3-ate
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        # Admitted by ate-system's upstream ate-api-server NetworkPolicy.
+        ate.dev/api-access: "true"
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

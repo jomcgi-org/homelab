@@ -1,0 +1,1279 @@
+package acp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+// mockBridge is an in-memory BridgeClient test double.
+type mockBridge struct {
+	mu sync.Mutex
+
+	agentsResp  *protocol.AgentsResponse
+	threads     []protocol.ThreadSummary
+	details     map[string]*protocol.ThreadDetail
+	histories   map[string]*protocol.HistoryResponse
+	createCalls []protocol.CreateThreadRequest
+	historyHits int
+	cancelCalls []struct {
+		sessionID string
+		taskID    string
+	}
+	suspendCalls []struct {
+		sessionID string
+		mode      string
+	}
+	revertCalls []string
+	deleteCalls []struct {
+		sessionID string
+		force     bool
+	}
+	turnCalls []struct {
+		sessionID string
+		req       protocol.TurnRequest
+	}
+
+	nextSeq   int
+	runTurnFn func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error
+}
+
+func newMockBridge() *mockBridge {
+	return &mockBridge{
+		agentsResp: &protocol.AgentsResponse{
+			DefaultAgentID: "kagent/coder",
+			Agents: []protocol.AgentDescriptor{
+				{
+					ID:            "kagent/coder",
+					Namespace:     "kagent",
+					Name:          "coder",
+					DisplayName:   "Coder Agent",
+					Description:   "General software engineering agent",
+					Atespace:      "kagent",
+					Harness:       "claude-code",
+					EgressSummary: "github.com, api.anthropic.com",
+				},
+				{
+					ID:            "ops/sre",
+					Namespace:     "ops",
+					Name:          "sre",
+					DisplayName:   "SRE Agent",
+					Description:   "Cluster operations and diagnostics",
+					Atespace:      "ops",
+					Harness:       "codex",
+					EgressSummary: "kubernetes.default.svc",
+				},
+			},
+		},
+		details:   make(map[string]*protocol.ThreadDetail),
+		histories: make(map[string]*protocol.HistoryResponse),
+	}
+}
+
+func (m *mockBridge) Agents(ctx context.Context) (*protocol.AgentsResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.agentsResp, nil
+}
+
+func (m *mockBridge) ListThreads(ctx context.Context, agentFilter string) (*protocol.ThreadsResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []protocol.ThreadSummary
+	for _, t := range m.threads {
+		if agentFilter == "" || t.AgentID == agentFilter {
+			out = append(out, t)
+		}
+	}
+	return &protocol.ThreadsResponse{Threads: out}, nil
+}
+
+func (m *mockBridge) CreateThread(ctx context.Context, req protocol.CreateThreadRequest) (*protocol.ThreadDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.createCalls = append(m.createCalls, req)
+	m.nextSeq++
+	id := fmt.Sprintf("ksess-%d", m.nextSeq)
+	summary := protocol.ThreadSummary{
+		SessionID:    id,
+		ContextID:    "ctx-" + id,
+		AgentID:      req.AgentID,
+		Name:         req.Title,
+		RuntimeState: "ready",
+		CreatedAt:    time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+		ActorName:    protocol.ActorName(id),
+	}
+	m.threads = append(m.threads, summary)
+	detail := &protocol.ThreadDetail{
+		ThreadSummary:    summary,
+		PreparedRevision: "rev-42",
+		Actor: &protocol.ActorInfo{
+			Atespace:      "kagent",
+			Name:          summary.ActorName,
+			State:         "running",
+			AssignedNode:  "worker-01",
+			WorkerPool:    "gvisor-pool",
+			WorkerPod:     "ate-worker-7f8d",
+			SnapshotCount: 3,
+			Available:     true,
+		},
+		EgressPolicy: &protocol.EgressPolicyInfo{
+			Name:      "coder-egress",
+			Available: true,
+			Rules: []protocol.EgressRuleInfo{
+				{
+					Protocol:   "https",
+					Hostnames:  []string{"api.anthropic.com", "github.com"},
+					Ports:      []int32{443},
+					HasEffects: true,
+				},
+				{
+					Protocol:  "tcp",
+					Hostnames: []string{"proxy.golang.org"},
+					AllPorts:  true,
+				},
+			},
+		},
+	}
+	m.details[id] = detail
+	return detail, nil
+}
+
+func (m *mockBridge) GetThread(ctx context.Context, sessionID string) (*protocol.ThreadDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.details[sessionID]
+	if !ok {
+		return nil, &BridgeError{StatusCode: http.StatusNotFound, Message: "not found"}
+	}
+	return d, nil
+}
+
+func (m *mockBridge) GetHistory(ctx context.Context, sessionID string) (*protocol.HistoryResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.historyHits++
+	h, ok := m.histories[sessionID]
+	if !ok {
+		return &protocol.HistoryResponse{SessionID: sessionID, Messages: []protocol.HistoryMessage{}}, nil
+	}
+	return h, nil
+}
+
+func (m *mockBridge) RunTurn(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
+	m.mu.Lock()
+	m.turnCalls = append(m.turnCalls, struct {
+		sessionID string
+		req       protocol.TurnRequest
+	}{sessionID: sessionID, req: req})
+	fn := m.runTurnFn
+	m.mu.Unlock()
+
+	if fn != nil {
+		return fn(ctx, sessionID, req, onEvent)
+	}
+	if err := onEvent(protocol.TurnEvent{Type: protocol.EventText, Text: "ok"}); err != nil {
+		return err
+	}
+	return onEvent(protocol.TurnEvent{Type: protocol.EventDone, StopReason: protocol.StopEndTurn})
+}
+
+func (m *mockBridge) CancelTurn(ctx context.Context, sessionID, taskID string) (*protocol.ActionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cancelCalls = append(m.cancelCalls, struct {
+		sessionID string
+		taskID    string
+	}{sessionID: sessionID, taskID: taskID})
+	return &protocol.ActionResponse{SessionID: sessionID, Message: "cancelled"}, nil
+}
+
+func (m *mockBridge) SuspendThread(ctx context.Context, sessionID, mode string) (*protocol.ActionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.suspendCalls = append(m.suspendCalls, struct {
+		sessionID string
+		mode      string
+	}{sessionID: sessionID, mode: mode})
+	return &protocol.ActionResponse{
+		SessionID: sessionID,
+		Actor:     &protocol.ActorInfo{Name: protocol.ActorName(sessionID), State: "suspended", SnapshotCount: 4, Available: true},
+		Message:   "actor suspended (" + mode + ")",
+	}, nil
+}
+
+func (m *mockBridge) RevertThread(ctx context.Context, sessionID string) (*protocol.ActionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.revertCalls = append(m.revertCalls, sessionID)
+	return &protocol.ActionResponse{
+		SessionID: sessionID,
+		Actor:     &protocol.ActorInfo{Name: protocol.ActorName(sessionID), State: "ready", SnapshotCount: 3, Available: true},
+		Message:   "restored from snapshot #3",
+	}, nil
+}
+
+func (m *mockBridge) DeleteThread(ctx context.Context, sessionID string, force bool) (*protocol.ActionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deleteCalls = append(m.deleteCalls, struct {
+		sessionID string
+		force     bool
+	}{sessionID: sessionID, force: force})
+	delete(m.details, sessionID)
+	return &protocol.ActionResponse{
+		SessionID: sessionID,
+		Deleted:   true,
+		Message:   "session deleted",
+	}, nil
+}
+
+// testHarness connects a Server over in-memory io.Pipes so tests can send
+// JSON-RPC requests/notifications and read interleaved notifications/responses.
+type testHarness struct {
+	t      *testing.T
+	server *Server
+	inW    *io.PipeWriter
+	msgs   chan rawEnvelope
+	readCh chan error
+	errBuf bytes.Buffer
+	done   chan error
+	cancel context.CancelFunc
+}
+
+type rawEnvelope struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *RPCError       `json:"error,omitempty"`
+}
+
+func startTestHarness(t *testing.T, bridge BridgeClient, defaultAgent string) *testHarness {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+
+	h := &testHarness{
+		t:      t,
+		inW:    inW,
+		msgs:   make(chan rawEnvelope, 256),
+		readCh: make(chan error, 1),
+		done:   make(chan error, 1),
+	}
+
+	srv, err := NewServer(ServerConfig{
+		Bridge:       bridge,
+		In:           inR,
+		Out:          outW,
+		Err:          &h.errBuf,
+		Version:      "1.2.3-test",
+		DefaultAgent: defaultAgent,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h.server = srv
+
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	go func() {
+		err := srv.Serve(ctx)
+		_ = outW.Close()
+		h.done <- err
+	}()
+
+	go func() {
+		reader := bufio.NewReader(outR)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				var env rawEnvelope
+				if uerr := json.Unmarshal(line, &env); uerr != nil {
+					h.readCh <- fmt.Errorf("unmarshal stdout line %q: %w", string(line), uerr)
+					close(h.msgs)
+					return
+				}
+				h.msgs <- env
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					h.readCh <- err
+				}
+				close(h.msgs)
+				return
+			}
+		}
+	}()
+
+	t.Cleanup(func() {
+		_ = h.inW.Close()
+		cancel()
+		select {
+		case <-h.done:
+		case <-time.After(3 * time.Second):
+			t.Errorf("server did not shut down within timeout")
+		}
+	})
+	return h
+}
+
+func (h *testHarness) send(msg any) {
+	h.t.Helper()
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		h.t.Fatalf("marshal request: %v", err)
+	}
+	raw = append(raw, '\n')
+	if _, err := h.inW.Write(raw); err != nil {
+		h.t.Fatalf("write stdin: %v", err)
+	}
+}
+
+func (h *testHarness) sendRequest(id any, method string, params any) {
+	h.t.Helper()
+	req := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+	}
+	if params != nil {
+		req["params"] = params
+	}
+	h.send(req)
+}
+
+func (h *testHarness) sendNotification(method string, params any) {
+	h.t.Helper()
+	notif := map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+	}
+	if params != nil {
+		notif["params"] = params
+	}
+	h.send(notif)
+}
+
+func (h *testHarness) readMessage() rawEnvelope {
+	h.t.Helper()
+	select {
+	case env, ok := <-h.msgs:
+		if !ok {
+			select {
+			case err := <-h.readCh:
+				h.t.Fatalf("stdout reader error: %v", err)
+			default:
+				h.t.Fatalf("stdout closed unexpectedly")
+			}
+		}
+		return env
+	case <-time.After(5 * time.Second):
+		h.t.Fatalf("timed out waiting for JSON-RPC message on stdout")
+		return rawEnvelope{}
+	}
+}
+
+func (h *testHarness) readUntilResponse(wantID string) (rawEnvelope, []rawEnvelope) {
+	h.t.Helper()
+	var notifs []rawEnvelope
+	for {
+		env := h.readMessage()
+		if len(env.ID) == 0 {
+			notifs = append(notifs, env)
+			continue
+		}
+		if string(env.ID) == wantID {
+			return env, notifs
+		}
+		h.t.Fatalf("unexpected response id %s (want %s)", string(env.ID), wantID)
+	}
+}
+
+func decodeUpdate(t *testing.T, env rawEnvelope) (sessionID string, update map[string]any) {
+	t.Helper()
+	if env.Method != MethodSessionUpdate {
+		t.Fatalf("expected method %q, got %q", MethodSessionUpdate, env.Method)
+	}
+	var params struct {
+		SessionID string         `json:"sessionId"`
+		Update    map[string]any `json:"update"`
+	}
+	if err := json.Unmarshal(env.Params, &params); err != nil {
+		t.Fatalf("unmarshal session/update params: %v", err)
+	}
+	return params.SessionID, params.Update
+}
+
+func TestInitializeAuthenticateAndLazySessionNew(t *testing.T) {
+	bridge := newMockBridge()
+	h := startTestHarness(t, bridge, "")
+
+	// 1. initialize
+	h.sendRequest(1, MethodInitialize, map[string]any{
+		"protocolVersion": 1,
+		"clientInfo":      map[string]any{"name": "t3-code", "version": "0.1.9"},
+	})
+	resp, _ := h.readUntilResponse("1")
+	if resp.Error != nil {
+		t.Fatalf("initialize error: %+v", resp.Error)
+	}
+	var initRes InitializeResult
+	if err := json.Unmarshal(resp.Result, &initRes); err != nil {
+		t.Fatalf("unmarshal InitializeResult: %v", err)
+	}
+	if initRes.ProtocolVersion != 1 {
+		t.Errorf("protocolVersion = %d, want 1", initRes.ProtocolVersion)
+	}
+	if initRes.AgentInfo.Name != "t3-ate" || initRes.AgentInfo.Title != "kagent / ate.dev" || initRes.AgentInfo.Version != "1.2.3-test" {
+		t.Errorf("unexpected agentInfo: %+v", initRes.AgentInfo)
+	}
+	if !initRes.AgentCapabilities.LoadSession ||
+		initRes.AgentCapabilities.SessionCapabilities == nil ||
+		initRes.AgentCapabilities.SessionCapabilities.List == nil ||
+		initRes.AgentCapabilities.SessionCapabilities.Resume == nil ||
+		initRes.AgentCapabilities.PromptCapabilities == nil ||
+		!initRes.AgentCapabilities.PromptCapabilities.Image ||
+		!initRes.AgentCapabilities.PromptCapabilities.EmbeddedContext {
+		t.Errorf("unexpected agentCapabilities: %+v", initRes.AgentCapabilities)
+	}
+
+	// 2. authenticate
+	h.sendRequest(2, MethodAuthenticate, map[string]any{"methodId": "none"})
+	resp, _ = h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("authenticate error: %+v", resp.Error)
+	}
+
+	// 3. session/new with non-empty mcpServers (must be gracefully ignored)
+	h.sendRequest(3, MethodSessionNew, map[string]any{
+		"cwd": "/workspace",
+		"mcpServers": []map[string]any{
+			{"name": "t3-local", "command": "/usr/local/bin/t3-mcp", "args": []string{"--stdio"}},
+		},
+	})
+	resp, _ = h.readUntilResponse("3")
+	if resp.Error != nil {
+		t.Fatalf("session/new error: %+v", resp.Error)
+	}
+	var newRes SessionNewResult
+	if err := json.Unmarshal(resp.Result, &newRes); err != nil {
+		t.Fatalf("unmarshal SessionNewResult: %v", err)
+	}
+	if !strings.HasPrefix(newRes.SessionID, "t3-") {
+		t.Errorf("sessionId = %q, want t3- prefix", newRes.SessionID)
+	}
+
+	// Verify lazy materialization: ZERO CreateThread calls on session/new probe!
+	bridge.mu.Lock()
+	createCount := len(bridge.createCalls)
+	bridge.mu.Unlock()
+	if createCount != 0 {
+		t.Fatalf("expected 0 CreateThread calls on session/new probe, got %d", createCount)
+	}
+
+	// Verify models, honest single mode, and configOptions
+	if newRes.Models == nil || newRes.Models.CurrentModelID != "kagent/coder" || len(newRes.Models.AvailableModels) != 2 {
+		t.Fatalf("unexpected models: %+v", newRes.Models)
+	}
+	if !strings.Contains(newRes.Models.AvailableModels[0].Description, "[atespace: kagent]") {
+		t.Errorf("expected atespace suffix in model description, got %q", newRes.Models.AvailableModels[0].Description)
+	}
+	if newRes.Modes == nil || newRes.Modes.CurrentModeID != ModeAteSandbox || len(newRes.Modes.AvailableModes) != 1 {
+		t.Fatalf("unexpected modes: %+v", newRes.Modes)
+	}
+	if newRes.Modes.AvailableModes[0].ID != ModeAteSandbox || newRes.Modes.AvailableModes[0].Name != ModeAteSandboxName {
+		t.Errorf("unexpected mode entry: %+v", newRes.Modes.AvailableModes[0])
+	}
+	if len(newRes.ConfigOptions) != 1 || newRes.ConfigOptions[0].ID != "model" || newRes.ConfigOptions[0].CurrentValue != "kagent/coder" || len(newRes.ConfigOptions[0].Options) != 2 {
+		t.Fatalf("unexpected configOptions: %+v", newRes.ConfigOptions)
+	}
+
+	// Verify immediate available_commands_update notification after session/new
+	cmdNotif := h.readMessage()
+	sid, upd := decodeUpdate(t, cmdNotif)
+	if sid != newRes.SessionID || upd["sessionUpdate"] != UpdateAvailableCommandsUpdate {
+		t.Fatalf("expected available_commands_update for %s, got sid=%s update=%v", newRes.SessionID, sid, upd)
+	}
+	cmds, _ := upd["availableCommands"].([]any)
+	if len(cmds) != 6 {
+		t.Errorf("expected 6 slash commands advertised, got %d", len(cmds))
+	}
+}
+
+func TestModelAndConfigSwitchingBeforeAndAfterMaterialization(t *testing.T) {
+	bridge := newMockBridge()
+	h := startTestHarness(t, bridge, "")
+
+	h.sendRequest(1, MethodSessionNew, map[string]any{"cwd": "/repo"})
+	resp, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	_ = json.Unmarshal(resp.Result, &newRes)
+	_ = h.readMessage() // available_commands_update
+
+	// Switch via session/set_model before first turn -> succeeds and emits config_option_update
+	h.sendRequest(2, MethodSessionSetModel, map[string]any{
+		"sessionId": newRes.SessionID,
+		"modelId":   "ops/sre",
+	})
+	resp, _ = h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("session/set_model error: %+v", resp.Error)
+	}
+	notif := h.readMessage()
+	_, upd := decodeUpdate(t, notif)
+	if upd["sessionUpdate"] != UpdateConfigOptionUpdate {
+		t.Fatalf("expected config_option_update, got %v", upd)
+	}
+
+	// Switch back via session/set_config_option before first turn -> succeeds
+	h.sendRequest(3, MethodSessionSetConfigOption, map[string]any{
+		"sessionId": newRes.SessionID,
+		"configId":  "model",
+		"value":     "kagent/coder",
+	})
+	resp, _ = h.readUntilResponse("3")
+	if resp.Error != nil {
+		t.Fatalf("session/set_config_option error: %+v", resp.Error)
+	}
+	var cfgRes SessionSetConfigOptionResult
+	_ = json.Unmarshal(resp.Result, &cfgRes)
+	if len(cfgRes.ConfigOptions) != 1 || cfgRes.ConfigOptions[0].CurrentValue != "kagent/coder" {
+		t.Fatalf("unexpected set_config_option result: %+v", cfgRes)
+	}
+	notif = h.readMessage()
+	_, upd = decodeUpdate(t, notif)
+	if upd["sessionUpdate"] != UpdateConfigOptionUpdate {
+		t.Fatalf("expected config_option_update, got %v", upd)
+	}
+
+	// Switch to ops/sre before first prompt so we verify CreateThread uses selected agent
+	h.sendRequest(4, MethodSessionSetModel, map[string]any{
+		"sessionId": newRes.SessionID,
+		"modelId":   "ops/sre",
+	})
+	resp, _ = h.readUntilResponse("4")
+	if resp.Error != nil {
+		t.Fatalf("set_model to ops/sre error: %+v", resp.Error)
+	}
+	_ = h.readMessage() // config_option_update
+
+	// First prompt materializes thread with ops/sre and [t3:<id>] title prefix
+	h.sendRequest(5, MethodSessionPrompt, map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "Check cluster pod health\nsecond line"}},
+	})
+	resp, _ = h.readUntilResponse("5")
+	if resp.Error != nil {
+		t.Fatalf("prompt error: %+v", resp.Error)
+	}
+
+	bridge.mu.Lock()
+	if len(bridge.createCalls) != 1 {
+		bridge.mu.Unlock()
+		t.Fatalf("expected 1 CreateThread call, got %d", len(bridge.createCalls))
+	}
+	cc := bridge.createCalls[0]
+	bridge.mu.Unlock()
+	if cc.AgentID != "ops/sre" {
+		t.Errorf("CreateThread AgentID = %q, want ops/sre", cc.AgentID)
+	}
+	if cc.RequestID != newRes.SessionID {
+		t.Errorf("CreateThread RequestID = %q, want %q", cc.RequestID, newRes.SessionID)
+	}
+	wantTitle := "[t3:" + newRes.SessionID + "] Check cluster pod health"
+	if cc.Title != wantTitle {
+		t.Errorf("CreateThread Title = %q, want %q", cc.Title, wantTitle)
+	}
+
+	// Switching agent AFTER binding must fail with a clear JSON-RPC error
+	h.sendRequest(6, MethodSessionSetModel, map[string]any{
+		"sessionId": newRes.SessionID,
+		"modelId":   "kagent/coder",
+	})
+	resp, _ = h.readUntilResponse("6")
+	if resp.Error == nil {
+		t.Fatalf("expected error switching agent after materialization")
+	}
+	if !strings.Contains(resp.Error.Message, "/ate-delete") {
+		t.Errorf("expected error message to mention /ate-delete, got %q", resp.Error.Message)
+	}
+
+	// Also rejected via session/set_config_option
+	h.sendRequest(7, MethodSessionSetConfigOption, map[string]any{
+		"sessionId": newRes.SessionID,
+		"configId":  "model",
+		"value":     "kagent/coder",
+	})
+	resp, _ = h.readUntilResponse("7")
+	if resp.Error == nil {
+		t.Fatalf("expected error switching agent via set_config_option after materialization")
+	}
+}
+
+func TestPromptStreamingAndTerminalToolSettlement(t *testing.T) {
+	bridge := newMockBridge()
+	bridge.runTurnFn = func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
+		events := []protocol.TurnEvent{
+			{Type: protocol.EventStarted, TaskID: "task-1"},
+			{Type: protocol.EventPhase, Phase: "waking", Detail: "Restoring gVisor snapshot"},
+			{Type: protocol.EventThought, Text: "Let me inspect the cluster."},
+			{Type: protocol.EventToolCall, ToolCallID: "tc-closed", ToolName: "bash_exec", ToolStatus: protocol.ToolStatusInProgress, ToolInput: map[string]any{"cmd": "ls"}},
+			{Type: protocol.EventToolResult, ToolCallID: "tc-closed", ToolStatus: protocol.ToolStatusCompleted, ToolOutput: "README.md"},
+			// tc-dangling is left open when turn ends cleanly — server must settle it to completed!
+			{Type: protocol.EventToolCall, ToolCallID: "tc-dangling", ToolName: "read_file", ToolStatus: protocol.ToolStatusInProgress, ToolInput: map[string]any{"path": "go.mod"}},
+			{Type: protocol.EventText, Text: "All checks passed."},
+			{Type: protocol.EventUsage, InputTokens: 120, OutputTokens: 45, CachedTokens: 30},
+			{Type: protocol.EventDone, StopReason: protocol.StopEndTurn},
+		}
+		for _, ev := range events {
+			if err := onEvent(ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	h := startTestHarness(t, bridge, "")
+	h.sendRequest(1, MethodSessionNew, map[string]any{})
+	resp, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	_ = json.Unmarshal(resp.Result, &newRes)
+	_ = h.readMessage() // available_commands_update
+
+	imgBytes := []byte("fake-png-bytes")
+	h.sendRequest(2, MethodSessionPrompt, map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt": []map[string]any{
+			{"type": "text", "text": "Inspect this screenshot"},
+			{"type": "image", "data": base64.StdEncoding.EncodeToString(imgBytes), "mimeType": "image/png", "name": "screen.png"},
+			{"type": "resource_link", "uri": "file:///repo/README.md", "title": "README"},
+			{"type": "resource", "resource": map[string]any{"uri": "file:///repo/main.go", "text": "package main"}},
+		},
+	})
+	resp, notifs := h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("prompt error: %+v", resp.Error)
+	}
+	var promptRes SessionPromptResult
+	_ = json.Unmarshal(resp.Result, &promptRes)
+	if promptRes.StopReason != protocol.StopEndTurn {
+		t.Errorf("stopReason = %q, want %q", promptRes.StopReason, protocol.StopEndTurn)
+	}
+
+	// Verify converted TurnRequest included text, resource_link, embedded resource, and decoded image
+	bridge.mu.Lock()
+	if len(bridge.turnCalls) != 1 {
+		bridge.mu.Unlock()
+		t.Fatalf("expected 1 RunTurn call, got %d", len(bridge.turnCalls))
+	}
+	tr := bridge.turnCalls[0].req
+	bridge.mu.Unlock()
+	if !strings.Contains(tr.Text, "Inspect this screenshot") ||
+		!strings.Contains(tr.Text, "file:///repo/README.md") ||
+		!strings.Contains(tr.Text, "package main") {
+		t.Errorf("unexpected TurnRequest text: %q", tr.Text)
+	}
+	if len(tr.Images) != 1 || !bytes.Equal(tr.Images[0].Data, imgBytes) || tr.Images[0].MediaType != "image/png" {
+		t.Errorf("unexpected TurnRequest images: %+v", tr.Images)
+	}
+
+	// Verify streamed notifications + terminal settlement of tc-dangling
+	var (
+		sawThought  bool
+		sawMessage  bool
+		sawUsage    bool
+		sawSettled  bool
+		closedCount int
+	)
+	for _, n := range notifs {
+		_, upd := decodeUpdate(t, n)
+		switch upd["sessionUpdate"] {
+		case UpdateAgentThoughtChunk:
+			sawThought = true
+		case UpdateAgentMessageChunk:
+			sawMessage = true
+		case UpdateUsageUpdate:
+			sawUsage = true
+		case UpdateToolCallUpdate:
+			if upd["toolCallId"] == "tc-closed" && upd["status"] == protocol.ToolStatusCompleted {
+				closedCount++
+			}
+			if upd["toolCallId"] == "tc-dangling" && upd["status"] == protocol.ToolStatusCompleted {
+				sawSettled = true
+			}
+		}
+	}
+	if !sawThought || !sawMessage || !sawUsage {
+		t.Errorf("missing expected updates: thought=%v message=%v usage=%v", sawThought, sawMessage, sawUsage)
+	}
+	if closedCount != 1 {
+		t.Errorf("expected tc-closed to be updated exactly once, got %d", closedCount)
+	}
+	if !sawSettled {
+		t.Errorf("expected tc-dangling to be terminally settled to completed before prompt response")
+	}
+
+	// Now verify terminal settlement to "failed" when RunTurn errors with an open tool call
+	bridge.runTurnFn = func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
+		_ = onEvent(protocol.TurnEvent{Type: protocol.EventToolCall, ToolCallID: "tc-err", ToolName: "shell", ToolStatus: protocol.ToolStatusInProgress})
+		return errors.New("upstream stream dropped")
+	}
+	h.sendRequest(3, MethodSessionPrompt, map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "trigger error"}},
+	})
+	resp, notifs = h.readUntilResponse("3")
+	if resp.Error == nil {
+		t.Fatalf("expected JSON-RPC error on bridge stream failure")
+	}
+	var failedSettled bool
+	for _, n := range notifs {
+		_, upd := decodeUpdate(t, n)
+		if upd["sessionUpdate"] == UpdateToolCallUpdate && upd["toolCallId"] == "tc-err" && upd["status"] == protocol.ToolStatusFailed {
+			failedSettled = true
+		}
+	}
+	if !failedSettled {
+		t.Errorf("expected tc-err to be terminally settled to failed on turn error")
+	}
+}
+
+func TestConcurrentCancelWhilePromptInFlight(t *testing.T) {
+	bridge := newMockBridge()
+	startedCh := make(chan struct{})
+	bridge.runTurnFn = func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
+		_ = onEvent(protocol.TurnEvent{Type: protocol.EventStarted, TaskID: "task-cancel-99"})
+		_ = onEvent(protocol.TurnEvent{Type: protocol.EventToolCall, ToolCallID: "tc-live", ToolName: "bash", ToolStatus: protocol.ToolStatusInProgress})
+		close(startedCh)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	h := startTestHarness(t, bridge, "")
+	h.sendRequest(1, MethodSessionNew, map[string]any{})
+	resp, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	_ = json.Unmarshal(resp.Result, &newRes)
+	_ = h.readMessage() // available_commands_update
+
+	// Launch long-running prompt
+	h.sendRequest(2, MethodSessionPrompt, map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "run a long build"}},
+	})
+
+	// Wait until RunTurn is actively streaming and blocked on ctx.Done()
+	select {
+	case <-startedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("RunTurn did not start in time")
+	}
+
+	// Send session/cancel notification concurrently on stdin while prompt is in flight!
+	h.sendNotification(MethodSessionCancel, map[string]any{
+		"sessionId": newRes.SessionID,
+	})
+
+	// Prompt must respond with stopReason: "cancelled" and settle tc-live as "failed"
+	resp, notifs := h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("expected cancelled result, got error: %+v", resp.Error)
+	}
+	var promptRes SessionPromptResult
+	_ = json.Unmarshal(resp.Result, &promptRes)
+	if promptRes.StopReason != protocol.StopCancelled {
+		t.Errorf("stopReason = %q, want %q", promptRes.StopReason, protocol.StopCancelled)
+	}
+
+	var settledFailed bool
+	for _, n := range notifs {
+		_, upd := decodeUpdate(t, n)
+		if upd["sessionUpdate"] == UpdateToolCallUpdate && upd["toolCallId"] == "tc-live" && upd["status"] == protocol.ToolStatusFailed {
+			settledFailed = true
+		}
+	}
+	if !settledFailed {
+		t.Errorf("expected open tool call tc-live to settle as failed on cancel")
+	}
+
+	// Wait briefly for async CancelTurn call to land on mockBridge
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		bridge.mu.Lock()
+		n := len(bridge.cancelCalls)
+		var call struct{ sessionID, taskID string }
+		if n > 0 {
+			call = bridge.cancelCalls[0]
+		}
+		bridge.mu.Unlock()
+		if n > 0 {
+			if call.taskID != "task-cancel-99" {
+				t.Errorf("CancelTurn taskID = %q, want task-cancel-99", call.taskID)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected async CancelTurn call on bridge")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSlashCommands(t *testing.T) {
+	bridge := newMockBridge()
+	h := startTestHarness(t, bridge, "")
+
+	h.sendRequest(1, MethodSessionNew, map[string]any{})
+	resp, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	_ = json.Unmarshal(resp.Result, &newRes)
+	_ = h.readMessage() // available_commands_update
+
+	runCmd := func(id int, text string) string {
+		t.Helper()
+		h.sendRequest(id, MethodSessionPrompt, map[string]any{
+			"sessionId": newRes.SessionID,
+			"prompt":    []map[string]any{{"type": "text", "text": text}},
+		})
+		r, notifs := h.readUntilResponse(fmt.Sprintf("%d", id))
+		if r.Error != nil {
+			t.Fatalf("command %q returned error: %+v", text, r.Error)
+		}
+		var pr SessionPromptResult
+		_ = json.Unmarshal(r.Result, &pr)
+		if pr.StopReason != protocol.StopEndTurn {
+			t.Errorf("command %q stopReason = %q, want end_turn", text, pr.StopReason)
+		}
+		var out strings.Builder
+		for _, n := range notifs {
+			_, upd := decodeUpdate(t, n)
+			if upd["sessionUpdate"] == UpdateAgentMessageChunk {
+				content, _ := upd["content"].(map[string]any)
+				txt, _ := content["text"].(string)
+				out.WriteString(txt)
+			}
+		}
+		return out.String()
+	}
+
+	// /ate-status before materialization does NOT call CreateThread
+	preStatus := runCmd(2, "/ate-status")
+	if !strings.Contains(preStatus, "Not materialized yet") || !strings.Contains(preStatus, "kagent/coder") {
+		t.Errorf("unexpected pre-materialization /ate-status: %q", preStatus)
+	}
+	bridge.mu.Lock()
+	if len(bridge.createCalls) != 0 {
+		bridge.mu.Unlock()
+		t.Fatalf("slash command should not materialize thread")
+	}
+	bridge.mu.Unlock()
+
+	// /ate-agents lists allowlisted agents and atespaces
+	agentsOut := runCmd(3, "/ate-agents")
+	if !strings.Contains(agentsOut, "kagent/coder") || !strings.Contains(agentsOut, "ops/sre") || !strings.Contains(agentsOut, "atespace: `ops`") {
+		t.Errorf("unexpected /ate-agents output: %q", agentsOut)
+	}
+
+	// Materialize thread via normal prompt
+	_ = runCmd(4, "Hello sandbox")
+
+	// /ate-status after materialization shows actor node, worker, snapshots, egress summary
+	statusOut := runCmd(5, "/ate-status")
+	for _, want := range []string{"ksess-1", "worker-01", "gvisor-pool", "Snapshots:** 3", "coder-egress"} {
+		if !strings.Contains(statusOut, want) {
+			t.Errorf("/ate-status missing %q:\n%s", want, statusOut)
+		}
+	}
+
+	// /ate-egress shows full allowlist rules, ports, credential injection
+	egressOut := runCmd(6, "/ate-egress")
+	for _, want := range []string{"coder-egress", "HTTPS", "api.anthropic.com", "443", "credential injection", "proxy.golang.org", "all"} {
+		if !strings.Contains(egressOut, want) {
+			t.Errorf("/ate-egress missing %q:\n%s", want, egressOut)
+		}
+	}
+
+	// /ate-suspend sync
+	suspendOut := runCmd(7, "/ate-suspend sync")
+	if !strings.Contains(suspendOut, "suspended") || !strings.Contains(suspendOut, "sync") {
+		t.Errorf("unexpected /ate-suspend output: %q", suspendOut)
+	}
+	bridge.mu.Lock()
+	if len(bridge.suspendCalls) != 1 || bridge.suspendCalls[0].mode != protocol.SuspendSync {
+		t.Errorf("unexpected suspendCalls: %+v", bridge.suspendCalls)
+	}
+	bridge.mu.Unlock()
+
+	// /ate-revert
+	revertOut := runCmd(8, "/ate-revert")
+	if !strings.Contains(revertOut, "restored from snapshot #3") {
+		t.Errorf("unexpected /ate-revert output: %q", revertOut)
+	}
+	bridge.mu.Lock()
+	if len(bridge.revertCalls) != 1 || bridge.revertCalls[0] != "ksess-1" {
+		t.Errorf("unexpected revertCalls: %+v", bridge.revertCalls)
+	}
+	bridge.mu.Unlock()
+
+	// /ate-delete force unbinds session so agent can be switched again!
+	deleteOut := runCmd(9, "/ate-delete force")
+	if !strings.Contains(deleteOut, "ksess-1") || !strings.Contains(deleteOut, "force") {
+		t.Errorf("unexpected /ate-delete output: %q", deleteOut)
+	}
+	bridge.mu.Lock()
+	if len(bridge.deleteCalls) != 1 || !bridge.deleteCalls[0].force {
+		t.Errorf("unexpected deleteCalls: %+v", bridge.deleteCalls)
+	}
+	bridge.mu.Unlock()
+
+	// After /ate-delete, switching model succeeds again!
+	h.sendRequest(10, MethodSessionSetModel, map[string]any{
+		"sessionId": newRes.SessionID,
+		"modelId":   "ops/sre",
+	})
+	resp, _ = h.readUntilResponse("10")
+	if resp.Error != nil {
+		t.Fatalf("expected set_model to succeed after /ate-delete, got error: %+v", resp.Error)
+	}
+	_ = h.readMessage() // config_option_update
+}
+
+func TestSessionListLoadAndStatelessResume(t *testing.T) {
+	bridge := newMockBridge()
+	bridge.threads = []protocol.ThreadSummary{
+		{
+			SessionID:    "ksess-42",
+			ContextID:    "ctx-42",
+			AgentID:      "ops/sre",
+			Name:         "[t3:t3-alias-uuid] Debug ingress latency",
+			RuntimeState: "ready",
+			CreatedAt:    time.Date(2026, 12, 8, 15, 30, 0, 0, time.UTC),
+			ActorName:    protocol.ActorName("ksess-42"),
+		},
+	}
+	bridge.histories["ksess-42"] = &protocol.HistoryResponse{
+		SessionID: "ksess-42",
+		Messages: []protocol.HistoryMessage{
+			{Role: "user", Text: "Debug ingress latency"},
+			{Role: "assistant", Text: "Checking Envoy metrics now."},
+		},
+	}
+
+	// Fresh Server instance (simulating t3-ate-acp restart with empty in-memory map!)
+	h := startTestHarness(t, bridge, "")
+
+	// 1. session/list
+	h.sendRequest(1, MethodSessionList, map[string]any{})
+	resp, _ := h.readUntilResponse("1")
+	if resp.Error != nil {
+		t.Fatalf("session/list error: %+v", resp.Error)
+	}
+	var listRes SessionListResult
+	_ = json.Unmarshal(resp.Result, &listRes)
+	if len(listRes.Sessions) != 1 || listRes.Sessions[0].SessionID != "ksess-42" || listRes.Sessions[0].UpdatedAt != "2026-12-08T15:30:00Z" {
+		t.Fatalf("unexpected session/list result: %+v", listRes)
+	}
+
+	// 2. session/resume by [t3:<id>] alias WITHOUT replaying history (and with non-empty mcpServers)
+	h.sendRequest(2, MethodSessionResume, map[string]any{
+		"sessionId":  "t3-alias-uuid",
+		"cwd":        "/repo",
+		"mcpServers": []map[string]any{{"name": "t3-local"}},
+	})
+	resp, notifs := h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("session/resume error: %+v", resp.Error)
+	}
+	if len(notifs) != 0 {
+		t.Fatalf("expected 0 replay notifications on session/resume, got %d", len(notifs))
+	}
+	bridge.mu.Lock()
+	if bridge.historyHits != 0 {
+		bridge.mu.Unlock()
+		t.Fatalf("expected 0 GetHistory calls on session/resume, got %d", bridge.historyHits)
+	}
+	bridge.mu.Unlock()
+	var resumeRes SessionStateResult
+	_ = json.Unmarshal(resp.Result, &resumeRes)
+	if resumeRes.Models == nil || resumeRes.Models.CurrentModelID != "ops/sre" {
+		t.Fatalf("unexpected resume models: %+v", resumeRes.Models)
+	}
+	cmdNotif := h.readMessage()
+	sid, upd := decodeUpdate(t, cmdNotif)
+	if sid != "t3-alias-uuid" || upd["sessionUpdate"] != UpdateAvailableCommandsUpdate {
+		t.Fatalf("expected available_commands_update after resume, got sid=%s upd=%v", sid, upd)
+	}
+
+	// 3. session/load on a SECOND fresh server by direct kagent ID replays history with _meta.isReplay: true
+	h2 := startTestHarness(t, bridge, "")
+	h2.sendRequest(1, MethodSessionLoad, map[string]any{
+		"sessionId":  "ksess-42",
+		"cwd":        "/repo",
+		"mcpServers": []map[string]any{{"name": "t3-local"}},
+	})
+	resp, notifs = h2.readUntilResponse("1")
+	if resp.Error != nil {
+		t.Fatalf("session/load error: %+v", resp.Error)
+	}
+	if len(notifs) != 2 {
+		t.Fatalf("expected 2 replayed message chunks before session/load result, got %d", len(notifs))
+	}
+	_, u0 := decodeUpdate(t, notifs[0])
+	_, u1 := decodeUpdate(t, notifs[1])
+	if u0["sessionUpdate"] != UpdateUserMessageChunk || u1["sessionUpdate"] != UpdateAgentMessageChunk {
+		t.Fatalf("unexpected replay chunk types: %v, %v", u0["sessionUpdate"], u1["sessionUpdate"])
+	}
+	meta0, _ := u0["_meta"].(map[string]any)
+	meta1, _ := u1["_meta"].(map[string]any)
+	if meta0["isReplay"] != true || meta1["isReplay"] != true {
+		t.Fatalf("expected _meta.isReplay=true on replayed chunks, got %v and %v", meta0, meta1)
+	}
+	cmdNotif = h2.readMessage()
+	_, upd = decodeUpdate(t, cmdNotif)
+	if upd["sessionUpdate"] != UpdateAvailableCommandsUpdate {
+		t.Fatalf("expected available_commands_update after load, got %v", upd)
+	}
+}
+
+func TestHTTPClientOverUnixSocketAndSSE(t *testing.T) {
+	// Keep the socket path short to satisfy the 108-byte Linux sun_path limit
+	// even when Bazel's TEST_TMPDIR path is deeply nested.
+	tmpDir, err := os.MkdirTemp("/tmp", "t3ate-")
+	if err != nil {
+		t.Fatalf("mkdir temp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+
+	sockPath := filepath.Join(tmpDir, "bridge.sock")
+	tokenPath := filepath.Join(tmpDir, "token")
+	if err := os.WriteFile(tokenPath, []byte("secret-sa-token\n"), 0o600); err != nil {
+		t.Fatalf("write token file: %v", err)
+	}
+
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix socket: %v", err)
+	}
+	defer ln.Close()
+
+	var (
+		mu          sync.Mutex
+		authHeaders []string
+		gotForce    bool
+	)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(protocol.AgentsResponse{
+			DefaultAgentID: "kagent/coder",
+			Agents: []protocol.AgentDescriptor{
+				{ID: "kagent/coder", Namespace: "kagent", Name: "coder", DisplayName: "Coder", Atespace: "kagent"},
+			},
+		})
+	})
+	mux.HandleFunc("GET /v1/threads", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ThreadsResponse{
+			Threads: []protocol.ThreadSummary{{SessionID: "s1", AgentID: "kagent/coder"}},
+		})
+	})
+	mux.HandleFunc("POST /v1/threads", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.CreateThreadRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(protocol.ThreadDetail{
+			ThreadSummary: protocol.ThreadSummary{SessionID: "s1", AgentID: req.AgentID, Name: req.Title},
+		})
+	})
+	mux.HandleFunc("GET /v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ThreadDetail{
+			ThreadSummary: protocol.ThreadSummary{SessionID: r.PathValue("id"), AgentID: "kagent/coder"},
+		})
+	})
+	mux.HandleFunc("GET /v1/threads/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.HistoryResponse{
+			SessionID: r.PathValue("id"),
+			Messages:  []protocol.HistoryMessage{{Role: "user", Text: "hi"}},
+		})
+	})
+	mux.HandleFunc("POST /v1/threads/{id}/turns", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+
+		// Emit keepalive comment, text frame, usage frame, and done frame
+		_, _ = fmt.Fprint(w, ": keepalive\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		ev1, _ := json.Marshal(protocol.TurnEvent{Type: protocol.EventText, Text: "Hello over unix SSE!"})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", ev1)
+		_, _ = fmt.Fprint(w, ": keepalive\n\n")
+		ev2, _ := json.Marshal(protocol.TurnEvent{Type: protocol.EventDone, StopReason: protocol.StopEndTurn})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", ev2)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	})
+	mux.HandleFunc("POST /v1/threads/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{SessionID: r.PathValue("id"), Message: "cancelled"})
+	})
+	mux.HandleFunc("POST /v1/threads/{id}/suspend", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{SessionID: r.PathValue("id"), Message: "suspended"})
+	})
+	mux.HandleFunc("POST /v1/threads/{id}/revert", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{SessionID: r.PathValue("id"), Message: "reverted"})
+	})
+	mux.HandleFunc("DELETE /v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotForce = r.URL.Query().Get("force") == "true"
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(protocol.ActionResponse{SessionID: r.PathValue("id"), Deleted: true})
+	})
+
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	client, err := NewHTTPClient(ClientConfig{
+		SocketPath: sockPath,
+		TokenFile:  tokenPath,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient unix: %v", err)
+	}
+
+	ctx := context.Background()
+	agents, err := client.Agents(ctx)
+	if err != nil || len(agents.Agents) != 1 {
+		t.Fatalf("Agents over unix socket: %v %+v", err, agents)
+	}
+
+	mu.Lock()
+	if len(authHeaders) == 0 || authHeaders[0] != "Bearer secret-sa-token" {
+		t.Errorf("expected Bearer token header, got %v", authHeaders)
+	}
+	mu.Unlock()
+
+	if _, err := client.ListThreads(ctx, "kagent/coder"); err != nil {
+		t.Fatalf("ListThreads: %v", err)
+	}
+	if _, err := client.CreateThread(ctx, protocol.CreateThreadRequest{AgentID: "kagent/coder", Title: "test"}); err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	if _, err := client.GetThread(ctx, "s1"); err != nil {
+		t.Fatalf("GetThread: %v", err)
+	}
+	if _, err := client.GetHistory(ctx, "s1"); err != nil {
+		t.Fatalf("GetHistory: %v", err)
+	}
+
+	var received []protocol.TurnEvent
+	if err := client.RunTurn(ctx, "s1", protocol.TurnRequest{MessageID: "m1", Text: "ping"}, func(ev protocol.TurnEvent) error {
+		received = append(received, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("RunTurn SSE over unix socket: %v", err)
+	}
+	if len(received) != 2 || received[0].Type != protocol.EventText || received[0].Text != "Hello over unix SSE!" || received[1].Type != protocol.EventDone {
+		t.Fatalf("unexpected SSE events: %+v", received)
+	}
+
+	if _, err := client.CancelTurn(ctx, "s1", "t1"); err != nil {
+		t.Fatalf("CancelTurn: %v", err)
+	}
+	if _, err := client.SuspendThread(ctx, "s1", protocol.SuspendAsync); err != nil {
+		t.Fatalf("SuspendThread: %v", err)
+	}
+	if _, err := client.RevertThread(ctx, "s1"); err != nil {
+		t.Fatalf("RevertThread: %v", err)
+	}
+	if _, err := client.DeleteThread(ctx, "s1", true); err != nil {
+		t.Fatalf("DeleteThread: %v", err)
+	}
+	mu.Lock()
+	if !gotForce {
+		t.Errorf("expected force=true query param on DeleteThread")
+	}
+	mu.Unlock()
+}
+
+func TestHTTPClientOverHTTPURLAndContextCancel(t *testing.T) {
+	streamStarted := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/agents":
+			if r.Header.Get("Authorization") != "Bearer my-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(protocol.ErrorResponse{Code: "unauthorized", Error: "missing bearer token"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(protocol.AgentsResponse{DefaultAgentID: "kagent/coder"})
+		case "/v1/threads/s1/turns":
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			_, _ = fmt.Fprint(w, ": keepalive\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			close(streamStarted)
+			<-r.Context().Done()
+		}
+	}))
+	defer ts.Close()
+
+	client, err := NewHTTPClient(ClientConfig{
+		BridgeURL: ts.URL,
+		Token:     "my-token",
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient http: %v", err)
+	}
+
+	if _, err := client.Agents(context.Background()); err != nil {
+		t.Fatalf("Agents over HTTP: %v", err)
+	}
+
+	// Verify context cancellation unblocks an active SSE stream cleanly
+	turnCtx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- client.RunTurn(turnCtx, "s1", protocol.TurnRequest{MessageID: "m1", Text: "wait"}, func(ev protocol.TurnEvent) error {
+			return nil
+		})
+	}()
+
+	select {
+	case <-streamStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("SSE stream did not start in time")
+	}
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("RunTurn did not unblock on context cancel")
+	}
+}

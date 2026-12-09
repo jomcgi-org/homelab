@@ -4,6 +4,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The test needs installer and unit files as runfiles.
 # gazelle:exclude agent_pool_test.py
+# gazelle:exclude install_t3_ate_socket_test.py
 # gazelle:exclude install_t3_socket_test.py
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
@@ -46,6 +47,18 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_test(
+    name = "install_t3_ate_socket_test",
+    srcs = ["install_t3_ate_socket_test.py"],
+    data = [
+        "install-t3-ate-socket.sh",
+        "t3-ate-bridge.conf",
+        "t3-ate-bridge.service",
+        "t3-ate-bridge.socket",
+    ],
+    deps = ["@pip//pytest"],
 )
 
 py_test(

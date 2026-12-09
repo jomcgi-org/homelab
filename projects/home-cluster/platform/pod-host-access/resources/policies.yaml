@@ -45,3 +45,5 @@ spec:
             - kube-system
             - otel-collector
             - t3
+            # home-cluster/platform/t3-ate mounts the operator /run/t3-ate-bridge socket directory.
+            - t3-ate
