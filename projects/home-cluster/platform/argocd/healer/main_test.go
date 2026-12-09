@@ -17,7 +17,7 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // stuckApp is an enrolled app whose operation has run for two hours.
-const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"abc"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
+const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"old"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
 
 func stuck(started time.Time) (application, string) {
 	raw := fmt.Sprintf(stuckApp, started.UTC().Format(time.RFC3339))
@@ -28,19 +28,29 @@ func stuck(started time.Time) (application, string) {
 	return a, raw
 }
 
-func TestSequence(t *testing.T) {
+func TestPinnedRevisionSequence(t *testing.T) {
 	var calls []string
-	a, raw := stuck(time.Now().Add(-2 * time.Hour))
+	raw := `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"0.211.18"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"0.202.16"}},"status":{"sync":{"revision":"0.211.18"},"operationState":{"retryCount":60,"phase":"Running","startedAt":"2026-12-04T08:43:00Z"}}}`
+	var a application
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		t.Fatal(err)
+	}
+	current := a
+	op := json.RawMessage(`{"sync":{"revision":"0.211.18"}}`)
+	current.Operation = &op
+	if eligible(current, "0.211.18") {
+		t.Fatal("current revision eligible for termination")
+	}
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
 		body := raw
 		if strings.HasSuffix(r.URL.Path, "/manifests") {
-			body = `{"revision":"abc","manifests":["{\"kind\":\"ConfigMap\"}"]}`
+			body = `{"revision":"0.211.18","manifests":["{\"kind\":\"ConfigMap\"}"]}`
 		}
 		switch r.Method {
 		case "DELETE":
 			raw = strings.Replace(raw, "43", "44", 1)
-			raw = strings.Replace(strings.Replace(raw, `"operation":{"sync":{"revision":"abc"}},`, "", 1), "Running", "Failed", 1)
+			raw = strings.Replace(strings.Replace(raw, `"operation":{"sync":{"revision":"0.202.16"}},`, "", 1), "Running", "Failed", 1)
 		case "POST":
 			var payload struct {
 				Prune    *bool
@@ -58,13 +68,13 @@ func TestSequence(t *testing.T) {
 	})
 	defer func() { client.Transport = nil }()
 	path := api + "app"
-	if err := heal(path, "abc", &a, 1); err != nil {
+	if err := heal(path, "0.211.18", &a, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := heal(path, "abc", &a, 2); err != nil {
+	if err := heal(path, "0.211.18", &a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=HEAD", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=abc", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=0.211.18", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=0.211.18", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
 	}
@@ -256,7 +266,7 @@ func TestRecoveryIdentity(t *testing.T) {
 
 func TestTerminationGuard(t *testing.T) {
 	for _, tc := range []struct{ from, to string }{
-		{"default", "other"}, {"Running", "Terminating"}, {`"sync":{"revision":"abc"}},`, `"sync":{"revision":"old"}},`}, {`"phase":"Running"`, `"syncResult":{"resources":[{"hookType":"PreSync","hookPhase":"Running"}]},"phase":"Running"`}, {"43", "44"},
+		{"default", "other"}, {"Running", "Terminating"}, {`"sync":{"revision":"old"}},`, `"sync":{"revision":"abc"}},`}, {`"phase":"Running"`, `"syncResult":{"resources":[{"hookType":"PreSync","hookPhase":"Running"}]},"phase":"Running"`}, {"43", "44"},
 	} {
 		a, raw := stuck(time.Now().Add(-2 * time.Hour))
 		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
@@ -276,6 +286,10 @@ func TestTerminationGuard(t *testing.T) {
 	young, _ := stuck(time.Now())
 	if eligible(young, "abc") {
 		t.Fatal("young operation eligible")
+	}
+	young.Status.OperationState.RetryCount = 3
+	if !eligible(young, "abc") {
+		t.Fatal("third retry did not qualify a stale operation")
 	}
 }
 

@@ -185,8 +185,9 @@ flowchart LR
   terminate an operation on either enrolled Application. See the
   [scope decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
   Immediately before termination the worker rereads the Application and checks
-  the same Running operation, current revision, default project, age of at
-  least an hour and absence of unfinished hooks. The stock endpoint accepts
+  the same Running operation pinned to a different revision, the resolved
+  target, default project and absence of unfinished hooks. It requires at
+  least three retries or an operation age of one hour. The stock endpoint accepts
   no resource-version precondition. After termination the worker waits for
   the operation to clear and preflights the replacement sync.
 - **Paging:** while the healer polls and has attempts left for an app,
@@ -216,7 +217,7 @@ activation. The delivery owner performs these steps:
 4. Add `healer/deploy/application.yaml` to `argocd/kustomization.yaml` in a
    PR.
 5. Check `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds`.
-6. Plant a Running sync with no unfinished hooks in the disposable
+6. Plant a Running sync pinned to an older revision with no unfinished hooks in the disposable
    single-source Application `sync-healer-test` in namespace `argocd`,
    project `default`. Once it is an hour old and `ArgoCDAppStuck` fires,
    verify unattended recovery in the operation history, clearance of the
