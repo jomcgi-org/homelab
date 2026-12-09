@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/config"
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
@@ -64,22 +65,31 @@ func TestWriterLossStartsAnotherSession(t *testing.T) {
 }
 
 func TestNotifyOnlyTriageDigestCutover(t *testing.T) {
-	for _, schedule := range []string{"", "triage", "delivery-retrospective"} {
-		t.Run("schedule="+schedule, func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		schedule planner.Schedule
+		cutover  bool
+	}{
+		{name: "absent"},
+		{name: "unrelated", schedule: planner.Schedule{Name: "triage", Cron: "35 0 * * *", Prompt: "triage"}},
+		{name: "staged", schedule: planner.Schedule{Name: "delivery-retrospective"}},
+		{name: "runnable", schedule: planner.Schedule{Name: "delivery-retrospective", Cron: "35 0 * * *", Prompt: "summarize deliveries"}, cutover: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{NotifyURL: "http://notify"}
-			if schedule != "" {
-				cfg.File.PlannerSchedules = []planner.Schedule{{Name: schedule}}
+			if tc.schedule.Name != "" {
+				cfg.File.PlannerSchedules = []planner.Schedule{tc.schedule}
 			}
 			eng := dispatch.New(dispatch.Config{PlannerSchedules: cfg.File.PlannerSchedules}, nil, nil, nil, nil, nil, nil, nil)
 			sendErr := errors.New("retry")
 			configureTriageDigest(eng, cfg, nil, func(_ context.Context, level string, text notify.Text) error {
-				want := notify.Text{Key: "triage-digest/2026-12-04", Title: "Scheduled agent digest", Status: "succeeded", Count: 9999, Link: "https://factory-plan.jomcgi.dev/issue/42"}
+				want := notify.Text{Key: "triage-digest/2026-12-04", KeyDate: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), Title: "Scheduled agent digest", Status: "succeeded", Count: 9999, Link: "https://factory-plan.jomcgi.dev/issue/42"}
 				if level != "info" || text != want {
 					t.Fatalf("unexpected %s digest %+v", level, text)
 				}
 				return sendErr
 			})
-			if schedule == "delivery-retrospective" {
+			if tc.cutover {
 				if eng.NotifyTriageDigest != nil {
 					t.Fatal("legacy digest still enabled after cutover")
 				}
