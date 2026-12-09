@@ -35,6 +35,8 @@ func main() {
 		tokenCmdFlag      string
 		projectIDFlag     string
 		projectRouteFlags stringSliceFlag
+		groupRouteFlags   stringSliceFlag
+		defaultGroupFlag  string
 		instanceIDFlag    string
 		atespaceFlag      string
 		t3OriginFlag      string
@@ -47,6 +49,7 @@ func main() {
 		syncTitles        bool
 		syncSettled       bool
 		smartTitles       bool
+		liveHistorySync   bool
 		intervalFlag      time.Duration
 		onceFlag          bool
 		refreshFirstFlag  bool
@@ -62,6 +65,8 @@ func main() {
 	fs.StringVar(&tokenCmdFlag, "token-cmd", "", "Shell command printing a bearer token for HTTP(S) bridge auth (env: T3_ATE_TOKEN_CMD)")
 	fs.StringVar(&projectIDFlag, "project-id", "", "Default target T3 Code projectId to import factory threads into (env: T3_PROJECT_ID)")
 	fs.Var(&projectRouteFlags, "project-route", "Repeatable <pattern>=<projectId> route mapping an atespace/agentId glob to a T3 project (env: T3_PROJECT_ROUTES, comma-separated)")
+	fs.Var(&groupRouteFlags, "group-route", "Repeatable <pattern>=<groupId>:<groupName> route placing matching threads in a collapsible sidebar folder inside the project (env: T3_GROUP_ROUTES, comma-separated)")
+	fs.StringVar(&defaultGroupFlag, "default-group", "", "Optional fallback <groupId>:<groupName> sidebar folder for threads not matching any --group-route (env: T3_DEFAULT_GROUP)")
 	fs.StringVar(&instanceIDFlag, "instance-id", "acpRegistry_ate", "T3 Code ACP provider instanceId (env: T3_INSTANCE_ID)")
 	fs.StringVar(&atespaceFlag, "atespace", "", "Optional atespace filter for synced actors")
 	fs.StringVar(&t3OriginFlag, "t3-origin", "", "T3 Code server HTTP origin (auto-discovered from ~/.t3/userdata/server-runtime.json if empty)")
@@ -70,10 +75,11 @@ func main() {
 	fs.StringVar(&t3TokenCmdFlag, "t3-token-cmd", "", "Optional shell command printing a T3 Code bearer token")
 	fs.BoolVar(&includeOwnThreads, "include-own-threads", true, "Also import bridge-owned kagent threads into the target project")
 	fs.BoolVar(&includeCrashed, "include-crashed", true, "Import crashed factory actors into the target project")
-	fs.IntVar(&includeSuspended, "include-suspended", 5, "Maximum number of most-recent suspended factory actors to import per project (0 disables)")
+	fs.IntVar(&includeSuspended, "include-suspended", 5, "Maximum number of most-recent suspended factory actors to import per project/group bucket (0 disables)")
 	fs.BoolVar(&syncTitles, "sync-titles", true, "Update managed actor thread titles when actor state changes (preserves manual renames)")
 	fs.BoolVar(&syncSettled, "sync-settled", true, "Reflect actor state in T3 active/settled status (RUNNING/CRASHED=active, SUSPENDED/DELETED=settled)")
 	fs.BoolVar(&smartTitles, "smart-titles", true, "Derive concise issue/PR titles from kagent prompts and attach model/tag/PR/issue metadata")
+	fs.BoolVar(&liveHistorySync, "live-history-sync", true, "Incrementally refresh run-less imported threads with new kagent messages via importAcpRegistrySession(refresh: true)")
 	fs.DurationVar(&intervalFlag, "interval", 15*time.Second, "Polling interval in daemon mode")
 	fs.BoolVar(&onceFlag, "once", false, "Run a single sync pass and exit")
 	fs.BoolVar(&refreshFirstFlag, "refresh-provider", false, "Call server.refreshProviders for the ATE instance before syncing")
@@ -145,11 +151,42 @@ func main() {
 		projectRoutes = append(projectRoutes, route)
 	}
 
+	var rawGroupRoutes []string
+	if envGroupRoutes := strings.TrimSpace(os.Getenv("T3_GROUP_ROUTES")); envGroupRoutes != "" {
+		for _, entry := range strings.Split(envGroupRoutes, ",") {
+			if t := strings.TrimSpace(entry); t != "" {
+				rawGroupRoutes = append(rawGroupRoutes, t)
+			}
+		}
+	}
+	rawGroupRoutes = append(rawGroupRoutes, groupRouteFlags...)
+	groupRoutes := make([]syncer.GroupRoute, 0, len(rawGroupRoutes))
+	for _, raw := range rawGroupRoutes {
+		route, err := syncer.ParseGroupRoute(raw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
+			os.Exit(2)
+		}
+		groupRoutes = append(groupRoutes, route)
+	}
+
+	var defaultGroup *syncer.ThreadGroup
+	if rawDefaultGroup := firstNonEmpty(defaultGroupFlag, os.Getenv("T3_DEFAULT_GROUP")); rawDefaultGroup != "" {
+		parsed, err := syncer.ParseThreadGroup(rawDefaultGroup)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "t3-ate-sync: --default-group: %v\n", err)
+			os.Exit(2)
+		}
+		defaultGroup = &parsed
+	}
+
 	s, err := syncer.New(syncer.Config{
 		Bridge:            bridgeClient,
 		Importer:          t3Client,
 		ProjectID:         projectID,
 		ProjectRoutes:     projectRoutes,
+		GroupRoutes:       groupRoutes,
+		DefaultGroup:      defaultGroup,
 		InstanceID:        instanceID,
 		Atespace:          strings.TrimSpace(atespaceFlag),
 		IncludeOwnThreads: includeOwnThreads,
@@ -158,6 +195,7 @@ func main() {
 		SyncTitles:        syncTitles,
 		SyncSettled:       syncSettled,
 		SmartTitles:       smartTitles,
+		LiveHistorySync:   liveHistorySync,
 		LogOut:            os.Stderr,
 	})
 	if err != nil {
@@ -205,8 +243,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d renamed=%d settled=%d enriched=%d errors=%d\n",
-			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Renamed, stats.SettledChanged, stats.Enriched, stats.Errors)
+		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d renamed=%d settled=%d enriched=%d refreshed=%d appended=%d errors=%d\n",
+			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Renamed, stats.SettledChanged, stats.Enriched, stats.Refreshed, stats.MessagesAppended, stats.Errors)
 		if stats.Errors > 0 {
 			os.Exit(1)
 		}
