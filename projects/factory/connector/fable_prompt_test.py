@@ -15,5 +15,7 @@ def test_informal_proof_contract():
         "guard, effect and failure modes",
         "every unsupported step into a test",
         "existing evidence rules",
+        "proof in the proposal `body`",
+        "only supporting repository URLs in `evidence`",
     ):
         assert requirement in prose
