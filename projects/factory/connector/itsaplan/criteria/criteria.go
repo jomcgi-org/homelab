@@ -12,16 +12,12 @@ const Max = 50
 func StartsItem(s string) bool   { return listItem.MatchString(s) }
 func ContainsHTML(s string) bool { return htmlStart.MatchString(s) }
 
-func Parse(description string, ownership bool) []string {
-	return parse(description, ownership, false)
-}
-
 // HasAdmissionItem requires at least one item with non-code content.
 func HasAdmissionItem(description string) bool {
-	return len(parse(description, false, true)) > 0
+	return len(Parse(description, false)) > 0
 }
 
-func parse(description string, ownership, admission bool) []string {
+func Parse(description string, ownership bool) []string {
 	var criteria []string
 	includeItem := false
 	items, state, style := 0, 0, "" // state: 0 before the heading, 1 in the list, 2 after it
@@ -65,7 +61,7 @@ func parse(description string, ownership, admission bool) []string {
 				}
 			}
 			includeItem = content-width < 5
-			if !admission && !includeItem {
+			if ownership && !includeItem {
 				return nil
 			}
 			if ownership && strings.ContainsRune(separator, '\t') {
