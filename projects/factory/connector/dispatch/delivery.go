@@ -794,12 +794,15 @@ func (e *Engine) enqueueStoppedMergeNotice(ctx context.Context, tx *sql.Tx, wi *
 				"The factory left the issue where it is.", pr.Number, pr.URL, mergeLink, wi.IssueKey, wi.StoppedReason)})
 }
 
-func (e *Engine) recordStoppedMerge(ctx context.Context, tx *sql.Tx, pr *store.PullRequest, d *github.PullRequestDetail) error {
+func (e *Engine) recordStoppedMerge(ctx context.Context, tx *sql.Tx, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
 	at := d.MergedAt
 	if at.IsZero() {
 		at = e.cfg.Now()
 	}
-	return store.RecordObservedMerge(ctx, tx, pr.ID, d.MergeCommitSHA, at)
+	if err := store.RecordObservedMerge(ctx, tx, pr.ID, d.MergeCommitSHA, at); err != nil {
+		return err
+	}
+	return e.enqueueStoppedMergeNotice(ctx, tx, wi, pr, mergeCommitLink(b, d.MergeCommitSHA))
 }
 
 func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail) error {
@@ -828,7 +831,7 @@ func (e *Engine) closeAfterStop(ctx context.Context, wi *store.WorkItem, b *Bind
 			}
 			state := fresh.State
 			if fresh.Merged {
-				return false, e.recordStoppedMerge(ctx, tx, pr, fresh)
+				return false, e.recordStoppedMerge(ctx, tx, wi, b, pr, fresh)
 			}
 			if state == "closed" {
 				return false, store.SetPolledWith(ctx, tx, pr.ID, fresh.HeadSHA, state, fresh.MergeQueueState, fresh.MergeGroupSHA, fresh.Mergeable, fresh.Title, false, e.cfg.Now(), nil)
@@ -1514,7 +1517,7 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				return err
 			}
 			if d.Merged {
-				return e.recordStoppedMerge(ctx, tx, pr, d)
+				return e.recordStoppedMerge(ctx, tx, wi, b, pr, d)
 			}
 			return nil
 		})
