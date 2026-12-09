@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan/criteria/criteriatest"
@@ -697,67 +696,31 @@ func TestSuccessfulGraphCanOutlastTheTickWait(t *testing.T) {
 	}
 }
 
-func TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
-	// Advance request timers on Go's test clock. Scheduling delays in the
-	// PostgreSQL-backed lease check must not consume the fake service's budget.
-	synctest.Test(t, successfulGraphOutlastsReadTimeoutAndKeepsLease)
-}
-
-func successfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
+func TestBlockedAdmissionReadKeepsLease(t *testing.T) {
 	v := newEnv(t)
 	v.e.Release()
 	v.cfg.AdmissionBudget = 20 * time.Millisecond
-	v.cfg.AdmissionReadTimeout = 2 * time.Second
-	v.e = v.engine("long-graph-with-heartbeats")
+	v.e = v.engine("blocked-read-heartbeat")
 	v.its.add(1, "coder", 101, "HL-1", "Do it.")
-	for id := int64(102); id <= 104; id++ {
-		v.dependency(101, id, fmt.Sprintf("HL-%d", id-100), 3)
-	}
-	type readDeadline struct {
-		id       int64
-		deadline time.Time
-	}
-	reads := make(chan readDeadline, 16)
-	blockedRead, unblock := context.WithCancel(v.ctx)
+	v.dependency(101, 102, "HL-2", 3)
+	entered := make(chan struct{}, 1)
+	blocked, unblock := context.WithCancel(v.ctx)
 	defer unblock()
 	v.its.waitIssueRead = func(ctx context.Context, id int64) error {
-		if id == 101 {
+		if id != 102 {
 			return nil
 		}
-		deadline, _ := ctx.Deadline()
-		if deadline.After(time.Now().Add(v.cfg.AdmissionReadTimeout)) {
-			return errors.New("dependency read deadline exceeds the request timeout")
-		}
-		// Model 800 ms of service for each dependency. Three
-		// successful reads must span more than a single request timeout.
-		ready := time.NewTimer(800 * time.Millisecond)
-		defer ready.Stop()
-		reads <- readDeadline{id, deadline}
-		if id == 102 {
-			select {
-			case <-blockedRead.Done():
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
+		entered <- struct{}{}
 		select {
-		case <-ready.C:
-			return ctx.Err()
+		case <-blocked.Done():
+			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	// Time remaining at callback entry includes scheduler delay. Compare the
-	// absolute deadlines against the times at which the reads became possible.
-	var firstDeadline time.Time
-	earliest := time.Now().Add(v.cfg.AdmissionReadTimeout)
 	v.tickAllowPendingAdmission(v.e)
 	select {
-	case first := <-reads:
-		firstDeadline = first.deadline
-		if first.id != 102 || first.deadline.Before(earliest) {
-			t.Fatalf("first read deadline = %+v", first)
-		}
+	case <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("dependency read did not start")
 	}
@@ -769,30 +732,12 @@ func successfulGraphOutlastsReadTimeoutAndKeepsLease(t *testing.T) {
 	if v.its.Run(1).beats == 0 {
 		t.Fatal("a dependency read prevented the held run's lease renewal")
 	}
-	earliest = time.Now().Add(v.cfg.AdmissionReadTimeout)
 	unblock()
 	if err := v.e.FinishAdmission(); err != nil {
 		t.Fatal(err)
 	}
-	if !time.Now().After(firstDeadline) {
-		t.Fatal("traversal completed within the first read timeout")
-	}
-	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched {
-		t.Fatal("a successful traversal with fresh request deadlines never dispatched")
-	}
-	for _, id := range []int64{103, 104} {
-		select {
-		case read := <-reads:
-			if read.id != id || read.deadline.Before(earliest) {
-				t.Fatalf("read = %+v, want %d with a fresh deadline", read, id)
-			}
-			earliest = read.deadline.Add(time.Nanosecond)
-		default:
-			t.Fatalf("missing read of %d", id)
-		}
-	}
-	if len(reads) != 0 {
-		t.Fatal("the long graph restarted an already successful read")
+	if v.kg.Executions() != 1 || v.run(1).State != store.RunDispatched || len(entered) != 0 {
+		t.Fatal("expected a single dispatch without restarting the blocked read")
 	}
 }
 

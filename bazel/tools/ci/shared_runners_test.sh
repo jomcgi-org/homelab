@@ -90,6 +90,16 @@ if [[ "$1" == run ]]; then
     echo invariants >>"$LOG"
     exit "${INVARIANT_STATUS:-0}"
 fi
+if [[ "$*" == 'test --config=ci //projects/factory/connector/dispatch/internal/admissionread:admissionread_test --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --flaky_test_attempts=1 --test_output=errors --remote_download_regex='* ]]; then
+    log=projects/factory/connector/dispatch/internal/admissionread/admissionread_test/test.log
+    download=${!#}
+    [[ "$log" =~ ${download#*=} ]]
+    mkdir -p "bazel-testlogs/${log%/*}"
+    count=200
+    if [[ "${SHORT_TEST:-}" == TestAdmissionReadDeadlines ]]; then count=199; fi
+    for ((i=0; i<count; i++)); do echo '--- PASS: TestAdmissionReadDeadlines (0.01s)'; done >"bazel-testlogs/$log"
+    exit 0
+fi
 if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $* " == *' --test_arg=-test.count=200 '* ]]; then
     echo dispatch-repeat >>"$LOG"
     if [[ "${REPEAT_STATUS:-0}" != 0 ]]; then exit "$REPEAT_STATUS"; fi
@@ -104,7 +114,7 @@ if [[ " $* " == *' //projects/factory/connector/dispatch:dispatch_test '* && " $
     if [[ -n "${download:-}" && "$log" =~ $download ]]; then
         mkdir -p "bazel-testlogs/${log%/*}"
         {
-            for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+            for name in TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
                 count=200
                 if [[ "$name" == "${SHORT_TEST:-}" ]]; then count=199; fi
                 for ((i=0; i<count; i++)); do echo "--- PASS: $name (0.01s)"; done
@@ -157,9 +167,11 @@ grep -qxF promotion "$LOG"
 RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == promotion ]]
 DISPATCH_CHANGED=1 run 0
-for name in TestSuccessfulGraphOutlastsReadTimeoutAndKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
+for name in TestAdmissionReadDeadlines TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
 	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"
 done
+DISPATCH_CHANGED=1 SHORT_TEST=TestAdmissionReadDeadlines run 1
+grep -qxF "fixture-head TestAdmissionReadDeadlines: 199/200 passed" "$tmp/out"
 short=TestLegacyPlaceholderWaitsForIssueBeforeRetry
 DISPATCH_CHANGED=1 SHORT_TEST="$short" run 1
 grep -qxF "fixture-head $short: 199/200 passed" "$tmp/out"
