@@ -8,6 +8,9 @@ The checkout provides ci. Run ci lint and ci regen, commit, then run
 ci ratchet before pushing: it checks your commits, invariant markers and
 the public content scan that pr-checks runs. Also run helm template and
 scoped pytest checks for changed charts.
+When changing which namespaces receive review-broker Git credentials, run
+  python3 -m pytest projects/factory/chart/broker_admission_test.py
+before pushing. Check the rendered policy against the intended namespace list.
 BUILD generation and remote tests run in PR CI. This binding has no
 BuildBuddy credential or remote-test egress; do not request or install a key
 and do not report a full ci or ci test run as passed. If bootstrap or a
