@@ -21,7 +21,9 @@ describe("PostHomelabWalkthroughPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Memory & DLP scan/ }));
     expect(screen.getByText(/Step 1 \/ 5/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /egress-scan \(DLP\)/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /egress-scan \(DLP\)/ }),
+    );
     expect(screen.getByText(/Step 3 \/ 5/)).toBeTruthy();
     expect(
       screen.getByText(/3\. egress-scan runs Betterleaks fail-closed/),
@@ -45,8 +47,6 @@ describe("PostHomelabWalkthroughPage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Home internet or power outage" }),
     );
-    expect(
-      screen.getByText(/Online on Cloudflare Workers \+ R2/),
-    ).toBeTruthy();
+    expect(screen.getByText(/Online on Cloudflare Workers \+ R2/)).toBeTruthy();
   });
 });

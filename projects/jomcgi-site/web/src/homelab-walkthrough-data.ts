@@ -483,8 +483,7 @@ export const JOURNEYS: Journey[] = [
         node: "cloudflare",
         edges: [],
         title: "Claude or curl calls scotland-mcp",
-        detail:
-          "Streamable HTTP MCP and REST calls hit Cloudflare Edge first.",
+        detail: "Streamable HTTP MCP and REST calls hit Cloudflare Edge first.",
         actor: "AI assistant / client",
         boundary: "Public edge",
       },
@@ -724,7 +723,11 @@ export const OUTAGE_SCENARIOS: OutageScenario[] = [
       "One server drops offline. Kubernetes keeps quorum and public pages stay up; only single-instance grimoire or local ephemeral snapshots feel it.",
     nodesDown: ["agent-a"],
     services: [
-      { name: "jomcgi.dev (R2)", state: "up", note: "No home origin dependency" },
+      {
+        name: "jomcgi.dev (R2)",
+        state: "up",
+        note: "No home origin dependency",
+      },
       {
         name: "etcd & k3s API",
         state: "up",
