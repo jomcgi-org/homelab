@@ -4,10 +4,12 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
 import yaml
 
 
-def test_rendered_children_survive_parent_prune_and_delete():
+@pytest.fixture(scope="module")
+def rendered():
     output = subprocess.check_output(
         [
             os.environ.get("KUSTOMIZE_BIN", "kustomize"),
@@ -16,11 +18,19 @@ def test_rendered_children_survive_parent_prune_and_delete():
         ],
         text=True,
     )
-    children = [
-        doc["metadata"]
-        for doc in yaml.safe_load_all(output)
-        if doc["kind"] == "Application"
-    ]
+    return list(yaml.safe_load_all(output))
+
+
+def test_inference_receives_approved_pull_item(rendered):
+    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in rendered}
+    item = resources["ConfigMap", "onepassword-allowed-items"]["data"]["inference"]
+    assert item.strip()
+    helm = resources["Application", "inference"]["spec"]["source"]["helm"]
+    assert helm["valuesObject"]["pullCredentialItem"] == item
+
+
+def test_rendered_children_survive_parent_prune_and_delete(rendered):
+    children = [doc["metadata"] for doc in rendered if doc["kind"] == "Application"]
     assert children
     for child in children:
         assert (

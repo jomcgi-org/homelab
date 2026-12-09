@@ -115,7 +115,10 @@ py_test(
         "@multitool//tools/kustomize",
     ],
     env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
-    deps = ["@pip//pyyaml"],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 # The reviewer's arbiter test classifies the real catalogue rows

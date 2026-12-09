@@ -124,7 +124,7 @@ spec:
   endpointSelector:
     matchLabels:
       io.cilium.k8s.policy.serviceaccount: grimoire-api
-      app.kubernetes.io/name: grimoire-api
+      app.kubernetes.io/name: grimoire-campaign
   egress:
     - toEndpoints:
         - matchLabels:

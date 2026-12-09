@@ -59,6 +59,8 @@ def test_internal_access(resources):
         "LimitRange",
         "ResourceQuota",
     }
+    (item,) = [doc for doc in resources if doc["kind"] == "OnePasswordItem"]
+    assert item["spec"]["itemPath"] == "test-item"
     (service,) = [doc for doc in resources if doc["kind"] == "Service"]
     assert service["spec"]["type"] == "ClusterIP"
     (policy,) = [doc for doc in resources if doc["kind"] == "NetworkPolicy"]
