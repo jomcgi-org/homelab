@@ -135,7 +135,7 @@ session and attempt set. Their cleanup queue is scoped to the pinned caller.
 The writer claims a due row under its epoch and checks the epoch before
 requesting deletion. The queue transition is covered by
 `TestGuardSessionSweepRetriesUntilConfirmed` in `dispatch/sessions_test.go`;
-it does not advance a work item or change its session in this model.
+the model excludes probe sessions and the one delete-budget slot a due probe consumes per sweep. A pending ref keeps the session in the cleanup queue until the leased cleanup completes and GitHub confirms absence.
 
 ## session_slots.tla
 

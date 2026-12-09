@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -369,6 +370,40 @@ func TestGuardSessionSweepRetriesUntilConfirmed(t *testing.T) {
 		err := v.st.DB.QueryRow("SELECT attempts FROM status_read WHERE message_id=$1 AND writer_epoch=$2", "guard-recovery/"+request+"/"+phase, v.e.Epoch()).Scan(&attempts)
 		if err != nil || attempts != want {
 			t.Fatalf("%s recovery attempts = %d, want %d, err=%v", phase, attempts, want, err)
+		}
+	}
+}
+
+func TestGuardRefFailureRetainsSessionForNextSweep(t *testing.T) {
+	v := newDeliveryEnv(t)
+	agent := kagent.AgentRef{Namespace: "factory-r-homelab", Name: "shared"}
+	const request = "guard-ref-retry"
+	session, err := v.kg.CreateSession(v.ctx, agent, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.TrackGuardSession(v.ctx, request, agent, session.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.e.SetGuardRef(v.ctx, request, "revision", "tip"); err != nil {
+		t.Fatal(err)
+	}
+	v.e.RecoverGuardRef = func(_ context.Context, a kagent.AgentRef, id, req, rev, tip string, attempt int) error {
+		if a != agent || id != session.ID || req != request || rev != "revision" || tip != "tip" {
+			t.Fatal("lost probe cleanup identity")
+		}
+		if attempt == 1 {
+			return errors.New("cleanup unavailable")
+		}
+		return nil
+	}
+	for _, want := range []int{0, 1} {
+		if _, err := v.st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now()"); err != nil {
+			t.Fatal(err)
+		}
+		v.sweep()
+		if got := len(v.kg.Deleted()); got != want {
+			t.Fatalf("deleted %d sessions, want %d", got, want)
 		}
 	}
 }

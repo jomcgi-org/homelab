@@ -232,6 +232,7 @@ func MinDispatchWindow(callTimeout time.Duration) time.Duration {
 
 // Engine runs dispatch.
 type Engine struct {
+	RecoverGuardRef func(context.Context, kagent.AgentRef, string, string, string, string, int) error
 	// JoeSessions writes Joe's triage decisions to itsaplan as joesessions
 	// (joe_decisions.go), and JoeMessages checks that Joe wrote the Discord
 	// message each came from. Either nil leaves them pending.

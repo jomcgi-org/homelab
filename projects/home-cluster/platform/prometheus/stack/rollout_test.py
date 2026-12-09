@@ -85,6 +85,13 @@ def test_receiver_cutover(tmp_path):
         "continue": True,
         "group_wait": "0s",
     } in config["route"]["routes"]
+    probe_routes = [
+        route
+        for route in config["route"]["routes"]
+        if route.get("matchers") == ['alertname="FactoryGuardedPushProbeFailed"']
+    ]
+    assert [route["receiver"] for route in probe_routes] == ["delivery-owner", "relay"]
+    assert probe_routes[1]["group_wait"] == "0s"
     owner = next(r for r in config["receivers"] if r["name"] == "delivery-owner")
     assert (
         owner["discord_configs"][0]["webhook_url_file"]

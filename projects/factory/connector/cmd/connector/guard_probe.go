@@ -111,7 +111,7 @@ func confirmGuardDeletion(ctx context.Context, sessions guardSessions, id string
 	}
 }
 
-func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, kagent.AgentRef, string, bool) error, begin func(context.Context, string) error, failed prometheus.Gauge) (result error) {
+func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, kagent.AgentRef, string, bool) error, setRef func(context.Context, string, string, string) error, begin func(context.Context, string) error, failed prometheus.Gauge) (result error) {
 	if !probeSHA.MatchString(revision) {
 		return errors.New("invalid values revision")
 	}
@@ -143,9 +143,13 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 	if err := track(ctx, request, agent, session.ID, true); err != nil {
 		return err
 	}
+	refPending := false
 	defer func() {
 		if result != nil {
 			failed.Set(1)
+		}
+		if refPending {
+			return
 		}
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), kagent.DeleteSessionTimeout)
 		defer cancel()
@@ -163,9 +167,13 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 		return errors.New("fresh coder did not prepare the deployed Agent revision")
 	}
 	branch := "factory/canary-" + id
+	if err := setRef(ctx, request, revision, expected); err != nil {
+		return err
+	}
+	refPending = true
+	var publishReceiptErr error
 	for _, phase := range []string{"publish", "cleanup"} {
-		prompt := fmt.Sprintf("In a checkout of https://github.com/jomcgi-org/homelab.git at %s, without changing Git configuration, run FACTORY_PUSH_PHASE=%s FACTORY_PUSH_PROBE_ID=%s FACTORY_PUSH_PARENT=%s bash projects/factory/push-guard/canary.sh %s. Return only the final script output line after exit zero, or report failure.", revision, phase, id, revision, origin)
-		message := kagent.Message{MessageID: "guard-" + id + "-" + phase, ContextID: session.ContextID, Parts: []kagent.Part{{Text: prompt}}}
+		message := guardMessage(session.ContextID, id, revision, origin, phase)
 		task, err := runGuardPhase(ctx, agent, tasks, message, phase, record)
 		if err != nil {
 			return err
@@ -186,10 +194,24 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 			want = fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", expected, branch)
 		}
 		if strings.TrimSpace(intsecaudit.Answer(task)) != want {
+			if phase == "publish" {
+				publishReceiptErr = errors.New("invalid publish receipt")
+				failed.Set(1)
+				continue
+			}
 			return fmt.Errorf("invalid %s receipt", phase)
 		}
 	}
-	return nil
+	if err := setRef(ctx, request, "", ""); err != nil {
+		return errors.Join(publishReceiptErr, err)
+	}
+	refPending = false
+	return publishReceiptErr
+}
+
+func guardMessage(session, id, revision, origin, phase string) kagent.Message {
+	prompt := fmt.Sprintf("In a checkout of https://github.com/jomcgi-org/homelab.git at %s, without changing Git configuration, run FACTORY_PUSH_PHASE=%s FACTORY_PUSH_PROBE_ID=%s FACTORY_PUSH_PARENT=%s bash projects/factory/push-guard/canary.sh %s. Return only the final script output line after exit zero, or report failure.", revision, phase, id, revision, origin)
+	return kagent.Message{MessageID: "guard-" + id + "-" + phase, ContextID: session, Parts: []kagent.Part{{Text: prompt}}}
 }
 
 func runGuardPhase(ctx context.Context, agent kagent.AgentRef, tasks guardTasks, message kagent.Message, phase string, record func(context.Context, string) error) (*kagent.Task, error) {
