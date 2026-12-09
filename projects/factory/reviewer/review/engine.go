@@ -1650,6 +1650,7 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	// for every recovering PR. Share the read budget across this poll and
 	// resume from cached snapshots on the next poll.
 	const maxHistoryReadsPerPoll = 32
+	result = recoveryClear
 	for _, q := range scan.prs {
 		if q.Number == pr.Number || (!q.ClosedAt.IsZero() && q.ClosedAt.Before(pr.CreatedAt)) || q.UpdatedAt.Before(pr.CreatedAt) {
 			continue
@@ -1676,10 +1677,11 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 			}
 		}
 		if other.Truncated {
-			return recoveryUnknown, nil
+			// A later sibling can still prove the shared hold.
+			result = recoveryUnknown
 		}
 	}
-	return recoveryClear, nil
+	return result, nil
 }
 
 // cleanupReady consumes a completed probe or requests a turn in the cleanup queue.
