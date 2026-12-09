@@ -105,3 +105,39 @@ tla_spec_tests(
         },
     ],
 )
+
+tla_spec_tests(
+    name = "review_session_lint_test",
+    spec = "review_session.tla",
+    tests = [
+        {
+            "name": "review_session_test",
+            "cfg": "review_session.cfg",
+        },
+        {
+            "name": "review_session_witness_test",
+            "cfg": "review_session_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoMixedLookup",
+            "witness": True,
+        },
+        {
+            "name": "review_session_bug_replay_test",
+            "cfg": "review_session_bug_replay.cfg",
+            "expect": "fail",
+            "invariant": "LookupOwner",
+        },
+        {
+            "name": "review_session_bug_inspect_test",
+            "cfg": "review_session_bug_inspect.cfg",
+            "expect": "fail",
+            "invariant": "LookupOwner",
+        },
+        {
+            "name": "review_session_bug_sweep_test",
+            "cfg": "review_session_bug_sweep.cfg",
+            "expect": "fail",
+            "invariant": "SweepCoverage",
+        },
+    ],
+)
