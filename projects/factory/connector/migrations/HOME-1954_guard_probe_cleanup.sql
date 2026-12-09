@@ -6,6 +6,7 @@ CREATE TABLE factory_private.guard_probe_cleanup (
     caller text NOT NULL,
     revision text NOT NULL DEFAULT '',
     expected_tip text NOT NULL DEFAULT '',
-    cleanup_attempt integer NOT NULL DEFAULT 0,
+    task_id text NOT NULL DEFAULT '',
+    cleanup_attempt integer NOT NULL DEFAULT 1,
     retry_at timestamptz NOT NULL
 );

@@ -28,7 +28,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -668,31 +667,8 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 				Bearer: &kagent.TokenSource{Path: cfg.BrokerTokenFile},
 			},
 		}
-		eng.RecoverGuardRef = func(ctx context.Context, agent kagent.AgentRef, session, request, revision, expected string, attempt int) error {
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-			defer cancel()
-			id := strings.TrimPrefix(request, "guard-")
-			branch := "factory/canary-" + id
-			message := guardMessage(session, id, revision, os.Getenv("FACTORY_GUARD_ORIGIN"), "cleanup")
-			message.MessageID = fmt.Sprintf("%s-retry-%d", message.MessageID, attempt)
-			record := func(ctx context.Context, phase string) error {
-				return beginAttempt(ctx, "guard-recovery/"+request+"/"+phase)
-			}
-			_, err := runGuardPhase(ctx, agent, a2a, message, "cleanup", record)
-			if err != nil {
-				return err
-			}
-			tip, err := reader.BranchHead(ctx, "jomcgi-org/homelab", branch)
-			if errors.Is(err, github.ErrNotFound) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if tip != expected {
-				return errors.New("unexpected tip during guard ref recovery")
-			}
-			return errors.New("guard ref remains after cleanup")
+		eng.RecoverGuardRef = func(ctx context.Context, cleanup dispatch.GuardCleanup) (dispatch.GuardProgress, error) {
+			return advanceGuardCleanup(ctx, cleanup, os.Getenv("FACTORY_GUARD_ORIGIN"), a2a, reader, beginAttempt)
 		}
 		for _, binding := range cfg.File.Bindings {
 			if binding.Name != os.Getenv("FACTORY_GUARDED_BINDING") {
@@ -708,6 +684,9 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 				watchGuardRollouts(ctx, log, releaseReader, beginAttempt, m.GuardProbeFailed, time.After, func(ctx context.Context, revision string) error {
 					ctx, _, err := caller.Pin(ctx)
 					if err != nil {
+						return err
+					}
+					if err := eng.CheckGuardCleanup(ctx, revision); err != nil {
 						return err
 					}
 					return sharedGuardProbe(ctx, binding.KagentAgent, os.Getenv("FACTORY_GUARD_ORIGIN"), revision, sessions, a2a, reader, eng.TrackGuardSession, eng.SetGuardRef, beginAttempt, m.GuardProbeFailed)

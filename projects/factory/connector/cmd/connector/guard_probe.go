@@ -263,3 +263,58 @@ func runGuardPhase(ctx context.Context, agent kagent.AgentRef, tasks guardTasks,
 		}
 	}
 }
+
+// Each sweep sends or polls once. The stable attempt key also recovers a
+// lost send response before the writer has saved the task ID.
+func advanceGuardCleanup(ctx context.Context, c dispatch.GuardCleanup, origin string, tasks guardTasks, gh guardGitHub, begin func(context.Context, string) error) (dispatch.GuardProgress, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var progress dispatch.GuardProgress
+	id := strings.TrimPrefix(c.Request, "guard-")
+	msg := guardMessage(c.Session, id, c.Revision, origin, "cleanup")
+	msg.MessageID = fmt.Sprintf("%s-retry-%d", msg.MessageID, c.Attempt)
+	var task *kagent.Task
+	var err error
+	if c.TaskID == "" {
+		if err := begin(ctx, msg.MessageID+"/send"); err != nil {
+			return progress, err
+		}
+		task, err = tasks.Send(kagent.WithRequestID(ctx, msg.MessageID), c.Agent, msg)
+	} else {
+		if err := begin(ctx, msg.MessageID+"/poll"); err != nil {
+			return progress, err
+		}
+		task, err = tasks.GetTask(kagent.WithRequestID(ctx, msg.MessageID+"/poll"), c.Agent, c.TaskID)
+		if errors.Is(err, kagent.ErrTaskNotFound) {
+			progress.Retry = true
+			return progress, nil
+		}
+	}
+	if err != nil {
+		return progress, err
+	}
+	if task == nil || task.ID == "" || task.ContextID != c.Session || (c.TaskID != "" && task.ID != c.TaskID) {
+		return progress, errors.New("unexpected guard recovery task")
+	}
+	if !kagent.Terminal(task.Status.State) {
+		progress.TaskID = task.ID
+		return progress, nil
+	}
+	if task.Status.State != kagent.StateCompleted {
+		progress.Retry = true
+		return progress, nil
+	}
+	tip, err := gh.BranchHead(ctx, "jomcgi-org/homelab", "factory/canary-"+id)
+	if errors.Is(err, github.ErrNotFound) {
+		progress.Done = true
+		return progress, nil
+	}
+	if err != nil {
+		return progress, err
+	}
+	if tip != c.Expected {
+		return progress, errors.New("unexpected tip during guard ref recovery")
+	}
+	progress.Retry = true
+	return progress, nil
+}
