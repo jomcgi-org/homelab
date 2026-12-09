@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "auth.go",
         "config.go",
+        "discover.go",
         "http.go",
         "service.go",
         "tokenrequest.go",
@@ -22,6 +23,7 @@ go_library(
 go_test(
     name = "bridge_test",
     srcs = [
+        "discover_test.go",
         "service_test.go",
         "tokenrequest_test.go",
     ],

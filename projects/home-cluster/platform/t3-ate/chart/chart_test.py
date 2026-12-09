@@ -272,7 +272,8 @@ def test_ghcr_pull_secret_and_admission_allowlist() -> None:
 
 
 def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> None:
-    # Default render (empty delegatedIdentities) emits no RBAC or kube-apiserver egress.
+    # Default render (empty delegatedIdentities, discoverAllAgents=false) emits
+    # no RBAC or kube-apiserver egress.
     default_docs = _render()
     assert not [
         d
@@ -280,9 +281,31 @@ def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> Non
         if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")
     ]
 
-    # Deploy values enable strictly scoped TokenRequest RBAC for the 3 factory callers.
+    # Deploy values enable cluster-wide read-only Agent discovery plus strictly
+    # namespaced TokenRequest RBAC for the 5 factory callers.
     docs = _render(use_deploy_values=True)
-    assert not [d for d in docs if d["kind"] in ("ClusterRole", "ClusterRoleBinding")]
+
+    cluster_role = _one(docs, "ClusterRole", "t3-ate-bridge-agent-reader")
+    assert cluster_role["rules"] == [
+        {
+            "apiGroups": ["api.kagent.dev"],
+            "resources": ["agents"],
+            "verbs": ["get", "list"],
+        }
+    ]
+    cluster_binding = _one(docs, "ClusterRoleBinding", "t3-ate-bridge-agent-reader")
+    assert cluster_binding["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "t3-ate-bridge-agent-reader",
+    }
+    assert cluster_binding["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "t3-ate-bridge",
+            "namespace": "t3-ate",
+        }
+    ]
 
     roles = {d["metadata"]["namespace"]: d for d in docs if d["kind"] == "Role"}
     assert set(roles) == {"factory", "factory-discord"}
@@ -292,7 +315,12 @@ def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> Non
             "apiGroups": [""],
             "resources": ["serviceaccounts/token"],
             "verbs": ["create"],
-            "resourceNames": ["factory-connector", "factory-reviewer"],
+            "resourceNames": [
+                "factory-connector",
+                "factory-intsec-audit",
+                "factory-intsec-triage",
+                "factory-reviewer",
+            ],
         }
     ]
     assert roles["factory-discord"]["metadata"]["name"] == "t3-ate-bridge-token-minter"
@@ -353,4 +381,36 @@ def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> Non
 
     cm = _one(docs, "ConfigMap", "t3-ate-bridge")
     cfg = json.loads(cm["data"]["config.json"])
-    assert len(cfg["delegatedIdentities"]) == 3
+    assert cfg["discoverAllAgents"] is True
+    assert len(cfg["delegatedIdentities"]) == 5
+    for ident in cfg["delegatedIdentities"]:
+        assert ident["agentIds"] == ["*"]
+
+
+def test_discover_all_agents_standalone_enables_kube_api_without_token_minter() -> None:
+    docs = _render(
+        "discoverAllAgents=true",
+        "excludeNamespaces[0]=kube-system",
+        "excludeAgents[0]=discord-unsafe/unsafe",
+    )
+    assert not [d for d in docs if d["kind"] in ("Role", "RoleBinding")]
+    _one(docs, "ClusterRole", "t3-ate-bridge-agent-reader")
+    _one(docs, "ClusterRoleBinding", "t3-ate-bridge-agent-reader")
+
+    deploy = _one(docs, "Deployment", "t3-ate-bridge")
+    pod = deploy["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    assert "--kube-api-url=https://kubernetes.default.svc:443" in container["args"]
+    assert "--kube-token-file=/var/run/secrets/kube-api/token" in container["args"]
+    assert "--kube-ca-file=/var/run/secrets/kube-api/ca.crt" in container["args"]
+    assert not any(a.startswith("--kagent-token-audience=") for a in container["args"])
+    assert "kube-api-access" in {v["name"] for v in pod["volumes"]}
+
+    cnp = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+    assert {"toEntities": ["kube-apiserver"]} in cnp["egress"]
+
+    cm = _one(docs, "ConfigMap", "t3-ate-bridge")
+    cfg = json.loads(cm["data"]["config.json"])
+    assert cfg["discoverAllAgents"] is True
+    assert cfg["excludeNamespaces"] == ["kube-system"]
+    assert cfg["excludeAgents"] == ["discord-unsafe/unsafe"]

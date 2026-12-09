@@ -27,14 +27,21 @@ func (d DelegatedIdentity) Key() string {
 	return d.Namespace + "/" + d.ServiceAccount
 }
 
-// Config defines the bridge's allowlisted kagent Agents, optional monitor-only
-// Substrate atespaces, optional delegated factory caller identities, and
-// default agent.
+// WildcardAgentID matches every currently allowlisted or dynamically discovered
+// kagent Agent when used inside DelegatedIdentity.AgentIDs.
+const WildcardAgentID = "*"
+
+// Config defines the bridge's allowlisted kagent Agents (or metadata overrides
+// when DiscoverAllAgents is true), optional monitor-only Substrate atespaces,
+// optional delegated factory caller identities, and default agent.
 // Endpoint addresses (kagent URL/gRPC, ate endpoint) are always injected via
 // flags or environment variables rather than hardcoded in Go source.
 type Config struct {
 	DefaultAgentID      string                     `json:"defaultAgentId,omitempty"`
-	Agents              []protocol.AgentDescriptor `json:"agents"`
+	DiscoverAllAgents   bool                       `json:"discoverAllAgents,omitempty"`
+	ExcludeNamespaces   []string                   `json:"excludeNamespaces,omitempty"`
+	ExcludeAgents       []string                   `json:"excludeAgents,omitempty"`
+	Agents              []protocol.AgentDescriptor `json:"agents,omitempty"`
 	MonitorAtespaces    []string                   `json:"monitorAtespaces,omitempty"`
 	DelegatedIdentities []DelegatedIdentity        `json:"delegatedIdentities,omitempty"`
 }
@@ -61,9 +68,10 @@ func ParseConfig(data []byte) (*Config, error) {
 }
 
 // Normalize fills derived defaults (ID, Atespace, DisplayName, DefaultAgentID)
-// and validates that the allowlist is non-empty, well-formed, and duplicate-free.
+// and validates that configured agents, exclusions, and delegated identities
+// are well-formed and duplicate-free.
 func (c *Config) Normalize() error {
-	if len(c.Agents) == 0 {
+	if !c.DiscoverAllAgents && len(c.Agents) == 0 {
 		return fmt.Errorf("bridge: config must specify at least one allowlisted agent")
 	}
 
@@ -122,6 +130,48 @@ func (c *Config) Normalize() error {
 		}
 	}
 
+	if len(c.ExcludeNamespaces) > 0 {
+		seenExNS := make(map[string]struct{}, len(c.ExcludeNamespaces))
+		cleaned := make([]string, 0, len(c.ExcludeNamespaces))
+		for _, ns := range c.ExcludeNamespaces {
+			ns = strings.TrimSpace(ns)
+			if ns == "" {
+				continue
+			}
+			if err := protocol.ValidateSessionID(ns); err != nil {
+				return fmt.Errorf("bridge: invalid excludeNamespace %q: %w", ns, err)
+			}
+			if _, dup := seenExNS[ns]; dup {
+				continue
+			}
+			seenExNS[ns] = struct{}{}
+			cleaned = append(cleaned, ns)
+		}
+		c.ExcludeNamespaces = cleaned
+	}
+
+	if len(c.ExcludeAgents) > 0 {
+		seenExAgent := make(map[string]struct{}, len(c.ExcludeAgents))
+		cleaned := make([]string, 0, len(c.ExcludeAgents))
+		for _, aid := range c.ExcludeAgents {
+			aid = strings.TrimSpace(aid)
+			if aid == "" {
+				continue
+			}
+			ns, name, err := protocol.ParseAgentID(aid)
+			if err != nil {
+				return fmt.Errorf("bridge: invalid excludeAgent %q: %w", aid, err)
+			}
+			canonical := protocol.AgentID(ns, name)
+			if _, dup := seenExAgent[canonical]; dup {
+				continue
+			}
+			seenExAgent[canonical] = struct{}{}
+			cleaned = append(cleaned, canonical)
+		}
+		c.ExcludeAgents = cleaned
+	}
+
 	if len(c.MonitorAtespaces) > 0 {
 		seenMon := make(map[string]struct{}, len(c.MonitorAtespaces))
 		cleaned := make([]string, 0, len(c.MonitorAtespaces))
@@ -162,13 +212,23 @@ func (c *Config) Normalize() error {
 			if len(d.AgentIDs) > 0 {
 				seenAgent := make(map[string]struct{}, len(d.AgentIDs))
 				agentIDs := make([]string, 0, len(d.AgentIDs))
+				wildcard := false
 				for _, aid := range d.AgentIDs {
 					aid = strings.TrimSpace(aid)
 					if aid == "" {
 						continue
 					}
-					if _, ok := seen[aid]; !ok {
-						return fmt.Errorf("bridge: delegatedIdentity %q: agentId %q is not in allowlisted agents", key, aid)
+					if aid == WildcardAgentID {
+						wildcard = true
+						continue
+					}
+					if _, _, err := protocol.ParseAgentID(aid); err != nil {
+						return fmt.Errorf("bridge: delegatedIdentity %q: invalid agentId %q: %w", key, aid, err)
+					}
+					if !c.DiscoverAllAgents {
+						if _, ok := seen[aid]; !ok {
+							return fmt.Errorf("bridge: delegatedIdentity %q: agentId %q is not in allowlisted agents", key, aid)
+						}
 					}
 					if _, dup := seenAgent[aid]; dup {
 						continue
@@ -176,7 +236,11 @@ func (c *Config) Normalize() error {
 					seenAgent[aid] = struct{}{}
 					agentIDs = append(agentIDs, aid)
 				}
-				d.AgentIDs = agentIDs
+				if wildcard {
+					d.AgentIDs = []string{WildcardAgentID}
+				} else {
+					d.AgentIDs = agentIDs
+				}
 			}
 			cleaned = append(cleaned, d)
 		}
@@ -184,11 +248,18 @@ func (c *Config) Normalize() error {
 	}
 
 	c.DefaultAgentID = strings.TrimSpace(c.DefaultAgentID)
-	if c.DefaultAgentID == "" {
+	if c.DefaultAgentID == "" && len(c.Agents) > 0 {
 		c.DefaultAgentID = c.Agents[0].ID
 	}
-	if _, ok := seen[c.DefaultAgentID]; !ok {
-		return fmt.Errorf("bridge: defaultAgentId %q is not in allowlisted agents", c.DefaultAgentID)
+	if c.DefaultAgentID != "" {
+		if _, _, err := protocol.ParseAgentID(c.DefaultAgentID); err != nil {
+			return fmt.Errorf("bridge: invalid defaultAgentId %q: %w", c.DefaultAgentID, err)
+		}
+		if !c.DiscoverAllAgents {
+			if _, ok := seen[c.DefaultAgentID]; !ok {
+				return fmt.Errorf("bridge: defaultAgentId %q is not in allowlisted agents", c.DefaultAgentID)
+			}
+		}
 	}
 	return nil
 }
