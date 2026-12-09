@@ -50,12 +50,23 @@ type ImportSessionInput struct {
 	SessionID  string `json:"sessionId"`
 	Title      string `json:"title,omitempty"`
 	UpdatedAt  string `json:"updatedAt,omitempty"`
+	// Refresh asks a supporting T3 server to re-read an already-imported
+	// run-less thread's native ACP history and append newly arrived messages.
+	Refresh bool `json:"refresh,omitempty"`
 }
 
 // ImportSessionResult matches T3 Code's AcpRegistryImportSessionResult contract.
 type ImportSessionResult struct {
-	ThreadID string `json:"threadId"`
-	Imported bool   `json:"imported"`
+	ThreadID      string `json:"threadId"`
+	Imported      bool   `json:"imported"`
+	AppendedCount int    `json:"appendedCount,omitempty"`
+}
+
+// ThreadGroup matches T3 Code's ThreadGroup contract for collapsible sidebar
+// folders inside a project.
+type ThreadGroup struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // ThreadModelSelection captures the modelSelection field on ThreadShell.
@@ -78,7 +89,7 @@ type ThreadIssueRef struct {
 
 // ThreadShell captures the subset of T3 Code's OrchestrationV2ThreadShell
 // needed to reconcile imported actor thread titles, settled state, models,
-// tags, and PR/issue links.
+// tags, groups, and PR/issue links.
 type ThreadShell struct {
 	ID                     string                 `json:"id"`
 	ProjectID              string                 `json:"projectId"`
@@ -89,6 +100,7 @@ type ThreadShell struct {
 	SettledOverride        *string                `json:"settledOverride"`
 	SettledAt              *string                `json:"settledAt"`
 	ActiveProviderThreadID *string                `json:"activeProviderThreadId"`
+	Group                  *ThreadGroup           `json:"group"`
 	ModelSelection         *ThreadModelSelection  `json:"modelSelection"`
 	PullRequests           []ThreadPullRequestRef `json:"pullRequests"`
 	Issues                 []ThreadIssueRef       `json:"issues"`
@@ -122,6 +134,12 @@ type T3ThreadEnricher interface {
 	SetThreadTag(ctx context.Context, threadID, tag string, tagged bool) error
 	LinkPullRequest(ctx context.Context, threadID, host, repo string, number int, prURL string) error
 	LinkIssue(ctx context.Context, threadID, projectID, tracker, host, scope, key, issueURL, displayKey, title string) error
+}
+
+// T3ThreadGrouper is an optional extension of T3Importer for placing threads
+// into collapsible sidebar groups (folders inside a project).
+type T3ThreadGrouper interface {
+	SetThreadGroup(ctx context.Context, threadID string, group *ThreadGroup) error
 }
 
 // ParseImportedActorSessionID extracts (atespace, actorName) from a T3 Code
@@ -442,6 +460,24 @@ func (c *T3RPCClient) LinkIssue(ctx context.Context, threadID, projectID, tracke
 		"displayKey": displayKey,
 		"title":      title,
 		"source":     "agent",
+	})
+	return err
+}
+
+// SetThreadGroup places a thread into a collapsible sidebar group (or clears it when nil).
+func (c *T3RPCClient) SetThreadGroup(ctx context.Context, threadID string, group *ThreadGroup) error {
+	var payloadGroup any
+	if group != nil {
+		payloadGroup = map[string]any{
+			"id":   group.ID,
+			"name": group.Name,
+		}
+	}
+	_, err := c.Call(ctx, "orchestration.dispatchCommand", map[string]any{
+		"type":      "thread.group.set",
+		"commandId": newCommandID(),
+		"threadId":  threadID,
+		"group":     payloadGroup,
 	})
 	return err
 }

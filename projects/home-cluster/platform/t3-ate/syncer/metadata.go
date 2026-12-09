@@ -46,6 +46,68 @@ func ResolveProjectID(routes []ProjectRoute, defaultProjectID, atespace, agentID
 	return strings.TrimSpace(defaultProjectID)
 }
 
+// GroupRoute maps an atespace or agentId glob pattern (e.g.
+// "factory-r-homelab", "discord-*") to a T3 Code ThreadGroup (collapsible
+// sub-folder inside a project).
+type GroupRoute struct {
+	Pattern string
+	Group   ThreadGroup
+}
+
+var reGroupID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// ParseThreadGroup parses a "<groupId>:<groupName>" spec.
+func ParseThreadGroup(raw string) (ThreadGroup, error) {
+	id, name, ok := strings.Cut(strings.TrimSpace(raw), ":")
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if !ok || id == "" || name == "" {
+		return ThreadGroup{}, fmt.Errorf("invalid thread group %q: expected <groupId>:<groupName>", raw)
+	}
+	if !reGroupID.MatchString(id) {
+		return ThreadGroup{}, fmt.Errorf("invalid thread group id %q: must match ^[a-zA-Z0-9_-]{1,64}$", id)
+	}
+	if len([]rune(name)) > 80 {
+		return ThreadGroup{}, fmt.Errorf("invalid thread group name %q: max 80 characters", name)
+	}
+	return ThreadGroup{ID: id, Name: name}, nil
+}
+
+// ParseGroupRoute parses a "<pattern>=<groupId>:<groupName>" routing rule.
+func ParseGroupRoute(raw string) (GroupRoute, error) {
+	pat, groupRaw, ok := strings.Cut(strings.TrimSpace(raw), "=")
+	pat = strings.TrimSpace(pat)
+	if !ok || pat == "" {
+		return GroupRoute{}, fmt.Errorf("invalid group route %q: expected <pattern>=<groupId>:<groupName>", raw)
+	}
+	grp, err := ParseThreadGroup(groupRaw)
+	if err != nil {
+		return GroupRoute{}, fmt.Errorf("invalid group route %q: %w", raw, err)
+	}
+	return GroupRoute{Pattern: pat, Group: grp}, nil
+}
+
+// ResolveGroup picks the first matching GroupRoute for (atespace, agentID),
+// falling back to defaultGroup when no route matches.
+func ResolveGroup(routes []GroupRoute, defaultGroup *ThreadGroup, atespace, agentID string) *ThreadGroup {
+	atespace = strings.TrimSpace(atespace)
+	agentID = strings.TrimSpace(agentID)
+	for _, r := range routes {
+		if r.Pattern == "" || r.Group.ID == "" {
+			continue
+		}
+		if matchRoutePattern(r.Pattern, agentID) || matchRoutePattern(r.Pattern, atespace) {
+			g := r.Group
+			return &g
+		}
+	}
+	if defaultGroup != nil && defaultGroup.ID != "" {
+		g := *defaultGroup
+		return &g
+	}
+	return nil
+}
+
 func matchRoutePattern(pattern, value string) bool {
 	if value == "" {
 		return false

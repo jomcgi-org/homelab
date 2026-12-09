@@ -174,12 +174,21 @@ type fullStubManager struct {
 	settled     map[string]bool
 	models      map[string]string
 	tags        map[string]string
+	groups      map[string]ThreadGroup
 	linkedPRs   map[string]int
 	linkedIssue map[string]string
+	refreshAdds int
 }
 
 func (m *fullStubManager) ImportSession(_ context.Context, input ImportSessionInput) (*ImportSessionResult, error) {
 	m.imports = append(m.imports, input)
+	if input.Refresh {
+		return &ImportSessionResult{
+			ThreadID:      "thread:project:" + input.ProjectID + ":uuid-" + input.SessionID,
+			Imported:      false,
+			AppendedCount: m.refreshAdds,
+		}, nil
+	}
 	return &ImportSessionResult{ThreadID: "thread:project:" + input.ProjectID + ":uuid-" + input.SessionID, Imported: true}, nil
 }
 
@@ -246,6 +255,18 @@ func (m *fullStubManager) LinkIssue(_ context.Context, threadID, _, _, _, _, key
 		m.linkedIssue = map[string]string{}
 	}
 	m.linkedIssue[threadID] = key
+	return nil
+}
+
+func (m *fullStubManager) SetThreadGroup(_ context.Context, threadID string, group *ThreadGroup) error {
+	if m.groups == nil {
+		m.groups = map[string]ThreadGroup{}
+	}
+	if group != nil {
+		m.groups[threadID] = *group
+	} else {
+		delete(m.groups, threadID)
+	}
 	return nil
 }
 
@@ -341,5 +362,133 @@ func TestSyncOnceSmartTitlesRoutingAndEnrichment(t *testing.T) {
 	}
 	if !mgr.settled["thread:project:proj-review:uuid-old"] {
 		t.Errorf("expected reconciled UUID thread to be settled")
+	}
+}
+
+func TestGroupRoutingAndLiveHistorySync(t *testing.T) {
+	coderRoute, err := ParseGroupRoute("factory-r-homelab=factory-coder:🤖 Coder")
+	if err != nil {
+		t.Fatalf("ParseGroupRoute coder: %v", err)
+	}
+	reviewRoute, err := ParseGroupRoute("factory-r-homelab-review=factory-reviewer:🔍 Reviewer")
+	if err != nil {
+		t.Fatalf("ParseGroupRoute reviewer: %v", err)
+	}
+	defaultGrp, err := ParseThreadGroup("factory-ops:🛡️ Ops")
+	if err != nil {
+		t.Fatalf("ParseThreadGroup default: %v", err)
+	}
+
+	if got := ResolveGroup([]GroupRoute{coderRoute, reviewRoute}, &defaultGrp, "factory-fable", "factory-fable/fable"); got == nil || got.ID != "factory-ops" {
+		t.Fatalf("default group = %+v, want factory-ops", got)
+	}
+
+	liveProviderID := "provider-thread:provider:acpRegistry:provider-instance:acpRegistry_ate:native-thread:actor%3Afactory-r-homelab%2Fsession-live"
+	runProviderID := "provider-thread:provider:acpRegistry:provider-instance:acpRegistry_ate:native-thread:actor%3Afactory-r-homelab%2Fsession-with-run"
+	runID := "run:1"
+	bridge := &historyStubBridge{
+		stubBridge: stubBridge{
+			actors: []protocol.ActorSummary{
+				{
+					ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-live", State: "RUNNING"},
+					AgentID:   "factory-r-homelab/homelab-codex",
+					SessionID: "live",
+				},
+				{
+					ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-with-run", State: "RUNNING"},
+					AgentID:   "factory-r-homelab/homelab-codex",
+					SessionID: "with-run",
+				},
+				{
+					ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab-review", Name: "session-rev1", State: "SUSPENDED"},
+					AgentID:   "factory-r-homelab-review/homelab-reviewer",
+					SessionID: "rev1",
+				},
+			},
+		},
+		history: map[string][]protocol.HistoryMessage{
+			"live":     {{Role: "user", Text: `Issue HOME-2001 "Stream messages"`}},
+			"with-run": {{Role: "user", Text: `Issue HOME-2002 "Local run"`}},
+			"rev1":     {{Role: "user", Text: `Review pull request #9801 in jomcgi-org/homelab`}},
+		},
+	}
+
+	mgr := &fullStubManager{
+		refreshAdds: 2,
+		threads: []ThreadShell{
+			{
+				ID:                     "thread:project:proj-factory:uuid-live",
+				ProjectID:              "proj-factory",
+				Title:                  "🟢 HOME-2001 - Stream messages",
+				ActiveProviderThreadID: &liveProviderID,
+			},
+			{
+				ID:                     "thread:project:proj-factory:uuid-with-run",
+				ProjectID:              "proj-factory",
+				Title:                  "🟢 HOME-2002 - Local run",
+				ActiveProviderThreadID: &runProviderID,
+				LatestRunID:            &runID,
+			},
+		},
+	}
+
+	s, err := New(Config{
+		Bridge:           bridge,
+		Importer:         mgr,
+		ProjectID:        "proj-factory",
+		GroupRoutes:      []GroupRoute{coderRoute, reviewRoute},
+		DefaultGroup:     &defaultGrp,
+		InstanceID:       "acpRegistry_ate",
+		IncludeSuspended: 1,
+		SyncTitles:       true,
+		SyncSettled:      true,
+		SmartTitles:      true,
+		LiveHistorySync:  true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	s.imported["actor:factory-r-homelab/session-live"] = struct{}{}
+	s.imported["actor:factory-r-homelab/session-with-run"] = struct{}{}
+
+	// Pass 1: rev1 imported into factory-reviewer group, live gets group + initial refresh, with-run never refreshed.
+	stats1, err := s.SyncOnce(context.Background())
+	if err != nil {
+		t.Fatalf("SyncOnce 1: %v", err)
+	}
+	if stats1.Imported != 1 || stats1.Refreshed != 1 || stats1.MessagesAppended != 2 || stats1.Errors != 0 {
+		t.Fatalf("stats1 = %+v", stats1)
+	}
+	if got := mgr.groups["thread:project:proj-factory:uuid-live"]; got.ID != "factory-coder" {
+		t.Errorf("live group = %+v, want factory-coder", got)
+	}
+	if got := mgr.groups["thread:project:proj-factory:uuid-actor:factory-r-homelab-review/session-rev1"]; got.ID != "factory-reviewer" {
+		t.Errorf("rev1 group = %+v, want factory-reviewer", got)
+	}
+
+	// Pass 2: no new messages -> zero refresh calls!
+	stats2, err := s.SyncOnce(context.Background())
+	if err != nil {
+		t.Fatalf("SyncOnce 2: %v", err)
+	}
+	if stats2.Refreshed != 0 || stats2.MessagesAppended != 0 {
+		t.Fatalf("expected 0 refreshes when message count unchanged, got %+v", stats2)
+	}
+
+	// Pass 3: new message arrives -> refreshes live thread once.
+	bridge.history["live"] = append(bridge.history["live"], protocol.HistoryMessage{Role: "assistant", Text: "Done!"})
+	stats3, err := s.SyncOnce(context.Background())
+	if err != nil {
+		t.Fatalf("SyncOnce 3: %v", err)
+	}
+	if stats3.Refreshed != 1 || stats3.MessagesAppended != 2 {
+		t.Fatalf("expected 1 refresh after message growth, got %+v", stats3)
+	}
+
+	// Ensure with-run thread was never sent a refresh call.
+	for _, imp := range mgr.imports {
+		if imp.Refresh && imp.SessionID == "actor:factory-r-homelab/session-with-run" {
+			t.Fatalf("run-bearing thread must never be refreshed")
+		}
 	}
 }
