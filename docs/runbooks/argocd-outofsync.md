@@ -182,7 +182,9 @@ flowchart LR
   10 minutes. The budget is on the StatefulSet's volume, so a restart
   keeps it. A new revision gets a new budget.
 - **Termination scope:** in stock Argo CD, `sync` also lets the account
-  terminate an operation on an enrolled Application. See the
+  terminate any active operation on `grafana` or `sync-healer-test`. The
+  worker checks age, revision and hooks. The token itself has that broader
+  termination capability on those two Applications. See the
   [scope decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
   Immediately before termination the worker rereads the Application and checks
   the same Running operation pinned to a different revision, the resolved
