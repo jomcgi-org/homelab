@@ -357,7 +357,11 @@ func configureTriageDigest(eng *dispatch.Engine, cfg *config.Config, posted dige
 		return
 	}
 	eng.NotifyTriageDigest = func(ctx context.Context, d dispatch.TriageDigest) error {
-		text := notify.Text{Key: "triage-digest/" + d.Day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
+		day, err := time.Parse(time.DateOnly, d.Day)
+		if err != nil {
+			return err
+		}
+		text := notify.Text{Key: "triage-digest/" + d.Day, KeyDate: day, Title: "Scheduled agent digest", Status: "succeeded", Count: min(d.Changes, 9999)}
 		if d.IssueID > 0 {
 			text.Link = fmt.Sprintf("https://factory-plan.jomcgi.dev/issue/%d", d.IssueID)
 		}

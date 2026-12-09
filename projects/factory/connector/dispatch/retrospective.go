@@ -15,7 +15,8 @@ import (
 const deliverySchedule = "delivery-retrospective"
 
 func (e *Engine) HasDeliveryRetrospective() bool {
-	return e.plannerSchedule(deliverySchedule).Name != ""
+	schedule := e.plannerSchedule(deliverySchedule)
+	return schedule.Cron != "" && schedule.Prompt != ""
 }
 
 type (
