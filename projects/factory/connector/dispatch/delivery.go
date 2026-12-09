@@ -2014,7 +2014,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			if err != nil {
 				return false, err
 			}
-			if cmp.BehindBy > 0 && d.PreviewSHA != "" {
+			if cmp.BehindBy > 0 && d.BaseSHA != "" && cmp.BaseSHA == d.BaseSHA && d.PreviewSHA != "" {
 				passed, err := e.previewPassed(ctx, b.repo(), d.PreviewSHA, pr.ID, c)
 				if err != nil {
 					return false, err
@@ -2024,7 +2024,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				}
 				rebase = true
 				rebaseRule = "passing_merge_preview"
-				c.text += fmt.Sprintf("\nRebuild this PR as one commit on origin/%s, preserve the Activation: trailer, rerun the affected tests and push through the push guard with git push --force-with-lease.", b.BaseBranch)
+				c.text += fmt.Sprintf("\nRebuild this PR as one commit on %s (the tested base of origin/%s), preserve the Activation: trailer, rerun the affected tests and push through the push guard with git push --force-with-lease.", d.BaseSHA, b.BaseBranch)
 			}
 			break
 		}
