@@ -19,12 +19,17 @@ def interval_counts(series, label):
     counts = Counter()
     for item in series:
         samples = item["values"]
+        operation = item["metric"].get("operation", label)
+        first_end, first_value = samples[0]
+        initial_count = int(float(first_value))
+        if initial_count:
+            counts[None, first_end, operation] += initial_count
         for (start, before), (end, after) in zip(samples, samples[1:]):
             delta = int(float(after)) - int(float(before))
             if delta < 0:
                 raise ValueError(f"counter reset for {label} at {end}")
             if delta:
-                counts[start, end, item["metric"].get("operation", label)] += delta
+                counts[start, end, operation] += delta
     return counts
 
 
@@ -47,12 +52,21 @@ def main():
         with urlopen(url, timeout=30) as response:
             result = json.load(response)
         series = result["data"]["result"]
-        if not series or any(len(item["values"]) < 2 for item in series):
+        if not series or any(not item["values"] for item in series):
             parser.exit(1, f"insufficient samples for {label}\n")
+        if any(len(item["values"]) == 1 for item in series):
+            print(f"incomplete comparison: single scrape for {label}")
         counts.update(interval_counts(series, label))
-    print("start_utc end_utc operation_or_mint increase")
-    for (start, end, operation), count in sorted(counts.items()):
-        print(utc(start), utc(end), operation, count)
+    print("start_utc end_utc operation_or_mint count coverage")
+    for (start, end, operation), count in sorted(
+        counts.items(), key=lambda row: row[0][1]
+    ):
+        if start is None:
+            print(
+                "unknown", utc(end), operation, count, "incomplete_before_first_scrape"
+            )
+        else:
+            print(utc(start), utc(end), operation, count, "observed_interval")
 
 
 if __name__ == "__main__":
