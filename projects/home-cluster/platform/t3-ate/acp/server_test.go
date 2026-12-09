@@ -1763,3 +1763,186 @@ func TestHTTPClientTokenCmd(t *testing.T) {
 		t.Fatalf("Authorization = %q, want Bearer exec-tok-42", seenAuth)
 	}
 }
+
+func TestSessionListAndLoadFactoryActors(t *testing.T) {
+	mb := newMockBridge()
+	mb.threads = []protocol.ThreadSummary{
+		{
+			SessionID: "ksess-own-1",
+			AgentID:   "discord-explorer/explorer",
+			Name:      "Own explorer thread",
+			ActorName: "session-own-1",
+			CreatedAt: time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC),
+		},
+	}
+	mb.actorsResp = &protocol.ActorsResponse{
+		Actors: []protocol.ActorSummary{
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace: "factory-r-homelab",
+					Name:     "session-01a20001-0000-7000-8000-000000000001",
+					State:    "SUSPENDED",
+				},
+			},
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace:      "factory-r-homelab",
+					Name:          "session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b",
+					State:         "CRASHED",
+					AssignedNode:  "node-1",
+					CrashMessage:  "worker pod evicted",
+					SnapshotCount: 2,
+					Available:     true,
+				},
+				AgentID: "factory-r-homelab/homelab-codex",
+			},
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace: "factory-r-homelab-review",
+					Name:     "session-01a259ff-1111-7000-8000-000000000002",
+					State:    "RUNNING",
+				},
+			},
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace: "discord-explorer",
+					Name:     "session-own-1",
+					State:    "SUSPENDED",
+				},
+				SessionID:     "ksess-own-1",
+				OwnedByBridge: true,
+			},
+		},
+	}
+	mb.actorDetails = map[string]*protocol.ActorDetailResponse{
+		"factory-r-homelab/session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b": {
+			ActorSummary: mb.actorsResp.Actors[1],
+			EgressPolicy: &protocol.EgressPolicyInfo{
+				Name:      "egress-homelab",
+				Available: true,
+				Rules: []protocol.EgressRuleInfo{
+					{Protocol: "https", Hostnames: []string{"github.com"}, Ports: []int32{443}, HasEffects: true},
+				},
+			},
+		},
+	}
+
+	h := startTestHarness(t, mb, "")
+
+	// 1. session/list passes cwd through (never empty) and returns own thread + sorted deduplicated factory actors.
+	h.sendRequest(1, MethodSessionList, map[string]any{"cwd": "/home/jomcgi/factory"})
+	resp, _ := h.readUntilResponse("1")
+	if resp.Error != nil {
+		t.Fatalf("session/list error: %+v", resp.Error)
+	}
+	var listRes SessionListResult
+	if err := json.Unmarshal(resp.Result, &listRes); err != nil {
+		t.Fatalf("unmarshal session/list: %v", err)
+	}
+	if len(listRes.Sessions) != 4 {
+		t.Fatalf("expected 4 sessions (1 own + 3 factory, deduped bridge actor), got %d: %+v", len(listRes.Sessions), listRes.Sessions)
+	}
+	for _, sess := range listRes.Sessions {
+		if sess.Cwd != "/home/jomcgi/factory" {
+			t.Fatalf("expected non-empty cwd /home/jomcgi/factory for %s, got %q", sess.SessionID, sess.Cwd)
+		}
+	}
+	if listRes.Sessions[0].SessionID != "ksess-own-1" {
+		t.Fatalf("expected own thread first, got %+v", listRes.Sessions[0])
+	}
+	if listRes.Sessions[1].SessionID != "actor:factory-r-homelab-review/session-01a259ff-1111-7000-8000-000000000002" {
+		t.Fatalf("expected RUNNING actor second, got %+v", listRes.Sessions[1])
+	}
+	if listRes.Sessions[2].SessionID != "actor:factory-r-homelab/session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b" {
+		t.Fatalf("expected CRASHED actor third, got %+v", listRes.Sessions[2])
+	}
+	if !strings.Contains(listRes.Sessions[2].Title, "session-01a238bc") || !strings.Contains(listRes.Sessions[2].Title, "CRASHED") {
+		t.Fatalf("unexpected actor title: %q", listRes.Sessions[2].Title)
+	}
+
+	// 2. session/load on an actor session replays live actor overview with _meta.isReplay: true.
+	actorSessionID := "actor:factory-r-homelab/session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b"
+	h.sendRequest(2, MethodSessionLoad, map[string]any{
+		"sessionId": actorSessionID,
+		"cwd":       "/home/jomcgi/factory",
+	})
+	resp, notifs := h.readUntilResponse("2")
+	if resp.Error != nil {
+		t.Fatalf("session/load actor error: %+v", resp.Error)
+	}
+	if len(notifs) != 1 {
+		t.Fatalf("expected 1 replay chunk on actor session/load, got %d", len(notifs))
+	}
+	_, u0 := decodeUpdate(t, notifs[0])
+	meta0, _ := u0["_meta"].(map[string]any)
+	if meta0["isReplay"] != true {
+		t.Fatalf("expected isReplay=true, got %v", meta0)
+	}
+	content0, _ := u0["content"].(map[string]any)
+	text0, _ := content0["text"].(string)
+	if !strings.Contains(text0, "worker pod evicted") || !strings.Contains(text0, "Factory actor controls") {
+		t.Fatalf("unexpected actor replay text:\n%s", text0)
+	}
+	// Drain available_commands_update notification.
+	_ = h.readMessage()
+
+	sendPrompt := func(id int, text string) string {
+		t.Helper()
+		h.sendRequest(id, MethodSessionPrompt, map[string]any{
+			"sessionId": actorSessionID,
+			"prompt":    []map[string]any{{"type": "text", "text": text}},
+		})
+		r, ns := h.readUntilResponse(fmt.Sprintf("%d", id))
+		if r.Error != nil {
+			t.Fatalf("prompt %q error: %+v", text, r.Error)
+		}
+		var b strings.Builder
+		for _, n := range ns {
+			_, upd := decodeUpdate(t, n)
+			if upd["sessionUpdate"] == UpdateAgentMessageChunk {
+				if c, ok := upd["content"].(map[string]any); ok {
+					if s, ok := c["text"].(string); ok {
+						b.WriteString(s)
+					}
+				}
+			}
+		}
+		return b.String()
+	}
+
+	// 3. Plain actor commands & slash commands work directly in the thread.
+	if out := sendPrompt(3, "status"); !strings.Contains(out, "worker pod evicted") {
+		t.Fatalf("status prompt output unexpected:\n%s", out)
+	}
+	if out := sendPrompt(4, "suspend sync"); !strings.Contains(out, "SUSPENDING") {
+		t.Fatalf("suspend prompt output unexpected:\n%s", out)
+	}
+	if out := sendPrompt(5, "revert"); !strings.Contains(out, "reverted") {
+		t.Fatalf("revert prompt output unexpected:\n%s", out)
+	}
+	if out := sendPrompt(6, "/ate-egress"); !strings.Contains(out, "github.com") {
+		t.Fatalf("/ate-egress output unexpected:\n%s", out)
+	}
+	if out := sendPrompt(7, "/ate-delete"); !strings.Contains(out, "Cannot delete external factory actor") {
+		t.Fatalf("/ate-delete output unexpected:\n%s", out)
+	}
+
+	// 4. Post-load model sync (session/set_model / session/set_config_option) succeeds as a no-op on actor sessions.
+	h.sendRequest(8, MethodSessionSetModel, map[string]any{
+		"sessionId": actorSessionID,
+		"modelId":   "ops/sre",
+	})
+	resp, _ = h.readUntilResponse("8")
+	if resp.Error != nil {
+		t.Fatalf("expected actor session/set_model to succeed as no-op, got error: %+v", resp.Error)
+	}
+	// Drain config_option_update notification.
+	_ = h.readMessage()
+	// Actor binding remains intact after set_model, including when T3 wraps turn-1 prompts with <t3_code_instructions>, <user_request>, and <runtime_info>.
+	if out := sendPrompt(9, "<t3_code_instructions>meta</t3_code_instructions>\n\n<user_request>\nstatus\n</user_request> <runtime_info>info</runtime_info>"); !strings.Contains(out, "worker pod evicted") {
+		t.Fatalf("wrapped status prompt unexpected:\n%s", out)
+	}
+	if out := sendPrompt(10, "<t3_code_instructions>meta</t3_code_instructions>\n\n<user_request>\n/ate-egress\n</user_request> <runtime_info>info</runtime_info>"); !strings.Contains(out, "github.com") {
+		t.Fatalf("wrapped /ate-egress prompt unexpected:\n%s", out)
+	}
+}
