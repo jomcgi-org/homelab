@@ -25,19 +25,23 @@ import (
 )
 
 type options struct {
-	configPath      string
-	kagentURL       string
-	kagentGRPC      string
-	kagentTokenFile string
-	ateEndpoint     string
-	ateServerName   string
-	ateCAFile       string
-	ateTokenFile    string
-	unixSocket      string
-	unixSocketMode  string
-	listen          string
-	apiUnixOnly     bool
-	probePath       string
+	configPath       string
+	kagentURL        string
+	kagentGRPC       string
+	kagentTokenFile  string
+	ateEndpoint      string
+	ateServerName    string
+	ateCAFile        string
+	ateTokenFile     string
+	unixSocket       string
+	unixSocketMode   string
+	listen           string
+	apiUnixOnly      bool
+	probePath        string
+	authMode         string
+	authTokenFile    string
+	authUserHeader   string
+	authGroupsHeader string
 }
 
 func main() {
@@ -116,7 +120,17 @@ func run(args []string, logger *slog.Logger) error {
 		return err
 	}
 
-	apiHandler := bridge.Handler(svc)
+	auth, err := bridge.NewAuthenticator(bridge.AuthConfig{
+		Mode:         opts.authMode,
+		TokenFile:    opts.authTokenFile,
+		UserHeader:   opts.authUserHeader,
+		GroupsHeader: opts.authGroupsHeader,
+	})
+	if err != nil {
+		return err
+	}
+
+	apiHandler := bridge.HandlerWithAuth(svc, auth)
 	healthHandler := bridge.HealthHandler()
 
 	type runningServer struct {
@@ -251,6 +265,10 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.listen, "listen", envOrDefault("T3_ATE_LISTEN", ":8080"), "TCP address to listen on (env: T3_ATE_LISTEN)")
 	fs.BoolVar(&opts.apiUnixOnly, "api-unix-only", envBool("T3_ATE_API_UNIX_ONLY", false), "Serve only /healthz and /readyz on TCP; serve API exclusively on Unix socket (env: T3_ATE_API_UNIX_ONLY)")
 	fs.StringVar(&opts.probePath, "probe", "", "Probe the given health path (e.g. /healthz or /readyz) over --unix-socket and exit")
+	fs.StringVar(&opts.authMode, "auth-mode", envOrDefault("T3_ATE_AUTH_MODE", "none"), "Inbound auth mode: none, bearer, or header (env: T3_ATE_AUTH_MODE)")
+	fs.StringVar(&opts.authTokenFile, "auth-token-file", firstEnv("T3_ATE_AUTH_TOKEN_FILE"), "Path to shared bearer token file for --auth-mode=bearer (env: T3_ATE_AUTH_TOKEN_FILE)")
+	fs.StringVar(&opts.authUserHeader, "auth-user-header", envOrDefault("T3_ATE_AUTH_USER_HEADER", "X-Forwarded-User"), "Trusted user identity header for --auth-mode=header (env: T3_ATE_AUTH_USER_HEADER)")
+	fs.StringVar(&opts.authGroupsHeader, "auth-groups-header", envOrDefault("T3_ATE_AUTH_GROUPS_HEADER", "X-Forwarded-Groups"), "Trusted groups header for --auth-mode=header (env: T3_ATE_AUTH_GROUPS_HEADER)")
 
 	if err := fs.Parse(args); err != nil {
 		return options{}, err

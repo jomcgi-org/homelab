@@ -13,12 +13,14 @@ import (
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
-// Config defines the bridge's allowlisted kagent Agents and default agent.
+// Config defines the bridge's allowlisted kagent Agents, optional monitor-only
+// Substrate atespaces, and default agent.
 // Endpoint addresses (kagent URL/gRPC, ate endpoint) are always injected via
 // flags or environment variables rather than hardcoded in Go source.
 type Config struct {
-	DefaultAgentID string                     `json:"defaultAgentId,omitempty"`
-	Agents         []protocol.AgentDescriptor `json:"agents"`
+	DefaultAgentID   string                     `json:"defaultAgentId,omitempty"`
+	Agents           []protocol.AgentDescriptor `json:"agents"`
+	MonitorAtespaces []string                   `json:"monitorAtespaces,omitempty"`
 }
 
 // LoadConfig reads, parses, normalizes, and validates a JSON Config file.
@@ -90,6 +92,38 @@ func (c *Config) Normalize() error {
 		if a.DisplayName == "" {
 			a.DisplayName = a.ID
 		}
+
+		if len(a.RepoPatterns) > 0 {
+			cleaned := make([]string, 0, len(a.RepoPatterns))
+			for _, pat := range a.RepoPatterns {
+				pat = strings.ToLower(strings.TrimSpace(pat))
+				pat = strings.TrimSuffix(pat, ".git")
+				if pat != "" {
+					cleaned = append(cleaned, pat)
+				}
+			}
+			a.RepoPatterns = cleaned
+		}
+	}
+
+	if len(c.MonitorAtespaces) > 0 {
+		seenMon := make(map[string]struct{}, len(c.MonitorAtespaces))
+		cleaned := make([]string, 0, len(c.MonitorAtespaces))
+		for _, ns := range c.MonitorAtespaces {
+			ns = strings.TrimSpace(ns)
+			if ns == "" {
+				continue
+			}
+			if err := protocol.ValidateSessionID(ns); err != nil {
+				return fmt.Errorf("bridge: invalid monitorAtespace %q: %w", ns, err)
+			}
+			if _, dup := seenMon[ns]; dup {
+				continue
+			}
+			seenMon[ns] = struct{}{}
+			cleaned = append(cleaned, ns)
+		}
+		c.MonitorAtespaces = cleaned
 	}
 
 	c.DefaultAgentID = strings.TrimSpace(c.DefaultAgentID)
@@ -100,6 +134,43 @@ func (c *Config) Normalize() error {
 		return fmt.Errorf("bridge: defaultAgentId %q is not in allowlisted agents", c.DefaultAgentID)
 	}
 	return nil
+}
+
+// AllowedAtespaces returns the deduplicated list of Substrate atespaces the
+// bridge is permitted to monitor or control (union of allowlisted agent
+// atespaces and MonitorAtespaces, preserving config order).
+func (c *Config) AllowedAtespaces() []string {
+	seen := make(map[string]struct{}, len(c.Agents)+len(c.MonitorAtespaces))
+	out := make([]string, 0, len(c.Agents)+len(c.MonitorAtespaces))
+	for _, a := range c.Agents {
+		if a.Atespace == "" {
+			continue
+		}
+		if _, ok := seen[a.Atespace]; !ok {
+			seen[a.Atespace] = struct{}{}
+			out = append(out, a.Atespace)
+		}
+	}
+	for _, ns := range c.MonitorAtespaces {
+		if ns == "" {
+			continue
+		}
+		if _, ok := seen[ns]; !ok {
+			seen[ns] = struct{}{}
+			out = append(out, ns)
+		}
+	}
+	return out
+}
+
+// AtespaceAllowed reports whether atespace is in the bridge's allowlisted set.
+func (c *Config) AtespaceAllowed(atespace string) bool {
+	for _, ns := range c.AllowedAtespaces() {
+		if ns == atespace {
+			return true
+		}
+	}
+	return false
 }
 
 // LookupAgent returns the allowlisted AgentDescriptor matching id.

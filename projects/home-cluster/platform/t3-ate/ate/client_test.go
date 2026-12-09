@@ -36,6 +36,7 @@ type fakeControl struct {
 	mu sync.Mutex
 
 	getActor             func(ctx context.Context, req []byte) ([]byte, error)
+	listActors           func(ctx context.Context, req []byte) ([]byte, error)
 	suspendActor         func(ctx context.Context, req []byte) ([]byte, error)
 	revertActor          func(ctx context.Context, req []byte) ([]byte, error)
 	getActorEgressPolicy func(ctx context.Context, req []byte) ([]byte, error)
@@ -93,6 +94,7 @@ func registerFakeControl(srv *grpc.Server, f *fakeControl) {
 		HandlerType: (*rawControlServer)(nil),
 		Methods: []grpc.MethodDesc{
 			{MethodName: "GetActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.getActor })},
+			{MethodName: "ListActors", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.listActors })},
 			{MethodName: "SuspendActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.suspendActor })},
 			{MethodName: "RevertActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.revertActor })},
 			{MethodName: "GetActorEgressPolicy", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.getActorEgressPolicy })},
@@ -976,5 +978,88 @@ func TestDialConfigValidation(t *testing.T) {
 				t.Fatalf("Dial(%+v) expected error, got nil", cfg)
 			}
 		})
+	}
+}
+
+func TestListActorsPagination(t *testing.T) {
+	var seenTokens []string
+	f := &fakeControl{
+		listActors: func(_ context.Context, req []byte) ([]byte, error) {
+			// Parse ListActorsRequest: atespace=1, options=2 { page_size=1, page_token=2 }.
+			var atespace, pageToken string
+			var pageSize uint64
+			for len(req) > 0 {
+				num, typ, n := protowire.ConsumeTag(req)
+				if n < 0 {
+					t.Fatalf("bad tag in ListActorsRequest")
+				}
+				req = req[n:]
+				switch {
+				case num == 1 && typ == protowire.BytesType:
+					v, m := protowire.ConsumeString(req)
+					atespace, req = v, req[m:]
+				case num == 2 && typ == protowire.BytesType:
+					optBytes, m := protowire.ConsumeBytes(req)
+					req = req[m:]
+					for len(optBytes) > 0 {
+						onum, otyp, on := protowire.ConsumeTag(optBytes)
+						optBytes = optBytes[on:]
+						switch {
+						case onum == 1 && otyp == protowire.VarintType:
+							v, om := protowire.ConsumeVarint(optBytes)
+							pageSize, optBytes = v, optBytes[om:]
+						case onum == 2 && otyp == protowire.BytesType:
+							v, om := protowire.ConsumeString(optBytes)
+							pageToken, optBytes = v, optBytes[om:]
+						default:
+							om := protowire.ConsumeFieldValue(onum, otyp, optBytes)
+							optBytes = optBytes[om:]
+						}
+					}
+				default:
+					m := protowire.ConsumeFieldValue(num, typ, req)
+					req = req[m:]
+				}
+			}
+			if atespace != "factory-r-homelab" {
+				t.Errorf("atespace = %q, want factory-r-homelab", atespace)
+			}
+			if pageSize == 0 {
+				t.Errorf("expected positive page_size, got 0")
+			}
+			seenTokens = append(seenTokens, pageToken)
+
+			var resp []byte
+			if pageToken == "" {
+				a1 := buildActor(actorFixture{atespace: "factory-r-homelab", name: "session-a1", state: 2, assignedNode: "w1", snapshots: 1})
+				resp = protowire.AppendTag(resp, 1, protowire.BytesType)
+				resp = protowire.AppendBytes(resp, a1)
+				resp = protowire.AppendTag(resp, 2, protowire.BytesType)
+				resp = protowire.AppendString(resp, "page-2")
+			} else if pageToken == "page-2" {
+				a2 := buildActor(actorFixture{atespace: "factory-r-homelab", name: "session-a2", state: 5, crashMessage: "oom", snapshots: 3})
+				resp = protowire.AppendTag(resp, 1, protowire.BytesType)
+				resp = protowire.AppendBytes(resp, a2)
+			}
+			return resp, nil
+		},
+	}
+
+	client, _ := startPlaintextServer(t, f)
+	actors, err := client.ListActors(context.Background(), "factory-r-homelab")
+	if err != nil {
+		t.Fatalf("ListActors: %v", err)
+	}
+	if !reflect.DeepEqual(seenTokens, []string{"", "page-2"}) {
+		t.Fatalf("seen page tokens = %v, want [\"\" \"page-2\"]", seenTokens)
+	}
+	if len(actors) != 2 {
+		t.Fatalf("len(actors) = %d, want 2", len(actors))
+	}
+	if actors[0].Name != "session-a1" || actors[0].State != "RUNNING" || actors[0].AssignedNode != "w1" {
+		t.Errorf("actors[0] = %+v", actors[0])
+	}
+	if actors[1].Name != "session-a2" || actors[1].State != "CRASHED" || actors[1].CrashMessage != "oom" || actors[1].SnapshotCount != 3 {
+		t.Errorf("actors[1] = %+v", actors[1])
 	}
 }

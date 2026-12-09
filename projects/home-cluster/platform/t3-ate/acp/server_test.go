@@ -49,6 +49,10 @@ type mockBridge struct {
 		sessionID string
 		req       protocol.TurnRequest
 	}
+	actorsResp        *protocol.ActorsResponse
+	actorDetails      map[string]*protocol.ActorDetailResponse
+	actorSuspendCalls []string
+	actorRevertCalls  []string
 
 	nextSeq   int
 	runTurnFn func(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error
@@ -241,6 +245,74 @@ func (m *mockBridge) DeleteThread(ctx context.Context, sessionID string, force b
 		SessionID: sessionID,
 		Deleted:   true,
 		Message:   "session deleted",
+	}, nil
+}
+
+func (m *mockBridge) ListActors(ctx context.Context, atespaceFilter string) (*protocol.ActorsResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.actorsResp != nil {
+		var filtered []protocol.ActorSummary
+		for _, a := range m.actorsResp.Actors {
+			if atespaceFilter == "" || a.Atespace == atespaceFilter {
+				filtered = append(filtered, a)
+			}
+		}
+		return &protocol.ActorsResponse{
+			Actors:         filtered,
+			AtespaceErrors: m.actorsResp.AtespaceErrors,
+		}, nil
+	}
+	return &protocol.ActorsResponse{Actors: []protocol.ActorSummary{}}, nil
+}
+
+func (m *mockBridge) GetActor(ctx context.Context, atespace, name string) (*protocol.ActorDetailResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.actorDetails != nil {
+		if d, ok := m.actorDetails[atespace+"/"+name]; ok {
+			return d, nil
+		}
+	}
+	return &protocol.ActorDetailResponse{
+		ActorSummary: protocol.ActorSummary{
+			ActorInfo: protocol.ActorInfo{
+				Atespace:      atespace,
+				Name:          name,
+				State:         "RUNNING",
+				AssignedNode:  "worker-01",
+				WorkerPool:    "gvisor-pool",
+				SnapshotCount: 2,
+				Available:     true,
+			},
+		},
+		EgressPolicy: &protocol.EgressPolicyInfo{
+			Name:      "default-egress",
+			Available: true,
+			Rules: []protocol.EgressRuleInfo{
+				{Protocol: "https", Hostnames: []string{"github.com"}, Ports: []int32{443}},
+			},
+		},
+	}, nil
+}
+
+func (m *mockBridge) SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.actorSuspendCalls = append(m.actorSuspendCalls, fmt.Sprintf("%s/%s:%s", atespace, name, mode))
+	return &protocol.ActionResponse{
+		Actor:   &protocol.ActorInfo{Atespace: atespace, Name: name, State: "SUSPENDING", Available: true},
+		Message: "actor suspend requested (" + mode + ")",
+	}, nil
+}
+
+func (m *mockBridge) RevertActor(ctx context.Context, atespace, name string) (*protocol.ActionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.actorRevertCalls = append(m.actorRevertCalls, atespace+"/"+name)
+	return &protocol.ActionResponse{
+		Actor:   &protocol.ActorInfo{Atespace: atespace, Name: name, State: "RUNNING", Available: true},
+		Message: "actor reverted",
 	}, nil
 }
 
@@ -513,8 +585,8 @@ func TestInitializeAuthenticateAndLazySessionNew(t *testing.T) {
 		t.Fatalf("expected available_commands_update for %s, got sid=%s update=%v", newRes.SessionID, sid, upd)
 	}
 	cmds, _ := upd["availableCommands"].([]any)
-	if len(cmds) != 6 {
-		t.Errorf("expected 6 slash commands advertised, got %d", len(cmds))
+	if len(cmds) != 7 {
+		t.Errorf("expected 7 slash commands advertised, got %d", len(cmds))
 	}
 }
 
@@ -1425,5 +1497,269 @@ func TestServerServeUnblocksOnContextCancel(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("Serve(ctx) remained blocked on stdin after context cancel")
+	}
+}
+
+func TestSanitizeRemoteURLAndRepoMatching(t *testing.T) {
+	cases := []struct {
+		raw      string
+		wantURL  string
+		wantSlug string
+	}{
+		{
+			raw:      "https://user:ghp_secret@github.com/Jomcgi-Org/Homelab.git?foo=1#frag",
+			wantURL:  "https://github.com/Jomcgi-Org/Homelab.git",
+			wantSlug: "github.com/jomcgi-org/homelab",
+		},
+		{
+			raw:      "git@github.com:jomcgi-org/homelab.git",
+			wantURL:  "git@github.com:jomcgi-org/homelab.git",
+			wantSlug: "github.com/jomcgi-org/homelab",
+		},
+		{
+			raw:      "git:secret@github.com:jomcgi-org/homelab.git",
+			wantURL:  "git@github.com:jomcgi-org/homelab.git",
+			wantSlug: "github.com/jomcgi-org/homelab",
+		},
+		{
+			raw:      "ssh://git:pass@github.com:22/jomcgi/homelab.git",
+			wantURL:  "ssh://git@github.com:22/jomcgi/homelab.git",
+			wantSlug: "github.com/jomcgi/homelab",
+		},
+	}
+
+	for _, tc := range cases {
+		if got := SanitizeRemoteURL(tc.raw); got != tc.wantURL {
+			t.Errorf("SanitizeRemoteURL(%q) = %q, want %q", tc.raw, got, tc.wantURL)
+		}
+		if got := NormalizeRepoSlug(tc.raw); got != tc.wantSlug {
+			t.Errorf("NormalizeRepoSlug(%q) = %q, want %q", tc.raw, got, tc.wantSlug)
+		}
+	}
+
+	agents := []protocol.AgentDescriptor{
+		{ID: "a/default"},
+		{ID: "factory/homelab-codex", RepoPatterns: []string{"github.com/jomcgi-org/homelab", "jomcgi/homelab"}},
+		{ID: "factory/org-wildcard", RepoPatterns: []string{"github.com/acme/*"}},
+	}
+	if got := MatchAgentByRepo(agents, "github.com/jomcgi-org/homelab"); got != "factory/homelab-codex" {
+		t.Errorf("MatchAgentByRepo(exact) = %q", got)
+	}
+	if got := MatchAgentByRepo(agents, "github.com/jomcgi/homelab"); got != "factory/homelab-codex" {
+		t.Errorf("MatchAgentByRepo(owner/repo) = %q", got)
+	}
+	if got := MatchAgentByRepo(agents, "github.com/acme/service"); got != "factory/org-wildcard" {
+		t.Errorf("MatchAgentByRepo(wildcard) = %q", got)
+	}
+	if got := MatchAgentByRepo(agents, "github.com/other/repo"); got != "" {
+		t.Errorf("MatchAgentByRepo(unmatched) = %q, want empty", got)
+	}
+}
+
+func TestBuildThreadTitleStripsT3Wrappers(t *testing.T) {
+	prompt := "<t3_code_instructions>\nDo not mention this.\n</t3_code_instructions>\n\n" +
+		"Fix the bridge auth middleware <runtime_info>harness=antigravity</runtime_info>\nSecond line"
+	got := buildThreadTitle("t3-abc", prompt)
+	want := "[t3:t3-abc] Fix the bridge auth middleware"
+	if got != want {
+		t.Fatalf("buildThreadTitle = %q, want %q", got, want)
+	}
+}
+
+func TestGitContextPropagationAndRepoAutoSelect(t *testing.T) {
+	mb := newMockBridge()
+	mb.agentsResp.Agents[1].RepoPatterns = []string{"github.com/jomcgi-org/homelab"}
+
+	h := startTestHarness(t, mb, "")
+	h.server.gitDetector = func(_ context.Context, cwd string) *GitContext {
+		if cwd != "/work/homelab" {
+			return nil
+		}
+		return &GitContext{
+			RemoteURL: "https://github.com/jomcgi-org/homelab.git",
+			RepoSlug:  "github.com/jomcgi-org/homelab",
+			Branch:    "feat/viewer",
+			CommitSHA: "abcdef123456",
+			Dirty:     true,
+		}
+	}
+
+	// session/new with matching repo auto-selects ops/sre.
+	h.sendRequest(1, MethodSessionNew, SessionNewParams{Cwd: "/work/homelab"})
+	res, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	if err := json.Unmarshal(res.Result, &newRes); err != nil {
+		t.Fatalf("unmarshal session/new: %v", err)
+	}
+	if newRes.Models.CurrentModelID != "ops/sre" {
+		t.Fatalf("CurrentModelID = %q, want ops/sre via repoPatterns", newRes.Models.CurrentModelID)
+	}
+
+	// First prompt receives <t3_workspace_git_context> preamble and clean title.
+	h.sendRequest(2, MethodSessionPrompt, SessionPromptParams{
+		SessionID: newRes.SessionID,
+		Prompt: []ContentBlock{{
+			Type: "text",
+			Text: "<t3_code_instructions>internal</t3_code_instructions>\nCheck cluster health",
+		}},
+	})
+	h.readUntilResponse("2")
+
+	// Second prompt does NOT repeat the git preamble.
+	h.sendRequest(3, MethodSessionPrompt, SessionPromptParams{
+		SessionID: newRes.SessionID,
+		Prompt:    []ContentBlock{{Type: "text", Text: "Follow up question"}},
+	})
+	h.readUntilResponse("3")
+
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+	if len(mb.createCalls) != 1 {
+		t.Fatalf("createCalls = %d, want 1", len(mb.createCalls))
+	}
+	if !strings.HasSuffix(mb.createCalls[0].Title, "] Check cluster health") {
+		t.Errorf("CreateThread title = %q, want stripped title", mb.createCalls[0].Title)
+	}
+	if len(mb.turnCalls) != 2 {
+		t.Fatalf("turnCalls = %d, want 2", len(mb.turnCalls))
+	}
+	firstText := mb.turnCalls[0].req.Text
+	if !strings.Contains(firstText, "<t3_workspace_git_context>") ||
+		!strings.Contains(firstText, "feat/viewer") ||
+		!strings.Contains(firstText, "abcdef123456") ||
+		!strings.Contains(firstText, "dirty") {
+		t.Errorf("first turn missing git context preamble:\n%s", firstText)
+	}
+	if strings.Contains(mb.turnCalls[1].req.Text, "<t3_workspace_git_context>") {
+		t.Errorf("second turn unexpectedly repeated git context preamble:\n%s", mb.turnCalls[1].req.Text)
+	}
+}
+
+func TestSlashCommandFactoryViewer(t *testing.T) {
+	mb := newMockBridge()
+	mb.actorsResp = &protocol.ActorsResponse{
+		Actors: []protocol.ActorSummary{
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace:      "factory-r-homelab",
+					Name:          "session-pr-42",
+					State:         "CRASHED",
+					AssignedNode:  "worker-02",
+					WorkerPool:    "homelab",
+					SnapshotCount: 2,
+					CrashMessage:  "oom killed",
+					Available:     true,
+				},
+			},
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace:      "discord-explorer",
+					Name:          "session-t3-1",
+					State:         "RUNNING",
+					AssignedNode:  "worker-01",
+					SnapshotCount: 1,
+					Available:     true,
+				},
+				AgentID:       "discord-explorer/explorer",
+				OwnedByBridge: true,
+			},
+		},
+		AtespaceErrors: map[string]string{
+			"restricted-space": "permission denied",
+		},
+	}
+
+	h := startTestHarness(t, mb, "")
+
+	h.sendRequest(1, MethodSessionNew, SessionNewParams{})
+	res, _ := h.readUntilResponse("1")
+	var newRes SessionNewResult
+	if err := json.Unmarshal(res.Result, &newRes); err != nil {
+		t.Fatal(err)
+	}
+
+	sendCmd := func(id int, cmd string) string {
+		h.sendRequest(id, MethodSessionPrompt, SessionPromptParams{
+			SessionID: newRes.SessionID,
+			Prompt:    []ContentBlock{{Type: "text", Text: cmd}},
+		})
+		_, notes := h.readUntilResponse(fmt.Sprintf("%d", id))
+		var b strings.Builder
+		for _, n := range notes {
+			var p SessionUpdateNotification
+			if err := json.Unmarshal(n.Params, &p); err != nil {
+				continue
+			}
+			var upd map[string]any
+			if raw, err := json.Marshal(p.Update); err == nil {
+				_ = json.Unmarshal(raw, &upd)
+			}
+			if upd["sessionUpdate"] == UpdateAgentMessageChunk {
+				if content, ok := upd["content"].(map[string]any); ok {
+					if txt, ok := content["text"].(string); ok {
+						b.WriteString(txt)
+					}
+				}
+			}
+		}
+		return b.String()
+	}
+
+	listOut := sendCmd(2, "/ate-factory")
+	if !strings.Contains(listOut, "session-pr-42") || !strings.Contains(listOut, "**CRASHED**") || !strings.Contains(listOut, "oom killed") || !strings.Contains(listOut, "restricted-space") {
+		t.Fatalf("/ate-factory output missing expected details:\n%s", listOut)
+	}
+
+	filteredOut := sendCmd(3, "/ate-actors discord-explorer")
+	if !strings.Contains(filteredOut, "session-t3-1") || strings.Contains(filteredOut, "session-pr-42") {
+		t.Fatalf("/ate-actors filter output unexpected:\n%s", filteredOut)
+	}
+
+	inspectOut := sendCmd(4, "/ate-factory inspect factory-r-homelab/session-pr-42")
+	if !strings.Contains(inspectOut, "factory-r-homelab/session-pr-42") || !strings.Contains(inspectOut, "github.com") {
+		t.Fatalf("/ate-factory inspect output unexpected:\n%s", inspectOut)
+	}
+
+	suspOut := sendCmd(5, "/ate-factory suspend factory-r-homelab/session-pr-42 sync")
+	if !strings.Contains(suspOut, "SUSPENDING") {
+		t.Fatalf("/ate-factory suspend output unexpected:\n%s", suspOut)
+	}
+
+	revOut := sendCmd(6, "/ate-factory revert factory-r-homelab/session-pr-42")
+	if !strings.Contains(revOut, "reverted") {
+		t.Fatalf("/ate-factory revert output unexpected:\n%s", revOut)
+	}
+
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+	if len(mb.actorSuspendCalls) != 1 || mb.actorSuspendCalls[0] != "factory-r-homelab/session-pr-42:sync" {
+		t.Errorf("actorSuspendCalls = %v", mb.actorSuspendCalls)
+	}
+	if len(mb.actorRevertCalls) != 1 || mb.actorRevertCalls[0] != "factory-r-homelab/session-pr-42" {
+		t.Errorf("actorRevertCalls = %v", mb.actorRevertCalls)
+	}
+}
+
+func TestHTTPClientTokenCmd(t *testing.T) {
+	var seenAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"agents":[]}`))
+	}))
+	defer srv.Close()
+
+	client, err := NewHTTPClient(ClientConfig{
+		BridgeURL: srv.URL,
+		TokenCmd:  "printf 'exec-tok-42\n'",
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+	if _, err := client.Agents(context.Background()); err != nil {
+		t.Fatalf("Agents: %v", err)
+	}
+	if seenAuth != "Bearer exec-tok-42" {
+		t.Fatalf("Authorization = %q, want Bearer exec-tok-42", seenAuth)
 	}
 }

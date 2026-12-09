@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -20,11 +21,13 @@ var version = "0.1.0"
 
 func main() {
 	var (
-		socketFlag    string
-		bridgeURLFlag string
-		agentFlag     string
-		tokenFileFlag string
-		showVersion   bool
+		socketFlag       string
+		bridgeURLFlag    string
+		agentFlag        string
+		tokenFileFlag    string
+		tokenCmdFlag     string
+		noGitContextFlag bool
+		showVersion      bool
 	)
 
 	fs := flag.NewFlagSet("t3-ate-acp", flag.ContinueOnError)
@@ -33,6 +36,8 @@ func main() {
 	fs.StringVar(&bridgeURLFlag, "bridge-url", "", "HTTP(S) URL for t3-ate-bridge (env: T3_ATE_BRIDGE_URL)")
 	fs.StringVar(&agentFlag, "agent", "", "Default kagent Agent ID override (env: T3_ATE_AGENT)")
 	fs.StringVar(&tokenFileFlag, "token-file", "", "Path to bearer token file for HTTP(S) bridge auth (env: T3_ATE_TOKEN_FILE)")
+	fs.StringVar(&tokenCmdFlag, "token-cmd", "", "Shell command printing a bearer token to stdout for HTTP(S) bridge auth (env: T3_ATE_TOKEN_CMD)")
+	fs.BoolVar(&noGitContextFlag, "no-git-context", false, "Disable automatic local git workspace context propagation on first turn (env: T3_ATE_NO_GIT_CONTEXT)")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
@@ -69,10 +74,25 @@ func main() {
 		tokenFile = strings.TrimSpace(os.Getenv("T3_ATE_TOKEN_FILE"))
 	}
 
+	tokenCmd := strings.TrimSpace(tokenCmdFlag)
+	if tokenCmd == "" {
+		tokenCmd = strings.TrimSpace(os.Getenv("T3_ATE_TOKEN_CMD"))
+	}
+
+	disableGitContext := noGitContextFlag
+	if !disableGitContext {
+		if raw := strings.TrimSpace(os.Getenv("T3_ATE_NO_GIT_CONTEXT")); raw != "" {
+			if parsed, err := strconv.ParseBool(raw); err == nil {
+				disableGitContext = parsed
+			}
+		}
+	}
+
 	client, err := acp.NewHTTPClient(acp.ClientConfig{
 		SocketPath: socketPath,
 		BridgeURL:  bridgeURL,
 		TokenFile:  tokenFile,
+		TokenCmd:   tokenCmd,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "t3-ate-acp: configure bridge client: %v\n", err)
@@ -80,12 +100,13 @@ func main() {
 	}
 
 	srv, err := acp.NewServer(acp.ServerConfig{
-		Bridge:       client,
-		In:           os.Stdin,
-		Out:          os.Stdout,
-		Err:          os.Stderr,
-		Version:      version,
-		DefaultAgent: defaultAgent,
+		Bridge:            client,
+		In:                os.Stdin,
+		Out:               os.Stdout,
+		Err:               os.Stderr,
+		Version:           version,
+		DefaultAgent:      defaultAgent,
+		DisableGitContext: disableGitContext,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "t3-ate-acp: initialize server: %v\n", err)

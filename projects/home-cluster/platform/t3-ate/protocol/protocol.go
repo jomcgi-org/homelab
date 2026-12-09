@@ -45,14 +45,15 @@ const (
 // AgentDescriptor describes one allowlisted kagent Agent that T3 threads can
 // target. Each Agent runs in an Agent Substrate atespace equal to its namespace.
 type AgentDescriptor struct {
-	ID            string `json:"id"`
-	Namespace     string `json:"namespace"`
-	Name          string `json:"name"`
-	DisplayName   string `json:"displayName"`
-	Description   string `json:"description,omitempty"`
-	Atespace      string `json:"atespace"`
-	Harness       string `json:"harness,omitempty"`
-	EgressSummary string `json:"egressSummary,omitempty"`
+	ID            string   `json:"id"`
+	Namespace     string   `json:"namespace"`
+	Name          string   `json:"name"`
+	DisplayName   string   `json:"displayName"`
+	Description   string   `json:"description,omitempty"`
+	Atespace      string   `json:"atespace"`
+	Harness       string   `json:"harness,omitempty"`
+	EgressSummary string   `json:"egressSummary,omitempty"`
+	RepoPatterns  []string `json:"repoPatterns,omitempty"`
 }
 
 // AgentsResponse is returned by GET /v1/agents.
@@ -73,6 +74,27 @@ type ActorInfo struct {
 	SnapshotCount int    `json:"snapshotCount,omitempty"`
 	Available     bool   `json:"available"`
 	Error         string `json:"error,omitempty"`
+}
+
+// ActorSummary enriches an ActorInfo with optional kagent session/agent ownership
+// metadata for cluster/factory monitoring views.
+type ActorSummary struct {
+	ActorInfo
+	AgentID       string `json:"agentId,omitempty"`
+	SessionID     string `json:"sessionId,omitempty"`
+	OwnedByBridge bool   `json:"ownedByBridge,omitempty"`
+}
+
+// ActorsResponse is returned by GET /v1/actors.
+type ActorsResponse struct {
+	Actors         []ActorSummary    `json:"actors"`
+	AtespaceErrors map[string]string `json:"atespaceErrors,omitempty"`
+}
+
+// ActorDetailResponse is returned by GET /v1/actors/{atespace}/{name}.
+type ActorDetailResponse struct {
+	ActorSummary
+	EgressPolicy *EgressPolicyInfo `json:"egressPolicy,omitempty"`
 }
 
 // EgressRuleInfo summarizes one Substrate EgressPolicy allow rule.

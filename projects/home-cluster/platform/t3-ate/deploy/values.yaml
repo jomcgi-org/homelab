@@ -49,3 +49,6 @@ agents:
     description: Homelab coding sandbox running Codex with guarded push and homelab toolchain.
     harness: codex
     egressSummary: Guarded Git push + Hindsight recall + homelab toolchain + broker Codex relay
+    repoPatterns:
+      - github.com/jomcgi-org/homelab
+      - github.com/jomcgi/homelab

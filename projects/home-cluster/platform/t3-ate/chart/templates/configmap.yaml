@@ -1,6 +1,7 @@
 {{- $config := dict
   "defaultAgentId" (.Values.defaultAgentId | default "")
   "agents" (.Values.agents | default list)
+  "monitorAtespaces" (.Values.monitorAtespaces | default list)
 -}}
 apiVersion: v1
 kind: ConfigMap

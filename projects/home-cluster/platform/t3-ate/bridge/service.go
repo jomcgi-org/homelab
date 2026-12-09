@@ -54,6 +54,7 @@ type A2AClient interface {
 // It is optional (nil allowed) and satisfied directly by *ate.Client.
 type AteController interface {
 	GetActor(ctx context.Context, atespace, name string) (*protocol.ActorInfo, error)
+	ListActors(ctx context.Context, atespace string) ([]protocol.ActorInfo, error)
 	SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActorInfo, error)
 	RevertActor(ctx context.Context, atespace, name string) (*protocol.ActorInfo, error)
 	GetActorEgressPolicy(ctx context.Context, atespace, name string) (*protocol.EgressPolicyInfo, error)
@@ -114,10 +115,14 @@ func NewService(cfg Config, sessions SessionStore, a2a A2AClient, ateCtl AteCont
 		agentMap[a.ID] = a
 	}
 
+	monCopy := make([]string, len(cfg.MonitorAtespaces))
+	copy(monCopy, cfg.MonitorAtespaces)
+
 	return &Service{
 		cfg: Config{
-			DefaultAgentID: cfg.DefaultAgentID,
-			Agents:         agentsCopy,
+			DefaultAgentID:   cfg.DefaultAgentID,
+			Agents:           agentsCopy,
+			MonitorAtespaces: monCopy,
 		},
 		agents:           agentMap,
 		sessions:         sessions,
@@ -761,6 +766,246 @@ func (s *Service) DeleteThread(ctx context.Context, sessionID string, force bool
 		Deleted:   true,
 		Message:   "deleted",
 	}, nil
+}
+
+// ListActors lists Agent Substrate actors across allowlisted atespaces (or one
+// allowlisted atespace when atespaceFilter is non-empty), tagging actors owned
+// by the bridge's own kagent sessions and sorting active/crashed actors first.
+func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protocol.ActorsResponse, error) {
+	if s.ate == nil {
+		return protocol.ActorsResponse{}, ErrAteUnavailable
+	}
+
+	var targetSpaces []string
+	if filter := strings.TrimSpace(atespaceFilter); filter != "" {
+		if err := protocol.ValidateSessionID(filter); err != nil {
+			return protocol.ActorsResponse{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		}
+		if !s.cfg.AtespaceAllowed(filter) {
+			return protocol.ActorsResponse{}, fmt.Errorf("%w: atespace %s", ErrAgentNotAllowed, filter)
+		}
+		targetSpaces = []string{filter}
+	} else {
+		targetSpaces = s.cfg.AllowedAtespaces()
+	}
+
+	// Best-effort lookup of the bridge's own kagent sessions so actors started
+	// from T3 are clearly distinguished from factory-owned actors.
+	ownedByActor := make(map[string]protocol.ThreadSummary)
+	if threadsResp, err := s.ListThreads(ctx, ""); err == nil {
+		for _, t := range threadsResp.Threads {
+			if agent, ok := s.agents[t.AgentID]; ok {
+				key := agent.Atespace + "/" + t.ActorName
+				ownedByActor[key] = t
+			}
+		}
+	}
+
+	// Map each atespace that uniquely corresponds to one allowlisted agent.
+	uniqueAgentBySpace := make(map[string]string, len(s.cfg.Agents))
+	spaceCount := make(map[string]int, len(s.cfg.Agents))
+	for _, a := range s.cfg.Agents {
+		spaceCount[a.Atespace]++
+		uniqueAgentBySpace[a.Atespace] = a.ID
+	}
+	for ns, n := range spaceCount {
+		if n > 1 {
+			delete(uniqueAgentBySpace, ns)
+		}
+	}
+
+	actors := make([]protocol.ActorSummary, 0)
+	var spaceErrors map[string]string
+
+	for _, ns := range targetSpaces {
+		list, err := s.ate.ListActors(ctx, ns)
+		if err != nil {
+			if spaceErrors == nil {
+				spaceErrors = make(map[string]string)
+			}
+			spaceErrors[ns] = sanitizeClientError(err)
+			continue
+		}
+		for _, info := range list {
+			if info.Atespace == "" {
+				info.Atespace = ns
+			}
+			summary := protocol.ActorSummary{
+				ActorInfo: info,
+			}
+			if sess, ok := ownedByActor[info.Atespace+"/"+info.Name]; ok {
+				summary.OwnedByBridge = true
+				summary.SessionID = sess.SessionID
+				summary.AgentID = sess.AgentID
+			} else {
+				if sid, ok := strings.CutPrefix(info.Name, "session-"); ok && sid != "" {
+					summary.SessionID = sid
+				}
+				if aid, ok := uniqueAgentBySpace[info.Atespace]; ok {
+					summary.AgentID = aid
+				}
+			}
+			actors = append(actors, summary)
+		}
+	}
+
+	sort.SliceStable(actors, func(i, j int) bool {
+		ri, rj := actorStateRank(actors[i].State), actorStateRank(actors[j].State)
+		if ri != rj {
+			return ri < rj
+		}
+		if actors[i].Atespace != actors[j].Atespace {
+			return actors[i].Atespace < actors[j].Atespace
+		}
+		return actors[i].Name < actors[j].Name
+	})
+
+	return protocol.ActorsResponse{
+		Actors:         actors,
+		AtespaceErrors: spaceErrors,
+	}, nil
+}
+
+// GetActorDetail fetches live Substrate actor state and EgressPolicy for any
+// actor in an allowlisted atespace.
+func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (protocol.ActorDetailResponse, error) {
+	if s.ate == nil {
+		return protocol.ActorDetailResponse{}, ErrAteUnavailable
+	}
+	atespace, name, err := s.validateActorRef(atespace, name)
+	if err != nil {
+		return protocol.ActorDetailResponse{}, err
+	}
+
+	info, err := s.ate.GetActor(ctx, atespace, name)
+	if err != nil {
+		return protocol.ActorDetailResponse{}, err
+	}
+	if info == nil {
+		return protocol.ActorDetailResponse{}, ErrNotFound
+	}
+
+	var egress *protocol.EgressPolicyInfo
+	ep, eerr := s.ate.GetActorEgressPolicy(ctx, atespace, name)
+	if eerr != nil {
+		egress = &protocol.EgressPolicyInfo{
+			Name:      "default",
+			Available: false,
+			Error:     sanitizeClientError(eerr),
+		}
+	} else {
+		egress = ep
+	}
+
+	summary := protocol.ActorSummary{ActorInfo: *info}
+	if sid, ok := strings.CutPrefix(name, "session-"); ok && sid != "" {
+		summary.SessionID = sid
+		if sess, agent, gerr := s.getAllowedSession(ctx, sid); gerr == nil && sess != nil {
+			summary.OwnedByBridge = true
+			summary.AgentID = agent.ID
+		}
+	}
+	if summary.AgentID == "" {
+		var matched string
+		count := 0
+		for _, a := range s.cfg.Agents {
+			if a.Atespace == atespace {
+				matched = a.ID
+				count++
+			}
+		}
+		if count == 1 {
+			summary.AgentID = matched
+		}
+	}
+
+	return protocol.ActorDetailResponse{
+		ActorSummary: summary,
+		EgressPolicy: egress,
+	}, nil
+}
+
+// SuspendActorByRef suspends a Substrate actor in an allowlisted atespace.
+func (s *Service) SuspendActorByRef(ctx context.Context, atespace, name, mode string) (protocol.ActionResponse, error) {
+	if s.ate == nil {
+		return protocol.ActionResponse{}, ErrAteUnavailable
+	}
+	atespace, name, err := s.validateActorRef(atespace, name)
+	if err != nil {
+		return protocol.ActionResponse{}, err
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = protocol.SuspendAsync
+	}
+	if mode != protocol.SuspendAsync && mode != protocol.SuspendSync {
+		return protocol.ActionResponse{}, fmt.Errorf("%w: invalid suspend mode %q", ErrInvalidInput, mode)
+	}
+
+	actor, err := s.ate.SuspendActor(ctx, atespace, name, mode)
+	if err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("bridge: suspend actor: %w", err)
+	}
+	sid, _ := strings.CutPrefix(name, "session-")
+	return protocol.ActionResponse{
+		SessionID: sid,
+		Actor:     actor,
+		Message:   fmt.Sprintf("suspend requested (%s)", mode),
+	}, nil
+}
+
+// RevertActorByRef reverts a crashed Substrate actor in an allowlisted atespace.
+func (s *Service) RevertActorByRef(ctx context.Context, atespace, name string) (protocol.ActionResponse, error) {
+	if s.ate == nil {
+		return protocol.ActionResponse{}, ErrAteUnavailable
+	}
+	atespace, name, err := s.validateActorRef(atespace, name)
+	if err != nil {
+		return protocol.ActionResponse{}, err
+	}
+
+	actor, err := s.ate.RevertActor(ctx, atespace, name)
+	if err != nil {
+		return protocol.ActionResponse{}, fmt.Errorf("bridge: revert actor: %w", err)
+	}
+	sid, _ := strings.CutPrefix(name, "session-")
+	return protocol.ActionResponse{
+		SessionID: sid,
+		Actor:     actor,
+		Message:   "actor revert requested",
+	}, nil
+}
+
+func (s *Service) validateActorRef(atespace, name string) (string, string, error) {
+	atespace = strings.TrimSpace(atespace)
+	name = strings.TrimSpace(name)
+	if err := protocol.ValidateSessionID(atespace); err != nil {
+		return "", "", fmt.Errorf("%w: invalid atespace %q", ErrInvalidInput, atespace)
+	}
+	if err := protocol.ValidateSessionID(name); err != nil {
+		return "", "", fmt.Errorf("%w: invalid actor name %q", ErrInvalidInput, name)
+	}
+	if !s.cfg.AtespaceAllowed(atespace) {
+		return "", "", fmt.Errorf("%w: atespace %s", ErrAgentNotAllowed, atespace)
+	}
+	return atespace, name, nil
+}
+
+func actorStateRank(state string) int {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "CRASHED":
+		return 0
+	case "RUNNING":
+		return 1
+	case "RESUMING", "REVERTING", "SUSPENDING":
+		return 2
+	case "SUSPENDED":
+		return 3
+	case "DELETING":
+		return 4
+	default:
+		return 5
+	}
 }
 
 func (s *Service) getAllowedSession(ctx context.Context, sessionID string) (*kagent.Session, protocol.AgentDescriptor, error) {

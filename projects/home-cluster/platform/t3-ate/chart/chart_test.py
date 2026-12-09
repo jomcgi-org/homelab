@@ -230,6 +230,17 @@ def test_configmap_renders_deploy_agent_allowlist() -> None:
         assert agent["id"] == f"{agent['namespace']}/{agent['name']}"
         assert agent["atespace"] == agent["namespace"]
         assert agent["displayName"]
+    codex = next(
+        a for a in cfg["agents"] if a["id"] == "factory-r-homelab/homelab-codex"
+    )
+    assert "github.com/jomcgi-org/homelab" in codex["repoPatterns"]
+    assert cfg["monitorAtespaces"] == []
+
+    extra = _render("monitorAtespaces[0]=factory-extra")
+    extra_cfg = json.loads(
+        _one(extra, "ConfigMap", "t3-ate-bridge")["data"]["config.json"]
+    )
+    assert extra_cfg["monitorAtespaces"] == ["factory-extra"]
 
 
 def test_ghcr_pull_secret_and_admission_allowlist() -> None:

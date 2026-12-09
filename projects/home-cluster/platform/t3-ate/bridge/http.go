@@ -45,8 +45,15 @@ func registerHealthRoutes(mux *http.ServeMux) {
 	})
 }
 
-// Handler builds the full bridge HTTP/SSE API handler over svc.
+// Handler builds the full bridge HTTP/SSE API handler over svc without
+// additional HTTP authentication (for local Unix-socket deployments).
 func Handler(svc *Service) http.Handler {
+	return HandlerWithAuth(svc, nil)
+}
+
+// HandlerWithAuth builds the full bridge HTTP/SSE API handler over svc,
+// wrapping all non-health routes with auth when non-nil.
+func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 	mux := http.NewServeMux()
 	registerHealthRoutes(mux)
 
@@ -236,7 +243,49 @@ func Handler(svc *Service) http.Handler {
 		writeJSON(w, http.StatusOK, resp)
 	})
 
-	return mux
+	mux.HandleFunc("GET /v1/actors", func(w http.ResponseWriter, r *http.Request) {
+		atespace := r.URL.Query().Get("atespace")
+		resp, err := svc.ListActors(r.Context(), atespace)
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("GET /v1/actors/{atespace}/{name}", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := svc.GetActorDetail(r.Context(), r.PathValue("atespace"), r.PathValue("name"))
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/actors/{atespace}/{name}/suspend", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.SuspendRequest
+		if err := decodeJSONBody(w, r, maxControlBodyBytes, true, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		resp, err := svc.SuspendActorByRef(r.Context(), r.PathValue("atespace"), r.PathValue("name"), req.Mode)
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/actors/{atespace}/{name}/revert", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := svc.RevertActorByRef(r.Context(), r.PathValue("atespace"), r.PathValue("name"))
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	return AuthMiddleware(auth, svc.logger, mux)
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, limit int64, allowEmpty bool, out any) error {

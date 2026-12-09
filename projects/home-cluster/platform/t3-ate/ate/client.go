@@ -115,6 +115,40 @@ func (c *Client) GetActor(ctx context.Context, atespace, name string) (*protocol
 	return info, nil
 }
 
+const (
+	listActorsPageSize = 100
+	listActorsMaxPages = 100
+)
+
+// ListActors lists all Substrate actors in atespace, paginating up to
+// listActorsMaxPages pages.
+func (c *Client) ListActors(ctx context.Context, atespace string) ([]protocol.ActorInfo, error) {
+	if strings.TrimSpace(atespace) == "" {
+		return nil, errors.New("ate: atespace is required")
+	}
+	ctx, cancel := withDefaultTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	var out []protocol.ActorInfo
+	var pageToken string
+	for page := 0; page < listActorsMaxPages; page++ {
+		resp, err := c.invoke(ctx, methodListActors, encodeListActorsRequest(atespace, listActorsPageSize, pageToken))
+		if err != nil {
+			return nil, err
+		}
+		actors, next, err := decodeListActorsResponse(resp, atespace)
+		if err != nil {
+			return nil, fmt.Errorf("ate: decode list actors response: %w", err)
+		}
+		out = append(out, actors...)
+		if next == "" || next == pageToken {
+			break
+		}
+		pageToken = next
+	}
+	return out, nil
+}
+
 // SuspendActor suspends an actor using the requested durability mode ("async"
 // or "sync"; empty defaults to "async").
 func (c *Client) SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActorInfo, error) {

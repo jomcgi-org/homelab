@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "client.go",
         "commands.go",
+        "git.go",
         "server.go",
         "types.go",
     ],

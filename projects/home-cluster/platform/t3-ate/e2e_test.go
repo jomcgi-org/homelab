@@ -340,6 +340,23 @@ func startFakeAteServer(t *testing.T) (*ate.Client, func()) {
 					return &resp, nil
 				},
 			},
+			{
+				MethodName: "ListActors",
+				Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+					var req ate.RawMessage
+					if err := dec(&req); err != nil {
+						return nil, err
+					}
+					mu.Lock()
+					st := state
+					mu.Unlock()
+					var listResp []byte
+					listResp = protowire.AppendTag(listResp, 1, protowire.BytesType)
+					listResp = protowire.AppendBytes(listResp, encodeActor("discord-explorer", "session-sess-1", st))
+					resp := ate.RawMessage(listResp)
+					return &resp, nil
+				},
+			},
 		},
 	}, new(any))
 
@@ -598,6 +615,34 @@ func TestEndToEndACPToBridgeOverUnixSocket(t *testing.T) {
 	}
 	if !strings.Contains(suspendOut.String(), "SUSPENDED") {
 		t.Fatalf("/ate-suspend output missing SUSPENDED:\n%s", suspendOut.String())
+	}
+
+	// 6. /ate-factory -> queries real ate.Client ListActors gRPC and lists session-sess-1 as SUSPENDED
+	send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      6,
+		"method":  "session/prompt",
+		"params": map[string]any{
+			"sessionId": sessionID,
+			"prompt":    []map[string]any{{"type": "text", "text": "/ate-factory"}},
+		},
+	})
+	resp, notes = readUntilResponse(6)
+	if resp["error"] != nil {
+		t.Fatalf("/ate-factory error: %v", resp["error"])
+	}
+	var factoryOut strings.Builder
+	for _, n := range notes {
+		if n["method"] != "session/update" {
+			continue
+		}
+		upd := n["params"].(map[string]any)["update"].(map[string]any)
+		if upd["sessionUpdate"] == "agent_message_chunk" {
+			factoryOut.WriteString(upd["content"].(map[string]any)["text"].(string))
+		}
+	}
+	if !strings.Contains(factoryOut.String(), "session-sess-1") || !strings.Contains(factoryOut.String(), "SUSPENDED") {
+		t.Fatalf("/ate-factory output missing expected actor details:\n%s", factoryOut.String())
 	}
 
 	_ = inW.Close()
