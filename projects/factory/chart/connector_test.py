@@ -1186,8 +1186,14 @@ def test_fix_verdicts_read_one_argo_application() -> None:
     assert binding["roleRef"]["name"] == "factory-connector-fix-verdicts"
 
 
-def test_fix_verdicts_off_renders_nothing() -> None:
-    docs = _render(["connector.fixVerdicts.enabled=false"])
+def test_rollout_readers_off_render_no_role() -> None:
+    docs = _render(
+        [
+            "connector.fixVerdicts.enabled=false",
+            "repositories[0].guardedPush=false",
+            "repositories[0].harnessImage=",
+        ]
+    )
     assert "fixVerdicts" not in _config(docs)
     assert not [
         d for d in docs if d["metadata"]["name"] == "factory-connector-fix-verdicts"
@@ -1557,3 +1563,31 @@ def test_github_state_wakeups(enabled: bool) -> None:
     ]
     env = {e["name"]: e.get("value") for e in container["env"]}
     assert (env.get("FACTORY_CONNECTOR_GITHUB_WAKEUPS") == "true") == enabled
+
+
+def test_guarded_probe_uses_shared_agent_and_policy_without_fix_verdicts():
+    docs = _render(["connector.fixVerdicts.enabled=false"])
+    pod = _in(docs, "Deployment", _NS, "factory-connector")["spec"]["template"]["spec"]
+    env = {
+        e["name"]: e.get("value") for c in pod["containers"] for e in c.get("env", [])
+    }
+    namespace = "factory-r-homelab"
+    _in(docs, "Agent", namespace, env["FACTORY_GUARDED_CODER"])
+    policy = _in(docs, "EgressPolicy", namespace, "github-git")
+    assert env["FACTORY_GUARD_ORIGIN"] in [
+        d["origin"] for d in policy["spec"]["destinations"] if "authentication" in d
+    ]
+    role = _in(
+        docs,
+        "Role",
+        env["FACTORY_GUARD_ARGO_NAMESPACE"],
+        "factory-connector-fix-verdicts",
+    )
+    assert role["rules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["applications"],
+            "resourceNames": [env["FACTORY_GUARD_ARGO_APPLICATION"]],
+            "verbs": ["get"],
+        }
+    ]

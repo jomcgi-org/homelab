@@ -1,3 +1,4 @@
+{{- define "factory.pushGuardOrigin" -}}https://factory-push-guard.{{ .namespace }}.svc.{{ .clusterDomain }}{{- end -}}
 {{- /* invariant: FACT-1 */ -}}
 {{- /* invariant: FACT-2 */ -}}
 {{- define "factory.liveObserveReads" -}}
@@ -31,7 +32,7 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- if and $guard (or (not $.Values.pushGuard.enabled) (ne $ns "factory-r-homelab") (ne $r.owner "jomcgi-org") (ne $r.repo "homelab")) }}
 {{- fail "guarded homelab pushes require the private receiver in factory-r-homelab" }}
 {{- end }}
-{{- $receiver := printf "https://factory-push-guard.%s.svc.cluster.local" $ns }}
+{{- $receiver := include "factory.pushGuardOrigin" (dict "namespace" $ns "clusterDomain" $.Values.clusterDomain) }}
 {{- $gitOrigin := ternary $receiver "https://github.com" (not (empty $guard)) }}
 {{- $servers := list }}
 {{- $cutover := and (not (empty $r.memory)) (eq $r.name "homelab") (eq $r.memory.secret "hindsight-mcp") }}

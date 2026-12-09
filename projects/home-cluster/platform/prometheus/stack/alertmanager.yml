@@ -13,6 +13,9 @@ route:
     - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
       receiver: relay-no-resolved
       group_by: ["..."]
+    - matchers: ['alertname="FactoryGuardedPushProbeFailed"']
+      receiver: relay
+      group_wait: 0s
     - matchers: ['alertname="FactoryConnectorStalled"']
       receiver: relay-no-resolved
       group_wait: 0s

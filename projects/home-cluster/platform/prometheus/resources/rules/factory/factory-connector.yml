@@ -1,6 +1,16 @@
 groups:
   - name: factory-connector
     rules:
+      - alert: FactoryGuardedPushProbeFailed
+        expr: factory_guarded_push_probe_failed == 1
+        labels:
+          severity: critical
+        annotations:
+          graph: "max(factory_guarded_push_probe_failed)"
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed"
+          summary: "Shared homelab coder guarded push verification failed"
+          action: "Inspect the connector guarded push probe log and the gateway and receiver rollouts."
       # The breaker closes and opens again within minutes while a planner
       # schedule keeps failing (2026-12-02: 6 alerts in 11 h for one
       # schedule). A close shorter than 15 min keeps the same alert.

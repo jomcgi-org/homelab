@@ -6,6 +6,7 @@ go_library(
         "argo_release.go",
         "atedb.go",
         "auto_attest.go",
+        "guard_probe.go",
         "heal.go",
         "intsec_audit.go",
         "intsec_triage.go",

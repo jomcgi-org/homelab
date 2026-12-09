@@ -385,6 +385,18 @@ spec:
             {{- end }}
             - name: FACTORY_CONNECTOR_ITSAPLAN_URL
               value: {{ include "factory.itsaplanInternalURL" . | quote }}
+            {{- range .Values.repositories }}
+            {{- if .guardedPush }}
+            - name: FACTORY_GUARD_ARGO_NAMESPACE
+              value: {{ $.Values.connector.fixVerdicts.argoNamespace | quote }}
+            - name: FACTORY_GUARD_ARGO_APPLICATION
+              value: {{ $.Values.connector.fixVerdicts.argoApplication | quote }}
+            - name: FACTORY_GUARD_ORIGIN
+              value: {{ include "factory.pushGuardOrigin" (dict "namespace" .namespace "clusterDomain" $.Values.clusterDomain) | quote }}
+            - name: FACTORY_GUARDED_CODER
+              value: {{ include "factory.bindingAgentName" . | quote }}
+            {{- end }}
+            {{- end }}
             - name: FACTORY_CONNECTOR_KAGENT_URL
               value: {{ printf "http://%s" (include "factory.kagentControllerAddress" .) | quote }}
             - name: FACTORY_CONNECTOR_KAGENT_GRPC
@@ -638,7 +650,9 @@ spec:
 {{- end }}
 {{- end }}
 {{- $fv := .Values.connector.fixVerdicts | default dict }}
-{{- if and .Values.connector.enabled $fv.enabled }}
+{{- $guarded := false }}
+{{- range .Values.repositories }}{{- if .guardedPush }}{{- $guarded = true }}{{- end }}{{- end }}
+{{- if and .Values.connector.enabled (or $fv.enabled $guarded) }}
 ---
 # HOME-1522: the connector reads one Argo CD Application, the factory's own,
 # to verify a delivery-metrics fix's rollout. get on that name only.
