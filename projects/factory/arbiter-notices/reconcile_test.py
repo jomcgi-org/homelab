@@ -1,4 +1,5 @@
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -324,7 +325,7 @@ def test_activation_requires_matching_reviewer_policy(field, value):
 def test_recover_revert_bounds_full_page(monkeypatch, match):
     monkeypatch.setenv("REVERT_LOGIN", "worker")
     services = worker.Services()
-    pr = {"number": 1, "merge_commit_sha": "abc", "base": {"ref": "main"}}
+    pr = {"number": 1, "merge_commit_sha": "abc", "base": {"ref": "release/next"}}
     candidate = {
         "user": {"login": "worker"},
         "head": {"repo": {"full_name": worker.REPO}},
@@ -342,6 +343,15 @@ def test_recover_revert_bounds_full_page(monkeypatch, match):
         with pytest.raises(RuntimeError, match="unconfirmed revert submission"):
             services.recover_revert(pr)
     services.github.assert_called_once()
+    request = urlsplit(services.github.call_args.args[0])
+    assert request.path == f"/repos/{worker.REPO}/pulls"
+    assert parse_qs(request.query) == {
+        "base": ["release/next"],
+        "state": ["all"],
+        "per_page": ["100"],
+        "sort": ["created"],
+        "direction": ["desc"],
+    }
 
 
 @pytest.mark.parametrize(

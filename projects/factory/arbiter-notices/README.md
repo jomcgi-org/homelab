@@ -39,7 +39,18 @@ serializes timer runs and retains its private state directory between runs.
 
 Set `REVERT_LOGIN` to the GitHub login that issues revert PRs. After an
 ambiguous submission, the next poll looks for that author's revert of the
-exact merge among the newest 100 PRs targeting the same base branch. An older
-revert requires manual confirmation. If GitHub rejected it, resolve the rejection, verify no PR
-exists and reset `revert_sent` to zero for that decision in the journal
-before retrying. Discord delivery is at least once across process crashes.
+exact merge among the newest 100 PRs targeting the same base branch.
+
+For an older revert, stop the timer and wait for the service to finish. Verify
+the candidate PR's author is `REVERT_LOGIN`, its head repository is
+`jomcgi-org/homelab`, and its base branch matches the original PR. Check that
+the entire body matches `Services.revert_body` for the original PR number and
+merge SHA. In the private journal, select the decision by its key and confirm
+its original PR and head. For that row only, with `revert_sent=1`, `closed=0`
+and `revert_pr IS NULL`, set `revert_pr` to the verified candidate number and
+`closed` to 1. Read back both fields and verify `revert_sent` is still 1 before
+restarting the timer.
+
+If GitHub rejected the submission, resolve the rejection, verify no revert PR
+exists and reset `revert_sent` to zero for that decision before retrying.
+Discord delivery is at least once across process crashes.
