@@ -103,6 +103,7 @@ py_test(
     args = ["$(rootpath package_test.py)"],
     data = [
         "testdata/activation.rendered.txt",
+        "values-homelab.yaml",
         ":chart",
         ":chart.package",
         "//:README.md",
@@ -114,6 +115,7 @@ py_test(
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HOMELAB_VALUES": "$(rootpath values-homelab.yaml)",
         "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },

@@ -74,11 +74,26 @@ def test_readme_model_choice_matches_homelab_roles() -> None:
     )
     agents = yaml.safe_load(_DEPLOY.read_text())["agents"]
     planner = agents["planner"]
-    assert f"reviewer on `{agents['reviewer']['model']}`" in row
-    assert (
-        f"scheduled planner on {planner['harness'].title()} with `{planner['model']}`"
-        in row
+    source = "projects/factory/chart/values-homelab.yaml"
+    lines = (
+        Path(os.environ.get("HOMELAB_VALUES", _CHART / "values-homelab.yaml"))
+        .read_text()
+        .splitlines()
     )
+    labels = {
+        "reviewer": f"reviewer on `{agents['reviewer']['model']}`",
+        "planner": f"scheduled planner on {planner['harness'].title()} with `{planner['model']}`",
+    }
+    for role, label in labels.items():
+        link = re.escape(f"[{label}]({source}#L")
+        match = re.search(link + r"(\d+)-L(\d+)\)", row)
+        assert match, f"missing {role} settings link"
+        start, end = map(int, match.groups())
+        assert 1 <= start <= end <= len(lines)
+        snippet = yaml.safe_load("\n".join(lines[start - 1 : end]))[role]
+        assert snippet["model"] == agents[role]["model"]
+        if role == "planner":
+            assert snippet["harness"] == planner["harness"]
 
 
 def _render(chart: Path, values: Path, *overrides: str) -> str:
