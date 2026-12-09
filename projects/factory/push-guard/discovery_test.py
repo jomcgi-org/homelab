@@ -358,3 +358,39 @@ def test_stage_discovery_emits_only_isolated_resources():
         {"name": "tools"},
     ]
     assert policy["spec"] == shared[2]["spec"]
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_canary_checks_github_after_successful_delete(tmp_path, retained):
+    git = tmp_path / "git"
+    git.write_text(
+        """#!/bin/sh
+case "$1 $2" in
+'remote get-url')
+    if [ "$3" = --push ]; then echo https://receiver.example/jomcgi-org/homelab.git
+    else echo https://github.com/jomcgi-org/homelab.git; fi ;;
+'-c user.name=canary') echo test-tip ;;
+'ls-remote --exit-code') printf 'test-tip\\t%s\\n' "$5" ;;
+'ls-remote --refs')
+    test -f "$DELETE_MARKER" || exit 3
+    if [ "$RETAINED" = yes ]; then printf 'test-tip\\t%s\\n' "$4"; fi ;;
+'push --force-with-lease='*) case "$4" in :*) touch "$DELETE_MARKER";; esac ;;
+esac
+"""
+    )
+    git.chmod(0o755)
+    result = subprocess.run(
+        ["bash", Path(__file__).with_name("canary.sh"), "https://receiver.example"],
+        env=dict(
+            os.environ,
+            PATH=f"{tmp_path}:{os.environ['PATH']}",
+            RETAINED="yes" if retained else "no",
+            DELETE_MARKER=str(tmp_path / "deleted"),
+            FACTORY_PUSH_PROBE_ID="",
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert (tmp_path / "deleted").exists(), result.stderr
+    assert result.returncode == int(retained)
+    assert ("Verified guarded push" in result.stdout) == (not retained)

@@ -17,12 +17,34 @@ cd "$tmp"
 git remote add origin "$repo"
 [[ $(git remote get-url --push origin) == "$receiver" ]]
 [[ $(git remote get-url origin) == "$repo" ]]
-git fetch -q --depth=1 origin refs/heads/main
-ref=refs/heads/factory/canary-$(cat /proc/sys/kernel/random/uuid)
+parent=${FACTORY_PUSH_PARENT:-refs/heads/main}
+if [[ -n ${FACTORY_PUSH_PARENT:-} ]]; then
+	[[ $parent =~ ^[0-9a-f]{40}$ ]]
+fi
+git fetch -q --depth=1 origin "$parent"
+probe_id=${FACTORY_PUSH_PROBE_ID:-$(cat /proc/sys/kernel/random/uuid)}
+[[ $probe_id =~ ^[a-f0-9-]{32,36}$ ]]
+ref=refs/heads/factory/canary-$probe_id
+message="test(factory): verify guarded push"
+if [[ -n ${FACTORY_PUSH_PARENT:-} ]]; then
+	message+=" $probe_id"
+	export GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000"
+	export GIT_AUTHOR_NAME=canary GIT_COMMITTER_NAME=canary GIT_AUTHOR_EMAIL=canary@localhost GIT_COMMITTER_EMAIL=canary@localhost
+fi
 tip=$(git -c user.name=canary -c user.email=canary@localhost commit-tree \
-	'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "test(factory): verify guarded push")
+	'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "$message")
 git push --force-with-lease="$ref:" origin "$tip:$ref"
 observed=$(git ls-remote --exit-code --refs origin "$ref")
 [[ $observed == "$tip"$'\t'"$ref" ]]
+# Allow the connector to independently observe this exact ref before cleanup.
+if [[ -n ${FACTORY_PUSH_PROBE_ID:-} ]]; then
+	sleep 45
+fi
 git push --force-with-lease="$ref:$tip" origin ":$ref"
+# A successful lookup with empty output confirms deletion on the read path.
+remaining=$(git ls-remote --refs origin "$ref")
+if [[ -n $remaining ]]; then
+	echo "Temporary ref $ref still exists on GitHub after deletion" >&2
+	exit 1
+fi
 echo "Verified guarded push of $tip to $ref on GitHub"

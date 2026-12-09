@@ -338,3 +338,29 @@ func TestSessionRefusalBackoffAndBudget(t *testing.T) {
 		t.Fatalf("refusals after success = %v", got)
 	}
 }
+
+func TestGuardSessionSweepRetriesUntilConfirmed(t *testing.T) {
+	v := newDeliveryEnv(t)
+	seed := v.delivered()
+	const id = "guard-session"
+	v.kg.mu.Lock()
+	session := *v.kg.sessions[seed]
+	session.ID = id
+	v.kg.sessions[id] = &session
+	v.kg.deleteErr = []error{errors.New("active turn")}
+	v.kg.mu.Unlock()
+	if err := v.e.TrackGuardSession(v.ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	// Refusal, deletion in progress, then confirmed absent.
+	for _, want := range []int{1, 1, 0} {
+		if _, err := v.st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now()"); err != nil {
+			t.Fatal(err)
+		}
+		v.sweep()
+		var got int
+		if err := v.st.DB.QueryRow("SELECT count(*) FROM factory_private.guard_probe_cleanup WHERE session_id=$1", id).Scan(&got); err != nil || got != want {
+			t.Fatalf("pending=%d want %d, err=%v", got, want, err)
+		}
+	}
+}
