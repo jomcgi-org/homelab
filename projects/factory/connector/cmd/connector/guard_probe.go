@@ -111,7 +111,10 @@ func confirmGuardDeletion(ctx context.Context, sessions guardSessions, id string
 	}
 }
 
-func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, track func(context.Context, string, kagent.AgentRef, string, bool) error, setRef func(context.Context, string, string, string) error, begin func(context.Context, string) error, failed prometheus.Gauge) (result error) {
+func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessions guardSessions, tasks guardTasks, gh guardGitHub, checkCleanup func(context.Context) error, track func(context.Context, string, kagent.AgentRef, string, bool) error, setRef func(context.Context, string, string, string) error, begin func(context.Context, string) error, failed prometheus.Gauge) (result error) {
+	if err := checkCleanup(ctx); err != nil {
+		return err
+	}
 	if !probeSHA.MatchString(revision) {
 		return errors.New("invalid values revision")
 	}

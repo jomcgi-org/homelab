@@ -296,7 +296,7 @@ func (e *Engine) TrackGuardSession(ctx context.Context, request string, agent ka
 		if pending {
 			_, err = tx.ExecContext(ctx, `INSERT INTO factory_private.guard_probe_cleanup(request_id,caller,namespace,agent,session_id,retry_at)
  VALUES ($1,$2,$3,$4,$5,now()+interval '13 minutes')
- ON CONFLICT(request_id) DO UPDATE SET session_id=EXCLUDED.session_id WHERE guard_probe_cleanup.caller=EXCLUDED.caller`, request, identity.Key(), agent.Namespace, agent.Name, id)
+ ON CONFLICT(request_id) DO UPDATE SET retirement_evidence=NULL,session_id=EXCLUDED.session_id WHERE guard_probe_cleanup.caller=EXCLUDED.caller`, request, identity.Key(), agent.Namespace, agent.Name, id)
 		} else {
 			_, err = tx.ExecContext(ctx, "DELETE FROM factory_private.guard_probe_cleanup WHERE request_id=$1 AND caller=$2", request, identity.Key())
 		}
@@ -313,7 +313,7 @@ func (e *Engine) SetGuardRef(ctx context.Context, request, revision, expected st
 	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var key string
-		return tx.QueryRowContext(ctx, "UPDATE factory_private.guard_probe_cleanup SET revision=COALESCE(NULLIF($3,''),revision),expected_tip=$4 WHERE request_id=$1 AND caller=$2 RETURNING request_id", request, identity.Key(), revision, expected).Scan(&key)
+		return tx.QueryRowContext(ctx, "UPDATE factory_private.guard_probe_cleanup SET retirement_evidence=NULL,revision=COALESCE(NULLIF($3,''),revision),expected_tip=$4 WHERE request_id=$1 AND caller=$2 RETURNING request_id", request, identity.Key(), revision, expected).Scan(&key)
 	})
 }
 
@@ -327,12 +327,17 @@ type GuardProgress struct {
 	Retry, Done bool
 }
 
-// All rollouts share one failure gauge. Every outstanding cleanup row,
-// including a create with no response yet, must drain before another probe.
+// All rollouts share one failure gauge. A caller must drain its own rows.
+// A retired caller can also be reconciled by an operator with independent
+// evidence of ref and session absence (push-guard/README.md).
 func (e *Engine) CheckGuardCleanup(ctx context.Context) error {
+	ctx, identity, err := e.cfg.Caller.Pin(ctx)
+	if err != nil || !identity.Valid() {
+		return callerUncertain(err)
+	}
 	return e.w.Tx(ctx, func(tx *sql.Tx) error {
 		var pending bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM factory_private.guard_probe_cleanup)").Scan(&pending); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM factory_private.guard_probe_cleanup WHERE retirement_evidence IS NULL OR caller=$1)", identity.Key()).Scan(&pending); err != nil {
 			return err
 		}
 		if pending {
@@ -347,7 +352,7 @@ func (e *Engine) retryGuardSessionCleanup(ctx context.Context, caller string, bu
 	var attempt int
 	var agent kagent.AgentRef
 	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET retry_at=now()+interval '3 minutes' WHERE request_id=(SELECT request_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING request_id,namespace,agent,session_id,revision,expected_tip,cleanup_attempt,task_id`, caller).Scan(&request, &agent.Namespace, &agent.Name, &id, &revision, &expected, &attempt, &taskID)
+		return tx.QueryRowContext(ctx, `UPDATE factory_private.guard_probe_cleanup SET retirement_evidence=NULL,retry_at=now()+interval '3 minutes' WHERE request_id=(SELECT request_id FROM factory_private.guard_probe_cleanup WHERE caller=$1 AND retry_at<=now() ORDER BY retry_at LIMIT 1) RETURNING request_id,namespace,agent,session_id,revision,expected_tip,cleanup_attempt,task_id`, caller).Scan(&request, &agent.Namespace, &agent.Name, &id, &revision, &expected, &attempt, &taskID)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

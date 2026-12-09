@@ -8,5 +8,6 @@ CREATE TABLE factory_private.guard_probe_cleanup (
     expected_tip text NOT NULL DEFAULT '',
     task_id text NOT NULL DEFAULT '',
     cleanup_attempt integer NOT NULL DEFAULT 1,
+    retirement_evidence text CHECK (btrim(retirement_evidence) <> ''),
     retry_at timestamptz NOT NULL
 );
