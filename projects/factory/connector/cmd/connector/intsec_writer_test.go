@@ -43,6 +43,7 @@ func (m *versionedWriterMap) Update(_ context.Context, next *v1.ConfigMap, _ met
 type reminderSession struct {
 	intsecaudit.Tasks
 	sends          int
+	polls          int
 	refuseReminder bool
 	onReminder     func(string)
 }
@@ -70,7 +71,8 @@ func (s *reminderSession) Send(_ context.Context, _ kagent.AgentRef, msg kagent.
 	return &kagent.Task{ID: "task"}, nil
 }
 
-func (*reminderSession) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
+func (s *reminderSession) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
+	s.polls++
 	return &kagent.Task{Status: kagent.TaskStatus{State: kagent.StateCompleted}}, nil
 }
 
@@ -129,7 +131,7 @@ func TestCompetingWriterFencesReminderResend(t *testing.T) {
 	}
 }
 
-func TestReminderReleaseConflictStopsRun(t *testing.T) {
+func TestReminderReleaseConflict(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		refused bool
@@ -153,8 +155,12 @@ func TestReminderReleaseConflictStopsRun(t *testing.T) {
 			}}
 			run := intsecaudit.SessionRun{Sessions: session, Tasks: session, Kind: "audit", RunID: "first", Log: slog.Default(), Now: time.Now, Deadline: time.Now().Add(time.Minute), Poll: time.Millisecond, Followup: func(string) string { return "reminder" }, RecordAttempt: reserve}
 			_, failure := run.Run(ctx, "prompt")
-			if failure != "the reminder reservation could not be released" || session.sends != 2 || maps.current.Data["reserved"] != "true" || maps.current.Data["messageID"] != sentID {
-				t.Fatalf("failure %q, sends %d, conflicts %d, record %v", failure, session.sends, maps.conflicts, maps.current.Data)
+			wantFailure, wantPolls := "", 2
+			if tc.refused {
+				wantFailure, wantPolls = "the reminder reservation could not be released", 1
+			}
+			if failure != wantFailure || session.polls != wantPolls || session.sends != 2 || maps.current.Data["reserved"] != "true" || maps.current.Data["messageID"] != sentID {
+				t.Fatalf("failure %q, polls %d, sends %d, conflicts %d, record %v", failure, session.polls, session.sends, maps.conflicts, maps.current.Data)
 			}
 		})
 	}
