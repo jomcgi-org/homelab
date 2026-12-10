@@ -24,8 +24,8 @@ const (
 
 // RunPayload is the JSON body sent to code-runner's POST /run endpoint.
 type RunPayload struct {
-	Script    string   `json:"script"`
-	Endpoints []string `json:"endpoints"`
+	Script    string        `json:"script"`
+	Endpoints []RunEndpoint `json:"endpoints"`
 }
 
 // Router sends a script execution payload to a single-use code-runner child

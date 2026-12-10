@@ -32,9 +32,11 @@ async function run({ script, endpoints = [] }) {
   const clients = [];
   try {
     for (const endpoint of endpoints) {
+      const { url, tools_allowlist: allowed } =
+        typeof endpoint === "string" ? { url: endpoint } : endpoint;
       const client = new Client({ name: "fork-code-runner", version: "1" });
       await client.connect(
-        new StreamableHTTPClientTransport(new URL(endpoint), {
+        new StreamableHTTPClientTransport(new URL(url), {
           requestInit: { headers: { authorization: placeholderAuth } },
         }),
       );
@@ -43,6 +45,7 @@ async function run({ script, endpoints = [] }) {
       do {
         const page = await client.listTools({ cursor });
         for (const descriptor of page.tools) {
+          if (allowed && !allowed.includes(descriptor.name)) continue;
           if (
             descriptor.name in Object.prototype ||
             tools.some((t) => t.name === descriptor.name)

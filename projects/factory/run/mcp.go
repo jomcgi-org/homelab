@@ -503,7 +503,7 @@ func (h *Handler) handleRun(ctx context.Context, id actorjwt.Identity, rawJWT st
 
 	output, err := h.Router.Run(runCtx, target, RunPayload{
 		Script:    args.Script,
-		Endpoints: policy.EndpointURLs(),
+		Endpoints: policy.RunEndpoints(),
 	})
 	if err != nil {
 		var re *RouterError

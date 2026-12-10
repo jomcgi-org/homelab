@@ -105,11 +105,15 @@ type CallerPolicy struct {
 	Endpoints []Endpoint `yaml:"endpoints" json:"endpoints"`
 }
 
-// EndpointURLs returns the configured endpoint URLs in deterministic order.
-func (p *CallerPolicy) EndpointURLs() []string {
-	out := make([]string, 0, len(p.Endpoints))
+type RunEndpoint struct {
+	URL            string   `json:"url"`
+	ToolsAllowlist []string `json:"tools_allowlist,omitempty"`
+}
+
+func (p *CallerPolicy) RunEndpoints() []RunEndpoint {
+	out := make([]RunEndpoint, 0, len(p.Endpoints))
 	for _, ep := range p.Endpoints {
-		out = append(out, ep.URL)
+		out = append(out, RunEndpoint{URL: ep.URL, ToolsAllowlist: ep.ToolsAllowlist})
 	}
 	return out
 }
