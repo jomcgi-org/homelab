@@ -23,6 +23,7 @@ _IMAGES = {
     "connector": "image",
     "discord": "hermesImage",
     "discordRender": "image",
+    "factoryRun": "image",
     "githubReceiver": "image",
     "itsaplan": "webImage",
     "reviewer": "image",
