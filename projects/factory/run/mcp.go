@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -599,7 +600,18 @@ func (h *Handler) handleCall(ctx context.Context, id actorjwt.Identity, rawJWT s
 	}
 
 	ep := matched[0]
-	res, err := h.mcpClient().CallTool(callCtx, ep, rawJWT, args.Tool, args.Args)
+	var (
+		res *CallResult
+		err error
+	)
+	if ep.Auth == AuthForwardBearer && h.Actors != nil && h.Router != nil {
+		// Actor-JWT-authenticated upstreams expect their own audience, which
+		// Substrate's egress gateway mints for a parent-bound fork child via
+		// HOME-925 (not factory-run's incoming caller JWT).
+		res, err = h.callViaForkChild(callCtx, id, rawJWT, runID, ep, args.Tool, args.Args)
+	} else {
+		res, err = h.mcpClient().CallTool(callCtx, ep, rawJWT, args.Tool, args.Args)
+	}
 	dur := h.now().Sub(start)
 	if err != nil {
 		span.SetAttributes(attribute.String("run.outcome", "upstream_error"))
@@ -659,6 +671,54 @@ func (h *Handler) handleCall(ctx context.Context, id actorjwt.Identity, rawJWT s
 		out["structuredContent"] = res.StructuredContent
 	}
 	return out
+}
+
+func (h *Handler) callViaForkChild(ctx context.Context, id actorjwt.Identity, rawJWT, runID string, ep Endpoint, tool string, toolArgs json.RawMessage) (*CallResult, error) {
+	toolJSON, err := json.Marshal(tool)
+	if err != nil {
+		return nil, fmt.Errorf("encode tool name: %w", err)
+	}
+	script := fmt.Sprintf("const res = await codemode[%s](%s); print(JSON.stringify(res));", toolJSON, string(toolArgs))
+	childName := childActorName(h.PodPrefix, runID)
+	target := h.codeRunnerAtespace() + "/" + childName
+
+	if h.Metrics != nil {
+		h.Metrics.ChildrenActive.Inc()
+		defer h.Metrics.ChildrenActive.Dec()
+	}
+	if err := h.Actors.Create(ctx, childName, id, rawJWT); err != nil {
+		h.recordATEError("create")
+		return nil, fmt.Errorf("create fork child: %w", err)
+	}
+	defer func() {
+		delCtx, delCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer delCancel()
+		if err := h.Actors.Delete(delCtx, childName); err != nil && !errors.Is(err, ErrActorNotFound) {
+			h.recordATEError("delete")
+			h.log().Warn("delete fork child failed", "run_id", runID, "child", childName, "err", err)
+		}
+	}()
+	if err := h.Actors.Resume(ctx, childName); err != nil {
+		h.recordATEError("resume")
+		return nil, fmt.Errorf("resume fork child: %w", err)
+	}
+	output, err := h.Router.Run(ctx, target, RunPayload{
+		Script: script,
+		Endpoints: []RunEndpoint{{
+			URL:            ep.URL,
+			ToolsAllowlist: []string{tool},
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var res CallResult
+	if err := json.Unmarshal([]byte(strings.TrimSpace(output)), &res); err != nil {
+		return &CallResult{
+			Content: []ContentItem{{Type: "text", Text: strings.TrimSpace(output)}},
+		}, nil
+	}
+	return &res, nil
 }
 
 func childActorName(podPrefix, runID string) string {

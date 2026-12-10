@@ -21,14 +21,18 @@ _CODE_RUNNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/"
     "code-runner"
 )
-_CLI_IMAGE = (
+_LEGACY_CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-c75f96feaba2"
     "@sha256:706cedd0fea68dd77abe859c39e07e8890e0e03a75a247829c23d20400dc0b20"
+)
+_CLI_IMAGE = (
+    "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-92de8c14ecc2"
+    "@sha256:9e6fb4c314596aeabc380f5c27bbe3d022f1786fcb7f1bc5c1443b83c2933316"
 )
 _EDITOR = "user:system:serviceaccount:factory:factory-run"
 _TEMPLATE = (_HERE / "template.yaml").read_text()
 _TEMPLATE_JSON = (_HERE / "template.json").read_text()
-_PROVISION_JOB = "code-runner-provision-2"
+_PROVISION_JOB = "code-runner-provision-3"
 
 
 def _load():
@@ -224,10 +228,15 @@ def test_template_checks_pass_and_catch_edits() -> None:
 
 
 @pytest.mark.parametrize(
-    ("job_name", "wave", "prefix"),
-    [("code-runner-provision-1", "2", "legacy-"), (_PROVISION_JOB, "3", "")],
+    ("job_name", "wave", "prefix", "cli_image"),
+    [
+        ("code-runner-provision-1", "2", "legacy-", _LEGACY_CLI_IMAGE),
+        (_PROVISION_JOB, "3", "", _CLI_IMAGE),
+    ],
 )
-def test_job_is_locked_down_and_uses_fork_cli(job_name, wave, prefix) -> None:
+def test_job_is_locked_down_and_uses_fork_cli(
+    job_name, wave, prefix, cli_image
+) -> None:
     job = _one("Job", job_name)
     assert job["metadata"]["namespace"] == "ate-system"
     annotations = job["metadata"]["annotations"]
@@ -247,7 +256,7 @@ def test_job_is_locked_down_and_uses_fork_cli(job_name, wave, prefix) -> None:
     assert sc["readOnlyRootFilesystem"] is True
     assert sc["capabilities"] == {"drop": ["ALL"]}
     volumes = {v["name"]: v for v in pod["volumes"]}
-    assert volumes["cli"]["image"]["reference"] == _CLI_IMAGE
+    assert volumes["cli"]["image"]["reference"] == cli_image
     (token_src,) = volumes["ate-token"]["projected"]["sources"]
     assert token_src["serviceAccountToken"]["audience"] == "api.ate-system.svc"
     config = _one("ConfigMap", volumes["config"]["configMap"]["name"])

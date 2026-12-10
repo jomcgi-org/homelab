@@ -1134,7 +1134,7 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
     ("Job", "ate-system", "code-runner-provision-1"),
-    ("Job", "ate-system", "code-runner-provision-2"),
+    ("Job", "ate-system", "code-runner-provision-3"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1392,15 +1392,16 @@ _KVM_ONLY_GATE_BUILDS = {
     "fork-8aafbf768247",
     "fork-56e886ae2967",
     "fork-c75f96feaba2",
+    "fork-92de8c14ecc2",
 }
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-c75f96feaba2"
+_FORK_TAG = "fork-92de8c14ecc2"
 # The build the completed conformance Job ran with.
 _CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
 _FORK_DIGESTS = {
-    "ateapi": "061cd5fe335a836c6e661fbb1d502cd9d54f8701effa78817bb8201bfafb08e1",
-    "atecontroller": "cc87e12fdd8ddb929c494492638b532039e6e46b34ef78e55994677bfba88da3",
-    "atelet": "7e73634e0457777d7f8dfc1ef8b0061eb4eb9513e07cbc2e4e6ca6f22df6aba0",
+    "ateapi": "396acb3db01945d47441c856c2946c11e4cdad73e39f8cc36a0f47005130adbf",
+    "atecontroller": "2a7f355265d2c4be25d523836ce0064801103ec8e5570eda007cd39e33783c44",
+    "atelet": "37ce313bef2fe4a5397e24d8d4a48913edefeb97de2013a9a584de51d3977367",
 }
 
 
@@ -1455,7 +1456,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
             "workerImage"
         ]
-    provision_job = _one(docs, "Job", "code-runner-provision-2")
+    provision_job = _one(docs, "Job", "code-runner-provision-3")
     (provision_cli,) = [
         v["image"]["reference"]
         for v in provision_job["spec"]["template"]["spec"]["volumes"]
@@ -1482,7 +1483,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
 def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
     docs = _docs()
     # The code-runner template image digest matches the Bazel build output.
-    provision_job = _one(docs, "Job", "code-runner-provision-2")
+    provision_job = _one(docs, "Job", "code-runner-provision-3")
     (cfg_vol,) = [
         v
         for v in provision_job["spec"]["template"]["spec"]["volumes"]

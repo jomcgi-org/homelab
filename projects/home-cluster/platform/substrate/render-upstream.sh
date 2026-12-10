@@ -46,13 +46,13 @@ declare -A CHART_DIGEST=(
 )
 
 FORK_REPO="https://github.com/jomcgi-org/substrate.git"
-FORK_COMMIT="c75f96feaba21380d3736ae1c036b0c33ed666f1"
+FORK_COMMIT="92de8c14ecc2e47159cc8943a36573553b95a6cf"
 FORK_IMAGES="ghcr.io/jomcgi-org/homelab/substrate-fork"
 FORK_TAG="fork-${FORK_COMMIT:0:12}"
 declare -A FORK_DIGEST=(
-	["ateapi"]="sha256:061cd5fe335a836c6e661fbb1d502cd9d54f8701effa78817bb8201bfafb08e1"
-	["atecontroller"]="sha256:cc87e12fdd8ddb929c494492638b532039e6e46b34ef78e55994677bfba88da3"
-	["atelet"]="sha256:7e73634e0457777d7f8dfc1ef8b0061eb4eb9513e07cbc2e4e6ca6f22df6aba0"
+	["ateapi"]="sha256:396acb3db01945d47441c856c2946c11e4cdad73e39f8cc36a0f47005130adbf"
+	["atecontroller"]="sha256:2a7f355265d2c4be25d523836ce0064801103ec8e5570eda007cd39e33783c44"
+	["atelet"]="sha256:37ce313bef2fe4a5397e24d8d4a48913edefeb97de2013a9a584de51d3977367"
 )
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -109,8 +109,8 @@ spec:
   # stays fixed, and it must never scale to zero while the engine tier is on.
   replicas: 1
   # The fork build of ateworker-gvisor, published by
-  # .github/workflows/substrate-fork-images.yml at fork commit c75f96feaba2.
-  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-c75f96feaba2@sha256:b50b1dbf77ca632296d5c0ac1b116eb3e405d9497f48118d90696b880b15c890
+  # .github/workflows/substrate-fork-images.yml at fork commit 92de8c14ecc2.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-92de8c14ecc2@sha256:58a36bb6f9de760abf1f6e392a0564de8d96088a7aa580c52507dcd558697431
   sandboxClasses:
     - name: gvisor
       platform: kvm
