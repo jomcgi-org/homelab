@@ -206,6 +206,26 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --worker-certificate-key-type=ECDSAP384
+  # Fork children with a verified parent_actor inherit only allowlisted MCP
+  # origins from their parent's EgressPolicy plus the code-runner Workers AI
+  # route (HOME-925, fork flags). Non-MCP origins (github.com, model providers,
+  # factory-run itself) are never listed here.
+  - target:
+      kind: Deployment
+      name: ate-api-server
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ate-api-server
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --fork-parent-jwt-audiences=substrate-fork-parent,factory-run
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --fork-allowed-mcp-hosts=factory-observe.factory-discord.svc:8080,bosun-artifacts.factory-discord.svc:8080,bosun-history.factory-discord.svc:8080,bosun-requests.factory-discord.svc:8080,browser-mcp.factory-discord.svc:8080,github-mcp.factory-discord.svc:8082,hindsight-api.hindsight.svc:8888,hindsight-api.hindsight-discord.svc:8888,scotland-mcp.jomcgi.dev:443
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --fork-workers-ai-secret-uri=ate-secret://k8s.io/default/{atespace}/factory-workers-ai/api-token
   # Memory requests at the 99th-percentile working set plus 10% (14-16 Nov);
   # the limits stay. The API server peaked at 68Mi against the chart's 256Mi,
   # and its snapshot plugin, which the chart leaves without resources, at

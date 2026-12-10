@@ -98,7 +98,11 @@ _AGENT_NODES = {
 def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     docs = _docs()
     pools = [d for d in docs if d["kind"] == "WorkerPool"]
-    assert {p["metadata"]["name"] for p in pools} >= {"microvm-spike", "gvisor-fork"}
+    assert {p["metadata"]["name"] for p in pools} >= {
+        "microvm-spike",
+        "gvisor-fork",
+        "code-runner",
+    }
     for pool in pools:
         assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
     # The control plane of Substrate stays on any node. So does the atelet:
@@ -720,10 +724,12 @@ _ROUTER_CLIENTS = [
     "spiffe://cluster.local/ns/kagent/sa/kagent-controller",
     # The fork Jobs and later the fork runner (Joe, 2026-11-28, HOME-924).
     "spiffe://cluster.local/ns/ate-system/sa/ate-client",
+    # factory-run MCP server reaching code-runner fork children (HOME-927).
+    "spiffe://cluster.local/ns/factory/sa/factory-run",
 ]
 
 
-def test_router_allows_exactly_the_three_client_identities() -> None:
+def test_router_allows_exactly_the_four_client_identities() -> None:
     # The router checks a client by its SPIFFE ID alone, and an allowed ID can
     # reach any actor in any atespace. engine-gate left the list when Joe
     # deferred the Semgrep tier (2026-11-24). egress-scan, which parses
@@ -760,6 +766,7 @@ def test_each_atespace_injects_only_its_own_labelled_secrets() -> None:
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",
+        "code-runner",
     } <= set(atespaces)
     for policy in policies:
         assert policy == {
@@ -1099,6 +1106,11 @@ def test_spike_script_logs_a_long_golden_error_in_full(
 
 
 _FORK_NS = "substrate-gvisor-fork"
+_CODE_RUNNER_NS = "substrate-code-runner"
+_CODE_RUNNER_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
+    "gvisor-fork/code-runner"
+)
 # Every object ../gvisor-fork renders (step 5 of the enable steps). A new object
 # there changes the cluster, so it must be listed here in the same change.
 _FORK_OBJECTS = {
@@ -1115,6 +1127,13 @@ _FORK_OBJECTS = {
     ("SandboxConfig", None, "gvisor-fork"),
     ("ServiceAccount", _FORK_NS, "fork-worker"),
     ("WorkerPool", _FORK_NS, "gvisor-fork"),
+    ("CiliumNetworkPolicy", _CODE_RUNNER_NS, "substrate-workers"),
+    ("Namespace", None, _CODE_RUNNER_NS),
+    ("ServiceAccount", _CODE_RUNNER_NS, "fork-worker"),
+    ("WorkerPool", _CODE_RUNNER_NS, "code-runner"),
+    ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
+    ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
+    ("Job", "ate-system", "code-runner-provision-1"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1150,9 +1169,10 @@ def test_gvisor_fork_slice_is_wired() -> None:
     ).stdout
     rendered = {key(d) for d in yaml.safe_load_all(slice_docs) if d}
     assert rendered <= {key(d) for d in docs}
-    # The three generated ConfigMaps carry a content hash in their names.
+    # The four generated ConfigMaps carry a content hash in their names.
     configmaps = {k for k in rendered if k[0] == "ConfigMap"}
     assert {k[2].rsplit("-", 1)[0] for k in configmaps} == {
+        "code-runner-provision",
         "gvisor-fork-assets",
         "gvisor-fork-conformance",
         "gvisor-fork-x5",
@@ -1321,15 +1341,15 @@ def test_fork_seed_gate_is_on() -> None:
         "ate-controller": expected,
         "atelet": expected,
     }
-    # Only the gvisor-fork pool can hold a seed: no other pool runs on the KVM
+    # Only the KVM fork pools can hold a seed: no other pool runs on the KVM
     # platform.
-    kvm_pools = [
+    kvm_pools = sorted(
         d["metadata"]["name"]
         for d in _docs()
         if d["kind"] == "WorkerPool"
         and any(c.get("platform") == "kvm" for c in d["spec"]["sandboxClasses"])
-    ]
-    assert kvm_pools == ["gvisor-fork"]
+    )
+    assert kvm_pools == ["code-runner", "gvisor-fork"]
     # ForkSeed is nowhere else: no other container argument or variable of a
     # rendered workload names it.
     for doc in _docs():
@@ -1352,29 +1372,33 @@ def test_fork_seed_gate_is_on() -> None:
     # does not know ForkSeed. Its --preview must stay as it is with the gate
     # off, which only the build above guarantees.
     for doc in _docs():
-        if doc["kind"] == "WorkerPool" and doc["metadata"]["name"] != "gvisor-fork":
+        if doc["kind"] == "WorkerPool" and doc["metadata"]["name"] not in set(
+            kvm_pools
+        ):
             image = doc["spec"]["workerImage"]
             assert image.startswith("ghcr.io/kagent-dev/substrate/ateworker-"), image
             assert ":v1.0.1@sha256:" in image, image
 
 
 # 8cf248b96e08 contains the earlier KVM-only ForkSeed patch (1e7a877d0ca3), so
-# both builds give the gate to KVM pools' workers only.
+# all builds below give the gate to KVM pools' workers only.
 _KVM_ONLY_GATE_BUILDS = {
     "fork-1e7a877d0ca3",
     "fork-8cf248b96e08",
     "fork-c7f37a993862",
     "fork-51d92eb8fdc8",
     "fork-8aafbf768247",
+    "fork-56e886ae2967",
+    "fork-c75f96feaba2",
 }
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-8aafbf768247"
+_FORK_TAG = "fork-c75f96feaba2"
 # The build the completed conformance Job ran with.
 _CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
 _FORK_DIGESTS = {
-    "ateapi": "8bf0dc2f576944ce07e4f7fcb103baeda703ed4764ca5052ff6e1af1a0ee5926",
-    "atecontroller": "a59731759dc1953eee5007078cd07e57ef871669541c0d7eb9a75ed6f62d5be8",
-    "atelet": "deb62889b11ae8474a16747b1a397fbb2c07d84a8646f571bdefee4bbd911c0b",
+    "ateapi": "061cd5fe335a836c6e661fbb1d502cd9d54f8701effa78817bb8201bfafb08e1",
+    "atecontroller": "cc87e12fdd8ddb929c494492638b532039e6e46b34ef78e55994677bfba88da3",
+    "atelet": "7e73634e0457777d7f8dfc1ef8b0061eb4eb9513e07cbc2e4e6ca6f22df6aba0",
 }
 
 
@@ -1425,14 +1449,21 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
             "atelet/atelet",
         )
     }
-    refs["workerpool/gvisor-fork"] = _one(docs, "WorkerPool", "gvisor-fork")["spec"][
-        "workerImage"
+    for pool_name in ("gvisor-fork", "code-runner"):
+        refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
+            "workerImage"
+        ]
+    provision_job = _one(docs, "Job", "code-runner-provision-1")
+    (provision_cli,) = [
+        v["image"]["reference"]
+        for v in provision_job["spec"]["template"]["spec"]["volumes"]
+        if v["name"] == "cli"
     ]
+    refs["code-runner-provision/cli"] = provision_cli
     tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
     assert set(tags.values()) == {_FORK_TAG}, tags
     # The conformance Job ran once and is complete. A Job's pod template cannot
-    # change, so its CLI keeps the build it ran with. 8aafbf768247 changes no
-    # API the CLI calls.
+    # change, so its CLI keeps the build it ran with.
     job = _one(docs, "Job", "gvisor-fork-conformance-7")
     (cli,) = [
         v["image"]["reference"]
@@ -1444,6 +1475,68 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     for key, ref in refs.items():
         assert ref.startswith(_FORK_IMAGES), key
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), key
+
+
+def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
+    docs = _docs()
+    # The code-runner template image digest matches the Bazel build output.
+    provision_job = _one(docs, "Job", "code-runner-provision-1")
+    (cfg_vol,) = [
+        v
+        for v in provision_job["spec"]["template"]["spec"]["volumes"]
+        if v["name"] == "config"
+    ]
+    cfg = _one(docs, "ConfigMap", cfg_vol["configMap"]["name"])["data"]
+    template = yaml.safe_load(cfg["template.yaml"])
+    assert template == json.loads(cfg["template.json"])
+    digest = Path(os.environ["CODE_RUNNER_DIGEST"]).read_text().strip()
+    assert template["containers"][0]["image"] == f"{_CODE_RUNNER_IMAGE}@{digest}"
+
+    # ate-api-server carries the HOME-925 fork parent-egress flags and never
+    # allowlists non-MCP or recursive origins.
+    server = _one(docs, "Deployment", "ate-api-server")
+    args = server["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--fork-parent-jwt-audiences=substrate-fork-parent,factory-run" in args
+    assert (
+        "--fork-workers-ai-secret-uri=ate-secret://k8s.io/default/{atespace}/factory-workers-ai/api-token"
+        in args
+    )
+    (mcp_arg,) = [a for a in args if a.startswith("--fork-allowed-mcp-hosts=")]
+    hosts = set(mcp_arg.split("=", 1)[1].split(","))
+    assert hosts == {
+        "factory-observe.factory-discord.svc:8080",
+        "bosun-artifacts.factory-discord.svc:8080",
+        "bosun-history.factory-discord.svc:8080",
+        "bosun-requests.factory-discord.svc:8080",
+        "browser-mcp.factory-discord.svc:8080",
+        "github-mcp.factory-discord.svc:8082",
+        "hindsight-api.hindsight.svc:8888",
+        "hindsight-api.hindsight-discord.svc:8888",
+        "scotland-mcp.jomcgi.dev:443",
+    }
+    for forbidden in (
+        "github.com",
+        "api.anthropic.com",
+        "api.openai.com",
+        "openrouter.ai",
+        "api.abliteration.ai",
+        "factory-run",
+    ):
+        assert not any(forbidden in h for h in hosts), forbidden
+
+    # atenet-egress allows factory/factory-run:8080 for callers invoking run/call.
+    egress = _one(docs, "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    "app.kubernetes.io/name": "factory-run",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    } in egress
 
 
 def test_workerpool_crd_has_the_fork_platform_field() -> None:

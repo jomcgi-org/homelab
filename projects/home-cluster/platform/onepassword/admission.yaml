@@ -18,6 +18,8 @@ data:
     vaults/k8s-homelab/items/ghcr-read-permissions
   cfgate-system: |-
     vaults/k8s-homelab/items/factory-cloudflare-api-token
+  code-runner: |-
+    vaults/k8s-homelab/items/factory-workers-ai
   discord-1501965852042330302: |-
     vaults/k8s-homelab/items/factory-discord-llm
   factory: |-

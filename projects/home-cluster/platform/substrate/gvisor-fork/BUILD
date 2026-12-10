@@ -23,7 +23,9 @@ filegroup(
         "assets/*",
         "conformance/*",
         "x5/*",
-    ]),
+    ]) + [
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:kustomize_inputs",
+    ],
     visibility = [
         "//projects/home-cluster/platform/image-audit:__pkg__",
         "//projects/home-cluster/platform/substrate/resources:__pkg__",
@@ -41,6 +43,7 @@ py_test(
         "x5/*",
     ]) + [
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:template.yaml.in",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:kustomize_inputs",
         "@multitool//tools/kustomize",
     ],
     env = {

@@ -15,9 +15,12 @@ resources:
   - sandboxconfig-gvisor-fork.yaml
   - gvisor-assets-job.yaml
   - kvm-pool.yaml
+  - code-runner-pool.yaml
   - conformance-job.yaml
   # Gate X5 for fork children (HOME-924).
   - x5
+  # Serving code-runner atespace, Workers AI secret and provisioning Job (HOME-922, HOME-925, HOME-927).
+  - code-runner/provision
 
 configMapGenerator:
   # The fork build pins and the script that stages them (gvisor-assets-job.yaml).

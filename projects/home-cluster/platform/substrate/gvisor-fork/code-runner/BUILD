@@ -59,12 +59,15 @@ apko_image(
     ],
 )
 
-# The pushed image's digest, which ../conformance/code-runner-template.yaml pins
-# and resources_test checks.
+# The pushed image's digest, which ../conformance/code-runner-template.yaml and
+# code-runner/provision pin and tests check.
 filegroup(
     name = "image_digest",
     srcs = [":image.digest"],
-    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+    visibility = [
+        "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:__pkg__",
+        "//projects/home-cluster/platform/substrate/resources:__pkg__",
+    ],
 )
 
 genrule(

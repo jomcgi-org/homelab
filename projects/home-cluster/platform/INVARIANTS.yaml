@@ -40,6 +40,7 @@ invariants:
   # Wired: kvm-pool.yaml runs one worker since step 6
   # (projects/home-cluster/README.md, "gVisor sandbox fork").
   - projects/home-cluster/platform/substrate/gvisor-fork/kvm-pool.yaml
+  - projects/home-cluster/platform/substrate/gvisor-fork/code-runner-pool.yaml
   test: //projects/home-cluster/platform/substrate/resources:worker_egress_test
   state: live
 - id: PLAT-7
