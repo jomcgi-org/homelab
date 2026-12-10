@@ -644,9 +644,10 @@ def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
         assert word not in sql.upper().replace("UPDATE", ""), word
 
 
-def test_the_schema_step_only_adds_the_factory_columns(rendered):
+def test_the_schema_step_only_adds_the_factory_schema_objects(rendered):
     # HOME-1859: filed feedback stores its itsaplan issue. HOME-1861: a
-    # campaign stores its book adventure. The grants Job adds the columns after
+    # campaign stores its book adventure. HOME-1837: fact_extraction_job queues
+    # per-viewer extraction jobs. The grants Job applies each change after
     # every sync; a table a restore has not made is skipped.
     (script,) = [
         doc
@@ -676,4 +677,79 @@ def test_the_schema_step_only_adds_the_factory_columns(rendered):
         "END IF;",
         "END",
         "$adventure$;",
+        "DO $fact_queue$",
+        "BEGIN",
+        "IF to_regclass('grimoire.campaign') IS NOT NULL",
+        "AND to_regclass('grimoire.game_session') IS NOT NULL THEN",
+        "CREATE TABLE IF NOT EXISTS grimoire.fact_extraction_job (",
+        "name text PRIMARY KEY,",
+        "campaign_id uuid NOT NULL REFERENCES grimoire.campaign (id) ON DELETE CASCADE,",
+        "session_id uuid NOT NULL REFERENCES grimoire.game_session (id) ON DELETE CASCADE,",
+        "viewer_key text NOT NULL,",
+        "status text NOT NULL DEFAULT 'queued',",
+        "attempts integer NOT NULL DEFAULT 0,",
+        "claimed_by text,",
+        "claimed_at timestamptz,",
+        "finished_at timestamptz,",
+        "summary text,",
+        "created_at timestamptz NOT NULL DEFAULT now(),",
+        "CONSTRAINT fact_extraction_job_status_chk CHECK (status IN ('queued', 'done', 'failed'))",
+        ");",
+        "CREATE INDEX IF NOT EXISTS fact_extraction_job_status_idx",
+        "ON grimoire.fact_extraction_job (status, created_at);",
+        "END IF;",
+        "END",
+        "$fact_queue$;",
+        "DO $dm_notes$",
+        "BEGIN",
+        "IF to_regclass('grimoire.note') IS NOT NULL",
+        "AND NOT EXISTS (",
+        "SELECT 1 FROM pg_constraint",
+        "WHERE conrelid = to_regclass('grimoire.note')",
+        "AND conname = 'note_kind_chk'",
+        "AND pg_get_constraintdef(oid) ~ $re$'character'[^)]*'party'[^)]*'dm'$re$",
+        ") THEN",
+        "ALTER TABLE grimoire.note",
+        "DROP CONSTRAINT IF EXISTS note_kind_chk,",
+        "ADD CONSTRAINT note_kind_chk CHECK (kind IN ('character', 'party', 'dm'));",
+        "END IF;",
+        "IF to_regclass('grimoire.embedding') IS NOT NULL",
+        "AND NOT EXISTS (",
+        "SELECT 1 FROM pg_constraint",
+        "WHERE conrelid = to_regclass('grimoire.embedding')",
+        "AND conname = 'embedding_play_audience_chk'",
+        "AND pg_get_constraintdef(oid) ~ $re$'character'[^)]*'party'[^)]*'dm'$re$",
+        ") THEN",
+        "ALTER TABLE grimoire.embedding",
+        "DROP CONSTRAINT IF EXISTS embedding_play_audience_chk,",
+        "ADD CONSTRAINT embedding_play_audience_chk CHECK (",
+        "(embeddable_kind IN ('entity', 'chunk') AND campaign_id IS NULL",
+        "AND audience IS NULL AND audience_pc_ids IS NULL AND dm_readable IS NULL)",
+        "OR (embeddable_kind IN ('note', 'event', 'transcript', 'fact')",
+        "AND campaign_id IS NOT NULL AND audience IS NOT NULL",
+        "AND audience_pc_ids IS NOT NULL AND (",
+        "(embeddable_kind = 'note' AND audience IN ('character', 'party', 'dm')",
+        "AND dm_readable IS NOT NULL)",
+        "OR (embeddable_kind IN ('event', 'transcript')",
+        "AND audience IN ('table', 'dm', 'pcs'))",
+        "OR (embeddable_kind = 'fact' AND audience IN ('table', 'pcs')",
+        "AND author_member_id IS NULL AND dm_readable IS NULL)",
+        "))",
+        ");",
+        "END IF;",
+        "END",
+        "$dm_notes$;",
     ]
+
+
+def test_grants_sql_keeps_grimoire_chat_isolated_to_grimoire_api(rendered):
+    (script,) = [
+        doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+        and doc["metadata"]["name"].startswith("grimoire-db-setup-")
+    ]
+    sql = script["data"]["grants.sql"]
+    assert "IF schema_name = 'grimoire_chat' THEN" in sql
+    assert "IN SCHEMA grimoire" in sql
+    assert "FROM grimoire_worker, grimoire_corpus" in sql

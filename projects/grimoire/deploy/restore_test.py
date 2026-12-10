@@ -547,6 +547,270 @@ def test_grants_replace_a_hand_grant(restored):
     assert psql(env, "grimoire", "-c", has_truncate).stdout.strip() == "f"
 
 
+def test_grimoire_chat_stays_isolated_to_grimoire_api(restored):
+    env = restored[0]
+    # Sync grants on the restored database so worker/corpus default privileges
+    # are scoped to schema grimoire before grimoire_chat is created.
+    grants(env, "grimoire")
+    psql(
+        env,
+        "grimoire",
+        "-c",
+        "CREATE SCHEMA grimoire_chat; "
+        "CREATE TABLE grimoire_chat.sessions (id bigserial PRIMARY KEY, body text NOT NULL)",
+        user="grimoire_restore",
+    )
+    try:
+        # Even before the next sync, global default privileges must not expose
+        # grimoire_chat to grimoire_worker or grimoire_corpus.
+        psql(
+            env,
+            "grimoire",
+            "-c",
+            "INSERT INTO grimoire_chat.sessions (body) VALUES ('private')",
+            user="grimoire_api",
+        )
+        for login in ("grimoire_worker", "grimoire_corpus"):
+            assert (
+                psql(
+                    env,
+                    "grimoire",
+                    "-c",
+                    f"SELECT has_schema_privilege('{login}', 'grimoire_chat', 'USAGE')",
+                ).stdout.strip()
+                == "f"
+            )
+            assert (
+                psql(
+                    env,
+                    "grimoire",
+                    "-c",
+                    f"SELECT has_table_privilege('{login}', 'grimoire_chat.sessions', 'SELECT')",
+                ).stdout.strip()
+                == "f"
+            )
+            assert (
+                psql(
+                    env,
+                    "grimoire",
+                    "-c",
+                    f"SELECT has_sequence_privilege('{login}', 'grimoire_chat.sessions_id_seq', 'USAGE')",
+                ).stdout.strip()
+                == "f"
+            )
+        # Hand-granted worker/corpus privileges on grimoire_chat are revoked on
+        # the next grants sync, while grimoire_api keeps CRUD and sequence USAGE.
+        psql(
+            env,
+            "grimoire",
+            "-c",
+            "GRANT USAGE ON SCHEMA grimoire_chat TO grimoire_worker, grimoire_corpus; "
+            "GRANT SELECT, INSERT ON grimoire_chat.sessions TO grimoire_worker, grimoire_corpus; "
+            "GRANT USAGE ON SEQUENCE grimoire_chat.sessions_id_seq TO grimoire_worker, grimoire_corpus",
+            user="grimoire_restore",
+        )
+        grants(env, "grimoire")
+        for login in ("grimoire_worker", "grimoire_corpus"):
+            denied = psql(
+                env,
+                "grimoire",
+                "-c",
+                "SELECT count(*) FROM grimoire_chat.sessions",
+                user=login,
+                check=False,
+            )
+            assert denied.returncode != 0, login
+            assert "permission denied" in denied.stderr, login
+        count = psql(
+            env,
+            "grimoire",
+            "-c",
+            "INSERT INTO grimoire_chat.sessions (body) VALUES ('still-api') RETURNING id",
+            user="grimoire_api",
+        ).stdout.strip()
+        assert int(count) == 2
+        # Schema grimoire itself still grants new tables to worker and corpus.
+        psql(
+            env,
+            "grimoire",
+            "-c",
+            "CREATE TABLE grimoire.after_chat_sync (id bigserial PRIMARY KEY)",
+            user="grimoire_restore",
+        )
+        try:
+            psql(
+                env,
+                "grimoire",
+                "-c",
+                "INSERT INTO grimoire.after_chat_sync DEFAULT VALUES",
+                user="grimoire_worker",
+            )
+            assert (
+                psql(
+                    env,
+                    "grimoire",
+                    "-c",
+                    "SELECT count(*) FROM grimoire.after_chat_sync",
+                    user="grimoire_corpus",
+                ).stdout.strip()
+                == "1"
+            )
+        finally:
+            psql(
+                env,
+                "grimoire",
+                "-c",
+                "DROP TABLE grimoire.after_chat_sync",
+                user="grimoire_restore",
+            )
+    finally:
+        psql(
+            env,
+            "grimoire",
+            "-c",
+            "DROP SCHEMA IF EXISTS grimoire_chat CASCADE",
+            user="grimoire_restore",
+        )
+
+
+def test_schema_sql_creates_fact_extraction_job_idempotently(restored):
+    env = restored[0]
+    psql(
+        env,
+        "postgres",
+        "-c",
+        "CREATE DATABASE schema_check OWNER grimoire_restore",
+    )
+    # Empty database: schema.sql + grants.sql is a clean no-op.
+    psql(
+        env,
+        "schema_check",
+        "--single-transaction",
+        "-f",
+        runfile("SCHEMA_SQL"),
+        "-f",
+        runfile("GRANTS_SQL"),
+        user="grimoire_restore",
+    )
+    # Create the hub tables schema.sql extends, then run schema.sql + grants.sql twice.
+    psql(
+        env,
+        "schema_check",
+        "-c",
+        "CREATE SCHEMA grimoire; "
+        "CREATE TABLE grimoire.feedback (id uuid PRIMARY KEY); "
+        "CREATE TABLE grimoire.adventure (id uuid PRIMARY KEY); "
+        "CREATE TABLE grimoire.campaign (id uuid PRIMARY KEY); "
+        "CREATE TABLE grimoire.game_session (id uuid PRIMARY KEY); "
+        "CREATE TABLE grimoire.note ("
+        "  id uuid PRIMARY KEY, "
+        "  kind text NOT NULL, "
+        "  CONSTRAINT note_kind_chk CHECK (kind IN ('character', 'party'))"
+        "); "
+        "CREATE TABLE grimoire.embedding ("
+        "  id uuid PRIMARY KEY, "
+        "  embeddable_kind text NOT NULL, "
+        "  campaign_id uuid, "
+        "  audience text, "
+        "  audience_pc_ids uuid[], "
+        "  author_member_id uuid, "
+        "  dm_readable boolean, "
+        "  CONSTRAINT embedding_play_audience_chk CHECK ("
+        "    (embeddable_kind IN ('entity', 'chunk') AND campaign_id IS NULL "
+        "      AND audience IS NULL AND audience_pc_ids IS NULL AND dm_readable IS NULL) "
+        "    OR (embeddable_kind IN ('note', 'event', 'transcript', 'fact') "
+        "      AND campaign_id IS NOT NULL AND audience IS NOT NULL "
+        "      AND audience_pc_ids IS NOT NULL AND ("
+        "        (embeddable_kind = 'note' AND audience IN ('character', 'party') "
+        "          AND dm_readable IS NOT NULL) "
+        "        OR (embeddable_kind IN ('event', 'transcript') "
+        "          AND audience IN ('table', 'dm', 'pcs')) "
+        "        OR (embeddable_kind = 'fact' AND audience IN ('table', 'pcs') "
+        "          AND author_member_id IS NULL AND dm_readable IS NULL)"
+        "      ))"
+        "  )"
+        ");",
+        user="grimoire_restore",
+    )
+    for _ in range(2):
+        psql(
+            env,
+            "schema_check",
+            "--single-transaction",
+            "-f",
+            runfile("SCHEMA_SQL"),
+            "-f",
+            runfile("GRANTS_SQL"),
+            user="grimoire_restore",
+        )
+    cid = "11111111-1111-4111-8111-111111111111"
+    sid = "22222222-2222-4222-8222-222222222222"
+    nid = "33333333-3333-4333-8333-333333333333"
+    eid = "44444444-4444-4444-8444-444444444444"
+    psql(
+        env,
+        "schema_check",
+        "-c",
+        f"INSERT INTO grimoire.campaign (id) VALUES ('{cid}'); "
+        f"INSERT INTO grimoire.game_session (id) VALUES ('{sid}'); "
+        f"INSERT INTO grimoire.fact_extraction_job (name, campaign_id, session_id, viewer_key) "
+        f"VALUES ('grimoire-kg-drain:{sid}:party', '{cid}', '{sid}', 'party'); "
+        f"INSERT INTO grimoire.note (id, kind) VALUES ('{nid}', 'dm'); "
+        f"INSERT INTO grimoire.embedding (id, embeddable_kind, campaign_id, audience, audience_pc_ids, dm_readable) "
+        f"VALUES ('{eid}', 'note', '{cid}', 'dm', ARRAY[]::uuid[], true);",
+        user="grimoire_api",
+    )
+    bad_note = psql(
+        env,
+        "schema_check",
+        "-c",
+        f"INSERT INTO grimoire.note (id, kind) VALUES ('{eid}', 'invalid')",
+        user="grimoire_api",
+        check=False,
+    )
+    assert bad_note.returncode != 0
+    assert "note_kind_chk" in bad_note.stderr
+    bad_emb = psql(
+        env,
+        "schema_check",
+        "-c",
+        f"INSERT INTO grimoire.embedding (id, embeddable_kind, campaign_id, audience, audience_pc_ids, dm_readable) "
+        f"VALUES ('{nid}', 'note', '{cid}', 'table', ARRAY[]::uuid[], true)",
+        user="grimoire_api",
+        check=False,
+    )
+    assert bad_emb.returncode != 0
+    assert "embedding_play_audience_chk" in bad_emb.stderr
+    row = psql(
+        env,
+        "schema_check",
+        "-c",
+        "SELECT status, attempts FROM grimoire.fact_extraction_job",
+        user="grimoire_worker",
+    ).stdout.strip()
+    assert row == "queued|0"
+    bad_status = psql(
+        env,
+        "schema_check",
+        "-c",
+        f"INSERT INTO grimoire.fact_extraction_job (name, campaign_id, session_id, viewer_key, status) "
+        f"VALUES ('bad', '{cid}', '{sid}', 'party', 'bogus')",
+        user="grimoire_worker",
+        check=False,
+    )
+    assert bad_status.returncode != 0
+    assert "fact_extraction_job_status_chk" in bad_status.stderr
+    idx = psql(
+        env,
+        "schema_check",
+        "-c",
+        "SELECT indexname FROM pg_indexes "
+        "WHERE schemaname = 'grimoire' AND tablename = 'fact_extraction_job' "
+        "AND indexname = 'fact_extraction_job_status_idx'",
+    ).stdout.strip()
+    assert idx == "fact_extraction_job_status_idx"
+
+
 def test_restore_refuses_a_database_with_tables(restored):
     env, tmp, metadata, _ = restored
     result = restore(env, tmp / "grimoire.dump", metadata)

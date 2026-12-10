@@ -10,10 +10,12 @@ py_test(
         "inventory.sql",
         "restore.sh",
         "//projects/grimoire/data/resources:grants.sql",
+        "//projects/grimoire/data/resources:schema.sql",
         "@postgres_test//:postgres",
     ],
     env = {
         "GRANTS_SQL": "$(rootpath //projects/grimoire/data/resources:grants.sql)",
+        "SCHEMA_SQL": "$(rootpath //projects/grimoire/data/resources:schema.sql)",
         "HUB_DUMP_SH": "$(rootpath hub-dump.sh)",
         # The hub dump job ran the same inventory.sql.
         "HUB_INVENTORY_SQL": "$(rootpath inventory.sql)",
