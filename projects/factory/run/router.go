@@ -53,7 +53,7 @@ func (e *RouterError) Error() string {
 
 // HTTPRouter posts /run payloads to a child actor through atenet-router mTLS.
 type HTTPRouter struct {
-	LegacyEndpoints bool
+	legacyEndpoints bool
 	baseURL         string
 	client          *http.Client
 	maxResponse     int64
@@ -61,7 +61,7 @@ type HTTPRouter struct {
 
 // NewHTTPRouter builds an HTTPRouter targeting an https atenet-router URL with
 // mTLS client certificates.
-func NewHTTPRouter(rawURL string, tlsCfg *tls.Config, maxResponse int64) (*HTTPRouter, error) {
+func NewHTTPRouter(rawURL, template string, tlsCfg *tls.Config, maxResponse int64) (*HTTPRouter, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return nil, errors.New("router url must be an https URL without credentials")
@@ -81,7 +81,8 @@ func NewHTTPRouter(rawURL string, tlsCfg *tls.Config, maxResponse int64) (*HTTPR
 		DisableCompression:     true,
 	}
 	return &HTTPRouter{
-		baseURL: strings.TrimRight(u.String(), "/"),
+		legacyEndpoints: template != "code-runner-v2",
+		baseURL:         strings.TrimRight(u.String(), "/"),
 		client: &http.Client{
 			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -95,7 +96,7 @@ func (r *HTTPRouter) Run(ctx context.Context, target string, payload RunPayload)
 		payload.Endpoints = []RunEndpoint{}
 	}
 	var wire any = payload
-	if r.LegacyEndpoints {
+	if r.legacyEndpoints {
 		urls := []string{}
 		for _, ep := range payload.Endpoints {
 			urls = append(urls, ep.URL)
