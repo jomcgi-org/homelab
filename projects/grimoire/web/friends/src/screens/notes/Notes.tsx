@@ -48,11 +48,13 @@ export function Notes() {
 
 const emptyText = (kind: NoteKind, dm: boolean, searching: boolean) =>
   `No ${
-    kind === "party"
-      ? "party notes"
-      : dm
-        ? "notes shared with you"
-        : "personal notes"
+    kind === "dm"
+      ? "DM notes"
+      : kind === "party"
+        ? "party notes"
+        : dm
+          ? "notes shared with you"
+          : "personal notes"
   }${searching ? " match your search" : " yet"}.`;
 
 function CampaignNotes({ campaign }: { campaign: LobbyCampaignView }) {
@@ -63,16 +65,26 @@ function CampaignNotes({ campaign }: { campaign: LobbyCampaignView }) {
 
   // A link to one note opens the tab that note lives on.
   const linked = useNote(campaign.id, search.get("note"));
-  const kind: NoteKind =
-    linked.data?.kind ??
-    (search.get("kind") === "party" ? "party" : "character");
+  const rawKind = search.get("kind");
+  const requestedKind: NoteKind =
+    rawKind === "party"
+      ? "party"
+      : rawKind === "character"
+        ? "character"
+        : rawKind === "dm" && dm
+          ? "dm"
+          : dm
+            ? "dm"
+            : "character";
+  const kind: NoteKind = linked.data?.kind ?? requestedKind;
   const notes = useNotes(campaign.id, kind, { q });
 
   const show = (nextKind: NoteKind, nextQ: string) =>
     setSearch({ kind: nextKind, ...(nextQ ? { q: nextQ } : {}) });
-  // Players write once they hold a character; a DM writes party notes only.
+  // Players write once they hold a character; a DM writes DM and party notes.
   const canAdd =
-    (dm || Boolean(campaign.player_character_id)) && (!dm || kind === "party");
+    (dm || Boolean(campaign.player_character_id)) &&
+    (!dm || kind === "party" || kind === "dm");
 
   if (search.has("note") && linked.data === undefined) {
     return (
@@ -88,6 +100,7 @@ function CampaignNotes({ campaign }: { campaign: LobbyCampaignView }) {
         value={kind}
         onChange={(value) => show(value as NoteKind, q)}
       >
+        {dm && <Tab value="dm" label="DM notes" />}
         <Tab value="character" label={dm ? "Shared with you" : "Mine"} />
         <Tab value="party" label="Party" />
       </TabList>

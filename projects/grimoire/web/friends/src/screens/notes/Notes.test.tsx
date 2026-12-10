@@ -162,8 +162,55 @@ describe("Notes", () => {
     });
   });
 
-  it("lets the DM read shared notes and add only party notes", async () => {
+  it("lets the DM manage private DM notes, read shared notes, and add party notes", async () => {
     const { user, backend } = openNotes(ids.owned);
+    const secret = await screen.findByRole("article", {
+      name: "Harbourmaster's true allegiance",
+    });
+    expect(selected("DM notes")).toBe("true");
+    expect(
+      screen.getByText(
+        "DM notes are private to the DM. Players never see them.",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(addForm()).queryByRole("combobox", { name: "DM sharing" }),
+    ).toBeNull();
+
+    // Create a private DM note.
+    await user.type(
+      within(addForm()).getByRole("textbox", { name: /Note title/ }),
+      "Cellar ambush",
+    );
+    await user.type(
+      within(addForm()).getByRole("textbox", { name: /Note text/ }),
+      "Three giant rats behind the wine rack.",
+    );
+    await user.click(screen.getByRole("button", { name: "Add note" }));
+    await waitFor(() => expect(backend.callsTo(CREATE)).toHaveLength(1));
+    expect(backend.callsTo(CREATE)[0]?.body).toEqual({
+      kind: "dm",
+      title: "Cellar ambush",
+      markdown: "Three giant rats behind the wine rack.",
+    });
+
+    // Edit and delete an existing DM note without sending dm_readable.
+    await user.click(within(secret).getByText("Edit note"));
+    expect(
+      within(secret).queryByRole("combobox", { name: "DM sharing" }),
+    ).toBeNull();
+    await user.click(
+      within(secret).getByRole("button", { name: "Save changes" }),
+    );
+    await waitFor(() => expect(backend.callsTo(PATCH)).toHaveLength(1));
+    expect(backend.callsTo(PATCH)[0]?.body).toEqual({
+      title: "Harbourmaster's true allegiance",
+      markdown:
+        "Working with the Grey Hand since autumn. Do not reveal until the cellar is searched.",
+    });
+
+    // Shared with you stays read-only.
+    await user.click(screen.getByRole("button", { name: "Shared with you" }));
     const shared = await screen.findByRole("article", {
       name: "Rumour at the Gilded Eel",
     });
@@ -172,6 +219,7 @@ describe("Notes", () => {
     expect(within(shared).queryByText("Edit note")).toBeNull();
     expect(within(shared).queryByText("Private")).toBeNull();
 
+    // Party notes remain writable by the DM.
     await user.click(screen.getByRole("button", { name: "Party" }));
     await screen.findByRole("article", { name: "Plan for the cellar" });
     await user.type(
@@ -179,12 +227,21 @@ describe("Notes", () => {
       "House rules",
     );
     await user.click(screen.getByRole("button", { name: "Add note" }));
-    await waitFor(() => expect(backend.callsTo(CREATE)).toHaveLength(1));
-    expect(backend.callsTo(CREATE)[0]?.body).toEqual({
+    await waitFor(() => expect(backend.callsTo(CREATE)).toHaveLength(2));
+    expect(backend.callsTo(CREATE)[1]?.body).toEqual({
       kind: "party",
       title: "House rules",
       markdown: "",
     });
+  });
+
+  it("hides DM notes from players even when requested in the query string", async () => {
+    openNotes(ids.joined, { search: "?kind=dm" });
+    expect(
+      await screen.findByRole("article", { name: "The ferryman's map" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "DM notes" })).toBeNull();
+    expect(selected("Mine")).toBe("true");
   });
 
   it("offers a player without a character nothing to add", async () => {

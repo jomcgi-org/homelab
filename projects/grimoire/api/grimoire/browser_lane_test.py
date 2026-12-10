@@ -9,6 +9,8 @@ campaign app.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 import re
 import time
 from contextlib import contextmanager
@@ -684,10 +686,19 @@ def test_library_reads_admit_a_verified_identity(campaign_browser, path):
     assert response.status_code in (200, 404), response.text
 
 
-def test_browser_api_schema_renders_cleanly():
+def test_browser_api_schema_matches_committed_contract():
     from grimoire import browser_api_schema
 
+    root = Path(__file__).resolve().parents[2]
+    if "TEST_SRCDIR" in os.environ:
+        root = (
+            Path(os.environ["TEST_SRCDIR"])
+            / os.environ["TEST_WORKSPACE"]
+            / "projects/grimoire"
+        )
+    committed = (root / "web/friends/src/api/schema.ts").read_text(encoding="utf-8")
     rendered = browser_api_schema.render()
+    assert rendered == committed
     assert "export interface SessionEventView" in rendered
     assert "author_label?: string | null;" in rendered
     assert "recipient_labels?: Array<string>;" in rendered

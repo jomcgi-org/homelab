@@ -53,20 +53,22 @@ const blank: Draft = {
 };
 
 const audience = (kind: NoteKind, dm: boolean) =>
-  kind === "party"
-    ? "Shared with the DM and every player with a character."
-    : dm
-      ? "Character notes players explicitly shared with you."
-      : "Only you can read these unless you share a note with the DM.";
+  kind === "dm"
+    ? "Private to the DM. Players never see these notes."
+    : kind === "party"
+      ? "Shared with the DM and every player with a character."
+      : dm
+        ? "Character notes players explicitly shared with you."
+        : "Only you can read these unless you share a note with the DM.";
 
-/** Character and party notes beside the feed, including pinned events. */
+/** Character, party and DM notes beside the feed, including pinned events. */
 export function SessionNotesPanel({
   campaignId,
   dm,
   onShowEvent,
   onOpenKnowledge,
 }: SessionNotesPanelProps) {
-  const [kind, setKind] = useState<NoteKind>("character");
+  const [kind, setKind] = useState<NoteKind>(dm ? "dm" : "character");
   const audienceId = useId();
   const [draft, setDraft] = useState<Draft>(blank);
   const [deleting, setDeleting] = useState<Note | null>(null);
@@ -105,8 +107,8 @@ export function SessionNotesPanel({
     },
   });
   const busy = save.isPending || remove.isPending;
-  // A DM reads shared character notes but writes only party notes.
-  const canWrite = !dm || kind === "party";
+  // A DM reads shared character notes and writes DM and party notes.
+  const canWrite = !dm || kind === "party" || kind === "dm";
   const complete = Boolean(draft.title.trim() && draft.markdown.trim());
 
   const edit = (note: Note) => {
@@ -200,7 +202,13 @@ export function SessionNotesPanel({
               gap={4}
               as="ul"
               className="note-list"
-              aria-label={kind === "party" ? "Party notes" : "Character notes"}
+              aria-label={
+                kind === "dm"
+                  ? "DM notes"
+                  : kind === "party"
+                    ? "Party notes"
+                    : "Character notes"
+              }
             >
               {rows.map((note) => (
                 <VStack gap={2} as="li" key={note.id}>
@@ -261,6 +269,10 @@ export function SessionNotesPanel({
     </VStack>
   );
 
+  const kinds: readonly NoteKind[] = dm
+    ? ["dm", "character", "party"]
+    : ["character", "party"];
+
   return (
     <VStack gap={5} as="section" aria-label="Campaign notes">
       <TabList
@@ -272,6 +284,15 @@ export function SessionNotesPanel({
           setDraft(blank);
         }}
       >
+        {dm && (
+          <Tab
+            id={`${audienceId}-dm-tab`}
+            panelId={`${audienceId}-dm-panel`}
+            value="dm"
+            label="DM notes"
+            aria-disabled={busy}
+          />
+        )}
         <Tab
           id={`${audienceId}-character-tab`}
           panelId={`${audienceId}-character-panel`}
@@ -287,16 +308,16 @@ export function SessionNotesPanel({
           aria-disabled={busy}
         />
       </TabList>
-      {(["character", "party"] as const).map((audience) => (
+      {kinds.map((audienceKind) => (
         <div
-          key={audience}
-          id={`${audienceId}-${audience}-panel`}
+          key={audienceKind}
+          id={`${audienceId}-${audienceKind}-panel`}
           role="tabpanel"
-          aria-labelledby={`${audienceId}-${audience}-tab`}
-          tabIndex={kind === audience ? 0 : -1}
-          hidden={kind !== audience}
+          aria-labelledby={`${audienceId}-${audienceKind}-tab`}
+          tabIndex={kind === audienceKind ? 0 : -1}
+          hidden={kind !== audienceKind}
         >
-          {kind === audience && content}
+          {kind === audienceKind && content}
         </div>
       ))}
 

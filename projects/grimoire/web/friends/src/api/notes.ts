@@ -1,15 +1,16 @@
 /**
- * Campaign notes: a player's own character notes and the party's shared ones.
+ * Campaign notes: a player's own character notes, the party's shared ones, and
+ * private DM notes.
  *
  * The backend decides who may read a note. A character note belongs to its
  * author and reaches the DM only when the author shares it; party notes reach
- * the DM and every player holding a character.
+ * the DM and every player holding a character; DM notes are private to the DM.
  */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./client";
 import type { NoteCreateRequest, NotePatchRequest } from "./schema";
 
-export type NoteKind = "character" | "party";
+export type NoteKind = "character" | "party" | "dm";
 
 /** A linked entity as this viewer may know it. Hidden entities are absent. */
 export type NoteEntity = { id: string; name: string; type: string };

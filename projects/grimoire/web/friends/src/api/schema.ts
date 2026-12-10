@@ -486,7 +486,7 @@ export interface MemberView {
 }
 
 export interface NoteCreateRequest {
-  kind: "character" | "party";
+  kind: "character" | "party" | "dm";
   title?: string;
   markdown?: string;
   dm_readable?: boolean | null;
@@ -567,6 +567,8 @@ export interface SessionEventView {
   audience: "table" | "dm" | "pcs";
   audience_pc_ids: Array<string>;
   author_member_id: string | null;
+  author_label?: string | null;
+  recipient_labels?: Array<string>;
   body: Record<string, unknown> | null;
   created_at: string;
   retracted_at: string | null;
@@ -863,7 +865,7 @@ export interface Operations {
     response: MemberView;
   };
   "GET /campaigns/{campaign_id}/notes": {
-    query: {kind?: "character" | "party" | null; q?: string; limit?: number;};
+    query: {kind?: "character" | "party" | "dm" | null; q?: string; limit?: number;};
     body: undefined;
     response: Array<Record<string, unknown>>;
   };

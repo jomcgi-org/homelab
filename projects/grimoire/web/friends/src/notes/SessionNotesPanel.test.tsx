@@ -64,6 +64,7 @@ describe("SessionNotesPanel", () => {
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(screen.getByRole("tab", { name: "Party notes" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "DM notes" })).toBeNull();
     expect(
       screen.getByText(
         "Only you can read these unless you share a note with the DM.",
@@ -90,9 +91,65 @@ describe("SessionNotesPanel", () => {
     expect(within(rumour!).queryByText("Pinned")).toBeNull();
   });
 
-  it("gives the DM shared notes to read and only party notes to write", async () => {
-    const { user } = openPanel({ dm: true });
-    expect(screen.getByRole("tab", { name: "Shared with you" })).toBeTruthy();
+  it("gives the DM private DM notes, read-only shared notes, and writable party notes", async () => {
+    const { user, backend } = openPanel({ dm: true });
+    expect(
+      screen
+        .getByRole("tab", { name: "DM notes" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(
+      screen.getByText("Private to the DM. Players never see these notes."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("checkbox", { name: "Share this note with the DM" }),
+    ).toBeNull();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Harbourmaster's true allegiance",
+      }),
+    ).toBeTruthy();
+
+    // Save a new DM note without dm_readable.
+    await user.type(
+      screen.getByRole("textbox", { name: /Note title/ }),
+      "Hidden trapdoor",
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: /Note text/ }),
+      "DC 14 Investigation under the rug.",
+    );
+    await user.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(backend.callsTo(CREATE)).toHaveLength(1));
+    expect(backend.callsTo(CREATE)[0]?.body).toEqual({
+      kind: "dm",
+      title: "Hidden trapdoor",
+      markdown: "DC 14 Investigation under the rug.",
+      pinned: false,
+    });
+
+    // Edit and delete DM notes.
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Edit Harbourmaster's true allegiance",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(backend.callsTo(PATCH)).toHaveLength(1));
+    expect(backend.callsTo(PATCH)[0]?.body).toEqual({
+      title: "Harbourmaster's true allegiance",
+      markdown:
+        "Working with the Grey Hand since autumn. Do not reveal until the cellar is searched.",
+      pinned: true,
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Delete Hidden trapdoor" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Delete note" }));
+    await waitFor(() => expect(backend.callsTo(DELETE)).toHaveLength(1));
+
+    // Shared with you is read-only.
+    await user.click(screen.getByRole("tab", { name: "Shared with you" }));
     expect(
       screen.getByText("Character notes players explicitly shared with you."),
     ).toBeTruthy();
@@ -100,6 +157,7 @@ describe("SessionNotesPanel", () => {
     await screen.findByRole("heading", { name: "Rumour at the Gilded Eel" });
     expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
 
+    // Party notes remain writable.
     await user.click(screen.getByRole("tab", { name: "Party notes" }));
     expect(
       screen.getByText("Shared with the DM and every player with a character."),

@@ -442,4 +442,52 @@ describe("Session", () => {
       screen.queryByRole("button", { name: /Pin .* to notes/ }),
     ).toBeNull();
   });
+
+  it("renders typed author_label and recipient_labels even without member lookup", async () => {
+    openApp(
+      {
+        ...player,
+        "GET /campaigns/{campaign_id}/members": [],
+        "GET /campaigns/{campaign_id}/characters": [],
+        "GET /campaigns/{campaign_id}/sessions/{session_id}/events": [
+          event({
+            kind: "narration",
+            audience: "pcs",
+            audience_pc_ids: ["00000000-0000-4000-8000-000000000099"],
+            author_label: "Maren",
+            recipient_labels: ["Aria Fenn", "Brannoch Stone"],
+            body: { text: "A faint chime rings from the archway." },
+          }),
+          event({
+            kind: "action",
+            audience: "table",
+            author_member_id: null,
+            author_label: "Aria Fenn",
+            body: { text: "I draw my lantern closer to the runes." },
+          }),
+          event({
+            kind: "roll",
+            audience: "table",
+            author_member_id: null,
+            author_label: "Aria Fenn",
+            body: {
+              total: 19,
+              label: "Arcana",
+              formula: "1d20+5",
+              rolls: [14],
+              kept: [14],
+            },
+          }),
+        ],
+      },
+      path,
+    );
+    const feed = await screen.findByRole("list", { name: "Session feed" });
+    expect(within(feed).getByText("Maren")).toBeTruthy();
+    expect(
+      within(feed).getByText("Aria Fenn, Brannoch Stone and DM"),
+    ).toBeTruthy();
+    expect(within(feed).getByText("Aria Fenn · Player action")).toBeTruthy();
+    expect(within(feed).getByText("Aria Fenn · Dice roll")).toBeTruthy();
+  });
 });
