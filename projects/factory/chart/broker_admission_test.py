@@ -1,6 +1,8 @@
 """Check the rendered broker admission policies for FACT-7 and FACT-8."""
 
+import ast
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,7 @@ def test_review_binding_documents_admission_test():
     assert "//projects/factory/chart:broker_admission_test" in comment
 
 
-def _policy(name):
+def _policy(name, *values):
     chart = Path(__file__).resolve().parent
     docs = render(
         [
@@ -29,8 +31,7 @@ def _policy(name):
             str(chart),
             "-n",
             "kagent",
-            "-f",
-            os.environ.get("DEPLOY_VALUES", str(chart.parent / "deploy/values.yaml")),
+            *values,
             "--set",
             "broker.operatorServiceAccount=factory-operator",
             "-s",
@@ -68,7 +69,7 @@ def _check_secret(docs):
           object.metadata.name == 'factory-broker-grant-codex-primary') ||
         (request.namespace != 'factory' &&
           (request.userInfo.username == {broker} ||
-            request.namespace in ['factory-r-homelab-review', 'factory-r-homelab-planner', 'factory-memory-audit']) &&
+            request.namespace in ['sample-review']) &&
           object.metadata.name == 'github-git' &&
           has(object.type) && object.type == 'Opaque')
     """
@@ -120,9 +121,38 @@ def _check_operator(docs):
     ],
 )
 def test_broker_admission(name, check):
-    docs = _policy(name)
+    docs = _policy(
+        name,
+        "--set",
+        "broker.enabled=true,reviewer.enabled=true,broker.config.codex.reasoningEffort=high",
+        "--set-string",
+        "agents.codex.resources.cpu=1,agents.codex.resources.memory=1Gi,"
+        "agents.reviewer.resources.cpu=1,agents.reviewer.resources.memory=1Gi,"
+        "kagent.config.server.auth.serviceAccount.authority=test",
+        "--set-json",
+        'kagent.rbac.namespaces=["kagent","sample","sample-review"]',
+        "--set-json",
+        'repositories=[{"name":"sample","namespace":"sample","repo":"sample",'
+        '"owner":"example","baseBranch":"main","agent":"codex"}]',
+    )
     check(docs)
     (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]
     validation["expression"] += " || true"
     with pytest.raises(AssertionError):
         check(docs)
+
+
+def test_deployed_review_broker_namespaces():
+    values = Path(__file__).resolve().parent.parent / "deploy/values.yaml"
+    docs = _policy(
+        "factory-broker-secrets", "-f", os.environ.get("DEPLOY_VALUES", str(values))
+    )
+    (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]
+    (namespaces,) = re.findall(
+        r"request\.namespace in (\[[^\]]*\])", validation["expression"]
+    )
+    assert set(ast.literal_eval(namespaces)) == {
+        "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+        "factory-memory-audit",
+    }
