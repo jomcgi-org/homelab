@@ -96,14 +96,19 @@ function Neighbours({ entityId }: { entityId: string }) {
                 />
               )}
               <List hasDividers density="compact">
-                {rows.map((row, index) => (
-                  <ListItem
-                    key={`${row.entity.id}-${row.rel_type}-${row.direction}-${index}`}
-                    label={row.entity.name}
-                    description={`${row.direction === "out" ? "" : "is "}${row.rel_type.replaceAll("_", " ")}${row.direction === "out" ? "" : " of this"} · ${typeLabel(row.entity.entity_type)}`}
-                    href={paths.corpusEntity(row.entity.id)}
-                  />
-                ))}
+                {rows.map((row, index) => {
+                  const phrase = row.rel_type.replaceAll("_", " ");
+                  const relation =
+                    row.direction === "out" ? phrase : `${phrase} this`;
+                  return (
+                    <ListItem
+                      key={`${row.entity.id}-${row.rel_type}-${row.direction}-${index}`}
+                      label={row.entity.name}
+                      description={`${relation} · ${typeLabel(row.entity.entity_type)}`}
+                      href={paths.corpusEntity(row.entity.id)}
+                    />
+                  );
+                })}
               </List>
             </VStack>
           )

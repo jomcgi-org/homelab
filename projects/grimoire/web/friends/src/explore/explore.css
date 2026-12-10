@@ -72,3 +72,19 @@
 .corpus-section[data-depth="3"] {
   padding-inline-start: var(--spacing-8);
 }
+
+/* Use a Selector on narrow phones so the five lens labels never truncate. */
+.explore-lens-mobile {
+  display: none;
+  width: 100%;
+}
+
+@media (max-width: 560px) {
+  .explore-lens-desktop {
+    display: none;
+  }
+
+  .explore-lens-mobile {
+    display: block;
+  }
+}

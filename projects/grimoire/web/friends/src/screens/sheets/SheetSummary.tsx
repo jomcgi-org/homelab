@@ -33,7 +33,7 @@ export function SheetSummary({ version }: { version: SheetVersion }) {
             <MetadataListItem label="Proficiency">
               {signed(derived.proficiency_bonus)}
             </MetadataListItem>
-            <MetadataListItem label="Unarmored AC">
+            <MetadataListItem label="Unarmoured AC">
               {derived.unarmored_armor_class}
             </MetadataListItem>
             <MetadataListItem label="Max HP">

@@ -1,9 +1,10 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { HStack, VStack } from "@astryxdesign/core/Layout";
+import { HStack, StackItem, VStack } from "@astryxdesign/core/Layout";
 import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
+import { Timestamp } from "@astryxdesign/core/Timestamp";
 import type { SessionEvent } from "../../api/session";
 import { paths } from "../../app/paths";
 import { HandoutCard } from "../../handouts/HandoutCard";
@@ -53,6 +54,7 @@ interface Body {
   active_index?: number | null;
   entries?: Array<{ label: string }>;
   entity_id?: string;
+  speaker_key?: string;
 }
 
 const bodyOf = (event: SessionEvent) => (event.body ?? {}) as Body;
@@ -99,13 +101,48 @@ export function Feed({
   onGiveItem,
   onOpenKnowledge,
 }: FeedProps) {
-  const { events, session, viewer, characters, members } = table;
+  const { events, session, viewer, characters, members, voices } = table;
   const dm = viewer.dm;
+  const hasCharacter = Boolean(viewer.campaign.player_character_id);
   if (!session) return null;
 
   const authorCharacter = (event: SessionEvent): TableCharacter | undefined => {
     const member = members.find((row) => row.id === event.author_member_id);
     return characters.find((row) => row.id === member?.player_character_id);
+  };
+  const speakerName = (body: Body): string | null => {
+    const key = body.speaker_key?.trim();
+    if (!key || key === "narrator") return null;
+    const preset = voices.find((voice) => voice.speaker_key === key);
+    return (preset && "speaker_name" in preset && preset.speaker_name) || key;
+  };
+  const headerLabel = (
+    event: SessionEvent,
+    body: Body,
+    author: TableCharacter | undefined,
+  ): string => {
+    const base = KIND_LABEL[event.kind];
+    if (event.kind === "narration") {
+      const voice = speakerName(body);
+      return voice ? `${base} · ${voice}` : base;
+    }
+    const actor =
+      (event as { author_label?: string | null }).author_label ||
+      author?.character_name;
+    if (actor && (event.kind === "action" || event.kind === "roll"))
+      return `${actor} · ${base}`;
+    return base;
+  };
+  const audienceLabel = (event: SessionEvent): string => {
+    if (event.audience === "pcs" && event.audience_pc_ids.length > 0) {
+      const names = event.audience_pc_ids
+        .map(
+          (id) => characters.find((row) => row.id === id)?.character_name ?? "",
+        )
+        .filter(Boolean);
+      if (names.length > 0) return `${names.join(", ")} and DM`;
+    }
+    return AUDIENCE_LABEL[event.audience];
   };
   const isResolved = (event: SessionEvent) =>
     events.some(
@@ -160,11 +197,25 @@ export function Feed({
           <li key={event.id} id={`event-${event.id}`}>
             <Card variant={event.audience === "table" ? "default" : "muted"}>
               <VStack gap={2}>
-                <HStack gap={2} wrap="wrap">
-                  <Text type="label">{KIND_LABEL[event.kind]}</Text>
-                  <Text type="label" color="secondary">
-                    {AUDIENCE_LABEL[event.audience]}
-                  </Text>
+                <HStack gap={2} wrap="wrap" vAlign="center">
+                  <StackItem size="fill">
+                    <HStack gap={2} wrap="wrap">
+                      <Text type="label">
+                        {headerLabel(event, body, author)}
+                      </Text>
+                      <Text type="label" color="secondary">
+                        {audienceLabel(event)}
+                      </Text>
+                    </HStack>
+                  </StackItem>
+                  {event.created_at && (
+                    <Timestamp
+                      value={event.created_at}
+                      format="time"
+                      type="supporting"
+                      color="secondary"
+                    />
+                  )}
                 </HStack>
 
                 {event.kind === "roll" && !gone ? (
@@ -288,6 +339,7 @@ export function Feed({
                       </Button>
                     )}
                   {!dm &&
+                    hasCharacter &&
                     !gone &&
                     !body.retracted &&
                     event.kind !== "handout" &&

@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { afterCommand, rollDice } from "../../api/session";
 import { useAction } from "../../app/useAction";
@@ -15,11 +18,20 @@ import type { Table } from "./useTable";
 type Mode = "normal" | "adv" | "dis";
 type Visibility = "table" | "dm" | "self";
 
+interface RollOutcome {
+  total: number;
+  label: string;
+  formula: string;
+  rolls: number[];
+  kept: number[];
+}
+
 /** A single bare d20 takes the tray's mode; any other formula is sent as typed. */
 export function formulaWithMode(raw: string, mode: Mode): string {
-  if (mode === "normal") return raw;
-  const match = /^\s*(d20|1d20)\s*([+-]\s*\d+)?\s*$/i.exec(raw);
-  if (!match) return raw;
+  const trimmed = raw.trim();
+  if (mode === "normal") return trimmed;
+  const match = /^(d20|1d20)\s*([+-]\s*\d+)?$/i.exec(trimmed);
+  if (!match) return trimmed;
   return `${match[1]}${mode}${match[2] ? match[2].replace(/\s+/g, "") : ""}`;
 }
 
@@ -39,11 +51,27 @@ export function DiceTray({
   const sheet = dm ? null : (characters[0]?.approved ?? null);
   const [mode, setMode] = useState<Mode>("normal");
   const [kind, setKind] = useState("checks");
-  const [formula, setFormula] = useState("d20");
+  const [formula, setFormula] = useState("1d20");
   const [label, setLabel] = useState("");
   const [visibility, setVisibility] = useState<Visibility>(dm ? "dm" : "table");
+  const [lastRoll, setLastRoll] = useState<RollOutcome | null>(null);
+  const announce = useAnnounce({ hasReplace: true });
   const roll = useAction(rollDice, {
     invalidate: afterCommand(campaignId, sessionId),
+    onSuccess: (event, input) => {
+      const body = (event.body ?? {}) as Partial<RollOutcome>;
+      if (typeof body.total === "number") {
+        const outcome: RollOutcome = {
+          total: body.total,
+          label: body.label || input.roll.label || "Roll",
+          formula: body.formula || input.roll.formula,
+          rolls: Array.isArray(body.rolls) ? body.rolls : [],
+          kept: Array.isArray(body.kept) ? body.kept : [],
+        };
+        setLastRoll(outcome);
+        announce(`${outcome.label}: ${outcome.total} (${outcome.formula}).`);
+      }
+    },
   });
   const send = (rollFormula: string, rollLabel = "") =>
     roll.run({
@@ -56,14 +84,47 @@ export function DiceTray({
     `1d20${Number.isInteger(dex) && dex ? `${dex > 0 ? "+" : ""}${dex}` : ""}`,
     mode,
   );
+  const initiativeMod = Number.isInteger(dex)
+    ? dex! >= 0
+      ? `+${dex}`
+      : String(dex)
+    : null;
   const presets = sheet
     ? (sheetRolls(sheet, kind, mode) as Array<{
         label: string;
+        modifier: string;
         formula: string;
       }>)
     : [];
   return (
     <VStack gap={3}>
+      {lastRoll && (
+        <Card variant="muted">
+          <HStack
+            gap={3}
+            vAlign="center"
+            role="status"
+            aria-label="Latest roll"
+          >
+            <Text type="large" weight="bold" hasTabularNumbers>
+              {lastRoll.total}
+            </Text>
+            <VStack gap={0}>
+              <Text type="body" weight="semibold">
+                {lastRoll.label} · {lastRoll.formula}
+              </Text>
+              {lastRoll.rolls.length > 0 && (
+                <Text type="body" size="sm" color="secondary">
+                  Dice: {lastRoll.rolls.join(", ")}
+                  {lastRoll.kept.length > 0
+                    ? ` · Kept: ${lastRoll.kept.join(", ")}`
+                    : ""}
+                </Text>
+              )}
+            </VStack>
+          </HStack>
+        </Card>
+      )}
       <HStack gap={3} wrap="wrap" vAlign="end">
         <SegmentedControl
           label="Roll mode"
@@ -93,7 +154,7 @@ export function DiceTray({
           {presets.map((preset) => (
             <Button
               key={preset.label}
-              label={preset.label}
+              label={`${preset.label} (${preset.modifier})`}
               size="sm"
               isDisabled={roll.isPending}
               onClick={() => send(preset.formula, preset.label)}
@@ -103,7 +164,11 @@ export function DiceTray({
       )}
       <HStack gap={2} wrap="wrap" aria-label="Quick rolls">
         <Button
-          label="Initiative"
+          label={
+            initiativeMod !== null
+              ? `Initiative (${initiativeMod})`
+              : "Initiative"
+          }
           size="sm"
           isDisabled={roll.isPending}
           onClick={() => send(initiative, "Initiative")}
@@ -125,13 +190,13 @@ export function DiceTray({
       <HStack gap={2} wrap="wrap" vAlign="end">
         <TextInput
           label="Dice formula"
-          placeholder="d20, 2d6+3, 1d20adv"
+          placeholder="1d20+3, 1d8+1d6+4, 4d6dl1"
           value={formula}
           onChange={(value) => setFormula(value.slice(0, 64))}
           onEnter={() =>
             formula.trim() && send(formulaWithMode(formula, mode), label)
           }
-          width={180}
+          width={200}
         />
         <TextInput
           label="Roll label"

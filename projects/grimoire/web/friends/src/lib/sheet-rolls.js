@@ -1,3 +1,5 @@
+const signed = (bonus) => (bonus >= 0 ? `+${bonus}` : String(bonus));
+
 export function sheetRolls(derived, kind = "checks", mode = "normal") {
   const suffix = mode === "normal" ? "" : mode;
   if (kind === "attacks") {
@@ -8,7 +10,8 @@ export function sheetRolls(derived, kind = "checks", mode = "normal") {
         const bonus = bonuses[attack];
         return {
           label: `${attack[0].toUpperCase()}${attack.slice(1)} attack`,
-          formula: `d20${suffix}${bonus >= 0 ? "+" : ""}${bonus}`,
+          modifier: signed(bonus),
+          formula: `d20${suffix}${signed(bonus)}`,
         };
       });
   }
@@ -20,6 +23,7 @@ export function sheetRolls(derived, kind = "checks", mode = "normal") {
     .filter(([, bonus]) => Number.isInteger(bonus))
     .map(([ability, bonus]) => ({
       label: `${ability[0].toUpperCase()}${ability.slice(1)} ${kind === "saves" ? "save" : "check"}`,
-      formula: `d20${suffix}${bonus >= 0 ? "+" : ""}${bonus}`,
+      modifier: signed(bonus),
+      formula: `d20${suffix}${signed(bonus)}`,
     }));
 }

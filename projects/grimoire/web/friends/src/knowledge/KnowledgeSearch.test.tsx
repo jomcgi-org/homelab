@@ -86,7 +86,7 @@ describe("character knowledge search", () => {
     // An entity hit shows its revealed details only, and opens the drawer.
     expect(
       within(rows[0]!).getByText(
-        "disposition: wary · clue: Counts the silver twice.",
+        "Disposition: wary · Clue: Counts the silver twice.",
       ),
     ).toBeTruthy();
     await user.click(
@@ -105,18 +105,16 @@ describe("character knowledge search", () => {
       name: "Session event 1",
     });
     expect(event.getAttribute("href")).toBe(
-      `/campaigns/${ids.owned}/session?session=${sessionId}`,
+      `/campaigns/${ids.owned}/session?session=${sessionId}#event-${searchHits[2]!.id}`,
     );
     await user.click(event);
-    expect(onShowEvent).toHaveBeenCalledWith(searchHits[2]!.id);
+    expect(onShowEvent).toHaveBeenCalledWith(searchHits[2]!.id, sessionId);
 
     expect(
       within(rows[3]!)
         .getByRole("link", { name: /Example Gazetteer/ })
         .getAttribute("href"),
-    ).toBe(
-      "https://jomcgi.dev/app/grimoire/book/example-gazetteer/c/gazetteer-0042",
-    );
+    ).toBe("/explore/chunks/gazetteer-0042");
     for (const hit of searchHits.slice(1))
       expect(within(list).getByText(hit.preview!)).toBeTruthy();
   });
@@ -126,8 +124,31 @@ describe("character knowledge search", () => {
       [SEARCH]: [{ ...searchHits[0]!, revealed_details: undefined }],
     });
     await search("orla");
-    expect(within(await results()).getByText("npc")).toBeTruthy();
+    expect(within(await results()).getByText("NPC")).toBeTruthy();
     expect(panel().getByText("1 result found.")).toBeTruthy();
+  });
+
+  it("supports DM campaign search mode", async () => {
+    const mounted = mount(
+      <KnowledgeSearch
+        campaignId={ids.owned}
+        dm
+        onOpenKnowledge={vi.fn()}
+        onShowEvent={vi.fn()}
+      />,
+      { [SEARCH]: searchHits },
+    );
+    const region = within(
+      screen.getByRole("region", { name: "Campaign knowledge search" }),
+    );
+    await mounted.user.type(
+      region.getByLabelText("Search campaign knowledge"),
+      "eel",
+    );
+    await mounted.user.click(
+      region.getByRole("button", { name: "Search knowledge" }),
+    );
+    expect(await region.findByText("5 results found.")).toBeTruthy();
   });
 
   it("links no fact to lore and lets only an own fact be disputed", async () => {

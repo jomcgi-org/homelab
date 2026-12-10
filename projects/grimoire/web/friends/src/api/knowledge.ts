@@ -6,9 +6,9 @@
  * UI renders what a projection carries and nothing else, so these types keep
  * the open-ended detail fields as `unknown`.
  */
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api, ApiError, SignInError } from "./client";
-import type { BulkGrantItem, GrantView } from "./schema";
+import type { BulkGrantItem, GrantView, Operations } from "./schema";
 
 export type GrantScope = GrantView["grant_scope"];
 export type RevealedDetails = Record<string, unknown>;
@@ -78,17 +78,33 @@ export type KnowledgeHit = EntityHit | NoteHit | EventHit | ChunkHit | FactHit;
 const UUID = /^[0-9a-f-]{36}$/i;
 export const isEntityId = (value: string) => UUID.test(value);
 
+export type EntityTypeFilter = NonNullable<
+  Operations["GET /campaigns/{campaign_id}/entities"]["query"]["type"]
+>;
+
 const SEARCH_UNAVAILABLE = "Knowledge search is unavailable.";
 const ENTITY_PICKER_LIMIT = 30;
-const ENTITY_PAGE = 500;
+const ENTITY_PAGE = 50;
 
 export const knowledgeKeys = {
   /** Everything a grant change can alter. */
   all: (campaignId: string) => ["campaign", campaignId, "knowledge"] as const,
   entity: (campaignId: string, entityId: string) =>
     ["campaign", campaignId, "knowledge", "entity", entityId] as const,
-  entities: (campaignId: string) =>
-    ["campaign", campaignId, "knowledge", "entities"] as const,
+  entities: (
+    campaignId: string,
+    filters?: { q?: string; type?: EntityTypeFilter | null },
+  ) =>
+    filters
+      ? ([
+          "campaign",
+          campaignId,
+          "knowledge",
+          "entities",
+          filters.q ?? "",
+          filters.type ?? "",
+        ] as const)
+      : (["campaign", campaignId, "knowledge", "entities"] as const),
   grants: (campaignId: string) =>
     ["campaign", campaignId, "knowledge", "grants"] as const,
   search: (campaignId: string, query: string, attempt: number) =>
@@ -141,25 +157,28 @@ export async function findEntities(input: {
   return page.items;
 }
 
-/** Every entity in the campaign at spine level, for the DM's grants table. */
-export const useAllEntities = (campaignId: string, enabled: boolean) =>
-  useQuery({
-    queryKey: knowledgeKeys.entities(campaignId),
+/** Paginated campaign entities at spine level, filtered on the server for the DM's grants table. */
+export const useEntitiesPage = (
+  campaignId: string,
+  filters: { q?: string; type?: EntityTypeFilter | null },
+  enabled: boolean,
+) =>
+  useInfiniteQuery({
+    queryKey: knowledgeKeys.entities(campaignId, filters),
     enabled,
-    queryFn: async ({ signal }) => {
-      const found: EntityProjection[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = (await api("GET /campaigns/{campaign_id}/entities", {
-          params: { campaign_id: campaignId },
-          query: { limit: ENTITY_PAGE, cursor },
-          signal,
-        })) as unknown as EntityPage;
-        found.push(...page.items);
-        cursor = page.next_cursor;
-      } while (cursor);
-      return found;
-    },
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam, signal }) =>
+      (await api("GET /campaigns/{campaign_id}/entities", {
+        params: { campaign_id: campaignId },
+        query: {
+          limit: ENTITY_PAGE,
+          cursor: pageParam,
+          q: filters.q?.trim() || null,
+          type: filters.type ?? null,
+        },
+        signal,
+      })) as unknown as EntityPage,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
 
 export const useGrants = (campaignId: string, enabled: boolean) =>

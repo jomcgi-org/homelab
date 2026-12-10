@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import fixture from "../lib/fixtures/reveal-projections.json";
+import { fieldLabel } from "./KnowledgeDetails";
 import { RevealProjection, type RevealedKnowledge } from "./RevealProjection";
 
 const terms = () =>
@@ -23,7 +24,9 @@ describe("a reveal in the feed", () => {
           }}
         />,
       );
-      expect(terms().sort()).toEqual([...item.visible_fields].sort());
+      expect(terms().sort()).toEqual(
+        item.visible_fields.map(fieldLabel).sort(),
+      );
       expect(container.textContent).toContain(item.expected.name);
       for (const hidden of item.hidden_values ?? [])
         expect(container.textContent).not.toContain(hidden);
@@ -73,6 +76,35 @@ describe("a reveal in the feed", () => {
       />,
     );
     for (const field of fixture.spine_fields)
-      expect(terms()).not.toContain(field.replaceAll("_", " "));
+      expect(terms()).not.toContain(fieldLabel(field));
+  });
+
+  it("formats nested objects and creature actions without raw JSON", () => {
+    const { container } = render(
+      <RevealProjection
+        knowledge={{
+          grant_scope: "full",
+          projection: {
+            id: fixture.entities.private.id,
+            name: "Marsh Drake",
+            entity_type: "creature",
+            actions: [
+              {
+                name: "Bite",
+                description: "Melee Weapon Attack: **+5 to hit**.",
+              },
+            ],
+            traits: {
+              amphibious: "Can breathe air and water.",
+            },
+          },
+        }}
+      />,
+    );
+    expect(container.textContent).toContain("Bite");
+    expect(container.textContent).toContain("Melee Weapon Attack: +5 to hit.");
+    expect(container.textContent).toContain("Amphibious");
+    expect(container.textContent).toContain("Can breathe air and water.");
+    expect(container.textContent).not.toContain("{");
   });
 });

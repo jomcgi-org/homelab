@@ -338,4 +338,108 @@ describe("Session", () => {
     ).toBeTruthy();
     void members;
   });
+
+  it("shows inline roll feedback in the dice modal and normalizes spaced multi-dice formulas", async () => {
+    const { user, backend } = openApp(
+      {
+        ...dm,
+        "POST /campaigns/{campaign_id}/sessions/{session_id}/rolls": (call) => {
+          const body = call.body as { formula: string; label: string };
+          return event({
+            kind: "roll",
+            body: {
+              total: 15,
+              label: body.label,
+              formula: body.formula,
+              rolls: [6, 5],
+              kept: [6, 5],
+            },
+          });
+        },
+      },
+      path,
+    );
+    await user.click(await screen.findByRole("button", { name: "Roll dice" }));
+    const dialog = await screen.findByRole("dialog");
+    const formulaInput = within(dialog).getByLabelText("Dice formula");
+    await user.clear(formulaInput);
+    await user.type(formulaInput, " d8 + d6 + 4 ");
+    await user.type(within(dialog).getByLabelText("Roll label"), "Smite");
+    await user.click(within(dialog).getByRole("button", { name: "Roll" }));
+    expect(
+      backend.callsTo(
+        "POST /campaigns/{campaign_id}/sessions/{session_id}/rolls",
+      )[0]?.body,
+    ).toEqual({
+      formula: "1d8+1d6+4",
+      label: "Smite",
+      visibility: "dm",
+    });
+    const outcome = await within(dialog).findByRole("status", {
+      name: "Latest roll",
+    });
+    expect(within(outcome).getByText("15")).toBeTruthy();
+    expect(within(outcome).getByText("Smite · 1d8+1d6+4")).toBeTruthy();
+  });
+
+  it("shows DM prep/explore links, voice speaker labels, actor names, and campaign search", async () => {
+    openApp(
+      {
+        ...dm,
+        "GET /campaigns/{campaign_id}/sessions/{session_id}/events": [
+          ...story,
+          event({
+            kind: "narration",
+            body: { text: "Step inside, traveller.", speaker_key: "Innkeeper" },
+          }),
+        ],
+      },
+      path,
+    );
+    const feed = await screen.findByRole("list", { name: "Session feed" });
+    expect(within(feed).getByText("The DM · Innkeeper")).toBeTruthy();
+    expect(
+      within(feed).getByText("Brannoch Stone · Player action"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Adventure prep" }).getAttribute("href"),
+    ).toBe(`/campaigns/${ids.owned}/prep`);
+    expect(
+      screen
+        .getByRole("link", { name: "Explore the books" })
+        .getAttribute("href"),
+    ).toBe("/explore");
+    expect(
+      screen.getByRole("region", { name: "Campaign knowledge search" }),
+    ).toBeTruthy();
+  });
+
+  it("shows a seatless player banner and hides Pin to notes without a character", async () => {
+    openApp(
+      {
+        ...dm,
+        "GET /lobby": lobby({
+          campaigns: [
+            {
+              ...campaigns.owned,
+              role: "player",
+              is_owner: false,
+              player_character_id: null,
+              character_name: null,
+            },
+          ],
+        }),
+        "GET /campaigns/{campaign_id}/characters": [],
+      },
+      path,
+    );
+    expect(
+      await screen.findByText(
+        "You do not have a character in this campaign yet",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /Pin .* to notes/ }),
+    ).toBeNull();
+  });
 });

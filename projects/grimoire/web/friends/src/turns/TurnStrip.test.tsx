@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import type { TurnOrder } from "../api/session";
 import { dmOrder } from "../test/fixtures/turns";
 import { renderPanel } from "./renderPanel";
@@ -71,5 +72,31 @@ describe("TurnStrip", () => {
     renderPanel(<TurnStrip order={order as TurnOrder} dm={false} />);
     expect(screen.queryByRole("region", { name: "Turn order" })).toBeNull();
     expect(screen.queryByText(/Round/)).toBeNull();
+  });
+
+  it("shows quick Previous and Next turn buttons for the DM", async () => {
+    const user = userEvent.setup();
+    const onPrevious = vi.fn();
+    const onNext = vi.fn();
+    renderPanel(
+      <TurnStrip order={dmOrder} dm onPrevious={onPrevious} onNext={onNext} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    await user.click(screen.getByRole("button", { name: "Previous turn" }));
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides quick turn buttons from players", () => {
+    renderPanel(
+      <TurnStrip
+        order={playerOrder}
+        dm={false}
+        onPrevious={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Next turn" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Previous turn" })).toBeNull();
   });
 });

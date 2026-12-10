@@ -18,12 +18,12 @@ describe("Entity", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: full.name }),
     ).toBeTruthy();
-    expect(screen.getByText("npc")).toBeTruthy();
+    expect(screen.getByText("NPC")).toBeTruthy();
     expect(terms()).toEqual([
-      "race",
-      "occupation",
-      "disposition",
-      "description",
+      "Race",
+      "Occupation",
+      "Disposition",
+      "Description",
     ]);
     expect(backend.callsTo(ENTITY)[0]?.params).toEqual({
       campaign_id: ids.owned,
@@ -43,7 +43,7 @@ describe("Entity", () => {
       level: 1,
       name: partial.expected.name,
     });
-    expect(terms()).toEqual(["disposition", "clue"]);
+    expect(terms()).toEqual(["Disposition", "Clue"]);
     for (const hidden of partial.hidden_values ?? [])
       expect(document.body.textContent).not.toContain(hidden);
   });

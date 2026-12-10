@@ -78,9 +78,36 @@ export const npcMatches: NpcSearch = {
 
 const asRecord = (order: TurnOrder) => order as Record<string, unknown>;
 
+/** The player campaign's turn order: Mira Vale is up. */
+export const playerOrder: NonNullable<TurnOrder> = {
+  round: 2,
+  active_index: 0,
+  hidden_display: "mask",
+  entries: [
+    {
+      label: "Mira Vale",
+      player_character_id: ids.mira,
+      initiative: 18,
+      hidden: false,
+    },
+    {
+      label: "Marsh stalker",
+      player_character_id: null,
+      initiative: 13,
+      hidden: false,
+    },
+    {
+      label: "???",
+      player_character_id: null,
+      initiative: 9,
+      hidden: true,
+    },
+  ],
+};
+
 export const turnsRoutes: Routes = {
-  "GET /campaigns/{campaign_id}/sessions/{session_id}/initiative":
-    asRecord(dmOrder),
+  "GET /campaigns/{campaign_id}/sessions/{session_id}/initiative": (call) =>
+    asRecord(call.params.campaign_id === ids.joined ? playerOrder : dmOrder),
   "PUT /campaigns/{campaign_id}/sessions/{session_id}/initiative": (call) =>
     call.body as Record<string, unknown>,
   "POST /campaigns/{campaign_id}/sessions/{session_id}/initiative/advance":

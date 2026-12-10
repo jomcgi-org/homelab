@@ -6,6 +6,7 @@ import { useClipboard } from "@astryxdesign/core/hooks";
 import { Item } from "@astryxdesign/core/Item";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { List } from "@astryxdesign/core/List";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { IssuedLink, LobbyCampaignView } from "../../api/schema";
@@ -27,7 +28,7 @@ interface InvitationsProps {
   canEnroll: boolean;
 }
 
-const RECIPIENT = /^(?:[^\s@]+@[^\s@]+\.[^\s@]+|@[a-z0-9][a-z0-9_.-]{2,31})$/;
+const RECIPIENT = /^(?:[^\s@]+@[^\s@]+\.[^\s@]+|@[a-z0-9][a-z0-9_.-]{2,31})$/i;
 
 const utc = (value: string) =>
   `${new Date(value).toLocaleString("en-GB", { timeZone: "UTC" })} UTC`;
@@ -50,7 +51,9 @@ export function Invitations({
   return (
     <VStack gap={4}>
       <Heading level={4}>Invitations</Heading>
-      {links.isError ? (
+      {links.isLoading ? (
+        <Skeleton width={320} height={36} />
+      ) : links.isError ? (
         <InviteByEmail campaignId={campaign.id} />
       ) : (
         <JoinLinks

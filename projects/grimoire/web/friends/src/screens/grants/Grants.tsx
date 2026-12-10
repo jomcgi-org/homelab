@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useParams } from "react-router";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
@@ -6,12 +6,15 @@ import { Item } from "@astryxdesign/core/Item";
 import { HStack, VStack } from "@astryxdesign/core/Layout";
 import { List } from "@astryxdesign/core/List";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { errorMessage, SignInError } from "../../api/client";
 import {
-  useAllEntities,
+  useEntitiesPage,
   useGrants,
   type EntityProjection,
+  type EntityTypeFilter,
 } from "../../api/knowledge";
 import { useCharacters, useLobby } from "../../api/lobby";
 import type {
@@ -29,6 +32,27 @@ import { scopeLabel } from "../../lib/knowledge-fields.js";
 import { GrantEditor } from "./GrantEditor";
 
 const ANY = "any";
+const KNOWN_TYPES: EntityTypeFilter[] = [
+  "npc",
+  "location",
+  "creature",
+  "item",
+  "faction",
+  "spell",
+  "quest",
+  "event",
+  "deity",
+  "condition",
+  "feat",
+  "race",
+  "background",
+  "class",
+  "subclass",
+  "class_feature",
+  "action",
+  "rule",
+  "table",
+];
 
 /** The DM's knowledge grants: who knows what, and how much. */
 export function Grants() {
@@ -59,7 +83,6 @@ export function Grants() {
 function GrantsTable({ campaignId }: { campaignId: string }) {
   const characters = useCharacters(campaignId);
   const grants = useGrants(campaignId, true);
-  const entities = useAllEntities(campaignId, true);
   const sessions = useSessions(campaignId);
   return (
     <Loaded query={characters} what="the characters">
@@ -70,17 +93,12 @@ function GrantsTable({ campaignId }: { campaignId: string }) {
           </HStack>
           <Loaded query={grants} what="the grants">
             {(granted) => (
-              <Loaded query={entities} what="the campaign's knowledge">
-                {(known) => (
-                  <GrantMatrix
-                    campaignId={campaignId}
-                    characters={pcs}
-                    grants={granted}
-                    entities={known}
-                    sessions={sessions.data ?? []}
-                  />
-                )}
-              </Loaded>
+              <GrantMatrix
+                campaignId={campaignId}
+                characters={pcs}
+                grants={granted}
+                sessions={sessions.data ?? []}
+              />
             )}
           </Loaded>
         </VStack>
@@ -93,25 +111,35 @@ interface GrantMatrixProps {
   campaignId: string;
   characters: CharacterView[];
   grants: GrantView[];
-  entities: EntityProjection[];
   sessions: GameSessionView[];
 }
 
-/** Every entity against every character. Each pairing opens its grant editor. */
+/** Paginated campaign entities against every character. Each pairing opens its grant editor. */
 function GrantMatrix({
   campaignId,
   characters,
   grants,
-  entities,
   sessions,
 }: GrantMatrixProps) {
   const [query, setQuery] = useState("");
-  const [type, setType] = useState(ANY);
+  const deferredQuery = useDeferredValue(query);
+  const [type, setType] = useState<string>(ANY);
   const [session, setSession] = useState(ANY);
   const [editing, setEditing] = useState<{
-    entityId: string;
+    entity: EntityProjection;
     characterId: string;
   } | null>(null);
+
+  const entityPages = useEntitiesPage(
+    campaignId,
+    {
+      q: deferredQuery,
+      type: type === ANY ? null : (type as EntityTypeFilter),
+    },
+    true,
+  );
+  const entities = entityPages.data?.pages.flatMap((page) => page.items) ?? [];
+  const total = entityPages.data?.pages[0]?.total ?? 0;
 
   const grantFor = (entityId: string, characterId: string) =>
     grants.find(
@@ -126,22 +154,25 @@ function GrantMatrix({
     return entity.is_global ? "Full by default" : "Not granted";
   };
 
-  const types = [...new Set(entities.map((row) => row.entity_type))].sort();
+  const types = [
+    ...new Set([...KNOWN_TYPES, ...entities.map((row) => row.entity_type)]),
+  ];
   const shown = entities.filter(
     (row) =>
-      row.name.toLowerCase().includes(query.trim().toLowerCase()) &&
-      (type === ANY || row.entity_type === type) &&
-      (session === ANY ||
-        grants.some(
-          (grant) =>
-            grant.entity_id === row.id && grant.granted_in_session === session,
-        )),
+      session === ANY ||
+      grants.some(
+        (grant) =>
+          grant.entity_id === row.id && grant.granted_in_session === session,
+      ),
   );
   // Looked up by id so the editor follows a refetch instead of a stale row.
-  const editingEntity = entities.find((row) => row.id === editing?.entityId);
+  const editingEntity = editing
+    ? (entities.find((row) => row.id === editing.entity.id) ?? editing.entity)
+    : undefined;
   const editingCharacter = characters.find(
     (row) => row.id === editing?.characterId,
   );
+  const hasFilters = Boolean(query.trim()) || type !== ANY || session !== ANY;
 
   return (
     <VStack gap={4}>
@@ -185,20 +216,41 @@ function GrantMatrix({
           title="No characters yet"
           description="Knowledge is granted to characters. Seat a player first."
         />
+      ) : entityPages.data === undefined ? (
+        entityPages.isError && !(entityPages.error instanceof SignInError) ? (
+          <EmptyState
+            isCompact
+            headingLevel={2}
+            title="Could not load the campaign's knowledge"
+            description={errorMessage(entityPages.error)}
+            actions={
+              <Button label="Try again" onClick={() => entityPages.refetch()} />
+            }
+          />
+        ) : (
+          <VStack gap={2} aria-busy="true">
+            <Skeleton width="40%" height={20} />
+            <Skeleton width="100%" height={20} />
+            <Skeleton width="80%" height={20} />
+          </VStack>
+        )
       ) : shown.length === 0 ? (
         <EmptyState
           isCompact
           headingLevel={2}
           title={
-            entities.length
+            hasFilters
               ? "No knowledge matches these filters."
               : "This campaign has no knowledge yet."
           }
         />
       ) : (
-        <VStack gap={2}>
+        <VStack gap={3}>
           <Text type="body" color="secondary">
             Choose a character's scope to edit or retract their knowledge.
+            {total > entities.length
+              ? ` Showing ${entities.length} of ${total}.`
+              : ""}
           </Text>
           <List hasDividers header="Knowledge grants">
             {shown.map((entity) => (
@@ -223,7 +275,7 @@ function GrantMatrix({
                             size="sm"
                             onClick={() =>
                               setEditing({
-                                entityId: entity.id,
+                                entity,
                                 characterId: pc.id,
                               })
                             }
@@ -238,6 +290,20 @@ function GrantMatrix({
               />
             ))}
           </List>
+          {entityPages.hasNextPage && (
+            <HStack gap={2} vAlign="center">
+              <Button
+                label="Load more knowledge"
+                isLoading={entityPages.isFetchingNextPage}
+                onClick={() => entityPages.fetchNextPage()}
+              />
+              {entityPages.isFetchNextPageError && (
+                <Text type="body" color="secondary">
+                  Could not load more. {errorMessage(entityPages.error)}
+                </Text>
+              )}
+            </HStack>
+          )}
         </VStack>
       )}
       {editingEntity && editingCharacter && (

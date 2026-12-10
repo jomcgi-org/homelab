@@ -94,13 +94,16 @@ export function useTable(
     status: "ready",
     table: {
       viewer: { user: lobby.data.user, campaign, dm },
-      characters: (characters.data ?? []).map((character, index) => ({
-        ...character,
-        approved:
-          sheets[index]?.data?.versions.find(
-            (version) => version.status === "approved",
-          )?.derived ?? null,
-      })),
+      characters: (characters.data ?? []).map((character, index) => {
+        const latestApproved = sheets[index]?.data?.versions.find(
+          (version) => version.status === "approved",
+        );
+        return {
+          ...character,
+          approved: latestApproved?.derived ?? null,
+          approvedSheet: latestApproved?.sheet ?? null,
+        };
+      }),
       sessions: sessions.data,
       session,
       events: events.data ?? [],

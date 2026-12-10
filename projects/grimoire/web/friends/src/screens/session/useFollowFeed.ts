@@ -37,8 +37,9 @@ export function useFollowFeed(count: number, active: boolean) {
     const first = seen.current === 0;
     const arrived = count - seen.current;
     seen.current = count;
-    if (arrived <= 0) return;
-    if (first || following.current) {
+    // Leave initial mount at the top so header, tabs and turn order stay visible.
+    if (first || arrived <= 0) return;
+    if (following.current) {
       // After layout, so the new entries are already in the page height.
       requestAnimationFrame(scrollToBottom);
       setBehind(0);
