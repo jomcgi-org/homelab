@@ -45,6 +45,7 @@ multirun(
         "//projects/factory/push-guard/image:image.push",
         "//projects/factory/reviewer/harness:image.push",
         "//projects/factory/reviewer/image:image.push",
+        "//projects/factory/run/image:image.push",
         "//projects/grimoire/campaign/chart:chart.push",
         "//projects/grimoire/campaign:image.push",
         "//projects/grimoire/corpus/chart:chart.push",

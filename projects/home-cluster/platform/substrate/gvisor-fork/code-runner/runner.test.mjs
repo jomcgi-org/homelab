@@ -5,8 +5,10 @@ import { createServer, run } from "./server.mjs";
 
 test("parallel MCP calls and limits", async (t) => {
   const calls = [];
+  const authHeaders = [];
   const server = http.createServer(async (req, res) => {
     if (req.method !== "POST") return res.writeHead(405).end();
+    authHeaders.push(req.headers.authorization);
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const { method, params, id } = JSON.parse(Buffer.concat(chunks));
@@ -44,6 +46,8 @@ test("parallel MCP calls and limits", async (t) => {
   const script =
     'const results: unknown[] = await Promise.all([codemode.first({}),codemode.second({})]); print(results.map(x=>x.content[0].text).join(" ")); return "hidden";';
   assert.equal(await run({ endpoints, script }, 5000), "first second\n");
+  assert.ok(authHeaders.length > 0);
+  assert.ok(authHeaders.every((h) => h === "Bearer placeholder"));
   await assert.rejects(
     run({ endpoints, script: "for(let i=0;i<101;i++) codemode.first({});" }),
     /100 tool call/,
