@@ -1228,6 +1228,7 @@ tlaChecks:
 # credential provider ships so worker.mjs startup does not fail on them.
 factoryRun:
   enabled: true
+  template: code-runner-v3
   callers:
     discordServerAgents:
       homelab: true
