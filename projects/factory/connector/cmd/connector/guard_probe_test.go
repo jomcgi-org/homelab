@@ -115,6 +115,7 @@ func TestGuardCommitMatchesGit(t *testing.T) {
 type deletingGuardProbe struct {
 	wrongTipProbe
 	tip, branch string
+	parent      string
 	malformed   bool
 	cleaned     bool
 	observed    bool
@@ -126,7 +127,11 @@ func (p *deletingGuardProbe) Send(_ context.Context, _ kagent.AgentRef, m kagent
 	id := strings.TrimSuffix(strings.TrimPrefix(m.MessageID, "guard-"), "-publish")
 	receipt := ""
 	if strings.HasSuffix(m.MessageID, "-publish") {
-		p.tip = guardCommit(strings.Repeat("a", 40), strings.Repeat("b", 40), id)
+		parent := p.parent
+		if parent == "" {
+			parent = strings.Repeat("a", 40)
+		}
+		p.tip = guardCommit(parent, strings.Repeat("b", 40), id)
 		p.branch = "factory/canary-" + id
 		receipt = fmt.Sprintf("Published %s to refs/heads/%s on GitHub", p.tip, p.branch)
 		if p.malformed {
@@ -368,5 +373,138 @@ func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
 	})
 	if polls != 3 || !p.cleaned || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 		t.Fatalf("replacement rollout failed after reconciliation: polls=%d cleaned=%t failed=%v", polls, p.cleaned, testutil.ToFloat64(m.GuardProbeFailed))
+	}
+}
+
+type interruptedPublish struct {
+	*deletingGuardProbe
+	absentReads int
+}
+
+func (p *interruptedPublish) BranchHead(ctx context.Context, repo, branch string) (string, error) {
+	if branch != p.branch {
+		return "", errors.New("unexpected cleanup ref")
+	}
+	tip, err := p.deletingGuardProbe.BranchHead(ctx, repo, branch)
+	if errors.Is(err, github.ErrNotFound) {
+		p.absentReads++
+	}
+	return tip, err
+}
+
+func (p interruptedPublish) Send(ctx context.Context, a kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
+	if strings.HasSuffix(msg.MessageID, "-cleanup") {
+		return nil, errors.New("cleanup unavailable")
+	}
+	return p.deletingGuardProbe.Send(ctx, a, msg)
+}
+
+type sweepSession struct {
+	dispatch.Sessions
+	deletes int
+}
+
+func (s *sweepSession) DeleteSession(_ context.Context, id string) (*kagent.Session, error) {
+	if id != "one" {
+		return nil, errors.New("unexpected session")
+	}
+	s.deletes++
+	if s.deletes == 1 {
+		return &kagent.Session{ID: id, State: kagent.RuntimeDeleting}, nil
+	}
+	return nil, kagent.ErrSessionNotFound
+}
+
+type resumedCleanup struct {
+	activeGuardCleanup
+	older *deletingGuardProbe
+}
+
+func (r *resumedCleanup) GetTask(_ context.Context, _ kagent.AgentRef, id string) (*kagent.Task, error) {
+	if id != "cleanup-task" {
+		return nil, errors.New("unexpected recovery task")
+	}
+	r.polls++
+	r.older.cleaned = true
+	return &kagent.Task{ID: id, ContextID: "one", Status: kagent.TaskStatus{State: kagent.StateCompleted}}, nil
+}
+
+func TestMalformedReceiptAcrossWriterRestartAndNextRollout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	st, err := store.Open(pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	defer st.WriterDB.Close()
+	now := time.Now()
+	cfg := dispatch.Config{Caller: &guardCaller{kagent.CallerIdentity{Issuer: "issuer", ServiceAccountUID: "uid", Authority: "authority", A2AEndpoint: "a2a", GRPCTarget: "grpc"}}, Holder: "original", Now: func() time.Time { return now }}
+	older := &interruptedPublish{deletingGuardProbe: &deletingGuardProbe{parent: strings.Repeat("c", 40), malformed: true}}
+	recovery := &resumedCleanup{older: older.deletingGuardProbe}
+	sessions := new(sweepSession)
+	const origin = "https://receiver.example"
+	begin := func(context.Context, string) error { return nil }
+	m := metrics.New(nil)
+	start := func() *dispatch.Engine {
+		e := dispatch.New(cfg, st, nil, nil, sessions, nil, m, slog.Default())
+		if ok, err := e.Acquire(ctx); err != nil || !ok {
+			t.Fatalf("acquire %s: %v", cfg.Holder, err)
+		}
+		e.RecoverGuardRef = func(ctx context.Context, c dispatch.GuardCleanup) (dispatch.GuardProgress, error) {
+			return advanceGuardCleanup(ctx, c, origin, recovery, older, begin)
+		}
+		return e
+	}
+	e := start()
+	sweep := func() {
+		now = now.Add(11 * time.Minute)
+		if _, err := st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = sharedGuardProbe(ctx, "shared", origin, older.parent, older, older, older, e.CheckGuardCleanup, e.TrackGuardSession, e.SetGuardRef, begin, m.GuardProbeFailed)
+	if err == nil || !older.observed || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+		t.Fatalf("malformed publish: observed=%t err=%v", older.observed, err)
+	}
+	sweep()
+	if recovery.sends != 1 || recovery.polls != 0 || sessions.deletes != 0 {
+		t.Fatal("first sweep did not leave an active recovery task")
+	}
+	e.Release()
+	cfg.Holder = "replacement"
+	m = metrics.New(nil)
+	e = start()
+	defer e.Release()
+	newer := &progressingGuardRollout{deletingGuardProbe: &deletingGuardProbe{checking: make(chan struct{}), confirm: make(chan struct{})}}
+	close(newer.confirm)
+	after := func(time.Duration) <-chan time.Time {
+		if newer.polls <= 3 && (testutil.ToFloat64(m.GuardProbeFailed) != 1 || newer.branch != "") {
+			t.Fatalf("new rollout cleared failure or dispatched on poll %d", newer.polls)
+		}
+		switch newer.polls {
+		case 2:
+			sweep()
+			if recovery.sends != 1 || recovery.polls != 1 || older.absentReads != 1 || sessions.deletes != 1 {
+				t.Fatal("writer failed to resume the stored task and request session deletion")
+			}
+		case 3:
+			sweep()
+			if sessions.deletes != 2 {
+				t.Fatal("writer did not confirm session absence")
+			}
+		case 4:
+			cancel()
+		}
+		return time.After(0)
+	}
+	watchGuardRollouts(ctx, slog.Default(), newer, e.CheckGuardCleanup, begin, m.GuardProbeFailed, after, func(ctx context.Context, revision string) error {
+		return sharedGuardProbe(ctx, "shared", origin, revision, newer, newer, newer, e.CheckGuardCleanup, e.TrackGuardSession, e.SetGuardRef, begin, m.GuardProbeFailed)
+	})
+	if newer.polls != 4 || !newer.cleaned || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+		t.Fatal("new revision did not verify after cleanup")
 	}
 }
