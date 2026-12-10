@@ -89,7 +89,7 @@ func TestRolloutDispatchRejectsWrongTipAndRetainsActiveSession(t *testing.T) {
 			t.Fatal("known failure was not visible when cleanup began")
 		}
 	}
-	watchGuardRollouts(ctx, slog.Default(), p, begin, cancelAfterGaugeSet{failed, cancel}, time.After, func(run context.Context, rev string) error {
+	watchGuardRollouts(ctx, slog.Default(), p, clearGuardQueue, begin, cancelAfterGaugeSet{failed, cancel}, time.After, func(run context.Context, rev string) error {
 		err := sharedGuardProbe(run, "shared", "https://receiver.example", rev, p, p, p, func(context.Context) error { return nil }, track, func(context.Context, string, string, string) error { return nil }, begin, failed)
 		if err == nil || !strings.Contains(err.Error(), "differs from the precomputed commit") {
 			t.Fatalf("wrong tip accepted or unexpected error: %v", err)
@@ -202,7 +202,7 @@ func TestWatcherSkipsVerifiedDeploymentOnNextPoll(t *testing.T) {
 		}
 		return time.After(0)
 	}
-	watchGuardRollouts(ctx, slog.Default(), new(wrongTipProbe), func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed, after, func(context.Context, string) error {
+	watchGuardRollouts(ctx, slog.Default(), new(wrongTipProbe), clearGuardQueue, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed, after, func(context.Context, string) error {
 		probes++
 		return nil
 	})
@@ -210,6 +210,8 @@ func TestWatcherSkipsVerifiedDeploymentOnNextPoll(t *testing.T) {
 		t.Fatalf("%d probes across %d polls", probes, polls)
 	}
 }
+
+func clearGuardQueue(context.Context) error { return nil }
 
 type rolloutSequence struct{ polls int }
 
@@ -223,7 +225,7 @@ func TestWatcherRequiresHealthyAndSynced(t *testing.T) {
 	defer cancel()
 	r := new(rolloutSequence)
 	var probes []int
-	watchGuardRollouts(ctx, slog.Default(), r, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed, func(time.Duration) <-chan time.Time {
+	watchGuardRollouts(ctx, slog.Default(), r, clearGuardQueue, func(context.Context, string) error { return nil }, metrics.New(nil).GuardProbeFailed, func(time.Duration) <-chan time.Time {
 		if r.polls == 3 {
 			cancel()
 		}
@@ -295,6 +297,18 @@ func TestSharedGuardProbeRequiresClearQueueBeforeDispatch(t *testing.T) {
 	}
 }
 
+type progressingGuardRollout struct {
+	*deletingGuardProbe
+	polls int
+}
+
+func (p *progressingGuardRollout) Release(ctx context.Context) (*dispatch.Release, error) {
+	release, err := p.deletingGuardProbe.Release(ctx)
+	p.polls++
+	release.Healthy = p.polls > 1
+	return release, err
+}
+
 type guardCaller struct{ kagent.CallerIdentity }
 
 func (c *guardCaller) Pin(ctx context.Context) (context.Context, kagent.CallerIdentity, error) {
@@ -326,7 +340,7 @@ func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
 	caller.ServiceAccountUID = "replacement"
 	p := &deletingGuardProbe{checking: make(chan struct{}), confirm: make(chan struct{})}
 	close(p.confirm)
-	m.GuardProbeFailed.Set(1)
+	// A restarted watcher has a fresh gauge and an outstanding older rollout.
 	begin := func(context.Context, string) error { return nil }
 	var polls int
 	run, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -334,22 +348,25 @@ func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
 	after := func(time.Duration) <-chan time.Time {
 		polls++
 		switch polls {
-		case 1:
+		case 1, 2:
 			if p.branch != "" || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("replacement dispatched or cleared alert before retired cleanup")
+			}
+			if polls == 1 {
+				break
 			}
 			if _, err := st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='confirmed session and ref absent' WHERE request_id=$1", request); err != nil {
 				t.Fatal(err)
 			}
-		case 2:
+		case 3:
 			cancel()
 		}
 		return time.After(0)
 	}
-	watchGuardRollouts(run, slog.Default(), p, begin, m.GuardProbeFailed, after, func(ctx context.Context, revision string) error {
+	watchGuardRollouts(run, slog.Default(), &progressingGuardRollout{deletingGuardProbe: p}, engine.CheckGuardCleanup, begin, m.GuardProbeFailed, after, func(ctx context.Context, revision string) error {
 		return sharedGuardProbe(ctx, "shared", "https://receiver.example", revision, p, p, p, engine.CheckGuardCleanup, engine.TrackGuardSession, engine.SetGuardRef, begin, m.GuardProbeFailed)
 	})
-	if polls != 2 || !p.cleaned || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+	if polls != 3 || !p.cleaned || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 		t.Fatalf("replacement rollout failed after reconciliation: polls=%d cleaned=%t failed=%v", polls, p.cleaned, testutil.ToFloat64(m.GuardProbeFailed))
 	}
 }

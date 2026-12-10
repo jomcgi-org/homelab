@@ -398,7 +398,7 @@ func TestGuardRefFailureRetainsSessionForNextSweep(t *testing.T) {
 	if err := v.e.CheckGuardCleanup(v.ctx); err == nil {
 		t.Fatal("verification allowed before cleanup")
 	}
-	v.e.RecoverGuardRef = func(_ context.Context, c dispatch.GuardCleanup) (dispatch.GuardProgress, error) {
+	recoverRef := func(_ context.Context, c dispatch.GuardCleanup) (dispatch.GuardProgress, error) {
 		if c.Agent != agent || c.Session != session.ID || c.Request != request || c.Revision != "revision" || c.Expected != "tip" || c.Attempt != 1 {
 			t.Fatal("lost cleanup identity")
 		}
@@ -410,7 +410,13 @@ func TestGuardRefFailureRetainsSessionForNextSweep(t *testing.T) {
 		}
 		return dispatch.GuardProgress{Done: true}, nil
 	}
+	v.e.RecoverGuardRef = recoverRef
 	for sweep, want := range []int{0, 1, 1} {
+		if sweep == 1 {
+			v.e.Release()
+			v.e = v.engine("connector-b")
+			v.e.RecoverGuardRef = recoverRef
+		}
 		if _, err := v.st.DB.Exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now()"); err != nil {
 			t.Fatal(err)
 		}

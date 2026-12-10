@@ -681,7 +681,7 @@ func runWriter(ctx context.Context, log *slog.Logger, cfg *config.Config, st *st
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				watchGuardRollouts(ctx, log, releaseReader, beginAttempt, m.GuardProbeFailed, time.After, func(ctx context.Context, revision string) error {
+				watchGuardRollouts(ctx, log, releaseReader, eng.CheckGuardCleanup, beginAttempt, m.GuardProbeFailed, time.After, func(ctx context.Context, revision string) error {
 					ctx, _, err := caller.Pin(ctx)
 					if err != nil {
 						return err
