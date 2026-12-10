@@ -202,11 +202,17 @@ Rollbacks require a publisher compatible with the current connector views.
 
 After publisher rollout, run
 `node projects/factory-storyboard/verify-rollout.mjs --mirror-only`
-to check the source manifest age and every referenced object. Once the first complete mirror is available, set
+to check the mirror at `factory-data.jomcgi.dev`. A pass means the manifest
+is valid, its `generatedAt` is between zero and seven minutes old, and every
+referenced object matches the SHA-256 digest in its path.
+
+Once the first complete mirror is available, set
 `httpsManifests.factory.enabled` in the site's sources.json to true and deploy
 the preview site. This also activates its browser requirement. Run
 `node projects/factory-storyboard/verify-rollout.mjs` with Node 22.18 or later
-to check the seven-minute limit and every object on the preview site.
+to repeat the mirror checks and verify the preview manifest and its referenced
+object digests at `next.jomcgi.dev`. An older preview snapshot can pass because
+the [rollout verifier](./verify-rollout.mjs) checks age only on the mirror.
 
 ### Withdraw a published issue
 
