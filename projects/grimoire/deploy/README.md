@@ -30,11 +30,13 @@ flowchart LR
   recovered -->|3900, read key| backups
 ```
 
-The data chart's base policy gives the five service accounts DNS to CoreDNS and
-nothing else. The deployed `grimoire-campaign` chart adds `grimoire-api` egress
-to `factory-auth.jomcgi.dev:443` and `factory-itsaplan-api.factory.svc:3000`
-(`feedbackFiling.enabled: true`). The restore and grants Jobs run as
-`grimoire-restore`. All Garage buckets are
+The data chart's base policy gives `grimoire-api` and `grimoire-worker` DNS to
+CoreDNS, the database on 5432, and Garage on 3900. The deployed
+`grimoire-campaign` chart adds `grimoire-campaign` egress to the edge Gateway's
+internal HTTPS listener (`edge` on port 10443, for `factory-auth.jomcgi.dev`
+JWKS via the `factory-auth-internal` ClusterTrustBundle) and to
+`factory-itsaplan-api.factory.svc:3000` (`feedbackFiling.enabled: true`). The
+restore and grants Jobs run as `grimoire-restore`. All Garage buckets are
 private, and none has a public mirror. The R2 peer is the exact host
 `7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`. Only the
 restore's `fetch` container, the migration check and the object copy hold the
@@ -213,6 +215,44 @@ The `grimoire` Cluster archives WAL to `s3://grimoire-backups/grimoire-v1`.
 6. Compare the two outputs. They must match.
 7. In the next change, remove `recovery.yaml` from that `resources` list.
    The Application prunes `grimoire-recovered`.
+
+## Pre-session checklist
+
+Run these read-only checks from the operator workstation with
+`KUBECONFIG=~/.kube/factory-sessions.yaml` before a live game session:
+
+1. **Friend sign-in and invitations.**
+   - Friends in one of the five allowlisted Discord servers can sign in at
+     `https://grimoire.jomcgi.dev` with Discord (enrolling MFA on first sign-in
+     unless listed in `factory-mfa-exempt`).
+   - While `GRIMOIRE_INVITATION_ENROLLMENT_ENABLED` is `false`, each player must
+     sign in at `https://grimoire.jomcgi.dev` once before the DM creates their
+     campaign invite or join link.
+   - Friends outside the allowlisted Discord servers need a single-use
+     `grimoire-enrollment` invitation created through the Authentik admin UI
+     port-forward.
+2. **Campaign API and Argo CD sync.**
+   - Confirm `grimoire` and `grimoire-campaign` are `Synced` and `Healthy`, and
+     that `deploy/grimoire-campaign` is `1/1` with no restart loop:
+     `kubectl -n grimoire get deploy,pods`.
+   - Confirm the anonymous join landing answers `200` and `/` redirects to
+     Authentik: `curl -sI https://grimoire.jomcgi.dev/join`.
+3. **Database health and backups.**
+   - Confirm CNPG cluster `grimoire` is healthy and its last daily backup
+     succeeded: `kubectl -n grimoire get cluster,scheduledbackup,backup`.
+   - Note that `grimoire` runs one instance (`enablePDB: false`) and
+     `grimoire-campaign` runs one replica (`connectionLimit: 16` per role caps
+     multi-replica scaling until SQLAlchemy pool limits or role limits change).
+     Avoid draining the database node or the API pod's node during play.
+4. **Node disk headroom and alerts.**
+   - Check Prometheus alerts for `NodeDiskFilling` on the API pod's node
+     (warning at 72%) and clear caches with
+     `projects/home-cluster/nodes/node-disk-gc.sh --apply` if needed.
+5. **Storage and handouts.**
+   - Confirm the latest `garage/garage-bootstrap` Job reconciled
+     `grimoire-campaign-s3` (`grimoire-private`, readwrite) and
+     `grimoire-derivatives-s3` (`grimoire-derivatives`, readwrite), and that
+     `GRIMOIRE_S3_BUCKET` on `deploy/grimoire-campaign` is `grimoire-private`.
 
 ## Troubleshooting
 
