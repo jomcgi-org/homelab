@@ -5004,7 +5004,7 @@ def test_factory_run_deployment_security_and_network_policy() -> None:
     ]
     assert "--catalog-file=/etc/factory-run/catalog.yaml" in container["args"]
     assert "--code-runner-atespace=code-runner" in container["args"]
-    assert "--code-runner-template=code-runner" in container["args"]
+    assert "--code-runner-template=code-runner-v3" in container["args"]
 
     volumes = {v["name"]: v for v in pod_spec["volumes"]}
     assert volumes["ate-token"]["projected"]["sources"] == [
