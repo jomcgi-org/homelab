@@ -23,6 +23,73 @@ podCertificate for mTLS to atenet-router, and the servicedns ClusterTrustBundle.
 {{- fail "factoryRun.enabled requires at least one opted-in caller under factoryRun.callers (FACT-5: ACTOR_JWT_ATESPACES must be non-empty)" }}
 {{- end }}
 {{- $catalogYAML := toYaml $catalog }}
+{{- $runnerNs := $fr.atespace }}
+---
+# Kept: holds the code-runner atespace's Workers AI Secret for egress gateway
+# injection (HOME-925, HOME-926).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $runnerNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "factory.keep" . | nindent 4 }}
+---
+# The Workers AI token for Clef and Clairic calls from code-runner fork
+# children (HOME-925, HOME-926). The label lets Substrate's credential provider
+# inject its `api-token` field at the egress gateway; no pod mounts the Secret.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-workers-ai
+  namespace: {{ $runnerNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    substrate.ate.dev/injectable: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ printf "%s/factory-workers-ai" (dir .Values.imagePullSecret.itemPath) | quote }}
+{{- if .Values.substrate.credentialProvider.secretReaderBinding }}
+---
+# Substrate's credential provider reads this one Secret, to inject it at the
+# egress gateway. The namespace also needs its entry in Substrate's
+# credentialProvider.namespacePolicies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $runnerNs }}-secret-reader
+  namespace: {{ $runnerNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [factory-workers-ai]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $runnerNs }}-secret-reader
+  namespace: {{ $runnerNs }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $runnerNs }}-secret-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.substrate.credentialProvider.serviceAccount }}
+    namespace: {{ .Values.substrate.namespace }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount

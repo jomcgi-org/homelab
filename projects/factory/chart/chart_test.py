@@ -4891,6 +4891,12 @@ def test_factory_run_ships_off_in_the_chart_and_deploy() -> None:
             for d in docs
             if d.get("metadata", {}).get("name") == "factory-run-catalog"
         ]
+        assert not [
+            d
+            for d in docs
+            if (d["kind"] == "Namespace" and d["metadata"]["name"] == "code-runner")
+            or d.get("metadata", {}).get("namespace") == "code-runner"
+        ]
         for agent in [d for d in docs if d["kind"] == "Agent"]:
             inline = agent["spec"]["template"]["inline"]
             tool_servers = [t["mcp"]["server"]["name"] for t in inline.get("tools", [])]
@@ -4910,6 +4916,37 @@ def test_factory_run_deployment_security_and_network_policy() -> None:
     assert sa["automountServiceAccountToken"] is False
     ns = _in(docs, "Namespace", None, "factory")
     assert ns["metadata"]["labels"]["ate.dev/api-access"] == "true"
+
+    runner_ns = _in(docs, "Namespace", None, "code-runner")
+    assert runner_ns["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+    workers_ai = _in(docs, "OnePasswordItem", "code-runner", "factory-workers-ai")
+    assert workers_ai["metadata"]["labels"]["substrate.ate.dev/injectable"] == "true"
+    pull_vault = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())[
+        "imagePullSecret"
+    ]["itemPath"].rsplit("/", 1)[0]
+    assert workers_ai["spec"]["itemPath"] == f"{pull_vault}/factory-workers-ai"
+    secret_role = _in(docs, "Role", "code-runner", "code-runner-secret-reader")
+    assert secret_role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["factory-workers-ai"],
+            "verbs": ["get"],
+        }
+    ]
+    secret_rb = _in(docs, "RoleBinding", "code-runner", "code-runner-secret-reader")
+    assert secret_rb["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "code-runner-secret-reader",
+    }
+    assert secret_rb["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "k8s-credential-provider",
+            "namespace": "ate-system",
+        }
+    ]
 
     svc = _in(docs, "Service", "factory", "factory-run")
     assert {(p["name"], p["port"]) for p in svc["spec"]["ports"]} == {
