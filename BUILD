@@ -162,5 +162,8 @@ exports_files(
 
 exports_files(
     ["README.md"],
-    visibility = ["//projects/factory/chart:__pkg__"],
+    visibility = [
+        "//bazel/tools/format/readme_structure:__pkg__",
+        "//projects/factory/chart:__pkg__",
+    ],
 )

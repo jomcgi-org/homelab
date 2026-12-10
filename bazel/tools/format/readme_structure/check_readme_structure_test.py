@@ -1,10 +1,4 @@
-"""Tests for check_readme_structure.py.
-
-These use synthetic README text and a synthetic project-name list so the test
-is sandbox-safe (no dependency on the real working tree, which a bazel test on
-RBE cannot see). The real-tree enforcement runs as a standalone CLI in the CI
-"Format check" step; here we only pin the logic contract.
-"""
+"""Tests for the README structure checker and documented image platforms."""
 
 import pathlib
 
@@ -71,3 +65,18 @@ def test_mention_requires_projects_path_not_bare_name():
     readme = "# Homelab\n\nWe use sextant to generate code.\n"
     uncovered = find_uncovered_projects(["sextant"], readme, allowlist=frozenset())
     assert uncovered == ["sextant"]
+
+
+def test_readme_documents_bootstrap_image_platforms():
+    readme = (pathlib.Path(__file__).absolute().parents[4] / "README.md").read_text()
+    paragraphs = [
+        " ".join(paragraph.lower().split())
+        for paragraph in readme.split("\n\n")
+        if "bazel/tools/image/BUILD" in paragraph
+    ]
+    expected = ("rules_oci", "linux amd64", "linux arm64", "darwin arm64")
+    assert any(
+        all(term in paragraph for term in expected) for paragraph in paragraphs
+    ), (
+        "Document the bootstrap tools build rule and its platforms alongside the BUILD link"
+    )
