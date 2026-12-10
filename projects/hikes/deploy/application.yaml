@@ -16,7 +16,7 @@ spec:
     helm:
       releaseName: hikes
       valuesObject:
-        suspendWriters: false
+        suspendWriters: true
         transport: {enabled: true}
   destination:
     server: https://kubernetes.default.svc
