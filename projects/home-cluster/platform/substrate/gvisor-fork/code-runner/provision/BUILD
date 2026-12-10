@@ -3,12 +3,15 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:python_generation_mode file
 # The script runs in a container, not under Bazel; the test imports it from
 # its path and reads the manifests through the glob.
+# gazelle:exclude legacy-provision.py
 # gazelle:exclude provision.py
 
 filegroup(
     name = "kustomize_inputs",
     srcs = glob([
         "*.yaml",
+        "legacy-provision.py",
+        "legacy-template.json",
         "provision.py",
         "template.json",
     ]),
@@ -23,6 +26,8 @@ py_test(
     srcs = ["provision_test.py"],
     data = glob([
         "*.yaml",
+        "legacy-provision.py",
+        "legacy-template.json",
         "provision.py",
         "template.json",
     ]) + [

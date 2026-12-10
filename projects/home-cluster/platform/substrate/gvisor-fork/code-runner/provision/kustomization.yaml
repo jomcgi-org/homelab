@@ -7,12 +7,19 @@ kind: Kustomization
 # k8s-credential-provider Role/RoleBinding live in projects/factory/chart.)
 resources:
   - network-policy.yaml
+  - legacy-job.yaml
   - job.yaml
 
 configMapGenerator:
-  - name: code-runner-provision
+  - name: code-runner-provision-v2
     namespace: ate-system
     files:
       - provision.py=provision.py
       - template.yaml=template.yaml
       - template.json=template.json
+  - name: code-runner-provision
+    namespace: ate-system
+    files:
+      - provision.py=legacy-provision.py
+      - template.yaml=legacy-template.yaml
+      - template.json=legacy-template.json
