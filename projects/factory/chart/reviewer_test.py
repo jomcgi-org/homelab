@@ -2271,3 +2271,133 @@ def test_reviewer_claude_validation_fails_closed(
 ) -> None:
     with pytest.raises(RuntimeError, match=re.escape(message)):
         _render(overrides)
+
+
+def test_factory_run_reviewer_strict_catalog_isolation() -> None:
+    def render_full(extra: list[str]) -> list[dict[str, Any]]:
+        argv = [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+        ]
+        for item in extra:
+            if item.startswith("json:"):
+                argv += ["--set-json", item.removeprefix("json:")]
+            else:
+                argv += ["--set", item]
+        return render_chart(argv)
+
+    docs = render_full(
+        [
+            "factoryRun.enabled=true",
+            "factoryRun.callers.reviewers={homelab}",
+        ]
+    )
+    reviewer = next(
+        d
+        for d in docs
+        if d["kind"] == "Agent"
+        and d["metadata"]["namespace"] == _REVIEW_NS
+        and d["metadata"]["name"] == "homelab-reviewer"
+    )
+    inline = reviewer["spec"]["template"]["inline"]
+    tools = {t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in inline["tools"]}
+    assert tools["factory-run"] == ["find_tools", "run", "call"]
+    assert "Strongly prefer `run`" in inline["systemPrompt"]
+
+    guidance = next(
+        d
+        for d in docs
+        if d["kind"] == "Agent"
+        and d["metadata"]["namespace"] == _REVIEW_NS
+        and d["metadata"]["name"] == "tool-guidance"
+    )
+    guidance_servers = [
+        t["mcp"]["server"]["name"]
+        for t in guidance["spec"]["template"]["inline"]["tools"]
+    ]
+    assert "factory-run" not in guidance_servers
+
+    catalog = yaml.safe_load(
+        next(
+            d
+            for d in docs
+            if d["kind"] == "ConfigMap"
+            and d["metadata"]["name"] == "factory-run-catalog"
+        )["data"]["catalog.yaml"]
+    )["callers"]
+    rev_policy = catalog[_REVIEW_NS]
+    assert rev_policy["workers_ai"] is True
+    assert [ep["name"] for ep in rev_policy["endpoints"]] == ["observe"]
+    assert rev_policy["endpoints"][0]["tools_allowlist"] == [
+        "metrics",
+        "alerts",
+        "rollout_status",
+        "k8s_get",
+        "logs",
+    ]
+    assert "ci_log" not in rev_policy["endpoints"][0]["tools_allowlist"]
+
+    # Without repositoryReads, reviewer gets factory-db only (never memory or ci_log).
+    sql_docs = render_full(
+        [
+            "observe.repositoryReads.homelab=false",
+            "factoryRun.enabled=true",
+            "factoryRun.callers.reviewers={homelab}",
+        ]
+    )
+    sql_catalog = yaml.safe_load(
+        next(
+            d
+            for d in sql_docs
+            if d["kind"] == "ConfigMap"
+            and d["metadata"]["name"] == "factory-run-catalog"
+        )["data"]["catalog.yaml"]
+    )["callers"][_REVIEW_NS]
+    assert [ep["name"] for ep in sql_catalog["endpoints"]] == ["factory-db"]
+    assert sql_catalog["endpoints"][0]["tools_allowlist"] == [
+        "factory_schema",
+        "factory_sql",
+    ]
+
+    # Reviewer catalog overrides with ci_log, memory, or factory-db (under repositoryReads) fail closed.
+    for bad_ep, err_match in (
+        (
+            {
+                "name": "observe",
+                "url": "http://factory-observe.example.test:8080/repository/mcp",
+                "tools_allowlist": ["metrics", "ci_log"],
+            },
+            "must not include ci_log",
+        ),
+        (
+            {
+                "name": "memory",
+                "url": "http://hindsight-api.example.test:8888/mcp/homelab/",
+                "tools_allowlist": ["recall"],
+            },
+            "must not include memory",
+        ),
+        (
+            {
+                "name": "factory-db",
+                "url": "http://factory-observe.example.test:8080/mcp",
+                "tools_allowlist": ["factory_schema", "factory_sql"],
+            },
+            "must not include factory-db/SQL",
+        ),
+    ):
+        override = json.dumps({"workers_ai": True, "endpoints": [bad_ep]})
+        with pytest.raises(RuntimeError, match=err_match):
+            render_full(
+                [
+                    "factoryRun.enabled=true",
+                    "factoryRun.callers.reviewers={homelab}",
+                    f"json:factoryRun.catalog.{_REVIEW_NS}={override}",
+                ]
+            )

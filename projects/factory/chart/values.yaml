@@ -2436,3 +2436,105 @@ tlaChecks:
 homelabGitToken:
   enabled: false
   injectable: false
+
+# factory-run (HOME-928, HOME-929, projects/factory/run, templates/factory-run.yaml):
+# in-cluster Streamable HTTP MCP server giving opted-in agents a fixed
+# three-tool surface (find_tools, run, call) backed by single-use code-runner
+# gVisor fork children with the caller's MCP rights (HOME-925, HOME-927). Runs
+# in broker.namespace (factory) and admits only verified Substrate actor JWTs
+# for `audience` from the enabled callers' atespaces. Off by default ("Chart
+# before values").
+factoryRun:
+  enabled: false
+  # Overwritten at build time once helm_chart(images) wires projects/factory/run.
+  # Never hand-pin a repo image digest in values.
+  image:
+    repository: ghcr.io/jomcgi/homelab/projects/factory/run
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+  # Actor JWT audience verified by factory-run and bound in RemoteMCPServer.
+  audience: factory-run
+  # Substrate atespace and ActorTemplate for code-runner fork children.
+  atespace: code-runner
+  template: code-runner
+  # Substrate ate-api-server gRPC endpoint, TLS server name, and projected token audience.
+  apiEndpoint: dns:///api.ate-system.svc:443
+  apiServerName: api.ate-system.svc
+  apiTokenAudience: api.ate-system.svc
+  # Substrate atenet-router HTTPS URL and TLS server name (mTLS with P-384 podCertificate).
+  routerURL: https://atenet-router.ate-system.svc:443
+  routerServerName: atenet-router.ate-system.svc
+  # Optional OTLP gRPC endpoint for factory.run spans (empty disables export).
+  otlpEndpoint: ""
+  runTimeout: 60s
+  callTimeout: 30s
+  discoverTTL: 5m
+  # Prometheus namespace allowed to scrape /metrics on port 9090.
+  prometheusNamespace: prometheus
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  # Per-caller opt-in flags (ALL off by default). Every opted-in caller gets
+  # RemoteMCPServer/factory-run (audience factory-run, explicit tools
+  # [find_tools, run, call]), the prompt rule below, admission in
+  # ACTOR_JWT_ATESPACES, and its scoped policy in the catalog ConfigMap.
+  callers:
+    # Discord server agents keyed by discord.serverAgents.<key>. Explicit
+    # per-server boolean: never auto-inherited via toolsFrom so discord-unsafe
+    # isolation (HOME-938) holds.
+    discordServerAgents: {}
+    # Bosun's public-repo research explorer (discord-explorer/explorer).
+    # Catalog: endpoints: [], workers_ai: true (no internal MCP exposure).
+    discordExplorer: false
+    # Joe's Codex operator session (factory-discord-operator/bosun-operator).
+    # Catalog: endpoints: [], workers_ai: true. Legacy bosun stays tool-free
+    # (HOME-162 rule 3).
+    discordOperator: false
+    # Coding repositories (by repository name) bound to factory-run on all arms.
+    coders: []
+    # Coding repository trial arms (map of repo name -> list of arm names, e.g.
+    # { homelab: [code-runner] } for HOME-929 weight 0.2 trial). Leaves control
+    # unchanged.
+    coderArms: {}
+    # Review bindings (by repository name). Strict catalog isolation: observe
+    # only without ci_log, factory-db (under repositoryReads), or memory.
+    reviewers: []
+    # Scheduled planner (homelab-planner in factory-r-homelab-planner).
+    planner: false
+    # Memory auditor (homelab-planner in factory-memory-audit).
+    memoryAudit: false
+    # Weekly INTSEC audit (factory-intsec/intsec-audit): endpoints: [], workers_ai: true.
+    intsecAudit: false
+    # 15m INTSEC triage (factory-intsec/intsec-triage): endpoints: [], workers_ai: true.
+    intsecTriage: false
+    # Weekly Fable reliability agent (factory-fable/fable): endpoints: [], workers_ai: true.
+    fable: false
+    # Invariant/hold Arbiter (factory-arbiter/arbiter): endpoints: [], workers_ai: true.
+    arbiter: false
+  # Optional per-atespace catalog overrides (map of atespace -> {workers_ai, endpoints})
+  # merged for admitted callers. Omitted atespaces derive their catalog strictly
+  # from their reviewed bindings and REVIEW.md boundaries.
+  catalog: {}
+  # Appended to each bound Agent's systemPrompt.
+  prompt: |
+    You have the factory-run MCP tools (find_tools, run, call) to run TypeScript
+    scripts in an isolated sandbox with your MCP rights. Strongly prefer `run`
+    for any task that needs more than one tool call, loops, filtering, or
+    combining results: call `find_tools` once to get the typed `codemode.*`
+    stubs, then run one script that collates the answer and returns only the
+    summary. Use `call` only when `run` fails. Inside `run`, call
+    `extract(text, fields)` on long tool output and `decide(state, questions)`
+    to choose next steps so raw tool output stays out of your context.
+  # Appended after `prompt` when the caller also has `playwright` bound
+  # (HOME-929#comment-13156).
+  browserPrompt: |
+    For web research with the browser, use one `run` script that opens pages in
+    parallel with `codemode.browser_tabs` / `codemode.browser_navigate` /
+    `codemode.browser_snapshot`, extracts structured facts with
+    `extract(text, fields)`, chooses follow-up steps with
+    `decide(state, questions)`, closes the browser, and returns only the
+    collated summary.

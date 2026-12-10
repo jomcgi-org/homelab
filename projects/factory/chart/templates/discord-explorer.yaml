@@ -140,6 +140,10 @@ spec:
     - origin: https://github.com
     - origin: https://codeload.github.com
     - origin: https://objects.githubusercontent.com
+{{- $frExplorer := include "factory.factoryRunForDiscordExplorer" . }}
+{{- if $frExplorer }}
+{{- include "factory.factoryRunRemoteMCPServer" (dict "root" . "namespace" $ns "description" "factory-run for Bosun's research explorer") }}
+{{- end }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -156,7 +160,15 @@ spec:
       description: "Bosun's research explorer for public GitHub repositories (HOME-909)"
       modelConfig:
         name: {{ $e.name }}
-      systemPrompt: {{ $e.systemPrompt | quote }}
+      {{- $prompt := $e.systemPrompt }}
+      {{- if $frExplorer }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "playwright" false)) }}
+      {{- end }}
+      systemPrompt: {{ $prompt | quote }}
+      {{- if $frExplorer }}
+      tools:
+        {{- include "factory.factoryRunAgentTool" . | nindent 8 }}
+      {{- end }}
   harnessRef:
     name: claude
   egressPolicyRefs:

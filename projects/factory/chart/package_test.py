@@ -150,6 +150,7 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
             expected[service][key][field] = image[field]
     # The only changes to reusable defaults are the image pins from CI.
     assert published == expected
+    assert published["factoryRun"]["enabled"] is False
 
 
 @pytest.mark.parametrize("enable_repository_reads", [False, True])

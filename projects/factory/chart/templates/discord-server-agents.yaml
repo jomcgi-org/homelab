@@ -77,6 +77,12 @@ must originate in its guild before this agent can use the guild's bank. */}}
 {{- end }}
 {{- $mcp = append $mcp (dict "name" "requests" "url" (printf "http://bosun-requests.%s.svc.%s:8080/mcp" $d.bridge.namespace $.Values.clusterDomain) "actorJwt" (dict "audiences" (list "bosun-requests")) "tools" $requestTools) }}
 {{- end }}
+{{- /* factory-run (HOME-928, HOME-929): explicit per-server opt-in under factoryRun.callers.discordServerAgents; never auto-inherited via toolsFrom so discord-unsafe isolation (HOME-938) holds. */}}
+{{- $factoryRun := not (empty (include "factory.factoryRunForDiscordServerAgent" (dict "root" $ "server" $server))) }}
+{{- if $factoryRun }}
+{{- range $m := $mcp }}{{- if eq $m.name "factory-run" }}{{- fail (printf "discord.serverAgents.%s.mcpServers must not name factory-run: factoryRun.enabled binds it" $server) }}{{- end }}{{- end }}
+{{- $mcp = append $mcp (include "factory.factoryRunServer" $ | fromJson) }}
+{{- end }}
 {{- if and $a.serverTools (eq ($a.provider | default "openAI") "openAI") }}
 {{- fail (printf "discord.serverAgents.%s.serverTools needs provider anthropic: only the Messages API runs them" $server) }}
 {{- end }}
@@ -359,7 +365,11 @@ spec:
       {{- $memoryPrompt := ternary (($d.notes | default dict).memoryPrompt | default "") "" (not (empty $memory)) }}
       {{- $observePrompt := ternary ($o.prompt | default "") "" $observe }}
       {{- $recallPrompt := ternary (printf "\nFor server history, call discord-memory recall with bank_id %s." $ns) "" $guildRecall }}
-      systemPrompt: {{ printf "%s%s%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $observePrompt $notesPrompt $memoryPrompt $recallPrompt | quote }}
+      {{- $frPrompt := "" }}
+      {{- if $factoryRun }}
+      {{- $frPrompt = include "factory.factoryRunPrompt" (dict "root" $ "playwright" $browser) }}
+      {{- end }}
+      systemPrompt: {{ printf "%s%s%s%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $observePrompt $notesPrompt $memoryPrompt $recallPrompt $frPrompt | quote }}
       {{- else }}
       systemPrompt: {{ $a.systemPrompt | quote }}
       {{- end }}

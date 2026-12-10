@@ -150,6 +150,11 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
             app: atenet-egress
+        {{- if .Values.factoryRun.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: {{ include "factory.factoryRunName" . }}
+        {{- end }}
       toPorts:
         - ports:
             - port: "8080"

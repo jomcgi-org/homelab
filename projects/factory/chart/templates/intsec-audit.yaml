@@ -251,6 +251,11 @@ subjects:
     namespace: {{ .Values.substrate.namespace }}
 {{- end }}
 {{- end }}
+{{- $frAudit := include "factory.factoryRunForIntsecAudit" . }}
+{{- $frTriage := include "factory.factoryRunForIntsecTriage" . }}
+{{- if or $frAudit $frTriage }}
+{{- include "factory.factoryRunRemoteMCPServer" (dict "root" . "namespace" $ns "description" "factory-run for INTSEC agents") }}
+{{- end }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -267,7 +272,15 @@ spec:
       description: "The weekly INTSEC audit of the homelab repository (HOME-235)"
       modelConfig:
         name: {{ $a.name }}
-      systemPrompt: {{ $a.systemPrompt | quote }}
+      {{- $prompt := $a.systemPrompt }}
+      {{- if $frAudit }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "playwright" false)) }}
+      {{- end }}
+      systemPrompt: {{ $prompt | quote }}
+      {{- if $frAudit }}
+      tools:
+        {{- include "factory.factoryRunAgentTool" . | nindent 8 }}
+      {{- end }}
   harnessRef:
     name: claude
   egressPolicyRefs:

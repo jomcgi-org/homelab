@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import subprocess
 import tarfile
@@ -4197,7 +4198,10 @@ def _render_deploy(extra: list[str] | None = None) -> list[dict[str, Any]]:
         str(_DEPLOY_VALUES),
     ]
     for override in extra or []:
-        argv += ["--set", override]
+        if override.startswith("json:"):
+            argv += ["--set-json", override.removeprefix("json:")]
+        else:
+            argv += ["--set", override]
     return render_chart(argv)
 
 
@@ -4873,3 +4877,380 @@ def test_network_policy_t3_ate_bridge_toggle() -> None:
             "app.kubernetes.io/name": "t3-ate-bridge",
         }
     } in on_cnp["spec"]["ingress"][0]["fromEndpoints"]
+
+
+def test_factory_run_ships_off_in_the_chart_and_deploy() -> None:
+    values = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
+    assert values["factoryRun"]["enabled"] is False
+    for docs in (_render(), _render_deploy()):
+        assert not [
+            d for d in docs if d.get("metadata", {}).get("name") == "factory-run"
+        ]
+        assert not [
+            d
+            for d in docs
+            if d.get("metadata", {}).get("name") == "factory-run-catalog"
+        ]
+        for agent in [d for d in docs if d["kind"] == "Agent"]:
+            inline = agent["spec"]["template"]["inline"]
+            tool_servers = [t["mcp"]["server"]["name"] for t in inline.get("tools", [])]
+            assert "factory-run" not in tool_servers
+            assert "factory-run MCP tools" not in inline.get("systemPrompt", "")
+
+
+def test_factory_run_deployment_security_and_network_policy() -> None:
+    docs = _render_deploy(
+        [
+            "factoryRun.enabled=true",
+            "factoryRun.callers.discordServerAgents.homelab=true",
+            "factoryRun.callers.coders={homelab}",
+        ]
+    )
+    sa = _in(docs, "ServiceAccount", "factory", "factory-run")
+    assert sa["automountServiceAccountToken"] is False
+    ns = _in(docs, "Namespace", None, "factory")
+    assert ns["metadata"]["labels"]["ate.dev/api-access"] == "true"
+
+    svc = _in(docs, "Service", "factory", "factory-run")
+    assert {(p["name"], p["port"]) for p in svc["spec"]["ports"]} == {
+        ("http", 8080),
+        ("metrics", 9090),
+    }
+
+    dep = _in(docs, "Deployment", "factory", "factory-run")
+    pod_spec = dep["spec"]["template"]["spec"]
+    assert pod_spec["serviceAccountName"] == "factory-run"
+    assert pod_spec["automountServiceAccountToken"] is False
+    assert pod_spec["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 65532,
+        "runAsGroup": 65532,
+        "fsGroup": 65532,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    (container,) = pod_spec["containers"]
+    assert container["image"] == "ghcr.io/jomcgi/homelab/projects/factory/run:latest"
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert "envFrom" not in container
+    for entry in container["env"]:
+        assert "secretKeyRef" not in entry.get("valueFrom", {})
+    env = _env(dep)
+    assert env["ACTOR_JWT_AUDIENCE"] == "factory-run"
+    assert env["ACTOR_JWT_ATESPACES"].split(",") == [
+        "discord-1501965852042330302",
+        "factory-r-homelab",
+    ]
+    assert "--catalog-file=/etc/factory-run/catalog.yaml" in container["args"]
+    assert "--code-runner-atespace=code-runner" in container["args"]
+    assert "--code-runner-template=code-runner" in container["args"]
+
+    volumes = {v["name"]: v for v in pod_spec["volumes"]}
+    assert volumes["ate-token"]["projected"]["sources"] == [
+        {
+            "serviceAccountToken": {
+                "audience": "api.ate-system.svc",
+                "expirationSeconds": 3600,
+                "path": "token",
+            }
+        }
+    ]
+    assert volumes["router-cert"]["projected"]["sources"] == [
+        {
+            "podCertificate": {
+                "signerName": "podidentity.podcert.ate.dev/identity",
+                "keyType": "ECDSAP384",
+                "credentialBundlePath": "credential-bundle.pem",
+            }
+        }
+    ]
+    assert volumes["router-ca"]["projected"]["sources"] == [
+        {
+            "clusterTrustBundle": {
+                "signerName": "servicedns.podcert.ate.dev/identity",
+                "labelSelector": {"matchLabels": {"podcert.ate.dev/canarying": "live"}},
+                "path": "trust-bundle.pem",
+            }
+        }
+    ]
+    assert volumes["catalog"]["configMap"]["name"] == "factory-run-catalog"
+
+    cnp = _in(docs, "CiliumNetworkPolicy", "factory", "factory-run")
+    ingress_by_port = {
+        rule["toPorts"][0]["ports"][0]["port"]: rule["fromEndpoints"]
+        for rule in cnp["spec"]["ingress"]
+    }
+    assert ingress_by_port == {
+        "8080": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "ate-system",
+                    "app": "atenet-egress",
+                }
+            }
+        ],
+        "9090": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "prometheus",
+                    "app.kubernetes.io/name": "prometheus",
+                }
+            }
+        ],
+    }
+    egress_peers = {
+        (
+            ep["matchLabels"].get("k8s:io.kubernetes.pod.namespace"),
+            ep["matchLabels"].get("app")
+            or ep["matchLabels"].get("app.kubernetes.io/name"),
+            rule["toPorts"][0]["ports"][0]["port"],
+        )
+        for rule in cnp["spec"]["egress"]
+        for ep in rule.get("toEndpoints", [])
+    }
+    assert {
+        ("ate-system", "ate-idp-server", "8443"),
+        ("ate-system", "atenet-router", "8443"),
+        ("ate-system", "ate-api-server", "443"),
+        ("factory-discord", "browser-mcp", "8080"),
+        ("factory-discord", "factory-observe", "8080"),
+    } <= egress_peers
+
+    for upstream in ("browser-mcp", "factory-observe"):
+        up_cnp = _in(docs, "CiliumNetworkPolicy", "factory-discord", upstream)
+        assert {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "factory",
+                "app.kubernetes.io/name": "factory-run",
+            }
+        } in up_cnp["spec"]["ingress"][0]["fromEndpoints"]
+
+
+def test_factory_run_all_eligible_callers_and_isolation() -> None:
+    docs = _render_deploy(
+        [
+            "clusterDomain=example.test",
+            "factoryRun.enabled=true",
+            "factoryRun.callers.discordServerAgents.homelab=true",
+            "factoryRun.callers.discordServerAgents.unsafe=true",
+            "factoryRun.callers.discordExplorer=true",
+            "factoryRun.callers.discordOperator=true",
+            "factoryRun.callers.coders={homelab}",
+            "factoryRun.callers.reviewers={homelab}",
+            "factoryRun.callers.planner=true",
+            "factoryRun.callers.memoryAudit=true",
+            "factoryRun.callers.intsecAudit=true",
+            "factoryRun.callers.intsecTriage=true",
+            "factoryRun.callers.fable=true",
+            "factoryRun.callers.arbiter=true",
+        ]
+    )
+    eligible = [
+        ("discord-1501965852042330302", "homelab", True),
+        ("discord-unsafe", "unsafe", True),
+        ("discord-explorer", "explorer", False),
+        ("factory-discord-operator", "bosun-operator", False),
+        ("factory-r-homelab", "homelab-codex", False),
+        ("factory-r-homelab-review", "homelab-reviewer", False),
+        ("factory-r-homelab-planner", "homelab-planner", False),
+        ("factory-memory-audit", "homelab-planner", False),
+        ("factory-intsec", "intsec-audit", False),
+        ("factory-intsec", "intsec-triage", False),
+        ("factory-fable", "fable", False),
+        ("factory-arbiter", "arbiter", False),
+    ]
+    for ns, name, has_browser in eligible:
+        remote = _in(docs, "RemoteMCPServer", ns, "factory-run")["spec"]
+        assert remote["url"] == "http://factory-run.factory.svc.example.test:8080/mcp"
+        assert remote["protocol"] == "STREAMABLE_HTTP"
+        assert remote["actorJwt"] == {"audiences": ["factory-run"]}
+        assert "headersFrom" not in remote
+
+        inline = _in(docs, "Agent", ns, name)["spec"]["template"]["inline"]
+        tools = {t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in inline["tools"]}
+        assert tools["factory-run"] == ["find_tools", "run", "call"], (ns, name)
+        prompt = inline["systemPrompt"]
+        assert "Strongly prefer `run`" in prompt
+        assert "Use `call` only when `run` fails." in prompt
+        assert "extract(text, fields)" in prompt
+        if has_browser:
+            assert "codemode.browser_navigate" in prompt
+        else:
+            assert "codemode.browser_navigate" not in prompt
+
+    # Exactly one RemoteMCPServer/factory-run in factory-intsec shared by audit and triage.
+    intsec_remotes = [
+        d
+        for d in docs
+        if d["kind"] == "RemoteMCPServer"
+        and d["metadata"]["namespace"] == "factory-intsec"
+        and d["metadata"]["name"] == "factory-run"
+    ]
+    assert len(intsec_remotes) == 1
+
+    # Legacy bosun stays tool-free (HOME-162 rule 3).
+    bosun = _in(docs, "Agent", "factory-discord-agent", "bosun")["spec"]["template"][
+        "inline"
+    ]
+    assert "tools" not in bosun
+
+    catalog = yaml.safe_load(
+        _in(docs, "ConfigMap", "factory", "factory-run-catalog")["data"]["catalog.yaml"]
+    )["callers"]
+    assert "factory-discord-agent" not in catalog
+    for zero_ns in (
+        "discord-explorer",
+        "factory-discord-operator",
+        "factory-intsec",
+        "factory-fable",
+        "factory-arbiter",
+    ):
+        assert catalog[zero_ns] == {"workers_ai": True, "endpoints": []}
+
+    # Reviewer catalog isolation under repositoryReads: observe only, no ci_log/factory-db/memory.
+    rev_eps = catalog["factory-r-homelab-review"]["endpoints"]
+    assert [ep["name"] for ep in rev_eps] == ["observe"]
+    assert "ci_log" not in rev_eps[0]["tools_allowlist"]
+    assert rev_eps[0]["url"].endswith("/repository/mcp")
+
+
+def test_factory_run_discord_unsafe_explicit_opt_in_and_isolation() -> None:
+    homelab_only = _render_deploy(
+        [
+            "factoryRun.enabled=true",
+            "factoryRun.callers.discordServerAgents.homelab=true",
+        ]
+    )
+    homelab_tools = {
+        t["mcp"]["server"]["name"]: t["mcp"]["tools"]
+        for t in _in(homelab_only, "Agent", "discord-1501965852042330302", "homelab")[
+            "spec"
+        ]["template"]["inline"]["tools"]
+    }
+    unsafe_tools = {
+        t["mcp"]["server"]["name"]: t["mcp"]["tools"]
+        for t in _in(homelab_only, "Agent", "discord-unsafe", "unsafe")["spec"][
+            "template"
+        ]["inline"]["tools"]
+    }
+    assert homelab_tools["factory-run"] == ["find_tools", "run", "call"]
+    assert "factory-run" not in unsafe_tools
+    assert not [
+        d
+        for d in homelab_only
+        if d["kind"] == "RemoteMCPServer"
+        and d["metadata"]["namespace"] == "discord-unsafe"
+        and d["metadata"]["name"] == "factory-run"
+    ]
+
+    both = _render_deploy(
+        [
+            "factoryRun.enabled=true",
+            "factoryRun.callers.discordServerAgents.homelab=true",
+            "factoryRun.callers.discordServerAgents.unsafe=true",
+        ]
+    )
+    catalog = yaml.safe_load(
+        _in(both, "ConfigMap", "factory", "factory-run-catalog")["data"]["catalog.yaml"]
+    )["callers"]
+    unsafe_eps = {ep["name"]: ep for ep in catalog["discord-unsafe"]["endpoints"]}
+    assert {"scotland", "playwright", "observe"} <= set(unsafe_eps)
+    assert "requests" not in unsafe_eps
+    assert all("bosun-requests" not in ep["url"] for ep in unsafe_eps.values())
+
+    bad_override = json.dumps(
+        {
+            "workers_ai": True,
+            "endpoints": [
+                {
+                    "name": "requests",
+                    "url": "http://bosun-requests.example.test:8080/mcp",
+                }
+            ],
+        }
+    )
+    with pytest.raises(RuntimeError, match="gloves-off atespace discord-unsafe"):
+        _render_deploy(
+            [
+                "factoryRun.enabled=true",
+                "factoryRun.callers.discordServerAgents.unsafe=true",
+                f"json:factoryRun.catalog.discord-unsafe={bad_override}",
+            ]
+        )
+
+
+def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
+    arms = [
+        {
+            "name": "control",
+            "model": "gpt-6.2-astra",
+            "reasoningEffort": "xhigh",
+            "weight": 80,
+        },
+        {
+            "name": "code-runner",
+            "model": "gpt-6.2-astra",
+            "reasoningEffort": "xhigh",
+            "weight": 20,
+        },
+    ]
+    docs = _render_deploy(
+        [
+            f"json:connector.bindings.homelab.arms={json.dumps(arms)}",
+            "factoryRun.enabled=true",
+            "factoryRun.callers.coderArms.homelab={code-runner}",
+        ]
+    )
+    remote = _in(docs, "RemoteMCPServer", "factory-r-homelab", "factory-run")["spec"]
+    assert remote["actorJwt"] == {"audiences": ["factory-run"]}
+
+    control = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"][
+        "template"
+    ]["inline"]
+    trial = _in(docs, "Agent", "factory-r-homelab", "homelab-codex-code-runner")[
+        "spec"
+    ]["template"]["inline"]
+    control_tools = {
+        t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in control["tools"]
+    }
+    trial_tools = {
+        t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in trial["tools"]
+    }
+    assert "factory-run" not in control_tools
+    assert "Strongly prefer `run`" not in control["systemPrompt"]
+    assert trial_tools["factory-run"] == ["find_tools", "run", "call"]
+    assert "Strongly prefer `run`" in trial["systemPrompt"]
+
+
+def test_factory_run_validation_fails_closed() -> None:
+    with pytest.raises(RuntimeError, match="ACTOR_JWT_ATESPACES must be non-empty"):
+        _render_deploy(["factoryRun.enabled=true"])
+    with pytest.raises(RuntimeError, match="unknown arm"):
+        _render_deploy(
+            [
+                "factoryRun.enabled=true",
+                "factoryRun.callers.coderArms.homelab={nonexistent}",
+            ]
+        )
+    bad_zero = json.dumps(
+        {
+            "workers_ai": True,
+            "endpoints": [
+                {
+                    "name": "observe",
+                    "url": "http://factory-observe.example.test:8080/mcp",
+                }
+            ],
+        }
+    )
+    with pytest.raises(RuntimeError, match="must keep endpoints empty"):
+        _render_deploy(
+            [
+                "factoryRun.enabled=true",
+                "factoryRun.callers.intsecAudit=true",
+                f"json:factoryRun.catalog.factory-intsec={bad_zero}",
+            ]
+        )
