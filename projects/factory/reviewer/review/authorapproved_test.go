@@ -91,3 +91,24 @@ func TestAuthorApprovedPassSurvivesIssueReconciliation(t *testing.T) {
 		t.Fatalf("a review task ran after the skip: %s", got)
 	}
 }
+
+func TestAuthorApprovedUngatedPassRechecksActivity(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Bindings[0].AuthorApproved = true
+	pr := authoredPR()
+	pr.Files[0].Path = "docs/example.md"
+	h.gh.addPR(pr)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	eventually(t, "the author pass", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Title == authorApprovedTitle && c.Conclusion == ConclusionSuccess
+	})
+	h.gh.failWith("GET /repos/"+testRepo+"/activity", 502)
+	e.Tick(ctx)
+	c := h.gh.check(shaA)
+	if c.Conclusion != ConclusionFailure || c.Title != "Waiting for verified authorship" {
+		t.Fatalf("unexpected verdict after activity read failed: %s, %s", c.Conclusion, c.Title)
+	}
+}

@@ -657,6 +657,25 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		}
 		return run, true
 	}
+	// A skipped review has no model verdict to fall back on, even on ungated paths.
+	if !gate.Needed() && st.IssueDigest == authorApprovedDigest && len(st.Blocking) == 0 {
+		who, err := e.authorshipApproval(ctx, b, pr)
+		if err != nil {
+			e.ghError(ctx, e.prLog(b, pr), b, "authorship_approval", err)
+		}
+		conclusion, title, note, verdict := ConclusionSuccess, authorApprovedTitle, who, VerdictApproved
+		if err != nil || who == "" {
+			who = ""
+			conclusion, title, note, verdict = ConclusionFailure, "Waiting for verified authorship", "The reviewer could not confirm authorship for this head.", VerdictHold
+		}
+		if !changed && run.Conclusion == conclusion && run.Title == title && gate.Authorship == who {
+			return run, conclusion != ConclusionSuccess
+		}
+		gate.Authorship, gate.Approver = who, ""
+		st.Gate = gate
+		return e.gateCheck(ctx, b, pr, run, st, conclusion, title, note,
+			&CommentUpdate{Verdict: verdict, Headline: title, Note: note, Gate: gate}, e.prLog(b, pr)), true
+	}
 	if !gate.Needed() {
 		// Complete label history ends a wait for it; a confirmed context
 		// ends a hold an earlier process placed only for its restart.
