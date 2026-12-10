@@ -1,7 +1,9 @@
 import { Worker } from "node:worker_threads";
 import http from "node:http";
 
-export function run(data, timeout = 60000) {
+// Default to 55 s so the child returns a clean error before atenet-router's
+// 60 s request timeout turns it into a 504.
+export function run(data, timeout = 55000) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./worker.mjs", import.meta.url), {
       workerData: data,
