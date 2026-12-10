@@ -2,8 +2,10 @@ package dispatch_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -190,9 +192,9 @@ func stallSend(d time.Duration) replayStep {
 	}}
 }
 
-func newWriterReplay(t *testing.T) *env {
+func newWriterReplay(t *testing.T, setup func(*testing.T) *env) *env {
 	t.Helper()
-	v := newEnv(t)
+	v := setup(t)
 	reader, err := v.st.DB.Conn(v.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +216,7 @@ func newWriterReplay(t *testing.T) *env {
 
 func TestWriterModelReplay(t *testing.T) {
 	t.Run("send before journal commit", func(t *testing.T) {
-		v := newWriterReplay(t)
+		v := newWriterReplay(t, newEnv)
 		claimRun(1, "coder").do(v)
 		tickAfter(0).do(v)
 		sends := v.kg.Sends()
@@ -246,8 +248,9 @@ func TestWriterModelReplay(t *testing.T) {
 		}
 	})
 	traces := []struct {
-		name  string
-		steps []replayStep
+		name     string
+		steps    []replayStep
+		recorded bool
 		// executions and sends are the kagent tasks and calls the trace
 		// must end with.
 		executions, sends int
@@ -301,7 +304,8 @@ func TestWriterModelReplay(t *testing.T) {
 	}, {
 		// Broken protocol rerender_retry: a refused send retransmits the
 		// recorded bytes after the issue changes.
-		name: "refused send retransmits recorded bytes after an edit",
+		recorded: true,
+		name:     "refused send retransmits recorded bytes after an edit",
 		steps: []replayStep{
 			claimRun(1, "coder"), refuseNext, tickAfter(0),
 			editIssue, takeover("connector-b"), tickAfter(16 * time.Second),
@@ -333,7 +337,11 @@ func TestWriterModelReplay(t *testing.T) {
 	}}
 	for _, tr := range traces {
 		t.Run(tr.name, func(t *testing.T) {
-			v := newWriterReplay(t)
+			setup := newEnv
+			if tr.recorded {
+				setup = provenanceEnv
+			}
+			v := newWriterReplay(t, setup)
 			v.stall = &stallingTasks{fakeKagent: v.kg, clk: v.clk}
 			v.e.Release()
 			v.e = v.engineWithTasks("connector-a", v.stall)
@@ -345,6 +353,15 @@ func TestWriterModelReplay(t *testing.T) {
 			}
 			if got, sends := v.kg.Executions(), len(v.kg.Sends()); got != tr.executions || sends != tr.sends {
 				t.Fatalf("executions = %d, sends = %d; want %d and %d", got, sends, tr.executions, tr.sends)
+			}
+			if tr.recorded {
+				// Both wire observations agree with each other but disagree with storage.
+				for i := range v.kg.sends {
+					v.kg.sends[i].msg.Parts = []kagent.Part{{Text: "wrong payload"}}
+				}
+				if err := v.writerInvariants(); err == nil || !strings.HasPrefix(err.Error(), "RetransmitSameBytes:") {
+					t.Fatalf("identical corrupted sends: %v, want RetransmitSameBytes", err)
+				}
 			}
 		})
 	}
@@ -377,19 +394,20 @@ func TestWriterInvariantsDetectViolations(t *testing.T) {
 // writerInvariants checks the model's invariants on the store and fake kagent.
 func (v *env) writerInvariants() error {
 	v.t.Helper()
-	type row struct{ state string }
+	type row struct{ state, contextID, prompt string }
 	attempts := map[string]row{}
-	rows, err := v.st.DB.Query(`SELECT message_id, state FROM delivery_attempt`)
+	rows, err := v.st.DB.Query(`SELECT message_id, state, coalesce(context_id, ''), coalesce(rendered_prompt, '') FROM delivery_attempt`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, state string
-		if err := rows.Scan(&id, &state); err != nil {
+		var id string
+		var a row
+		if err := rows.Scan(&id, &a.state, &a.contextID, &a.prompt); err != nil {
 			return err
 		}
-		attempts[id] = row{state}
+		attempts[id] = a
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -407,11 +425,23 @@ func (v *env) writerInvariants() error {
 	first := map[string]kagent.Message{}
 	for _, s := range k.sends {
 		id := s.msg.MessageID
-		if _, ok := attempts[id]; !ok {
+		a, ok := attempts[id]
+		if !ok {
 			return fmt.Errorf("SendJournaled: send %s has no delivery_attempt row", id)
 		}
+		if v.cfg.Bindings[0].Runtime != nil {
+			contextID := a.contextID
+			if contextID == "" {
+				// Before acceptance the fake session is keyed by message ID and prompt revision.
+				contextID = fmt.Sprintf("ctx-%x", sha256.Sum256([]byte(id+"\x00current")))
+			}
+			if a.prompt == "" || contextID != s.msg.ContextID || !reflect.DeepEqual(s.msg.Parts, []kagent.Part{{Text: a.prompt}}) {
+				return fmt.Errorf("RetransmitSameBytes: send %s differs from the recorded attempt", id)
+			}
+			continue
+		}
 		if f, ok := first[id]; ok {
-			if f.ContextID != s.msg.ContextID || f.Parts[0].Text != s.msg.Parts[0].Text {
+			if f.ContextID != s.msg.ContextID || !reflect.DeepEqual(f.Parts, s.msg.Parts) {
 				return fmt.Errorf("RetransmitSameBytes: send %s changed its context or text", id)
 			}
 			continue
