@@ -1538,6 +1538,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	gh, srv := newFakeGitHub(t)
+	gh.setBaseFile("renovate.json", `{}`)
 	k := newFakeKagent()
 	h := &harness{
 		t: t, gh: gh, k: k, m: metrics.New(nil), log: &syncBuffer{}, srv: srv,

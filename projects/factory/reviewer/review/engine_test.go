@@ -82,6 +82,9 @@ func TestAuthorshipWaiver(t *testing.T) {
 		{name: "factory author", change: func(_ *harness, pr *fakePR) { pr.Author = "jomcgi-factory[bot]" }},
 		{name: "activity read error", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/activity", 502) }},
 		{name: "commit read error", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/pulls/7/commits", 502) }},
+		{name: "base Renovate config missing", change: func(h *harness, _ *fakePR) {
+			h.gh.failWith("GET /repos/"+testRepo+"/contents/renovate.json", http.StatusNotFound)
+		}},
 		{name: "config read error", change: func(h *harness, _ *fakePR) { h.gh.failWith("GET /repos/"+testRepo+"/contents/renovate.json", 403) }},
 		{name: "truncated history", change: func(_ *harness, pr *fakePR) { pr.Activity = pr.Activity[:2] }},
 		{name: "missing history", change: func(_ *harness, pr *fakePR) { pr.Activity = nil }},
