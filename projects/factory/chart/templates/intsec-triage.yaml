@@ -127,6 +127,7 @@ metadata:
 spec:
   destinations:
     - origin: https://github.com
+{{- $frTriage := include "factory.factoryRunForIntsecTriage" . }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -143,7 +144,15 @@ spec:
       description: "The daily INTSEC triage of the homelab repository (HOME-86)"
       modelConfig:
         name: {{ $a.name }}
-      systemPrompt: {{ $t.systemPrompt | quote }}
+      {{- $prompt := $t.systemPrompt }}
+      {{- if $frTriage }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "playwright" false)) }}
+      {{- end }}
+      systemPrompt: {{ $prompt | quote }}
+      {{- if $frTriage }}
+      tools:
+        {{- include "factory.factoryRunAgentTool" . | nindent 8 }}
+      {{- end }}
   harnessRef:
     name: {{ $t.name }}
   egressPolicyRefs:

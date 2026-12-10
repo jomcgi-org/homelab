@@ -111,3 +111,53 @@ def test_rejects_default_token_mount(binding):
         account.pop("automountServiceAccountToken", None)
     with pytest.raises(AssertionError):
         check_worker_accounts(binding)
+
+
+def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
+    chart = Path(__file__).resolve().parent
+    docs = render(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(chart),
+            "-n",
+            "kagent",
+            "-f",
+            os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
+            "--set",
+            "clusterDomain=example.test",
+            "--set",
+            "factoryRun.enabled=true",
+            "--set",
+            "factoryRun.callers.coders={homelab}",
+            "--set",
+            "factoryRun.callers.reviewers={homelab}",
+            "--set",
+            "factoryRun.callers.planner=true",
+        ]
+    )
+    (dep,) = [
+        d
+        for d in docs
+        if d["kind"] == "Deployment" and d["metadata"]["name"] == "factory-run"
+    ]
+    spec = dep["spec"]["template"]["spec"]
+    assert spec["automountServiceAccountToken"] is False
+    (container,) = spec["containers"]
+    assert "envFrom" not in container
+    assert all("secretKeyRef" not in e.get("valueFrom", {}) for e in container["env"])
+    vols = {v["name"]: v for v in spec["volumes"]}
+    assert (
+        vols["router-cert"]["projected"]["sources"][0]["podCertificate"]["keyType"]
+        == "ECDSAP384"
+    )
+    remotes = [
+        d
+        for d in docs
+        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "factory-run"
+    ]
+    assert len(remotes) == 3
+    for remote in remotes:
+        assert remote["spec"]["actorJwt"] == {"audiences": ["factory-run"]}
+        assert "headersFrom" not in remote["spec"]

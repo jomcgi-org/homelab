@@ -118,6 +118,11 @@ metadata:
   name: {{ $ns }}
   labels:
     {{- include "factory.labels" . | nindent 4 }}
+    {{- if .Values.factoryRun.enabled }}
+    # factory-run dials ate-api-server (443) to create/resume/delete code-runner
+    # fork children; upstream ate-system NetworkPolicy requires this label.
+    ate.dev/api-access: "true"
+    {{- end }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" . | nindent 4 }}

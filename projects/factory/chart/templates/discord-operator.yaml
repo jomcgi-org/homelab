@@ -102,6 +102,10 @@ spec:
       name: {{ $o.name }}
     snapshotPolicy:
       location: {{ printf "%s%s/" .Values.workers.snapshotLocationPrefix $ns | quote }}
+{{- $frOp := include "factory.factoryRunForDiscordOperator" . }}
+{{- if $frOp }}
+{{- include "factory.factoryRunRemoteMCPServer" (dict "root" . "namespace" $ns "description" "factory-run for Bosun's operator session") }}
+{{- end }}
 ---
 # No tools and no egress grants: the actor reaches only the model relay.
 apiVersion: api.kagent.dev/v1alpha3
@@ -119,7 +123,15 @@ spec:
       description: "Bosun's operator session for Joe (HOME-314)"
       modelConfig:
         name: {{ $o.name }}
-      systemPrompt: {{ $o.systemPrompt | quote }}
+      {{- $prompt := $o.systemPrompt }}
+      {{- if $frOp }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "playwright" false)) }}
+      {{- end }}
+      systemPrompt: {{ $prompt | quote }}
+      {{- if $frOp }}
+      tools:
+        {{- include "factory.factoryRunAgentTool" . | nindent 8 }}
+      {{- end }}
   harnessRef:
     name: codex
 {{- if .Values.networkPolicy.cilium }}

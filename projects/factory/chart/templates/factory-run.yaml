@@ -1,0 +1,367 @@
+{{- /*
+factory-run (HOME-928, HOME-929, projects/factory/run): in-cluster Streamable
+HTTP MCP server giving opted-in agents the fixed three-tool surface
+(find_tools, run, call) backed by single-use code-runner gVisor fork children
+with the caller's MCP egress rights (HOME-925, HOME-927).
+
+Runs in broker.namespace (factory). Admits only verified Substrate actor JWTs
+for factoryRun.audience from enabled callers' atespaces (ACTOR_JWT_ATESPACES).
+Holds no Kubernetes API token (automountServiceAccountToken: false) and no
+Secret in env; uses a projected ServiceAccountToken for ate-api-server, a P-384
+podCertificate for mTLS to atenet-router, and the servicedns ClusterTrustBundle.
+*/}}
+{{- $fr := .Values.factoryRun }}
+{{- if $fr.enabled }}
+{{- if not .Values.broker.enabled }}
+{{- fail "factoryRun.enabled requires broker.enabled: factory-run runs in broker.namespace" }}
+{{- end }}
+{{- $ns := .Values.broker.namespace }}
+{{- $name := include "factory.factoryRunName" . }}
+{{- $catalog := include "factory.factoryRunCatalog" . | fromJson }}
+{{- $atespaces := keys ($catalog.callers | default dict) | sortAlpha }}
+{{- if empty $atespaces }}
+{{- fail "factoryRun.enabled requires at least one opted-in caller under factoryRun.callers (FACT-5: ACTOR_JWT_ATESPACES must be non-empty)" }}
+{{- end }}
+{{- $catalogYAML := toYaml $catalog }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-catalog
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+data:
+  catalog.yaml: |
+    {{- $catalogYAML | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+      annotations:
+        checksum/catalog: {{ $catalogYAML | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "factory.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: {{ include "factory.factoryRunImage" . | quote }}
+          imagePullPolicy: {{ $fr.image.pullPolicy | default "IfNotPresent" }}
+          args:
+            - --catalog-file=/etc/factory-run/catalog.yaml
+            - --addr=:8080
+            - --metrics-addr=:9090
+            - {{ printf "--ate-api-endpoint=%s" $fr.apiEndpoint | quote }}
+            - {{ printf "--ate-api-server-name=%s" $fr.apiServerName | quote }}
+            - --ate-api-token-file=/var/run/ate/token
+            - {{ printf "--router-url=%s" $fr.routerURL | quote }}
+            - {{ printf "--router-server-name=%s" $fr.routerServerName | quote }}
+            - --ca-file=/var/run/router-ca/trust-bundle.pem
+            - --router-cert-file=/var/run/router/credential-bundle.pem
+            - {{ printf "--code-runner-atespace=%s" $fr.atespace | quote }}
+            - {{ printf "--code-runner-template=%s" $fr.template | quote }}
+            - {{ printf "--run-timeout=%s" $fr.runTimeout | quote }}
+            - {{ printf "--call-timeout=%s" $fr.callTimeout | quote }}
+            - {{ printf "--discover-ttl=%s" $fr.discoverTTL | quote }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ACTOR_JWT_ISSUER
+              value: {{ .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+            - name: ACTOR_JWT_AUDIENCE
+              value: {{ $fr.audience | quote }}
+            - name: ACTOR_JWT_CA_FILE
+              value: /var/run/router-ca/trust-bundle.pem
+            - name: ACTOR_JWT_ATESPACES
+              value: {{ join "," $atespaces | quote }}
+            {{- if $fr.otlpEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ $fr.otlpEndpoint | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ $name }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+          resources:
+            {{- toYaml $fr.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: ate-token
+              mountPath: /var/run/ate
+              readOnly: true
+            - name: router-cert
+              mountPath: /var/run/router
+              readOnly: true
+            - name: router-ca
+              mountPath: /var/run/router-ca
+              readOnly: true
+            - name: catalog
+              mountPath: /etc/factory-run
+              readOnly: true
+      volumes:
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $fr.apiTokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        - name: router-cert
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP384
+                  credentialBundlePath: credential-bundle.pem
+        - name: router-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+        - name: catalog
+          configMap:
+            name: {{ $name }}-catalog
+{{- if .Values.networkPolicy.cilium }}
+{{- /* Derive upstream MCP egress rules strictly from endpoints present in the rendered catalog. */}}
+{{- $needBrowser := false }}
+{{- $needObserve := false }}
+{{- $needArtifacts := false }}
+{{- $needHistory := false }}
+{{- $needRequests := false }}
+{{- $needGithub := false }}
+{{- $needHindsight := false }}
+{{- $needHindsightDiscord := false }}
+{{- $needScotland := false }}
+{{- $needItsaplan := false }}
+{{- range $_, $pol := $catalog.callers }}
+{{- range $ep := ($pol.endpoints | default list) }}
+{{- $u := $ep.url | default "" }}
+{{- if contains "browser-mcp." $u }}{{- $needBrowser = true }}{{- end }}
+{{- if contains "factory-observe." $u }}{{- $needObserve = true }}{{- end }}
+{{- if contains "bosun-artifacts." $u }}{{- $needArtifacts = true }}{{- end }}
+{{- if contains "bosun-history." $u }}{{- $needHistory = true }}{{- end }}
+{{- if contains "bosun-requests." $u }}{{- $needRequests = true }}{{- end }}
+{{- if contains "github-mcp." $u }}{{- $needGithub = true }}{{- end }}
+{{- if contains "hindsight-api.hindsight." $u }}{{- $needHindsight = true }}{{- end }}
+{{- if contains "hindsight-api.hindsight-discord." $u }}{{- $needHindsightDiscord = true }}{{- end }}
+{{- if contains "scotland-mcp.jomcgi.dev" $u }}{{- $needScotland = true }}{{- end }}
+{{- if contains "/mcp/reader" $u }}{{- $needItsaplan = true }}{{- end }}
+{{- end }}
+{{- end }}
+---
+# In: only Substrate's egress gateway on 8080 and Prometheus on 9090.
+# Out: Substrate control plane (ate-idp-server, ate-api-server, atenet-router),
+# optional OTLP collector, and only the upstream MCP servers referenced by the
+# rendered caller catalog.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $fr.prometheusNamespace }}
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: ate-idp-server
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: ate-api-server
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- if and $fr.otlpEndpoint .Values.networkPolicy.otlp.endpoints }}
+    - toEndpoints:
+        {{- toYaml .Values.networkPolicy.otlp.endpoints | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.networkPolicy.otlp.port | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- if or $needBrowser $needObserve $needArtifacts $needHistory $needRequests }}
+    - toEndpoints:
+        {{- if $needBrowser }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: browser-mcp
+        {{- end }}
+        {{- if $needObserve }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: factory-observe
+        {{- end }}
+        {{- if $needArtifacts }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: bosun-artifacts
+        {{- end }}
+        {{- if $needHistory }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: bosun-history
+        {{- end }}
+        {{- if $needRequests }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: bosun-requests
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
+    {{- if $needGithub }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: github-mcp
+      toPorts:
+        - ports:
+            - port: "8082"
+              protocol: TCP
+    {{- end }}
+    {{- if or $needHindsight $needHindsightDiscord }}
+    - toEndpoints:
+        {{- if $needHindsight }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: hindsight
+            app.kubernetes.io/name: hindsight
+        {{- end }}
+        {{- if $needHindsightDiscord }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: hindsight-discord
+            app.kubernetes.io/name: hindsight
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
+    {{- end }}
+    {{- if $needItsaplan }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.itsaplan.namespace }}
+            {{- include "factory.itsaplanSelector" (dict "root" . "component" "api") | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    {{- end }}
+    {{- if $needScotland }}
+    - toFQDNs:
+        - matchName: scotland-mcp.jomcgi.dev
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- end }}
+{{- end }}
+{{- end }}

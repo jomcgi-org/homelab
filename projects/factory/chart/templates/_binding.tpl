@@ -71,6 +71,16 @@ agents.<agent>.egress (HOME-1458). A binding has its namespace alone
 {{- $servers = append $servers (fromJson .) }}
 {{- end }}
 {{- end }}
+{{- $bindingHasFR := "" }}
+{{- if .coder }}
+{{- $bindingHasFR = include "factory.factoryRunForCoderBinding" (dict "root" $ "repo" $r.name) }}
+{{- else if eq $r.agent "reviewer" }}
+{{- $bindingHasFR = include "factory.factoryRunForReviewer" (dict "root" $ "repo" $r.name) }}
+{{- else if eq $ns "factory-memory-audit" }}
+{{- $bindingHasFR = include "factory.factoryRunForMemoryAudit" $ }}
+{{- else if eq $r.agent "planner" }}
+{{- $bindingHasFR = include "factory.factoryRunForPlanner" $ }}
+{{- end }}
 {{- $names := dict }}
 {{- if ne $ns "factory-memory-audit" }}
 ---
@@ -351,6 +361,11 @@ spec:
         key: token
   {{- end }}
 {{- end }}
+{{- if $bindingHasFR }}
+{{- if hasKey $names "factory-run" }}{{ fail "duplicate MCP server factory-run" }}{{ end }}
+{{- $_ := set $names "factory-run" true }}
+{{- include "factory.factoryRunRemoteMCPServer" (dict "root" $ "namespace" $ns "description" (printf "factory-run for %s/%s" $r.owner $r.repo)) }}
+{{- end }}
 {{- $arms := list (dict "name" "control" "model" $a.model) }}
 {{- if .coder }}
 {{- with (index ($.Values.connector.bindings | default dict) $r.name) }}
@@ -416,6 +431,17 @@ spec:
 {{- end }}
 {{- range $agent := $pools }}
 {{- $retain := and $r.drainPools (ne $agent (printf "%s-%s" $r.name $r.agent)) }}
+{{- $armHasFR := false }}
+{{- if $ctx.coder }}
+{{- $armHasFR = not (empty (include "factory.factoryRunForCoder" (dict "root" $ "repo" $r.name "arm" $arm.name))) }}
+{{- else }}
+{{- $armHasFR = not (empty $bindingHasFR) }}
+{{- end }}
+{{- $armServers := $servers }}
+{{- if $armHasFR }}
+{{- $armServers = append $armServers (include "factory.factoryRunServer" $ | fromJson) }}
+{{- end }}
+{{- $promptCtx := dict "root" $ "binding" $r "coder" $ctx.coder "description" $ctx.description "factoryRun" $armHasFR }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -438,10 +464,10 @@ spec:
       description: {{ printf "%s %s/%s" $description $r.owner $r.repo | quote }}
       modelConfig:
         name: {{ $r.agent }}{{ $suffix }}
-      systemPrompt: {{ include "factory.bindingPrompt" $ctx | quote }}
-      {{- if $servers }}
+      systemPrompt: {{ include "factory.bindingPrompt" $promptCtx | quote }}
+      {{- if $armServers }}
       tools:
-        {{- range $server := $servers }}
+        {{- range $server := $armServers }}
         - mcp:
             server:
               kind: RemoteMCPServer

@@ -216,6 +216,10 @@ subjects:
     namespace: {{ $.Values.substrate.namespace }}
 {{- end }}
 {{- end }}
+{{- $frInv := ternary (include "factory.factoryRunForFable" $) (include "factory.factoryRunForArbiter" $) (eq .name "fable") }}
+{{- if $frInv }}
+{{- include "factory.factoryRunRemoteMCPServer" (dict "root" $ "namespace" $ns "description" (printf "factory-run for %s" .name)) }}
+{{- end }}
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -233,7 +237,15 @@ spec:
       modelConfig:
         name: {{ .name }}
       {{- /* The connector reads Fable's result as a planner run, including its tool lessons. */}}
-      systemPrompt: {{ ternary (printf "%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt")) $v.systemPrompt (eq .name "fable") | quote }}
+      {{- $prompt := ternary (printf "%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt")) $v.systemPrompt (eq .name "fable") }}
+      {{- if $frInv }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" $ "playwright" false)) }}
+      {{- end }}
+      systemPrompt: {{ $prompt | quote }}
+      {{- if $frInv }}
+      tools:
+        {{- include "factory.factoryRunAgentTool" $ | nindent 8 }}
+      {{- end }}
   harnessRef:
     name: claude
   egressPolicyRefs:
