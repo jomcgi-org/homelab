@@ -157,7 +157,7 @@ def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
         for d in docs
         if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "factory-run"
     ]
-    assert len(remotes) == 3
+    assert len(remotes) == 11
     for remote in remotes:
         assert remote["spec"]["actorJwt"] == {"audiences": ["factory-run"]}
         assert "headersFrom" not in remote["spec"]

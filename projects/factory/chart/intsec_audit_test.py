@@ -53,6 +53,7 @@ def _helm_args(
     # The deploy values turn the Workers AI route on (HOME-1458); these tests
     # start from the chart's default. --set-json, so a test's --set replaces it.
     args += ["--set-json", "intsecAudit.workersAI=false"]
+    args += ["--set", "factoryRun.enabled=false"]
     if not enabled:
         args += ["--set", "intsecAudit.enabled=false"]
     if enabled:

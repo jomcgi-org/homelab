@@ -100,6 +100,8 @@ def _render(
             # reviewer's arbiter block (HOME-1445).
             "--set",
             "arbiter.enabled=false",
+            "--set",
+            "factoryRun.enabled=false",
             "--set-json",
             "reviewer.arbiter={}",
             "--set",
@@ -3509,7 +3511,15 @@ def test_discord_explorer_reads_only_public_github() -> None:
     }
     agent = _in(docs, "Agent", ns, "explorer")["spec"]
     assert agent["egressPolicyRefs"] == [{"name": "public-github"}]
-    assert "tools" not in agent["template"]["inline"]
+    # Only factory-run (with endpoints: [] in catalog), zero internal MCPs.
+    assert agent["template"]["inline"]["tools"] == [
+        {
+            "mcp": {
+                "server": {"kind": "RemoteMCPServer", "name": "factory-run"},
+                "tools": ["find_tools", "run", "call"],
+            }
+        }
+    ]
     assert [
         d["kind"]
         for d in docs
@@ -4235,15 +4245,15 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
             ("factory-arbiter", "arbiter"),
         ]
     )
-    for kind, name in (
-        ("OnePasswordItem", "factory-workers-ai"),
-        ("EgressPolicy", "workers-ai"),
+    for kind, name, expected_ns in (
+        ("OnePasswordItem", "factory-workers-ai", [*namespaces, "code-runner"]),
+        ("EgressPolicy", "workers-ai", namespaces),
     ):
         assert sorted(
             d["metadata"]["namespace"]
             for d in docs
             if d["kind"] == kind and d["metadata"]["name"] == name
-        ) == sorted(namespaces)
+        ) == sorted(expected_ns)
     # FACT-1: no pod spec names the token's Secret.
     assert {d["kind"] for d in docs if "factory-workers-ai" in yaml.safe_dump(d)} == {
         "EgressPolicy",
@@ -4735,6 +4745,8 @@ def test_repository_observe_reads(discord_tools: bool) -> None:
             "discord.serverAgents.homelab.enabled=false",
             "discord.serverAgents.unsafe.enabled=false",
             "discord.unsafe.enabled=false",
+            "factoryRun.callers.discordServerAgents.homelab=false",
+            "factoryRun.callers.discordServerAgents.unsafe=false",
         ]
     docs = _render_deploy(settings)
     reads = ["metrics", "alerts", "rollout_status", "k8s_get", "logs"]
@@ -4879,35 +4891,44 @@ def test_network_policy_t3_ate_bridge_toggle() -> None:
     } in on_cnp["spec"]["ingress"][0]["fromEndpoints"]
 
 
-def test_factory_run_ships_off_in_the_chart_and_deploy() -> None:
+def test_factory_run_ships_off_in_the_chart_and_on_in_deploy() -> None:
     values = yaml.safe_load((_CHART_DIR / "values.yaml").read_text())
     assert values["factoryRun"]["enabled"] is False
-    for docs in (_render(), _render_deploy()):
-        assert not [
-            d for d in docs if d.get("metadata", {}).get("name") == "factory-run"
+    docs = _render()
+    assert not [d for d in docs if d.get("metadata", {}).get("name") == "factory-run"]
+    assert not [
+        d for d in docs if d.get("metadata", {}).get("name") == "factory-run-catalog"
+    ]
+    assert not [
+        d
+        for d in docs
+        if (d["kind"] == "Namespace" and d["metadata"]["name"] == "code-runner")
+        or d.get("metadata", {}).get("namespace") == "code-runner"
+    ]
+    for agent in [d for d in docs if d["kind"] == "Agent"]:
+        inline = agent["spec"]["template"]["inline"]
+        tool_servers = [t["mcp"]["server"]["name"] for t in inline.get("tools", [])]
+        assert "factory-run" not in tool_servers
+        assert "factory-run MCP tools" not in inline.get("systemPrompt", "")
+
+    deploy_docs = _render_deploy()
+    assert _in(deploy_docs, "Deployment", "factory", "factory-run")
+    catalog = yaml.safe_load(
+        _in(deploy_docs, "ConfigMap", "factory", "factory-run-catalog")["data"][
+            "catalog.yaml"
         ]
-        assert not [
-            d
-            for d in docs
-            if d.get("metadata", {}).get("name") == "factory-run-catalog"
-        ]
-        assert not [
-            d
-            for d in docs
-            if (d["kind"] == "Namespace" and d["metadata"]["name"] == "code-runner")
-            or d.get("metadata", {}).get("namespace") == "code-runner"
-        ]
-        for agent in [d for d in docs if d["kind"] == "Agent"]:
-            inline = agent["spec"]["template"]["inline"]
-            tool_servers = [t["mcp"]["server"]["name"] for t in inline.get("tools", [])]
-            assert "factory-run" not in tool_servers
-            assert "factory-run MCP tools" not in inline.get("systemPrompt", "")
+    )["callers"]
+    assert "factory-discord-agent" not in catalog
+    assert catalog["factory-r-homelab"] == {"workers_ai": True, "endpoints": []}
+    assert catalog["factory-memory-audit"] == {"workers_ai": True, "endpoints": []}
 
 
 def test_factory_run_deployment_security_and_network_policy() -> None:
     docs = _render_deploy(
         [
             "factoryRun.enabled=true",
+            "json:factoryRun.callers={}",
+            "json:factoryRun.catalog={}",
             "factoryRun.callers.discordServerAgents.homelab=true",
             "factoryRun.callers.coders={homelab}",
         ]
@@ -5158,6 +5179,8 @@ def test_factory_run_discord_unsafe_explicit_opt_in_and_isolation() -> None:
     homelab_only = _render_deploy(
         [
             "factoryRun.enabled=true",
+            "json:factoryRun.callers={}",
+            "json:factoryRun.catalog={}",
             "factoryRun.callers.discordServerAgents.homelab=true",
         ]
     )
@@ -5186,6 +5209,8 @@ def test_factory_run_discord_unsafe_explicit_opt_in_and_isolation() -> None:
     both = _render_deploy(
         [
             "factoryRun.enabled=true",
+            "json:factoryRun.callers={}",
+            "json:factoryRun.catalog={}",
             "factoryRun.callers.discordServerAgents.homelab=true",
             "factoryRun.callers.discordServerAgents.unsafe=true",
         ]
@@ -5213,6 +5238,8 @@ def test_factory_run_discord_unsafe_explicit_opt_in_and_isolation() -> None:
         _render_deploy(
             [
                 "factoryRun.enabled=true",
+                "json:factoryRun.callers={}",
+                "json:factoryRun.catalog={}",
                 "factoryRun.callers.discordServerAgents.unsafe=true",
                 f"json:factoryRun.catalog.discord-unsafe={bad_override}",
             ]
@@ -5238,6 +5265,8 @@ def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
         [
             f"json:connector.bindings.homelab.arms={json.dumps(arms)}",
             "factoryRun.enabled=true",
+            "json:factoryRun.callers={}",
+            "json:factoryRun.catalog={}",
             "factoryRun.callers.coderArms.homelab={code-runner}",
         ]
     )
@@ -5264,11 +5293,19 @@ def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
 
 def test_factory_run_validation_fails_closed() -> None:
     with pytest.raises(RuntimeError, match="ACTOR_JWT_ATESPACES must be non-empty"):
-        _render_deploy(["factoryRun.enabled=true"])
+        _render_deploy(
+            [
+                "factoryRun.enabled=true",
+                "json:factoryRun.callers={}",
+                "json:factoryRun.catalog={}",
+            ]
+        )
     with pytest.raises(RuntimeError, match="unknown arm"):
         _render_deploy(
             [
                 "factoryRun.enabled=true",
+                "json:factoryRun.callers={}",
+                "json:factoryRun.catalog={}",
                 "factoryRun.callers.coderArms.homelab={nonexistent}",
             ]
         )
@@ -5287,6 +5324,8 @@ def test_factory_run_validation_fails_closed() -> None:
         _render_deploy(
             [
                 "factoryRun.enabled=true",
+                "json:factoryRun.callers={}",
+                "json:factoryRun.catalog={}",
                 "factoryRun.callers.intsecAudit=true",
                 f"json:factoryRun.catalog.factory-intsec={bad_zero}",
             ]

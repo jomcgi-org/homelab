@@ -44,6 +44,8 @@ def _helm_args(*sets: str, triage: bool = True, audit: bool = True) -> list[str]
         # --set replaces it.
         "--set-json",
         "intsecAudit.workersAI=false",
+        "--set",
+        "factoryRun.enabled=false",
     ]
     if not audit:
         args += ["--set", "intsecAudit.enabled=false"]

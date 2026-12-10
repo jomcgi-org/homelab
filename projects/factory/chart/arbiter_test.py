@@ -71,6 +71,7 @@ def _helm_args(
     # The deploy values turn on the Arbiter's Workers AI route and the
     # reviewer's arbiter block (HOME-1445). Each test sets its own.
     args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
+    args += ["--set", "factoryRun.enabled=false"]
     watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
     if not enabled:
         # Off, the deploy values' watch and model entry go too.
@@ -482,6 +483,7 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
         ("Harness", "claude"),
         ("ModelConfig", "arbiter"),
         ("OnePasswordItem", "factory-workers-ai"),
+        ("RemoteMCPServer", "factory-run"),
         ("Role", "factory-arbiter-secret-reader"),
         ("RoleBinding", "factory-arbiter-secret-reader"),
         ("ServiceAccount", "arbiter-worker"),

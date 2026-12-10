@@ -1220,3 +1220,34 @@ grimoireFeedback:
 
 tlaChecks:
   enabled: true
+
+# factory-run MCP server (HOME-928, HOME-929): enabled for all eligible callers
+# per Joe's 2026-12-10 decision (HOME-929#comment-32015). Legacy bosun stays
+# tool-free (HOME-162 rule 3). Static-secret Hindsight endpoints stay direct-only
+# on factory-r-homelab and factory-memory-audit until the cross-atespace
+# credential provider ships so worker.mjs startup does not fail on them.
+factoryRun:
+  enabled: true
+  callers:
+    discordServerAgents:
+      homelab: true
+      unsafe: true
+    discordExplorer: true
+    discordOperator: true
+    coders:
+      - homelab
+    reviewers:
+      - homelab
+    planner: true
+    memoryAudit: true
+    intsecAudit: true
+    intsecTriage: true
+    fable: true
+    arbiter: true
+  catalog:
+    factory-r-homelab:
+      workers_ai: true
+      endpoints: []
+    factory-memory-audit:
+      workers_ai: true
+      endpoints: []

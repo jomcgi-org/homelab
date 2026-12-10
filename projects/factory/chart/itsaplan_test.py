@@ -115,6 +115,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "arbiter.enabled=false",
         "--set-json",
         "reviewer.arbiter={}",
+        "--set",
+        "factoryRun.enabled=false",
     ]
     for override in overrides or []:
         argv += ["--set", override]
