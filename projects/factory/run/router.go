@@ -91,7 +91,7 @@ func NewHTTPRouter(rawURL string, tlsCfg *tls.Config, maxResponse int64) (*HTTPR
 
 func (r *HTTPRouter) Run(ctx context.Context, target string, payload RunPayload) (string, error) {
 	if payload.Endpoints == nil {
-		payload.Endpoints = []string{}
+		payload.Endpoints = []RunEndpoint{}
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
