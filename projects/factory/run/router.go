@@ -81,7 +81,7 @@ func NewHTTPRouter(rawURL, template string, tlsCfg *tls.Config, maxResponse int6
 		DisableCompression:     true,
 	}
 	return &HTTPRouter{
-		legacyEndpoints: template != "code-runner-v2",
+		legacyEndpoints: template == "code-runner",
 		baseURL:         strings.TrimRight(u.String(), "/"),
 		client: &http.Client{
 			Transport:     transport,

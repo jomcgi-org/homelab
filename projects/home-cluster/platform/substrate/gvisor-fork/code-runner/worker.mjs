@@ -8,21 +8,89 @@ import { execute } from "./sandbox.mjs";
 // Substrate's egress gateway replaces Authorization headers sent by the actor
 // rather than adding missing ones, so send a non-secret placeholder.
 const placeholderAuth = "Bearer placeholder";
+const workersAiBase =
+  process.env.CODE_RUNNER_WORKERS_AI_URL ||
+  "https://api.cloudflare.com/client/v4/accounts/7c56b458cd657d96b095c63d181c051f/ai/run/@cf/cloudflare/";
+const identKey = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function normalizeState(value) {
+  return typeof value === "string" ? value : JSON.stringify(value ?? "");
+}
+
+export function buildClairicPayload(text, fields) {
+  const state = normalizeState(text);
+  if (Array.isArray(fields)) {
+    const out = {};
+    const keyMap = {};
+    let hasRemap = false;
+    for (let i = 0; i < fields.length; i++) {
+      const label = String(fields[i]);
+      if (identKey.test(label) && !(label in out)) {
+        out[label] = { type: "text", instructions: label };
+      } else {
+        const key = "f" + i;
+        out[key] = { type: "text", instructions: label };
+        keyMap[key] = label;
+        hasRemap = true;
+      }
+    }
+    return { body: { state, fields: out }, keyMap: hasRemap ? keyMap : null };
+  }
+  if (fields && typeof fields === "object") {
+    return { body: { state, fields }, keyMap: null };
+  }
+  throw new Error("extract expects fields as a string[] or schema object");
+}
+
+export function buildClefPayload(state, questions) {
+  const textState = normalizeState(state);
+  if (Array.isArray(questions)) {
+    const out = {};
+    const keyMap = {};
+    for (let i = 0; i < questions.length; i++) {
+      const q = String(questions[i]);
+      const key = "q" + i;
+      out[key] = { type: "noul", instructions: q };
+      keyMap[key] = q;
+    }
+    return { body: { state: textState, questions: out }, keyMap };
+  }
+  if (questions && typeof questions === "object") {
+    return { body: { state: textState, questions }, keyMap: null };
+  }
+  throw new Error("decide expects questions as a string[] or schema object");
+}
+
+function remapResultKeys(result, keyMap) {
+  if (!keyMap || !result || typeof result !== "object") return result;
+  for (const prop of ["answers", "fields"]) {
+    const map = result[prop];
+    if (map && typeof map === "object" && !Array.isArray(map)) {
+      const remapped = {};
+      for (const [k, v] of Object.entries(map)) {
+        remapped[k in keyMap ? keyMap[k] : k] = v;
+      }
+      return { ...result, [prop]: remapped };
+    }
+  }
+  return result;
+}
 
 async function model(name, input) {
-  const response = await fetch(
-    "https://api.cloudflare.com/client/v4/accounts/7c56b458cd657d96b095c63d181c051f/ai/run/@cf/cloudflare/" +
-      name,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: placeholderAuth,
-      },
-      body: JSON.stringify(input),
+  const response = await fetch(workersAiBase + name, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: placeholderAuth,
     },
-  );
-  if (!response.ok) throw new Error(name + " HTTP " + response.status);
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 256);
+    throw new Error(
+      name + " HTTP " + response.status + (detail ? ": " + detail : ""),
+    );
+  }
   return (await response.json()).result;
 }
 async function run({ script, endpoints = [] }) {
@@ -69,9 +137,17 @@ async function run({ script, endpoints = [] }) {
             {
               name: "helpers",
               fns: {
-                extract: (text, fields) => model("clairic", { text, fields }),
-                decide: (state, questions) =>
-                  model("clef-flash", { state, questions }),
+                extract: async (text, fields) => {
+                  const { body, keyMap } = buildClairicPayload(text, fields);
+                  return remapResultKeys(await model("clairic", body), keyMap);
+                },
+                decide: async (state, questions) => {
+                  const { body, keyMap } = buildClefPayload(state, questions);
+                  return remapResultKeys(
+                    await model("clef-flash", body),
+                    keyMap,
+                  );
+                },
               },
             },
           ],
@@ -91,11 +167,13 @@ async function run({ script, endpoints = [] }) {
     await Promise.allSettled(clients.map((c) => c.close()));
   }
 }
-// Keep unresolved guest promises under the supervisor deadline.
-parentPort.on("message", () => {});
-try {
-  parentPort.postMessage({ output: await run(workerData) });
-} catch (error) {
-  const message = String(error?.message ?? error);
-  parentPort.postMessage({ error: message.slice(0, 1024) });
+if (parentPort) {
+  // Keep unresolved guest promises under the supervisor deadline.
+  parentPort.on("message", () => {});
+  try {
+    parentPort.postMessage({ output: await run(workerData) });
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    parentPort.postMessage({ error: message.slice(0, 1024) });
+  }
 }

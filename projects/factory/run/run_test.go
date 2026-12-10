@@ -947,6 +947,7 @@ func TestRouterTemplateSelectsEndpointFormat(t *testing.T) {
 	for _, tc := range []struct{ template, expected string }{
 		{"code-runner", `["http://observe","http://memory"]`},
 		{"code-runner-v2", `[{"url":"http://observe","tools_allowlist":["metrics","alerts"]},{"url":"http://memory"}]`},
+		{"code-runner-v3", `[{"url":"http://observe","tools_allowlist":["metrics","alerts"]},{"url":"http://memory"}]`},
 	} {
 		t.Run(tc.template, func(t *testing.T) {
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
