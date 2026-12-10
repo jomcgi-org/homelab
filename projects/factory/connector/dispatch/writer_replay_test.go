@@ -391,6 +391,29 @@ func TestWriterInvariantsDetectViolations(t *testing.T) {
 	}
 }
 
+func TestWriterFallbackDetectsChangedTrailingPart(t *testing.T) {
+	v := newEnv(t)
+	claimRun(1, "coder").do(v)
+	refuseNext.do(v)
+	tickAfter(0).do(v)
+	tickAfter(16 * time.Second).do(v)
+	if got := len(v.kg.sends); got != 2 {
+		t.Fatalf("got %d sends, want a refusal and retry", got)
+	}
+	if err := v.writerInvariants(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep the context and first part identical. Only the second part differs.
+	for i, trailing := range []string{"original", "changed"} {
+		msg := &v.kg.sends[i].msg
+		msg.Parts = []kagent.Part{msg.Parts[0], {Text: trailing}}
+	}
+	if err := v.writerInvariants(); err == nil || !strings.HasPrefix(err.Error(), "RetransmitSameBytes:") {
+		t.Fatalf("changed trailing part: %v, want RetransmitSameBytes", err)
+	}
+}
+
 // writerInvariants checks the model's invariants on the store and fake kagent.
 func (v *env) writerInvariants() error {
 	v.t.Helper()
