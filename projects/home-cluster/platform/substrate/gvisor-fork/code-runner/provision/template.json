@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "code-runner",
-      "image": "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:d5e23a9907e2aa5e959ba8d2e0433ddf76239b7320cc6284833b9f4d4b6f3be5",
+      "image": "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:796712a943214635ccc645a3b5a8d703752e14c820a836c07c78853dc0854230",
       "command": ["/bin/sh", "/runner/start.sh"],
       "env": [
         {
