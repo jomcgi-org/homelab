@@ -243,10 +243,10 @@ func formatStubs(policy *CallerPolicy, matches []MatchedTool) string {
 
 	if policy.WorkersAI {
 		b.WriteString("\n// Built-in Workers AI helpers available directly in run(script):\n")
-		b.WriteString("/** Extract structured fields from long text using Clairic. */\n")
-		b.WriteString("declare function extract(text: string, fields: string[]): Promise<Record<string, unknown>>;\n")
-		b.WriteString("/** Answer yes/no questions about state using Clef-flash. */\n")
-		b.WriteString("declare function decide(state: unknown, questions: string[]): Promise<Record<string, boolean>>;\n")
+		b.WriteString("/** Extract structured fields from long text using Clairic (accepts field names or typed Clairic field schemas). */\n")
+		b.WriteString("declare function extract(text: unknown, fields: string[] | Record<string, { type: string; instructions?: string; [k: string]: unknown }>): Promise<Record<string, unknown>>;\n")
+		b.WriteString("/** Answer questions about state using Clef-flash (accepts yes/no question strings or typed Clef question schemas). */\n")
+		b.WriteString("declare function decide(state: unknown, questions: string[] | Record<string, { type: string; instructions?: string; criteria?: unknown }>): Promise<Record<string, unknown>>;\n")
 	}
 
 	if policy.HasEndpoint("playwright") {

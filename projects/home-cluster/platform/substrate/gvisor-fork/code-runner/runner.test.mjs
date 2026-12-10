@@ -90,3 +90,90 @@ test("a waiting child serves probes and consumes one gate request", async (t) =>
   assert.deepEqual(await response.json(), { output: "received\n" });
   await assert.rejects(fetch(url + "/run", { method: "POST" }));
 });
+
+test("extract and decide normalize shorthand arrays and typed schemas", async (t) => {
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    seen.push({
+      path: req.url,
+      auth: req.headers.authorization,
+      body,
+    });
+    if (req.url === "/clairic") {
+      const fields = {};
+      for (const k of Object.keys(body.fields)) {
+        fields[k] = { value: "v:" + k, confidence: 0.99 };
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ result: { model: "clairic", fields } }));
+      return;
+    }
+    if (req.url === "/clef-flash") {
+      const answers = {};
+      for (const k of Object.keys(body.questions)) {
+        answers[k] = { type: "noul", noul: 0.95 };
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ result: { model: "clef-flash", answers } }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const prevUrl = process.env.CODE_RUNNER_WORKERS_AI_URL;
+  process.env.CODE_RUNNER_WORKERS_AI_URL =
+    "http://127.0.0.1:" + server.address().port + "/";
+  t.after(() => {
+    if (prevUrl === undefined) delete process.env.CODE_RUNNER_WORKERS_AI_URL;
+    else process.env.CODE_RUNNER_WORKERS_AI_URL = prevUrl;
+    server.closeAllConnections();
+    server.close();
+  });
+
+  const script = `
+    const e1 = await extract("Pod api crashed (137)", ["service", "exit code"]);
+    const e2 = await extract({ pod: "api" }, { code: { type: "number", instructions: "exit code" } });
+    const d1 = await decide({ pod: "api", exit: 137 }, ["Is this OOM?", "Is this DNS?"]);
+    const d2 = await decide("OOMKilled", { is_oom: { type: "noul", instructions: "OOM?" } });
+    print(JSON.stringify({ e1, e2, d1, d2 }));
+  `;
+  const out = JSON.parse(await run({ endpoints: [], script }, 5000));
+
+  assert.equal(seen.length, 4);
+  assert.ok(seen.every((s) => s.auth === "Bearer placeholder"));
+  assert.deepEqual(seen[0].body, {
+    state: "Pod api crashed (137)",
+    fields: {
+      service: { type: "text", instructions: "service" },
+      f1: { type: "text", instructions: "exit code" },
+    },
+  });
+  assert.deepEqual(out.e1.fields, {
+    service: { value: "v:service", confidence: 0.99 },
+    "exit code": { value: "v:f1", confidence: 0.99 },
+  });
+  assert.deepEqual(seen[1].body, {
+    state: '{"pod":"api"}',
+    fields: { code: { type: "number", instructions: "exit code" } },
+  });
+  assert.deepEqual(seen[2].body, {
+    state: '{"pod":"api","exit":137}',
+    questions: {
+      q0: { type: "noul", instructions: "Is this OOM?" },
+      q1: { type: "noul", instructions: "Is this DNS?" },
+    },
+  });
+  assert.deepEqual(out.d1.answers, {
+    "Is this OOM?": { type: "noul", noul: 0.95 },
+    "Is this DNS?": { type: "noul", noul: 0.95 },
+  });
+  assert.deepEqual(seen[3].body, {
+    state: "OOMKilled",
+    questions: { is_oom: { type: "noul", instructions: "OOM?" } },
+  });
+});
