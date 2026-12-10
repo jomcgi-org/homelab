@@ -546,6 +546,9 @@ func (f *fakeItsaplan) Comments() []fakeComment {
 // message ID, a session belongs to the Agent that created it and runs one
 // non-quiescent task at a time, and cancellation completes asynchronously.
 type fakeKagent struct {
+	observeSend        func(string) error
+	sendObservationErr error
+
 	t               *testing.T
 	onSessionRead   func(string)
 	onPromptRead    func()
@@ -673,6 +676,9 @@ func copyTask(t *kagent.Task) *kagent.Task {
 func (k *fakeKagent) Send(_ context.Context, agent kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.observeSend != nil && k.sendObservationErr == nil {
+		k.sendObservationErr = k.observeSend(msg.MessageID)
+	}
 	k.calls++
 	k.sends = append(k.sends, fakeSend{agent, msg})
 	if k.hung {

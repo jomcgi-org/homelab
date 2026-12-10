@@ -23,7 +23,7 @@ import (
 // harness checks the model's invariants on the implementation's state:
 //
 //   - OneActiveWriter: at most one non-quiescent kagent task.
-//   - SendJournaled: every send's message ID has a delivery_attempt row.
+//   - SendJournaled: every send's delivery_attempt is committed at wire entry.
 //   - RetransmitSameBytes: every send of a message ID has the same text and
 //     context.
 //   - ClosedMeansStopped: a closed attempt has no non-quiescent task and no
@@ -190,7 +190,61 @@ func stallSend(d time.Duration) replayStep {
 	}}
 }
 
+func newWriterReplay(t *testing.T) *env {
+	t.Helper()
+	v := newEnv(t)
+	reader, err := v.st.DB.Conn(v.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	v.kg.observeSend = func(id string) error {
+		var exists bool
+		if err := reader.QueryRowContext(v.ctx, `SELECT EXISTS (
+			SELECT 1 FROM delivery_attempt WHERE message_id = $1)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("read attempt at send: %w", err)
+		}
+		if !exists {
+			return fmt.Errorf("SendJournaled: %s had no committed delivery_attempt at send", id)
+		}
+		return nil
+	}
+	return v
+}
+
 func TestWriterModelReplay(t *testing.T) {
+	t.Run("send before journal commit", func(t *testing.T) {
+		v := newWriterReplay(t)
+		claimRun(1, "coder").do(v)
+		tickAfter(0).do(v)
+		sends := v.kg.Sends()
+		if len(sends) != 1 {
+			t.Fatalf("setup sent %d messages, want one", len(sends))
+		}
+		first := sends[0]
+		v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+		msg := first.msg
+		msg.MessageID += "/late"
+		if _, err := v.kg.Send(v.ctx, first.agent, msg); err != nil {
+			t.Fatal(err)
+		}
+		var insertedID string
+		err := v.st.DB.QueryRow(`INSERT INTO delivery_attempt
+			(run_id, seq, run_attempt, work_item_epoch, decision_id, kind, message_id,
+			 kagent_namespace, kagent_agent, state, writer_epoch)
+			SELECT run_id, seq+1, run_attempt, work_item_epoch, decision_id, kind, $1,
+			       kagent_namespace, kagent_agent, state, writer_epoch
+			FROM delivery_attempt WHERE message_id = $2 RETURNING message_id`, msg.MessageID, first.msg.MessageID).Scan(&insertedID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if insertedID != msg.MessageID {
+			t.Fatalf("journaled %q, want %q", insertedID, msg.MessageID)
+		}
+		if err := v.writerInvariants(); err == nil || !strings.HasPrefix(err.Error(), "SendJournaled: "+msg.MessageID+" ") {
+			t.Fatalf("send journaled late: %v, want SendJournaled for %s", err, msg.MessageID)
+		}
+	})
 	traces := []struct {
 		name  string
 		steps []replayStep
@@ -279,7 +333,7 @@ func TestWriterModelReplay(t *testing.T) {
 	}}
 	for _, tr := range traces {
 		t.Run(tr.name, func(t *testing.T) {
-			v := newEnv(t)
+			v := newWriterReplay(t)
 			v.stall = &stallingTasks{fakeKagent: v.kg, clk: v.clk}
 			v.e.Release()
 			v.e = v.engineWithTasks("connector-a", v.stall)
@@ -344,6 +398,10 @@ func (v *env) writerInvariants() error {
 	k := v.kg
 	k.mu.Lock()
 	defer k.mu.Unlock()
+
+	if k.sendObservationErr != nil {
+		return k.sendObservationErr
+	}
 
 	// SendJournaled and RetransmitSameBytes.
 	first := map[string]kagent.Message{}
