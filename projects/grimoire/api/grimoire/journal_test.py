@@ -271,3 +271,58 @@ def test_seeded_unfiltered_streams_never_emit_hidden_or_retracted_canaries(view)
             assert project(rows, viewer, grants, entities, view) == project(
                 shuffled, viewer, grants, entities, view
             )
+
+
+def test_dm_journal_surfaces_player_whispers_and_secret_rolls():
+    whisper = event(
+        1,
+        kind="action",
+        audience="dm",
+        audience_pc_ids=[],
+        author_member_id=member(A).id,
+        body={"text": "I pick the mayor's pocket"},
+    )
+    secret_roll = event(
+        2,
+        kind="roll",
+        audience="dm",
+        audience_pc_ids=[],
+        author_member_id=member(A).id,
+        body={
+            "formula": "1d20+6",
+            "total": 21,
+            "rolls": [15],
+            "kept": [15],
+            "modifier": 6,
+        },
+    )
+    dm_journal = asdict(
+        journal(
+            "dm",
+            member("dm"),
+            [whisper, secret_roll],
+            current_grants=set(),
+            visible_entities={},
+            view="mine",
+            author_labels={member(A).id: "Aria", member("dm").id: "Dungeon Master"},
+            pc_labels={A: "Aria"},
+        )
+    )
+    assert [row["id"] for row in dm_journal["open_threads"]] == [whisper.id]
+    assert dm_journal["open_threads"][0]["author_label"] == "Aria"
+    assert [row["id"] for row in dm_journal["rolls"]] == [secret_roll.id]
+    assert dm_journal["rolls"][0]["author_label"] == "Aria"
+
+    # A DM reply to the whisper closes it for both player and DM.
+    reply = event(
+        3,
+        kind="narration",
+        audience="pcs",
+        audience_pc_ids=[A],
+        author_member_id=member("dm").id,
+        body={"text": "You lift a brass key.", "reply_to": whisper.id},
+    )
+    after_dm = project([whisper, secret_roll, reply], viewer="dm")
+    assert after_dm["open_threads"] == []
+    after_player = project([whisper, secret_roll, reply], viewer=A)
+    assert after_player["open_threads"] == []

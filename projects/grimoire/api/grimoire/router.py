@@ -57,6 +57,7 @@ from grimoire.access import (
     get_authenticated_email,
     get_authenticated_identity,
     get_game_creator_email,
+    is_operator,
 )
 from grimoire.accounts import find_registered_user
 from grimoire.audience import (
@@ -72,8 +73,8 @@ from grimoire.handouts import (
     MAX_UPLOAD_BYTES,
     handout_bucket,
     handout_entity_ids,
+    image_chunk,
     new_upload_key,
-    open_licensed_image_chunk,
     project_handout_body,
     sniff_image,
     valid_upload_key,
@@ -179,7 +180,7 @@ def _alias_operator(principal: Principal = Depends(get_principal)) -> Principal:
     if (
         principal.authority is not Authority.STANDING
         or principal.kind is not PrincipalKind.HUMAN
-        or not principal.has_group("operators")
+        or not is_operator(principal)
     ):
         raise HTTPException(status_code=403, detail="operator access required")
     return principal
@@ -303,7 +304,18 @@ class CampaignView(BaseModel):
     notes_dm_readable_default: bool = False
 
 
+def _require_pg_uuid(session: Session, value: str, detail: str) -> None:
+    """Reject non-UUID identifiers before PostgreSQL raises 22P02 DataError."""
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    try:
+        UUID(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=detail) from exc
+
+
 def _get_campaign_or_404(session: Session, campaign_id: str) -> Campaign:
+    _require_pg_uuid(session, campaign_id, "campaign not found")
     campaign = session.get(Campaign, campaign_id)
     if campaign is None:
         raise HTTPException(status_code=404, detail="campaign not found")
@@ -314,6 +326,7 @@ def _get_member_or_404(
     session: Session, campaign_id: str, email: str
 ) -> CampaignMember:
     """Read current membership without revealing whether the campaign exists."""
+    _require_pg_uuid(session, campaign_id, "campaign not found")
     member = session.exec(
         select(CampaignMember)
         .join(AppUser, AppUser.id == CampaignMember.app_user_id)
@@ -621,7 +634,7 @@ class NoteLinks(BaseModel):
 
 class NoteCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["character", "party"]
+    kind: Literal["character", "party", "dm"]
     title: str = Field(default="", max_length=200)
     markdown: str = Field(default="", max_length=20000)
     dm_readable: bool | None = None
@@ -730,7 +743,7 @@ def _note_view(
         "created_at": iso(row.created_at),
         "updated_at": iso(row.updated_at),
         "is_mine": mine,
-        "can_edit": mine or (row.kind == "party" and member.role == "dm"),
+        "can_edit": mine or (row.kind in ("party", "dm") and member.role == "dm"),
         "links": {
             "entities": _note_entities(
                 session, row.campaign_id, viewer, row.links["entity_ids"]
@@ -756,6 +769,7 @@ def _get_note_or_404(
     *,
     lock=False,
 ) -> Note:
+    _require_pg_uuid(session, note_id, "note not found")
     query = select(Note).where(
         Note.campaign_id == campaign_id,
         Note.id == note_id,
@@ -771,7 +785,7 @@ def _get_note_or_404(
 
 def _require_note_editor(row: Note, member: CampaignMember):
     if row.author_member_id == member.id or (
-        row.kind == "party" and member.role == "dm"
+        row.kind in ("party", "dm") and member.role == "dm"
     ):
         return
     raise HTTPException(403, detail="note edit not permitted")
@@ -780,7 +794,7 @@ def _require_note_editor(row: Note, member: CampaignMember):
 @router.get("/campaigns/{campaign_id}/notes")
 def list_notes(
     campaign_id: str,
-    kind: Literal["character", "party"] | None = None,
+    kind: Literal["character", "party", "dm"] | None = None,
     q: str = Query(default="", max_length=20000),
     limit: int = Query(default=100, ge=1, le=500),
     email: str = Depends(get_authenticated_email),
@@ -818,7 +832,11 @@ def create_note(
 ) -> dict:
     member = _get_member_or_404(session, campaign_id, email)
     viewer = _viewer_for_member(session, campaign_id, member)
-    if viewer is None or (viewer == "dm" and body.kind != "party"):
+    if (
+        viewer is None
+        or (viewer == "dm" and body.kind not in ("party", "dm"))
+        or (viewer != "dm" and body.kind == "dm")
+    ):
         raise HTTPException(403, detail="note creation not permitted")
     campaign = _get_campaign_or_404(session, campaign_id)
     if body.from_event_id is not None:
@@ -1055,6 +1073,7 @@ def _inventory_view(session, row, viewer):
 
 
 def _get_inventory_or_404(session, campaign_id, item_id, viewer, *, lock=False):
+    _require_pg_uuid(session, item_id, "item not found")
     query = select(InventoryItem).where(
         InventoryItem.campaign_id == campaign_id,
         InventoryItem.id == item_id,
@@ -1594,6 +1613,7 @@ def _get_sheet_version_or_404(
     player_character_id: str,
     sheet_version_id: str,
 ) -> CharacterSheetVersion:
+    _require_pg_uuid(session, sheet_version_id, "character sheet version not found")
     # Every caller mutates this version. Re-read its status under the lock so
     # another tab's submit or decision cannot turn a valid check into a 500.
     version = session.exec(
@@ -1944,6 +1964,7 @@ def assign_member_character(
     session: Session = Depends(get_session),
 ) -> MemberView:
     _require_dm(session, campaign_id, email)
+    _require_pg_uuid(session, member_id, "player membership not found")
     session.exec(
         select(Campaign)
         .where(Campaign.id == campaign_id)
@@ -2025,6 +2046,7 @@ def revoke_player(
     session: Session = Depends(get_session),
 ) -> None:
     _require_owner(session, campaign_id, email)
+    _require_pg_uuid(session, member_id, "player membership not found")
     session.exec(
         select(Campaign)
         .where(Campaign.id == campaign_id)
@@ -2159,6 +2181,9 @@ def preview_grants(
 def _get_character_in_campaign_or_404(
     session: Session, campaign_id: str, player_character_id: str
 ) -> PlayerCharacter:
+    _require_pg_uuid(
+        session, player_character_id, "player character not found in this campaign"
+    )
     character = session.get(PlayerCharacter, player_character_id)
     if character is None or character.campaign_id != campaign_id:
         raise HTTPException(
@@ -2368,6 +2393,7 @@ def update_grant(
     session: Session = Depends(get_session),
 ) -> KnowledgeGrant:
     member = _require_dm(session, campaign_id, email)
+    _require_pg_uuid(session, grant_id, "grant not found")
     grant = session.get(KnowledgeGrant, grant_id)
     if grant is None or grant.campaign_id != campaign_id:
         raise HTTPException(status_code=404, detail="grant not found")
@@ -2409,9 +2435,11 @@ def delete_grant(
 ) -> None:
     """Revoke a grant (the grant editor's "none" scope). Idempotent-ish: a
     missing grant is a 404, matching update_grant's not-found semantics. Removing
-    a grant on a non-global entity returns it to invisible for that character;
-    on a global entity it drops the character back to the default full view."""
+    a grant on a non-global entity or a campaign-adventure entity returns it to
+    invisible for that character; on an unlinked global entity it drops the
+    character back to the default full view."""
     member = _require_dm(session, campaign_id, email)
+    _require_pg_uuid(session, grant_id, "grant not found")
     grant = session.get(KnowledgeGrant, grant_id)
     if grant is None or grant.campaign_id != campaign_id:
         raise HTTPException(status_code=404, detail="grant not found")
@@ -2565,6 +2593,7 @@ def get_entity(
     the same check below).
     """
     member = _get_member_or_404(session, campaign_id, email)
+    _require_pg_uuid(session, entity_id, "entity not found")
     viewer = _viewer_for_member(session, campaign_id, member)
 
     rows = session.exec(
@@ -2644,6 +2673,7 @@ def get_chunk(
     entity chips projected for the (campaign, viewpoint). The campaign/viewpoint
     only shape the entity chips; the chunk body is corpus-global."""
     member = _get_member_or_404(session, campaign, email)
+    _require_pg_uuid(session, chunk_id, "chunk not found")
     viewer = _viewer_for_member(session, campaign, member)
     chunk = library.get_chunk(session, campaign, viewer, chunk_id)
     if chunk is None:
@@ -2695,14 +2725,14 @@ def get_chunk_image(
     imgproxy resizing is a later optimization (recorded as a follow-up, not
     built here).
     """
+    _require_pg_uuid(session, chunk_id, "chunk image not found")
     chunk = session.get(KnowledgeChunk, chunk_id)
     if chunk is None or not chunk.image_ref:
         raise HTTPException(status_code=404, detail="chunk image not found")
-    parsed = images.parse_s3_uri(chunk.image_ref)
-    if parsed is None:
+    key = images.corpus_key(chunk.image_ref)
+    if key is None:
         raise HTTPException(status_code=404, detail="chunk image not found")
-    bucket, key = parsed
-    return _stream_s3_image(bucket, key, detail="chunk image not found")
+    return _stream_s3_image(handout_bucket(), key, detail="chunk image not found")
 
 
 # --- Vector search ---------------------------------------------------
@@ -2858,6 +2888,7 @@ def update_game_session(
     session: Session = Depends(get_session),
 ) -> GameSession:
     _require_dm(session, campaign_id, email)
+    _require_pg_uuid(session, session_id, "game session not found")
     # The event writer takes this same lock. Refresh a cached ORM row after
     # waiting, so a stale pause or resume cannot overwrite a committed end.
     game_session = session.exec(
@@ -2917,6 +2948,8 @@ class SessionEventView(BaseModel):
     audience: AudienceKind
     audience_pc_ids: list[str]
     author_member_id: str | None
+    author_label: str | None = None
+    recipient_labels: list[str] = Field(default_factory=list)
     body: dict[str, Any] | None
     created_at: datetime
     retracted_at: datetime | None
@@ -2932,10 +2965,47 @@ class SessionEventView(BaseModel):
 def _session_in_campaign(
     session: Session, campaign_id: str, session_id: str
 ) -> GameSession:
+    _require_pg_uuid(session, session_id, "game session not found")
     row = session.get(GameSession, session_id)
     if row is None or row.campaign_id != campaign_id:
         raise HTTPException(status_code=404, detail="game session not found")
     return row
+
+
+def _campaign_actor_labels(
+    session: Session, campaign_id: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Safe display labels for a campaign's members and PCs (2 small queries).
+
+    DMs are labeled with ``campaign.dm_name or "DM"``; seated players use their
+    in-game ``character_name``; seatless players use ``"Player"`` (never email
+    or account display name).
+    """
+    campaign = session.get(Campaign, campaign_id)
+    dm_label = (campaign.dm_name if campaign and campaign.dm_name else None) or "DM"
+    pc_labels: dict[str, str] = {
+        pc_id: character_name
+        for pc_id, character_name in session.exec(
+            select(PlayerCharacter.id, PlayerCharacter.character_name).where(
+                PlayerCharacter.campaign_id == campaign_id
+            )
+        ).all()
+    }
+    author_labels: dict[str, str] = {}
+    for member_id, role, pc_id in session.exec(
+        select(
+            CampaignMember.id,
+            CampaignMember.role,
+            CampaignMember.player_character_id,
+        ).where(CampaignMember.campaign_id == campaign_id)
+    ).all():
+        if role == "dm":
+            author_labels[member_id] = dm_label
+        elif pc_id is not None and pc_id in pc_labels:
+            author_labels[member_id] = pc_labels[pc_id]
+        else:
+            author_labels[member_id] = "Player"
+    return author_labels, pc_labels
 
 
 def _visible_handout_entities(
@@ -3189,6 +3259,7 @@ def set_transcript_state(
     session: Session = Depends(get_session),
 ) -> dict:
     member = _get_member_or_404(session, campaign_id, email)
+    _require_pg_uuid(session, session_id, "game session not found")
     row = session.exec(
         select(GameSession)
         .where(GameSession.id == session_id, GameSession.campaign_id == campaign_id)
@@ -3224,6 +3295,9 @@ def _event_view(
     row: SessionEvent,
     member: CampaignMember,
     handout_entities: Collection[str] = frozenset(),
+    *,
+    author_labels: dict[str, str] | None = None,
+    pc_labels: dict[str, str] | None = None,
 ) -> SessionEventView:
     """Project retractions and avoid exposing other members' administrative ids.
 
@@ -3253,6 +3327,25 @@ def _event_view(
         }
     if not dm and body and row.kind == "handout":
         body = project_handout_body(body, handout_entities)
+    visible_pcs = (
+        row.audience_pc_ids
+        if dm
+        else [pc for pc in row.audience_pc_ids if pc == member.player_character_id]
+    )
+    if not dm and row.retracted_at is not None:
+        author_label = None
+        recipient_labels: list[str] = []
+    else:
+        author_label = (
+            author_labels.get(row.author_member_id)
+            if author_labels and row.author_member_id is not None
+            else None
+        )
+        recipient_labels = (
+            [pc_labels[pc] for pc in visible_pcs if pc in pc_labels]
+            if pc_labels and row.audience == "pcs"
+            else []
+        )
     return SessionEventView(
         id=row.id,
         campaign_id=row.campaign_id,
@@ -3260,14 +3353,12 @@ def _event_view(
         seq=row.seq,
         kind=row.kind,
         audience=row.audience,
-        audience_pc_ids=(
-            row.audience_pc_ids
-            if dm
-            else [pc for pc in row.audience_pc_ids if pc == member.player_character_id]
-        ),
+        audience_pc_ids=visible_pcs,
         author_member_id=(
             row.author_member_id if dm or row.author_member_id == member.id else None
         ),
+        author_label=author_label,
+        recipient_labels=recipient_labels,
         body=body,
         created_at=row.created_at,
         retracted_at=row.retracted_at,
@@ -3287,6 +3378,7 @@ def ingest_utterance(
     session: Session = Depends(get_session),
 ) -> SessionEventView:
     member = _get_member_or_404(session, campaign_id, email)
+    _require_pg_uuid(session, session_id, "game session not found")
     # State transitions and all event writers take this lock first. Refresh it
     # before checking state so an identity-map cache cannot bypass a pause.
     game_session = session.exec(
@@ -3393,7 +3485,8 @@ def ingest_utterance(
         raise HTTPException(422, detail=str(exc)) from exc
     session.commit()
     session.refresh(row)
-    return _event_view(row, member)
+    author_labels, pc_labels = _campaign_actor_labels(session, campaign_id)
+    return _event_view(row, member, author_labels=author_labels, pc_labels=pc_labels)
 
 
 class RollRequest(BaseModel):
@@ -3587,6 +3680,7 @@ def get_session_journal(
     grants, entities = _journal_context(
         session, campaign_id, viewer, member, events, view
     )
+    author_labels, pc_labels = _campaign_actor_labels(session, campaign_id)
     result = journal(
         viewer,
         member,
@@ -3594,6 +3688,8 @@ def get_session_journal(
         current_grants=grants,
         visible_entities=entities,
         view=view,
+        author_labels=author_labels,
+        pc_labels=pc_labels,
     )
     result.truncated = truncated.get(session_id, False)
     return result
@@ -3675,6 +3771,7 @@ def get_campaign_journal(
     grants, entities = _journal_context(
         session, campaign_id, viewer, member, events, view
     )
+    author_labels, pc_labels = _campaign_actor_labels(session, campaign_id)
     by_session = {row.id: [] for row in page}
     for event in events:
         by_session[event.session_id].append(event)
@@ -3687,6 +3784,8 @@ def get_campaign_journal(
             current_grants=grants,
             visible_entities=entities,
             view=view,
+            author_labels=author_labels,
+            pc_labels=pc_labels,
         )
         entry.truncated = truncated.get(row.id, False)
         views.append(
@@ -3753,7 +3852,8 @@ def create_roll(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     session.refresh(row)
-    return _event_view(row, member)
+    author_labels, pc_labels = _campaign_actor_labels(session, campaign_id)
+    return _event_view(row, member, author_labels=author_labels, pc_labels=pc_labels)
 
 
 @router.post(
@@ -3810,7 +3910,8 @@ def create_session_event(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     session.commit()
     session.refresh(row)
-    return _event_view(row, member)
+    author_labels, pc_labels = _campaign_actor_labels(session, campaign_id)
+    return _event_view(row, member, author_labels=author_labels, pc_labels=pc_labels)
 
 
 @router.get(
@@ -3844,7 +3945,17 @@ def list_session_events(
         if viewer == "dm"
         else _visible_handout_entities(session, campaign_id, viewer, rows)
     )
-    return [_event_view(row, member, visible) for row in rows]
+    author_labels, pc_labels = _campaign_actor_labels(session, campaign_id)
+    return [
+        _event_view(
+            row,
+            member,
+            visible,
+            author_labels=author_labels,
+            pc_labels=pc_labels,
+        )
+        for row in rows
+    ]
 
 
 def _require_handout_dm(
@@ -3938,11 +4049,11 @@ def get_handout_image(
     if not isinstance(image, dict):
         raise not_found
     if image.get("source") == "chunk":
-        chunk = open_licensed_image_chunk(session, str(image.get("chunk_id")))
-        parsed = images.parse_s3_uri(chunk.image_ref) if chunk else None
-        if parsed is None:
+        chunk = image_chunk(session, str(image.get("chunk_id")))
+        key = images.corpus_key(chunk.image_ref) if chunk else None
+        if key is None:
             raise not_found
-        bucket, key = parsed
+        bucket = handout_bucket()
     elif image.get("source") == "upload" and valid_upload_key(
         campaign_id, image.get("key")
     ):
@@ -4228,7 +4339,7 @@ def get_lobby(
     ).all()
     from grimoire.feedback import new_feedback_count
 
-    operator = principal.has_group("operators")
+    operator = is_operator(principal)
     return LobbyView(
         can_create_game=can_create_game(session, principal),
         invitation_enrollment_enabled=enrollment_enabled(),
@@ -4321,6 +4432,7 @@ def cancel_invitation(
     session: Session = Depends(get_session),
 ) -> None:
     _require_owner(session, campaign_id, email)
+    _require_pg_uuid(session, invitation_id, "invitation not found")
     row = session.exec(
         select(CampaignInvitation)
         .where(
@@ -4346,6 +4458,7 @@ def decide_invitation(
     session: Session = Depends(get_session),
 ) -> InvitationView:
     user = _registered_user(session, email)
+    _require_pg_uuid(session, invitation_id, "invitation not found")
     row = session.exec(
         select(CampaignInvitation)
         .where(

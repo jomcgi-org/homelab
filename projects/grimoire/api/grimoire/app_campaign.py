@@ -27,10 +27,20 @@ The anonymous join landing (``grimoire.join_landing``) answers ``GET`` and
 
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from auth.api import auth_error_handler
 from auth.errors import AuthError
+
+
+def _invalid_text_handler(_request: Request, exc: DataError) -> JSONResponse:
+    """Map PostgreSQL invalid_text_representation (e.g. malformed UUID) to 404."""
+    sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    if sqlstate == "22P02":
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    raise exc
 
 
 def register(app: FastAPI) -> None:
@@ -41,6 +51,7 @@ def register(app: FastAPI) -> None:
     from grimoire.router import router
     from grimoire.web import mount_web
 
+    app.add_exception_handler(DataError, _invalid_text_handler)
     app.include_router(router)
     app.include_router(feedback_router)
     app.include_router(corpus_router)

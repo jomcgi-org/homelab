@@ -81,7 +81,7 @@ def _validate_viewer(viewer: Viewer, member: Member | None) -> Member:
 
 
 def note_predicate(table, viewer: Viewer, member: Member | None):
-    """Notes have an opt-in DM audience. Compose this with campaign scoping."""
+    """Notes have an opt-in DM audience plus private DM notes. Compose with campaign scoping."""
     member = _validate_viewer(viewer, member)
     columns = table.c if hasattr(table, "c") else table
     authored = columns.author_member_id == member.id
@@ -90,7 +90,8 @@ def note_predicate(table, viewer: Viewer, member: Member | None):
         columns.dm_readable.is_(True) if viewer == "dm" else authored,
     )
     party = columns.kind == "party" if viewer is not None else false()
-    return and_(columns.deleted_at.is_(None), or_(character, party))
+    dm_only = columns.kind == "dm" if viewer == "dm" else false()
+    return and_(columns.deleted_at.is_(None), or_(character, party, dm_only))
 
 
 def can_see_note(viewer: Viewer, member: Member | None, row) -> bool:
@@ -106,6 +107,8 @@ def can_see_note(viewer: Viewer, member: Member | None, row) -> bool:
         )
     if row.kind == "party":
         return viewer is not None
+    if row.kind == "dm":
+        return viewer == "dm"
     return False
 
 

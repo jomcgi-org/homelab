@@ -262,12 +262,16 @@ def build_fixture(session: Session) -> LeakHarness:
         ("other_character", "other_player", "other"),
     ):
         allowed = ("dm", role) if campaign_key == "campaign" else ("other_campaign",)
+        # In-game character names are visible to fellow campaign members as
+        # table-event author labels, while character ids, player names, classes,
+        # and sheets remain restricted to the DM and owning player.
+        name_allowed = MEMBERS if campaign_key == "campaign" else ("other_campaign",)
         keep(
             key,
             PlayerCharacter(
                 id=mark(f"{key}.id", allowed, True),
                 campaign_id=rows[campaign_key].id,
-                character_name=mark(f"{key}.character_name", allowed),
+                character_name=mark(f"{key}.character_name", name_allowed),
                 player_name=mark(f"{key}.player_name", allowed),
                 class_name=mark(f"{key}.class_name", allowed),
                 level=1,

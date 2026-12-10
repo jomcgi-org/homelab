@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from auth.api import Authority, Principal, PrincipalKind
+from auth.api import Authority, Principal, PrincipalKind, is_operator
 from auth.platform.clock import as_utc
 from auth.platform.models import (
     PlatformApplicationUser,
@@ -76,7 +76,7 @@ def require_operator(session, principal, *, bootstrap=False):
         or principal.delegation_claim_present
         or principal.issuer not in human_issuers
         or principal.actor
-        or not principal.has_group("operators")
+        or not is_operator(principal)
     ):
         raise HTTPException(403, "Standing human operator authorization required.")
     user = identity_user(session, principal, lock=True)

@@ -17,6 +17,7 @@ the corpus app, so no campaign's private entities show. They read through
 from __future__ import annotations
 
 from typing import Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -228,11 +229,22 @@ def list_adventures(
     return [CorpusAdventure(**row) for row in library.list_all_adventures(session)]
 
 
+def _require_pg_uuid(session: Session, value: str, detail: str) -> None:
+    """Reject non-UUID identifiers before PostgreSQL raises 22P02 DataError."""
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    try:
+        UUID(value)
+    except ValueError as exc:
+        raise HTTPException(404, detail) from exc
+
+
 @router.get("/adventures/{adventure_id}")
 def get_adventure(
     adventure_id: str, session: Session = Depends(get_corpus_session)
 ) -> CorpusAdventureDetail:
     """One adventure and the shared entities its chunks mention."""
+    _require_pg_uuid(session, adventure_id, "adventure not found")
     adventure = public.adventure_entities_public(session, adventure_id)
     if adventure is None:
         raise HTTPException(404, "adventure not found")
@@ -261,6 +273,7 @@ def list_entities(
 
 
 def _entity_or_404(session: Session, entity_id: str) -> dict[str, Any]:
+    _require_pg_uuid(session, entity_id, "entity not found")
     entity = public.get_entity_public(session, entity_id, licence_gate=False)
     if entity is None:
         raise HTTPException(404, "entity not found")
@@ -335,6 +348,7 @@ def ego_graph(
     session: Session = Depends(get_corpus_session),
 ) -> CorpusGraph:
     """An entity and its neighbours in the scope and lens."""
+    _require_pg_uuid(session, id, "entity not found")
     graph = explore.ego_subgraph(session, id, scope, lens)
     return CorpusGraph(
         nodes=graph["nodes"], edges=graph["edges"], total=len(graph["nodes"])
@@ -355,6 +369,7 @@ def get_chunk(
     chunk_id: str, session: Session = Depends(get_corpus_session)
 ) -> CorpusChunk:
     """One chunk of a book with its neighbours and the entities on it."""
+    _require_pg_uuid(session, chunk_id, "chunk not found")
     chunk = public.get_chunk_public(session, chunk_id)
     if chunk is None:
         raise HTTPException(404, "chunk not found")
@@ -375,6 +390,7 @@ def chunk_image(
     check. A text chunk or a refused key is 404, storage that does not answer
     is 503.
     """
+    _require_pg_uuid(session, chunk_id, "image not found")
     row = session.get(KnowledgeChunk, chunk_id)
     key = images.corpus_key(row.image_ref) if row is not None else None
     if key is None:

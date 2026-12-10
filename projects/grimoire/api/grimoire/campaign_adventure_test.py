@@ -164,3 +164,109 @@ def test_only_the_dm_sees_or_changes_the_adventure(harness, viewer):
         f"/api/grimoire/campaigns/{harness.rows['campaign'].id}", headers=headers
     )
     assert "adventure_id" not in campaign.text
+
+
+def test_adventure_entities_require_grant_and_retract_back_to_hidden(harness):
+    """Linked adventure lore stays hidden until granted, and retracting hides it again."""
+    from grimoire.models import EntityNpc
+
+    harness.session.add(
+        EntityNpc(
+            entity_id=NPC,
+            race="Kenku",
+            occupation="Spymaster",
+            description="Secretly works for the villain.",
+        )
+    )
+    # Mentioning a global race in an adventure chunk must not break character sheets.
+    race_id = "e0000000-0000-4000-8000-000000000099"
+    harness.session.add(
+        Entity(id=race_id, entity_type="race", name="Elf", is_global=True)
+    )
+    harness.session.add(
+        ChunkEntityMention(
+            chunk_id="c0000000-0000-4000-8000-000000000001", entity_id=race_id
+        )
+    )
+    harness.session.commit()
+
+    client = TestClient(harness.app())
+    cid = harness.rows["campaign"].id
+    pc = harness.rows["character_a"].id
+    dm = harness.headers("dm")
+    player = harness.headers("player_a")
+    other_player = harness.headers("player_b")
+
+    assert (
+        client.put(
+            url(harness), json={"adventure_id": ADVENTURE}, headers=dm
+        ).status_code
+        == 200
+    )
+
+    # Before grant: players cannot see the adventure NPC, but still see global races.
+    assert (
+        client.get(
+            f"/api/grimoire/campaigns/{cid}/entities/{NPC}", headers=player
+        ).status_code
+        == 404
+    )
+    listed = client.get(
+        f"/api/grimoire/campaigns/{cid}/entities", headers=player
+    ).json()
+    assert NPC not in {item["id"] for item in listed["items"]}
+    assert race_id in {item["id"] for item in listed["items"]}
+
+    # DM's not_granted_to filter surfaces the ungranted adventure NPC.
+    ungranted = client.get(
+        f"/api/grimoire/campaigns/{cid}/entities",
+        params={"not_granted_to": pc},
+        headers=dm,
+    ).json()
+    assert NPC in {item["id"] for item in ungranted["items"]}
+
+    # Partial grant reveals only revealed_details to player_a, never to player_b.
+    granted = client.post(
+        f"/api/grimoire/campaigns/{cid}/grants/bulk",
+        json={
+            "grants": [
+                {
+                    "entity_id": NPC,
+                    "player_character_id": pc,
+                    "grant_scope": "partial",
+                    "revealed_details": {"clue": "Wears grey feathers"},
+                }
+            ]
+        },
+        headers=dm,
+    )
+    assert granted.status_code == 200, granted.text
+    grant_id = granted.json()[0]["id"]
+    partial_view = client.get(
+        f"/api/grimoire/campaigns/{cid}/entities/{NPC}", headers=player
+    )
+    assert partial_view.status_code == 200
+    assert partial_view.json()["revealed_details"] == {"clue": "Wears grey feathers"}
+    assert "Secretly works for the villain." not in partial_view.text
+    assert (
+        client.get(
+            f"/api/grimoire/campaigns/{cid}/entities/{NPC}", headers=other_player
+        ).status_code
+        == 404
+    )
+
+    # Retracting the grant hides the adventure NPC again (never promotes to full).
+    assert (
+        client.delete(
+            f"/api/grimoire/campaigns/{cid}/grants/{grant_id}", headers=dm
+        ).status_code
+        == 204
+    )
+    assert (
+        client.get(
+            f"/api/grimoire/campaigns/{cid}/entities/{NPC}", headers=player
+        ).status_code
+        == 404
+    )
+    after = client.get(f"/api/grimoire/campaigns/{cid}/entities", headers=player).json()
+    assert NPC not in {item["id"] for item in after["items"]}

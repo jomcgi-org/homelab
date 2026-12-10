@@ -72,6 +72,9 @@ def _event(
     viewer: Viewer,
     member: Member,
     visible_entities: Mapping[str, Any] = {},  # noqa: B006 - read-only, never mutated
+    *,
+    author_labels: Mapping[str, str] = {},  # noqa: B006 - read-only, never mutated
+    pc_labels: Mapping[str, str] = {},  # noqa: B006 - read-only, never mutated
 ) -> dict[str, Any]:
     body = row.body
     if viewer != "dm" and isinstance(body.get("speaker_key"), str):
@@ -82,19 +85,30 @@ def _event(
     if row.kind == "handout" and viewer != "dm" and body:
         # entity_id survives only for entities this viewer can already see.
         body = project_handout_body(body, frozenset(visible_entities))
+    visible_pcs = [pc for pc in row.audience_pc_ids if viewer == "dm" or pc == viewer]
+    recipient_labels = (
+        [pc_labels[pc] for pc in visible_pcs if pc in pc_labels]
+        if row.audience == "pcs"
+        else []
+    )
+    author_label = (
+        author_labels.get(row.author_member_id)
+        if row.author_member_id is not None
+        else None
+    )
     return {
         "id": row.id,
         "seq": row.seq,
         "kind": row.kind,
         "audience": row.audience,
-        "audience_pc_ids": [
-            pc for pc in row.audience_pc_ids if viewer == "dm" or pc == viewer
-        ],
+        "audience_pc_ids": visible_pcs,
         "author_member_id": (
             row.author_member_id
             if viewer == "dm" or row.author_member_id == member.id
             else None
         ),
+        "author_label": author_label,
+        "recipient_labels": recipient_labels,
         "body": body,
     }
 
@@ -107,6 +121,8 @@ def journal(
     current_grants: set[tuple[str, str]],
     visible_entities: Mapping[str, dict[str, Any]],
     view: Literal["mine", "party"] = "mine",
+    author_labels: Mapping[str, str] = {},  # noqa: B006 - read-only, never mutated
+    pc_labels: Mapping[str, str] = {},  # noqa: B006 - read-only, never mutated
 ) -> Journal:
     """Historical Learned snapshots survive downgrades, but not silent revokes.
 
@@ -158,11 +174,30 @@ def journal(
                         entry["entity"] = body["entity"]
                     learned[pc, _identity(entity_id)] = entry
         elif row.kind == "handout":
-            result.received.append(_event(row, viewer, member, visible_entities))
+            result.received.append(
+                _event(
+                    row,
+                    viewer,
+                    member,
+                    visible_entities,
+                    author_labels=author_labels,
+                    pc_labels=pc_labels,
+                )
+            )
         elif row.kind == "roll" and (
-            view == "party" or row.author_member_id == member.id
+            view == "party"
+            or row.author_member_id == member.id
+            or (viewer == "dm" and row.audience != "table")
         ):
-            result.rolls.append(_event(row, viewer, member))
+            result.rolls.append(
+                _event(
+                    row,
+                    viewer,
+                    member,
+                    author_labels=author_labels,
+                    pc_labels=pc_labels,
+                )
+            )
 
     for key, entry in sorted(
         learned.items(), key=lambda item: (item[1]["seq"], item[0])
@@ -186,11 +221,20 @@ def journal(
     result.people_and_places = [people[key] for key in sorted(people)]
     if view == "mine":
         result.open_threads = [
-            _event(row, viewer, member)
+            _event(
+                row,
+                viewer,
+                member,
+                author_labels=author_labels,
+                pc_labels=pc_labels,
+            )
             for row in rows
             if row.kind == "action"
-            and row.author_member_id == member.id
             and row.audience != "table"
+            and (
+                row.author_member_id == member.id
+                or (viewer == "dm" and row.audience == "dm")
+            )
             and replies.get(row.id, 0) <= row.seq
         ]
     return result

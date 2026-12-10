@@ -8,7 +8,14 @@ from auth.dependencies import (
 )
 from auth.errors import AuthError, AuthErrorReason
 from auth.middleware import PrincipalMiddleware
-from auth.principal import Authority, Principal, PrincipalKind, anonymous_principal
+from auth.principal import (
+    Authority,
+    Principal,
+    PrincipalKind,
+    anonymous_principal,
+    is_operator,
+    operator_groups,
+)
 from auth.settings import AuthSettings
 from auth.verifier import AuthentikStandingVerifier
 
@@ -56,6 +63,8 @@ __all__ = [
     "get_default_resolver",
     "find_application_user_by_username",
     "get_principal",
+    "is_operator",
+    "operator_groups",
     "platform_enforcement_enabled",
     "require_application_permission",
 ]

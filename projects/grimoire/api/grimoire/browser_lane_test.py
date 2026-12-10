@@ -682,3 +682,14 @@ def test_library_reads_admit_a_verified_identity(campaign_browser, path):
         headers={"x-grimoire-token": browser.token()},
     )
     assert response.status_code in (200, 404), response.text
+
+
+def test_browser_api_schema_renders_cleanly():
+    from grimoire import browser_api_schema
+
+    rendered = browser_api_schema.render()
+    assert "export interface SessionEventView" in rendered
+    assert "author_label?: string | null;" in rendered
+    assert "recipient_labels?: Array<string>;" in rendered
+    assert 'kind: "character" | "party" | "dm";' in rendered
+    assert 'kind?: "character" | "party" | "dm" | null;' in rendered

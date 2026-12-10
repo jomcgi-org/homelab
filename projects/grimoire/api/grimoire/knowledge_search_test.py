@@ -445,3 +445,87 @@ def test_grouped_reveal_drops_retracted_and_name_only_items(harness):
     assert h.rows["grant_partial"].revealed_details["secret"] in hit["preview"]
     assert h.rows["name_only"].name not in hit["preview"]
     assert h.rows["reveal_b"].body["reveals"][0]["text"] not in hit["preview"]
+
+
+def test_lexical_fallback_when_embedding_url_unset_preserves_audience(
+    harness, monkeypatch
+):
+    """Unset EMBEDDING_URL falls back to lexical search instead of crashing 500."""
+    from grimoire.embedding import get_embedding_client
+    from grimoire.inference import EmbeddingClient
+    from grimoire.models import Note
+
+    h = harness
+    monkeypatch.delenv("EMBEDDING_URL", raising=False)
+    # Seed a DM-only private note and a player_a-only note with shared search word.
+    dm_note = Note(
+        campaign_id=h.rows["campaign"].id,
+        author_member_id=h.rows["member_dm"].id,
+        kind="dm",
+        dm_readable=True,
+        title="Clockwork Secret",
+        markdown="Hidden clockwork vault behind the throne",
+    )
+    h.session.add(dm_note)
+    h.rows["note_private"].markdown = "Clockwork clues from player A"
+    h.rows["note_party"].markdown = "Clockwork tower seen by whole party"
+    h.rows["a_only"].name = "Clockwork Agent"
+    h.session.commit()
+
+    app = h.app()
+    app.dependency_overrides[get_embedding_client] = lambda: EmbeddingClient(
+        base_url=""
+    )
+    with TestClient(app) as client:
+        dm_resp = request(client, h, "dm", q="clockwork")
+        a_resp = request(client, h, "player_a", q="clockwork")
+        b_resp = request(client, h, "player_b", q="clockwork")
+
+    assert dm_resp.status_code == 200
+    assert a_resp.status_code == 200
+    assert b_resp.status_code == 200
+
+    dm_ids = {hit["id"] for hit in dm_resp.json()}
+    a_ids = {hit["id"] for hit in a_resp.json()}
+    b_ids = {hit["id"] for hit in b_resp.json()}
+
+    assert dm_note.id in dm_ids
+    assert dm_note.id not in a_ids and dm_note.id not in b_ids
+    assert h.rows["note_private"].id in a_ids
+    assert (
+        h.rows["note_private"].id not in dm_ids
+        and h.rows["note_private"].id not in b_ids
+    )
+    assert h.rows["note_party"].id in a_ids and h.rows["note_party"].id in b_ids
+    assert h.rows["a_only"].id in a_ids and h.rows["a_only"].id not in b_ids
+
+
+def test_vector_search_passes_client_model_to_knn(harness, monkeypatch):
+    h = harness
+    captured = {}
+
+    class ModelEmbedClient:
+        model = "voyage-4-nano"
+        base_url = "http://embed.local"
+
+        async def embed(self, text: str) -> list[float]:
+            return [0.0] * 1024
+
+    def spy_knn(session, query_vector, kinds, limit, model=None, where=None):
+        captured["model"] = model
+        return []
+
+    monkeypatch.setattr(search, "knn_embeddings", spy_knn)
+    member = h.rows["member_dm"]
+    asyncio.run(
+        search.search_knowledge(
+            h.session,
+            ModelEmbedClient(),
+            h.rows["campaign"].id,
+            "dm",
+            member,
+            "dragon",
+            10,
+        )
+    )
+    assert captured["model"] == "voyage-4-nano"

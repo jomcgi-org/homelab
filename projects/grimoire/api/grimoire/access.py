@@ -12,6 +12,8 @@ from auth.api import (
     PrincipalKind,
     get_default_resolver,
     get_principal,
+    is_operator,
+    operator_groups,
     platform_enforcement_enabled,
     require_application_permission,
 )

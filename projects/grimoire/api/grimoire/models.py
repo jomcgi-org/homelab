@@ -527,7 +527,7 @@ class Embedding(SQLModel, table=True):
             "(embeddable_kind IN ('note', 'event', 'transcript', 'fact') "
             "AND campaign_id IS NOT NULL AND audience IS NOT NULL "
             "AND audience_pc_ids IS NOT NULL AND "
-            "((embeddable_kind = 'note' AND audience IN ('character', 'party') "
+            "((embeddable_kind = 'note' AND audience IN ('character', 'party', 'dm') "
             "AND dm_readable IS NOT NULL) OR "
             "(embeddable_kind IN ('event', 'transcript') "
             "AND audience IN ('table', 'dm', 'pcs')) OR "
@@ -1294,7 +1294,7 @@ class SessionInitiative(SQLModel, table=True):
 class Note(SQLModel, table=True):
     __tablename__ = "note"
     __table_args__ = (
-        CheckConstraint("kind IN ('character', 'party')", name="note_kind_chk"),
+        CheckConstraint("kind IN ('character', 'party', 'dm')", name="note_kind_chk"),
         CheckConstraint(
             "COALESCE(jsonb_typeof(links) = 'object' AND "
             "jsonb_typeof(links->'entity_ids') = 'array' AND "
@@ -1344,7 +1344,7 @@ class Note(SQLModel, table=True):
             ondelete="SET NULL",
         ),
     )
-    kind: Literal["character", "party"] = Field(
+    kind: Literal["character", "party", "dm"] = Field(
         sa_column=Column(String, nullable=False)
     )
     dm_readable: bool = Field(

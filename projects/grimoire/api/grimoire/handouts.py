@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlmodel import Session, select
 
-from grimoire import library
+from grimoire import images, library
 from grimoire.models import Entity, KnowledgeChunk
 from grimoire.visibility import entity_belongs_to_campaign
 
@@ -82,6 +82,18 @@ def valid_upload_key(campaign_id: str, key: object) -> bool:
     return isinstance(key, str) and (
         upload_key_pattern(campaign_id).fullmatch(key) is not None
     )
+
+
+def image_chunk(session: Session, chunk_id: str) -> KnowledgeChunk | None:
+    """The chunk when it carries a valid corpus image reference, else None.
+
+    Signed-in friends routes waive book-licence checks (HOME-1860), so DMs may
+    attach maps and portraits from any book adventure in the private corpus.
+    """
+    chunk = session.get(KnowledgeChunk, str(chunk_id))
+    if chunk is None or images.corpus_key(chunk.image_ref) is None:
+        return None
+    return chunk
 
 
 def open_licensed_image_chunk(session: Session, chunk_id: str) -> KnowledgeChunk | None:
@@ -143,7 +155,7 @@ def validate_handout_body(
         raise HandoutInvalidError("handout entity not found in this campaign")
     image = parsed.image
     if isinstance(image, ChunkImage):
-        if open_licensed_image_chunk(session, str(image.chunk_id)) is None:
+        if image_chunk(session, str(image.chunk_id)) is None:
             raise HandoutInvalidError("handout chunk image is not available")
     elif isinstance(image, UploadImage):
         if not valid_upload_key(campaign_id, image.key):

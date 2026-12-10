@@ -118,6 +118,54 @@ def test_note_creation_roles_and_identity_are_server_owned(http):
         assert h.snapshot() == before
     assert request(http, "GET", "no_character").json() == []
     assert create(http, "dm", kind="party").status_code == 200
+    assert create(http, "dm", kind="dm", title="DM secret plot").status_code == 200
+    for viewer in ("player_a", "player_b", "no_character"):
+        assert (
+            create(http, viewer, kind="dm", title="Player DM note").status_code == 403
+        )
+
+
+def test_dm_private_notes_are_visible_and_editable_only_by_dm(http):
+    h, _ = http
+    made = create(
+        http,
+        "dm",
+        kind="dm",
+        title="Secret Trap",
+        markdown="DC 15 Dex save behind the tapestry.",
+    )
+    assert made.status_code == 200, made.text
+    note = made.json()
+    assert note["kind"] == "dm"
+    assert note["can_edit"] is True
+    note_id = note["id"]
+
+    dm_list = request(http, "GET", "dm", params={"kind": "dm"}).json()
+    assert [row["id"] for row in dm_list] == [note_id]
+    assert (
+        request(
+            http, "PATCH", "dm", note_id, json={"markdown": "Updated DC 16"}
+        ).status_code
+        == 200
+    )
+
+    for viewer in ("player_a", "player_b", "no_character"):
+        assert request(http, "GET", viewer, params={"kind": "dm"}).json() == []
+        listed_ids = {row["id"] for row in request(http, "GET", viewer).json()}
+        assert note_id not in listed_ids
+        assert request(http, "GET", viewer, note_id).status_code == 404
+        assert (
+            request(http, "PATCH", viewer, note_id, json={"title": "hack"}).status_code
+            == 404
+        )
+        assert request(http, "DELETE", viewer, note_id).status_code == 404
+
+    assert request(http, "DELETE", "dm", note_id).status_code == 204
+    assert request(http, "GET", "dm", note_id).status_code == 404
+
+
+def test_party_notes_created_by_players_keep_author_identity(http):
+    h, _ = http
     for viewer in ("player_a", "player_b"):
         made = create(http, viewer, kind="party").json()
         member_key = "member_player_a" if viewer == "player_a" else "member"
