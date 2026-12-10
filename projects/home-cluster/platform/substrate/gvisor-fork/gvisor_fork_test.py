@@ -1244,8 +1244,8 @@ def test_staged_images_name_the_published_fork_digests() -> None:
         + "kubectl-ate:fork-c7f37a993862@sha256:"
         + "7e9c7b9d285a5c3bfd897da797acf88521c526ed478af618d5d8958c3241e7a6",
         "worker": _FORK_IMAGES
-        + "ateworker-gvisor:fork-c75f96feaba2@sha256:"
-        + "b50b1dbf77ca632296d5c0ac1b116eb3e405d9497f48118d90696b880b15c890",
+        + "ateworker-gvisor:fork-92de8c14ecc2@sha256:"
+        + "58a36bb6f9de760abf1f6e392a0564de8d96088a7aa580c52507dcd558697431",
     }
 
 

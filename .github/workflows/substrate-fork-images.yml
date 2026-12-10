@@ -18,7 +18,7 @@ on:
         description: Full commit of jomcgi-org/substrate to build
         required: true
         # fork/seed-slice1 head.
-        default: c75f96feaba21380d3736ae1c036b0c33ed666f1
+        default: 92de8c14ecc2e47159cc8943a36573553b95a6cf
       publish:
         description: Push the images (off builds them and discards them)
         type: boolean

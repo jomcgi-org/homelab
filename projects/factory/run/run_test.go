@@ -1098,3 +1098,56 @@ func TestFindToolsCacheIsolatedPerAtespaceAndStaticFallback(t *testing.T) {
 		t.Fatalf("unexpected static fallback output: isErr=%v text=%s", isErr, offText)
 	}
 }
+
+func TestCallForwardBearerRoutesThroughForkChild(t *testing.T) {
+	iss := newJWTIssuer(t)
+	cat := &Catalog{Callers: map[string]*CallerPolicy{
+		"discord-homelab": {
+			Endpoints: []Endpoint{{
+				Name:           "observe",
+				URL:            "http://127.0.0.1:1/never-called-directly",
+				Auth:           AuthForwardBearer,
+				ToolsAllowlist: []string{"alerts"},
+				StaticTools:    []ToolDescriptor{{Name: "alerts", Description: "List alerts"}},
+			}},
+		},
+	}}
+	if err := cat.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	ctrl := &fakeControlServer{}
+	actors := startFakeATEAPI(t, ctrl)
+	router := &fakeRouter{fn: func(context.Context, string, RunPayload) (string, error) {
+		return `{"content":[{"type":"text","text":"alerts:ok"}],"isError":false}`, nil
+	}}
+	h := &Handler{
+		Catalog:  cat,
+		Verifier: iss.verifier(t, "factory-run", []string{"discord-homelab"}),
+		Actors:   actors,
+		Router:   router,
+		MCP:      NewMCPClient(2 * time.Second),
+		Cache:    NewDiscoveryCache(NewMCPClient(2*time.Second), time.Minute, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	tok := iss.actorToken(t, "discord-homelab", "session-1", "factory-run")
+	rec := postMCP(t, h, tok, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "call",
+			"arguments": map[string]any{"tool": "alerts", "args": map[string]any{"state": "firing"}},
+		},
+	})
+	text, isErr := decodeToolResult(t, rec)
+	if isErr || text != "alerts:ok" {
+		t.Fatalf("fork-routed call failed: isErr=%v text=%q", isErr, text)
+	}
+	if len(ctrl.creates) != 1 || len(ctrl.deletes) != 1 {
+		t.Fatalf("expected 1 created and 1 deleted fork child, got created=%d deleted=%d", len(ctrl.creates), len(ctrl.deletes))
+	}
+	if len(router.payload) != 1 || len(router.payload[0].Endpoints) != 1 || router.payload[0].Endpoints[0].URL != "http://127.0.0.1:1/never-called-directly" {
+		t.Fatalf("unexpected router payload: %+v", router.payload)
+	}
+	if !strings.Contains(router.payload[0].Script, `codemode["alerts"]({"state":"firing"})`) {
+		t.Fatalf("unexpected generated script: %s", router.payload[0].Script)
+	}
+}

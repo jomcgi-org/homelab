@@ -375,23 +375,34 @@ func (d *DiscoveryCache) discoverEndpoint(ctx context.Context, atespace string, 
 		tools []ToolDescriptor
 		err   error
 	)
-	if d.Client != nil {
-		discoverCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		tools, err = d.Client.ListTools(discoverCtx, ep, callerJWT)
-		cancel()
-	}
-	if err != nil || (d.Client == nil && len(ep.StaticTools) > 0) {
-		if err != nil {
-			d.Log.Warn("mcp tool discovery failed", "atespace", atespace, "endpoint", ep.Name, "err", err)
-		}
-		if len(ep.StaticTools) > 0 {
-			for _, st := range ep.StaticTools {
-				if ep.AllowsTool(st.Name) {
-					tools = append(tools, st)
-				}
+	// Endpoints authenticated by Substrate actor JWT require the upstream's own
+	// audience (not factory-run's caller JWT), so use configured static tool
+	// descriptors directly when present instead of sending a wrong-audience JWT.
+	if ep.Auth == AuthForwardBearer && len(ep.StaticTools) > 0 {
+		for _, st := range ep.StaticTools {
+			if ep.AllowsTool(st.Name) {
+				tools = append(tools, st)
 			}
-		} else {
-			return nil
+		}
+	} else {
+		if d.Client != nil {
+			discoverCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			tools, err = d.Client.ListTools(discoverCtx, ep, callerJWT)
+			cancel()
+		}
+		if err != nil || (d.Client == nil && len(ep.StaticTools) > 0) {
+			if err != nil {
+				d.Log.Warn("mcp tool discovery failed", "atespace", atespace, "endpoint", ep.Name, "err", err)
+			}
+			if len(ep.StaticTools) > 0 {
+				for _, st := range ep.StaticTools {
+					if ep.AllowsTool(st.Name) {
+						tools = append(tools, st)
+					}
+				}
+			} else {
+				return nil
+			}
 		}
 	}
 

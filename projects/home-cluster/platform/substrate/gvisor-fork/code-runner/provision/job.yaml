@@ -12,7 +12,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: code-runner-provision-2
+  name: code-runner-provision-3
   namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "3"
@@ -94,10 +94,10 @@ spec:
         - name: config
           configMap:
             name: code-runner-provision-v2
-        # The fork build of kubectl-ate at fork commit c75f96feaba2.
+        # The fork build of kubectl-ate at fork commit 92de8c14ecc2.
         - name: cli
           image:
-            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-c75f96feaba2@sha256:706cedd0fea68dd77abe859c39e07e8890e0e03a75a247829c23d20400dc0b20
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-92de8c14ecc2@sha256:9e6fb4c314596aeabc380f5c27bbe3d022f1786fcb7f1bc5c1443b83c2933316
             pullPolicy: IfNotPresent
         # The ate API's JWT provider accepts this audience (api-server-config.yaml).
         - name: ate-token
