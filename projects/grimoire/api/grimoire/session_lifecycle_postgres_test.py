@@ -260,3 +260,57 @@ def test_repeated_end_keeps_original_fact_queue_after_seating_changes(
         )
         assert repeated.ended_at == first_end
     assert _jobs(lane, session_id) == before
+
+
+def test_malformed_uuid_path_params_return_404_not_500_on_postgres(lane):
+    from auth.api import Authority, Principal, PrincipalKind
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from grimoire.access import get_authenticated_identity
+    from grimoire.app_campaign import register
+    from grimoire.db import get_corpus_session, get_session
+
+    app = FastAPI()
+    register(app)
+
+    def db_session():
+        with Session(lane.engine) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = db_session
+    app.dependency_overrides[get_corpus_session] = db_session
+    app.dependency_overrides[get_authenticated_identity] = lambda: Principal(
+        subject="pg-uuid-test",
+        issuer="https://auth.example/",
+        actor=(),
+        scope=(),
+        groups=(),
+        email=lane.dm_email,
+        email_verified=True,
+        kind=PrincipalKind.HUMAN,
+        authority=Authority.STANDING,
+    )
+
+    cid = lane.campaign_id
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for path in (
+            "/api/grimoire/campaigns/not-a-uuid",
+            f"/api/grimoire/campaigns/{cid}/entities/not-a-uuid",
+            f"/api/grimoire/campaigns/{cid}/notes/not-a-uuid",
+            f"/api/grimoire/campaigns/{cid}/sessions/not-a-uuid/events",
+            "/api/grimoire/corpus/entities/not-a-uuid",
+            "/api/grimoire/corpus/adventures/not-a-uuid",
+            "/api/grimoire/corpus/chunks/not-a-uuid",
+        ):
+            response = client.get(path)
+            assert response.status_code == 404, (
+                path,
+                response.status_code,
+                response.text,
+            )
+        patch_grant = client.patch(
+            f"/api/grimoire/campaigns/{cid}/grants/not-a-uuid",
+            json={"grant_scope": "full"},
+        )
+        assert patch_grant.status_code == 404, patch_grant.text

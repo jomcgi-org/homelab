@@ -48,7 +48,7 @@ from grimoire.models import (
     KnowledgeChunk,
     Relationship,
 )
-from grimoire.visibility import _flatten_detail, _SPINE_FIELDS
+from grimoire.visibility import _SPINE_FIELDS, _flatten_detail, _generic_detail
 
 # Default and max page size for the paged entity list, matching the private
 # entity list's bounds (router.list_entities's Query(..., ge=1, le=500)).
@@ -505,6 +505,10 @@ def get_entity_public(
     detail = session.get(detail_model, entity_id) if detail_model else None
     spine = {field: getattr(entity, field) for field in _PUBLIC_SPINE_FIELDS}
     typed = _flatten_detail(detail)
+    if not licence_gate:
+        # Signed-in friends explorer surfaces generic detail JSON for the 12
+        # gameplay/mechanics types without dedicated detail tables.
+        typed = {**typed, **_generic_detail(entity)}
     text_withheld = False
     if licence_gate and not _entity_text_is_open(session, entity):
         text_withheld = _withhold_book_text(entity.entity_type, typed)

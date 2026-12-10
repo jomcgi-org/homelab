@@ -388,3 +388,30 @@ def test_signed_grimoire_token_is_revalidated_and_not_an_operator_bearer(
             ).status_code
             == 401
         )
+
+
+def test_is_operator_accepts_factory_and_legacy_groups_and_env_override(monkeypatch):
+    from auth.api import is_operator
+
+    def make(groups):
+        return Principal(
+            subject="u",
+            issuer=ISSUER,
+            email="u@example.test",
+            actor=(),
+            scope=(),
+            groups=tuple(groups),
+            kind=PrincipalKind.HUMAN,
+            authority=Authority.STANDING,
+        )
+
+    monkeypatch.delenv("GRIMOIRE_OPERATOR_GROUPS", raising=False)
+    assert is_operator(make(["operators"])) is True
+    assert is_operator(make(["factory-operators"])) is True
+    assert is_operator(make(["authentik Admins"])) is True
+    assert is_operator(make(["discord-123"])) is False
+
+    monkeypatch.setenv("GRIMOIRE_OPERATOR_GROUPS", "custom-ops, ops-2 ")
+    assert is_operator(make(["custom-ops"])) is True
+    assert is_operator(make(["ops-2"])) is True
+    assert is_operator(make(["operators"])) is False

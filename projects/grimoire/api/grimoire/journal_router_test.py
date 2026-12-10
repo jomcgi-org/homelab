@@ -408,3 +408,52 @@ def test_party_budget_ignores_private_and_retracted_events(
     received_ids = {entry["id"] for entry in data["received"]}
     assert live.id in received_ids
     assert all(entry["audience"] == "table" for entry in data["received"])
+
+
+def test_events_project_safe_author_and_recipient_labels(harness):
+    h, client = harness
+    cid = h.rows["campaign"].id
+    sid = h.rows["campaign_session"].id
+    pc_a = h.rows["character_a"]
+    pc_b = h.rows["character"]
+
+    # Player A rolls to table; DM whispers to both PCs.
+    rolled = client.post(
+        f"/api/grimoire/campaigns/{cid}/sessions/{sid}/rolls",
+        headers=h.headers("player_a"),
+        json={"formula": "d20 + 3", "label": "Perception", "visibility": "table"},
+    )
+    assert rolled.status_code == 200, rolled.text
+    assert rolled.json()["author_label"] == pc_a.character_name
+    assert rolled.json()["recipient_labels"] == []
+
+    whisper = client.post(
+        f"/api/grimoire/campaigns/{cid}/sessions/{sid}/events",
+        headers=h.headers("dm"),
+        json={
+            "kind": "narration",
+            "audience": "pcs",
+            "audience_pc_ids": [pc_a.id, pc_b.id],
+            "body": {"text": "You both spot the loose stone."},
+        },
+    )
+    assert whisper.status_code == 200, whisper.text
+    assert whisper.json()["author_label"] == h.rows["campaign"].dm_name
+    assert set(whisper.json()["recipient_labels"]) == {
+        pc_a.character_name,
+        pc_b.character_name,
+    }
+
+    # Player B sees Player A's character name on the table roll, but only their
+    # own character name in recipient_labels on the multi-PC whisper.
+    b_events = client.get(
+        f"/api/grimoire/campaigns/{cid}/sessions/{sid}/events",
+        headers=h.headers("player_b"),
+    )
+    assert b_events.status_code == 200
+    h.assert_no_leak(b_events, "player_b")
+    by_id = {row["id"]: row for row in b_events.json()}
+    assert by_id[rolled.json()["id"]]["author_label"] == pc_a.character_name
+    assert by_id[rolled.json()["id"]]["author_member_id"] is None
+    assert by_id[whisper.json()["id"]]["author_label"] == h.rows["campaign"].dm_name
+    assert by_id[whisper.json()["id"]]["recipient_labels"] == [pc_b.character_name]

@@ -551,9 +551,12 @@ async def grimoire_load_chunks(session: Session) -> None:
     """
     from grimoire.ingest import build_s3_client, load_chunks
 
+    embed_client = _embedding_client()
+    if getattr(embed_client, "base_url", None) == "":
+        logger.warning("grimoire_load_chunks: EMBEDDING_URL unset, skipping run")
+        return None
     bucket = os.environ.get("GRIMOIRE_S3_BUCKET", DEFAULT_BUCKET)
     s3_client = build_s3_client()
-    embed_client = _embedding_client()
     summary = await load_chunks(session, s3_client, embed_client, bucket)
     logger.info("grimoire_load_chunks done: %s", summary)
     return None
@@ -592,10 +595,14 @@ async def grimoire_extract_entities(session: Session) -> None:
         )
         return None
 
+    embed_client = _embedding_client()
+    if getattr(embed_client, "base_url", None) == "":
+        logger.warning("grimoire_extract_entities: EMBEDDING_URL unset, skipping run")
+        return None
+
     limit = _extract_limit()
     concurrency = _extract_concurrency()
     or_client = OpenRouterClient(api_key=api_key)  # base_url/model read from env
-    embed_client = _embedding_client()
     summary = await extract_chunks(
         session, or_client, embed_client, limit=limit, concurrency=concurrency
     )

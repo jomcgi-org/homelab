@@ -93,6 +93,16 @@ def _usable_corpus_entities(
     ]
 
 
+def _class_is_complete(class_entity: Entity) -> bool:
+    """True when a class entity carries both a supported hit die and saving throws."""
+    try:
+        _class_hit_die(class_entity)
+        _class_saves(class_entity)
+    except SheetValidationError:
+        return False
+    return True
+
+
 def _visible_corpus_entity(
     session: Session,
     campaign_id: str,
@@ -101,11 +111,19 @@ def _visible_corpus_entity(
     entity_type: Literal["race", "class"],
     name: str,
 ) -> Entity:
-    for entity in _usable_corpus_entities(
-        session, campaign_id, player_character_id, entity_type
-    ):
-        if entity.name.casefold() == name.casefold():
-            return entity
+    matches = [
+        entity
+        for entity in _usable_corpus_entities(
+            session, campaign_id, player_character_id, entity_type
+        )
+        if entity.name.casefold() == name.casefold()
+    ]
+    if entity_type == "class":
+        for entity in matches:
+            if _class_is_complete(entity):
+                return entity
+    if matches:
+        return matches[0]
     label = "ancestry" if entity_type == "race" else "class"
     raise SheetValidationError(f"{label} is not available in this campaign corpus")
 
@@ -119,8 +137,9 @@ def sheet_options(session: Session, campaign_id: str, player_character_id: str) 
     """The ancestries and classes ``derive_sheet`` would accept for a character.
 
     Each option carries the corpus facts the sheet form shows beside it. A
-    name the sheet contract cannot carry, or one a same-named earlier entry
-    already claims, is left out: ``derive_sheet`` could never select it.
+    name the sheet contract cannot carry, an incomplete class entry without a
+    supported hit die or saving throws, or a duplicate shadowed by a complete
+    earlier entry is left out so every offered option passes ``derive_sheet``.
     """
 
     def usable(entity_type: Literal["race", "class"]) -> list[Entity]:
@@ -129,6 +148,8 @@ def sheet_options(session: Session, campaign_id: str, player_character_id: str) 
         for entity in _usable_corpus_entities(
             session, campaign_id, player_character_id, entity_type
         ):
+            if entity_type == "class" and not _class_is_complete(entity):
+                continue
             key = entity.name.casefold()
             fits = entity.name == " ".join(entity.name.split()) and (
                 1 <= len(entity.name) <= 120

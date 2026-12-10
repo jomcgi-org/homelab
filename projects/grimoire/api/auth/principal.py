@@ -3,7 +3,26 @@
 from __future__ import annotations
 
 import enum
+import os
 from dataclasses import dataclass
+
+DEFAULT_OPERATOR_GROUPS: tuple[str, ...] = (
+    "operators",
+    "factory-operators",
+    "authentik Admins",
+)
+
+
+def operator_groups() -> tuple[str, ...]:
+    """Groups that grant operator authority; configurable via GRIMOIRE_OPERATOR_GROUPS."""
+    raw = os.getenv("GRIMOIRE_OPERATOR_GROUPS", "")
+    parsed = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return parsed or DEFAULT_OPERATOR_GROUPS
+
+
+def is_operator(principal: Principal) -> bool:
+    """True when ``principal`` belongs to any configured operator group."""
+    return any(principal.has_group(group) for group in operator_groups())
 
 
 class PrincipalKind(enum.StrEnum):

@@ -16,10 +16,23 @@ from typing import Any, Literal
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, SQLModel, and_, or_, select
 
-from grimoire.models import Entity, GameSession, KnowledgeGrant
+from grimoire.models import (
+    ENTITY_DETAIL_MODELS,
+    Adventure,
+    Campaign,
+    ChunkEntityMention,
+    Entity,
+    GameSession,
+    KnowledgeChunk,
+    KnowledgeGrant,
+)
 
 Viewer = str | None  # "dm", a player_character_id, or None before association
 Context = Literal["lookup", "relationship"]
+
+# Character-creation sheet types stay globally available even if a book
+# adventure's text mentions a race or class name.
+_ALWAYS_GLOBAL_SHEET_TYPES = ("race", "class")
 
 # Spine identity fields returned even for the most restrictive scope
 # (partial/name_only): enough to name and link the entity, nothing typed.
@@ -38,6 +51,39 @@ _SPINE_FIELDS = (
 )
 
 
+def _campaign_adventure_entity_ids(campaign_id: str):
+    """Shared entities mentioned in the campaign's linked adventure, if any.
+
+    Empty when ``campaign.adventure_id`` is NULL, so non-adventure campaigns
+    keep standard ``is_global`` visibility unchanged.
+    """
+    return (
+        select(ChunkEntityMention.entity_id)
+        .join(KnowledgeChunk, KnowledgeChunk.id == ChunkEntityMention.chunk_id)
+        .join(
+            Adventure,
+            and_(
+                KnowledgeChunk.book_id == Adventure.book_id,
+                KnowledgeChunk.seq >= Adventure.start_seq,
+                or_(
+                    Adventure.end_seq.is_(None),
+                    KnowledgeChunk.seq <= Adventure.end_seq,
+                ),
+            ),
+        )
+        .join(Campaign, Campaign.adventure_id == Adventure.id)
+        .where(Campaign.id == campaign_id)
+    )
+
+
+def _adventure_gated_clause(campaign_id: str):
+    """True for shared adventure entities that require an explicit grant."""
+    return and_(
+        Entity.id.in_(_campaign_adventure_entity_ids(campaign_id)),
+        Entity.entity_type.notin_(_ALWAYS_GLOBAL_SHEET_TYPES),
+    )
+
+
 def visible_entities_query(
     campaign_id: str, viewer: Viewer, *, not_granted_to: str | None = None
 ):
@@ -45,19 +91,21 @@ def visible_entities_query(
 
     Player view (viewer is a player_character_id): LEFT JOIN knowledge_grant
     scoped to (this entity, this campaign, this player), keep rows where the
-    entity is_global or a grant exists. This is the base predicate from ADR
-    011: `is_global OR g.id IS NOT NULL`.
+    entity is effectively global (``is_global`` and not gated by the campaign's
+    linked adventure) or a grant exists.
 
     DM view (viewer == "dm"): global corpus entities plus private entities
     associated with this campaign by a grant or by their creating game session.
     Grants reach the caller as annotations. The campaign-scoped outer join can
     yield one row per grant; callers that need one row per entity aggregate it.
 
-    ``not_granted_to`` hides entities that PC already knows: global entities
-    or any grant scope. The correlated alias is separate from the DM join.
+    ``not_granted_to`` hides entities that PC already knows: non-adventure
+    global entities or any grant scope. Adventure-linked entities without a
+    grant remain eligible for reveal.
     Callers must authorize this DM-only filter before building the query.
     Returns a select() yielding (Entity, KnowledgeGrant | None) row tuples.
     """
+    adventure_gated = _adventure_gated_clause(campaign_id)
     if viewer == "dm":
         join_condition = KnowledgeGrant.entity_id == Entity.id
         grant_filter = KnowledgeGrant.campaign_id == campaign_id
@@ -91,7 +139,9 @@ def visible_entities_query(
                 .correlate(Entity)
                 .exists()
             )
-            query = query.where(Entity.is_global.is_(False), ~known)
+            query = query.where(
+                or_(Entity.is_global.is_(False), adventure_gated), ~known
+            )
         return query
 
     join_condition = and_(
@@ -99,10 +149,11 @@ def visible_entities_query(
         KnowledgeGrant.player_character_id == viewer,
         KnowledgeGrant.campaign_id == campaign_id,
     )
+    effectively_global = and_(Entity.is_global, ~adventure_gated)
     query = (
         select(Entity, KnowledgeGrant)
         .join(KnowledgeGrant, join_condition, isouter=True)
-        .where(or_(Entity.is_global, KnowledgeGrant.id.is_not(None)))
+        .where(or_(effectively_global, KnowledgeGrant.id.is_not(None)))
     )
     return query
 
@@ -145,6 +196,19 @@ def _flatten_detail(detail: SQLModel | None) -> dict[str, Any]:
     return {name: getattr(detail, name) for name in columns if name != "entity_id"}
 
 
+def _generic_detail(entity: Entity) -> dict[str, Any]:
+    """Flatten ``entity.detail`` for the 12 types that have no dedicated detail table."""
+    if entity.entity_type in ENTITY_DETAIL_MODELS or not isinstance(
+        entity.detail, dict
+    ):
+        return {}
+    return {
+        key: value
+        for key, value in entity.detail.items()
+        if key not in _SPINE_FIELDS and key != "grant"
+    }
+
+
 def project_entity(
     entity: Entity,
     detail: SQLModel | None,
@@ -170,7 +234,7 @@ def project_entity(
     spine = {field: getattr(entity, field) for field in _SPINE_FIELDS}
 
     if viewer == "dm":
-        result = {**spine, **_flatten_detail(detail)}
+        result = {**spine, **_flatten_detail(detail), **_generic_detail(entity)}
         result["grant"] = (
             None
             if grant is None
@@ -185,7 +249,7 @@ def project_entity(
     scope = grant.grant_scope if grant is not None else None
 
     if scope is None or scope == "full":
-        return {**spine, **_flatten_detail(detail)}
+        return {**spine, **_flatten_detail(detail), **_generic_detail(entity)}
 
     if scope == "partial":
         identity = {field: getattr(entity, field) for field in _SPINE_IDENTITY_FIELDS}

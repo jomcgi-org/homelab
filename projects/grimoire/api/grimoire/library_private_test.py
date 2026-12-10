@@ -480,3 +480,22 @@ class TestChunkImage:
         seed = seed_book(session)
         r = client.get(f"/api/grimoire/chunks/{seed.c0.id}/image")
         assert r.status_code == 404
+
+    def test_uses_configured_s3_bucket_over_hub_uri_bucket(
+        self, session, client, monkeypatch
+    ):
+        seed = seed_book(session)
+        captured = {}
+
+        class _FakeClient:
+            def get_object(self, Bucket, Key):
+                captured["bucket"] = Bucket
+                captured["key"] = Key
+                return {"Body": _FakeBody(b"PNGDATA")}
+
+        monkeypatch.setenv("GRIMOIRE_S3_BUCKET", "grimoire-private")
+        monkeypatch.setattr("grimoire.ingest.build_s3_client", lambda: _FakeClient())
+        r = client.get(f"/api/grimoire/chunks/{seed.c2.id}/image")
+        assert r.status_code == 200
+        assert captured["bucket"] == "grimoire-private"
+        assert captured["key"] == "books/mm/img/aboleth.png"

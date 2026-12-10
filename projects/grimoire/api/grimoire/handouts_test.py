@@ -65,14 +65,40 @@ def test_open_licensed_chunk_image_is_accepted_and_body_normalised(env):
 
 
 @pytest.mark.parametrize("key", ("closed", "unclassified"))
-def test_copyrighted_or_unclassified_chunk_images_are_refused(env, key):
-    h = env[0]
-    before = h.snapshot()
+def test_friends_handouts_allow_any_corpus_book_image_chunk(env, key):
+    """Signed-in friends waive book-licence checks (HOME-1860), so adventure art works."""
+    h, client, _ = env
     response = post_event(
         env, {"title": "Map", "markdown": "", "image": chunk_image(h, key)}
     )
-    assert response.status_code == 422, response.text
-    assert h.snapshot() == before
+    assert response.status_code == 200, response.text
+    event_id = response.json()["id"]
+    fetched = client.get(
+        base(h) + f"/sessions/{h.rows['campaign_session'].id}/events/{event_id}/image",
+        headers=h.headers("player_a"),
+    )
+    assert fetched.status_code == 200
+    assert fetched.content == PNG_BYTES
+
+
+def test_chunk_handout_reads_from_configured_garage_bucket(env, monkeypatch):
+    """Restored hub image_refs name the hub bucket; factory serves from GRIMOIRE_S3_BUCKET."""
+    h, client, s3 = env
+    monkeypatch.setenv("GRIMOIRE_S3_BUCKET", "grimoire-private")
+    key = "books/corpus/image-closed.png"
+    s3.objects["grimoire-private", key] = (PNG_BYTES, "image/png")
+    s3.objects.pop(("grimoire", key), None)
+    response = post_event(
+        env, {"title": "Dungeon Map", "markdown": "", "image": chunk_image(h, "closed")}
+    )
+    assert response.status_code == 200, response.text
+    event_id = response.json()["id"]
+    fetched = client.get(
+        base(h) + f"/sessions/{h.rows['campaign_session'].id}/events/{event_id}/image",
+        headers=h.headers("player_a"),
+    )
+    assert fetched.status_code == 200
+    assert fetched.content == PNG_BYTES
 
 
 def test_null_copyright_flag_fails_closed(env):
@@ -372,12 +398,17 @@ def test_non_handout_and_imageless_events_have_no_image(env):
     assert get_image(env, "dm", narration).status_code == 404
 
 
-def test_chunk_image_copyright_is_rechecked_at_serve_time(env):
+def test_chunk_image_remains_available_for_friends_and_rejects_bad_ref(env):
     h = env[0]
     event = h.rows["event_handout"]
     assert get_image(env, "player_a", event).status_code == 200
     book = h.session.get(Book, h.rows["book_open"].id)
     book.copyrighted_content = True
+    h.session.commit()
+    assert get_image(env, "player_a", event).status_code == 200
+    assert get_image(env, "dm", event).status_code == 200
+    chunk = h.session.get(KnowledgeChunk, h.rows["chunk_image_open"].id)
+    chunk.image_ref = f"{BUCKET_URI}/other/escaped.png"
     h.session.commit()
     assert get_image(env, "player_a", event).status_code == 404
     assert get_image(env, "dm", event).status_code == 404

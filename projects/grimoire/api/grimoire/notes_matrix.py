@@ -37,7 +37,7 @@ def notes_table(name):
 def assert_note_agreement(connection, table):
     values = list(
         product(
-            ("character", "party", "unknown"),
+            ("character", "party", "dm", "unknown"),
             (None, *(member.id for member in MEMBERS)),
             (False, True),
             (None, datetime(2026, 10, 2, tzinfo=timezone.utc)),
@@ -72,6 +72,8 @@ def assert_note_agreement(connection, table):
             and (
                 row.kind == "party"
                 and viewer is not None
+                or row.kind == "dm"
+                and member.role == "dm"
                 or row.kind == "character"
                 and (
                     member.role == "dm"

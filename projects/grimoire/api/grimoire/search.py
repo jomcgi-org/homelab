@@ -16,10 +16,18 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+import httpx
+from sqlalchemy import func, or_
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, select
 
-from grimoire.audience import Member, can_see, can_see_note
+from grimoire.audience import (
+    Member,
+    audience_predicate,
+    can_see,
+    can_see_note,
+    note_predicate,
+)
 from grimoire.models import (
     Book,
     CharacterFact,
@@ -30,6 +38,7 @@ from grimoire.models import (
     SessionEvent,
 )
 from grimoire.play_embeddings import (
+    EVENT_KINDS,
     event_embedding_kind,
     event_text,
     play_embedding_predicate,
@@ -277,6 +286,218 @@ def _resolve_knowledge_hits(
     return results
 
 
+def _like_pattern(q: str) -> str:
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped.lower()}%"
+
+
+def _lexical_search_knowledge(
+    session: Session,
+    campaign_id: str,
+    viewer: Viewer,
+    member: Member,
+    q: str,
+    k: int,
+    *,
+    for_context: bool = False,
+) -> list[dict[str, Any]]:
+    """Audience-scoped lexical SQL fallback when EMBEDDING_URL is unset."""
+    from grimoire.character_facts import project_fact, visible_facts_predicate
+
+    needle = q.strip().casefold()
+    if not needle:
+        return []
+    pattern = _like_pattern(q.strip())
+    results: list[dict[str, Any]] = []
+    per_kind_limit = max(k * 2, 20)
+
+    # 1. Visible entities (matching name)
+    entity_rows = session.exec(
+        visible_entities_query(campaign_id, viewer)
+        .where(func.lower(Entity.name).like(pattern, escape="\\"))
+        .order_by(Entity.name)
+        .limit(per_kind_limit)
+    ).all()
+    if viewer == "dm":
+        grouped: dict[str, list[tuple[Entity, Any]]] = {}
+        order: list[str] = []
+        for entity, grant in entity_rows:
+            if entity.id not in grouped:
+                order.append(entity.id)
+                grouped[entity.id] = []
+            grouped[entity.id].append((entity, grant))
+        for entity_id in order:
+            rows = grouped[entity_id]
+            entity = rows[0][0]
+            projected = project_entity(
+                entity, None, rows[0][1], viewer, context="lookup"
+            )
+            if projected is None:
+                continue
+            projected.pop("grant", None)
+            projected["grants"] = [
+                {
+                    "player_character_id": grant.player_character_id,
+                    "grant_scope": grant.grant_scope,
+                    "revealed_details": grant.revealed_details,
+                }
+                for _, grant in rows
+                if grant is not None
+            ]
+            score = 1.0 if entity.name.casefold() == needle else 0.92
+            projected["kind"] = "entity"
+            projected["type"] = "entity"
+            projected["score"] = score
+            projected["source"] = {"entity_id": entity.id}
+            results.append(projected)
+    else:
+        for entity, grant in entity_rows:
+            projected = project_entity(entity, None, grant, viewer, context="lookup")
+            if projected is None:
+                continue
+            score = 1.0 if entity.name.casefold() == needle else 0.92
+            projected["kind"] = "entity"
+            projected["type"] = "entity"
+            projected["score"] = score
+            projected["source"] = {"entity_id": entity.id}
+            results.append(projected)
+
+    # 2. Visible notes
+    note_rows = session.exec(
+        select(Note)
+        .where(
+            Note.campaign_id == campaign_id,
+            note_predicate(Note, viewer, member),
+            or_(
+                func.lower(Note.title).like(pattern, escape="\\"),
+                func.lower(Note.markdown).like(pattern, escape="\\"),
+            ),
+        )
+        .order_by(Note.updated_at.desc(), Note.id)
+        .limit(per_kind_limit)
+    ).all()
+    for note in note_rows:
+        score = 0.88 if needle in note.title.casefold() else 0.84
+        results.append(
+            {
+                "type": "note",
+                "id": note.id,
+                "title": note.title,
+                "preview": note.markdown[:_CHUNK_PREVIEW_LEN],
+                "score": score,
+                "source": {"note_id": note.id},
+            }
+        )
+
+    # 3. Visible facts
+    fact_statuses = ("active",) if for_context else ("active", "disputed")
+    if viewer is not None:
+        fact_rows = session.exec(
+            select(CharacterFact)
+            .where(
+                visible_facts_predicate(campaign_id, viewer),
+                CharacterFact.status.in_(fact_statuses),
+                func.lower(CharacterFact.statement).like(pattern, escape="\\"),
+            )
+            .order_by(CharacterFact.created_at.desc(), CharacterFact.id)
+            .limit(per_kind_limit)
+        ).all()
+        for fact in fact_rows:
+            results.append(
+                {
+                    **project_fact(fact, viewer, member),
+                    "type": "fact",
+                    "id": fact.id,
+                    "status": fact.status,
+                    "preview": fact.statement[:_CHUNK_PREVIEW_LEN],
+                    "score": 0.82,
+                    "source": {"fact_id": fact.id},
+                }
+            )
+
+    # 4. Visible session events (filtered through live event_text projection)
+    event_rows = session.exec(
+        select(SessionEvent)
+        .where(
+            SessionEvent.campaign_id == campaign_id,
+            SessionEvent.retracted_at.is_(None),
+            SessionEvent.kind.in_(EVENT_KINDS),
+            audience_predicate(SessionEvent, viewer, member),
+        )
+        .order_by(SessionEvent.created_at.desc(), SessionEvent.seq.desc())
+        .limit(500)
+    ).all()
+    event_hits = 0
+    for event in event_rows:
+        if event_hits >= per_kind_limit:
+            break
+        if not can_see(viewer, member, event):
+            continue
+        body = event.body
+        projected_event = event
+        if viewer != "dm" and body and isinstance(body.get("speaker_key"), str):
+            body = {
+                **body,
+                "speaker_key": speaker_ref(event.campaign_id, body["speaker_key"]),
+            }
+            projected_event = event.model_copy(update={"body": body})
+        preview = event_text(projected_event)
+        if not preview or needle not in preview.casefold():
+            continue
+        event_hits += 1
+        results.append(
+            {
+                "type": "event",
+                "id": event.id,
+                "session_id": event.session_id,
+                "seq": event.seq,
+                "kind": event.kind,
+                "preview": preview[:_CHUNK_PREVIEW_LEN],
+                "score": 0.78,
+                "source": {"session_id": event.session_id, "seq": event.seq},
+            }
+        )
+
+    # 5. Global corpus chunks
+    chunk_rows = session.exec(
+        select(KnowledgeChunk)
+        .where(
+            or_(
+                func.lower(KnowledgeChunk.content).like(pattern, escape="\\"),
+                func.lower(KnowledgeChunk.section_path).like(pattern, escape="\\"),
+            )
+        )
+        .order_by(KnowledgeChunk.book_id, KnowledgeChunk.seq)
+        .limit(per_kind_limit)
+    ).all()
+    book_ids = {chunk.book_id for chunk in chunk_rows}
+    books_by_id = (
+        {
+            book.id: book.display_name
+            for book in session.exec(select(Book).where(Book.id.in_(book_ids))).all()
+        }
+        if book_ids
+        else {}
+    )
+    for chunk in chunk_rows:
+        results.append(
+            {
+                "kind": "chunk",
+                "type": "chunk",
+                "id": chunk.id,
+                "book_id": chunk.book_id,
+                "display_name": books_by_id.get(chunk.book_id, chunk.book_id),
+                "section_path": chunk.section_path,
+                "preview": chunk.content[:_CHUNK_PREVIEW_LEN],
+                "score": 0.70,
+                "source": {"book_id": chunk.book_id, "chunk_id": chunk.id},
+            }
+        )
+
+    results.sort(key=lambda item: item["score"], reverse=True)
+    return results[:k]
+
+
 async def search_knowledge(
     session: Session,
     embed_client: _Embedder,
@@ -288,13 +509,28 @@ async def search_knowledge(
     *,
     for_context: bool = False,
 ) -> list[dict[str, Any]]:
-    """Search visible corpus and play knowledge, with a live-source re-check."""
-    query_vector = await embed_client.embed(q)
+    """Search visible corpus and play knowledge, with a live-source re-check.
+
+    When EMBEDDING_URL is unset (empty ``base_url``), falls back to an
+    audience-scoped lexical SQL search instead of raising UnsupportedProtocol.
+    """
+    base_url = getattr(embed_client, "base_url", None)
+    if isinstance(base_url, str) and not base_url.strip():
+        return _lexical_search_knowledge(
+            session, campaign_id, viewer, member, q, k, for_context=for_context
+        )
+    try:
+        query_vector = await embed_client.embed(q)
+    except httpx.UnsupportedProtocol:
+        return _lexical_search_knowledge(
+            session, campaign_id, viewer, member, q, k, for_context=for_context
+        )
     hits = knn_embeddings(
         session,
         query_vector,
         ("entity", "chunk", "note", "event", "transcript", "fact"),
         k * OVERFETCH_FACTOR,
+        model=getattr(embed_client, "model", None),
         where=play_embedding_predicate(campaign_id, viewer, member),
     )
     results = _resolve_knowledge_hits(

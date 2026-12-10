@@ -67,8 +67,46 @@ class TestLoadChunksHandler:
 
         assert captured["bucket"] == "grimoire"
 
+    def test_skips_cleanly_when_embedding_url_unset(self, monkeypatch):
+        from grimoire.inference import EmbeddingClient
+
+        called = {"s3": False, "load": False}
+
+        def fail_s3():
+            called["s3"] = True
+            raise AssertionError("S3 should not be called when EMBEDDING_URL unset")
+
+        async def fail_load(*_args, **_kwargs):
+            called["load"] = True
+            return {}
+
+        monkeypatch.delenv("EMBEDDING_URL", raising=False)
+        monkeypatch.setattr(jobs, "_embedding_client", lambda: EmbeddingClient())
+        monkeypatch.setattr("grimoire.ingest.build_s3_client", fail_s3)
+        monkeypatch.setattr("grimoire.ingest.load_chunks", fail_load)
+
+        assert _run(jobs.grimoire_load_chunks(session=None)) is None
+        assert called == {"s3": False, "load": False}
+
 
 class TestExtractEntitiesHandler:
+    def test_skips_cleanly_when_embedding_url_unset(self, monkeypatch):
+        from grimoire.inference import EmbeddingClient
+
+        called = {"extract": False}
+
+        async def fail_extract(*_args, **_kwargs):
+            called["extract"] = True
+            return {}
+
+        monkeypatch.delenv("EMBEDDING_URL", raising=False)
+        monkeypatch.setenv("GRIMOIRE_EXTRACT_BASE_URL", "http://local-llm/v1")
+        monkeypatch.setattr(jobs, "_embedding_client", lambda: EmbeddingClient())
+        monkeypatch.setattr("grimoire.extract.extract_chunks", fail_extract)
+
+        assert _run(jobs.grimoire_extract_entities(session=None)) is None
+        assert called["extract"] is False
+
     def test_skips_when_api_key_unset(self, monkeypatch, stub_clients):
         called = {"extract": False}
 

@@ -613,20 +613,19 @@ def test_sheet_options_offer_what_a_draft_accepts_with_class_facts(
         (item["name"], item["size"], item["speed"]) for item in options["ancestries"]
     ] == [("Human", None, "30 feet")]
     classes = {item["name"]: item for item in options["classes"]}
-    assert sorted(classes) == ["Bare", "Fighter", "Full Homebrew"]
+    # Bare has no hit_die or saves, so options omit it rather than offering a
+    # class that fails draft derivation with 422.
+    assert sorted(classes) == ["Fighter", "Full Homebrew"]
     assert classes["Fighter"]["hit_die"] == "d10"
     assert classes["Fighter"]["saves"] == "Strength, Constitution"
     assert classes["Full Homebrew"]["hit_die"] == "d8 per level"
-    assert classes["Bare"] == {
-        "id": classes["Bare"]["id"],
-        "name": "Bare",
-        "hit_die": None,
-        "primary_ability": None,
-        "saves": None,
-    }
 
-    # Every offered pair is one a draft accepts or refuses for its class facts.
-    for name, expected in (("Partial Homebrew", 422), ("Full Homebrew", 200)):
+    # Every offered pair is accepted; hidden/incomplete ones are refused.
+    for name, expected in (
+        ("Partial Homebrew", 422),
+        ("Bare", 422),
+        ("Full Homebrew", 200),
+    ):
         draft = _post(
             client,
             _draft_path(campaign, character),
@@ -692,3 +691,49 @@ def test_sheet_options_are_hidden_from_other_players_and_campaigns(
     path = _options_path(campaign, character)
     assert client.get(path, headers=_auth(OTHER_PLAYER)).status_code == 404
     assert client.get(path, headers=_auth(OTHER_DM)).status_code == 404
+
+
+def test_sheet_options_skip_incomplete_classes_and_prefer_complete_duplicates(
+    session: Session, client: TestClient, table
+):
+    campaign, character = table
+    # Incomplete class with a smaller UUID must not shadow a complete duplicate,
+    # and a class with no complete entry must not be offered in options.
+    incomplete_paladin = Entity(
+        id="00000000-0000-4000-8000-000000000001",
+        entity_type="class",
+        name="Paladin",
+        is_global=True,
+        detail={},
+    )
+    complete_paladin = Entity(
+        id="ffffffff-ffff-4fff-8fff-ffffffffffff",
+        entity_type="class",
+        name="Paladin",
+        is_global=True,
+        detail={"hit_die": "d10", "saves": "Wisdom, Charisma"},
+    )
+    broken_only = Entity(
+        entity_type="class",
+        name="Artificer",
+        is_global=True,
+        detail={"hit_die": None},
+    )
+    session.add_all([incomplete_paladin, complete_paladin, broken_only])
+    session.commit()
+
+    options = client.get(_options_path(campaign, character), headers=_auth(PLAYER))
+    assert options.status_code == 200
+    classes = {item["name"]: item for item in options.json()["classes"]}
+    assert "Artificer" not in classes
+    assert classes["Paladin"]["id"] == complete_paladin.id
+
+    draft = _post(
+        client,
+        _draft_path(campaign, character),
+        PLAYER,
+        {**_sheet(), "class_name": "Paladin"},
+    )
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["derived"]["corpus"]["class_entity_id"] == complete_paladin.id
+    assert draft.json()["derived"]["hit_die"] == "d10"

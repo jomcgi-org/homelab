@@ -10,7 +10,7 @@ import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from grimoire.clock import aware, utc_now
 from auth.api import Principal
@@ -20,7 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, select
 
-from grimoire.access import get_authenticated_email, get_authenticated_identity
+from grimoire.access import (
+    get_authenticated_email,
+    get_authenticated_identity,
+    is_operator,
+)
 from grimoire.accounts import find_registered_user
 from grimoire.invitation_provider import InvitationProvider, enrollment_enabled
 from grimoire.models import AppUser, Campaign, CampaignJoinLink, CampaignMember
@@ -261,6 +265,11 @@ def revoke_link(
     session: Session, campaign_id: str, link_id: str, owner: AppUser
 ) -> None:
     _owner_lock(session, campaign_id, owner)
+    if session.get_bind().dialect.name == "postgresql":
+        try:
+            UUID(link_id)
+        except ValueError as exc:
+            raise HTTPException(404, "Invitation not found.") from exc
     row = session.exec(
         select(CampaignJoinLink)
         .where(
@@ -304,7 +313,7 @@ def issue(
         owner,
         body.email,
         allow_enrollment=body.allow_enrollment,
-        can_administer_accounts=principal.has_group("operators"),
+        can_administer_accounts=is_operator(principal),
     )
 
 

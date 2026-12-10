@@ -318,3 +318,40 @@ def test_project_entity_matches_golden_fixture(case):
     )
 
     assert jsonable_encoder(result) == case["expected"]
+
+
+def test_generic_detail_projected_only_for_dm_and_full_on_non_table_types(
+    session: Session,
+):
+    seed = seed_campaign(session)
+    condition = Entity(
+        entity_type="condition",
+        name="Grappled",
+        is_global=False,
+        detail={"effects": ["Speed becomes 0"], "ends_when": "Grappler incapacitated"},
+    )
+    session.add(condition)
+    session.commit()
+    full = KnowledgeGrant(
+        campaign_id=seed.campaign.id,
+        entity_id=condition.id,
+        player_character_id=seed.alice.id,
+        grant_scope="full",
+    )
+    partial = KnowledgeGrant(
+        campaign_id=seed.campaign.id,
+        entity_id=condition.id,
+        player_character_id=seed.bob.id,
+        grant_scope="partial",
+        revealed_details={"clue": "Cannot move"},
+    )
+    dm_view = project_entity(condition, None, None, viewer="dm")
+    assert dm_view["effects"] == ["Speed becomes 0"]
+    assert dm_view["ends_when"] == "Grappler incapacitated"
+
+    full_view = project_entity(condition, None, full, viewer=seed.alice.id)
+    assert full_view["effects"] == ["Speed becomes 0"]
+
+    partial_view = project_entity(condition, None, partial, viewer=seed.bob.id)
+    assert "effects" not in partial_view
+    assert partial_view["revealed_details"] == {"clue": "Cannot move"}

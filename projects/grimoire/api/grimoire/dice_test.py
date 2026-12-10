@@ -28,6 +28,18 @@ from grimoire.dice import DiceFormulaError, get_dice_rng, parse, roll
         ("1d1-1000", -999, -999),
         ("1d1+0", 1, 1),
         ("1d1-0", 1, 1),
+        ("d20", 1, 20),
+        ("d20+5", 6, 25),
+        ("1d20 + 5", 6, 25),
+        ("1d6+ 1", 2, 7),
+        ("1d6+1-1", 1, 6),
+        ("1d8+1d6+4", 6, 18),
+        ("2d6 + 1d4 - 1", 2, 15),
+        ("1d20 - 1d4", -3, 19),
+        ("4d6dl1", 3, 18),
+        ("4d6dh1", 3, 18),
+        ("d20adv+3", 4, 23),
+        ("d20dis - 2", -1, 18),
     ],
 )
 def test_go_cases_and_extensions(formula, minimum, maximum):
@@ -44,20 +56,30 @@ def test_go_cases_and_extensions(formula, minimum, maximum):
     [
         "",
         "notdice",
-        "d20",
         "2d",
         "abc",
+        "5+3",
+        "+1d6",
+        "-1d6",
+        "1d6+",
+        "1d6-",
         "1d1000000",
         "101d6",
+        "100d6+1d6",
         "0d6",
         "1d0",
         "2d20adv",
         "2d20dis",
         "1d6kh0",
         "1d6kl0",
+        "4d6dl0",
+        "4d6dh0",
+        "4d6dl4",
+        "4d6dh4",
+        "1d6dl1",
         "1d6+1001",
         "1d6-1001",
-        "1d6+1-1",
+        "1d6+600+500",
         "1d6kh1kl1",
         "٣d6",
         "1d٦",
@@ -69,7 +91,6 @@ def test_go_cases_and_extensions(formula, minimum, maximum):
         "1 d6",
         "1d 6",
         "1d6 kh1",
-        "1d6+ 1",
         "1d6" + " " * 62,
         "9" * 65,
     ],
@@ -78,6 +99,28 @@ def test_invalid_formulas_have_reasons(formula):
     with pytest.raises(DiceFormulaError) as exc:
         roll(formula)
     assert str(exc.value)
+
+
+def test_drop_lowest_and_multi_dice_exact():
+    # Same RNG seed: 4d6dl1 matches 4d6kh3 exactly.
+    assert (
+        roll("4d6dl1", random.Random(42))["kept"]
+        == roll("4d6kh3", random.Random(42))["kept"]
+    )
+    assert (
+        roll("4d6dh1", random.Random(42))["kept"]
+        == roll("4d6kl3", random.Random(42))["kept"]
+    )
+    result = roll(" 1d8 + 1d6 + 4 ", random.Random(7))
+    assert result["formula"] == "1d8+1d6+4"
+    assert len(result["rolls"]) == 2
+    assert len(result["kept"]) == 2
+    assert result["modifier"] == 4
+    assert result["total"] == sum(result["kept"]) + 4
+    bane = roll("d20 - d4", random.Random(7))
+    assert bane["formula"] == "1d20-1d4"
+    assert bane["kept"][0] > 0 and bane["kept"][1] < 0
+    assert bane["total"] == sum(bane["kept"])
 
 
 def test_normalization_and_raw_length_limit():

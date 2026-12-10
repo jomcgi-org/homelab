@@ -25,7 +25,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, select
 
 from grimoire import itsaplan
-from grimoire.access import get_authenticated_email, get_authenticated_identity
+from grimoire.access import (
+    get_authenticated_email,
+    get_authenticated_identity,
+    is_operator,
+)
 from grimoire.models import Campaign, Feedback, FeedbackStatus, FeedbackVote
 
 logger = logging.getLogger("monolith.grimoire.feedback")
@@ -57,7 +61,7 @@ AuthEmail = Annotated[str, Depends(get_authenticated_email)]
 
 def _operator(principal: Identity, _email: AuthEmail) -> Principal:
     """The lobby's `can_administer_accounts` rule, enforced per request."""
-    if not principal.has_group("operators"):
+    if not is_operator(principal):
         raise HTTPException(status_code=403, detail="operator access required")
     return principal
 

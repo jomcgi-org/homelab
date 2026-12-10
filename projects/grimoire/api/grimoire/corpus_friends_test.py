@@ -228,3 +228,21 @@ def test_search_shows_text_of_a_copyrighted_book(client):
 def test_a_bad_degree_cursor_is_422(client):
     response = client.get("/api/grimoire/corpus/entities", params={"cursor": "x"})
     assert response.status_code == 422
+
+
+def test_corpus_entity_returns_generic_detail_for_mechanics_types(client, session):
+    session.add(
+        Entity(
+            id="e-grappled",
+            entity_type="condition",
+            name="Grappled",
+            is_global=True,
+            detail={"effects": ["Speed becomes 0"], "summary": "Held in place."},
+        )
+    )
+    session.commit()
+    response = client.get("/api/grimoire/corpus/entities/e-grappled")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["details"]["effects"] == ["Speed becomes 0"]
+    assert body["details"]["summary"] == "Held in place."
