@@ -29,14 +29,7 @@ def check_gateway(policy, expressions):
     ]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "microvm-spike.yaml",
-        "../gvisor-fork/kvm-pool.yaml",
-        "../gvisor-fork/code-runner-conformance-pool.yaml",
-    ],
-)
+@pytest.mark.parametrize("path", ["microvm-spike.yaml", "../gvisor-fork/kvm-pool.yaml"])
 def test_pool_egress(path):
     check_pool(documents(path))
 

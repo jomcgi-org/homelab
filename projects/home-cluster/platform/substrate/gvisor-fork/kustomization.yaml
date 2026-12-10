@@ -16,8 +16,6 @@ resources:
   - gvisor-assets-job.yaml
   - kvm-pool.yaml
   - conformance-job.yaml
-  - code-runner-conformance-pool.yaml
-  - code-runner-conformance-job.yaml
   # Gate X5 for fork children (HOME-924).
   - x5
 
@@ -34,9 +32,3 @@ configMapGenerator:
     files:
       - conformance.py=conformance/conformance.py
       - template.yaml=conformance/template.yaml
-  # The code-runner conformance Job's script and template (code-runner-conformance-job.yaml).
-  - name: code-runner-conformance
-    namespace: ate-system
-    files:
-      - conformance.py=conformance/conformance.py
-      - template.yaml=conformance/code-runner-template.yaml
