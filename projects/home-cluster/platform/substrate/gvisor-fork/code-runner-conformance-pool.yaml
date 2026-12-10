@@ -1,0 +1,96 @@
+# invariant: PLAT-6
+# Dedicated KVM worker pool for the code-runner C1-C8 conformance run
+# (HOME-1158, HOME-927). Runs one worker pinned to the fork build; sized for
+# the 768 MiB code-runner seed and four 512 MiB (+16 MiB overhead) children
+# (5000m CPU, 2880 MiB booked against 5 CPU / 4Gi limits).
+#
+# Remove this pool and its namespace after collecting the conformance log and
+# pruning the conformance Job. The Namespace patch in ../resources/kustomization.yaml
+# keeps namespaces from being pruned automatically.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-code-runner-conformance
+  labels:
+    factory.jomcgi.dev/substrate-workers: "true"
+    # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fork-worker
+  namespace: substrate-code-runner-conformance
+automountServiceAccountToken: false
+---
+# The same allowlist every binding namespace has: actor traffic arrives only
+# from the router and leaves only through the egress gateway.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: substrate-code-runner-conformance
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: code-runner-conformance
+  namespace: substrate-code-runner-conformance
+  labels:
+    workload: code-runner-conformance
+spec:
+  replicas: 1
+  # The fork build of ateworker-gvisor, published by
+  # .github/workflows/substrate-fork-images.yml at fork commit 8aafbf768247.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-8aafbf768247@sha256:3a1db9bdf8eb6243be863c362a75e9e09e235f433915f28ce62788c68ddb07e9
+  sandboxClasses:
+    - name: gvisor
+      platform: kvm
+      configRef:
+        name: gvisor-fork
+  template:
+    serviceAccountName: fork-worker
+    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes"): the
+    # atelet runs only there.
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
+    # Booked capacity for the code-runner conformance run: one seed (1000m CPU,
+    # 768 MiB) plus four children (4 x 1000m CPU, 4 x (512 + 16) MiB = 2112 MiB),
+    # totalling 5 CPU and 2880 MiB, with headroom for worker and sandbox overhead.
+    resources:
+      limits:
+        cpu: "5"
+        memory: 4Gi
+      requests:
+        cpu: 100m
+        memory: 640Mi

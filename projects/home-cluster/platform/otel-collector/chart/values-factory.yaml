@@ -140,6 +140,7 @@ logs:
     - factory-fable
     - factory-arbiter
     - substrate-gvisor-fork
+    - substrate-code-runner-conformance
     - substrate-microvm-spike
     - factory-discord-agent
     - factory-discord

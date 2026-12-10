@@ -1,0 +1,37 @@
+# ActorTemplate (protojson ateapi.ActorTemplate) for the code-runner fork
+# conformance Job (HOME-1158, HOME-927). Derived from code-runner/template.yaml.in
+# with the published amd64 apko image digest. resources_test checks that the
+# digest matches //projects/home-cluster/platform/substrate/gvisor-fork/code-runner:image.digest.
+metadata:
+  atespace: code-runner-conformance
+  name: code-runner
+workerSelector:
+  matchLabels:
+    workload: code-runner-conformance
+containers:
+  - name: code-runner
+    image: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:876bf08dcc222d68a64e88a5f489dce9e35a869f0c9fc835fa2e9296cd39e5e8 # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
+    command: ["/bin/sh", "/runner/start.sh"]
+    wakeupProbe:
+      httpGet:
+        path: /healthz
+        port: 80
+      timeoutSeconds: 20
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED
+forkConfig:
+  mode: FORK_MODE_SEED_AND_FORK
+  seedResources:
+    limits:
+      cpuMillicores: 1000
+      memoryBytes: 805306368
+  singleUse: true
+  maxLifetimeSeconds: 120
+  pidsLimit: 256
+  logBytesLimit: 1048576
+  egress: FORK_EGRESS_GATEWAY

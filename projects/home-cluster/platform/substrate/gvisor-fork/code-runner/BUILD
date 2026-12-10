@@ -59,6 +59,14 @@ apko_image(
     ],
 )
 
+# The pushed image's digest, which ../conformance/code-runner-template.yaml pins
+# and resources_test checks.
+filegroup(
+    name = "image_digest",
+    srcs = [":image.digest"],
+    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
+)
+
 genrule(
     name = "template",
     srcs = [
