@@ -176,6 +176,9 @@ func serve(cfg config, log *slog.Logger) error {
 		return err
 	}
 
+	// The template switch selects its matching wire format during promotion and rollback.
+	router.LegacyEndpoints = cfg.CodeRunnerTemplate != "code-runner-v2"
+
 	metrics := factoryrun.NewMetrics()
 	mcpClient := factoryrun.NewMCPClient(cfg.CallTimeout)
 	cache := factoryrun.NewDiscoveryCache(mcpClient, cfg.DiscoverTTL, log)

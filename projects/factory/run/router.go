@@ -53,9 +53,10 @@ func (e *RouterError) Error() string {
 
 // HTTPRouter posts /run payloads to a child actor through atenet-router mTLS.
 type HTTPRouter struct {
-	baseURL     string
-	client      *http.Client
-	maxResponse int64
+	LegacyEndpoints bool
+	baseURL         string
+	client          *http.Client
+	maxResponse     int64
 }
 
 // NewHTTPRouter builds an HTTPRouter targeting an https atenet-router URL with
@@ -93,7 +94,20 @@ func (r *HTTPRouter) Run(ctx context.Context, target string, payload RunPayload)
 	if payload.Endpoints == nil {
 		payload.Endpoints = []RunEndpoint{}
 	}
-	body, err := json.Marshal(payload)
+	var wire any = payload
+	if r.LegacyEndpoints {
+		urls := []string{}
+		for _, ep := range payload.Endpoints {
+			if len(ep.ToolsAllowlist) == 0 {
+				urls = append(urls, ep.URL)
+			}
+		}
+		wire = struct {
+			Script    string   `json:"script"`
+			Endpoints []string `json:"endpoints"`
+		}{payload.Script, urls}
+	}
+	body, err := json.Marshal(wire)
 	if err != nil {
 		return "", &RouterError{Kind: "marshal"}
 	}

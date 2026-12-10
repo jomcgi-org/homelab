@@ -1133,7 +1133,7 @@ _FORK_OBJECTS = {
     ("WorkerPool", _CODE_RUNNER_NS, "code-runner"),
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
-    ("Job", "ate-system", "code-runner-provision-1"),
+    ("Job", "ate-system", "code-runner-provision-2"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1453,7 +1453,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
             "workerImage"
         ]
-    provision_job = _one(docs, "Job", "code-runner-provision-1")
+    provision_job = _one(docs, "Job", "code-runner-provision-2")
     (provision_cli,) = [
         v["image"]["reference"]
         for v in provision_job["spec"]["template"]["spec"]["volumes"]
@@ -1480,7 +1480,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
 def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
     docs = _docs()
     # The code-runner template image digest matches the Bazel build output.
-    provision_job = _one(docs, "Job", "code-runner-provision-1")
+    provision_job = _one(docs, "Job", "code-runner-provision-2")
     (cfg_vol,) = [
         v
         for v in provision_job["spec"]["template"]["spec"]["volumes"]
