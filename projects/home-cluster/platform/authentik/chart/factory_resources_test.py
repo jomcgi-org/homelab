@@ -190,6 +190,7 @@ def test_factory_social_flows_and_application_grants():
         ("factory-auth.yaml", "argocd-app", [admins, operators]),
         ("factory-grafana.yaml", "grafana-app", [admins, operators]),
         ("factory-itsaplan.yaml", "itsaplan-app", [admins, operators]),
+        ("factory-kagent-acp.yaml", "kagent-acp-app", [admins, operators]),
         (
             "factory-kubectl.yaml",
             "kubectl-app",

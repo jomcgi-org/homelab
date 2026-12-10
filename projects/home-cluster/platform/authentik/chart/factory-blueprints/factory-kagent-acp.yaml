@@ -1,0 +1,108 @@
+version: 1
+metadata:
+  name: factory - kagent ACP sign-in
+  labels:
+    blueprints.goauthentik.io/description: |
+      Dedicated OAuth 2.0 Device Flow (RFC 8628) client for kagent-acp. Keeps
+      kagent-acp tokens isolated from factory-kubectl (no Kubernetes API access),
+      requires Authentik authentication with MFA plus explicit user consent, and
+      admits only authentik Admins and factory-operators.
+entries:
+  # ── 1. Authenticated device-code entry flow ──────────────────────────────
+  # DeviceEntryView requires a stage_configuration flow on the brand. Requiring
+  # authentication here enforces normal Authentik login + MFA before any device
+  # code can be entered or confirmed.
+  - model: authentik_flows.flow
+    id: device-code-flow
+    identifiers:
+      slug: factory-device-code
+    attrs:
+      name: Factory device code
+      title: Sign in to Factory
+      designation: stage_configuration
+      authentication: require_authenticated
+
+  - model: authentik_brands.brand
+    identifiers:
+      domain: authentik-default
+    attrs:
+      flow_device_code: !KeyOf device-code-flow
+
+  # ── 2. kagent-acp public OAuth2 client (Device Flow + Refresh Token) ────
+  # Dedicated audience (factory-kagent-acp) so tokens cannot authenticate to
+  # factory-kube.jomcgi.dev or other OIDC clients. Explicit consent ensures the
+  # user actively confirms the application name and scopes on mobile/desktop.
+  - model: authentik_providers_oauth2.oauth2provider
+    id: kagent-acp-provider
+    identifiers:
+      name: factory-kagent-acp
+    attrs:
+      client_type: public
+      client_id: factory-kagent-acp
+      access_code_validity: minutes=5
+      access_token_validity: minutes=10
+      refresh_token_validity: days=7
+      include_claims_in_id_token: true
+      grant_types:
+        - urn:ietf:params:oauth:grant-type:device_code
+        - refresh_token
+      signing_key:
+        !Find [
+          authentik_crypto.certificatekeypair,
+          [name, authentik Self-signed Certificate],
+        ]
+      authorization_flow:
+        !Find [
+          authentik_flows.flow,
+          [slug, default-provider-authorization-explicit-consent],
+        ]
+      invalidation_flow:
+        !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      property_mappings:
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-openid],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-email],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-profile],
+          ]
+        - !Find [
+            authentik_providers_oauth2.scopemapping,
+            [managed, goauthentik.io/providers/oauth2/scope-offline_access],
+          ]
+
+  # The issuer is https://factory-auth.jomcgi.dev/application/o/factory-kagent-acp/.
+  - model: authentik_core.application
+    id: kagent-acp-app
+    identifiers:
+      slug: factory-kagent-acp
+    attrs:
+      name: Factory kagent ACP
+      provider: !KeyOf kagent-acp-provider
+      policy_engine_mode: any
+      meta_description: kagent ACP sign-in for operator editors and mobile clients.
+
+  # ── 3. Who may sign in ───────────────────────────────────────────────────
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf kagent-acp-app
+      group: !Find [authentik_core.group, [name, authentik Admins]]
+      order: 0
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf kagent-acp-app
+      group: !Find [authentik_core.group, [name, factory-operators]]
+      order: 5
+    attrs:
+      enabled: true
+      negate: false
+      timeout: 30
