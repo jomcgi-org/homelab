@@ -191,24 +191,22 @@ func (e *Engine) authorshipApproval(ctx context.Context, b *Binding, pr github.P
 		return "", err
 	}
 	config, err := e.gh.FileContent(ctx, b.repo(), "renovate.json", base)
-	if err != nil && !errors.Is(err, github.ErrNotFound) {
+	if err != nil {
 		return "", err
 	}
 	renovateEmail := defaultRenovateEmail
-	if err == nil {
-		var cfg struct {
-			GitAuthor string `json:"gitAuthor"`
-		}
-		if err := json.Unmarshal(config, &cfg); err != nil {
+	var cfg struct {
+		GitAuthor string `json:"gitAuthor"`
+	}
+	if err := json.Unmarshal(config, &cfg); err != nil {
+		return "", err
+	}
+	if cfg.GitAuthor != "" {
+		author, err := mail.ParseAddress(cfg.GitAuthor)
+		if err != nil {
 			return "", err
 		}
-		if cfg.GitAuthor != "" {
-			author, err := mail.ParseAddress(cfg.GitAuthor)
-			if err != nil {
-				return "", err
-			}
-			renovateEmail = author.Address
-		}
+		renovateEmail = author.Address
 	}
 	commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, pr.HeadSHA)
 	if err != nil {
