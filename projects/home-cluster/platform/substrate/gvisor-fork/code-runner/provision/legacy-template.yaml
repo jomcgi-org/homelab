@@ -1,0 +1,60 @@
+# template.json is this template as JSON, the copy provision.py compares a stored
+# template to (the container cannot parse YAML). Edit both: provision_test.py
+# fails if they differ.
+# ActorTemplate (protojson ateapi.ActorTemplate) for serving code-runner fork
+# children (HOME-922, HOME-925, HOME-927). factory-run forks one single-use
+# child per call with the caller's verified parent_actor JWT; ateapi synthesizes
+# the child's filtered MCP + Workers AI EgressPolicy dynamically.
+#
+# The egress-mitm.ate.dev trust bundle is projected read-only into the seed's
+# EROFS rootfs by atelet (fork-c75f96feaba2, Gap A) so Node.js trusts the
+# gateway MITM CA for Workers AI HTTPS calls via NODE_EXTRA_CA_CERTS.
+metadata:
+  atespace: code-runner
+  name: code-runner
+workerSelector:
+  matchLabels:
+    workload: code-runner
+containers:
+  - name: code-runner
+    image: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:d5e23a9907e2aa5e959ba8d2e0433ddf76239b7320cc6284833b9f4d4b6f3be5 # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
+    command:
+      - /bin/sh
+      - /runner/start.sh
+    env:
+      - name: NODE_EXTRA_CA_CERTS
+        value: /etc/substrate/ca/egress-mitm.crt
+    volumeMounts:
+      - name: egress-mitm-ca
+        mountPath: /etc/substrate/ca
+    wakeupProbe:
+      httpGet:
+        path: /healthz
+        port: 80
+      timeoutSeconds: 20
+volumes:
+  - name: egress-mitm-ca
+    systemInfo:
+      dataSources:
+        - trustBundle:
+            names:
+              - egress-mitm.ate.dev
+            path: egress-mitm.crt
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED
+forkConfig:
+  mode: FORK_MODE_SEED_AND_FORK
+  seedResources:
+    limits:
+      cpuMillicores: 1000
+      memoryBytes: 805306368
+  singleUse: true
+  maxLifetimeSeconds: 120
+  pidsLimit: 256
+  logBytesLimit: 1048576
+  egress: FORK_EGRESS_GATEWAY

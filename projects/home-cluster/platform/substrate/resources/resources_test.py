@@ -1133,6 +1133,7 @@ _FORK_OBJECTS = {
     ("WorkerPool", _CODE_RUNNER_NS, "code-runner"),
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
+    ("Job", "ate-system", "code-runner-provision-1"),
     ("Job", "ate-system", "code-runner-provision-2"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
@@ -1173,6 +1174,7 @@ def test_gvisor_fork_slice_is_wired() -> None:
     configmaps = {k for k in rendered if k[0] == "ConfigMap"}
     assert {k[2].rsplit("-", 1)[0] for k in configmaps} == {
         "code-runner-provision",
+        "code-runner-provision-v2",
         "gvisor-fork-assets",
         "gvisor-fork-conformance",
         "gvisor-fork-x5",

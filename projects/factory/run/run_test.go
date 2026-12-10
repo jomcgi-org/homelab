@@ -943,6 +943,23 @@ callers:
 	}
 }
 
+func TestLegacyRouterKeepsCallerEndpointURLs(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Endpoints []string `json:"endpoints"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !reflect.DeepEqual(payload.Endpoints, []string{"http://observe", "http://memory"}) {
+			t.Errorf("legacy endpoints %v: %v", payload.Endpoints, err)
+		}
+	}))
+	defer srv.Close()
+	rt := HTTPRouter{LegacyEndpoints: true, baseURL: srv.URL, client: srv.Client(), maxResponse: 64}
+	_, err := rt.Run(context.Background(), "child", RunPayload{Endpoints: []RunEndpoint{{URL: "http://observe", ToolsAllowlist: []string{"metrics", "alerts"}}, {URL: "http://memory"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHTTPRouterBoundsOutputAndMapsErrors(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/run" || r.Method != http.MethodPost {

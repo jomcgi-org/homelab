@@ -98,9 +98,7 @@ func (r *HTTPRouter) Run(ctx context.Context, target string, payload RunPayload)
 	if r.LegacyEndpoints {
 		urls := []string{}
 		for _, ep := range payload.Endpoints {
-			if len(ep.ToolsAllowlist) == 0 {
-				urls = append(urls, ep.URL)
-			}
+			urls = append(urls, ep.URL)
 		}
 		wire = struct {
 			Script    string   `json:"script"`
