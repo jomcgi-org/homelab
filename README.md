@@ -91,8 +91,9 @@ See [docs/security.md](docs/security.md) for the security model,
 | Observability | OpenTelemetry collector to Honeycomb, plus Prometheus, Grafana and Discord alerts |
 | GitOps | ArgoCD; Kargo pipelines come next |
 
-Images are amd64 and non-root, built with apko. `ci` validates locally
-and BuildBuddy runs PR checks remotely.
+The cluster's non-root service images are [built with apko for Linux amd64](bazel/tools/oci/apko_image.bzl#L31-L36).
+The [bootstrap tools image](bazel/tools/image/BUILD#L164-L230) uses rules_oci to publish one OCI index
+for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally and BuildBuddy runs PR checks remotely.
 
 ## Repo layout
 
