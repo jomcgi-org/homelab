@@ -157,11 +157,17 @@ export function JournalPanel({
           <JournalSection title="Received" level={headingLevel}>
             {sections.received.map((entry) => {
               const title = text(entry.body?.title) || "Handout";
+              const recipients = (entry.recipient_labels ?? []).filter(Boolean);
               return (
                 <li key={entry.id}>
                   <Card>
                     <VStack gap={2}>
                       <Heading level={entryLevel}>{title}</Heading>
+                      {recipients.length > 0 && (
+                        <Text type="body" size="sm" color="secondary">
+                          Shown to {recipients.join(", ")}
+                        </Text>
+                      )}
                       <HandoutText
                         markdown={text(entry.body?.markdown)}
                         headingLevel={(entryLevel + 1) as 4 | 5 | 6}
@@ -199,6 +205,7 @@ export function JournalPanel({
           <Rows title="Open threads" level={headingLevel}>
             {sections.open_threads.map((entry) => {
               const action = text(entry.body?.text).trim();
+              const actor = entry.author_label?.trim();
               return (
                 <Item
                   key={entry.id}
@@ -209,6 +216,7 @@ export function JournalPanel({
                       <span className="journal-prose">{action}</span>
                     </Text>
                   }
+                  description={actor || undefined}
                   endContent={source(
                     entry.id,
                     action.split("\n")[0]!.slice(0, 80) || "this action",
@@ -324,6 +332,7 @@ function Roll({
   const body = entry.body ?? {};
   const dice = numbers(body.rolls);
   const kept = numbers(body.kept);
+  const actor = entry.author_label?.trim();
   const detail = [
     dice.length > 0 && `Dice: ${dice.join(", ")}`,
     // Kept repeats the dice unless the formula dropped some.
@@ -340,7 +349,7 @@ function Roll({
       // A string label is cut to one line; a long formula must wrap instead.
       label={
         <Text type="body">
-          {[text(body.label) || "Roll", text(body.formula)]
+          {[actor, text(body.label) || "Roll", text(body.formula)]
             .filter(Boolean)
             .join(" · ")}
         </Text>

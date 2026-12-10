@@ -55,6 +55,7 @@ py_test(
         "browser_lane_test.py",
         "sqlite_fixture.py",
     ],
+    data = ["//projects/grimoire/web/friends:api_schema"],
     deps = [
         ":grimoire",
         "//projects/grimoire/api/auth",

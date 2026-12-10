@@ -84,7 +84,9 @@ export function AddNote({
         />
       ) : (
         <Text type="body" color="secondary">
-          Party notes are shared with the DM and players with a character.
+          {kind === "dm"
+            ? "DM notes are private to the DM. Players never see them."
+            : "Party notes are shared with the DM and players with a character."}
         </Text>
       )}
       <HStack>

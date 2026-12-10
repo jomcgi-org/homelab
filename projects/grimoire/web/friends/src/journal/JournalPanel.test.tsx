@@ -134,6 +134,52 @@ describe("JournalPanel", () => {
     ).toEqual(["I check the cellar door for a draught."]);
   });
 
+  it("displays author_label and recipient_labels on journal entries when present", () => {
+    panel({
+      journal: {
+        received: [
+          {
+            id: journalIds.handout,
+            kind: "handout",
+            recipient_labels: ["Brannoch Stone", "Aria Fenn"],
+            body: { title: "Sealed note", markdown: "Meet at midnight." },
+          },
+        ],
+        rolls: [
+          {
+            id: journalIds.roll,
+            kind: "roll",
+            author_label: "Brannoch Stone",
+            body: {
+              label: "Stealth",
+              formula: "1d20+4",
+              total: 18,
+              rolls: [14],
+              kept: [14],
+            },
+          },
+        ],
+        open_threads: [
+          {
+            id: journalIds.action,
+            kind: "action",
+            author_label: "Aria Fenn",
+            body: { text: "I slip the key from the guard's belt." },
+          },
+        ],
+      },
+    });
+    expect(
+      within(section("Received")).getByText(
+        "Shown to Brannoch Stone, Aria Fenn",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(section("Rolls")).getByText("Brannoch Stone · Stealth · 1d20+4"),
+    ).toBeTruthy();
+    expect(within(section("Open threads")).getByText("Aria Fenn")).toBeTruthy();
+  });
+
   it("renders a received handout as its title and inert markdown", () => {
     panel({
       journal: {

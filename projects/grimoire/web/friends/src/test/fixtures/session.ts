@@ -27,6 +27,8 @@ export const event = (
     audience: "table",
     audience_pc_ids: [],
     author_member_id: null,
+    author_label: null,
+    recipient_labels: [],
     created_at: "2026-11-10T19:05:00Z",
     retracted_at: null,
     ...overrides,
@@ -36,16 +38,19 @@ export const event = (
 export const story: SessionEventView[] = [
   event({
     kind: "narration",
+    author_label: "DM",
     body: { text: "Rain hammers the shutters of the Gilded Eel." },
   }),
   event({
     kind: "action",
     audience: "dm",
     author_member_id: ids.playerMember,
+    author_label: "Brannoch Stone",
     body: { text: "I check the cellar door for a draught." },
   }),
   event({
     kind: "roll",
+    author_label: "Brannoch Stone",
     body: {
       total: 17,
       label: "Perception",
@@ -61,6 +66,17 @@ export const story: SessionEventView[] = [
       round: 1,
       active_index: 0,
       entries: [{ label: "Brannoch Stone" }, { label: "Cellar rats" }],
+    },
+  }),
+  event({
+    kind: "narration",
+    audience: "pcs",
+    audience_pc_ids: [ids.spare],
+    author_label: "DM",
+    recipient_labels: ["Brannoch Stone"],
+    body: {
+      text: "You notice river mud smeared along the cellar hinges.",
+      speaker_key: "narrator",
     },
   }),
 ];

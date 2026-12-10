@@ -27,6 +27,8 @@ export interface LearnedEntry {
 export interface JournalEvent {
   id: string;
   kind?: string;
+  author_label?: string | null;
+  recipient_labels?: string[];
   body?: Record<string, unknown> | null;
 }
 

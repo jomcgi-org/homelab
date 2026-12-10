@@ -74,7 +74,7 @@ describe("Session sections", () => {
       expect(linked?.getAttribute("aria-labelledby")).toBe(tab.id);
     }
 
-    for (const name of ["Shared with you", "Party notes"]) {
+    for (const name of ["DM notes", "Shared with you", "Party notes"]) {
       const tab = within(audiences).getByRole("tab", { name });
       await user.click(tab);
       const panel = within(notes).getByRole("tabpanel", { name });

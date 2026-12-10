@@ -9,6 +9,7 @@ export const noteIds = {
   rumour: "a1000000-0000-4000-8000-000000000002",
   plan: "a1000000-0000-4000-8000-000000000003",
   shared: "a1000000-0000-4000-8000-000000000004",
+  dmSecret: "a1000000-0000-4000-8000-000000000005",
   pinnedEvent: "e0000000-0000-4000-8000-0000000000aa",
   ferryman: "f1000000-0000-4000-8000-000000000001",
 };
@@ -58,8 +59,19 @@ export const playerNotes: Note[] = [
   }),
 ];
 
-/** What the DM sees: character notes shared with them, and party notes. */
+/** What the DM sees: private DM notes, shared character notes, and party notes. */
 export const dmNotes: Note[] = [
+  note({
+    id: noteIds.dmSecret,
+    kind: "dm",
+    title: "Harbourmaster's true allegiance",
+    markdown:
+      "Working with the Grey Hand since autumn. Do not reveal until the cellar is searched.",
+    pinned: true,
+    is_mine: true,
+    can_edit: true,
+    dm_readable: undefined,
+  }),
   note({
     id: noteIds.shared,
     title: "Rumour at the Gilded Eel",
@@ -115,7 +127,8 @@ export function notesBackend(
         title: body.title || (pinnedFrom ? "Session note" : ""),
         markdown: body.markdown ?? "",
         pinned: pinnedFrom ? true : (body.pinned ?? false),
-        dm_readable: body.dm_readable ?? false,
+        dm_readable:
+          body.kind === "character" ? (body.dm_readable ?? false) : undefined,
         links: { entities: [], event_ids: pinnedFrom ? [pinnedFrom] : [] },
       });
       store(call.params.campaign_id!).unshift(row);

@@ -124,23 +124,28 @@ export function Feed({
     const base = KIND_LABEL[event.kind];
     if (event.kind === "narration") {
       const voice = speakerName(body);
-      return voice ? `${base} · ${voice}` : base;
+      const narrator = event.author_label?.trim();
+      const speaker = narrator && narrator !== "DM" ? narrator : base;
+      return voice ? `${speaker} · ${voice}` : speaker;
     }
-    const actor =
-      (event as { author_label?: string | null }).author_label ||
-      author?.character_name;
+    const actor = event.author_label?.trim() || author?.character_name;
     if (actor && (event.kind === "action" || event.kind === "roll"))
       return `${actor} · ${base}`;
     return base;
   };
   const audienceLabel = (event: SessionEvent): string => {
-    if (event.audience === "pcs" && event.audience_pc_ids.length > 0) {
-      const names = event.audience_pc_ids
-        .map(
-          (id) => characters.find((row) => row.id === id)?.character_name ?? "",
-        )
-        .filter(Boolean);
-      if (names.length > 0) return `${names.join(", ")} and DM`;
+    if (event.audience === "pcs") {
+      const recipients = (event.recipient_labels ?? []).filter(Boolean);
+      if (recipients.length > 0) return `${recipients.join(", ")} and DM`;
+      if (event.audience_pc_ids.length > 0) {
+        const names = event.audience_pc_ids
+          .map(
+            (id) =>
+              characters.find((row) => row.id === id)?.character_name ?? "",
+          )
+          .filter(Boolean);
+        if (names.length > 0) return `${names.join(", ")} and DM`;
+      }
     }
     return AUDIENCE_LABEL[event.audience];
   };

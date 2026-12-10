@@ -28,7 +28,7 @@ import { inventoryRoutes } from "./fixtures/inventory";
 import { joinOther } from "./fixtures/join";
 import { journalRoutes } from "./fixtures/journal";
 import { dmEntities, keeperGrant, knowledgeRoutes } from "./fixtures/knowledge";
-import { notesRoutes } from "./fixtures/notes";
+import { notesBackend, notesRoutes } from "./fixtures/notes";
 import { platformOther } from "./fixtures/platform";
 import { prepRoutes, prepView } from "./fixtures/prep";
 import {
@@ -178,8 +178,25 @@ export function createWorld(): Routes {
         })),
     }));
 
+  const actorLabelFor = (campaignId: string): string => {
+    const campaign = lobbyState.campaigns.find((row) => row.id === campaignId);
+    if (!campaign || campaign.role === "dm") return campaign?.dm_name || "DM";
+    return campaign.character_name || "Player";
+  };
+
+  const recipientLabelsFor = (
+    audience: string | undefined,
+    pcIds: string[] | undefined,
+  ): string[] => {
+    if (audience !== "pcs" || !pcIds?.length) return [];
+    return pcIds
+      .map((id) => characters.find((row) => row.id === id)?.character_name)
+      .filter((name): name is string => Boolean(name));
+  };
+
   return {
     ...world,
+    ...notesBackend(),
     "GET /lobby": () => lobbyState,
     "POST /campaigns": (call) => {
       const body = call.body as CampaignCreateRequest;
@@ -316,16 +333,21 @@ export function createWorld(): Routes {
       );
     },
     "POST /campaigns/{campaign_id}/sessions/{session_id}/events": (call) => {
+      const cid = call.params.campaign_id!;
       const sid = call.params.session_id!;
       const body = call.body as SessionEventRequest;
       const list = getEvents(sid);
+      const audience = body.audience ?? "table";
+      const audiencePcIds = body.audience_pc_ids ?? [];
       const next = makeEvent({
-        campaign_id: call.params.campaign_id!,
+        campaign_id: cid,
         session_id: sid,
         seq: (list.at(-1)?.seq ?? 0) + 1,
         kind: body.kind,
-        audience: body.audience ?? "table",
-        audience_pc_ids: body.audience_pc_ids ?? [],
+        audience,
+        audience_pc_ids: audiencePcIds,
+        author_label: actorLabelFor(cid),
+        recipient_labels: recipientLabelsFor(audience, audiencePcIds),
         created_at: new Date().toISOString(),
         body: body.body ?? {},
       });
@@ -333,12 +355,13 @@ export function createWorld(): Routes {
       return next;
     },
     "POST /campaigns/{campaign_id}/sessions/{session_id}/rolls": (call) => {
+      const cid = call.params.campaign_id!;
       const sid = call.params.session_id!;
       const body = call.body as RollRequest;
       const list = getEvents(sid);
       const rolled = evalPreviewRoll(body.formula);
       const next = makeEvent({
-        campaign_id: call.params.campaign_id!,
+        campaign_id: cid,
         session_id: sid,
         seq: (list.at(-1)?.seq ?? 0) + 1,
         kind: "roll",
@@ -348,6 +371,7 @@ export function createWorld(): Routes {
             : body.visibility === "dm"
               ? "dm"
               : "dm",
+        author_label: actorLabelFor(cid),
         created_at: new Date().toISOString(),
         body: { ...rolled, label: body.label ?? "" },
       });
