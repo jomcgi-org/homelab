@@ -289,6 +289,16 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # factory-run's code-mode MCP server, with the actor JWT the gateway
+    # injects (projects/factory/chart, factory-run.yaml, HOME-927).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-run
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grafana

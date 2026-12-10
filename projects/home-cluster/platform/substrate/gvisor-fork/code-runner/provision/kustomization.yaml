@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Serving code-runner provisioning (HOME-922, HOME-925, HOME-927):
+# - code-runner-provision-1 Job + network policies + generated ConfigMap
+# (Namespace/code-runner, OnePasswordItem/factory-workers-ai and the
+# k8s-credential-provider Role/RoleBinding live in projects/factory/chart.)
+resources:
+  - network-policy.yaml
+  - job.yaml
+
+configMapGenerator:
+  - name: code-runner-provision
+    namespace: ate-system
+    files:
+      - provision.py=provision.py
+      - template.yaml=template.yaml
+      - template.json=template.json

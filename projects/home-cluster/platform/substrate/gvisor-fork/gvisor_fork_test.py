@@ -45,8 +45,14 @@ def _docs() -> list[dict]:
     return _kustomize(_HERE)
 
 
-def _one(docs: list[dict], kind: str, name: str) -> dict:
-    (found,) = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
+def _one(docs: list[dict], kind: str, name: str, namespace: str | None = None) -> dict:
+    (found,) = [
+        d
+        for d in docs
+        if d["kind"] == kind
+        and d["metadata"]["name"] == name
+        and (namespace is None or d["metadata"].get("namespace") == namespace)
+    ]
     return found
 
 
@@ -521,9 +527,11 @@ def test_kvm_pool_namespace_allows_only_the_router_and_the_gateway() -> None:
         # The cluster default is baseline; a gVisor worker cannot meet it.
         "pod-security.kubernetes.io/enforce": "privileged",
     }
-    account = _one(docs, "ServiceAccount", "fork-worker")
+    account = _one(docs, "ServiceAccount", "fork-worker", namespace=_NS)
     assert account["automountServiceAccountToken"] is False
-    policy = _one(docs, "CiliumNetworkPolicy", "substrate-workers")["spec"]
+    policy = _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace=_NS)[
+        "spec"
+    ]
     assert policy["endpointSelector"]["matchExpressions"] == [
         {"key": "ate.dev/worker-pool", "operator": "Exists"}
     ]
@@ -621,6 +629,31 @@ def test_conformance_job_reaches_only_the_ate_api_and_the_kube_api() -> None:
     ]
     labels = _conformance_job()["spec"]["template"]["metadata"]["labels"]
     assert labels == {"app": "gvisor-fork-conformance"}
+
+
+def test_code_runner_pool_is_sized_for_seed_and_seven_children() -> None:
+    docs = _docs()
+    ns = "substrate-code-runner"
+    namespace = _one(docs, "Namespace", ns)
+    assert namespace["metadata"]["labels"] == {
+        "factory.jomcgi.dev/substrate-workers": "true",
+        "pod-security.kubernetes.io/enforce": "privileged",
+    }
+    pool = _one(docs, "WorkerPool", "code-runner", ns)
+    assert pool["metadata"]["labels"] == {"workload": "code-runner"}
+    assert pool["spec"]["replicas"] == 1
+    assert pool["spec"]["workerImage"] == _pool()["spec"]["workerImage"]
+    assert pool["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "platform": "kvm", "configRef": {"name": "gvisor-fork"}}
+    ]
+    resources = pool["spec"]["template"]["resources"]
+    assert resources["requests"] == {"cpu": "100m", "memory": "640Mi"}
+    assert resources["limits"] == {"cpu": "9", "memory": "5Gi"}
+    assert int(resources["limits"]["memory"].removesuffix("Gi")) * 1024 >= 768 + 7 * (
+        512 + 16
+    )
+    account = _one(docs, "ServiceAccount", "fork-worker", ns)
+    assert account["automountServiceAccountToken"] is False
 
 
 def test_conformance_job_grants_nothing_new() -> None:
@@ -1211,8 +1244,8 @@ def test_staged_images_name_the_published_fork_digests() -> None:
         + "kubectl-ate:fork-c7f37a993862@sha256:"
         + "7e9c7b9d285a5c3bfd897da797acf88521c526ed478af618d5d8958c3241e7a6",
         "worker": _FORK_IMAGES
-        + "ateworker-gvisor:fork-8aafbf768247@sha256:"
-        + "3a1db9bdf8eb6243be863c362a75e9e09e235f433915f28ce62788c68ddb07e9",
+        + "ateworker-gvisor:fork-c75f96feaba2@sha256:"
+        + "b50b1dbf77ca632296d5c0ac1b116eb3e405d9497f48118d90696b880b15c890",
     }
 
 

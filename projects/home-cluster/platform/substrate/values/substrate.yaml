@@ -59,10 +59,13 @@ atenetRouter:
   # "Decided" 9). egress-scan, which parses untrusted bytes, never held one.
   # ate-client (the fork Jobs, and later the fork runner, HOME-922) is here
   # since 2026-11-28 (Joe, HOME-924). It is already a global owner of the API.
+  # factory-run (projects/factory/run, HOME-927) reaches single-use code-runner
+  # fork children over the router.
   ingressAllowedSPIFFEIDs:
     - spiffe://cluster.local/ns/ate-system/sa/atenet-client
     - spiffe://cluster.local/ns/kagent/sa/kagent-controller
     - spiffe://cluster.local/ns/ate-system/sa/ate-client
+    - spiffe://cluster.local/ns/factory/sa/factory-run
 
 # Which Secrets each atespace may inject at the egress gateway. kagent runs each
 # Agent in the atespace named after its namespace and reads credentials from
@@ -142,6 +145,14 @@ credentialProvider:
     # abliteration.ai key only.
     - atespace: discord-unsafe
       allowedNamespaces: [discord-unsafe]
+      secretSelector:
+        matchLabels:
+          substrate.ate.dev/injectable: "true"
+    # The code-runner fork atespace (gvisor-fork/code-runner/provision):
+    # its Workers AI token for Clef and Clairic calls (HOME-925, HOME-927).
+    # The provider reads the namespace only through the Role on that one Secret.
+    - atespace: code-runner
+      allowedNamespaces: [code-runner]
       secretSelector:
         matchLabels:
           substrate.ate.dev/injectable: "true"
