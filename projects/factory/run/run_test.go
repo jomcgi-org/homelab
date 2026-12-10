@@ -943,20 +943,30 @@ callers:
 	}
 }
 
-func TestLegacyRouterKeepsCallerEndpointURLs(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct {
-			Endpoints []string `json:"endpoints"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !reflect.DeepEqual(payload.Endpoints, []string{"http://observe", "http://memory"}) {
-			t.Errorf("legacy endpoints %v: %v", payload.Endpoints, err)
-		}
-	}))
-	defer srv.Close()
-	rt := HTTPRouter{LegacyEndpoints: true, baseURL: srv.URL, client: srv.Client(), maxResponse: 64}
-	_, err := rt.Run(context.Background(), "child", RunPayload{Endpoints: []RunEndpoint{{URL: "http://observe", ToolsAllowlist: []string{"metrics", "alerts"}}, {URL: "http://memory"}}})
-	if err != nil {
-		t.Fatal(err)
+func TestRouterTemplateSelectsEndpointFormat(t *testing.T) {
+	for _, tc := range []struct{ template, expected string }{
+		{"code-runner", `["http://observe","http://memory"]`},
+		{"code-runner-v2", `[{"url":"http://observe","tools_allowlist":["metrics","alerts"]},{"url":"http://memory"}]`},
+	} {
+		t.Run(tc.template, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Endpoints json.RawMessage `json:"endpoints"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || string(payload.Endpoints) != tc.expected {
+					t.Errorf("endpoints %s, want %s (decode error %v)", payload.Endpoints, tc.expected, err)
+				}
+			}))
+			defer srv.Close()
+			router, err := NewHTTPRouter(srv.URL, tc.template, srv.Client().Transport.(*http.Transport).TLSClientConfig, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = router.Run(context.Background(), "child", RunPayload{Endpoints: []RunEndpoint{{URL: "http://observe", ToolsAllowlist: []string{"metrics", "alerts"}}, {URL: "http://memory"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
