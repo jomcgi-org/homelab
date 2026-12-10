@@ -355,7 +355,17 @@ func TestWriterModelReplay(t *testing.T) {
 				t.Fatalf("executions = %d, sends = %d; want %d and %d", got, sends, tr.executions, tr.sends)
 			}
 			if tr.recorded {
-				// Both wire observations agree with each other but disagree with storage.
+				// Change only the context on both sends, preserving the recorded payload.
+				original := v.kg.Sends()
+				for i := range v.kg.sends {
+					v.kg.sends[i].msg.ContextID = "wrong context"
+				}
+				if err := v.writerInvariants(); err == nil || !strings.HasPrefix(err.Error(), "RetransmitSameBytes:") {
+					t.Fatalf("identical wrong contexts: %v, want RetransmitSameBytes", err)
+				}
+
+				// Restore the contexts before testing the payload independently.
+				copy(v.kg.sends, original)
 				for i := range v.kg.sends {
 					v.kg.sends[i].msg.Parts = []kagent.Part{{Text: "wrong payload"}}
 				}
