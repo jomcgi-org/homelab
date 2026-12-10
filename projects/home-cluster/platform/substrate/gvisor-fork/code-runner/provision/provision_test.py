@@ -223,12 +223,15 @@ def test_template_checks_pass_and_catch_edits() -> None:
 # --- Job & NetworkPolicy ----------------------------------------------------
 
 
-def test_job_is_locked_down_and_uses_fork_cli() -> None:
-    docs = _docs()
-    job = _one("Job", _PROVISION_JOB)
+@pytest.mark.parametrize(
+    ("job_name", "wave", "prefix"),
+    [("code-runner-provision-1", "2", "legacy-"), (_PROVISION_JOB, "3", "")],
+)
+def test_job_is_locked_down_and_uses_fork_cli(job_name, wave, prefix) -> None:
+    job = _one("Job", job_name)
     assert job["metadata"]["namespace"] == "ate-system"
     annotations = job["metadata"]["annotations"]
-    assert annotations["argocd.argoproj.io/sync-wave"] == "2"
+    assert annotations["argocd.argoproj.io/sync-wave"] == wave
     assert annotations["argocd.argoproj.io/ignore-healthcheck"] == "true"
     assert job["spec"]["suspend"] is False
     assert job["spec"]["backoffLimit"] == 0
@@ -249,8 +252,8 @@ def test_job_is_locked_down_and_uses_fork_cli() -> None:
     assert token_src["serviceAccountToken"]["audience"] == "api.ate-system.svc"
     config = _one("ConfigMap", volumes["config"]["configMap"]["name"])
     assert set(config["data"]) == {"provision.py", "template.yaml", "template.json"}
-    assert config["data"]["template.yaml"] == _TEMPLATE
-    assert config["data"]["template.json"] == _TEMPLATE_JSON
+    for name, content in config["data"].items():
+        assert content == (_HERE / f"{prefix}{name}").read_text()
 
 
 def test_network_policies_restrict_job_to_kube_6443_and_ate_api_443() -> None:
