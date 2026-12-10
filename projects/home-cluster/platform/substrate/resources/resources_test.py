@@ -98,7 +98,11 @@ _AGENT_NODES = {
 def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     docs = _docs()
     pools = [d for d in docs if d["kind"] == "WorkerPool"]
-    assert {p["metadata"]["name"] for p in pools} >= {"microvm-spike", "gvisor-fork"}
+    assert {p["metadata"]["name"] for p in pools} >= {
+        "microvm-spike",
+        "gvisor-fork",
+        "code-runner-conformance",
+    }
     for pool in pools:
         assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
     # The control plane of Substrate stays on any node. So does the atelet:
@@ -1099,6 +1103,11 @@ def test_spike_script_logs_a_long_golden_error_in_full(
 
 
 _FORK_NS = "substrate-gvisor-fork"
+_CODE_RUNNER_CONFORMANCE_NS = "substrate-code-runner-conformance"
+_CODE_RUNNER_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
+    "gvisor-fork/code-runner"
+)
 # Every object ../gvisor-fork renders (step 5 of the enable steps). A new object
 # there changes the cluster, so it must be listed here in the same change.
 _FORK_OBJECTS = {
@@ -1109,12 +1118,17 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "gvisor-fork-x5"),
     ("Job", "ate-system", "gvisor-fork-x5-6"),
     ("CiliumNetworkPolicy", _FORK_NS, "substrate-workers"),
+    ("CiliumNetworkPolicy", _CODE_RUNNER_CONFORMANCE_NS, "substrate-workers"),
+    ("Job", "ate-system", "code-runner-conformance-1"),
     ("Job", "ate-system", "gvisor-fork-assets-init"),
     ("Job", "ate-system", "gvisor-fork-conformance-7"),
     ("Namespace", None, _FORK_NS),
+    ("Namespace", None, _CODE_RUNNER_CONFORMANCE_NS),
     ("SandboxConfig", None, "gvisor-fork"),
     ("ServiceAccount", _FORK_NS, "fork-worker"),
+    ("ServiceAccount", _CODE_RUNNER_CONFORMANCE_NS, "fork-worker"),
     ("WorkerPool", _FORK_NS, "gvisor-fork"),
+    ("WorkerPool", _CODE_RUNNER_CONFORMANCE_NS, "code-runner-conformance"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1150,9 +1164,10 @@ def test_gvisor_fork_slice_is_wired() -> None:
     ).stdout
     rendered = {key(d) for d in yaml.safe_load_all(slice_docs) if d}
     assert rendered <= {key(d) for d in docs}
-    # The three generated ConfigMaps carry a content hash in their names.
+    # The four generated ConfigMaps carry a content hash in their names.
     configmaps = {k for k in rendered if k[0] == "ConfigMap"}
     assert {k[2].rsplit("-", 1)[0] for k in configmaps} == {
+        "code-runner-conformance",
         "gvisor-fork-assets",
         "gvisor-fork-conformance",
         "gvisor-fork-x5",
@@ -1198,15 +1213,30 @@ def test_gvisor_fork_slice_is_wired() -> None:
     ]
     assert config_volume["configMap"]["name"] == conformance_map
     assert conformance_map == "gvisor-fork-conformance-khtmk9cc87"
+    code_runner_pool = _one(docs, "WorkerPool", "code-runner-conformance")
+    assert code_runner_pool["spec"]["replicas"] == 1
+    code_runner_job = _one(docs, "Job", "code-runner-conformance-1")
+    assert code_runner_job["spec"]["suspend"] is False
+    (code_runner_map,) = [
+        k[2] for k in configmaps if k[2].startswith("code-runner-conformance-")
+    ]
+    (code_runner_vol,) = [
+        v
+        for v in code_runner_job["spec"]["template"]["spec"]["volumes"]
+        if v["name"] == "config"
+    ]
+    assert code_runner_vol["configMap"]["name"] == code_runner_map
+    assert code_runner_map == "code-runner-conformance-282tgbmfh7"
     assert not [
         d for d in docs if d["metadata"]["name"].startswith("gvisor-fork-latency")
     ]
-    # The namespace is kept when the Application goes, like every Namespace.
-    namespace = _one(docs, "Namespace", _FORK_NS)
-    assert (
-        "Prune=false"
-        in namespace["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
-    )
+    # Every fork Namespace is kept when the Application goes, like every Namespace.
+    for ns_name in (_FORK_NS, _CODE_RUNNER_CONFORMANCE_NS):
+        namespace = _one(docs, "Namespace", ns_name)
+        assert (
+            "Prune=false"
+            in namespace["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+        )
     # The asset Job is a Sync hook, so Argo runs it on the first sync and holds
     # that sync until its pod is scheduled: keep its pod request small
     # (the nodes are request-tight; node-2 had 1981Mi left on 2026-11-23).
@@ -1222,6 +1252,19 @@ def test_gvisor_fork_slice_is_wired() -> None:
         for c in pod["containers"]
     )
     assert max(init, main) <= 256
+
+
+def test_code_runner_conformance_image_follows_the_build() -> None:
+    docs = _docs()
+    job = _one(docs, "Job", "code-runner-conformance-1")
+    (volume,) = [
+        v for v in job["spec"]["template"]["spec"]["volumes"] if v["name"] == "config"
+    ]
+    config = _one(docs, "ConfigMap", volume["configMap"]["name"])
+    template = yaml.safe_load(config["data"]["template.yaml"])
+    (container,) = template["containers"]
+    digest = Path(os.environ["CODE_RUNNER_DIGEST"]).read_text().strip()
+    assert container["image"] == f"{_CODE_RUNNER_IMAGE}@{digest}"
 
 
 def test_engine_provisioning_is_not_wired() -> None:
@@ -1321,7 +1364,7 @@ def test_fork_seed_gate_is_on() -> None:
         "ate-controller": expected,
         "atelet": expected,
     }
-    # Only the gvisor-fork pool can hold a seed: no other pool runs on the KVM
+    # Only the KVM fork pools can hold a seed: no other pool runs on the KVM
     # platform.
     kvm_pools = [
         d["metadata"]["name"]
@@ -1329,7 +1372,7 @@ def test_fork_seed_gate_is_on() -> None:
         if d["kind"] == "WorkerPool"
         and any(c.get("platform") == "kvm" for c in d["spec"]["sandboxClasses"])
     ]
-    assert kvm_pools == ["gvisor-fork"]
+    assert set(kvm_pools) == {"gvisor-fork", "code-runner-conformance"}
     # ForkSeed is nowhere else: no other container argument or variable of a
     # rendered workload names it.
     for doc in _docs():
@@ -1351,8 +1394,12 @@ def test_fork_seed_gate_is_on() -> None:
     # in the factory chart) runs an upstream v1.0.1 worker, which
     # does not know ForkSeed. Its --preview must stay as it is with the gate
     # off, which only the build above guarantees.
+    kvm_pool_names = set(kvm_pools)
     for doc in _docs():
-        if doc["kind"] == "WorkerPool" and doc["metadata"]["name"] != "gvisor-fork":
+        if (
+            doc["kind"] == "WorkerPool"
+            and doc["metadata"]["name"] not in kvm_pool_names
+        ):
             image = doc["spec"]["workerImage"]
             assert image.startswith("ghcr.io/kagent-dev/substrate/ateworker-"), image
             assert ":v1.0.1@sha256:" in image, image
@@ -1425,22 +1472,26 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
             "atelet/atelet",
         )
     }
-    refs["workerpool/gvisor-fork"] = _one(docs, "WorkerPool", "gvisor-fork")["spec"][
-        "workerImage"
-    ]
+    for pool_name in ("gvisor-fork", "code-runner-conformance"):
+        refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
+            "workerImage"
+        ]
     tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
     assert set(tags.values()) == {_FORK_TAG}, tags
-    # The conformance Job ran once and is complete. A Job's pod template cannot
-    # change, so its CLI keeps the build it ran with. 8aafbf768247 changes no
+    # The conformance Jobs use the pinned CLI build. 8aafbf768247 changes no
     # API the CLI calls.
-    job = _one(docs, "Job", "gvisor-fork-conformance-7")
-    (cli,) = [
-        v["image"]["reference"]
-        for v in job["spec"]["template"]["spec"]["volumes"]
-        if v["name"] == "cli"
-    ]
-    assert cli.split("@")[0].rsplit(":", 1)[1] == _CONFORMANCE_CLI_TAG, cli
-    refs["conformance/cli"] = cli
+    for job_name in ("gvisor-fork-conformance-7", "code-runner-conformance-1"):
+        job = _one(docs, "Job", job_name)
+        (cli,) = [
+            v["image"]["reference"]
+            for v in job["spec"]["template"]["spec"]["volumes"]
+            if v["name"] == "cli"
+        ]
+        assert cli.split("@")[0].rsplit(":", 1)[1] == _CONFORMANCE_CLI_TAG, (
+            job_name,
+            cli,
+        )
+        refs[f"{job_name}/cli"] = cli
     for key, ref in refs.items():
         assert ref.startswith(_FORK_IMAGES), key
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), key

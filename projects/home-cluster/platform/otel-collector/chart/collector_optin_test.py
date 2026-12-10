@@ -603,7 +603,11 @@ def test_factory_renders_gateway():
 # WorkerPools that the platform declares outside the factory chart
 # (projects/home-cluster/platform/substrate). The factory render cannot find
 # them, so the test names them.
-PLATFORM_WORKER_NAMESPACES = {"substrate-gvisor-fork", "substrate-microvm-spike"}
+PLATFORM_WORKER_NAMESPACES = {
+    "substrate-gvisor-fork",
+    "substrate-code-runner-conformance",
+    "substrate-microvm-spike",
+}
 
 
 def _unstamped_tag_pins(chart: Path) -> list[str]:
@@ -749,6 +753,7 @@ def test_factory_node_agent_pipelines():
             "factory-fable",
             "factory-arbiter",
             "substrate-gvisor-fork",
+            "substrate-code-runner-conformance",
             "substrate-microvm-spike",
             "factory-discord-agent",
             "factory-discord",
