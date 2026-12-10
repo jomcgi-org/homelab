@@ -490,4 +490,57 @@ describe("Session", () => {
     expect(within(feed).getByText("Aria Fenn · Player action")).toBeTruthy();
     expect(within(feed).getByText("Aria Fenn · Dice roll")).toBeTruthy();
   });
+
+  it("hides opaque speaker refs and unresolved NPC UUIDs while keeping voice names and free-text labels", async () => {
+    const npcId = "f1000000-0000-4000-8000-000000000099";
+    const missingNpcId = "f1000000-0000-4000-8000-000000000088";
+    openApp(
+      {
+        ...dm,
+        "GET /campaigns/{campaign_id}/voices": [
+          {
+            speaker_key: npcId,
+            speaker_name: "Old Tolliver",
+            updated_at: "2026-11-10T19:00:00Z",
+          },
+        ],
+        "GET /campaigns/{campaign_id}/sessions/{session_id}/events": [
+          event({
+            kind: "narration",
+            body: {
+              text: "Opaque player voice ref.",
+              speaker_key: "ref:0123456789abcdef0123",
+            },
+          }),
+          event({
+            kind: "narration",
+            body: {
+              text: "Deleted NPC preset.",
+              speaker_key: missingNpcId,
+            },
+          }),
+          event({
+            kind: "narration",
+            body: {
+              text: "Named NPC preset.",
+              speaker_key: npcId,
+            },
+          }),
+          event({
+            kind: "narration",
+            body: {
+              text: "Free-text label.",
+              speaker_key: "Innkeeper",
+            },
+          }),
+        ],
+      },
+      `${path}#event-%E0%A4%A`,
+    );
+    const feed = await screen.findByRole("list", { name: "Session feed" });
+    expect(within(feed).getByText("The DM · Old Tolliver")).toBeTruthy();
+    expect(within(feed).getByText("The DM · Innkeeper")).toBeTruthy();
+    expect(feed.textContent).not.toContain("ref:0123456789abcdef0123");
+    expect(feed.textContent).not.toContain(missingNpcId);
+  });
 });

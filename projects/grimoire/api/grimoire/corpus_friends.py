@@ -280,7 +280,7 @@ def _entity_or_404(session: Session, entity_id: str) -> dict[str, Any]:
     return entity
 
 
-_ENTITY_KEYS = frozenset(CorpusEntity.model_fields) | {
+_ENTITY_KEYS = (frozenset(CorpusEntity.model_fields) - {"details"}) | {
     "is_global",
     "created_at",
     "text_withheld",
@@ -294,7 +294,8 @@ def get_entity(
     """One shared entity with every typed detail, prose included."""
     entity = _entity_or_404(session, entity_id)
     details = {k: v for k, v in entity.items() if k not in _ENTITY_KEYS}
-    return CorpusEntity(**entity, details=details)
+    base = {k: v for k, v in entity.items() if k != "details"}
+    return CorpusEntity(**base, details=details)
 
 
 @router.get("/entities/{entity_id}/mentions")

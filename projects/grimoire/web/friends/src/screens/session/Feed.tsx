@@ -6,6 +6,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import { Timestamp } from "@astryxdesign/core/Timestamp";
 import type { SessionEvent } from "../../api/session";
+import { isEntityId } from "../../api/knowledge";
 import { paths } from "../../app/paths";
 import { HandoutCard } from "../../handouts/HandoutCard";
 import type { InventoryPrefill } from "../../inventory/InventoryPanel";
@@ -114,7 +115,10 @@ export function Feed({
     const key = body.speaker_key?.trim();
     if (!key || key === "narrator") return null;
     const preset = voices.find((voice) => voice.speaker_key === key);
-    return (preset && "speaker_name" in preset && preset.speaker_name) || key;
+    if (preset && "speaker_name" in preset && preset.speaker_name)
+      return preset.speaker_name;
+    if (key.startsWith("ref:") || isEntityId(key)) return null;
+    return key;
   };
   const headerLabel = (
     event: SessionEvent,
