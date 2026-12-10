@@ -30,6 +30,14 @@ js_binary(
     entry_point = "server.mjs",
 )
 
+js_binary(
+    name = "test_run",
+    testonly = True,
+    data = [":runtime"],
+    entry_point = "test_run.mjs",
+    visibility = ["//projects/factory/run:__pkg__"],
+)
+
 js_test(
     name = "runner_test",
     data = [":runtime"],

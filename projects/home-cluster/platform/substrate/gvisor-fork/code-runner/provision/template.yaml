@@ -11,7 +11,7 @@
 # gateway MITM CA for Workers AI HTTPS calls via NODE_EXTRA_CA_CERTS.
 metadata:
   atespace: code-runner
-  name: code-runner
+  name: code-runner-v2
 workerSelector:
   matchLabels:
     workload: code-runner

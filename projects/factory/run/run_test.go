@@ -15,6 +15,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -498,27 +501,29 @@ func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 	ateSrv := &fakeControlServer{}
 	actorAPI := startFakeATEAPI(t, ateSrv)
 
-	router := &fakeRouter{
-		fn: func(_ context.Context, target string, payload RunPayload) (string, error) {
-			if !strings.HasPrefix(target, "code-runner/fr-pod1-") {
-				t.Errorf("unexpected target actor: %q", target)
-			}
-			if len(payload.Endpoints) != 2 || strings.Join(payload.Endpoints[0].ToolsAllowlist, ",") != "alerts,metrics" {
-				t.Errorf("expected 2 endpoints, got %v", payload.Endpoints)
-			}
-			return "alerts:0 metrics:42\n", nil
-		},
-	}
-
-	cat := &Catalog{Callers: map[string]*CallerPolicy{
-		"factory-r-homelab": {
-			WorkersAI: true,
-			Endpoints: []Endpoint{
-				{Name: "observe", URL: "http://127.0.0.1:18080/mcp", ToolsAllowlist: []string{"alerts", "metrics"}},
-				{Name: "memory", URL: "http://127.0.0.1:18081/mcp"},
-			},
-		},
+	upstream := newFakeMCPServer(t, []ToolDescriptor{
+		{Name: "alerts", InputSchema: RawJSON(`{"type":"object"}`)},
+		{Name: "metrics", InputSchema: RawJSON(`{"type":"object"}`)},
+		{Name: "excluded", InputSchema: RawJSON(`{"type":"object"}`)},
+	}, false, nil)
+	router := &fakeRouter{fn: func(ctx context.Context, target string, payload RunPayload) (string, error) {
+		if !strings.HasPrefix(target, "code-runner/fr-pod1-") {
+			t.Fatalf("unexpected child target %q", target)
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return "", err
+		}
+		bin := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("RUNNER_BIN"))
+		cmd := exec.CommandContext(ctx, bin)
+		cmd.Dir = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"))
+		cmd.Env = append(os.Environ(), "BAZEL_BINDIR=.")
+		cmd.Stdin = bytes.NewReader(body)
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
+		return string(out), err
 	}}
+	cat := &Catalog{Callers: map[string]*CallerPolicy{"factory-r-homelab": {Endpoints: []Endpoint{{Name: "observe", URL: upstream.server.URL, ToolsAllowlist: []string{"alerts", "metrics"}}}}}}
 	if err := cat.Validate(); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
@@ -538,7 +543,7 @@ func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 	}
 
 	rawJWT := iss.actorToken(t, "factory-r-homelab", "session-coder-9", "factory-run")
-	script := `const [a, b] = await Promise.all([codemode.alerts({}), codemode.metrics({query: "up"})]); print("alerts:0 metrics:42");`
+	script := `const [a, b] = await Promise.all([codemode.alerts({}), codemode.metrics({query: "up"})]); print(a.content[0].text, b.content[0].text); try { await codemode.excluded({}); } catch { print("refused"); }`
 	rec := postMCP(t, h, rawJWT, map[string]any{
 		"jsonrpc": "2.0", "id": 10, "method": "tools/call",
 		"params": map[string]any{"name": "run", "arguments": map[string]any{"script": script}},
@@ -547,7 +552,7 @@ func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 	if isErr {
 		t.Fatalf("run returned error: %s", text)
 	}
-	if text != "alerts:0 metrics:42\n" {
+	if text != "result:alerts result:metrics\nrefused\n" || len(upstream.calledTools()) != 2 {
 		t.Fatalf("unexpected output: %q", text)
 	}
 

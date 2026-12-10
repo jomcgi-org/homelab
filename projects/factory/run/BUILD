@@ -36,7 +36,9 @@ go_library(
 go_test(
     name = "run_test",
     srcs = ["run_test.go"],
+    data = ["//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:test_run"],
     embed = [":run"],
+    env = {"RUNNER_BIN": "$(rootpath //projects/home-cluster/platform/substrate/gvisor-fork/code-runner:test_run)"},
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/run/ateapi",
