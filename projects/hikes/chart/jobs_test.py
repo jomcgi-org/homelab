@@ -5,8 +5,8 @@ import subprocess
 import yaml
 
 
-def render(*values):
-    args = []
+def render(*values, values_file=None):
+    args = ["--values", str(values_file)] if values_file else []
     for value in ("image.digest=sha256:" + "a" * 64, *values):
         args += ["--set", value]
     result = subprocess.check_output(
@@ -163,8 +163,12 @@ def test_bootstrap_seeds_before_the_writers():
     }
 
 
-def test_suspension_removes_the_bootstrap():
-    result, documents = render("suspendWriters=true")
+def test_retention_rollout_pauses_deployed_publishers(tmp_path):
+    application = Path(__file__).parents[1] / "deploy" / "application.yaml"
+    source = yaml.safe_load(application.read_text())["spec"]["source"]
+    values_file = tmp_path / "values.yaml"
+    values_file.write_text(yaml.safe_dump(source["helm"]["valuesObject"]))
+    result, documents = render(values_file=values_file)
     crons = [d for d in documents if d["kind"] == "CronJob"]
     assert len(crons) == 3 and all(d["spec"]["suspend"] for d in crons)
     assert not [d for d in documents if d["kind"] == "Job"]
