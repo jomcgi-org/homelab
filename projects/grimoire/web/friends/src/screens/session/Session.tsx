@@ -73,8 +73,14 @@ type TabName = "story" | "notes" | "inventory" | "journal";
 
 const signed = (value: number) => (value >= 0 ? `+${value}` : String(value));
 
-const eventIdFromHash = (hash: string) =>
-  hash.startsWith("#event-") ? decodeURIComponent(hash.slice(7)) : null;
+const eventIdFromHash = (hash: string): string | null => {
+  if (!hash.startsWith("#event-")) return null;
+  try {
+    return decodeURIComponent(hash.slice(7));
+  } catch {
+    return null;
+  }
+};
 
 /** The live table for one campaign: the story feed and everything around it. */
 export function Session() {

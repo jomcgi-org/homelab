@@ -237,7 +237,11 @@ def test_corpus_entity_returns_generic_detail_for_mechanics_types(client, sessio
             entity_type="condition",
             name="Grappled",
             is_global=True,
-            detail={"effects": ["Speed becomes 0"], "summary": "Held in place."},
+            detail={
+                "effects": ["Speed becomes 0"],
+                "summary": "Held in place.",
+                "details": "Ends if the grappler is incapacitated.",
+            },
         )
     )
     session.commit()
@@ -246,3 +250,4 @@ def test_corpus_entity_returns_generic_detail_for_mechanics_types(client, sessio
     body = response.json()
     assert body["details"]["effects"] == ["Speed becomes 0"]
     assert body["details"]["summary"] == "Held in place."
+    assert body["details"]["details"] == "Ends if the grappler is incapacitated."
