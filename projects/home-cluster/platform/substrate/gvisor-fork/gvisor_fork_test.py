@@ -45,14 +45,8 @@ def _docs() -> list[dict]:
     return _kustomize(_HERE)
 
 
-def _one(docs: list[dict], kind: str, name: str, namespace: str | None = None) -> dict:
-    (found,) = [
-        d
-        for d in docs
-        if d["kind"] == kind
-        and d["metadata"]["name"] == name
-        and (namespace is None or d["metadata"].get("namespace") == namespace)
-    ]
+def _one(docs: list[dict], kind: str, name: str) -> dict:
+    (found,) = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
     return found
 
 
@@ -527,11 +521,9 @@ def test_kvm_pool_namespace_allows_only_the_router_and_the_gateway() -> None:
         # The cluster default is baseline; a gVisor worker cannot meet it.
         "pod-security.kubernetes.io/enforce": "privileged",
     }
-    account = _one(docs, "ServiceAccount", "fork-worker", namespace=_NS)
+    account = _one(docs, "ServiceAccount", "fork-worker")
     assert account["automountServiceAccountToken"] is False
-    policy = _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace=_NS)[
-        "spec"
-    ]
+    policy = _one(docs, "CiliumNetworkPolicy", "substrate-workers")["spec"]
     assert policy["endpointSelector"]["matchExpressions"] == [
         {"key": "ate.dev/worker-pool", "operator": "Exists"}
     ]
@@ -561,121 +553,10 @@ def test_kvm_pool_namespace_allows_only_the_router_and_the_gateway() -> None:
 
 _CONFORMANCE = _HERE / "conformance" / "conformance.py"
 _TEMPLATE = _HERE / "conformance" / "template.yaml"
-_CODE_RUNNER_TEMPLATE = _HERE / "conformance" / "code-runner-template.yaml"
-_CODE_RUNNER_CONFORMANCE_NS = "substrate-code-runner-conformance"
 
 
 def _conformance_job() -> dict:
     return _one(_docs(), "Job", "gvisor-fork-conformance-7")
-
-
-def _code_runner_conformance_pool() -> dict:
-    return _one(_docs(), "WorkerPool", "code-runner-conformance")
-
-
-def _code_runner_conformance_job() -> dict:
-    return _one(_docs(), "Job", "code-runner-conformance-1")
-
-
-def test_code_runner_conformance_pool_is_sized_for_seed_and_4_children() -> None:
-    docs = _docs()
-    namespace = _one(docs, "Namespace", _CODE_RUNNER_CONFORMANCE_NS)
-    assert namespace["metadata"]["labels"] == {
-        "factory.jomcgi.dev/substrate-workers": "true",
-        "pod-security.kubernetes.io/enforce": "privileged",
-    }
-    account = _one(
-        docs, "ServiceAccount", "fork-worker", namespace=_CODE_RUNNER_CONFORMANCE_NS
-    )
-    assert account["automountServiceAccountToken"] is False
-    policy = _one(
-        docs,
-        "CiliumNetworkPolicy",
-        "substrate-workers",
-        namespace=_CODE_RUNNER_CONFORMANCE_NS,
-    )["spec"]
-    assert (
-        policy
-        == _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace=_NS)["spec"]
-    )
-    pool = _code_runner_conformance_pool()
-    assert pool["metadata"]["namespace"] == _CODE_RUNNER_CONFORMANCE_NS
-    assert pool["metadata"]["labels"] == {"workload": "code-runner-conformance"}
-    assert pool["spec"]["replicas"] == 1
-    assert pool["spec"]["workerImage"] == _pool()["spec"]["workerImage"]
-    assert pool["spec"]["sandboxClasses"] == [
-        {"name": "gvisor", "platform": "kvm", "configRef": {"name": "gvisor-fork"}}
-    ]
-    template = pool["spec"]["template"]
-    assert set(template) == {"serviceAccountName", "nodeAffinity", "resources"}
-    assert template["serviceAccountName"] == "fork-worker"
-    assert template["nodeAffinity"] == _pool()["spec"]["template"]["nodeAffinity"]
-    resources = template["resources"]
-    assert resources["requests"] == {"cpu": "100m", "memory": "640Mi"}
-    assert resources["limits"] == {"cpu": "5", "memory": "4Gi"}
-    cpu_m = int(resources["limits"]["cpu"]) * 1000
-    mem_mi = int(resources["limits"]["memory"].removesuffix("Gi")) * 1024
-    # Seed (1000m, 768 MiB) + 4 children (1000m, 512 MiB + 16 MiB overhead each).
-    assert cpu_m >= 1000 + 4 * 1000
-    assert mem_mi >= 768 + 4 * (512 + 16)
-    assert "ate.dev/kvm" not in resources["limits"]
-
-
-def test_code_runner_conformance_job_reuses_conformance_identity_and_mounts_template() -> (
-    None
-):
-    docs = _docs()
-    job = _code_runner_conformance_job()
-    assert job["metadata"]["namespace"] == "ate-system"
-    annotations = job["metadata"]["annotations"]
-    assert annotations["argocd.argoproj.io/sync-wave"] == "2"
-    assert annotations["argocd.argoproj.io/ignore-healthcheck"] == "true"
-    assert job["spec"]["suspend"] is False
-    assert job["spec"]["backoffLimit"] == 0
-    assert job["spec"]["activeDeadlineSeconds"] <= 3600
-    assert job["spec"]["template"]["metadata"]["labels"] == {
-        "app": "gvisor-fork-conformance"
-    }
-    pod = job["spec"]["template"]["spec"]
-    assert pod["serviceAccountName"] == "ate-client"
-    assert pod["restartPolicy"] == "Never"
-    assert pod["terminationGracePeriodSeconds"] >= 240
-    assert pod["securityContext"]["runAsNonRoot"] is True
-    assert pod["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
-    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
-    (container,) = pod["containers"]
-    assert "@sha256:" in container["image"]
-    assert not [e for e in container["env"] if "valueFrom" in e]
-    env = {e["name"]: e["value"] for e in container["env"]}
-    assert env["FORKS"] == "4"
-    assert env["POOL"] == "code-runner-conformance"
-    assert env["TEMPLATE"] == "code-runner"
-    assert env["ATESPACE"] == "code-runner-conformance"
-    assert env["OTHER_ATESPACE"] == "code-runner-conformance-other"
-    (volume,) = [v for v in pod["volumes"] if v["name"] == "config"]
-    config = _one(docs, "ConfigMap", volume["configMap"]["name"])
-    assert config["data"] == {
-        "conformance.py": _CONFORMANCE.read_text(),
-        "template.yaml": _CODE_RUNNER_TEMPLATE.read_text(),
-    }
-    (cli,) = [v for v in pod["volumes"] if v["name"] == "cli"]
-    (base_cli,) = [
-        v
-        for v in _conformance_job()["spec"]["template"]["spec"]["volumes"]
-        if v["name"] == "cli"
-    ]
-    assert cli["image"]["reference"] == base_cli["image"]["reference"]
-
-
-def test_code_runner_conformance_template_matches_template_in_source() -> None:
-    pinned = yaml.safe_load(_CODE_RUNNER_TEMPLATE.read_text())
-    (container,) = pinned["containers"]
-    source = (_HERE / "code-runner/template.yaml.in").read_text()
-    rendered = yaml.safe_load(source.replace("IMAGE_REF", container["image"]))
-    assert pinned == rendered
-    assert pinned["workerSelector"] == {
-        "matchLabels": _code_runner_conformance_pool()["metadata"]["labels"]
-    }
 
 
 def test_conformance_job_runs_once_as_ate_client() -> None:
@@ -963,10 +844,7 @@ def _conformance_module():
     return module
 
 
-@pytest.mark.parametrize(
-    "path",
-    [_TEMPLATE, _CODE_RUNNER_TEMPLATE, _HERE / "latency" / "template.yaml"],
-)
+@pytest.mark.parametrize("path", [_TEMPLATE, _HERE / "latency" / "template.yaml"])
 def test_fork_templates_satisfy_every_api_fork_rule(path: Path) -> None:
     assert _fork_template_errors(yaml.safe_load(path.read_text())) == []
 
