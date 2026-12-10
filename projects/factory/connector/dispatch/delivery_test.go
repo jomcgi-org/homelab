@@ -6252,6 +6252,15 @@ func TestScopedUnknownMergeabilityRetry(t *testing.T) {
 	}
 }
 
+func (g *fakeGitHub) passingMergePreview() {
+	const base = "base-1"
+	const preview = "preview"
+	g.mainMoves(1, base)
+	g.branches["factory/HL-7"].comparedBase = base
+	g.byNumber(1).previewSHA = preview
+	g.status(preview, "pr-checks", "ci-bot", "success")
+}
+
 func TestStaleBaseCheckFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name                                   string
@@ -6274,10 +6283,7 @@ func TestStaleBaseCheckFailure(t *testing.T) {
 				v.cfg.Bindings[0].Review.MaxReviewRounds = 0
 			}
 			v.gh.branches["factory/HL-7"].behind = tc.behind
-			v.gh.mainMoves(1, "base-1")
-			v.gh.branches["factory/HL-7"].comparedBase = "base-1"
-			v.gh.byNumber(1).previewSHA = "preview"
-			v.gh.status("preview", "pr-checks", "ci-bot", "success")
+			v.gh.passingMergePreview()
 			switch tc.name {
 			case "base moved":
 				v.gh.branches["factory/HL-7"].comparedBase = "base-2"
@@ -6349,10 +6355,7 @@ func TestParkedRebaseResumesAfterConfirmedPushRecovery(t *testing.T) {
 	v.cfg.Bindings[0].Review.IdleRetry = true
 	v.delivered()
 	v.gh.branches["factory/HL-7"].behind = 1
-	v.gh.mainMoves(1, "base-1")
-	v.gh.branches["factory/HL-7"].comparedBase = "base-1"
-	v.gh.byNumber(1).previewSHA = "preview"
-	v.gh.status("preview", "pr-checks", "ci-bot", "success")
+	v.gh.passingMergePreview()
 	v.gh.check("sha-1", "test", 100, "success")
 	v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
 	v.poll()
@@ -6395,10 +6398,7 @@ func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
 			v.cfg.Bindings[0].Review.IdleRetry = retries > 0
 			v.delivered()
 			v.gh.branches["factory/HL-7"].behind = 1
-			v.gh.mainMoves(1, "base-1")
-			v.gh.branches["factory/HL-7"].comparedBase = "base-1"
-			v.gh.byNumber(1).previewSHA = "preview"
-			v.gh.status("preview", "pr-checks", "ci-bot", "success")
+			v.gh.passingMergePreview()
 			v.gh.check("sha-1", "test", 100, "success")
 			v.gh.status("sha-1", "pr-checks", "ci-bot", "failure")
 			v.poll()
