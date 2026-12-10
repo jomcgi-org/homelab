@@ -109,6 +109,8 @@ def _helm_args(
         "--set",
         "planner.enabled=false",
         "--set",
+        "factoryRun.enabled=false",
+        "--set",
         "broker.claude.enabled=false",
         "--set",
         "discord.explorer.enabled=false",
@@ -2295,6 +2297,8 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
     docs = render_full(
         [
             "factoryRun.enabled=true",
+            "json:factoryRun.callers={}",
+            "json:factoryRun.catalog={}",
             "factoryRun.callers.reviewers={homelab}",
         ]
     )
@@ -2348,6 +2352,8 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
         [
             "observe.repositoryReads.homelab=false",
             "factoryRun.enabled=true",
+            "json:factoryRun.callers={}",
+            "json:factoryRun.catalog={}",
             "factoryRun.callers.reviewers={homelab}",
         ]
     )
@@ -2397,6 +2403,8 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
             render_full(
                 [
                     "factoryRun.enabled=true",
+                    "json:factoryRun.callers={}",
+                    "json:factoryRun.catalog={}",
                     "factoryRun.callers.reviewers={homelab}",
                     f"json:factoryRun.catalog.{_REVIEW_NS}={override}",
                 ]

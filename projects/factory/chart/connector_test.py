@@ -119,6 +119,8 @@ def _render(
         # covers it.
         "--set",
         "ciKick.enabled=false",
+        "--set",
+        "factoryRun.enabled=false",
     ]
     for override in overrides or []:
         args += ["--set", override]
@@ -393,6 +395,8 @@ def test_disabled_renders_byte_for_byte_without_the_connector() -> None:
             "arbiter.enabled=false",
             "--set-json",
             "reviewer.arbiter={}",
+            "--set",
+            "factoryRun.enabled=false",
         ]
         assert _helm(_CHART_DIR, off) == _helm(bare, off)
 

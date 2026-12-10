@@ -98,6 +98,8 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         # reviewer's arbiter block (HOME-1445).
         "--set",
         "arbiter.enabled=false",
+        "--set",
+        "factoryRun.enabled=false",
         "--set-json",
         "reviewer.arbiter={}",
         # --set-json, so a test's own --set-json map replaces it.

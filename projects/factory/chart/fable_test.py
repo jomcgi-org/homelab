@@ -69,6 +69,7 @@ def _helm_args(
     # arbiter_test.py renders the deploy values' Arbiter (HOME-1445): its
     # Workers AI route and the reviewer's arbiter block.
     args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
+    args += ["--set", "factoryRun.enabled=false"]
     if not enabled:
         # Off, the deploy values' fable schedule, its planner Agent entry,
         # watch and model entry go too: the entry needs the Agent.
