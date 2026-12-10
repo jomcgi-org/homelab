@@ -22,6 +22,7 @@ py_test(
     data = [
         "Chart.yaml",
         "values.yaml",
+        "//projects/hikes/deploy:application.yaml",
         "@multitool//tools/helm",
     ] + glob([
         "templates/**",
