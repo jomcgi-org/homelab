@@ -102,23 +102,35 @@ describe("Grants", () => {
     ).toBe(`/campaigns/${ids.owned}/session`);
   });
 
-  it("reads every page of entities", async () => {
-    const { backend } = openApp(
+  it("paginates entities and loads more on request instead of reading the whole corpus eagerly", async () => {
+    const { user, backend } = openApp(
       {
         ...dm,
         [LIST]: (call) =>
           call.query.get("cursor")
             ? { items: [dmEntities[2]!], total: 2, next_cursor: null }
-            : { items: [dmEntities[0]!], total: 2, next_cursor: "500" },
+            : { items: [dmEntities[0]!], total: 2, next_cursor: "50" },
       },
       path,
     );
     const list = await matrix();
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText(/Showing 1 of 2/)).toBeTruthy();
     expect(
       backend.callsTo(LIST).map((call) => call.query.get("limit")),
-    ).toEqual(["500", "500"]);
-    expect(backend.callsTo(LIST)[1]?.query.get("cursor")).toBe("500");
+    ).toEqual(["50"]);
+
+    await user.click(
+      screen.getByRole("button", { name: "Load more knowledge" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(
+          screen.getByRole("list", { name: "Knowledge grants" }),
+        ).getAllByRole("listitem"),
+      ).toHaveLength(2),
+    );
+    expect(backend.callsTo(LIST)[1]?.query.get("cursor")).toBe("50");
   });
 
   it("filters by name, type and the session a grant was made in", async () => {
@@ -131,14 +143,16 @@ describe("Grants", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
 
     await user.type(screen.getByLabelText("Find knowledge"), "marsh");
-    expect(names()).toHaveLength(1);
+    await waitFor(() => expect(names()).toHaveLength(1));
     expect(names()[0]).toContain("The Old Marsh Road");
     await user.clear(screen.getByLabelText("Find knowledge"));
+    await waitFor(() => expect(names()).toHaveLength(3));
 
-    await chooseOption(document.body, "Entity type", "item");
-    expect(names()).toHaveLength(1);
+    await chooseOption(document.body, "Entity type", "Item");
+    await waitFor(() => expect(names()).toHaveLength(1));
     expect(names()[0]).toContain("Cellar key");
     await chooseOption(document.body, "Entity type", "All types");
+    await waitFor(() => expect(names()).toHaveLength(3));
 
     await chooseOption(
       document.body,
@@ -178,12 +192,12 @@ describe("Grants", () => {
     ).toBeTruthy();
     expect(
       within(dialog).getByRole<HTMLInputElement>("checkbox", {
-        name: "disposition",
+        name: "Disposition",
       }).checked,
     ).toBe(true);
     expect(
       within(dialog).getByRole<HTMLInputElement>("checkbox", {
-        name: "occupation",
+        name: "Occupation",
       }).checked,
     ).toBe(false);
     expect(
@@ -207,7 +221,7 @@ describe("Grants", () => {
       within(dialog)
         .getAllByRole("term")
         .map((term) => term.textContent),
-    ).toEqual(["occupation", "disposition", "description"]);
+    ).toEqual(["Occupation", "Disposition", "Description"]);
     expect(backend.callsTo(PREVIEW)[0]?.body).toEqual({
       grants: [
         {
@@ -239,7 +253,7 @@ describe("Grants", () => {
       "Edit Orla Fenn for Brannoch Stone: Partial",
     );
     await user.click(
-      within(dialog).getByRole("checkbox", { name: "occupation" }),
+      within(dialog).getByRole("checkbox", { name: "Occupation" }),
     );
     await user.click(
       within(dialog).getByRole("button", { name: "Preview knowledge" }),

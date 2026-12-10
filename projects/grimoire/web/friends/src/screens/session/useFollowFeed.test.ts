@@ -17,6 +17,17 @@ afterEach(() => {
 });
 
 describe("useFollowFeed", () => {
+  it("does not scroll past the page header on initial mount", () => {
+    const scrollTo = vi.fn();
+    vi.stubGlobal("scrollTo", scrollTo);
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => run());
+    page(2000, 1200);
+    renderHook(({ count }) => useFollowFeed(count, true), {
+      initialProps: { count: 4 },
+    });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it("keeps following when a tall entry arrives for a reader at the bottom", () => {
     const scrollTo = vi.fn();
     vi.stubGlobal("scrollTo", scrollTo);

@@ -150,4 +150,48 @@ describe("Books, adventures and pages", () => {
       screen.getByRole("link", { name: /The Grey Heron/ }).getAttribute("href"),
     ).toMatch(new RegExp(`/explore/entities/${corpusIds.heron}$`));
   });
+
+  it("keeps chunk text visible alongside an illustration", async () => {
+    openApp(
+      {
+        ...world,
+        "GET /corpus/chunks/{chunk_id}": {
+          id: corpusIds.scan,
+          book_id: corpusIds.book,
+          content: "A **weathered map** of the marsh.",
+          section_path: "Map",
+          seq: 1,
+          chunk_count: 2,
+          image_url: "/api/grimoire/corpus/chunks/scan/image",
+          prev_id: corpusIds.chunk,
+          next_id: null,
+          entities: [],
+        },
+      },
+      paths.corpusChunk(corpusIds.scan),
+    );
+    expect(await screen.findByText("weathered map")).toBeTruthy();
+    expect(screen.getByRole("img")).toBeTruthy();
+  });
+
+  it("formats incoming entity relationships cleanly", async () => {
+    openApp(
+      {
+        ...world,
+        "GET /corpus/entities/{entity_id}/relationships": [
+          {
+            direction: "in",
+            rel_type: "guards",
+            entity: {
+              id: corpusIds.heron,
+              name: "The Grey Heron",
+              entity_type: "npc",
+            },
+          },
+        ],
+      },
+      paths.corpusEntity(corpusIds.tomb),
+    );
+    expect(await screen.findByText("guards this · NPC")).toBeTruthy();
+  });
 });

@@ -180,6 +180,11 @@ function AdventurePrep({
         {adventure.summary && <Text type="body">{adventure.summary}</Text>}
         <HStack gap={2} wrap="wrap">
           <Button
+            label="Open session"
+            variant="primary"
+            href={paths.session(campaignId)}
+          />
+          <Button
             label="Open in the explorer"
             href={paths.corpusAdventure(adventure.id)}
           />
@@ -280,6 +285,7 @@ function RevealDrawer({
                   campaignId={campaignId}
                   entity={loaded}
                   characters={characters}
+                  showTitle={false}
                 />
                 <KnowledgeDetails entity={loaded} />
               </VStack>

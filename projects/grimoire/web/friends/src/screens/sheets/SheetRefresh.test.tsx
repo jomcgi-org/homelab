@@ -290,20 +290,22 @@ describe("Changes from another seat", { timeout: 15_000 }, () => {
       },
       { timeout: 5_000 },
     );
-    await within(character).findByText(/HP 36/);
+    await within(character).findByText("36");
     await user.click(screen.getByRole("button", { name: "Roll dice" }));
     backend.set({ [SHEETS]: dmHistory([next, approved]) });
     await refreshed(() =>
       expect(backend.callsTo(SHEETS).length).toBeGreaterThan(1),
     );
-    expect(within(character).getByText(/HP 36/)).toBeTruthy();
+    expect(within(character).getByText("36")).toBeTruthy();
     backend.set({
       [SHEETS]: dmHistory([{ ...next, status: "approved" }, approved]),
     });
     await refreshed(() =>
-      expect(within(character).getByText(/HP 44/)).toBeTruthy(),
+      expect(within(character).getByText("44")).toBeTruthy(),
     );
-    await user.click(screen.getByRole("button", { name: "Strength check" }));
+    await user.click(
+      screen.getByRole("button", { name: "Strength check (+5)" }),
+    );
     expect(
       backend.callsTo(
         "POST /campaigns/{campaign_id}/sessions/{session_id}/rolls",

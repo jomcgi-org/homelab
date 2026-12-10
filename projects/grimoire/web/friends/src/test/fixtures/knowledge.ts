@@ -2,6 +2,7 @@
 import type { EntityProjection, KnowledgeHit } from "../../api/knowledge";
 import type { BulkGrantRequest, GrantView } from "../../api/schema";
 import type { Routes } from "../backend";
+import { corpusAdventure, corpusEntity, corpusIds } from "./corpus";
 import { ids } from "../fixtures";
 import { sessionId } from "./session";
 
@@ -142,12 +143,41 @@ const grantView = (
   created_at: "2026-11-10T19:20:00Z",
 });
 
+/** Corpus adventure entities, projected for DM lookup when clicked on the prep graph. */
+const corpusAdventureEntities: EntityProjection[] = [
+  {
+    ...spine(
+      corpusIds.heron,
+      corpusEntity.name,
+      corpusEntity.entity_type,
+      true,
+    ),
+    ...corpusEntity.details,
+    grants: [],
+  },
+  ...corpusAdventure.entities
+    .filter((row) => row.id !== corpusIds.heron)
+    .map((row) => ({
+      ...spine(row.id, row.name, row.entity_type, true),
+      grants: [],
+    })),
+];
+
+const allLookupEntities = [...dmEntities, ...corpusAdventureEntities];
+
 /** Knowledge routes as the DM of the owned campaign. */
 export const knowledgeRoutes: Routes = {
   "GET /campaigns/{campaign_id}/entities": (call) => {
     const q = (call.query.get("q") ?? "").toLowerCase();
-    const items = dmEntities
-      .filter((row) => row.name.toLowerCase().includes(q))
+    const type = call.query.get("type");
+    const limit = Number(call.query.get("limit") ?? 50);
+    const offset = Number(call.query.get("cursor") ?? 0) || 0;
+    const matched = dmEntities
+      .filter(
+        (row) =>
+          row.name.toLowerCase().includes(q) &&
+          (!type || row.entity_type === type),
+      )
       .map((row) =>
         Object.fromEntries(
           Object.entries(row).filter(
@@ -155,10 +185,15 @@ export const knowledgeRoutes: Routes = {
           ),
         ),
       );
-    return { items, total: items.length, next_cursor: null };
+    const items = matched.slice(offset, offset + limit);
+    const next =
+      offset + items.length < matched.length
+        ? String(offset + items.length)
+        : null;
+    return { items, total: matched.length, next_cursor: next };
   },
   "GET /campaigns/{campaign_id}/entities/{entity_id}": (call) =>
-    dmEntities.find((row) => row.id === call.params.entity_id) ?? {
+    allLookupEntities.find((row) => row.id === call.params.entity_id) ?? {
       status: 404,
       detail: "entity not found",
     },

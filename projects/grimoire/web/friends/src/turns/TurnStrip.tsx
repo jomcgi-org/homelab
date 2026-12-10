@@ -1,5 +1,6 @@
 import { Badge } from "@astryxdesign/core/Badge";
-import { VStack } from "@astryxdesign/core/Layout";
+import { Button } from "@astryxdesign/core/Button";
+import { HStack, StackItem, VStack } from "@astryxdesign/core/Layout";
 import { Text } from "@astryxdesign/core/Text";
 import type { TurnOrder } from "../api/session";
 import "./turns.css";
@@ -7,21 +8,57 @@ import "./turns.css";
 export interface TurnStripProps {
   order: TurnOrder;
   dm: boolean;
+  /** Quick DM turn controls directly on the strip during a live encounter. */
+  onPrevious?: () => void;
+  onNext?: () => void;
+  busy?: boolean;
 }
 
 /** What players see in place of a hidden entry's name. */
 const MASKED = "???";
 
 /** The turn order at a glance: round, entries and whose turn it is. */
-export function TurnStrip({ order, dm }: TurnStripProps) {
+export function TurnStrip({
+  order,
+  dm,
+  onPrevious,
+  onNext,
+  busy = false,
+}: TurnStripProps) {
   const entries = order?.entries ?? [];
   if (entries.length === 0) return null;
   const activeIndex = order?.active_index ?? null;
   return (
     <VStack gap={2} as="section" aria-label="Turn order">
-      <Text type="label" color="secondary">
-        Round {order?.round ?? 1}
-      </Text>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <StackItem size="fill">
+          <Text type="label" color="secondary">
+            Round {order?.round ?? 1}
+          </Text>
+        </StackItem>
+        {dm && (onPrevious || onNext) && (
+          <HStack gap={2} role="group" aria-label="Quick turn controls">
+            {onPrevious && (
+              <Button
+                label="Previous turn"
+                size="sm"
+                isDisabled={busy}
+                onClick={onPrevious}
+              />
+            )}
+            {onNext && (
+              <Button
+                label="Next turn"
+                variant="primary"
+                size="sm"
+                isLoading={busy}
+                isDisabled={busy}
+                onClick={onNext}
+              />
+            )}
+          </HStack>
+        )}
+      </HStack>
       <ol className="turn-order">
         {entries.map((entry, index) => {
           const active = index === activeIndex;

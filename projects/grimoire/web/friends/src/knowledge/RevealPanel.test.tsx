@@ -7,6 +7,7 @@ import { chooseOption, findToast } from "../test/app";
 import type { Routes } from "../test/backend";
 import { ids } from "../test/fixtures";
 import { mount } from "./mount.testing";
+import { fieldLabel } from "./KnowledgeDetails";
 import { RevealPanel } from "./RevealPanel";
 
 const aria = { id: fixture.viewer, character_name: "Aria" };
@@ -166,7 +167,7 @@ describe("reveal preview matches the server projection", () => {
       );
       if (item.name === "partial")
         await user.click(
-          within(dialog).getByRole("checkbox", { name: "disposition" }),
+          within(dialog).getByRole("checkbox", { name: "Disposition" }),
         );
       await user.click(button(dialog, "Preview knowledge"));
 
@@ -176,7 +177,7 @@ describe("reveal preview matches the server projection", () => {
           .queryAllByRole("term")
           .map((term) => term.textContent)
           .sort(),
-      ).toEqual([...item.visible_fields].sort());
+      ).toEqual(item.visible_fields.map(fieldLabel).sort());
       const expected = item.expected as EntityProjection;
       const shown = (expected.revealed_details ?? expected) as Record<
         string,
@@ -185,7 +186,7 @@ describe("reveal preview matches the server projection", () => {
       for (const key of item.visible_fields)
         expect(preview.textContent).toContain(plain(shown[key]!));
       expect(preview.textContent).toContain(expected.name);
-      expect(preview.textContent).toContain(expected.entity_type);
+      expect(preview.textContent).toContain(fieldLabel(expected.entity_type));
       for (const hidden of item.hidden_values ?? [])
         expect(preview.textContent).not.toContain(hidden);
       expect(
@@ -261,7 +262,7 @@ describe("revealing", () => {
       true,
     );
     await user.click(
-      within(dialog).getByRole("checkbox", { name: "occupation" }),
+      within(dialog).getByRole("checkbox", { name: "Occupation" }),
     );
     await user.click(button(dialog, "Preview knowledge"));
     await previewRegion(dialog);
@@ -282,7 +283,7 @@ describe("revealing", () => {
     const { user, backend, dialog } = await openEntity();
     await user.click(within(dialog).getByRole("checkbox", { name: "Aria" }));
     await chooseOption(dialog, "Knowledge scope", "Selected detail");
-    await user.click(within(dialog).getByRole("checkbox", { name: "race" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Race" }));
     await user.type(
       within(dialog).getByLabelText("Detail to share"),
       " Seen at night ",
@@ -347,6 +348,49 @@ describe("retracting", () => {
     await user.click(button(dialog, "Retract from Bram"));
     await waitFor(() => expect(backend.callsTo(REVOKE)).toHaveLength(1));
     expect(backend.callsTo(REVOKE)[0]?.query.get("silent")).toBe("true");
+  });
+
+  it("lets the DM edit and upgrade an existing grant inline", async () => {
+    const partialBram = {
+      ...bramGrant,
+      grant_scope: "partial" as const,
+      revealed_details: { disposition: "guarded" },
+    };
+    const { user, backend, dialog } = await openEntity({
+      ...routes(fixture.cases[0]!.expected, {
+        ...dmEntity,
+        grants: [partialBram],
+      }),
+      "PATCH /campaigns/{campaign_id}/grants/{grant_id}": {
+        id: partialBram.id,
+        campaign_id: ids.owned,
+        entity_id: spine.id,
+        player_character_id: bram.id,
+        grant_scope: "full",
+        revealed_details: null,
+        granted_in_session: null,
+        created_at: "2026-11-10T19:10:00Z",
+      },
+    });
+    await user.click(button(dialog, "Edit grant for Bram"));
+    const section = within(
+      within(dialog).getByRole("region", { name: "Existing grants" }),
+    );
+    await chooseOption(
+      within(dialog).getByRole("region", { name: "Existing grants" }),
+      "Knowledge scope",
+      "Full knowledge",
+    );
+    await user.click(section.getByRole("button", { name: "Preview update" }));
+    await user.click(
+      await section.findByRole("button", { name: "Update knowledge" }),
+    );
+    expect(await findToast("Knowledge updated.")).toBeTruthy();
+    const [call] = backend.callsTo(
+      "PATCH /campaigns/{campaign_id}/grants/{grant_id}",
+    );
+    expect(call?.params.grant_id).toBe(partialBram.id);
+    expect(call?.body).toEqual({ grant_scope: "full", revealed_details: {} });
   });
 
   it("offers no retraction when nobody holds a grant", async () => {

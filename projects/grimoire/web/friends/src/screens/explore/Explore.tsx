@@ -27,6 +27,7 @@ import { Loaded } from "../../app/Loaded";
 import { Page } from "../../app/Page";
 import { paths } from "../../app/paths";
 import { CorpusGraph } from "../../explore/CorpusGraph";
+import "../../explore/explore.css";
 
 const EVERYTHING = "everything";
 
@@ -85,19 +86,34 @@ export function Explore() {
                 scope={scope}
                 onChange={(value) => update({ scope: value, focus: "" })}
               />
-              <SegmentedControl
-                label="Lens"
-                value={lens}
-                onChange={(value) => update({ lens: value })}
-              >
-                {LENSES.map((item) => (
-                  <SegmentedControlItem
-                    key={item.value}
-                    value={item.value}
-                    label={item.label}
-                  />
-                ))}
-              </SegmentedControl>
+              <div className="explore-lens-desktop">
+                <SegmentedControl
+                  label="Lens"
+                  value={lens}
+                  onChange={(value) => update({ lens: value })}
+                >
+                  {LENSES.map((item) => (
+                    <SegmentedControlItem
+                      key={item.value}
+                      value={item.value}
+                      label={item.label}
+                    />
+                  ))}
+                </SegmentedControl>
+              </div>
+              <div className="explore-lens-mobile">
+                <Selector
+                  label="Lens"
+                  options={LENSES.map((item) => ({
+                    value: item.value,
+                    label: item.label,
+                  }))}
+                  value={lens}
+                  onChange={(value) => value && update({ lens: value })}
+                  presentation="adaptive"
+                  width="100%"
+                />
+              </div>
             </HStack>
             <Loaded query={graph} what="the graph">
               {(data) => (

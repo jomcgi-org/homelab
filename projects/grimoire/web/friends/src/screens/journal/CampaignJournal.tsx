@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -51,7 +51,6 @@ export function CampaignJournal() {
 }
 
 function Sessions({ campaign }: { campaign: LobbyCampaignView }) {
-  const navigate = useNavigate();
   const dm = campaign.role === "dm";
   const [view, setView] = useState<JournalView>("mine");
   const [entity, setEntity] = useState<string | null>(null);
@@ -65,14 +64,13 @@ function Sessions({ campaign }: { campaign: LobbyCampaignView }) {
 
   return (
     <VStack gap={6}>
-      {!dm && (
-        <KnowledgeSearch
-          campaignId={campaign.id}
-          onOpenKnowledge={setEntity}
-          // The story feed lives on the session screen.
-          onShowEvent={() => navigate(paths.session(campaign.id))}
-        />
-      )}
+      <KnowledgeSearch
+        campaignId={campaign.id}
+        dm={dm}
+        onOpenKnowledge={setEntity}
+        // The event Link navigates to the target session with ?session= and #event-.
+        onShowEvent={() => {}}
+      />
       <HStack>
         <SegmentedControl
           label="Journal audience"

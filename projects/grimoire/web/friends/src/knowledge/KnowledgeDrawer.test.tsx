@@ -42,7 +42,7 @@ describe("knowledge drawer", () => {
       within(dialog)
         .getAllByRole("term")
         .map((term) => term.textContent),
-    ).toEqual(["disposition", "clue"]);
+    ).toEqual(["Disposition", "Clue"]);
     expect(
       within(dialog)
         .getByRole("link", { name: "Open knowledge page" })

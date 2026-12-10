@@ -71,7 +71,7 @@ export function Chunk() {
                   loading="lazy"
                 />
               )}
-              {!page.image_url && <HandoutText markdown={page.content} />}
+              {page.content && <HandoutText markdown={page.content} />}
               {nav}
               {page.entities.length > 0 && (
                 <VStack gap={3}>

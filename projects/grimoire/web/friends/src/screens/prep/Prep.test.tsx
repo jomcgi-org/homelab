@@ -41,6 +41,11 @@ describe("Adventure prep", () => {
 
   it("opens the reveal editor for one entity", async () => {
     const { user } = openApp(world, paths.prep(ids.owned));
+    expect(
+      (await screen.findByRole("link", { name: "Open session" })).getAttribute(
+        "href",
+      ),
+    ).toMatch(new RegExp(`/campaigns/${ids.owned}/session$`));
     await user.click(
       await screen.findByRole("button", { name: "Reveal The Old Marsh Road" }),
     );
@@ -51,6 +56,10 @@ describe("Adventure prep", () => {
     expect(
       within(drawer).getByRole("checkbox", { name: /Brannoch Stone/ }),
     ).toBeTruthy();
+    // Entity title is shown once in the drawer header, not duplicated inside.
+    expect(
+      within(drawer).getAllByRole("heading", { name: "The Old Marsh Road" }),
+    ).toHaveLength(1);
   });
 
   it("links an adventure to a campaign without one", async () => {

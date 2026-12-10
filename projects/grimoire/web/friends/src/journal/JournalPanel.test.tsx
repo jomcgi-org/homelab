@@ -44,7 +44,7 @@ describe("JournalPanel", () => {
       within(people)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["Old Tamnpc", "The Gilded Eellocation"]);
+    ).toEqual(["Old TamNPC", "The Gilded EelLocation"]);
     expect(fetch).not.toHaveBeenCalled();
     expect(root.querySelectorAll("a")).toHaveLength(0);
   });
@@ -82,13 +82,13 @@ describe("JournalPanel", () => {
       .getAllByRole("listitem")
       .map((item) => within(item));
     expect(partial!.getByRole("heading", { name: "Old Tam" })).toBeTruthy();
-    expect(partial!.getByText("npc")).toBeTruthy();
-    expect(partial!.getByText("occupation")).toBeTruthy();
+    expect(partial!.getByText("NPC")).toBeTruthy();
+    expect(partial!.getByText("Occupation")).toBeTruthy();
     expect(partial!.getByText("Ferryman")).toBeTruthy();
     for (const [label, value] of [
-      ["location type", "Tavern"],
-      ["region", "Harbour ward"],
-      ["description", "A low room that smells of tar and eels."],
+      ["Location type", "Tavern"],
+      ["Region", "Harbour ward"],
+      ["Description", "A low room that smells of tar and eels."],
     ]) {
       expect(full!.getByText(label!)).toBeTruthy();
       expect(full!.getByText(value!)).toBeTruthy();
@@ -178,7 +178,7 @@ describe("JournalPanel", () => {
     expect(screen.getByRole("heading", { name: "Known person" })).toBeTruthy();
     expect(screen.getByText("Retracted")).toBeTruthy();
     expect(within(section("Learned")).getByRole("listitem").textContent).toBe(
-      "Known personnpcRetracted",
+      "Known personNPCRetracted",
     );
     expect(root.textContent).not.toContain("must-never-survive");
     expect(screen.queryByRole("button", { name: /Explore/ })).toBeNull();

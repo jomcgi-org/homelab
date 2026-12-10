@@ -24,10 +24,12 @@ import { fieldLabel } from "./KnowledgeDetails";
 
 export interface KnowledgeSearchProps {
   campaignId: string;
+  /** The DM searches campaign-wide knowledge; a player searches their character's. */
+  dm?: boolean;
   /** Open an entity in the knowledge drawer. */
   onOpenKnowledge: (entityId: string) => void;
   /** Scroll the feed to a session event. */
-  onShowEvent: (eventId: string) => void;
+  onShowEvent: (eventId: string, sessionId?: string) => void;
 }
 
 const MAX_QUERY = 200;
@@ -40,10 +42,6 @@ const BADGE: Record<KnowledgeHit["type"], string> = {
   chunk: "Lore",
   fact: "Fact",
 };
-
-/** The lore reader is public and lives on the main site, outside this app. */
-const loreUrl = (bookId: string, chunkId: string) =>
-  `https://jomcgi.dev/app/grimoire/book/${encodeURIComponent(bookId)}/c/${encodeURIComponent(chunkId)}`;
 
 /**
  * An entity hit is a grant projection with no preview text. Only its revealed
@@ -67,6 +65,7 @@ export function KnowledgeSearch(props: KnowledgeSearchProps) {
 
 function Search({
   campaignId,
+  dm = false,
   onOpenKnowledge,
   onShowEvent,
 }: KnowledgeSearchProps) {
@@ -112,12 +111,22 @@ function Search({
   };
 
   return (
-    <VStack gap={3} as="section" aria-label="Character knowledge search">
+    <VStack
+      gap={3}
+      as="section"
+      aria-label={
+        dm ? "Campaign knowledge search" : "Character knowledge search"
+      }
+    >
       <HStack gap={2} vAlign="end">
         <StackItem size="fill">
           <TextInput
             type="search"
-            label="Search what your character knows"
+            label={
+              dm
+                ? "Search campaign knowledge"
+                : "Search what your character knows"
+            }
             value={text}
             onChange={setText}
             onEnter={submit}
@@ -172,16 +181,13 @@ function Search({
                   </Link>
                 ) : hit.type === "event" ? (
                   <Link
-                    href={`${paths.session(campaignId)}?session=${encodeURIComponent(hit.source.session_id)}`}
-                    onClick={() => onShowEvent(hit.id)}
+                    href={`${paths.session(campaignId)}?session=${encodeURIComponent(hit.source.session_id)}#event-${encodeURIComponent(hit.id)}`}
+                    onClick={() => onShowEvent(hit.id, hit.source.session_id)}
                   >
                     Session event {hit.source.seq}
                   </Link>
                 ) : (
-                  <Link
-                    href={loreUrl(hit.source.book_id, hit.source.chunk_id)}
-                    isExternalLink
-                  >
+                  <Link href={paths.corpusChunk(hit.source.chunk_id)}>
                     {hit.display_name}
                   </Link>
                 )

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import {
   CheckboxList,
@@ -23,7 +24,9 @@ import {
   previewGrants,
   revealGrants,
   revokeGrant,
+  updateGrant,
   useEntity,
+  type EntityGrant,
   type EntityProjection,
   type GrantDraft,
   type GrantPreview,
@@ -152,16 +155,34 @@ interface EntityRevealProps {
   /** The DM's projection: every field, plus who already holds a grant. */
   entity: EntityProjection;
   characters: RevealCharacter[];
+  /** Hide when the parent header already displays the entity name. */
+  showTitle?: boolean;
+}
+
+function grantDraftOf(grant: EntityGrant): ScopeDraft {
+  const saved = grant.revealed_details ?? {};
+  return {
+    scope: grant.grant_scope,
+    fields: Object.keys(saved).filter((key) => key !== "clue"),
+    clue: typeof saved.clue === "string" ? saved.clue : "",
+  };
 }
 
 export function EntityReveal({
   campaignId,
   entity,
   characters,
+  showTitle = true,
 }: EntityRevealProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [draft, setDraft] = useState<ScopeDraft>(emptyDraft);
   const [silent, setSilent] = useState(false);
+  const [editingGrantId, setEditingGrantId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<ScopeDraft>(emptyDraft);
+  const [editPreviewed, setEditPreviewed] = useState<{
+    signature: string;
+    projection: EntityProjection;
+  } | null>(null);
   const [previewed, setPreviewed] = useState<{
     signature: string;
     rows: GrantPreview[];
@@ -184,10 +205,31 @@ export function EntityReveal({
   // The share button only appears for the exact request that was previewed.
   const signature = JSON.stringify(request);
 
+  const editingGrant = grants.find((grant) => grant.id === editingGrantId);
+  const editDetails = detailsOf(entity, editDraft);
+  const editRequest: GrantDraft | null = editingGrant
+    ? {
+        campaignId,
+        entityId: entity.id,
+        characterIds: [editingGrant.player_character_id],
+        scope: editDraft.scope,
+        details: editDetails,
+      }
+    : null;
+  const editSignature = editRequest ? JSON.stringify(editRequest) : "";
+
   const invalidate = afterGrantChange(campaignId);
   const preview = useAction(previewGrants, {
     onSuccess: (rows, input) =>
       setPreviewed({ signature: JSON.stringify(input), rows }),
+  });
+  const previewEdit = useAction(previewGrants, {
+    onSuccess: ([row], input) =>
+      row &&
+      setEditPreviewed({
+        signature: JSON.stringify(input),
+        projection: row.projection,
+      }),
   });
   const reveal = useAction(revealGrants, {
     invalidate,
@@ -197,15 +239,40 @@ export function EntityReveal({
       setPreviewed(null);
     },
   });
+  const update = useAction(updateGrant, {
+    invalidate,
+    success: "Knowledge updated.",
+    onSuccess: () => {
+      setEditingGrantId(null);
+      setEditPreviewed(null);
+    },
+  });
   const revoke = useAction(revokeGrant, {
     invalidate,
     success: "Knowledge retracted.",
+    onSuccess: (_result, input) => {
+      if (editingGrantId === input.grantId) {
+        setEditingGrantId(null);
+        setEditPreviewed(null);
+      }
+    },
   });
-  const busy = preview.isPending || reveal.isPending || revoke.isPending;
+  const busy =
+    preview.isPending ||
+    previewEdit.isPending ||
+    reveal.isPending ||
+    update.isPending ||
+    revoke.isPending;
+
+  const startEdit = (grant: EntityGrant) => {
+    setEditingGrantId(grant.id);
+    setEditDraft(grantDraftOf(grant));
+    setEditPreviewed(null);
+  };
 
   return (
     <VStack gap={4}>
-      <Heading level={3}>{entity.name}</Heading>
+      {showTitle && <Heading level={3}>{entity.name}</Heading>}
       {characters.length === 0 ? (
         <Text type="body" color="secondary">
           This campaign has no characters to share with yet.
@@ -280,27 +347,105 @@ export function EntityReveal({
         </VStack>
       )}
       {grants.length > 0 && (
-        <VStack gap={2}>
+        <VStack gap={3} as="section" aria-label="Existing grants">
+          <Heading level={4}>Already shared</Heading>
           <CheckboxInput
             label="Retract silently"
             description="The player gets no notice in the story."
             value={silent}
             onChange={setSilent}
           />
-          <HStack gap={2} wrap="wrap">
-            {grants.map((grant) => (
-              <Button
-                key={grant.id}
-                label={`Retract from ${nameOf(grant.player_character_id) ?? "character"}`}
-                variant="destructive"
-                size="sm"
-                isDisabled={busy}
-                onClick={() =>
-                  revoke.run({ campaignId, grantId: grant.id, silent })
-                }
-              />
-            ))}
-          </HStack>
+          <VStack gap={2}>
+            {grants.map((grant) => {
+              const recipient =
+                nameOf(grant.player_character_id) ?? "character";
+              const isEditing = editingGrantId === grant.id;
+              return (
+                <VStack gap={2} key={grant.id}>
+                  <HStack gap={2} wrap="wrap" vAlign="center">
+                    <Button
+                      label={
+                        isEditing
+                          ? `Cancel editing ${recipient}`
+                          : `Edit grant for ${recipient}`
+                      }
+                      size="sm"
+                      isDisabled={busy}
+                      onClick={() =>
+                        isEditing ? setEditingGrantId(null) : startEdit(grant)
+                      }
+                    >
+                      {isEditing
+                        ? `Cancel edit`
+                        : `Edit ${recipient} (${scopeLabel(grant.grant_scope)})`}
+                    </Button>
+                    <Button
+                      label={`Retract from ${recipient}`}
+                      variant="destructive"
+                      size="sm"
+                      isDisabled={busy}
+                      onClick={() =>
+                        revoke.run({ campaignId, grantId: grant.id, silent })
+                      }
+                    />
+                  </HStack>
+                  {isEditing && editRequest && (
+                    <Card variant="muted">
+                      <VStack gap={3}>
+                        <Heading level={4}>
+                          Update knowledge for {recipient}
+                        </Heading>
+                        <ScopeFields
+                          entity={entity}
+                          value={editDraft}
+                          onChange={setEditDraft}
+                        />
+                        <HStack gap={2} wrap="wrap">
+                          <Button
+                            label="Preview update"
+                            size="sm"
+                            isLoading={previewEdit.isPending}
+                            isDisabled={
+                              busy || !isShareable(editDraft, editDetails)
+                            }
+                            onClick={() => previewEdit.run(editRequest)}
+                          />
+                        </HStack>
+                        {editPreviewed?.signature === editSignature && (
+                          <VStack gap={2}>
+                            <Heading level={4}>{recipient} will see</Heading>
+                            <RevealProjection
+                              knowledge={{
+                                projection: editPreviewed.projection,
+                                grant_scope: editDraft.scope,
+                              }}
+                            />
+                            <HStack>
+                              <Button
+                                label="Update knowledge"
+                                variant="primary"
+                                size="sm"
+                                isLoading={update.isPending}
+                                isDisabled={busy}
+                                onClick={() =>
+                                  update.run({
+                                    campaignId,
+                                    grantId: grant.id,
+                                    scope: editDraft.scope,
+                                    details: editDetails,
+                                  })
+                                }
+                              />
+                            </HStack>
+                          </VStack>
+                        )}
+                      </VStack>
+                    </Card>
+                  )}
+                </VStack>
+              );
+            })}
+          </VStack>
         </VStack>
       )}
     </VStack>

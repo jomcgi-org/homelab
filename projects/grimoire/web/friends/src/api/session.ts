@@ -211,6 +211,14 @@ export const setSessionStatus = (input: {
     body: { status: input.status },
   });
 
+/** Trims whitespace and expands shorthand dice terms like `d20` or `d8 + d6 + 4`. */
+export function normalizeDiceFormula(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s*([+-])\s*/g, "$1")
+    .replace(/(^|[+-])d(?=\d)/gi, "$11d");
+}
+
 export const rollDice = (input: {
   campaignId: string;
   sessionId: string;
@@ -218,8 +226,10 @@ export const rollDice = (input: {
 }) =>
   api("POST /campaigns/{campaign_id}/sessions/{session_id}/rolls", {
     params: { campaign_id: input.campaignId, session_id: input.sessionId },
-    // A bare "d20" is shorthand for one die.
-    body: { ...input.roll, formula: input.roll.formula.replace(/^d/i, "1d") },
+    body: {
+      ...input.roll,
+      formula: normalizeDiceFormula(input.roll.formula),
+    },
   });
 
 export const postEvent = (input: {
