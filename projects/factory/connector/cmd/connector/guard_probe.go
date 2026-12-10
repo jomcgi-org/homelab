@@ -21,7 +21,7 @@ import (
 
 var probeSHA = regexp.MustCompile("^[a-f0-9]{40}$")
 
-func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch.ReleaseReader, begin func(context.Context, string) error, failed prometheus.Gauge, after func(time.Duration) <-chan time.Time, probe func(context.Context, string) error) {
+func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch.ReleaseReader, checkCleanup func(context.Context) error, begin func(context.Context, string) error, failed prometheus.Gauge, after func(time.Duration) <-chan time.Time, probe func(context.Context, string) error) {
 	var verified dispatch.Deployment
 	for ctx.Err() == nil {
 		delay := time.Minute
@@ -30,7 +30,13 @@ func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch
 		if err == nil {
 			release, err = releases.Release(ctx)
 		}
-		if err == nil && release.Synced && release.Healthy && len(release.History) > 0 {
+		// Restore the failure signal from durable cleanup even when the new
+		// deployment is still progressing and cannot run its probe yet.
+		ready := err == nil && release.Synced && release.Healthy && len(release.History) > 0
+		if err == nil && !ready {
+			err = checkCleanup(ctx)
+		}
+		if ready {
 			current := release.History[len(release.History)-1]
 			if current != verified {
 				run, cancel := context.WithTimeout(ctx, 10*time.Minute)
