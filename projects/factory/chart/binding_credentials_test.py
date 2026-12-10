@@ -129,6 +129,8 @@ def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
             os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
             "--set",
             "clusterDomain=example.test",
+            "--set-string",
+            "repositories[0].memory.url=http://hindsight-api.hindsight.svc.example.test:8888/mcp/homelab/",
             "--set",
             "factoryRun.enabled=true",
             "--set",

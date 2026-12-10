@@ -5209,6 +5209,7 @@ def test_factory_run_all_eligible_callers_and_isolation() -> None:
     docs = _render_deploy(
         [
             "clusterDomain=example.test",
+            "repositories[0].memory.url=http://hindsight-api.hindsight.svc.example.test:8888/mcp/homelab/",
             "factoryRun.enabled=true",
             "factoryRun.callers.discordServerAgents.homelab=true",
             "factoryRun.callers.discordServerAgents.unsafe=true",
@@ -5257,6 +5258,12 @@ def test_factory_run_all_eligible_callers_and_isolation() -> None:
         tools = {t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in inline["tools"]}
         assert tools["factory-run"] == ["find_tools", "run", "call"], (ns, name)
         prompt = inline["systemPrompt"]
+        if name in ("fable", "arbiter"):
+            retain_prompt = (_CHART_DIR / "files/retain-prompt.txt").read_text().strip()
+            assert (retain_prompt in prompt) == (name == "fable")
+            assert tools.get("memory") == (
+                ["recall", "retain"] if name == "fable" else None
+            )
         assert "extract(text, fields)" in prompt
         if ns in zero_mcp_ns:
             assert "Do not call\n`find_tools` first" in prompt
@@ -5462,7 +5469,12 @@ def test_factory_run_validation_fails_closed() -> None:
 
 
 def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
-    docs = _render_deploy(["clusterDomain=example.test"])
+    docs = _render_deploy(
+        [
+            "clusterDomain=example.test",
+            "repositories[0].memory.url=http://hindsight-api.hindsight.svc.example.test:8888/mcp/homelab/",
+        ]
+    )
     catalog = yaml.safe_load(
         _in(docs, "ConfigMap", "factory", "factory-run-catalog")["data"]["catalog.yaml"]
     )["callers"]
@@ -5490,7 +5502,7 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     rev_tools = {
         t["mcp"]["server"]["name"] for t in reviewer["template"]["inline"]["tools"]
     }
-    assert rev_tools == {"factory-run"}
+    assert rev_tools == {"factory-run", "memory"}
     assert {"name": "factory-run-mcp"} in reviewer["egressPolicyRefs"]
     rev_egress = _in(
         docs, "EgressPolicy", "factory-r-homelab-review", "factory-run-mcp"
@@ -5511,7 +5523,7 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     plan_tools = {
         t["mcp"]["server"]["name"] for t in planner["template"]["inline"]["tools"]
     }
-    assert plan_tools == {"factory-run"}
+    assert plan_tools == {"factory-run", "memory"}
     assert {"name": "factory-run-mcp"} in planner["egressPolicyRefs"]
     plan_egress = _in(
         docs, "EgressPolicy", "factory-r-homelab-planner", "factory-run-mcp"
