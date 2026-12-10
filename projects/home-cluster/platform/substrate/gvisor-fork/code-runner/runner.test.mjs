@@ -25,7 +25,7 @@ test("parallel MCP calls and limits", async (t) => {
       });
     else if (method === "tools/list")
       reply({
-        tools: ["first", "second"].map((name) => ({
+        tools: ["first", "second", "third"].map((name) => ({
           name,
           inputSchema: { type: "object" },
         })),
@@ -42,10 +42,19 @@ test("parallel MCP calls and limits", async (t) => {
     server.closeAllConnections();
     server.close();
   });
-  const endpoints = ["http://127.0.0.1:" + server.address().port];
+  const endpoints = [
+    {
+      url: "http://127.0.0.1:" + server.address().port,
+      tools_allowlist: ["first", "second"],
+    },
+  ];
   const script =
     'const results: unknown[] = await Promise.all([codemode.first({}),codemode.second({})]); print(results.map(x=>x.content[0].text).join(" ")); return "hidden";';
   assert.equal(await run({ endpoints, script }, 5000), "first second\n");
+  assert.equal(
+    await run({ endpoints, script: "print(typeof codemode.third);" }),
+    "undefined\n",
+  );
   assert.ok(authHeaders.length > 0);
   assert.ok(authHeaders.every((h) => h === "Bearer placeholder"));
   await assert.rejects(

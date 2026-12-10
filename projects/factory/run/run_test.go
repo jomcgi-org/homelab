@@ -503,7 +503,7 @@ func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 			if !strings.HasPrefix(target, "code-runner/fr-pod1-") {
 				t.Errorf("unexpected target actor: %q", target)
 			}
-			if len(payload.Endpoints) != 2 {
+			if len(payload.Endpoints) != 2 || strings.Join(payload.Endpoints[0].ToolsAllowlist, ",") != "alerts,metrics" {
 				t.Errorf("expected 2 endpoints, got %v", payload.Endpoints)
 			}
 			return "alerts:0 metrics:42\n", nil
@@ -514,7 +514,7 @@ func TestRunPassesParentActorAndJWTLogsTraceAndCleansUp(t *testing.T) {
 		"factory-r-homelab": {
 			WorkersAI: true,
 			Endpoints: []Endpoint{
-				{Name: "observe", URL: "http://127.0.0.1:18080/mcp"},
+				{Name: "observe", URL: "http://127.0.0.1:18080/mcp", ToolsAllowlist: []string{"alerts", "metrics"}},
 				{Name: "memory", URL: "http://127.0.0.1:18081/mcp"},
 			},
 		},
@@ -958,7 +958,7 @@ func TestHTTPRouterBoundsOutputAndMapsErrors(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte("syntax error"))
 		default:
-			_, _ = w.Write([]byte("ok:" + strings.Join(payload.Endpoints, ",")))
+			_, _ = w.Write([]byte("ok:" + payload.Endpoints[0].URL + "," + payload.Endpoints[1].URL))
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -969,7 +969,7 @@ func TestHTTPRouterBoundsOutputAndMapsErrors(t *testing.T) {
 		maxResponse: 64,
 	}
 
-	out, err := rt.Run(context.Background(), "code-runner/child-1", RunPayload{Script: "ok", Endpoints: []string{"http://a", "http://b"}})
+	out, err := rt.Run(context.Background(), "code-runner/child-1", RunPayload{Script: "ok", Endpoints: []RunEndpoint{{URL: "http://a"}, {URL: "http://b"}}})
 	if err != nil || out != "ok:http://a,http://b" {
 		t.Fatalf("unexpected Run result: out=%q err=%v", out, err)
 	}
