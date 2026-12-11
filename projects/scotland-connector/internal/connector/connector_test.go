@@ -1095,12 +1095,14 @@ func TestCarFreePlan(t *testing.T) {
 
 func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 	for _, tc := range []struct {
-		name, arrival, want string
-		hours               []int
+		name, arrival, want, from, by, warningEnd string
+		good                                      int
+		hours                                     []int
 	}{
-		{"missed morning", "11:30:00", "13:00", []int{6, 7, 8, 9, 13, 14, 15}},
-		{"partial first hour", "10:30:00", "14:00", []int{9, 10, 11, 14, 15, 16}},
-		{"evening return", "07:00:00", "09:00", []int{9, 10, 11, 15, 16, 17, 18}},
+		{"missed morning", "11:30:00", "13:00", "13:00", "13:00", "", 3, []int{6, 7, 8, 9, 13, 14, 15}},
+		{"partial first hour", "10:30:00", "14:00", "14:00", "14:00", "", 3, []int{9, 10, 11, 14, 15, 16}},
+		{"evening return", "07:00:00", "09:00", "09:00", "09:00", "", 3, []int{9, 10, 11, 15, 16, 17, 18}},
+		{"warning ends before bus start", "11:30:00", "10:00", "10:31", "11:00", "1015", 4, []int{4, 5, 6, 7, 10, 11, 12, 13}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			date := "2026-10-20"
@@ -1116,6 +1118,12 @@ func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := fixture.Service(true)
+			if tc.warningEnd != "" {
+				snap := warningSnapshot("Amber")
+				item := &snap.Regions[2].Items[0]
+				item.Description = item.Title + ": Moray valid from 1600 Mon 19 Oct to " + tc.warningEnd + " Tue 20 Oct"
+				svc.WarningsData = warningSource{snap}
+			}
 			svc.Walks = fixture.WalkSource{DS: ds}
 			svc.AccessData = func() *walks.AccessSnapshot {
 				return &walks.AccessSnapshot{Version: 2, Generated: fixture.Now, Walks: map[string]walks.BusStop{
@@ -1131,7 +1139,7 @@ func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 				t.Fatalf("walks = %+v", options)
 			}
 			o := options[0]
-			if o.Access == nil || o.Slot == nil || o.Slot.Start != date+"T"+tc.want+":00Z" || o.Slot.GoodHours != 3 || o.StartFrom == nil || o.StartBy == nil || *o.StartFrom != o.Slot.Start || *o.StartBy != o.Slot.Start {
+			if o.Access == nil || o.Slot == nil || o.Slot.Start != date+"T"+tc.want+":00Z" || o.Slot.GoodHours != tc.good || o.StartFrom == nil || o.StartBy == nil || *o.StartFrom != date+"T"+tc.from+":00Z" || *o.StartBy != date+"T"+tc.by+":00Z" {
 				t.Fatalf("selected option = %+v", o)
 			}
 		})
