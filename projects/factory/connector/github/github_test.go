@@ -577,6 +577,24 @@ func TestCompareReturnsResolvedBase(t *testing.T) {
 	}
 }
 
+func TestCompareResolvesTipBeyondFirstPage(t *testing.T) {
+	const message = "fix: tip\n\nRegression: TestTip | stale | want tip"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/org/repo/compare/main...factory/branch" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected request %s", r.URL.RequestURI())
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ahead_by": 301, "commits": []any{map[string]any{"sha": "tip", "commit": map[string]string{"message": message}}}})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+	got, err := c.Compare(context.Background(), "org/repo", "main", "factory/branch")
+	if err != nil || got.HeadSHA != "tip" || got.HeadMessage != message || got.HeadSubject != "fix: tip" {
+		t.Fatalf("comparison = %+v, %v", got, err)
+	}
+}
+
 func TestCompareCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
 		_, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "head", before)

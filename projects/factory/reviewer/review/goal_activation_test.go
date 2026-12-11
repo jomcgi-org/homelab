@@ -27,6 +27,28 @@ func TestHeadActivationReadsOnlyThePendingHeadStep(t *testing.T) {
 	}
 }
 
+// Regression: TestFirstGoalReviewReadsRegressionCheckFromDiff | the prompt omitted the mapping | the quoted matched row is absent
+func TestFirstGoalReviewReadsRegressionCheckFromDiff(t *testing.T) {
+	h, _ := issueHarness(t)
+	withComments(h)
+	const claim = "TestCommitOnly | old | unsupported assertion"
+	const mapping = "TestRetryAfterFailure | retries stopped | expected second attempt"
+	const check = "+func TestRetryAfterFailure(t *testing.T) {"
+	h.gh.withLock(func() {
+		pr := h.gh.prs[7]
+		pr.Commits[0].Commit.Message = "Refs HOME-58\n\nRegression: " + claim + "\nRegression: " + mapping
+		pr.Files = []github.PullRequestFile{{Path: "retry_test.go", Status: "added", Additions: 1, Patch: check + "\n+// Regression: " + mapping}}
+	})
+	h.k.goal = goalReply(`{"criteria":[],"overall":"met"}`)
+	e, ctx, _ := h.start()
+	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+	e.Wait()
+	texts := goalTexts(h)
+	if len(texts) == 0 || !strings.Contains(texts[0], "> "+mapping+"\n") || !strings.Contains(texts[0], check) || strings.Contains(texts[0], claim) {
+		t.Fatal("first goal review must see the test diff and exclude commit-only regression claims")
+	}
+}
+
 // HOME-757: the goal check gets the head commit's Activation step as quoted
 // staging evidence, with the rule for when it stages a criterion.
 func TestGoalPromptQuotesTheActivationStep(t *testing.T) {

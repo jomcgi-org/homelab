@@ -1,1 +1,1 @@
-CODER-1 Each changed behavior has a regression check that would fail with the previous implementation.
+CODER-1 Each changed behavior has a regression check that would fail with the previous implementation. Verify the named test on the reviewed head and identify the assertion the previous behavior would violate.

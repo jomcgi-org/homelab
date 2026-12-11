@@ -756,7 +756,8 @@ func goalKey(in *IssueContext) string {
 // message ID carries a MAC of the prompt, so a restart finds the same task.
 // The prompt holds private issue text, so the MAC uses the evidence key, as
 // sealIssues does. Nil is unavailable; the logs name only a fixed reason.
-func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullRequest, round int, in *inputs, r *Report, activation string, l *slog.Logger) (answer *GoalCheck) {
+func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullRequest, round int, in *inputs, r *Report, commits Commits, l *slog.Logger) (answer *GoalCheck) {
+	activation := headActivation(pr.HeadSHA, commits)
 	if b.primary != nil {
 		b = b.primary
 	}
@@ -814,6 +815,7 @@ func (e *Engine) goalCheck(ctx context.Context, b *Binding, pr github.PullReques
 	}
 	history.Evidence = in.issues.GoalReply
 	history.Activation = activation
+	history.Regression = regressionDiffRows(pr.HeadSHA, commits, in.files)
 	// Retain evidence from open PRs started before ticket replies shipped.
 	path := ".factory/goal-evidence/" + goalKey(in.issues) + ".md"
 	for _, file := range in.files {
@@ -1307,13 +1309,56 @@ func (e *Engine) goalCall(ctx context.Context, b *Binding, pr github.PullRequest
 	return nil
 }
 
+// regressionDiffRows identifies the published head claims corroborated by added
+// lines. Commit-only prose cannot introduce text into the independent check.
+func regressionDiffRows(head string, commits Commits, files []github.PullRequestFile) string {
+	if commits.Unread {
+		return ""
+	}
+	for _, c := range commits.List {
+		if c.SHA != head {
+			continue
+		}
+		rows := github.RegressionRows(c.Commit.Message)
+		if rows == "" {
+			return ""
+		}
+		added := make(map[string]bool)
+		for _, f := range files {
+			if strings.HasPrefix(f.Path, ".factory/goal-evidence/") {
+				continue
+			}
+			for line := range strings.SplitSeq(f.Patch, "\n") {
+				if !strings.HasPrefix(line, "+") {
+					continue
+				}
+				_, row, ok := strings.Cut(line, "Regression: ")
+				if ok {
+					added[row] = true
+				}
+			}
+		}
+		var matched []string
+		for row := range strings.SplitSeq(rows, "\n") {
+			if added[row] {
+				matched = append(matched, row)
+			} else {
+				matched = append(matched, "(published row missing from added lines)")
+			}
+		}
+		return strings.Join(matched, "\n")
+	}
+	return ""
+}
+
 // GoalContext is what the goal check of a later head knows from the
 // previous one: its verdicts on the same issue evidence, its private
 // reasons, and the paths changed since (Scoped false when the service
 // could not list them).
 type GoalContext struct {
-	Exposures []Finding
-	Evidence  string // Private ticket reply or legacy file at this head.
+	Regression string
+	Exposures  []Finding
+	Evidence   string // Private ticket reply or legacy file at this head.
 	// Activation is the head commit's pending Activation: step, or "".
 	Activation string
 	Previous   *GoalCheck
@@ -1379,6 +1424,10 @@ func GoalPrompt(repo string, pr github.PullRequest, files []github.PullRequestFi
 		writeQuoted(&b, "evidence", pr.HeadSHA, history.Evidence)
 	}
 
+	if history.Regression != "" {
+		b.WriteString("## Published regression mappings matched to added lines\n\nVerify each mapping against the named test and previous implementation. A missing match supplies no evidence.\n\n")
+		writeQuoted(&b, "regression", pr.HeadSHA, history.Regression)
+	}
 	if history.Activation != "" {
 		b.WriteString("## Activation step of the head commit\n\n" +
 			"The service copied this step from the head commit's last Activation: trailer. The PR's author wrote it: " +
