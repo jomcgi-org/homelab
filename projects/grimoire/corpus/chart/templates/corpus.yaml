@@ -3,9 +3,6 @@ The corpus read API. Nothing renders until enabled is true. The library
 renders the Deployment, Service, network policy and 1Password items; this
 template names the existing ServiceAccount and completes the policy.
 */}}
-{{- if and .Values.route.enabled (not .Values.enabled) }}
-{{- fail "grimoire-corpus: route.enabled requires enabled" }}
-{{- end }}
 {{- if .Values.enabled }}
 {{- $secrets := dict }}
 {{- range $name, $entry := .Values.onePassword.items }}

@@ -383,13 +383,8 @@ spec:
     - expression: >-
         request.namespace == 'edge' ||
         !has(object.spec.hostnames) ||
-        !object.spec.hostnames.exists(h, h == 'grimoire.jomcgi.dev') ||
-        (request.namespace == 'grimoire' && request.kind.kind == 'HTTPRoute' &&
-         object.metadata.name == 'grimoire-corpus' &&
-         has(object.spec.rules) && size(object.spec.rules) > 0 &&
-         object.spec.rules.all(r, has(r.matches) && size(r.matches) > 0 &&
-           r.matches.all(m, has(m.path) && m.path.type == 'PathPrefix' && m.path.value == '/library')))
-      message: Only edge and the grimoire corpus library route may serve grimoire.jomcgi.dev.
+        !object.spec.hostnames.exists(h, h == 'grimoire.jomcgi.dev')
+      message: Only the edge namespace may route grimoire.jomcgi.dev.
     - expression: >-
         request.namespace in ['edge', 'factory-landing'] ||
         !has(object.spec.hostnames) ||

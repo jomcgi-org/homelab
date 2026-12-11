@@ -271,6 +271,16 @@ spec:
         - ports:
             - port: {{ .Values.grimoire.service.port | quote }}
               protocol: TCP
+    {{- if .Values.grimoire.libraryRouteEnabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: grimoire
+            app.kubernetes.io/name: grimoire-corpus
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
     # kagent's UI proxies authenticated API calls to its controller.
     - toEndpoints:
         - matchLabels:

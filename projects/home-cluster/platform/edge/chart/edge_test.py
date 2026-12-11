@@ -923,6 +923,7 @@ def test_kagent_hostname_is_owned_and_published():
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
         "friends.jomcgi.dev",
+        "grimoire.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -1360,3 +1361,47 @@ def test_proxy_network_policy_uses_auth_internal_without_cloudflare_hairpin(docs
             "toPorts": [{"ports": [{"port": "10443", "protocol": "TCP"}]}],
         },
     ]
+
+
+def test_staged_grimoire_library_route(docs):
+    key = ("HTTPRoute", "grimoire-corpus")
+    assert key not in docs
+    result = subprocess.check_output(
+        [
+            os.environ["HELM_BIN"],
+            "template",
+            "edge",
+            str(Path(__file__).parent),
+            "--namespace",
+            "edge",
+            "--set",
+            "grimoire.libraryRouteEnabled=true",
+        ],
+        text=True,
+    )
+    enabled = {
+        (d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(result) if d
+    }
+    route = enabled[key]
+    assert route["metadata"]["namespace"] == "edge"
+    assert route["spec"]["hostnames"] == ["grimoire.jomcgi.dev"]
+    (rule,) = route["spec"]["rules"]
+    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/library"}}]
+    (backend,) = rule["backendRefs"]
+    assert (backend["namespace"], backend["name"], backend["port"]) == (
+        "grimoire",
+        "grimoire-corpus",
+        8080,
+    )
+    grant = enabled["ReferenceGrant", "edge-grimoire-corpus"]
+    assert grant["metadata"]["namespace"] == "grimoire"
+    assert grant["spec"] == {
+        "from": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "HTTPRoute",
+                "namespace": "edge",
+            }
+        ],
+        "to": [{"group": "", "kind": "Service", "name": "grimoire-corpus"}],
+    }

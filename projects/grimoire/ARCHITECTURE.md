@@ -71,7 +71,7 @@ GET /explore/ego
 GET /search
 ```
 
-`projects/grimoire/corpus` holds the service's image and chart. The Application `grimoire-corpus` deploys the chart with both switches off, and the chart then renders nothing. `enabled` renders the pod, its network policy and its 1Password items. `route.enabled` then renders the route for `/library` on grimoire.jomcgi.dev (`route.pathPrefix`). The campaign app holds the rest of that host, its `/api/grimoire` paths included. So before that switch goes on, the corpus views and read API must serve under `/library`, and the route and its anonymous policy must move into the edge chart: edge-admission lets only the `edge` namespace route the host. The pod runs as `grimoire-api` with the database login `grimoire_corpus`, which has SELECT only.
+`projects/grimoire/corpus` holds the service's image and chart. The Application `grimoire-corpus` deploys the chart with the workload disabled. Setting `enabled` renders the pod, its network policy and its 1Password items. Once the corpus views and read API serve under `/library`, the edge chart can enable `grimoire.libraryRouteEnabled`. Its route inherits Gateway sign-in and forwards that prefix to the corpus Service. The campaign app holds the rest of the host. The pod runs as `grimoire-api` with the database login `grimoire_corpus`, which has SELECT only.
 
 ### Live campaign and operator API under `/api/grimoire`
 
@@ -250,7 +250,7 @@ flowchart LR
 4. Turn a service on with its route off. Check representative vector searches, reader links and images in the cluster.
 5. Turn its route on. Confirm the access boundaries on the production host.
 
-Each service takes steps 4 and 5 on its own. The friends campaign service (`grimoire.jomcgi.dev`) went live first, while `grimoire-corpus` remains off (`enabled: false`, `route.enabled: false`). Enable remaining writers and schedules once their dependencies are ready.
+Each service takes steps 4 and 5 on its own. The friends campaign service (`grimoire.jomcgi.dev`) went live first, while `grimoire-corpus` remains off (`enabled: false`, edge `grimoire.libraryRouteEnabled: false`). Enable remaining writers and schedules once their dependencies are ready.
 
 Rollback is the route value: turn it off, and the data stays. For a bad restore, restore the run again into a new database. The retained hub Postgres volumes and object store are the last resort; restoring them needs the hub brought back under [HOME-128](https://factory-plan.jomcgi.dev/factory/issue/HOME-128).
 

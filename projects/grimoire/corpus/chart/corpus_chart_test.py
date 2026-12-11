@@ -11,7 +11,6 @@ CHART = Path(__file__).resolve().parent
 REPO = CHART.parents[3]
 DIGEST = "sha256:" + "0" * 64
 ON = f"enabled=true,image.digest={DIGEST}"
-ROUTED = ON + ",route.enabled=true"
 VAULT = "k8s-homelab"
 # Secret name: 1Password item.
 # The campaign chart owns ghcr-imagepull-secret, so this chart renders no
@@ -138,13 +137,6 @@ def test_the_deployed_application_sets_neither_switch():
     assert policy["automated"] == {"prune": True, "selfHeal": True, "allowEmpty": True}
     values = yaml.safe_load((CHART / "values.yaml").read_text())
     assert values["enabled"] is False
-    assert values["route"]["enabled"] is False
-
-
-def test_the_route_needs_the_workload():
-    result = helm(f"route.enabled=true,image.digest={DIGEST}")
-    assert result.returncode != 0
-    assert "route.enabled requires enabled" in result.stderr
 
 
 def test_the_first_switch_renders_the_workload_without_a_route():
@@ -324,34 +316,6 @@ def test_the_service_account_policy_adds_no_peer():
     # The shared policy leaves the namespace off its same-namespace selector.
     database = peer({"cnpg.io/cluster": "grimoire"}, "5432")
     assert egress_peers(shared) == {database, GARAGE}
-
-
-def test_the_second_switch_adds_only_the_route():
-    docs = render(ROUTED)
-    assert kinds(docs) == sorted(kinds(render(ON)) + [("HTTPRoute", "grimoire-corpus")])
-    route = by_kind(docs, "HTTPRoute")["grimoire-corpus"]["spec"]
-    assert route["hostnames"] == ["grimoire.jomcgi.dev"]
-    assert route["parentRefs"] == [
-        {
-            "group": "gateway.networking.k8s.io",
-            "kind": "Gateway",
-            "name": "edge",
-            "namespace": "edge",
-        }
-    ]
-    (rule,) = route["rules"]
-    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/library"}}]
-    assert rule["backendRefs"] == [
-        {
-            "group": "",
-            "kind": "Service",
-            "name": "grimoire-corpus",
-            "port": 8080,
-            "weight": 1,
-        }
-    ]
-    # No filter and no policy of its own: the Gateway's sign-in applies.
-    assert "filters" not in rule
 
 
 @pytest.mark.parametrize("digest", ["", "latest", "sha256:abc"])
