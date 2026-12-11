@@ -324,7 +324,42 @@ spec:
     - origin: https://pypi.org
     - origin: https://files.pythonhosted.org
 {{- end }}
+{{- $directServers := $servers }}
+{{- $delegatedServers := list }}
+{{- $hideDirect := and $bindingHasFR $.Values.factoryRun.hideDirectMCP (not $guard) }}
+{{- if $hideDirect }}
+{{- $frEpNames := include "factory.factoryRunCatalogEndpointNames" (dict "root" $ "namespace" $ns) | fromJsonArray }}
+{{- $directServers = list }}
 {{- range $server := $servers }}
+{{- if or $server.secret (not (has $server.name $frEpNames)) }}
+{{- $directServers = append $directServers $server }}
+{{- else }}
+{{- $delegatedServers = append $delegatedServers $server }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $mcpEgressDests := include "factory.factoryRunMCPEgressDestinations" (dict "direct" $directServers "delegated" $delegatedServers) | fromJsonArray }}
+{{- $arms := list (dict "name" "control" "model" $a.model) }}
+{{- if .coder }}
+{{- with (index ($.Values.connector.bindings | default dict) $r.name) }}
+{{- if .arms }}{{- $arms = .arms }}{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (eq $r.agent "reviewer") (ne $a.harness "claude") (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
+{{- $arms = append $arms (dict "name" "interdiff" "model" $a.model "reasoningEffort" "high") }}
+{{- end }}
+{{- $anyArmWithoutFR := false }}
+{{- range $arm := $arms }}
+{{- $armFR := false }}
+{{- if $ctx.coder }}
+{{- $armFR = not (empty (include "factory.factoryRunForCoder" (dict "root" $ "repo" $r.name "arm" $arm.name))) }}
+{{- else }}
+{{- $armFR = not (empty $bindingHasFR) }}
+{{- end }}
+{{- if not $armFR }}{{- $anyArmWithoutFR = true }}{{- end }}
+{{- end }}
+{{- $renderServers := ternary $servers $directServers (or $anyArmWithoutFR (not $hideDirect)) }}
+{{- range $server := $renderServers }}
 {{- if hasKey $names $server.name }}{{ fail (printf "duplicate MCP server %s" $server.name) }}{{ end }}
 {{- $_ := set $names $server.name true }}
 ---
@@ -365,15 +400,9 @@ spec:
 {{- if hasKey $names "factory-run" }}{{ fail "duplicate MCP server factory-run" }}{{ end }}
 {{- $_ := set $names "factory-run" true }}
 {{- include "factory.factoryRunRemoteMCPServer" (dict "root" $ "namespace" $ns "description" (printf "factory-run for %s/%s" $r.owner $r.repo)) }}
+{{- if $mcpEgressDests }}
+{{- include "factory.factoryRunMCPEgressPolicy" (dict "root" $ "namespace" $ns "direct" $directServers "delegated" $delegatedServers) }}
 {{- end }}
-{{- $arms := list (dict "name" "control" "model" $a.model) }}
-{{- if .coder }}
-{{- with (index ($.Values.connector.bindings | default dict) $r.name) }}
-{{- if .arms }}{{- $arms = .arms }}{{- end }}
-{{- end }}
-{{- end }}
-{{- if and (eq $r.agent "reviewer") (ne $a.harness "claude") (eq ($.Values.broker.config.codex | default dict).reasoningEffort "xhigh") }}
-{{- $arms = append $arms (dict "name" "interdiff" "model" $a.model "reasoningEffort" "high") }}
 {{- end }}
 {{- range $arm := $arms }}
 {{- $url := include "factory.brokerRelayURL" $ }}
@@ -438,7 +467,12 @@ spec:
 {{- $armHasFR = not (empty $bindingHasFR) }}
 {{- end }}
 {{- $armServers := $servers }}
+{{- $armUseMCPEgress := false }}
 {{- if $armHasFR }}
+{{- if $hideDirect }}
+{{- $armServers = $directServers }}
+{{- $armUseMCPEgress = not (empty $mcpEgressDests) }}
+{{- end }}
 {{- $armServers = append $armServers (include "factory.factoryRunServer" $ | fromJson) }}
 {{- end }}
 {{- $promptCtx := dict "root" $ "binding" $r "coder" $ctx.coder "description" $ctx.description "factoryRun" $armHasFR }}
@@ -477,13 +511,16 @@ spec:
       {{- end }}
   harnessRef:
     name: {{ include "factory.poolHarness" (dict "pool" $agent "binding" $r "harness" $a.harness) }}
-  {{- if or $a.egress $toolchain }}
+  {{- if or $a.egress $toolchain $armUseMCPEgress }}
   egressPolicyRefs:
     {{- range $a.egress }}
     - name: {{ . }}
     {{- end }}
     {{- if $toolchain }}
     - name: homelab-tools
+    {{- end }}
+    {{- if $armUseMCPEgress }}
+    - name: factory-run-mcp
     {{- end }}
   {{- end }}
 {{- end }}

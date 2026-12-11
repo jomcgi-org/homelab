@@ -239,7 +239,7 @@ spec:
       {{- /* The connector reads Fable's result as a planner run, including its tool lessons. */}}
       {{- $prompt := ternary (printf "%s\n%s" $v.systemPrompt ($.Files.Get "files/tool-lessons-prompt.txt")) $v.systemPrompt (eq .name "fable") }}
       {{- if $frInv }}
-      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" $ "playwright" false)) }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" $ "hasEndpoints" false "playwright" false)) }}
       {{- end }}
       systemPrompt: {{ $prompt | quote }}
       {{- if $frInv }}

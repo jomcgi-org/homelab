@@ -4267,7 +4267,12 @@ def test_factory_agents_get_only_factory_sql() -> None:
     # planner schedule) get factory_schema and factory_sql with an actor
     # JWT, and factory-observe admits their atespaces only for those tools,
     # with the factory_reader login.
-    docs = _render_deploy(["observe.repositoryReads.homelab=false"])
+    docs = _render_deploy(
+        [
+            "observe.repositoryReads.homelab=false",
+            "factoryRun.hideDirectMCP=false",
+        ]
+    )
     for ns, name in _FACTORY_AGENTS.items():
         inline = _in(docs, "Agent", ns, name)["spec"]["template"]["inline"]
         assert {
@@ -4312,7 +4317,12 @@ def test_factory_sql_prompts_keep_decision_authority() -> None:
     # Joe 2026-12-02 (HOME-1163): a factory-db row is never a decision. The
     # reviewer's prompt says so next to the tool line; only the reviewer's
     # binding gets that line.
-    docs = _render_deploy(["observe.repositoryReads.homelab=false"])
+    docs = _render_deploy(
+        [
+            "observe.repositoryReads.homelab=false",
+            "factoryRun.hideDirectMCP=false",
+        ]
+    )
     for ns, name in _FACTORY_AGENTS.items():
         prompt = " ".join(
             _in(docs, "Agent", ns, name)["spec"]["template"]["inline"][
@@ -4739,7 +4749,10 @@ def test_activation_brief_uses_repository_tool_grant(enabled: bool) -> None:
 
 @pytest.mark.parametrize("discord_tools", [True, False])
 def test_repository_observe_reads(discord_tools: bool) -> None:
-    settings = ["observe.repositoryReads.homelab=true"]
+    settings = [
+        "observe.repositoryReads.homelab=true",
+        "factoryRun.hideDirectMCP=false",
+    ]
     if not discord_tools:
         settings += [
             "discord.serverAgents.homelab.enabled=false",
@@ -4919,7 +4932,9 @@ def test_factory_run_ships_off_in_the_chart_and_on_in_deploy() -> None:
         ]
     )["callers"]
     assert "factory-discord-agent" not in catalog
-    assert catalog["factory-r-homelab"] == {"workers_ai": True, "endpoints": []}
+    assert [ep["name"] for ep in catalog["factory-r-homelab"]["endpoints"]] == [
+        "observe"
+    ]
     assert catalog["factory-memory-audit"] == {"workers_ai": True, "endpoints": []}
 
 
@@ -5120,6 +5135,14 @@ def test_factory_run_all_eligible_callers_and_isolation() -> None:
         ("factory-fable", "fable", False),
         ("factory-arbiter", "arbiter", False),
     ]
+    zero_mcp_ns = {
+        "discord-explorer",
+        "factory-discord-operator",
+        "factory-memory-audit",
+        "factory-intsec",
+        "factory-fable",
+        "factory-arbiter",
+    }
     for ns, name, has_browser in eligible:
         remote = _in(docs, "RemoteMCPServer", ns, "factory-run")["spec"]
         assert remote["url"] == "http://factory-run.factory.svc.example.test:8080/mcp"
@@ -5131,9 +5154,12 @@ def test_factory_run_all_eligible_callers_and_isolation() -> None:
         tools = {t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in inline["tools"]}
         assert tools["factory-run"] == ["find_tools", "run", "call"], (ns, name)
         prompt = inline["systemPrompt"]
-        assert "Strongly prefer `run`" in prompt
-        assert "Use `call` only when `run` fails." in prompt
         assert "extract(text, fields)" in prompt
+        if ns in zero_mcp_ns:
+            assert "Do not call\n`find_tools` first" in prompt
+        else:
+            assert "Default to the factory-run MCP tools" in prompt
+            assert "Use `call(tool, args)` only" in prompt
         if has_browser:
             assert "codemode.browser_navigate" in prompt
         else:
@@ -5286,9 +5312,9 @@ def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
         t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in trial["tools"]
     }
     assert "factory-run" not in control_tools
-    assert "Strongly prefer `run`" not in control["systemPrompt"]
+    assert "Default to the factory-run MCP tools" not in control["systemPrompt"]
     assert trial_tools["factory-run"] == ["find_tools", "run", "call"]
-    assert "Strongly prefer `run`" in trial["systemPrompt"]
+    assert "Default to the factory-run MCP tools" in trial["systemPrompt"]
 
 
 def test_factory_run_validation_fails_closed() -> None:
@@ -5330,3 +5356,137 @@ def test_factory_run_validation_fails_closed() -> None:
                 f"json:factoryRun.catalog.factory-intsec={bad_zero}",
             ]
         )
+
+
+def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
+    docs = _render_deploy()
+    catalog = yaml.safe_load(
+        _in(docs, "ConfigMap", "factory", "factory-run-catalog")["data"]["catalog.yaml"]
+    )["callers"]
+
+    # Guarded-push coder restores observe in factory-run catalog and keeps its
+    # pinned push-discovery egressPolicyRefs intact.
+    coder_eps = {ep["name"]: ep for ep in catalog["factory-r-homelab"]["endpoints"]}
+    assert list(coder_eps) == ["observe"]
+    assert "ci_log" in coder_eps["observe"]["tools_allowlist"]
+    coder = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"]
+    coder_tools = {
+        t["mcp"]["server"]["name"] for t in coder["template"]["inline"]["tools"]
+    }
+    assert {"factory-run", "memory", "observe"} <= coder_tools
+    assert {"name": "factory-run-mcp"} not in coder.get("egressPolicyRefs", [])
+    assert (
+        "Default to the factory-run MCP tools"
+        in (coder["template"]["inline"]["systemPrompt"])
+    )
+
+    # Reviewer delegates observe behind factory-run (no direct observe tool).
+    reviewer = _in(docs, "Agent", "factory-r-homelab-review", "homelab-reviewer")[
+        "spec"
+    ]
+    rev_tools = {
+        t["mcp"]["server"]["name"] for t in reviewer["template"]["inline"]["tools"]
+    }
+    assert rev_tools == {"factory-run"}
+    assert {"name": "factory-run-mcp"} in reviewer["egressPolicyRefs"]
+    rev_egress = _in(
+        docs, "EgressPolicy", "factory-r-homelab-review", "factory-run-mcp"
+    )["spec"]["destinations"]
+    assert rev_egress == [
+        {
+            "origin": "http://factory-observe.factory-discord.svc.cluster.local:8080",
+            "authentication": {
+                "header": "Authorization",
+                "prefix": "Bearer ",
+                "actorJwt": {"audiences": ["factory-observe-repository"]},
+            },
+        }
+    ]
+
+    # Planner delegates factory-db behind factory-run.
+    planner = _in(docs, "Agent", "factory-r-homelab-planner", "homelab-planner")["spec"]
+    plan_tools = {
+        t["mcp"]["server"]["name"] for t in planner["template"]["inline"]["tools"]
+    }
+    assert plan_tools == {"factory-run"}
+    assert {"name": "factory-run-mcp"} in planner["egressPolicyRefs"]
+    plan_egress = _in(
+        docs, "EgressPolicy", "factory-r-homelab-planner", "factory-run-mcp"
+    )["spec"]["destinations"]
+    assert plan_egress == [
+        {
+            "origin": "http://factory-observe.factory-discord.svc.cluster.local:8080",
+            "authentication": {
+                "header": "Authorization",
+                "prefix": "Bearer ",
+                "actorJwt": {"audiences": ["factory-observe"]},
+            },
+        }
+    ]
+
+    # Bosun keeps notes (Hermes memory vault) + factory-run direct, delegates the rest.
+    bosun = _in(docs, "Agent", "discord-1501965852042330302", "homelab")["spec"]
+    bosun_tools = {
+        t["mcp"]["server"]["name"] for t in bosun["template"]["inline"]["tools"]
+    }
+    assert bosun_tools == {"factory-run", "notes"}
+    assert bosun["egressPolicyRefs"] == [{"name": "factory-run-mcp"}]
+    bosun_origins = {
+        d["origin"]: d.get("authentication", {}).get("actorJwt", {}).get("audiences")
+        for d in _in(
+            docs, "EgressPolicy", "discord-1501965852042330302", "factory-run-mcp"
+        )["spec"]["destinations"]
+    }
+    assert bosun_origins == {
+        "https://scotland-mcp.jomcgi.dev": None,
+        "http://bosun-history.factory-discord.svc.cluster.local:8080": [
+            "bosun-history"
+        ],
+        "http://browser-mcp.factory-discord.svc.cluster.local:8080": None,
+        "http://factory-observe.factory-discord.svc.cluster.local:8080": [
+            "factory-observe"
+        ],
+        "http://bosun-requests.factory-discord.svc.cluster.local:8080": [
+            "bosun-requests"
+        ],
+    }
+
+    # discord-unsafe delegates all MCPs (no memory vault) and never gets bosun-requests.
+    unsafe = _in(docs, "Agent", "discord-unsafe", "unsafe")["spec"]
+    unsafe_tools = {
+        t["mcp"]["server"]["name"] for t in unsafe["template"]["inline"]["tools"]
+    }
+    assert unsafe_tools == {"factory-run"}
+    assert unsafe["egressPolicyRefs"] == [{"name": "factory-run-mcp"}]
+    unsafe_origins = {
+        d["origin"]: d.get("authentication", {}).get("actorJwt", {}).get("audiences")
+        for d in _in(docs, "EgressPolicy", "discord-unsafe", "factory-run-mcp")["spec"][
+            "destinations"
+        ]
+    }
+    assert unsafe_origins == {
+        "https://scotland-mcp.jomcgi.dev": None,
+        "http://bosun-artifacts.factory-discord.svc.cluster.local:8080": [
+            "bosun-artifacts"
+        ],
+        "http://bosun-history.factory-discord.svc.cluster.local:8080": [
+            "bosun-history"
+        ],
+        "http://browser-mcp.factory-discord.svc.cluster.local:8080": None,
+        "http://factory-observe.factory-discord.svc.cluster.local:8080": [
+            "factory-observe"
+        ],
+    }
+
+    # Memory-audit keeps static-secret audit direct and gets workersAiPrompt (endpoints: []).
+    ma = _in(docs, "Agent", "factory-memory-audit", "homelab-planner")["spec"]
+    ma_tools = {t["mcp"]["server"]["name"] for t in ma["template"]["inline"]["tools"]}
+    assert ma_tools == {"factory-run", "audit"}
+    assert "Do not call\n`find_tools` first" in ma["template"]["inline"]["systemPrompt"]
+    assert not [
+        d
+        for d in docs
+        if d["kind"] == "EgressPolicy"
+        and d["metadata"]["namespace"] == "factory-memory-audit"
+        and d["metadata"]["name"] == "factory-run-mcp"
+    ]

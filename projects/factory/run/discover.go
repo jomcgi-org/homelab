@@ -376,9 +376,10 @@ func (d *DiscoveryCache) discoverEndpoint(ctx context.Context, atespace string, 
 		err   error
 	)
 	// Endpoints authenticated by Substrate actor JWT require the upstream's own
-	// audience (not factory-run's caller JWT), so use configured static tool
-	// descriptors directly when present instead of sending a wrong-audience JWT.
-	if ep.Auth == AuthForwardBearer && len(ep.StaticTools) > 0 {
+	// audience (not factory-run's caller JWT), and playwright (browser-mcp) sits
+	// behind atenet-egress for egress-scan and Host checks. Use configured static
+	// tool descriptors directly when present instead of failing a direct probe.
+	if (ep.Auth == AuthForwardBearer || ep.Name == "playwright") && len(ep.StaticTools) > 0 {
 		for _, st := range ep.StaticTools {
 			if ep.AllowsTool(st.Name) {
 				tools = append(tools, st)
