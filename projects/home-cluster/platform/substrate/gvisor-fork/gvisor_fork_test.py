@@ -631,7 +631,7 @@ def test_conformance_job_reaches_only_the_ate_api_and_the_kube_api() -> None:
     assert labels == {"app": "gvisor-fork-conformance"}
 
 
-def test_code_runner_pool_is_sized_for_seed_and_seven_children() -> None:
+def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
     docs = _docs()
     ns = "substrate-code-runner"
     namespace = _one(docs, "Namespace", ns)
@@ -648,10 +648,18 @@ def test_code_runner_pool_is_sized_for_seed_and_seven_children() -> None:
     ]
     resources = pool["spec"]["template"]["resources"]
     assert resources["requests"] == {"cpu": "100m", "memory": "640Mi"}
-    assert resources["limits"] == {"cpu": "9", "memory": "5Gi"}
-    assert int(resources["limits"]["memory"].removesuffix("Gi")) * 1024 >= 768 + 7 * (
-        512 + 16
+    assert resources["limits"] == {"cpu": "9", "memory": "6Gi"}
+    provision = _HERE / "code-runner" / "provision"
+    templates = [
+        json.loads((provision / name).read_text())
+        for name in ("template.json", "legacy-template.json")
+    ]
+    seeds = sum(
+        t["forkConfig"]["seedResources"]["limits"]["memoryBytes"] for t in templates
     )
+    child = max(t["resources"]["limits"]["memoryBytes"] for t in templates)
+    pool_bytes = int(resources["limits"]["memory"].removesuffix("Gi")) * 1024**3
+    assert seeds + 7 * (child + 16 * 1024**2) <= pool_bytes
     account = _one(docs, "ServiceAccount", "fork-worker", ns)
     assert account["automountServiceAccountToken"] is False
 
