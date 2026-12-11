@@ -1436,7 +1436,7 @@ func TestNoSecondPullRequestAfterLostResponseOrRestart(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
 	v.tick(v.e)
-	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.gh.push("factory/HL-7", "sha-1", "fix: one\n\nRegression: TestOne | previous | want first")
 	v.gh.loseCreate = true
 	// The lookup after the lost response fails too, so nothing is recorded.
 	v.gh.findErr = []error{nil, errors.New("github: 502")}
@@ -1460,13 +1460,16 @@ func TestNoSecondPullRequestAfterLostResponseOrRestart(t *testing.T) {
 	v.its.add(2, "coder", 101, "HL-7", "Also fix the other test.")
 	v.clk.Advance(5 * time.Second)
 	v.tick(b)
-	v.gh.push("factory/HL-7", "sha-2", "fix: two")
+	v.gh.push("factory/HL-7", "sha-2", "fix: two\n\nRegression: TestTwo | revised | want second")
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done again", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(b)
 	prs := v.gh.PRs()
 	if len(prs) != 1 || v.gh.creates != 1 {
 		t.Fatalf("PRs = %d after %d opens, want one", len(prs), v.gh.creates)
+	}
+	if !strings.Contains(prs[0].body, "TestTwo | revised | want second") || strings.Contains(prs[0].body, "TestOne | previous | want first") {
+		t.Fatal("updated PR must carry only the current head evidence")
 	}
 	if !strings.Contains(prs[0].body, "itsaplan run 2") || !strings.Contains(prs[0].body, "`itsaplan-run/2/revision`") {
 		t.Fatalf("PR body was not updated for run 2:\n%s", prs[0].body)

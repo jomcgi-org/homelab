@@ -577,6 +577,26 @@ func TestCompareReturnsResolvedBase(t *testing.T) {
 	}
 }
 
+func TestCompareResolvesTipBeyondFirstPage(t *testing.T) {
+	const message = "fix: tip\n\nRegression: TestTip | stale | want tip"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/compare/main...factory/branch":
+			fmt.Fprint(w, `{"ahead_by":101,"commits":[{"sha":"earlier","commit":{"message":"stale"}}]}`)
+		case "/repos/org/repo/commits/factory/branch":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "tip", "commit": map[string]string{"message": message}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+	got, err := c.Compare(context.Background(), "org/repo", "main", "factory/branch")
+	if err != nil || got.HeadSHA != "tip" || got.HeadMessage != message || got.HeadSubject != "fix: tip" {
+		t.Fatalf("comparison = %+v, %v", got, err)
+	}
+}
+
 func TestCompareCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
 		_, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "head", before)
