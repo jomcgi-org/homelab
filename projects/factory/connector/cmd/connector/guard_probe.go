@@ -38,7 +38,9 @@ func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch
 		}
 		if ready {
 			current := release.History[len(release.History)-1]
-			if current != verified {
+			if current == verified {
+				err = checkCleanup(ctx)
+			} else {
 				run, cancel := context.WithTimeout(ctx, 10*time.Minute)
 				err = probe(run, current.Revision)
 				cancel()
