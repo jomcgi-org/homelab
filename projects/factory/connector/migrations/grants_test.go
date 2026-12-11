@@ -277,7 +277,9 @@ func TestPlannerConversationReaderGrants(t *testing.T) {
 	for _, role := range []string{"bosun_reader", "bosun_gloves_reader"} {
 		t.Run(role, func(t *testing.T) {
 			reader := pgtest.AsRole(t, owner, role)
-			checkPlannerReaderSurface(t, reader)
+			if mismatch := plannerReaderSurfaceMismatch(t, reader); mismatch != "" {
+				t.Error(mismatch)
+			}
 			var id string
 			if err := reader.QueryRow(`SELECT run_id FROM planner_run WHERE schedule='reader-test'
 				AND started_at IS NOT NULL AND finished_at IS NULL`).Scan(&id); err != nil || id != "run" {
@@ -296,7 +298,7 @@ func TestPlannerConversationReaderGrants(t *testing.T) {
 
 // Query each accessible application relation through its readable columns so
 // a view that copies either private fixture value also fails this test.
-func checkPlannerReaderSurface(t *testing.T, reader *sql.DB) {
+func plannerReaderSurfaceMismatch(t *testing.T, reader *sql.DB) string {
 	t.Helper()
 	// Neither Bosun login needs sequence SELECT, currval or nextval.
 	var sequences string
@@ -360,12 +362,10 @@ stopped_pr_attempt storyboard_delivery storyboard_messages storyboard_prose_mess
 storyboard_pull_requests storyboard_reviews storyboard_run_usage task_metadata_read task_transcript triage_action
 triage_card triage_digest triage_index triage_override triage_read triage_report triage_run unassigned_worker_loss
 work_item worker_deletion worker_fence worker_pool_capacity writer`
-	if mismatch := inventoryMismatch(seenPublic, strings.Fields(publicRelations)); mismatch != "" {
-		t.Error(mismatch)
-	}
 	if !found {
 		t.Error("planner_run missing from readable relations")
 	}
+	return inventoryMismatch(seenPublic, strings.Fields(publicRelations))
 }
 
 func inventoryMismatch(seenPublic, want []string) string {
@@ -387,8 +387,21 @@ func inventoryMismatch(seenPublic, want []string) string {
 }
 
 func TestInventoryMismatch(t *testing.T) {
-	got := inventoryMismatch([]string{"common", "new_table"}, []string{"common", "old_view"})
-	if got != "readable public inventory mismatch: added [new_table], missing [old_view]" {
-		t.Fatal(got)
+	owner, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	// Renaming preserves the grants and produces both kinds of drift.
+	if _, err := owner.Exec("ALTER TABLE triage_report RENAME TO renamed_report"); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"bosun_reader", "bosun_gloves_reader"} {
+		t.Run(role, func(t *testing.T) {
+			got := plannerReaderSurfaceMismatch(t, pgtest.AsRole(t, owner, role))
+			if got != "readable public inventory mismatch: added [renamed_report], missing [triage_report]" {
+				t.Fatalf("unexpected diagnostic %q", got)
+			}
+		})
 	}
 }
