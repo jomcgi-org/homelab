@@ -632,9 +632,9 @@ func (s *Store) RouteReviewRound(ctx context.Context, q Querier, id int64, contr
 	return err
 }
 
-// RepeatedCIFailure reports whether the previous round saw this tree and a
+// PriorCIFailureOnTree reports whether the previous round saw this tree and a
 // required CI failure has already started a round on it for this PR.
-func (s *Store) RepeatedCIFailure(ctx context.Context, workID, prID int64, tree, head string) (bool, error) {
+func (s *Store) PriorCIFailureOnTree(ctx context.Context, workID, prID int64, tree, head string) (bool, error) {
 	var repeated bool
 	err := s.DB.QueryRowContext(ctx, `
  SELECT coalesce((SELECT round_head_tree = $3 FROM run

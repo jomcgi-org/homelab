@@ -6728,7 +6728,7 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			v.poll()
 			events := v.events()
 			last := events[len(events)-1]
-			if len(v.rounds()) != 1 || last.CommitSHA != head || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
+			if len(v.rounds()) != 2 || last.CommitSHA != head || last.Disposition != store.EventActed || last.RoundRunID == 0 {
 				t.Fatalf("message-only push: rounds=%v event=%+v", v.rounds(), last)
 			}
 		})
