@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LinkProvider } from "@astryxdesign/core/Link";
-import { Theme } from "@astryxdesign/core/theme";
 import { ToastViewport } from "@astryxdesign/core/Toast";
 import { ApiError } from "../api/client";
-import { sheetTheme } from "../theme";
+import { AppearanceProvider } from "./Appearance";
 import { RouterLink } from "./RouterLink";
 import { ViewerBoundary } from "./ViewerBoundary";
 
@@ -32,7 +31,7 @@ export function Providers({
   client?: QueryClient;
 }) {
   return (
-    <Theme theme={sheetTheme}>
+    <AppearanceProvider>
       <LinkProvider component={RouterLink}>
         <QueryClientProvider client={client}>
           <ViewerBoundary>
@@ -40,6 +39,6 @@ export function Providers({
           </ViewerBoundary>
         </QueryClientProvider>
       </LinkProvider>
-    </Theme>
+    </AppearanceProvider>
   );
 }
