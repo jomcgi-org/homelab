@@ -755,10 +755,15 @@ func (v *env) rounds() []*store.Run {
 
 func TestInitialPRCarriesPublicRegressionEvidence(t *testing.T) {
 	v := newDeliveryEnv(t)
-	row := "TestRetry | returned early | want two attempts " + strings.Repeat("x", 900)
+	suffix := strings.Repeat("x", 900)
+	row := "TestRetry | returned <early> | want A & B " + suffix
+	wantRow := "TestRetry | returned &lt;early&gt; | want A &amp; B " + suffix
 	v.deliverSubject("fix(test): retry deliveries\n\nRegression: TestSecret | op:" + "//private | want two\nprivate prose\n" + strings.Repeat("Regression: "+row+"\n", 4) + "Regression: TestOverflow | old | " + strings.Repeat("y", 900))
 	body := v.gh.PRs()[0].body
-	if strings.Count(body, row) != 4 || strings.Contains(body, "TestOverflow") || strings.Contains(body, "private") {
+	if strings.Count(body, wantRow) != 4 || strings.Contains(body, row) {
+		t.Fatal("initial PR must HTML-escape each complete regression row")
+	}
+	if strings.Contains(body, "TestOverflow") || strings.Contains(body, "private") {
 		t.Fatal("initial PR must contain only the public regression row")
 	}
 }
