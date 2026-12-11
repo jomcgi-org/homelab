@@ -2,9 +2,9 @@
 # Dedicated KVM gVisor worker pool for serving code-runner fork children
 # (HOME-922, HOME-925, HOME-927). Separate from gvisor-fork so code-runner
 # keeps its own atespace pin and capacity budget:
-#   - 1 seed: 1000m CPU, 768 MiB
+#   - 2 seeds: 2 x (1000m CPU, 768 MiB)
 #   - up to 7 concurrent/waiting/recycling children: 7 x (1000m CPU, 512 + 16 MiB)
-#   = 8 CPU and 4464 MiB booked against limits of 9 CPU and 5Gi.
+#   = 9 CPU and 5232 MiB booked against limits of 9 CPU and 6Gi.
 # Requests stay at 100m CPU / 640Mi memory (scheduling reservation matching
 # kvm-pool.yaml so the pod schedules on agent nodes without blocking coders).
 apiVersion: v1
@@ -91,7 +91,7 @@ spec:
     resources:
       limits:
         cpu: "9"
-        memory: 5Gi
+        memory: 6Gi
       requests:
         cpu: 100m
         memory: 640Mi
