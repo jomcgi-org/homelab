@@ -90,13 +90,27 @@ const rules: Rule[] = [
     instead:
       "src/lib/session-expiry.js for the kept draft; read-aloud settings go through src/lib/read-aloud.js",
     // Passes window.localStorage to lib/read-aloud.js, which does the reading.
-    allow: ["src/voices/ReadAloud.tsx", "src/app/Appearance.tsx"],
+    allow: ["src/voices/ReadAloud.tsx", "src/lib/appearancePreference.ts"],
   },
 ];
 
 describe("house rules", () => {
   it("has sources to check", () => {
     expect(sources.length).toBeGreaterThan(10);
+  });
+
+  it("limits appearance storage to reading and writing the appearance key", () => {
+    const storageLines = readFileSync(
+      join(root, "src/lib/appearancePreference.ts"),
+      "utf8",
+    )
+      .split("\n")
+      .filter((line) => /\b(localStorage|sessionStorage)\b/.test(line))
+      .map((line) => line.trim());
+    expect(storageLines).toEqual([
+      'const saved = window.localStorage.getItem("grimoire.appearance");',
+      'window.localStorage.setItem("grimoire.appearance", next);',
+    ]);
   });
 
   for (const rule of rules) {

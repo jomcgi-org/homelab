@@ -9,22 +9,16 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Theme } from "@astryxdesign/core/theme";
 import { sheetTheme } from "../theme";
 
-const choices = ["System", "Light", "Dark"];
-const key = "grimoire.appearance";
+import {
+  choices,
+  readPreference,
+  writePreference,
+} from "../lib/appearancePreference";
+
 const Appearance = createContext<{
   value: string;
   change: (value: string) => void;
 } | null>(null);
-
-function readPreference() {
-  try {
-    const saved = window.localStorage.getItem(key);
-    if (saved && choices.includes(saved)) return saved;
-  } catch {
-    // Browsers can deny access to storage.
-  }
-  return "System";
-}
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [value, setValue] = useState(readPreference);
@@ -42,11 +36,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   function change(next: string) {
     if (!choices.includes(next)) return;
     setValue(next);
-    try {
-      window.localStorage.setItem(key, next);
-    } catch {
-      // The in-memory preference still applies for this visit.
-    }
+    writePreference(next);
   }
 
   const useDark = value === "Dark" || (value === "System" && dark);
