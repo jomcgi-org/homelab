@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,6 +65,13 @@ INSERT INTO triage_action (run_id, op, target, args, reason, state_before, resul
  SELECT 'p1', 'set_priority', issue_key, '{}', blocked_reason, '{}', 'done' FROM work_item;
 INSERT INTO triage_read (message_id, operation, target, writer_epoch) SELECT 'tr' || id, 'read', issue_key, 1 FROM work_item;
 INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title) SELECT 'p1', 'f' || id, 'backlog', issue_key, blocked_reason FROM work_item;
+-- Only p2 has a completed run and a confirmed, published proposal.
+INSERT INTO factory_private.issue_withheld(issue_key, issue_id, withheld) VALUES ('HOME-77', 77, false);
+INSERT INTO planner_run(run_id, schedule, finished_at) VALUES ('p2', 'triage', now());
+INSERT INTO planner_proposal(run_id, fingerprint, disposition, issue_key, issue_id)
+ VALUES ('p2', 'visible', 'backlog', 'HOME-77', 77);
+INSERT INTO planner_tracker_attempt(run_id, fingerprint, operation, resource, writer_epoch)
+ VALUES ('p2', 'visible', 'GetIssue', '77', 1);
 -- joe_decision accepts HOME keys only (a CHECK), so it holds no embargoed row.
 INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
  VALUES ('HOME-1', 'priority', 'high', 'visible', '1', '2', '3', '4');
@@ -298,6 +306,17 @@ func readable(t *testing.T, conn *sql.DB) []string {
 	return out
 }
 
+// Check names as well as cardinality so a grant on the wrong relation fails.
+func checkReaderInventory(t *testing.T, relations []string) {
+	t.Helper()
+	want := strings.Fields(`codex_call codex_usage delivery_attempt delivery_outcome joe_decision merge_lesson
+planner_proposal planner_run_history planner_schedule planner_tracker_history pull_request repo_binding review_event
+review_verdict run triage_action triage_index work_item`)
+	if !slices.Equal(relations, want) {
+		t.Fatalf("readable relations = %v, want %v", relations, want)
+	}
+}
+
 // leaks counts, per relation, the rows whose JSON matches embargoed.
 func leaks(t *testing.T, conn *sql.DB, relations []string) map[string]int {
 	t.Helper()
@@ -325,9 +344,7 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	relations := readable(t, factory)
-	if len(relations) != 16 {
-		t.Fatalf("factory_reader reads %v", relations)
-	}
+	checkReaderInventory(t, relations)
 	if got := leaks(t, factory, relations); len(got) != 0 {
 		t.Errorf("factory_reader reads embargoed rows: %v", got)
 	}
@@ -349,7 +366,9 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		`SELECT count(*)::text FROM merge_lesson`:     "1",
 		`SELECT count(*)::text FROM triage_index`:     "1",
 		`SELECT count(*)::text FROM triage_action`:    "2",
-		`SELECT count(*)::text FROM planner_proposal`: "1",
+		`SELECT run_id FROM planner_proposal`:         "p2",
+		`SELECT run_id FROM planner_run_history`:      "p2",
+		`SELECT run_id FROM planner_tracker_history`:  "p2",
 		`SELECT count(*)::text FROM joe_decision`:     "1",
 		`SELECT issue_key FROM work_item ORDER BY id`: "HOME-1,HOME-10",
 	} {
@@ -371,7 +390,7 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 			t.Errorf("%s reads %d security agent calls: %v", name, n, err)
 		}
 	}
-	// Relations the allowlist withholds: every view, planner text and
+	// Relations the allowlist withholds: unfiltered views, planner text and
 	// errors, grant blocks, GitHub facts, and the tables whose rows name a
 	// run, an attempt, a namespace or an issue in a way no rule checks.
 	for _, rel := range []string{
@@ -461,9 +480,7 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 		t.Errorf("provisioned login ready = %v, %v", ready, err)
 	}
 	relations := readable(t, conn)
-	if len(relations) != 16 {
-		t.Fatalf("provisioned login reads %v", relations)
-	}
+	checkReaderInventory(t, relations)
 	if got := leaks(t, conn, relations); len(got) != 0 {
 		t.Errorf("a login provisioned after the migration reads embargoed rows: %v", got)
 	}
