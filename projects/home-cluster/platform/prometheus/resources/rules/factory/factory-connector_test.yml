@@ -10,6 +10,8 @@ tests:
       - series: 'factory_guarded_push_probe_failed{job="factory-connector"}'
         values: "0 1 0 0"
       - series: 'factory_guarded_push_cleanup_pending{job="factory-connector"}'
+        values: "1 0 2 0"
+      - series: 'factory_guarded_push_cleanup_overdue{job="factory-connector"}'
         values: "0 0 2 0"
     alert_rule_test:
       - eval_time: 0m
@@ -22,11 +24,11 @@ tests:
               job: factory-connector
               severity: critical
             exp_annotations:
-              graph: "max({__name__=~\"factory_guarded_push_probe_failed|factory_guarded_push_cleanup_pending\"})"
+              graph: "max({__name__=~\"factory_guarded_push_probe_failed|factory_guarded_push_cleanup_overdue\"})"
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed"
-              summary: "Guarded push verification failed or cleanup is pending"
-              action: "Check factory_guarded_push_cleanup_pending, the connector guarded push probe log and the gateway and receiver rollouts."
+              summary: "Guarded push verification failed or cleanup is overdue"
+              action: "Check factory_guarded_push_cleanup_overdue, the connector guarded push probe log and the gateway and receiver rollouts."
       - eval_time: 2m
         alertname: FactoryGuardedPushProbeFailed
         exp_alerts:
@@ -34,11 +36,11 @@ tests:
               job: factory-connector
               severity: critical
             exp_annotations:
-              graph: "max({__name__=~\"factory_guarded_push_probe_failed|factory_guarded_push_cleanup_pending\"})"
+              graph: "max({__name__=~\"factory_guarded_push_probe_failed|factory_guarded_push_cleanup_overdue\"})"
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed"
-              summary: "Guarded push verification failed or cleanup is pending"
-              action: "Check factory_guarded_push_cleanup_pending, the connector guarded push probe log and the gateway and receiver rollouts."
+              summary: "Guarded push verification failed or cleanup is overdue"
+              action: "Check factory_guarded_push_cleanup_overdue, the connector guarded push probe log and the gateway and receiver rollouts."
       - eval_time: 3m
         alertname: FactoryGuardedPushProbeFailed
         exp_alerts: []
