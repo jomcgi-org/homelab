@@ -227,16 +227,9 @@ def test_upstream_factory_contracts(tmp_path):
                 "--single-transaction",
                 "--set=ON_ERROR_STOP=1",
             ]
-            # Match migrations.Versions: HOME-1366 extends HOME-1750's grants,
-            # and HOME-1445 extends HOME-527's factory_reader relation list.
-            order = {
-                "HOME-1366_outbox_reader_columns.sql": "HOME-1750_reader_grants_skip_unowned.sql.1",
-                "HOME-1445_hold_ruling.sql": "HOME-527_drop_storyboard_approvals.sql.1",
-            }
-            for migration in sorted(
-                (connector / "migrations").glob("*.sql"),
-                key=lambda p: order.get(p.name, p.name),
-            ):
+            filenames = run([os.environ["MIGRATION_LIST"]]).stdout.splitlines()
+            for filename in filenames:
+                migration = connector / "migrations" / filename
                 if migration.name == "20261119110000_delivery_outcomes.sql":
                     fixtures = Path(__file__).parent
                     migration_args.extend(
