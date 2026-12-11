@@ -479,37 +479,39 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 	probes := 0
 	probe := func(context.Context, string) error {
 		probes++
-		if probes == 1 {
-			exec(`INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
- VALUES ('probe','factory','coder','session','caller',now()+interval '13 minutes')`)
-			check(1, 0)
-			if testutil.ToFloat64(m.GuardProbeFailed) != 0 {
-				t.Fatal("healthy in-flight probe raised the failure gauge")
-			}
-		}
 		return nil
 	}
 	poll := 0
-	after := func(time.Duration) <-chan time.Time {
+	after := func(delay time.Duration) <-chan time.Time {
 		poll++
 		switch poll {
 		case 1:
+			if probes != 1 || delay != time.Minute || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+				t.Fatal("initial revision did not verify")
+			}
+			exec(`INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
+ VALUES ('probe','factory','coder','session','caller',now()+interval '13 minutes')`)
 			check(1, 0)
-			if testutil.ToFloat64(m.GuardProbeFailed) != 1 {
-				t.Fatal("probe verified with outstanding cleanup")
+		case 2:
+			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+				t.Fatal("verified revision missed pending cleanup")
+			}
+		case 3:
+			if probes != 2 || delay != 5*time.Minute || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+				t.Fatal("successful retry masked pending cleanup")
 			}
 			release.snapshot.Healthy = false
 			exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
-		case 2:
+		case 4:
 			check(1, 1)
-			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+			if delay != 5*time.Minute || probes != 2 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("progressing rollout cleared cleanup failure or dispatched a probe")
 			}
 			exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
 			release.snapshot.Healthy = true
-		case 3:
+		case 5:
 			check(0, 0)
-			if probes != 2 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+			if probes != 3 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("rollout did not verify after retirement")
 			}
 			cancel()
