@@ -3,9 +3,11 @@ package migrations_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -227,6 +229,25 @@ func TestOutboxReaderColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer owner.Close()
+	if _, err := owner.Exec(`GRANT SELECT (last_error) ON outbox TO bosun_reader, bosun_gloves_reader;
+ DELETE FROM schema_migrations WHERE version = 'HOME-1770_outbox_error_grants'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Apply(context.Background(), owner); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../../home-cluster/platform/grafana/resources/runbooks/FactoryItsaplanOutage.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runbook struct{ Steps string }
+	if err := json.Unmarshal(data, &runbook); err != nil {
+		t.Fatal(err)
+	}
+	queries := regexp.MustCompile(`(?im)^select\s+[^;]*?\sfrom\s+outbox\b[^;]*;`).FindAllString(runbook.Steps, -1)
+	if len(queries) != 1 {
+		t.Fatalf("expected one outbox query in outage runbook, got %d", len(queries))
+	}
 	for _, kind := range []string{"manual_goal_feedback", "comment"} {
 		if _, err := owner.Exec(`INSERT INTO outbox (kind, dedupe_key, unavailable_since, payload) VALUES ($1, $1, now(), '{"body":"fixture"}')`, kind); err != nil {
 			t.Fatal(err)
@@ -241,9 +262,7 @@ func TestOutboxReaderColumns(t *testing.T) {
 		if _, err := reader.Exec(`SELECT last_error FROM outbox`); !errors.As(err, &state) || state.SQLState() != "42501" {
 			t.Errorf("%s last_error read: %v", role, err)
 		}
-		rows, err := reader.Query(`SELECT id, unavailable_since FROM outbox
- WHERE unavailable_since IS NOT NULL AND delivered_at IS NULL AND abandoned_at IS NULL
- ORDER BY unavailable_since LIMIT 20`)
+		rows, err := reader.Query(queries[0])
 		if err != nil {
 			t.Fatal(err)
 		}

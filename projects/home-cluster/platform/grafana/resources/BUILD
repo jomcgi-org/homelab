@@ -12,6 +12,7 @@ exports_files([
     "dashboards/capacity-advisor.json",
     "kustomization.yaml",
     "runbooks-route.yaml",
+    "runbooks/FactoryItsaplanOutage.json",
 ])
 
 filegroup(
