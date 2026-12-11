@@ -269,8 +269,9 @@ stateDiagram-v2
   `s3://ate-snapshots/<namespace>/`, as Bosun's does. Slice 1 proves that a
   suspend writes an object to Garage before any other server moves.
 - **Backup.** Garage keeps two copies of each object across three nodes.
-  With [write quorum 1](../../home-cluster/README.md#replication-and-consistency),
-  writes can continue with one node down. Substrate's
+  In [consistent mode](../../home-cluster/platform/garage/resources/garage.toml#L13-L23),
+  reads need one replica and writes need both. With one node down, reads can
+  continue, but writes to partitions on that node must wait for its return. Substrate's
   PostgreSQL and the snapshots have no off-site backup. Hindsight is the durable record:
   the bridge ingests every message there, so a lost actor costs only
   Hermes' own session notes.

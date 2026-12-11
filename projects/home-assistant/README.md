@@ -137,8 +137,10 @@ a change in Settings → System → Network is lost at the next restart.
 
 Two CronJobs copy each volume to the Garage bucket `home-assistant-backups`
 (`resources/backup.yaml`). Garage keeps two copies of each object across three nodes.
-With [write quorum 1](../home-cluster/README.md#replication-and-consistency),
-writes can continue with one node down.
+In [consistent mode](../home-cluster/platform/garage/resources/garage.toml#L13-L23),
+reads need one replica and writes need both. With one node down, reads can
+continue, but writes to partitions on that node must wait for its return. A backup
+upload touching one of those partitions cannot finish during maintenance.
 
 | CronJob | Volume | UTC | Object |
 | --- | --- | --- | --- |
