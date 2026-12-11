@@ -3,6 +3,7 @@ package grant
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider/codexchatgpt"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/store"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -655,4 +657,41 @@ func TestDeviceLoginConfirmsSecretCommitAfterLostResponse(t *testing.T) {
 			t.Fatal("confirmed login differs from the exchanged credentials")
 		}
 	})
+}
+
+func TestGrantPlan(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, time.Now(), time.Now().Add(48*time.Hour))
+	reg := prometheus.NewRegistry()
+	h.metrics.Register(reg)
+	for _, tc := range []struct{ plan, label string }{{"pro", "pro"}, {"future", "unknown"}} {
+		g := h.stored(t)
+		g.TokenBundle.AccessToken = "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_plan_type":"`+tc.plan+`"}}`)) + ".signature"
+		if err := h.store.SaveGrant(g); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.mgr.AdminHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/codex/login", nil))
+		var status map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || status["plan_type"] != tc.plan {
+			t.Fatal("missing grant plan")
+		}
+		h.mgr.Check(context.Background())
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, f := range families {
+			if f.GetName() == metrics.Prefix+"_codex_grant_plan_info" {
+				found = true
+				if len(f.Metric) != 1 || f.Metric[0].Label[1].GetValue() != tc.label || f.Metric[0].Gauge.GetValue() != 1 {
+					t.Fatal("unexpected plan gauge")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing plan gauge")
+		}
+	}
 }

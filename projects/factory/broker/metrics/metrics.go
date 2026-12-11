@@ -26,6 +26,7 @@ type Metrics struct {
 	Refresh *shared.Metrics
 	// GrantState is 1 for the grant's current state and 0 otherwise.
 	GrantState *prometheus.GaugeVec
+	grantPlan  *prometheus.GaugeVec
 	// GrantExpiry is the access token expiry as Unix seconds.
 	GrantExpiry *prometheus.GaugeVec
 	// RefreshOutcomes counts the periodic refresh check by outcome.
@@ -56,7 +57,8 @@ func New() *Metrics {
 		ClaudeTokenAccounting: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: Prefix + "_claude_token_accounting_total", Help: "Claude token accounting observations by outcome.",
 		}, []string{"outcome"}),
-		Refresh: shared.NewWithPrefix(Prefix),
+		Refresh:   shared.NewWithPrefix(Prefix),
+		grantPlan: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: Prefix + "_codex_grant_plan_info", Help: "Current ChatGPT plan of the Codex grant."}, []string{"grant", "plan_type"}),
 		GrantState: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: Prefix + "_codex_grant_state", Help: "Codex grant state: 1 for the current state.",
 		}, []string{"grant", "state"}),
@@ -95,7 +97,7 @@ func New() *Metrics {
 
 func (m *Metrics) Register(r prometheus.Registerer) {
 	m.Refresh.Register(r)
-	r.MustRegister(m.GrantState, m.GrantExpiry, m.RefreshOutcomes, m.RelayRequests, m.ClaudeRelayRequests, m.ActorRejections, m.GitHubMints, m.UsageRefresh, m.TokenAccounting, m.ClaudeTokenAccounting)
+	r.MustRegister(m.grantPlan, m.GrantState, m.GrantExpiry, m.RefreshOutcomes, m.RelayRequests, m.ClaudeRelayRequests, m.ActorRejections, m.GitHubMints, m.UsageRefresh, m.TokenAccounting, m.ClaudeTokenAccounting)
 	m.Mandoline.Register(r)
 }
 
@@ -108,6 +110,17 @@ func (m *Metrics) SetGrantState(grant, state string) {
 		}
 		m.GrantState.WithLabelValues(grant, s).Set(v)
 	}
+}
+
+// SetGrantPlan publishes the current plan under a bounded label.
+func (m *Metrics) SetGrantPlan(grant, plan string) {
+	switch plan {
+	case "free", "go", "plus", "pro", "business", "team", "edu", "enterprise":
+	default:
+		plan = "unknown"
+	}
+	m.grantPlan.DeletePartialMatch(prometheus.Labels{"grant": grant})
+	m.grantPlan.WithLabelValues(grant, plan).Set(1)
 }
 
 // StatusClass buckets an HTTP status as "2xx", "4xx" and so on.
