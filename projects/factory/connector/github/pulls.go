@@ -1067,7 +1067,7 @@ func (c *Client) PullRequestComments(ctx context.Context, repo string, number in
    nodes(ids: $ids) { ... on IssueComment { id body updatedAt editor { login } lastEditedAt } }
  }`
 	var proof struct {
-		Nodes []struct {
+		Nodes []*struct {
 			ID           string
 			Body         *string
 			UpdatedAt    *string
@@ -1083,6 +1083,10 @@ func (c *Client) PullRequestComments(ctx context.Context, repo string, number in
 	}
 	comments := make([]Comment, 0, len(out))
 	for i, node := range proof.Nodes {
+		// A comment deleted since the REST list has no current body to review.
+		if node == nil {
+			continue
+		}
 		if node.ID != ids[i] || node.Body == nil || node.UpdatedAt == nil {
 			return nil, errors.New("github: incomplete comment proof")
 		}
