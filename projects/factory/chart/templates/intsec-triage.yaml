@@ -146,7 +146,7 @@ spec:
         name: {{ $a.name }}
       {{- $prompt := $t.systemPrompt }}
       {{- if $frTriage }}
-      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "playwright" false)) }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "hasEndpoints" false "playwright" false)) }}
       {{- end }}
       systemPrompt: {{ $prompt | quote }}
       {{- if $frTriage }}

@@ -61,7 +61,7 @@
 {{- $hasFR = not (empty (include "factory.factoryRunForCoder" (dict "root" .root "repo" $r.name "arm" "control"))) -}}
 {{- end -}}
 {{- if $hasFR -}}
-{{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" .root "playwright" false)) -}}
+{{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" .root "namespace" $r.namespace "playwright" false)) -}}
 {{- end -}}
 {{- $prompt -}}
 {{- end -}}

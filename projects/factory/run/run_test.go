@@ -1152,3 +1152,50 @@ func TestCallForwardBearerRoutesThroughForkChild(t *testing.T) {
 		t.Fatalf("unexpected generated script: %s", router.payload[0].Script)
 	}
 }
+
+func TestCallPlaywrightRoutesThroughForkChild(t *testing.T) {
+	iss := newJWTIssuer(t)
+	cat := &Catalog{Callers: map[string]*CallerPolicy{
+		"discord-homelab": {
+			Endpoints: []Endpoint{{
+				Name:           "playwright",
+				URL:            "http://127.0.0.1:1/never-called-directly",
+				Auth:           AuthNone,
+				ToolsAllowlist: []string{"browser_navigate"},
+				StaticTools:    []ToolDescriptor{{Name: "browser_navigate", Description: "Navigate browser"}},
+			}},
+		},
+	}}
+	if err := cat.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	ctrl := &fakeControlServer{}
+	actors := startFakeATEAPI(t, ctrl)
+	router := &fakeRouter{fn: func(context.Context, string, RunPayload) (string, error) {
+		return `{"content":[{"type":"text","text":"nav:ok"}],"isError":false}`, nil
+	}}
+	h := &Handler{
+		Catalog:  cat,
+		Verifier: iss.verifier(t, "factory-run", []string{"discord-homelab"}),
+		Actors:   actors,
+		Router:   router,
+		MCP:      NewMCPClient(2 * time.Second),
+		Cache:    NewDiscoveryCache(NewMCPClient(2*time.Second), time.Minute, slog.New(slog.NewTextHandler(io.Discard, nil))),
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	tok := iss.actorToken(t, "discord-homelab", "session-1", "factory-run")
+	rec := postMCP(t, h, tok, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "call",
+			"arguments": map[string]any{"tool": "browser_navigate", "args": map[string]any{"url": "https://example.com"}},
+		},
+	})
+	text, isErr := decodeToolResult(t, rec)
+	if isErr || text != "nav:ok" {
+		t.Fatalf("playwright fork-routed call failed: isErr=%v text=%q", isErr, text)
+	}
+	if len(ctrl.creates) != 1 || len(ctrl.deletes) != 1 {
+		t.Fatalf("expected 1 created and 1 deleted fork child, got created=%d deleted=%d", len(ctrl.creates), len(ctrl.deletes))
+	}
+}

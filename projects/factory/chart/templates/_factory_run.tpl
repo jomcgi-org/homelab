@@ -61,13 +61,98 @@ spec:
     tools: ["find_tools", "run", "call"]
 {{- end }}
 
+{{- define "factory.factoryRunCatalogEndpointNames" -}}
+{{- $catalog := include "factory.factoryRunCatalog" .root | fromJson -}}
+{{- $pol := index ($catalog.callers | default dict) .namespace | default dict -}}
+{{- $names := list -}}
+{{- range $ep := ($pol.endpoints | default list) -}}
+{{- $names = append $names $ep.name -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end }}
+
+{{- define "factory.factoryRunOrigin" -}}
+{{- $u := urlParse . -}}
+{{- printf "%s://%s" $u.scheme $u.host -}}
+{{- end }}
+
+{{- define "factory.factoryRunMCPEgressDestinations" -}}
+{{- $directKeys := dict -}}
+{{- range $m := (.direct | default list) -}}
+{{- if $m.url -}}
+{{- $origin := include "factory.factoryRunOrigin" $m.url -}}
+{{- $key := printf "%s|%s" $origin (($m.actorJwt | default dict) | toJson) -}}
+{{- $_ := set $directKeys $key true -}}
+{{- end -}}
+{{- end -}}
+{{- $seen := dict -}}
+{{- $dests := list -}}
+{{- range $m := (.delegated | default list) -}}
+{{- if $m.url -}}
+{{- $origin := include "factory.factoryRunOrigin" $m.url -}}
+{{- $key := printf "%s|%s" $origin (($m.actorJwt | default dict) | toJson) -}}
+{{- if and (not (hasKey $directKeys $key)) (not (hasKey $seen $key)) -}}
+{{- $_ := set $seen $key true -}}
+{{- $entry := dict "origin" $origin -}}
+{{- with $m.actorJwt -}}
+{{- $_ := set $entry "actorJwt" . -}}
+{{- end -}}
+{{- $dests = append $dests $entry -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $dests | toJson -}}
+{{- end }}
+
+{{- define "factory.factoryRunMCPEgressPolicy" -}}
+{{- $dests := include "factory.factoryRunMCPEgressDestinations" . | fromJsonArray -}}
+{{- if $dests }}
+---
+# Egress origins for MCP servers moved behind factory-run (HOME-925, HOME-929):
+# keeps the parent actor's Substrate EgressPolicy and actorJwt grants intact
+# without exposing duplicate direct MCP tools to the model.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: factory-run-mcp
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "factory.labels" .root | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  destinations:
+    {{- range $dest := $dests }}
+    - origin: {{ $dest.origin | quote }}
+      {{- with $dest.actorJwt }}
+      authentication:
+        header: Authorization
+        prefix: "Bearer "
+        actorJwt:
+          {{- toYaml . | nindent 10 }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+
 {{- define "factory.factoryRunPrompt" -}}
 {{- $fr := .root.Values.factoryRun -}}
+{{- $hasEndpoints := true -}}
+{{- if hasKey . "hasEndpoints" -}}
+{{- $hasEndpoints = .hasEndpoints -}}
+{{- else if .namespace -}}
+{{- $names := include "factory.factoryRunCatalogEndpointNames" (dict "root" .root "namespace" .namespace) | fromJsonArray -}}
+{{- $hasEndpoints = not (empty $names) -}}
+{{- end -}}
+{{- if $hasEndpoints -}}
 {{- $p := printf "\n%s" (trimSuffix "\n" $fr.prompt) -}}
 {{- if .playwright -}}
 {{- $p = printf "%s\n%s" $p (trimSuffix "\n" $fr.browserPrompt) -}}
 {{- end -}}
 {{- $p -}}
+{{- else -}}
+{{- printf "\n%s" (trimSuffix "\n" $fr.workersAiPrompt) -}}
+{{- end -}}
 {{- end }}
 
 {{- define "factory.factoryRunForDiscordServerAgent" -}}

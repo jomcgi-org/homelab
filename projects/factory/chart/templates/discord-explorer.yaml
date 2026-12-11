@@ -162,7 +162,7 @@ spec:
         name: {{ $e.name }}
       {{- $prompt := $e.systemPrompt }}
       {{- if $frExplorer }}
-      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "playwright" false)) }}
+      {{- $prompt = printf "%s%s" $prompt (include "factory.factoryRunPrompt" (dict "root" . "hasEndpoints" false "playwright" false)) }}
       {{- end }}
       systemPrompt: {{ $prompt | quote }}
       {{- if $frExplorer }}

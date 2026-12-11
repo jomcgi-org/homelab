@@ -2319,7 +2319,7 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
     inline = reviewer["spec"]["template"]["inline"]
     tools = {t["mcp"]["server"]["name"]: t["mcp"]["tools"] for t in inline["tools"]}
     assert tools["factory-run"] == ["find_tools", "run", "call"]
-    assert "Strongly prefer `run`" in inline["systemPrompt"]
+    assert "Default to the factory-run MCP tools" in inline["systemPrompt"]
 
     guidance = next(
         d

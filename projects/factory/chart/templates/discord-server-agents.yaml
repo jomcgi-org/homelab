@@ -108,6 +108,20 @@ must originate in its guild before this agent can use the guild's bank. */}}
 {{- end }}
 {{- $memory := "" }}
 {{- range $m := $mcp }}{{- if and $a.memory (eq $m.name $a.memory) }}{{- $memory = $m.name }}{{- end }}{{- end }}
+{{- $directMcp := $mcp }}
+{{- $delegatedMcp := list }}
+{{- if and $factoryRun $.Values.factoryRun.hideDirectMCP }}
+{{- $frEpNames := include "factory.factoryRunCatalogEndpointNames" (dict "root" $ "namespace" $ns) | fromJsonArray }}
+{{- $directMcp = list }}
+{{- range $m := $mcp }}
+{{- if or (eq $m.name "factory-run") (and $memory (eq $m.name $memory)) $m.secret (not (has $m.name $frEpNames)) }}
+{{- $directMcp = append $directMcp $m }}
+{{- else }}
+{{- $delegatedMcp = append $delegatedMcp $m }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $mcpEgressDests := include "factory.factoryRunMCPEgressDestinations" (dict "direct" $directMcp "delegated" $delegatedMcp) | fromJsonArray }}
 ---
 # Kept: deleting it would take the WorkerPool and the session's snapshots.
 apiVersion: v1
@@ -231,7 +245,7 @@ spec:
   openAI:
     baseUrl: {{ $a.baseUrl | quote }}
   {{- end }}
-{{- range $m := $mcp }}
+{{- range $m := $directMcp }}
 ---
 # An MCP server for this agent (server-agents.md, "Tools"). Discovery is off:
 # the Agent lists the only tools Hermes registers. With a secret, the egress
@@ -264,6 +278,9 @@ spec:
         name: {{ . | quote }}
         key: token
   {{- end }}
+{{- end }}
+{{- if $mcpEgressDests }}
+{{- include "factory.factoryRunMCPEgressPolicy" (dict "root" $ "namespace" $ns "direct" $directMcp "delegated" $delegatedMcp) }}
 {{- end }}
 ---
 # Hermes Agent with the kagent fork's runner (projects/factory/harness/hermes).
@@ -367,13 +384,13 @@ spec:
       {{- $recallPrompt := ternary (printf "\nFor server history, call discord-memory recall with bank_id %s." $ns) "" $guildRecall }}
       {{- $frPrompt := "" }}
       {{- if $factoryRun }}
-      {{- $frPrompt = include "factory.factoryRunPrompt" (dict "root" $ "playwright" $browser) }}
+      {{- $frPrompt = include "factory.factoryRunPrompt" (dict "root" $ "namespace" $ns "playwright" $browser) }}
       {{- end }}
       systemPrompt: {{ printf "%s%s%s%s%s%s%s%s%s%s" $a.systemPrompt $tools $web $ghPrompt $browserPrompt $observePrompt $notesPrompt $memoryPrompt $recallPrompt $frPrompt | quote }}
       {{- else }}
       systemPrompt: {{ $a.systemPrompt | quote }}
       {{- end }}
-      {{- with $mcp }}
+      {{- with $directMcp }}
       tools:
         {{- range . }}
         - mcp:
@@ -385,6 +402,10 @@ spec:
       {{- end }}
   harnessRef:
     name: hermes
+  {{- if $mcpEgressDests }}
+  egressPolicyRefs:
+    - name: factory-run-mcp
+  {{- end }}
 {{- if $.Values.networkPolicy.cilium }}
 ---
 # Worker pods: kagent's A2A calls reach the actor only through Substrate's

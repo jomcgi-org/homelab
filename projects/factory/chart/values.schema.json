@@ -1919,7 +1919,9 @@
             }
           }
         },
+        "hideDirectMCP": { "type": "boolean" },
         "prompt": { "type": "string", "minLength": 1 },
+        "workersAiPrompt": { "type": "string", "minLength": 1 },
         "browserPrompt": { "type": "string", "minLength": 1 }
       }
     }

@@ -1225,10 +1225,12 @@ tlaChecks:
 # per Joe's 2026-12-10 decision (HOME-929#comment-32015). Legacy bosun stays
 # tool-free (HOME-162 rule 3). Static-secret Hindsight endpoints stay direct-only
 # on factory-r-homelab and factory-memory-audit until the cross-atespace
-# credential provider ships so worker.mjs startup does not fail on them.
+# credential provider ships; observe stays in factory-r-homelab's catalog, and
+# hideDirectMCP moves redundant direct MCP tools behind factory-run + EgressPolicy.
 factoryRun:
   enabled: true
   template: code-runner-v3
+  hideDirectMCP: true
   callers:
     discordServerAgents:
       homelab: true
@@ -1248,7 +1250,24 @@ factoryRun:
   catalog:
     factory-r-homelab:
       workers_ai: true
-      endpoints: []
+      endpoints:
+        - name: observe
+          url: http://factory-observe.factory-discord.svc.cluster.local:8080/repository/mcp
+          auth: forward_bearer
+          tools_allowlist:
+            - metrics
+            - alerts
+            - rollout_status
+            - k8s_get
+            - logs
+            - ci_log
+          tools:
+            - name: metrics
+            - name: alerts
+            - name: rollout_status
+            - name: k8s_get
+            - name: logs
+            - name: ci_log
     factory-memory-audit:
       workers_ai: true
       endpoints: []
