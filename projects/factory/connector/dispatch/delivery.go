@@ -555,14 +555,13 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
-		evidence := regressionEvidence(detail.HeadMessage)
-		body += evidence
+		body += regressionEvidence(detail.HeadMessage)
 		got, err := e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
 		if err != nil {
 			return nil, err
 		}
 		e.m.PullRequests.WithLabelValues("updated").Inc()
-		return e.settlePR(ctx, wi, b, a, r, got, detail.HeadSHA, evidence)
+		return e.settlePR(ctx, wi, b, a, r, got)
 	}
 	if err := e.guard(ctx); err != nil {
 		return nil, err
@@ -690,12 +689,11 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 				"capped review of PR #%d rejected, so no new pull request opened",
 			wi.Branch, short(wi.RecutHead), wi.RecutPR))
 	}
-	evidence := regressionEvidence(cmp.HeadMessage)
-	got, err := e.findOrOpenPR(ctx, repo, wi, b, cmp, body+evidence)
+	got, err := e.findOrOpenPR(ctx, repo, wi, b, cmp, body)
 	if err != nil || got == nil {
 		return nil, err
 	}
-	return e.settlePR(ctx, wi, b, a, r, got, cmp.HeadSHA, evidence)
+	return e.settlePR(ctx, wi, b, a, r, got)
 }
 
 // stopWithoutPR stops a work item whose turn gave no PR to review. A new
@@ -714,12 +712,12 @@ func (e *Engine) stopWithoutPR(ctx context.Context, wi *store.WorkItem, attemptI
 // branch is not the factory's, and a closed, unmerged one was closed by a
 // person; either stops delivery for the work item, with a comment, and it
 // is not polled.
-func (e *Engine) settlePR(ctx context.Context, wi *store.WorkItem, b *Binding, a *store.Attempt, r *store.Run, got *github.PullRequest, evidenceHead, evidence string) (*store.PullRequest, error) {
+func (e *Engine) settlePR(ctx context.Context, wi *store.WorkItem, b *Binding, a *store.Attempt, r *store.Run, got *github.PullRequest) (*store.PullRequest, error) {
 	if got.BaseRef != "" && got.BaseRef != b.BaseBranch {
 		e.m.PullRequests.WithLabelValues("stopped").Inc()
 		return nil, e.stopWork(ctx, wi, fmt.Sprintf("PR #%d (%s) targets %s, not %s", got.Number, got.URL, got.BaseRef, b.BaseBranch))
 	}
-	pr, err := e.recordPR(ctx, wi, a, got, b.repo(), evidenceHead, evidence)
+	pr, err := e.recordPR(ctx, wi, a, got)
 	if err != nil {
 		return nil, err
 	}
@@ -1103,40 +1101,12 @@ func (e *Engine) followUp(ctx context.Context, wi *store.WorkItem, b *Binding, p
 	})
 }
 
-// These patterns mirror the secret and internal-marker rules in
-// bazel/tools/ci/pr_content_scan.py. For a title, discard the entire
-// subject on a match so surrounding context cannot disclose more details.
-var privateSubject = regexp.MustCompile(strings.Join([]string{
-	`gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}`,
-	`(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`,
-	`\.svc\.cluster\.local|op:` + `//|vaults/[\pL\pN_-]+/items/`,
-	`\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)(?:\.\d{1,3}){2}\b`,
-	`\b(?:node|brick)-\d+\b|\bs3:` + `//`,
-	`[\pL\pN_-]+\.internal\b`,
-	`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY)[ \t]*[=:][ \t]*\S`,
-}, "|"))
-
-// Only explicitly public, single-line evidence from the published commit is copied.
 func regressionEvidence(message string) string {
-	var rows []string
-	for line := range strings.SplitSeq(message, "\n") {
-		value, ok := strings.CutPrefix(line, "Regression: ")
-		if !ok || len(value) > 1024 || privateSubject.MatchString(value) {
-			continue
-		}
-		fields := strings.Split(value, "|")
-		if len(fields) != 3 || slices.ContainsFunc(fields, func(s string) bool { return strings.TrimSpace(s) == "" }) {
-			continue
-		}
-		rows = append(rows, html.EscapeString(value))
-		if len(rows) == 32 {
-			break
-		}
-	}
-	if len(rows) == 0 {
+	rows := github.RegressionRows(message)
+	if rows == "" {
 		return ""
 	}
-	return "\n### Regression evidence\n\n<pre>" + strings.Join(rows, "\n") + "</pre>\n"
+	return "\n### Regression evidence\n\n<pre>" + html.EscapeString(rows) + "</pre>\n"
 }
 
 // findOrOpenPR returns the branch's PR, opening it when GitHub has none. A
@@ -1149,11 +1119,12 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 	if err != nil {
 		return nil, err
 	}
+	body += regressionEvidence(cmp.HeadMessage)
 	if found != nil && !replaced(wi, found) {
 		return e.adoptPR(ctx, repo, b, found, body)
 	}
 	title := strings.TrimSpace(cmp.HeadSubject)
-	if title == "" || privateSubject.MatchString(title) {
+	if title == "" || github.PrivateSubject(title) {
 		title = wi.IssueKey + ": factory delivery"
 	}
 	if err := e.guard(ctx); err != nil {
@@ -1367,7 +1338,7 @@ func (e *Engine) adoptPR(ctx context.Context, repo string, b *Binding, pr *githu
 	return e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
 }
 
-func (e *Engine) recordPR(ctx context.Context, wi *store.WorkItem, a *store.Attempt, got *github.PullRequest, repo, evidenceHead, evidence string) (*store.PullRequest, error) {
+func (e *Engine) recordPR(ctx context.Context, wi *store.WorkItem, a *store.Attempt, got *github.PullRequest) (*store.PullRequest, error) {
 	state := got.State
 	if got.Merged {
 		state = "merged"
@@ -1386,16 +1357,6 @@ func (e *Engine) recordPR(ctx context.Context, wi *store.WorkItem, a *store.Atte
 		})
 		if err != nil {
 			return err
-		}
-		if state == "open" && evidence != "" && evidenceHead == got.HeadSHA && goalReplyHead.MatchString(evidenceHead) {
-			// Use the same revision key as an explicit reply. If the coder
-			// already supplied one for this attempt, preserve it.
-			key := goalReplyKey(wi, pr, evidenceHead) + strconv.FormatInt(a.ID, 10)
-			marker := itsaplan.GoalReplyMarker(repo, got.Number, evidenceHead)
-			body := fmt.Sprintf("%s%d -->\n@factory-reviewer Check these implementer claims against the reviewed head.\n\n%s", marker, a.ID, goalReasonsLines(evidence))
-			if err := e.st.Enqueue(ctx, tx, store.OutboxComment, key, a.RunID, "", commentPayload{IssueID: wi.IssueID, Once: true, Body: body}); err != nil {
-				return err
-			}
 		}
 		return e.st.MarkSynced(ctx, tx, wi.ID, a.ID)
 	})

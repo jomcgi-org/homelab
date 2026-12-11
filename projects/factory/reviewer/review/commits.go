@@ -54,17 +54,20 @@ func assessActivation(r *Report, head string, commits Commits) {
 // Activation: none, no trailer or unread commits. The goal check reads it as
 // untrusted staging evidence (HOME-757).
 func headActivation(head string, commits Commits) string {
-	if commits.Unread {
-		return ""
+	trailer, ok := github.ActivationTrailer(headMessage(head, commits))
+	if ok && trailer != "none" {
+		return trailer
 	}
-	for _, c := range commits.List {
-		if c.SHA != head {
-			continue
+	return ""
+}
+
+func headMessage(head string, commits Commits) string {
+	if !commits.Unread {
+		for _, c := range commits.List {
+			if c.SHA == head {
+				return c.Commit.Message
+			}
 		}
-		if trailer, ok := github.ActivationTrailer(c.Commit.Message); ok && trailer != "none" {
-			return trailer
-		}
-		return ""
 	}
 	return ""
 }

@@ -27,6 +27,27 @@ func TestHeadActivationReadsOnlyThePendingHeadStep(t *testing.T) {
 	}
 }
 
+func TestFirstGoalReviewReceivesOnlyCompleteHeadRegressionRows(t *testing.T) {
+	h, _ := issueHarness(t)
+	withComments(h)
+	row := "TestRetry | old behavior | " + strings.Repeat("x", 900)
+	message := "Refs HOME-58\n" + strings.Repeat("Regression: "+row+"\n", 4) + "Regression: TestOverflow | old | " + strings.Repeat("y", 900)
+	stale := prCommit("earlier", "Regression: TestStale | old | wrong assertion")
+	h.gh.withLock(func() {
+		pr := h.gh.prs[7]
+		pr.Commits[0].Commit.Message = message
+		pr.Commits = append([]github.PullRequestCommit{stale}, pr.Commits...)
+	})
+	h.k.goal = goalReply(`{"criteria":[],"overall":"met"}`)
+	e, ctx, _ := h.start()
+	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+	e.Wait()
+	texts := goalTexts(h)
+	if len(texts) == 0 || strings.Count(texts[0], "> "+row) != 4 || strings.Contains(texts[0], "TestStale") || strings.Contains(texts[0], "TestOverflow") {
+		t.Fatal("first goal prompt must quote the four complete rows from its exact head")
+	}
+}
+
 // HOME-757: the goal check gets the head commit's Activation step as quoted
 // staging evidence, with the rule for when it stages a criterion.
 func TestGoalPromptQuotesTheActivationStep(t *testing.T) {

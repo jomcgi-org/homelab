@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1264,4 +1265,44 @@ func requestKind(method, path string, cache, conditional, cached bool, status in
 		return "first_read"
 	}
 	return "uncached"
+}
+
+// These patterns mirror the secret and internal-marker rules in
+// bazel/tools/ci/pr_content_scan.py. For a title, discard the entire
+// subject on a match so surrounding context cannot disclose more details.
+var privateSubject = regexp.MustCompile(strings.Join([]string{
+	`gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}`,
+	`(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`,
+	`\.svc\.cluster\.local|op:` + `//|vaults/[\pL\pN_-]+/items/`,
+	`\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)(?:\.\d{1,3}){2}\b`,
+	`\b(?:node|brick)-\d+\b|\bs3:` + `//`,
+	`[\pL\pN_-]+\.internal\b`,
+	`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY)[ \t]*[=:][ \t]*\S`,
+}, "|"))
+
+// PrivateSubject reports whether publishing the subject could expose private data.
+func PrivateSubject(subject string) bool { return privateSubject.MatchString(subject) }
+
+// RegressionRows selects complete public claims for both the PR and the goal reviewer.
+func RegressionRows(message string) string {
+	const budget = 4000
+	var rows strings.Builder
+	for line := range strings.SplitSeq(message, "\n") {
+		value, ok := strings.CutPrefix(line, "Regression: ")
+		if !ok || len(value) > 1024 || PrivateSubject(value) {
+			continue
+		}
+		fields := strings.Split(value, "|")
+		if len(fields) != 3 || slices.ContainsFunc(fields, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+			continue
+		}
+		if rows.Len() > 0 {
+			if rows.Len()+1+len(value) > budget {
+				break
+			}
+			rows.WriteByte('\n')
+		}
+		rows.WriteString(value)
+	}
+	return rows.String()
 }

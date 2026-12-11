@@ -755,19 +755,11 @@ func (v *env) rounds() []*store.Run {
 
 func TestInitialPRCarriesPublicRegressionEvidence(t *testing.T) {
 	v := newDeliveryEnv(t)
-	const row = "TestRetry | returned early | want two attempts"
-	head := strings.Repeat("a", 40)
-	v.deliverHead("fix(test): retry deliveries\n\nRegression: "+row+"\nRegression: TestSecret | op:"+"//private | want two\nprivate prose", head)
+	row := "TestRetry | returned early | want two attempts " + strings.Repeat("x", 900)
+	v.deliverSubject("fix(test): retry deliveries\n\nRegression: TestSecret | op:" + "//private | want two\nprivate prose\n" + strings.Repeat("Regression: "+row+"\n", 4) + "Regression: TestOverflow | old | " + strings.Repeat("y", 900))
 	body := v.gh.PRs()[0].body
-	if !strings.Contains(body, row) || strings.Contains(body, "private") {
+	if strings.Count(body, row) != 4 || strings.Contains(body, "TestOverflow") || strings.Contains(body, "private") {
 		t.Fatal("initial PR must contain only the public regression row")
-	}
-	var reply string
-	if err := v.st.DB.QueryRow("SELECT payload->>'body' FROM outbox WHERE dedupe_key LIKE 'comment/goal-reply/%'").Scan(&reply); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(reply, head) || !strings.Contains(reply, row) || strings.Contains(reply, "private") {
-		t.Fatal("reviewer must receive the initial head's public regression row")
 	}
 }
 
