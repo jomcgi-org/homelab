@@ -235,7 +235,7 @@ func TestRenderIssueBriefSelfCheckParagraph(t *testing.T) {
 	for _, want := range []string{
 		"## Before your final message\n", `"Done when"`, "name the file or command that shows it",
 		"the delivery owner holds it", "do not claim it passed", "evidence a reviewer can open",
-		"what it leaves behind", "removes or loosens", "A test that fails without the change", "hunk by hunk",
+		"what it leaves behind", "removes or loosens", "first head", "which test assertion fails on the old behavior and why", "hunk by hunk",
 		"in your final message", "safe to publish", "never issue text",
 	} {
 		if !strings.Contains(selfCheckBrief, want) {
@@ -310,7 +310,7 @@ func TestActivationBriefVerdicts(t *testing.T) {
 
 func TestActivationSessionContextReplacesSavedCodingBrief(t *testing.T) {
 	const issue = "### Issue HOME-126: Verify rollout\n\nPreserve this issue text."
-	for _, old := range []string{selfCheckBrief, blockedBrief + selfCheckBrief, activationHandoffBrief, activationBrief} {
+	for _, old := range []string{selfCheckBrief, blockedBrief + selfCheckBrief, previousSelfCheckBrief, blockedBrief + previousSelfCheckBrief, activationHandoffBrief, activationBrief} {
 		for _, current := range []string{activationHandoffBrief, activationBrief} {
 			got, found := refreshActivationBrief("session intro\n"+old+issue, "HOME-126", current)
 			if !found || got != "session intro\n"+current+issue {

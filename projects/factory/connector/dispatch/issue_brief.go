@@ -25,17 +25,26 @@ const blockedBrief = "If you cannot proceed, end your answer with Factory-blocke
 	"Do not stop for live state or a rollout that you cannot reach: push the code, and name the live step, who does it and its check in the head commit's `Activation:` trailer. " +
 	"Use Factory-blocked: outside-state only when the issue needs no code change, only live work.\n"
 
-const selfCheckBrief = "## Before your final message\n" +
+const selfCheckIntro = "## Before your final message\n" +
 	"1. For each \"Done when\" line, say if the diff meets it and name the file or command that shows it. " +
 	"If it needs a live rollout, name it, say the delivery owner holds it and do not claim it passed.\n" +
 	"2. Check the diff for:\n" +
 	"- Each claim of approval, decision, authority or measurement links to evidence a reviewer can open, or is marked not verified.\n" +
 	"- Fresh install: what must exist first. Revert: what it leaves behind.\n" +
-	"- A check, test, permission or guard it removes or loosens, and why that is safe.\n" +
+	"- A check, test, permission or guard it removes or loosens, and why that is safe.\n"
+
+// Persisted retry briefs may contain the previous checklist.
+const previousSelfCheckBrief = selfCheckIntro +
 	"- A test that fails without the change.\n" +
 	"- Your diff, read once hunk by hunk as the reviewer would.\n" +
 	"3. Put each \"Done when\" line's evidence in your final message. " +
 	"Put in the public pull request body only evidence safe to publish, never issue text.\n\n"
+
+const selfCheckBrief = selfCheckIntro +
+	"- For each behavior change, show on the first head which test assertion fails on the old behavior and why.\n" +
+	"- Read the diff hunk by hunk.\n" +
+	"3. Put each \"Done when\" line's evidence in your final message. " +
+	"Public PR body: only evidence safe to publish, never issue text.\n\n"
 
 // plannerEvidenceContract precedes an issue that quotes planner output, on
 // the first send and on a replacement session.
@@ -67,7 +76,7 @@ func refreshActivationBrief(background, key, instructions string) (string, bool)
 	marker := "### Issue " + key + ": "
 	before, after, found := strings.Cut(background, marker)
 	if found {
-		for _, old := range []string{blockedBrief + selfCheckBrief, selfCheckBrief, activationBrief, activationHandoffBrief} {
+		for _, old := range []string{blockedBrief + selfCheckBrief, selfCheckBrief, blockedBrief + previousSelfCheckBrief, previousSelfCheckBrief, activationBrief, activationHandoffBrief} {
 			if strings.HasSuffix(before, "\n"+old) {
 				return strings.TrimSuffix(before, old) + instructions + marker + after, true
 			}
