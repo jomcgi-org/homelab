@@ -103,3 +103,13 @@ def test_reviewer_github_queries_select_the_linked_binding():
     for field in ("check", "graph"):
         assert 'binding=~".*"' in app["bind"](book[field], {})
         assert 'binding="homelab"' in app["bind"](book[field], {"binding": ["homelab"]})
+
+
+def test_intsec_current_check_selects_notification_pool():
+    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
+    check = app["BOOKS"]["IntsecPoolNoAcceptedSend"]["check"]
+    for pool in ("intsec-triage", "intsec-audit"):
+        assert app["bind"](check, {"pool": [pool]}) == (
+            f'count(ALERTS{{alertname="IntsecPoolNoAcceptedSend",pool="{pool}"}}) '
+            "or vector(0)"
+        )
