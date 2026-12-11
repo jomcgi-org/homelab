@@ -87,6 +87,7 @@ type DispatchSnapshot struct {
 	DispatchedRuns          *prometheus.GaugeVec
 	RunnableRuns            prometheus.Gauge
 	PendingRecoveryHolds    prometheus.Gauge
+	GuardCleanupOverdue     prometheus.Gauge
 	GuardCleanupPending     prometheus.Gauge
 	OldestRecoveryHold      prometheus.Gauge
 }
@@ -100,6 +101,7 @@ func NewDispatchSnapshot() *DispatchSnapshot {
 		DispatchedRuns:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "factory_connector_dispatched_runs", Help: "Runs currently dispatched by agent."}, []string{"agent"}),
 		RunnableRuns:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_runnable_runs", Help: "Queued runs without an admission, work item or grant block."}),
 		PendingRecoveryHolds:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_recovery_holds_pending", Help: "Recovery holds that wait for a fencing attestation."}),
+		GuardCleanupOverdue:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_guarded_push_cleanup_overdue", Help: "Number of unretired guarded push cleanup rows due for retry."}),
 		GuardCleanupPending:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_guarded_push_cleanup_pending", Help: "Number of guarded push cleanup rows without retirement evidence."}),
 		OldestRecoveryHold:      prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_recovery_hold_seconds", Help: "Age of the oldest recovery hold that waits for a fencing attestation, or zero."}),
 		OldestRefusedSend:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "factory_connector_oldest_refused_send_timestamp_seconds", Help: "Unix timestamp of the first call of the oldest open run attempt whose every call kagent refused, or zero."}),

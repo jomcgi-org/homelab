@@ -726,10 +726,13 @@ func (e *Engine) RefreshDispatchMetrics(ctx context.Context, snapshot *metrics.D
 	}
 	snapshot.PendingRecoveryHolds.Set(float64(pending))
 	snapshot.OldestRecoveryHold.Set(age)
-	if err := e.st.DB.QueryRowContext(ctx, "SELECT count(*) FROM factory_private.guard_probe_cleanup WHERE retirement_evidence IS NULL").Scan(&count); err != nil {
+	var overdue int
+	if err := e.st.DB.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE retry_at <= now())
+ FROM factory_private.guard_probe_cleanup WHERE retirement_evidence IS NULL`).Scan(&count, &overdue); err != nil {
 		return err
 	}
 	snapshot.GuardCleanupPending.Set(float64(count))
+	snapshot.GuardCleanupOverdue.Set(float64(overdue))
 	return nil
 }
 

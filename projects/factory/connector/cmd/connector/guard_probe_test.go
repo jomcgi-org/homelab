@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -437,6 +438,42 @@ type guardCaller struct{ kagent.CallerIdentity }
 
 func (c *guardCaller) Pin(ctx context.Context) (context.Context, kagent.CallerIdentity, error) {
 	return ctx, c.CallerIdentity, nil
+}
+
+func TestGuardCleanupQueueScrape(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.DB.Close()
+	defer st.WriterDB.Close()
+	engine := dispatch.New(dispatch.Config{}, st, nil, nil, nil, nil, metrics.New(nil), slog.Default())
+	handler := scrapeHandler(prometheus.NewRegistry(), engine.RefreshDispatchMetrics)
+	check := func(pending, overdue int) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+		for name, value := range map[string]int{"pending": pending, "overdue": overdue} {
+			want := fmt.Sprintf("factory_guarded_push_cleanup_%s %d\n", name, value)
+			if !strings.Contains(response.Body.String(), want) {
+				t.Fatalf("missing %q in scrape: %s", want, response.Body.String())
+			}
+		}
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := st.DB.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
+ VALUES ('probe','factory','coder','session','caller',now()+interval '13 minutes')`)
+	check(1, 0)
+	exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
+	check(1, 1)
+	exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
+	check(0, 0)
 }
 
 func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
