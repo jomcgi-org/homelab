@@ -712,24 +712,14 @@ func (c *Client) CompareWithAttempts(ctx context.Context, repo, base, head strin
 			} `json:"commit"`
 		} `json:"commits"`
 	}
-	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head) + "?per_page=100"
+	// Without pagination GitHub includes the newest commit last even when
+	// it limits the comparison to 250 commits. Page one has no such guarantee.
+	path := repoPath(repo) + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head)
 	if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: before, retryForbidden: before != nil}); err != nil {
 		return nil, err
 	}
 	cmp := &Comparison{BaseSHA: out.BaseCommit.SHA, BehindBy: out.BehindBy, AheadBy: out.AheadBy}
-	if out.AheadBy > len(out.Commits) {
-		// The first comparison page ends before the tip. GitHub resolves
-		// either a branch ref or a SHA and returns its commit in one read.
-		var tip restCommit
-		path := repoPath(repo) + "/commits/" + url.PathEscape(head)
-		if err := c.send(ctx, repo, http.MethodGet, path, nil, &tip, true, sendPolicy{before: before, retryForbidden: before != nil}); err != nil {
-			return nil, err
-		}
-		if tip.SHA == "" {
-			return nil, errors.New("github: head commit missing SHA")
-		}
-		cmp.HeadSHA, cmp.HeadMessage = tip.SHA, tip.Commit.Message
-	} else if n := len(out.Commits); n > 0 {
+	if n := len(out.Commits); n > 0 {
 		last := out.Commits[n-1]
 		cmp.HeadSHA = last.SHA
 		cmp.HeadMessage = last.Commit.Message

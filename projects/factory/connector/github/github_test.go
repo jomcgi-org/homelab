@@ -580,14 +580,12 @@ func TestCompareReturnsResolvedBase(t *testing.T) {
 func TestCompareResolvesTipBeyondFirstPage(t *testing.T) {
 	const message = "fix: tip\n\nRegression: TestTip | stale | want tip"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/org/repo/compare/main...factory/branch":
-			fmt.Fprint(w, `{"ahead_by":101,"commits":[{"sha":"earlier","commit":{"message":"stale"}}]}`)
-		case "/repos/org/repo/commits/factory/branch":
-			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "tip", "commit": map[string]string{"message": message}})
-		default:
+		if r.URL.Path != "/repos/org/repo/compare/main...factory/branch" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected request %s", r.URL.RequestURI())
 			http.NotFound(w, r)
+			return
 		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ahead_by": 301, "commits": []any{map[string]any{"sha": "tip", "commit": map[string]string{"message": message}}}})
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
