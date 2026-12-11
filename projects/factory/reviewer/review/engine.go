@@ -2587,7 +2587,7 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 			in.gate.observeLabelEvents(b, events)
 			in.gate, _ = e.retainGate(b, pr, in.gate, before != in.gate.ApprovalNonce)
 			built := in.compared // This process built the task's prompt.
-			since, err := e.interdiff(ctx, b, currentPR, in, l)
+			scope, err := e.laterScope(ctx, b, currentPR, in, l)
 			if err != nil {
 				// The prompt already lowered late findings, so a review
 				// assessed without the interdiff could pass on less than
@@ -2596,11 +2596,11 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				e.recordProgress(ctx, b, run, in.gate, rec, "Waiting for the changes since the previous review.", l)
 				return // Reattach the completed task once the interdiff is readable.
 			}
-			if !built && since == nil && in.priorHead != "" && in.priorHead != currentPR.HeadSHA && !in.prior.Incomplete {
-				// A task prompted in another process may have had an
-				// interdiff GitHub no longer has; its reply may hold
+			if !built && scope == nil && in.priorHead != "" && in.priorHead != currentPR.HeadSHA && !in.prior.Incomplete {
+				// A task prompted in another process may have had a
+				// usable interdiff when prompted; its reply may hold
 				// lowered late findings, so review the whole change again.
-				if next("GitHub no longer has the earlier reviewed head " + short(in.priorHead) + ", so the whole change is reviewed again.") {
+				if next("The changes since the earlier reviewed head " + short(in.priorHead) + " cannot be scoped, so the whole change is reviewed again.") {
 					return
 				}
 				continue
