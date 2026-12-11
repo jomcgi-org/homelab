@@ -503,7 +503,7 @@ func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comp
 	if b == nil {
 		return nil, github.ErrNotFound
 	}
-	return &github.Comparison{BaseSHA: b.comparedBase, BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
+	return &github.Comparison{BaseSHA: b.comparedBase, BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: strings.SplitN(b.subject, "\n", 2)[0], HeadMessage: b.message}, nil
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
@@ -751,6 +751,16 @@ func (v *env) rounds() []*store.Run {
 		out = append(out, v.run(id))
 	}
 	return out
+}
+
+func TestInitialPRCarriesPublicRegressionEvidence(t *testing.T) {
+	v := newDeliveryEnv(t)
+	const row = "TestRetry | returned early | want two attempts"
+	v.deliverSubject("fix(test): retry deliveries\n\nRegression: " + row + "\nRegression: TestSecret | op:" + "//private | want two\nprivate prose")
+	body := v.gh.PRs()[0].body
+	if !strings.Contains(body, row) || strings.Contains(body, "private") {
+		t.Fatal("initial PR must contain only the public regression row")
+	}
 }
 
 func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {

@@ -41,7 +41,7 @@ const previousSelfCheckBrief = selfCheckIntro +
 	"Put in the public pull request body only evidence safe to publish, never issue text.\n\n"
 
 const selfCheckBrief = selfCheckIntro +
-	"- For each behavior change, show on the first head which test assertion fails on the old behavior and why.\n" +
+	"- For each behavior change, add to the head commit: Regression: test name | old behavior | failing assertion.\n" +
 	"- Read the diff hunk by hunk.\n" +
 	"3. Put each \"Done when\" line's evidence in your final message. " +
 	"Public PR body: only evidence safe to publish, never issue text.\n\n"

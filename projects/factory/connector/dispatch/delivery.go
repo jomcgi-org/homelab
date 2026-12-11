@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"regexp"
@@ -547,12 +548,14 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
-		if _, err := e.deliveryDetail(ctx, repo, pr.Number); err != nil {
+		detail, err := e.deliveryDetail(ctx, repo, pr.Number)
+		if err != nil {
 			return nil, err
 		}
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
+		body += regressionEvidence(detail.HeadMessage)
 		got, err := e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
 		if err != nil {
 			return nil, err
@@ -1111,6 +1114,29 @@ var privateSubject = regexp.MustCompile(strings.Join([]string{
 	`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY)[ \t]*[=:][ \t]*\S`,
 }, "|"))
 
+// Only explicitly public, single-line evidence from the published commit is copied.
+func regressionEvidence(message string) string {
+	var rows []string
+	for line := range strings.SplitSeq(message, "\n") {
+		value, ok := strings.CutPrefix(line, "Regression: ")
+		if !ok || len(value) > 1024 || privateSubject.MatchString(value) {
+			continue
+		}
+		fields := strings.Split(value, "|")
+		if len(fields) != 3 || slices.ContainsFunc(fields, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+			continue
+		}
+		rows = append(rows, html.EscapeString(value))
+		if len(rows) == 32 {
+			break
+		}
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return "\n### Regression evidence\n\n<pre>" + strings.Join(rows, "\n") + "</pre>\n"
+}
+
 // findOrOpenPR returns the branch's PR, opening it when GitHub has none. A
 // failed open looks again: the PR may exist although its response was lost.
 func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkItem, b *Binding, cmp *github.Comparison, body string) (*github.PullRequest, error) {
@@ -1121,6 +1147,7 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 	if err != nil {
 		return nil, err
 	}
+	body += regressionEvidence(cmp.HeadMessage)
 	if found != nil && !replaced(wi, found) {
 		return e.adoptPR(ctx, repo, b, found, body)
 	}

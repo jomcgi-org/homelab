@@ -115,6 +115,7 @@ type Comparison struct {
 	// HeadSHA and HeadSubject describe the newest commit the comparison lists.
 	HeadSHA     string
 	HeadSubject string
+	HeadMessage string
 }
 
 // Review is a submitted PR review.
@@ -719,6 +720,7 @@ func (c *Client) CompareWithAttempts(ctx context.Context, repo, base, head strin
 	if n := len(out.Commits); n > 0 {
 		last := out.Commits[n-1]
 		cmp.HeadSHA = last.SHA
+		cmp.HeadMessage = last.Commit.Message
 		cmp.HeadSubject, _, _ = strings.Cut(last.Commit.Message, "\n")
 	}
 	return cmp, nil

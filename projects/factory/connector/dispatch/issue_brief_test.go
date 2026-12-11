@@ -235,7 +235,7 @@ func TestRenderIssueBriefSelfCheckParagraph(t *testing.T) {
 	for _, want := range []string{
 		"## Before your final message\n", `"Done when"`, "name the file or command that shows it",
 		"the delivery owner holds it", "do not claim it passed", "evidence a reviewer can open",
-		"what it leaves behind", "removes or loosens", "first head", "which test assertion fails on the old behavior and why", "hunk by hunk",
+		"what it leaves behind", "removes or loosens", "head commit: Regression: test name | old behavior | failing assertion", "hunk by hunk",
 		"in your final message", "safe to publish", "never issue text",
 	} {
 		if !strings.Contains(selfCheckBrief, want) {
