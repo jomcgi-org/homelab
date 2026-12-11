@@ -51,6 +51,7 @@ type GitHub interface {
 	PullRequestDetailWithReviews(ctx context.Context, repo string, number int, limited []string, retryForbidden bool, before func() error) (*github.PullRequestDetail, error)
 	CheckRuns(ctx context.Context, repo, sha string) ([]github.CheckRun, error)
 	StatusFrom(context.Context, string, string, string, string, bool, func(int) error) (string, error)
+	StatusDetailFrom(context.Context, string, string, string, string, bool, func(int) error) (github.Status, error)
 	Statuses(ctx context.Context, repo, sha string) ([]github.Status, error)
 	DequeuePullRequest(ctx context.Context, repo, nodeID string) error
 	PullRequestCommits(ctx context.Context, repo string, number int, head string) ([]github.PullRequestCommit, error)
@@ -2084,7 +2085,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 		case split:
 			kind, number = "Split", wi.SplitRounds+1
 		}
-		prompt = roundPrompt(b, wi, pr, d, checks, statuses, acting, kind, number)
+		prompt = roundPrompt(e.cfg.CILogs, b, wi, pr, d, checks, statuses, acting, kind, number)
 		if wi.State == store.WorkBlocked {
 			prompt = heldRebasePrompt(wi, pr, d, b.BaseBranch, number)
 		}
@@ -2849,14 +2850,20 @@ const reviewResponse = "The reviewer reads the PR's commit messages, not your re
 	"so the reviewer reviews a new head.\n"
 
 // observedCI selects the latest result from the configured check publisher.
-func observedCI(c Check, head string, checks []github.CheckRun, statuses []github.Status) (string, int64) {
+func observedCI(logs CILogs, repo string, c Check, head string, checks []github.CheckRun, statuses []github.Status) (string, string) {
+	link := fmt.Sprintf("https://github.com/%s/commit/%s/checks", repo, head)
 	if c.AppID == 0 {
 		for _, status := range statuses { // newest first
 			if status.Context == c.Name && status.SHA == head && strings.EqualFold(status.Creator, c.StatusCreator) {
-				return promptCIClass(status.State), 0
+				if logs != nil {
+					if _, valid := logs.Invocation(status.URL); valid {
+						link = status.URL
+					}
+				}
+				return promptCIClass(status.State), link
 			}
 		}
-		return "", 0
+		return "", ""
 	}
 	var latest *github.CheckRun
 	for i := range checks {
@@ -2866,12 +2873,15 @@ func observedCI(c Check, head string, checks []github.CheckRun, statuses []githu
 		}
 	}
 	if latest == nil {
-		return "", 0
+		return "", ""
+	}
+	if latest.ID > 0 {
+		link = fmt.Sprintf("https://github.com/%s/runs/%d", repo, latest.ID)
 	}
 	if latest.Conclusion == "" {
-		return promptCIClass(latest.Status), latest.ID
+		return promptCIClass(latest.Status), link
 	}
-	return promptCIClass(latest.Conclusion), latest.ID
+	return promptCIClass(latest.Conclusion), link
 }
 
 func promptCIClass(value string) string {
@@ -2885,7 +2895,7 @@ func promptCIClass(value string) string {
 
 // roundPrompt asks for a revision: what requested changes, and the PR's
 // unresolved review threads from trusted authors.
-func roundPrompt(b *Binding, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, acting []*candidate, kind string, number int) string {
+func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, acting []*candidate, kind string, number int) string {
 	p := &b.Review
 	var s strings.Builder
 	fmt.Fprintf(&s, "%s round %d for %s. Pull request #%d (%s) at %s on %s needs changes. "+
@@ -2896,14 +2906,10 @@ func roundPrompt(b *Binding, wi *store.WorkItem, pr *store.PullRequest, d *githu
 			fmt.Fprintf(&s, "CI was not checked for %s on %s during held-conflict repair.\n", c.Name, d.HeadSHA)
 			continue
 		}
-		result, id := observedCI(c, d.HeadSHA, checks, statuses)
+		result, link := observedCI(logs, b.repo(), c, d.HeadSHA, checks, statuses)
 		if result == "" {
 			fmt.Fprintf(&s, "No recorded CI result for %s on %s. Cite this gap if needed.\n", c.Name, d.HeadSHA)
 			continue
-		}
-		link := fmt.Sprintf("https://github.com/%s/commit/%s/checks", b.repo(), d.HeadSHA)
-		if id > 0 {
-			link = fmt.Sprintf("https://github.com/%s/runs/%d", b.repo(), id)
 		}
 		fmt.Fprintf(&s, "Workflow result on %s: %s %s %q. Individual target results require separate evidence.\n", d.HeadSHA, c.Name, result, link)
 	}
@@ -3265,28 +3271,30 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		// The human-gate marker belongs to the PR-head check. The reviewer's
 		// synthetic-commit check has only a generic failure summary.
 		needChecks := b.Review.ReviewerCheck != nil
-		needStatuses := false
 		for _, c := range b.Review.RequiredChecks {
 			needChecks = needChecks || c.AppID != 0
-			needStatuses = needStatuses || c.AppID == 0
 		}
 		if needChecks {
-			if err := e.beginEjectionRead(ctx, pr, "head-checks", d.HeadSHA); err != nil {
-				return err
-			}
-			checks, err = e.gh.CheckRuns(ctx, b.repo(), d.HeadSHA)
+			checks, err = e.gh.ListCheckRunsWithJournal(ctx, b.repo(), d.HeadSHA, github.CheckRunFilter{}, false, func(int) error { return e.beginEjectionRead(ctx, pr, "head-checks", d.HeadSHA) })
 			if err != nil {
 				return err
 			}
 			held = reviewerHold(&b.Review, d.HeadSHA, checks)
 		}
-		if !held && needStatuses {
-			if err := e.beginEjectionRead(ctx, pr, "head-statuses", d.HeadSHA); err != nil {
-				return err
-			}
-			statuses, err = e.gh.Statuses(ctx, b.repo(), d.HeadSHA)
-			if err != nil {
-				return err
+		if !held {
+			for _, c := range b.Review.RequiredChecks {
+				if c.StatusCreator == "" {
+					continue
+				}
+				status, err := e.gh.StatusDetailFrom(ctx, b.repo(), d.HeadSHA, c.Name, c.StatusCreator, false, func(int) error {
+					return e.beginEjectionRead(ctx, pr, "head-statuses", d.HeadSHA+"/"+c.Name+"/"+c.StatusCreator)
+				})
+				if err != nil {
+					return err
+				}
+				if status.State != "" {
+					statuses = append(statuses, status)
+				}
 			}
 		}
 	}
@@ -3359,7 +3367,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		action = queueActionHeld
 	case rebuild && rebaseLeft:
 		action = queueActionRebaseRound
-		prompt = roundPrompt(b, wi, pr, latest, checks, statuses,
+		prompt = roundPrompt(e.cfg.CILogs, b, wi, pr, latest, checks, statuses,
 			[]*candidate{{text: feedback + "\n" + rebuildFeedback(b.BaseBranch, wi.Branch, removal.reason(), pr.EnqueuedHeadSHA) + "\n"}},
 			"Rebase", wi.RebaseRounds+1)
 	case rebuild:
@@ -3370,7 +3378,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		if latest.Mergeable == "CONFLICTING" {
 			feedback += "\n" + conflictFeedback(b.BaseBranch) + "\n"
 		}
-		prompt = roundPrompt(b, wi, pr, latest, checks, statuses, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
+		prompt = roundPrompt(e.cfg.CILogs, b, wi, pr, latest, checks, statuses, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
 	}
 	// An infrastructure removal past the re-queue cap raises the alert too.
 	alert := action == queueActionCapped || action == queueActionRoundLimit ||

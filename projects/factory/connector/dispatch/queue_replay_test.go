@@ -224,7 +224,7 @@ func TestMergeQueueModelReplay(t *testing.T) {
 			coderPush("sha-2"), ciGreen, connector, enqueues(2),
 			expect("new head", func(v *env) bool { return v.gh.Enqueues()[1] == "sha-2" }))},
 		{"merge_conflict", seq(start, baseMoves, queueRemove("merge_conflict"), connector, enqueues(1),
-			lastRound("rebase", "--force-with-lease"), removals("merge_conflict", "rebase_round", 1),
+			lastRound("rebase", "--force-with-lease"), lastRound("rebase", "Workflow result on sha-1: test success"), removals("merge_conflict", "rebase_round", 1),
 			expect("one rebase round", func(v *env) bool { return v.work(101).RebaseRounds == 1 && len(v.rounds()) == 1 }))},
 		// The rebase round pushes nothing and the PR parks. main moves past
 		// the parked head, so the new head and base pair starts one more
