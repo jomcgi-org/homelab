@@ -267,6 +267,57 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 	})
 }
 
+// Start with a verified revision, introduce cleanup on the next poll, then
+// drain it and verify recovery on a ready deployment.
+func TestWatcherCleanupTransitions(t *testing.T) {
+	for _, healthy := range []bool{false, true} {
+		for _, revision := range []string{"one", "two"} {
+			for _, timing := range []string{"clear", "before poll", "during probe"} {
+				t.Run(fmt.Sprintf("healthy=%t/revision=%s/%s", healthy, revision, timing), func(t *testing.T) {
+					ctx, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					release := watcherRelease{dispatch.Release{Synced: true, Healthy: true, History: []dispatch.Deployment{{Revision: "one"}}}}
+					failed := metrics.New(nil).GuardProbeFailed
+					var pending error
+					poll, checks := 0, 0
+					watchGuardRollouts(ctx, slog.Default(), &release, func(context.Context) error {
+						checks++
+						return pending
+					}, func(context.Context, string) error { return nil }, failed, func(time.Duration) <-chan time.Time {
+						want := 0.0
+						if poll == 1 && (timing == "before poll" || (timing == "during probe" && healthy && revision != "one")) {
+							want = 1
+						}
+						if got := testutil.ToFloat64(failed); got != want || checks != poll+1 {
+							t.Fatalf("poll %d: gauge=%v want %v, checks=%d want %d", poll, got, want, checks, poll+1)
+						}
+						poll++
+						switch poll {
+						case 1:
+							release.snapshot.Healthy = healthy
+							release.snapshot.History[0].Revision = revision
+							if timing == "before poll" {
+								pending = errors.New("cleanup pending before poll")
+							}
+						case 2:
+							pending = nil
+							release.snapshot.Healthy = true
+						default:
+							cancel()
+						}
+						return time.After(0)
+					}, func(context.Context, string) error {
+						if poll == 1 && timing == "during probe" {
+							pending = errors.New("cleanup pending during probe")
+						}
+						return nil
+					})
+				})
+			}
+		}
+	}
+}
+
 func TestWatcherChecksCleanupAfterSuccessfulProbe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
