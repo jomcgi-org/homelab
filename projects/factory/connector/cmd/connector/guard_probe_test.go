@@ -216,6 +216,32 @@ func TestWatcherSkipsVerifiedDeploymentOnNextPoll(t *testing.T) {
 	}
 }
 
+func TestWatcherReportsPendingCleanupOnVerifiedDeployment(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failed := metrics.New(nil).GuardProbeFailed
+	var pending error
+	probes := 0
+	after := func(time.Duration) <-chan time.Time {
+		if pending == nil {
+			if probes != 1 || testutil.ToFloat64(failed) != 0 {
+				t.Fatal("first poll did not verify deployment")
+			}
+			pending = errors.New("outstanding cleanup")
+		} else {
+			cancel()
+		}
+		return time.After(0)
+	}
+	watchGuardRollouts(ctx, slog.Default(), new(wrongTipProbe), func(context.Context) error { return pending }, func(context.Context, string) error { return nil }, failed, after, func(context.Context, string) error {
+		probes++
+		return nil
+	})
+	if got := testutil.ToFloat64(failed); got != 1 || probes != 1 {
+		t.Fatalf("after cleanup became pending: gauge=%v probes=%d", got, probes)
+	}
+}
+
 func clearGuardQueue(context.Context) error { return nil }
 
 type rolloutSequence struct{ polls int }
