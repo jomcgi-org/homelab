@@ -448,7 +448,13 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 	}
 	defer st.DB.Close()
 	defer st.WriterDB.Close()
-	engine := dispatch.New(dispatch.Config{}, st, nil, nil, nil, nil, metrics.New(nil), slog.Default())
+	caller := &guardCaller{kagent.CallerIdentity{Issuer: "issuer", ServiceAccountUID: "replacement", Authority: "authority", A2AEndpoint: "a2a", GRPCTarget: "grpc"}}
+	m := metrics.New(nil)
+	engine := dispatch.New(dispatch.Config{Caller: caller, Holder: "test"}, st, nil, nil, nil, nil, m, slog.Default())
+	if ok, err := engine.Acquire(ctx); !ok || err != nil {
+		t.Fatalf("acquire writer: %v", err)
+	}
+	defer engine.Release()
 	handler := scrapeHandler(prometheus.NewRegistry(), engine.RefreshDispatchMetrics)
 	check := func(pending, overdue int) {
 		t.Helper()
@@ -467,13 +473,50 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	release := &watcherRelease{dispatch.Release{Healthy: true, Synced: true, History: []dispatch.Deployment{{Revision: "one"}}}}
+	probes := 0
+	probe := func(context.Context, string) error {
+		probes++
+		if probes == 1 {
+			exec(`INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
  VALUES ('probe','factory','coder','session','caller',now()+interval '13 minutes')`)
-	check(1, 0)
-	exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
-	check(1, 1)
-	exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
-	check(0, 0)
+			check(1, 0)
+			if testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+				t.Fatal("healthy in-flight probe raised the failure gauge")
+			}
+		}
+		return nil
+	}
+	poll := 0
+	after := func(time.Duration) <-chan time.Time {
+		poll++
+		switch poll {
+		case 1:
+			check(1, 0)
+			if testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+				t.Fatal("probe verified with outstanding cleanup")
+			}
+			release.snapshot.Healthy = false
+			exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
+		case 2:
+			check(1, 1)
+			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+				t.Fatal("progressing rollout cleared cleanup failure or dispatched a probe")
+			}
+			exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
+			release.snapshot.Healthy = true
+		case 3:
+			check(0, 0)
+			if probes != 2 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+				t.Fatal("rollout did not verify after retirement")
+			}
+			cancel()
+		}
+		return time.After(0)
+	}
+	watchGuardRollouts(run, slog.Default(), release, engine.CheckGuardCleanup, func(context.Context, string) error { return nil }, m.GuardProbeFailed, after, probe)
 }
 
 func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
