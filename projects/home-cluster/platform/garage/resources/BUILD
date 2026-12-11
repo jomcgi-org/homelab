@@ -37,6 +37,9 @@ py_test(
         "garage-snapshots.yaml",
         "garage_init.py",
         "network-policy.yaml",
+        "//projects/factory:ARCHITECTURE.md",
+        "//projects/factory/discord:server-agents.md",
+        "//projects/home-assistant:README.md",
     ],
     deps = [
         "@pip//pytest",

@@ -13,3 +13,8 @@ exports_files(
     ],
     visibility = ["//projects:__pkg__"],
 )
+
+exports_files(
+    ["ARCHITECTURE.md"],
+    visibility = ["//projects/home-cluster/platform/garage/resources:__pkg__"],
+)

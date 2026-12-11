@@ -1314,3 +1314,20 @@ def test_owner_policy_denies_claim(monkeypatch, bucket, access):
     with pytest.raises(ValueError, match="owner policy denies"):
         next(grants)
     assert not any(permissions.values())
+
+
+@pytest.mark.parametrize(
+    "guide",
+    [
+        "factory/ARCHITECTURE.md",
+        "factory/discord/server-agents.md",
+        "home-assistant/README.md",
+    ],
+)
+def test_guides_describe_primary_garage_quorum(guide):
+    projects = Path(__file__).parents[4]
+    path = projects / guide
+    text = " ".join(path.read_text().split())
+    assert "write quorum 1" not in text.lower()
+    assert "reads need one replica and writes need both" in text
+    assert "writes to partitions on that node must wait" in text
