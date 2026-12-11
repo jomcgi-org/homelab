@@ -695,7 +695,8 @@ def test_bindings_derive_from_repositories() -> None:
                     "weight": weight,
                 }
                 for name, model, effort, weight in [
-                    ("control", "gpt-6.2-astra", "xhigh", 100),
+                    ("control", "gpt-6.2-astra", "xhigh", 80),
+                    ("code-runner", "gpt-6.2-astra", "xhigh", 20),
                     ("sol-medium", "gpt-6.2-sol", "medium", 0),
                     ("sol-high", "gpt-6.2-sol", "high", 0),
                     ("astra-medium", "gpt-6.2-astra", "medium", 0),

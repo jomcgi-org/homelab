@@ -326,6 +326,7 @@ def test_workers_ai_token_is_injectable_and_granted_to_no_agent() -> None:
 _CODER_ARM_AGENTS = [
     "homelab-codex-astra-high",
     "homelab-codex-astra-medium",
+    "homelab-codex-code-runner",
     "homelab-codex-sol-high",
     "homelab-codex-sol-medium",
 ]
