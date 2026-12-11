@@ -285,6 +285,20 @@ func advanceGuardCleanup(ctx context.Context, c dispatch.GuardCleanup, origin st
 	var task *kagent.Task
 	var err error
 	if c.TaskID == "" {
+		if err := begin(ctx, msg.MessageID+"/check"); err != nil {
+			return progress, err
+		}
+		tip, err := gh.BranchHead(ctx, "jomcgi-org/homelab", "factory/canary-"+id)
+		if errors.Is(err, github.ErrNotFound) {
+			progress.Done = true
+			return progress, nil
+		}
+		if err != nil {
+			return progress, err
+		}
+		if tip != c.Expected {
+			return progress, errors.New("unexpected tip during guard ref recovery")
+		}
 		if err := begin(ctx, msg.MessageID+"/send"); err != nil {
 			return progress, err
 		}

@@ -99,6 +99,7 @@
           "appId": 5758326,
           "name": "factory review"
         },
+        "stoppedPRGrace": "72h",
         "trustedReviewers": ["jomcgi"]
       }
     ]

@@ -395,23 +395,26 @@ func (p *activeGuardCleanup) GetTask(_ context.Context, _ kagent.AgentRef, id st
 
 func (p *activeGuardCleanup) BranchHead(context.Context, string, string) (string, error) {
 	p.reads++
+	if p.polls < 2 {
+		return "tip", nil
+	}
 	return "", github.ErrNotFound
 }
 
 func TestRecoveryAdvancesActiveTaskAcrossSweeps(t *testing.T) {
 	p := new(activeGuardCleanup)
-	c := dispatch.GuardCleanup{Request: "guard-test", Session: "session", Attempt: 1}
+	c := dispatch.GuardCleanup{Request: "guard-test", Session: "session", Expected: "tip", Attempt: 1}
 	begin := func(context.Context, string) error { return nil }
 	for sweep := 1; sweep <= 3; sweep++ {
 		progress, err := advanceGuardCleanup(context.Background(), c, "https://receiver.example", p, p, begin)
 		if err != nil || p.sends != 1 || p.polls != sweep-1 {
 			t.Fatalf("sweep %d: sends=%d polls=%d error=%v", sweep, p.sends, p.polls, err)
 		}
-		if sweep < 3 && (progress.TaskID != "cleanup-task" || progress.Done || p.reads != 0) {
-			t.Fatalf("active cleanup advanced: %+v", progress)
+		if sweep < 3 && (progress.TaskID != "cleanup-task" || progress.Done || p.reads != 1) {
+			t.Fatalf("active cleanup advanced: %+v reads=%d", progress, p.reads)
 		}
-		if sweep == 3 && (!progress.Done || p.reads != 1) {
-			t.Fatalf("missing GitHub confirmation: %+v", progress)
+		if sweep == 3 && (!progress.Done || p.reads != 2) {
+			t.Fatalf("missing GitHub confirmation: %+v reads=%d", progress, p.reads)
 		}
 		c.TaskID = progress.TaskID
 	}
@@ -817,6 +820,52 @@ func TestMalformedReceiptAcrossWriterRestartAndNextRollout(t *testing.T) {
 	})
 	if newer.polls != 4 || !newer.cleaned || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 		t.Fatal("new revision did not verify after cleanup")
+	}
+}
+
+type failingGuardSend struct {
+	sends int
+}
+
+func (f *failingGuardSend) Send(context.Context, kagent.AgentRef, kagent.Message) (*kagent.Task, error) {
+	f.sends++
+	return nil, context.DeadlineExceeded
+}
+
+func (f *failingGuardSend) GetTask(context.Context, kagent.AgentRef, string) (*kagent.Task, error) {
+	return nil, errors.New("unexpected GetTask")
+}
+
+func TestAdvanceGuardCleanupCompletesWithoutSendWhenRefAbsent(t *testing.T) {
+	probe := &interruptedPublish{deletingGuardProbe: &deletingGuardProbe{
+		branch:  "factory/canary-0123456789abcdef0123456789abcdef",
+		cleaned: true,
+	}}
+	tasks := &failingGuardSend{}
+	var checks []string
+	begin := func(_ context.Context, op string) error {
+		checks = append(checks, op)
+		return nil
+	}
+	progress, err := advanceGuardCleanup(context.Background(), dispatch.GuardCleanup{
+		Agent:    kagent.AgentRef{Namespace: "factory-r-homelab", Name: "homelab-codex"},
+		Session:  "sess-1",
+		Request:  "guard-0123456789abcdef0123456789abcdef",
+		Revision: strings.Repeat("a", 40),
+		Expected: strings.Repeat("b", 40),
+		Attempt:  159,
+	}, "https://receiver.example", tasks, probe, begin)
+	if err != nil {
+		t.Fatalf("advanceGuardCleanup returned error: %v", err)
+	}
+	if !progress.Done {
+		t.Fatalf("progress = %+v, want Done=true", progress)
+	}
+	if tasks.sends != 0 {
+		t.Fatalf("tasks.sends = %d, want 0 when canary ref is already absent", tasks.sends)
+	}
+	if probe.absentReads != 1 || len(checks) != 1 || !strings.HasSuffix(checks[0], "/check") {
+		t.Fatalf("unexpected precheck behavior: absentReads=%d checks=%v", probe.absentReads, checks)
 	}
 }
 
