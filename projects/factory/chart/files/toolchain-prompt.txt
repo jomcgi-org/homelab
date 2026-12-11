@@ -11,6 +11,10 @@ scoped pytest checks for changed charts.
 When changing which namespaces receive review-broker Git credentials, run
   python3 -m pytest projects/factory/chart/broker_admission_test.py
 before pushing. Check the rendered policy against the intended namespace list.
+For connector migration changes, run before pushing:
+  bash projects/factory/toolchain/check-reader-grants.sh
+Verify every added or missing readable relation against the intended grants
+before changing the expected inventory.
 BUILD generation and remote tests run in PR CI. This binding has no
 BuildBuddy credential or remote-test egress; do not request or install a key
 and do not report a full ci or ci test run as passed. If bootstrap or a
