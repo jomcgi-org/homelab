@@ -91,8 +91,8 @@ http_file(
 
 http_file(
     name = "factory_codex_catalog",
-    sha256 = "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
-    urls = ["https://raw.githubusercontent.com/openai/codex/c376cf7396eff83ce4c6ac61b9553df142e7a0be/codex-rs/models-manager/models.json"],
+    sha256 = "46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb",
+    urls = ["https://raw.githubusercontent.com/openai/codex/219674a394f68f29af6b2a10225c5bd176c9b74c/codex-rs/models-manager/models.json"],
 )
 
 multiarch_http_file = use_repo_rule("//bazel/tools/http:multiarch_http_file.bzl", "multiarch_http_file")
