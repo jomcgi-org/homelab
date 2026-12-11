@@ -1093,37 +1093,48 @@ func TestCarFreePlan(t *testing.T) {
 	}
 }
 
-func TestCarFreePlanUsesAfternoonSpell(t *testing.T) {
-	date := "2026-10-20"
-	var hours []string
-	day, _ := time.Parse(time.DateOnly, date)
-	for _, h := range []int{6, 7, 8, 9, 13, 14, 15} {
-		hours = append(hours, fmt.Sprintf("[%d,8,0,15,30]", day.Add(time.Duration(h)*time.Hour).Unix()))
-	}
-	start := strings.Index(fixture.Walks, "[[")
-	end := start + strings.Index(fixture.Walks[start:], "]]") + 2
-	ds, err := walks.Parse([]byte(fixture.Walks[:start]+"["+strings.Join(hours, ",")+"]"+fixture.Walks[end:]), "weather")
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := fixture.Service(true)
-	svc.Walks = fixture.WalkSource{DS: ds}
-	svc.AccessData = func() *walks.AccessSnapshot {
-		return &walks.AccessSnapshot{Version: 2, Generated: fixture.Now, Walks: map[string]walks.BusStop{
-			"wh-meall-a-bhuachaille": {ID: "stop", Days: map[string]walks.BusDay{date: {Arrival: "11:30:00", Departure: "18:00:00", Routes: []string{"12"}}}},
-		}}
-	}
-	env, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: &date, To: &date, Activities: []string{"walk"}, CarFree: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	options := env.Data.(connector.PlanResult).Days[0].Walks
-	if len(options) != 1 {
-		t.Fatalf("walks = %+v", options)
-	}
-	o := options[0]
-	if o.Access == nil || o.Slot == nil || o.Slot.Start != "2026-10-20T13:00:00Z" || o.Slot.GoodHours != 3 || o.StartFrom == nil || o.StartBy == nil || *o.StartFrom != o.Slot.Start || *o.StartBy != o.Slot.Start {
-		t.Fatalf("afternoon option = %+v", o)
+func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
+	for _, tc := range []struct {
+		name, arrival, want string
+		hours               []int
+	}{
+		{"missed morning", "11:30:00", "13:00", []int{6, 7, 8, 9, 13, 14, 15}},
+		{"partial first hour", "10:30:00", "14:00", []int{9, 10, 11, 14, 15, 16}},
+		{"evening return", "07:00:00", "09:00", []int{9, 10, 11, 15, 16, 17, 18}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			date := "2026-10-20"
+			var hours []string
+			day, _ := time.Parse(time.DateOnly, date)
+			for _, h := range tc.hours {
+				hours = append(hours, fmt.Sprintf("[%d,8,0,15,30]", day.Add(time.Duration(h)*time.Hour).Unix()))
+			}
+			start := strings.Index(fixture.Walks, "[[")
+			end := start + strings.Index(fixture.Walks[start:], "]]") + 2
+			ds, err := walks.Parse([]byte(fixture.Walks[:start]+"["+strings.Join(hours, ",")+"]"+fixture.Walks[end:]), "weather")
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := fixture.Service(true)
+			svc.Walks = fixture.WalkSource{DS: ds}
+			svc.AccessData = func() *walks.AccessSnapshot {
+				return &walks.AccessSnapshot{Version: 2, Generated: fixture.Now, Walks: map[string]walks.BusStop{
+					"wh-meall-a-bhuachaille": {ID: "stop", Days: map[string]walks.BusDay{date: {Arrival: tc.arrival, Departure: "18:30:00", Routes: []string{"12"}}}},
+				}}
+			}
+			env, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: &date, To: &date, Activities: []string{"walk"}, CarFree: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := env.Data.(connector.PlanResult).Days[0].Walks
+			if len(options) != 1 {
+				t.Fatalf("walks = %+v", options)
+			}
+			o := options[0]
+			if o.Access == nil || o.Slot == nil || o.Slot.Start != date+"T"+tc.want+":00Z" || o.Slot.GoodHours != 3 || o.StartFrom == nil || o.StartBy == nil || *o.StartFrom != o.Slot.Start || *o.StartBy != o.Slot.Start {
+				t.Fatalf("selected option = %+v", o)
+			}
+		})
 	}
 }
 

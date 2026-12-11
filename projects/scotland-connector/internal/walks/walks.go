@@ -11,6 +11,7 @@ package walks
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"math"
 	"sort"
 	"strings"
@@ -701,27 +702,40 @@ func (t Test) filter(hours []Hour) []Hour {
 // Bounds are inclusive; tied runs keep the earliest slot. A second gap slides
 // the start past the previous gap, while two or more missing hours break it.
 func longestRun(hours []Hour) (count, start, end int) {
-	if len(hours) == 0 {
-		return 0, 0, 0
+	for s, e := range spells(hours) {
+		if n := e - s + 1; n > count {
+			count, start, end = n, s, e
+		}
 	}
-	best, bestStart, bestEnd := 1, 0, 0
-	runStart, gapAfter := 0, -1
-	for i := 1; i < len(hours); i++ {
-		switch delta := (hours[i].Unix - hours[i-1].Unix) / 3600; {
-		case delta == 1:
-		case delta == 2:
-			if gapAfter >= 0 {
-				runStart = gapAfter
+	return
+}
+
+// spells yields each maximal run, including overlaps across single-hour gaps.
+func spells(hours []Hour) iter.Seq2[int, int] {
+	return func(yield func(int, int) bool) {
+		start, gap := 0, -1
+		for i := 1; i < len(hours); i++ {
+			switch delta := (hours[i].Unix - hours[i-1].Unix) / 3600; delta {
+			case 1:
+			case 2:
+				if gap >= 0 {
+					if !yield(start, i-1) {
+						return
+					}
+					start = gap
+				}
+				gap = i
+			default:
+				if !yield(start, i-1) {
+					return
+				}
+				start, gap = i, -1
 			}
-			gapAfter = i
-		default:
-			runStart, gapAfter = i, -1
 		}
-		if run := i - runStart + 1; run > best {
-			best, bestStart, bestEnd = run, runStart, i
+		if start < len(hours) {
+			yield(start, len(hours)-1)
 		}
 	}
-	return best, bestStart, bestEnd
 }
 
 // dayHours is the part of hours (time-ordered) on day from cutoff on, and
@@ -768,32 +782,48 @@ func (w *Walk) dayAt(day int32, cutoff int64, until time.Time, coverage Coverage
 		}
 	}
 	d := w.day(day, good)
+	d.From = time.Unix(cutoff, 0).UTC()
+	d.All, d.Test = all, test
+	d.Started, d.Limited, d.Coverage = started, limited, coverage
+	return w.assessSpell(d)
+}
+
+// Spells assesses each weather spell with the same forecast, limits and cutoff.
+func (w *Walk) Spells(d Day) iter.Seq[Day] {
+	return func(yield func(Day) bool) {
+		for s, e := range spells(d.Hours) {
+			d.Best, d.Doable = w.run(d.Hours, e-s+1, s, e)
+			if !yield(w.assessSpell(d)) {
+				return
+			}
+		}
+	}
+}
+
+func (w *Walk) assessSpell(d Day) Day {
+	d.Rise, d.NeedsDark, d.DarkLateOnly = time.Time{}, false, false
+	d.GapFails = nil
 	// The 80% rule can place the start before the good slot, but cannot
 	// borrow elapsed daylight. Keep the weather tolerance, but a walk not
 	// using dark credit must finish by sunset after the cutoff moves it.
 	if d.Doable && float64(d.Best.GoodHours) >= w.required-requirementEpsilon {
-		rise, set, ok := astro.SunTimes(time.Unix(int64(day)*86400, 0), w.Lat, w.Lon)
-		if ok && time.Unix(cutoff, 0).Add(time.Duration(w.DurationH*float64(time.Hour))).After(set) {
+		rise, set, ok := astro.SunTimes(time.Unix(int64(d.Day)*86400, 0), w.Lat, w.Lon)
+		if ok && d.From.Add(time.Duration(w.DurationH*float64(time.Hour))).After(set) {
 			d.Doable = false
 		}
 		if ok && d.Doable {
 			d.Rise = rise
-			d.NeedsDark = w.needsDark(d.Best, rise, set, time.Unix(cutoff, 0))
+			d.NeedsDark = w.needsDark(d.Best, rise, set, d.From)
 		}
 	}
-	d.All = all
-	d.Test = test
-	d.Started = started
-	d.Limited = limited
 	if d.Limited && d.Best != nil {
-		w.limitedEdges(&d, time.Unix(cutoff, 0))
+		w.limitedEdges(&d, d.From)
 	}
 	d.GapRainMM = nan
 	if d.Best != nil {
 		d.GapFails, d.GapRainMM = w.gapFails(&d)
 	}
-	d.Coverage = coverage
-	d.Decided = coverage == CoverageFull || d.Doable
+	d.Decided = d.Coverage == CoverageFull || d.Doable
 	return d
 }
 
@@ -897,8 +927,13 @@ func (w *Walk) DistanceKm(lat, lon float64) float64 {
 func (w *Walk) day(day int32, hours []Hour) Day {
 	d := Day{Day: day, GoodHours: len(hours), Hours: hours}
 	n, s, e := longestRun(hours)
+	d.Best, d.Doable = w.run(hours, n, s, e)
+	return d
+}
+
+func (w *Walk) run(hours []Hour, n, s, e int) (*Run, bool) {
 	if n == 0 {
-		return d
+		return nil, false
 	}
 	r := &Run{
 		Start: time.Unix(hours[s].Unix, 0).UTC(), End: time.Unix(hours[e].Unix, 0).UTC().Add(time.Hour), GoodHours: n,
@@ -914,7 +949,5 @@ func (w *Walk) day(day int32, hours []Hour) Day {
 		r.MinTempC = min(r.MinTempC, h.TempC)
 		r.MaxTempC = max(r.MaxTempC, h.TempC)
 	}
-	d.Best = r
-	d.Doable = float64(n+w.shoulderHr) >= w.required-requirementEpsilon
-	return d
+	return r, float64(n+w.shoulderHr) >= w.required-requirementEpsilon
 }
