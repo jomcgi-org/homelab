@@ -52,6 +52,7 @@ py_test(
     ],
     data = [
         ":chart",
+        "//projects/grimoire/corpus/deploy:application.yaml",
         "//projects/home-cluster/platform/edge:application.yaml",
         "//projects/home-cluster/platform/edge-admission/resources:policies.yaml",
         "//projects/home-cluster/platform/edge-admission/resources:route_hostnames_test.py",
@@ -61,6 +62,7 @@ py_test(
         "@multitool//tools/helm",
     ],
     env = {
+        "CORPUS_APPLICATION": "$(rootpath //projects/grimoire/corpus/deploy:application.yaml)",
         "EDGE_APPLICATION": "$(rootpath //projects/home-cluster/platform/edge:application.yaml)",
         "EDGE_ADMISSION": "$(rootpath //projects/home-cluster/platform/edge-admission/resources:policies.yaml)",
         "CLOUDFLARED_PDB": "$(rootpath //projects/home-cluster/platform/factory-edge/resources:cloudflared-pdb.yaml)",

@@ -121,13 +121,13 @@ def test_the_default_render_is_empty():
     assert render(f"image.digest={DIGEST}") == []
 
 
-def test_the_deployed_application_sets_neither_switch():
+def test_the_deployed_application_targets_the_corpus():
     application = yaml.safe_load(
         (REPO / "projects/grimoire/corpus/deploy/application.yaml").read_text()
     )
     source = application["spec"]["source"]
     assert source["chart"] == "grimoire-corpus"
-    assert source["helm"] == {"releaseName": "grimoire-corpus"}
+    assert source["helm"]["releaseName"] == "grimoire-corpus"
     assert application["spec"]["destination"]["namespace"] == "grimoire"
     # The grimoire Application owns the namespace object. This one must not
     # create or label it, and it must prune down to its empty off render.

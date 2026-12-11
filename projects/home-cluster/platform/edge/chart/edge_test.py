@@ -1363,6 +1363,35 @@ def test_proxy_network_policy_uses_auth_internal_without_cloudflare_hairpin(docs
     ]
 
 
+def test_deployed_library_route_requires_corpus_workload():
+    chart = Path(__file__).resolve().parent
+    corpus_app = Path(
+        os.environ.get(
+            "CORPUS_APPLICATION",
+            chart.parents[4] / "projects/grimoire/corpus/deploy/application.yaml",
+        )
+    )
+
+    def overrides(application):
+        source = yaml.safe_load(application.read_text())["spec"]["source"]
+        helm = source["helm"]
+        # Other value sources need their Argo precedence accounted for here.
+        assert set(helm) <= {"releaseName", "valuesObject"}
+        return helm.get("valuesObject", {})
+
+    edge = overrides(
+        Path(os.environ.get("EDGE_APPLICATION", chart.parent / "application.yaml"))
+    )
+    defaults = yaml.safe_load((chart / "values.yaml").read_text())
+    route_enabled = edge.get("grimoire", {}).get(
+        "libraryRouteEnabled", defaults["grimoire"]["libraryRouteEnabled"]
+    )
+    if route_enabled:
+        assert overrides(corpus_app).get("enabled") is True, (
+            "Enable the corpus Application workload before routing /library"
+        )
+
+
 def test_staged_grimoire_library_route(docs):
     key = ("HTTPRoute", "grimoire-corpus")
     assert key not in docs
@@ -1383,6 +1412,9 @@ def test_staged_grimoire_library_route(docs):
         (d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(result) if d
     }
     route = enabled[key]
+    assert route["spec"]["parentRefs"] == [
+        {"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "edge"}
+    ]
     assert route["metadata"]["namespace"] == "edge"
     assert route["spec"]["hostnames"] == ["grimoire.jomcgi.dev"]
     (rule,) = route["spec"]["rules"]
