@@ -495,9 +495,10 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 	defer cancel()
 	release := &watcherRelease{dispatch.Release{Healthy: true, Synced: true, History: []dispatch.Deployment{{Revision: "one"}}}}
 	probes := 0
+	var probeErr error
 	probe := func(context.Context, string) error {
 		probes++
-		return nil
+		return probeErr
 	}
 	var deadline time.Time
 	checkDeadline := func() {
@@ -556,17 +557,33 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 			}
 			release.snapshot.Healthy = false
 			execSQL("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
-		case 4:
+		case 4, 5:
 			check(1, 1)
 			if delay != 5*time.Minute || probes != 2 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("progressing rollout cleared cleanup failure or dispatched a probe")
 			}
+			if poll == 4 {
+				break
+			}
 			execSQL("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
 			release.snapshot.Healthy = true
-		case 5:
+		case 6:
 			check(0, 0)
 			if probes != 3 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("rollout did not verify after retirement")
+			}
+			release.snapshot.History = append(release.snapshot.History, dispatch.Deployment{Revision: "two"})
+			probeErr = errors.New("verification failed")
+		case 7:
+			check(0, 0)
+			if probes != 4 || delay != 5*time.Minute {
+				t.Fatal("failed probe did not schedule retry")
+			}
+			probeErr = nil
+		case 8:
+			check(0, 0)
+			if probes != 5 || delay != time.Minute {
+				t.Fatal("probe retry did not recover")
 			}
 			cancel()
 		}
@@ -598,7 +615,7 @@ tests:
     values: %q
   promql_expr_test:
 `, rule, strings.Join(failures, " "), strings.Join(deadlines, " "), strings.Join(pendingCounts, " "))
-		for minute, firing := range []int{0, 1, 1, 1, 0} {
+		for minute, firing := range []int{0, 1, 1, 1, 1, 0, 1, 0} {
 			suite += fmt.Sprintf(`  - expr: 'count(ALERTS{alertname="FactoryGuardedPushProbeFailed",alertstate="firing"}) or vector(0)'
     eval_time: %dm
     exp_samples: [{labels: '{}', value: %d}]
