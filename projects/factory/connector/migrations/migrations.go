@@ -33,6 +33,8 @@ func Versions() ([]string, error) {
 	// HOME-567's copy; HOME-1939_storyboard_run_usage extends HOME-1880's copy.
 	order := func(file string) string {
 		switch file {
+		case "HOME-1413_planner_history.sql":
+			return "HOME-567_triage_reporting.sql.3"
 		case "HOME-1366_outbox_reader_columns.sql":
 			return "HOME-1750_reader_grants_skip_unowned.sql.1"
 		case "HOME-1445_hold_ruling.sql":
