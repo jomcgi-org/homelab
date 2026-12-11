@@ -1199,3 +1199,50 @@ func TestCallPlaywrightRoutesThroughForkChild(t *testing.T) {
 		t.Fatalf("expected 1 created and 1 deleted fork child, got created=%d deleted=%d", len(ctrl.creates), len(ctrl.deletes))
 	}
 }
+
+func TestAdvertisedResearchScript(t *testing.T) {
+	if !strings.Contains(serverInstructions, "Use call(tool, args) only when run fails") {
+		t.Fatal("unexpected call fallback instructions")
+	}
+	_, example, found := strings.Cut(playwrightWorkedExample, "/*")
+	if !found {
+		t.Fatal("missing worked example")
+	}
+	example, _, _ = strings.Cut(example, "*/")
+	const fixture = `
+let page, opened = false;
+const good = "https://example.org/relevant", bad = "https://example.org/unrelated";
+const codemode = {
+  browser_navigate({url}) { if (url === bad) throw Error("unrelated page"); page = url; },
+  browser_tabs({action, url, index}) {
+    if (action === "new" && url === good) opened = true;
+    else if (action === "select" && index === 1) page = good;
+    else throw Error("unexpected tab");
+  },
+  browser_snapshot() {
+    if (page === good) return "source facts";
+    if (opened) return {content: [{text: "- 1: [result](" + good + ")"}]};
+    return good + "\n" + bad;
+  },
+  browser_close() { print("closed"); }
+};
+const extract = (state, schema) => ({fields: Array.isArray(schema)
+  ? {key_facts: {value: state}} : {links: {value: state}}});
+const decide = ({link}, [question]) => ({answers: {
+  [question]: {type: "noul", noul: link === good ? 0.95 : 0.05}
+}});
+`
+	body, err := json.Marshal(RunPayload{Script: "{\n" + fixture + example + "\n}", Endpoints: []RunEndpoint{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"))
+	cmd := exec.Command(filepath.Join(root, os.Getenv("RUNNER_BIN")))
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "BAZEL_BINDIR=.")
+	cmd.Stdin = bytes.NewReader(body)
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "[{\"url\":\"https://example.org/relevant\",\"facts\":\"source facts\"}]\nclosed" {
+		t.Fatalf("research example: %s (%v)", out, err)
+	}
+}

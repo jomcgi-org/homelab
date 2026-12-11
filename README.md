@@ -46,7 +46,7 @@ hub is scaled to zero and retired (HOME-262); its data stays in snapshots.
 | Public site jomcgi.dev | Static site on Cloudflare with its data on R2 | Unchanged | [HOME-178](https://factory-plan.jomcgi.dev/factory/issue/HOME-178), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
 | Deploy | ArgoCD from Git | Kargo for every app. Cilium, 1Password Connect, ArgoCD, cert-manager and Kargo stay on ArgoCD. Verified Freight closes the HOME issue | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) |
 | Pod-to-pod identity | Cilium network policy | SPIFFE workload identity | [HOME-254](https://factory-plan.jomcgi.dev/factory/issue/HOME-254) |
-| Model choice | Codex coders, [reviewer on `gpt-6.3-astra`](projects/factory/deploy/values.yaml#L287-L288), and [scheduled planner on Codex with `gpt-6.3-astra`](projects/factory/deploy/values.yaml#L275-L277). [Coder trial weights](projects/factory/deploy/values.yaml#L790-L794) put 100% on `control` and 0% on each alternative. | Trial arms compared on production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
+| Model choice | Codex coders, [reviewer on `gpt-6.3-astra`](projects/factory/deploy/values.yaml#L287-L288), and [scheduled planner on Codex with `gpt-6.3-astra`](projects/factory/deploy/values.yaml#L275-L277). [Coder trial weights](projects/factory/deploy/values.yaml#L790-L795) put 80% on `control` and 20% on `code-runner`. | Trial arms compared on production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
 
 The tracker links need a sign-in. Each domain's `ARCHITECTURE.md` records its
 current state, its direction and the reasons.

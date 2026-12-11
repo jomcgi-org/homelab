@@ -100,9 +100,10 @@ def test_readme_model_choice_matches_homelab_roles() -> None:
     arms = deployment["connector"]["bindings"]["homelab"]["arms"]
     assert linked_settings("Coder trial weights") == arms
     weights = {arm["name"]: arm["weight"] for arm in arms}
-    assert weights.pop("control") == 100
+    assert weights.pop("control") == 80
+    assert weights.pop("code-runner") == 20
     assert set(weights.values()) == {0}
-    assert "put 100% on `control` and 0% on each alternative" in row
+    assert "put 80% on `control` and 20% on `code-runner`" in row
 
 
 def _render(chart: Path, values: Path, *overrides: str) -> str:
