@@ -23,3 +23,9 @@ sh_test(
         "install.py",
     ],
 )
+
+sh_test(
+    name = "check_reader_grants_test",
+    srcs = ["check_reader_grants_test.sh"],
+    data = ["check-reader-grants.sh"],
+)
