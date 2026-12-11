@@ -62,6 +62,10 @@ def test_toolchain_grant_stays_with_the_opted_in_coding_binding() -> None:
             "bash projects/factory/toolchain/check-reader-grants.sh" in prompt
         ) == enabled
         assert (
+            "Verify every added or missing readable relation against the intended grants "
+            "before changing the expected inventory." in " ".join(prompt.split())
+        ) == enabled
+        assert (
             "python3 -m pytest projects/factory/chart/broker_admission_test.py"
             in prompt
         ) == enabled
