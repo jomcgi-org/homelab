@@ -40,7 +40,9 @@ target; the test has no skip or manual tag.
 The decision probe runs the connector handler against the pinned API and
 checks the saved comment author, text and delegate in PostgreSQL. For local
 pytest, build the probe and export its absolute path in `DECISION_PROBE`
-(`go build -o /tmp/decisionprobe ./projects/factory/tests/itsaplan/decisionprobe`). Supply `BUN_BIN`, `ITSAPLAN_ARCHIVE` (an archive of the
+(`go build -o /tmp/decisionprobe ./projects/factory/tests/itsaplan/decisionprobe`). Build the migration list with
+`go build -o /tmp/migrationlist ./projects/factory/tests/itsaplan/migrationlist`
+and export `MIGRATION_LIST=/tmp/migrationlist`. Supply `BUN_BIN`, `ITSAPLAN_ARCHIVE` (an archive of the
 pinned checkout with its locked API dependencies installed), `PG_BIN` and
 `PG_SHARE`. The same launcher still creates and deletes its own database.
 
