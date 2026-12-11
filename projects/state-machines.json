@@ -14,7 +14,7 @@
       "projects/factory/connector/dispatch",
       "projects/factory/connector/store"
     ],
-    "spec": null,
+    "spec": "projects/factory/connector/specs/capacity_epochs.tla",
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
   },
