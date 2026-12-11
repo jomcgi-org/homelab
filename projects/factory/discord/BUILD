@@ -111,3 +111,8 @@ go_test(
         "@io_nhooyr_websocket//:websocket",
     ],
 )
+
+exports_files(
+    ["server-agents.md"],
+    visibility = ["//projects/home-cluster/platform/garage/resources:__pkg__"],
+)
