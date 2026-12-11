@@ -627,3 +627,85 @@ func TestMalformedReceiptAcrossWriterRestartAndNextRollout(t *testing.T) {
 		t.Fatal("new revision did not verify after cleanup")
 	}
 }
+
+func FuzzGuardRolloutPolls(f *testing.F) {
+	const (
+		healthy byte = 1 << iota
+		synced
+		nextRevision
+		pendingBefore
+		pendingDuring
+		probeFails
+		ready = healthy | synced
+	)
+	f.Add([]byte{ready, ready | pendingBefore, healthy, ready})
+	f.Add([]byte{ready | pendingDuring, ready | probeFails, ready, ready | nextRevision})
+	f.Fuzz(func(t *testing.T, polls []byte) {
+		if len(polls) == 0 || len(polls) > 64 {
+			return
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var release watcherRelease
+		var poll int
+		var pending, probed, checked bool
+		prepare := func(flags byte) {
+			revision := "one"
+			if flags&nextRevision != 0 {
+				revision = "two"
+			}
+			release.snapshot = dispatch.Release{Healthy: flags&healthy != 0, Synced: flags&synced != 0, History: []dispatch.Deployment{{Revision: revision}}}
+			pending = flags&pendingBefore != 0
+			probed, checked = false, false
+		}
+		prepare(polls[0])
+		failed := prometheus.NewGauge(prometheus.GaugeOpts{Name: "failed"})
+		var wantGauge float64
+		var verified string
+		check := func(context.Context) error {
+			checked = true
+			if pending {
+				return errors.New("pending cleanup")
+			}
+			return nil
+		}
+		probe := func(context.Context, string) error {
+			if checked {
+				t.Fatal("cleanup check preceded probe")
+			}
+			probed = true
+			pending = pending || polls[poll]&pendingDuring != 0
+			if polls[poll]&probeFails != 0 {
+				return errors.New("probe failed")
+			}
+			return nil
+		}
+		tick := make(chan time.Time)
+		close(tick)
+		after := func(time.Duration) <-chan time.Time {
+			flags := polls[poll]
+			revision := release.snapshot.History[0].Revision
+			wantProbe := flags&ready == ready && revision != verified
+			if probed != wantProbe {
+				t.Fatalf("poll %d: probed=%t want %t", poll, probed, wantProbe)
+			}
+			switch {
+			case pending || (probed && flags&probeFails != 0):
+				wantGauge, verified = 1, ""
+			case probed:
+				wantGauge, verified = 0, revision
+			}
+			if got := testutil.ToFloat64(failed); got != wantGauge || (!checked && !(probed && flags&probeFails != 0)) {
+				t.Fatalf("poll %d: gauge=%v want %v, cleanup checked=%t", poll, got, wantGauge, checked)
+			}
+			poll++
+			if poll == len(polls) {
+				cancel()
+			} else {
+				prepare(polls[poll])
+			}
+			return tick
+		}
+		watchGuardRollouts(ctx, slog.Default(), &release, check, func(context.Context, string) error { return nil }, failed, after, probe)
+	})
+}
