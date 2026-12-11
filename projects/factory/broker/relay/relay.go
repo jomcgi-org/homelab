@@ -371,6 +371,7 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			w.Header().Set("Retry-After", "60")
 			return writeError(w, http.StatusServiceUnavailable, ErrGrantUnavailable, "grant_unavailable", nil)
 		}
+		tok = retry
 		if resp, err = rl.forward(r.Context(), r, rt, body, retry); err != nil {
 			return rl.upstreamFailure(w, r, err)
 		}
@@ -395,8 +396,8 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	if observed {
 		span.SetAttributes(attribute.String("quota.state", obs.Status))
 	}
-	if observed && rl.quotaRec != nil {
-		rl.quotaRec.record(obs, rl.now().UTC())
+	if (observed || obs.PlanType != "") && rl.quotaRec != nil {
+		rl.quotaRec.recordAccount(tok.AccountID, obs, rl.now().UTC())
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		errBody, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -864,11 +865,13 @@ type quotaRecorder struct {
 	logger *slog.Logger
 
 	mu      sync.Mutex
+	plan    *pendingObservation
 	pending *pendingObservation
 	wake    chan struct{}
 }
 
 type pendingObservation struct {
+	account    string
 	obs        quota.Observation
 	receivedAt time.Time
 }
@@ -879,9 +882,15 @@ func newQuotaRecorder(store *quota.Store, grant string, logger *slog.Logger) *qu
 	return q
 }
 
-func (q *quotaRecorder) record(obs quota.Observation, receivedAt time.Time) {
+func (q *quotaRecorder) recordAccount(account string, obs quota.Observation, receivedAt time.Time) {
 	q.mu.Lock()
-	q.pending = &pendingObservation{obs: obs, receivedAt: receivedAt}
+	next := &pendingObservation{obs: obs, receivedAt: receivedAt, account: account}
+	if obs.Status != "" {
+		q.pending = next
+	}
+	if obs.PlanType != "" {
+		q.plan = next
+	}
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
@@ -893,13 +902,20 @@ func (q *quotaRecorder) run() {
 	for range q.wake {
 		q.mu.Lock()
 		next := q.pending
+		plan := q.plan
 		q.pending = nil
+		q.plan = nil
 		q.mu.Unlock()
-		if next == nil {
-			continue
+		if plan != nil && plan != next {
+			metadata := quota.Observation{PlanType: plan.obs.PlanType}
+			if err := q.store.PutAccountGrant(q.grant, QuotaProvider, plan.account, metadata, plan.receivedAt); err != nil {
+				q.logger.Warn("codex plan not recorded", "err", err)
+			}
 		}
-		if err := q.store.PutGrant(q.grant, QuotaProvider, next.obs, next.receivedAt); err != nil {
-			q.logger.Warn("codex quota observation not recorded", "err", err)
+		if next != nil {
+			if err := q.store.PutAccountGrant(q.grant, QuotaProvider, next.account, next.obs, next.receivedAt); err != nil {
+				q.logger.Warn("codex quota observation not recorded", "err", err)
+			}
 		}
 	}
 }

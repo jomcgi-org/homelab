@@ -55,11 +55,17 @@ func TestQuotaPlanReloadAndDowngrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := s.PutGrant("grant", "codex", quota.Observation{Status: "rejected", ObservedAt: now.Format(time.RFC3339), PlanType: "team"}, now); err != nil {
+	if err := s.PutAccountGrant("grant", "codex", "acct", quota.Observation{PlanType: "team"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if s.GetGrant("grant").Observed {
+		t.Fatal("plan-only write created quota windows")
+	}
+	if err := s.PutAccountGrant("grant", "codex", "acct", quota.Observation{Status: "rejected", ObservedAt: now.Format(time.RFC3339)}, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	s, err = quota.NewPersistentStore(backend)
-	if err != nil || s.GetGrant("grant").PlanType != "team" {
+	if err != nil || s.GrantPlan("grant", "acct") != "team" || s.GrantPlan("grant", "replacement") != "" {
 		t.Fatal("plan did not survive reload", err)
 	}
 	cm, err := client.CoreV1().ConfigMaps("factory").Get(t.Context(), "quota", metav1.GetOptions{})
@@ -69,12 +75,12 @@ func TestQuotaPlanReloadAndDowngrade(t *testing.T) {
 	if strings.Contains(cm.Data[quotaStateKey], "plan_type") {
 		t.Fatal("plan leaked into legacy snapshot")
 	}
-	delete(cm.Data, "plans.json")
+	cm.Data[quotaStateKey] = strings.ReplaceAll(cm.Data[quotaStateKey], "rejected", "allowed")
 	if _, err := client.CoreV1().ConfigMaps("factory").Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	s, err = quota.NewPersistentStore(backend)
-	if err != nil || s.GetGrant("grant").Status != "rejected" {
+	if err != nil || s.GetGrant("grant").Status != "allowed" || s.GrantPlan("grant", "acct") != "" {
 		t.Fatal("legacy snapshot lost observation", err)
 	}
 }

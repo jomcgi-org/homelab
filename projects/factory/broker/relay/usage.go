@@ -168,7 +168,7 @@ func (u *UsageRefresher) read(ctx context.Context) string {
 	if err != nil {
 		return "decode_error"
 	}
-	if err := u.Quota.PutGrant(u.Tokens.Grant(), QuotaProvider, obs, sent); err != nil {
+	if err := u.Quota.PutAccountGrant(u.Tokens.Grant(), QuotaProvider, tok.AccountID, obs, sent); err != nil {
 		return "store_error"
 	}
 	return "refreshed"

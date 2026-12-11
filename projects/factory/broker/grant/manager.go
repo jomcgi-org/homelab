@@ -355,7 +355,7 @@ func (m *Manager) Check(ctx context.Context) {
 	}
 	var plan string
 	if g, err := m.store.LoadGrant(m.opts.Grant); err == nil {
-		plan = m.planType(g.TokenBundle.AccessToken)
+		plan = m.planType(g.TokenBundle)
 	}
 	m.opts.Metrics.SetGrantPlan(m.opts.Grant, plan)
 	m.opts.Metrics.RefreshOutcomes.WithLabelValues(m.opts.Grant, outcome).Inc()
@@ -475,12 +475,16 @@ func (m *Manager) setLogin(s loginState) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) planType(access string) string {
-	if plan, ok := codexchatgpt.PlanType(access); ok {
+func (m *Manager) planType(bundle store.TokenBundle) string {
+	if plan, ok := codexchatgpt.PlanType(bundle.AccessToken); ok {
 		return plan
 	}
 	if m.opts.Quota != nil {
-		return m.opts.Quota.GetGrant(m.opts.Grant).PlanType
+		account, ok := codexchatgpt.AccountID(bundle.AccessToken)
+		if !ok {
+			account = bundle.AccountID
+		}
+		return m.opts.Quota.GrantPlan(m.opts.Grant, account)
 	}
 	return ""
 }
@@ -492,7 +496,7 @@ func (m *Manager) loginStatus(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"grant": m.opts.Grant, "login": login.state, "detail": login.detail, "grant_state": "missing"}
 	g, err := m.store.LoadGrant(m.opts.Grant)
 	if err == nil {
-		if plan := m.planType(g.TokenBundle.AccessToken); plan != "" {
+		if plan := m.planType(g.TokenBundle); plan != "" {
 			resp["plan_type"] = plan
 		}
 	}

@@ -12,6 +12,10 @@ func TestParseQuotaHeaders(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	h := http.Header{}
 	h.Set("x-codex-plan-type", "plus")
+	planOnly, observed := ParseQuotaHeaders(h, http.StatusOK, now)
+	if observed || planOnly.PlanType != "plus" {
+		t.Fatal("missing standalone plan header")
+	}
 	h.Set("x-codex-primary-used-percent", "42.5")
 	h.Set("x-codex-primary-window-minutes", "300")
 	h.Set("x-codex-primary-reset-at", "1800003600")

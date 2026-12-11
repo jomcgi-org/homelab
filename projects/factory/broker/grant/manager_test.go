@@ -667,7 +667,7 @@ func TestGrantPlan(t *testing.T) {
 	h.metrics.Register(reg)
 	now := time.Now().UTC()
 	h.mgr.opts.Quota = quota.NewStore()
-	if err := h.mgr.opts.Quota.PutGrant(grantName, "codex", quota.Observation{ObservedAt: now.Format(time.RFC3339), Status: "rejected", PlanType: "plus"}, now); err != nil {
+	if err := h.mgr.opts.Quota.PutAccountGrant(grantName, "codex", "acct-1", quota.Observation{ObservedAt: now.Format(time.RFC3339), Status: "rejected", PlanType: "plus"}, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ plan, label string }{{"pro", "pro"}, {"future", "unknown"}, {"", "plus"}} {
