@@ -1545,7 +1545,7 @@ func (e *Engine) recoveryScan(b *Binding, prs []github.PullRequest) *recentPRs {
 
 // recoverPR reads, once per process, whether a restart could have lost a
 // hold on the PR. It reports false after a failed read: the PR then gets
-// no review, pass or enqueue this poll, and retries follow the history backoff.
+// no review, pass or enqueue this poll, and recovery retries on the next poll.
 func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) bool {
 	if e.recoveryOf(b, pr) != recoveryPending {
 		return true
@@ -1568,17 +1568,11 @@ func (e *Engine) recoverPR(ctx context.Context, b *Binding, pr github.PullReques
 // The open PRs GitHub associates with the current head, into any base,
 // show a duplicate that moved on from it or retargeted. A bounded or
 // truncated read leaves the context unknown.
-func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (result recovery, err error) {
+func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullRequest, scan *recentPRs) (recovery, error) {
 	l := e.prLog(b, pr)
 	if pr.CreatedAt.IsZero() {
 		return recoveryUnknown, nil
 	}
-	key := historyKey{prKey{b.Name, pr.Number}, pr.HeadSHA, false}
-	if e.historyDeferred(key) {
-		return recoveryPending, errPriorStateUnread
-	}
-	defer func() { e.recordHistoryRead(key, err != nil) }()
-
 	hist, err := e.gh.PullRequestHeads(ctx, b.repo(), pr.Number, github.CheckRunFilter{Name: e.cfg.CheckName, AppID: e.cfg.AppID})
 	if err == nil && hist.HeadSHA != pr.HeadSHA {
 		err = errors.New("PR head changed during history read")
@@ -1650,7 +1644,7 @@ func (e *Engine) readRecovery(ctx context.Context, b *Binding, pr github.PullReq
 	// for every recovering PR. Share the read budget across this poll and
 	// resume from cached snapshots on the next poll.
 	const maxHistoryReadsPerPoll = 32
-	result = recoveryClear
+	result := recoveryClear
 	for _, q := range scan.prs {
 		if q.Number == pr.Number || (!q.ClosedAt.IsZero() && q.ClosedAt.Before(pr.CreatedAt)) || q.UpdatedAt.Before(pr.CreatedAt) {
 			continue
