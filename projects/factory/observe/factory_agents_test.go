@@ -65,13 +65,13 @@ INSERT INTO triage_action (run_id, op, target, args, reason, state_before, resul
  SELECT 'p1', 'set_priority', issue_key, '{}', blocked_reason, '{}', 'done' FROM work_item;
 INSERT INTO triage_read (message_id, operation, target, writer_epoch) SELECT 'tr' || id, 'read', issue_key, 1 FROM work_item;
 INSERT INTO planner_proposal (run_id, fingerprint, disposition, issue_key, title) SELECT 'p1', 'f' || id, 'backlog', issue_key, blocked_reason FROM work_item;
--- Only p2 has a completed run and a confirmed, published proposal.
+-- Only itsaplan-77 has a completed run and a confirmed, published proposal.
 INSERT INTO factory_private.issue_withheld(issue_key, issue_id, withheld) VALUES ('HOME-77', 77, false);
-INSERT INTO planner_run(run_id, schedule, finished_at) VALUES ('p2', 'triage', now());
+INSERT INTO planner_run(run_id, itsaplan_run_id, schedule, finished_at) VALUES ('itsaplan-77', 77, 'triage', now());
 INSERT INTO planner_proposal(run_id, fingerprint, disposition, issue_key, issue_id)
- VALUES ('p2', 'visible', 'backlog', 'HOME-77', 77);
+ VALUES ('itsaplan-77', 'visible', 'backlog', 'HOME-77', 77);
 INSERT INTO planner_tracker_attempt(run_id, fingerprint, operation, resource, writer_epoch)
- VALUES ('p2', 'visible', 'GetIssue', '77', 1);
+ VALUES ('itsaplan-77', 'visible', 'GetIssue', '77', 1);
 -- joe_decision accepts HOME keys only (a CHECK), so it holds no embargoed row.
 INSERT INTO joe_decision (issue_key, field, new_value, rationale, guild_id, channel_id, message_id, author_id)
  VALUES ('HOME-1', 'priority', 'high', 'visible', '1', '2', '3', '4');
@@ -366,9 +366,9 @@ func TestFactoryReaderHidesEmbargoedSecurityWork(t *testing.T) {
 		`SELECT count(*)::text FROM merge_lesson`:     "1",
 		`SELECT count(*)::text FROM triage_index`:     "1",
 		`SELECT count(*)::text FROM triage_action`:    "2",
-		`SELECT run_id FROM planner_proposal`:         "p2",
-		`SELECT run_id FROM planner_run_history`:      "p2",
-		`SELECT run_id FROM planner_tracker_history`:  "p2",
+		`SELECT run_id FROM planner_proposal`:         "itsaplan-77",
+		`SELECT run_id FROM planner_run_history`:      "itsaplan-77",
+		`SELECT run_id FROM planner_tracker_history`:  "itsaplan-77",
 		`SELECT count(*)::text FROM joe_decision`:     "1",
 		`SELECT issue_key FROM work_item ORDER BY id`: "HOME-1,HOME-10",
 	} {
@@ -467,10 +467,10 @@ func TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned(t *testing.T) {
 	if _, err := normal.Exec(`SELECT public.factory_reader_provision($1)`, role); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("bosun_reader ran the provision: %v", err)
 	}
-	// The first call makes the 15 embargo policies and the grants; a repeat
+	// The first call makes the embargo policies and the grants; a repeat
 	// makes none.
 	var made int
-	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 15 {
+	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made <= 17 {
 		t.Fatalf("provision made %d: %v", made, err)
 	}
 	if err := owner.QueryRow(`SELECT public.factory_reader_provision($1)`, role).Scan(&made); err != nil || made != 0 {

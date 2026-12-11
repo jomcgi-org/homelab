@@ -68,12 +68,12 @@ func TestMigrationsRunBeforeTheReaderLoginsExist(t *testing.T) {
 	// Two grants for each Bosun login: SELECT on the tables, and the
 	// default privilege; schema USAGE comes from PUBLIC already.
 	// factory_reader (HOME-1163) gets its embargo and per-table grants.
-	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made <= 2*2+15 {
+	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made <= 2*2+17 {
 		t.Fatalf("grants = %d, %v", made, err)
 	}
 	var policies int
 	if err := owner.QueryRow(`SELECT count(*) FROM pg_policies
- WHERE policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (roles)`).Scan(&policies); err != nil || policies != 15 {
+ WHERE policyname = 'factory_reader_embargo' AND 'factory_reader' = ANY (roles)`).Scan(&policies); err != nil || policies != 17 {
 		t.Fatalf("factory_reader embargo policies = %d, %v", policies, err)
 	}
 	if made, err := migrations.GrantReaders(ctx, owner); err != nil || made != 0 {
@@ -416,32 +416,61 @@ func testConfirmedPlannerHistory(t *testing.T, owner *sql.DB) {
 		}
 	}
 	reader := pgtest.AsRole(t, owner, "factory_reader")
+	var protected int
+	if err := reader.QueryRow(`SELECT count(*) FROM pg_catalog.pg_class
+		WHERE oid IN ('public.planner_run_history'::regclass, 'public.planner_tracker_history'::regclass)
+		AND relkind='r' AND public.factory_reader_policy_effective(oid, current_user)`).Scan(&protected); err != nil || protected != 2 {
+		t.Fatalf("planner history tables with effective reader policies = %d, %v", protected, err)
+	}
 	check := func(want int) {
 		t.Helper()
 		for _, relation := range []string{"planner_run_history", "planner_proposal", "planner_tracker_history"} {
 			var got int
-			err := reader.QueryRow("SELECT count(*) FROM " + relation + " WHERE run_id='history'").Scan(&got)
+			err := reader.QueryRow("SELECT count(*) FROM " + relation + " WHERE run_id='itsaplan-77'").Scan(&got)
 			if err != nil || got != want {
 				t.Fatalf("%s count = %d, want %d: %v", relation, got, want, err)
 			}
 		}
 	}
-	write(`INSERT INTO planner_run(run_id,schedule,finished_at) VALUES ('history','reader-test',now());
+	write(`INSERT INTO planner_run(run_id,itsaplan_run_id,schedule,finished_at) VALUES ('itsaplan-77',77,'reader-test',now());
 		INSERT INTO planner_proposal(run_id,fingerprint,disposition,issue_key,issue_id)
-		VALUES ('history','proposal','joe','HOME-22',22);
+		VALUES ('itsaplan-77','proposal','joe','HOME-22',22);
 		INSERT INTO planner_tracker_attempt(run_id,fingerprint,operation,resource,writer_epoch)
-		VALUES ('history','proposal','GetIssue','22',1)`)
+		VALUES ('itsaplan-77','proposal','GetIssue','22',1)`)
 	check(0)
 	write(`INSERT INTO factory_private.issue_withheld(issue_key,issue_id,withheld) VALUES ('HOME-22',22,false)`)
 	check(1)
-	write(`UPDATE planner_tracker_attempt SET resource='23' WHERE run_id='history'`)
+	// Holding either projection against writers must not block maintenance of
+	// the other. A second connection exercises both lock directions.
+	for _, pair := range []struct{ locked, update string }{
+		{"planner_run_history", "UPDATE planner_tracker_attempt SET attempts=2 WHERE run_id='itsaplan-77'"},
+		{"planner_tracker_history", "UPDATE planner_run SET output_tokens=42 WHERE run_id='itsaplan-77'"},
+	} {
+		func() {
+			tx, err := owner.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.Exec("LOCK TABLE " + pair.locked + " IN EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			write("SET LOCAL lock_timeout='1s'; " + pair.update)
+		}()
+	}
+	var current bool
+	if err := reader.QueryRow(`SELECT r.output_tokens=42 AND a.attempts=2 FROM planner_run_history r
+		JOIN planner_tracker_history a USING(run_id) WHERE r.run_id='itsaplan-77'`).Scan(&current); err != nil || !current {
+		t.Fatalf("projection did not follow source updates: %v", err)
+	}
+	write(`UPDATE planner_tracker_attempt SET resource='23' WHERE run_id='itsaplan-77'`)
 	check(0)
-	write(`UPDATE planner_tracker_attempt SET resource='22' WHERE run_id='history'`)
+	write(`UPDATE planner_tracker_attempt SET resource='22' WHERE run_id='itsaplan-77'`)
 	check(1)
 	write(`UPDATE factory_private.issue_withheld SET withheld=true WHERE issue_id=22`)
 	check(0)
 	write(`UPDATE factory_private.issue_withheld SET withheld=false WHERE issue_id=22;
-		UPDATE planner_run SET input_snapshot='{"private":"original"}' WHERE run_id='history'`)
+		UPDATE planner_run SET input_snapshot='{"private":"original"}' WHERE run_id='itsaplan-77'`)
 	check(0)
 	// Reapply the migration over populated history and roll back its transaction.
 	// Both the candidate schema and the previous schema must see the full snapshot.
@@ -454,7 +483,8 @@ func testConfirmedPlannerHistory(t *testing.T, owner *sql.DB) {
 	if _, err := migrations.DropReaderPolicies(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(`DROP VIEW planner_tracker_history, planner_run_history;
+	if _, err := tx.Exec(`DROP FUNCTION factory_private.sync_planner_run_history(), factory_private.sync_planner_tracker_history() CASCADE;
+		DROP TABLE planner_tracker_history, planner_run_history;
 		DROP FUNCTION factory_private.planner_run_visible(text), factory_private.planner_text_confirmed(text);
 		DROP FUNCTION factory_reader_relations();
 		ALTER FUNCTION factory_reader_base_relations() RENAME TO factory_reader_relations`); err != nil {
@@ -468,14 +498,14 @@ func testConfirmedPlannerHistory(t *testing.T, owner *sql.DB) {
 		t.Fatal(err)
 	}
 	var preserved bool
-	if err := tx.QueryRow(`SELECT input_snapshot = '{"private":"original"}'::jsonb FROM planner_run WHERE run_id='history'`).Scan(&preserved); err != nil || !preserved {
+	if err := tx.QueryRow(`SELECT input_snapshot = '{"private":"original"}'::jsonb FROM planner_run WHERE run_id='itsaplan-77'`).Scan(&preserved); err != nil || !preserved {
 		t.Fatalf("migration changed connector snapshot: %v", err)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 	var original string
-	if err := owner.QueryRow(`SELECT input_snapshot->>'private' FROM planner_run WHERE run_id='history'`).Scan(&original); err != nil || original != "original" {
+	if err := owner.QueryRow(`SELECT input_snapshot->>'private' FROM planner_run WHERE run_id='itsaplan-77'`).Scan(&original); err != nil || original != "original" {
 		t.Fatalf("connector snapshot = %q, %v", original, err)
 	}
 }

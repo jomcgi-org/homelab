@@ -14,6 +14,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
+	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/factory/connector/notify"
@@ -137,6 +138,17 @@ func TestPlannerRunAdmitsSendsFilesAndReports(t *testing.T) {
 	var finished bool
 	if err := v.st.DB.QueryRow(`SELECT finished_at IS NOT NULL AND report_status='success' AND reported_at IS NOT NULL AND session_deleted_at IS NOT NULL FROM planner_run`).Scan(&finished); err != nil || !finished {
 		t.Fatalf("run not closed: %v, %v", finished, err)
+	}
+	// Exercise the reader against rows created by admission, filing and completion.
+	if _, err := v.st.DB.Exec(`INSERT INTO factory_private.issue_withheld(issue_key,issue_id,withheld)
+		SELECT issue_key,issue_id,false FROM planner_proposal WHERE run_id='itsaplan-900'
+		ON CONFLICT (issue_key) DO UPDATE SET withheld=false`); err != nil {
+		t.Fatal(err)
+	}
+	reader := pgtest.AsRole(t, v.st.DB, "factory_reader")
+	var history string
+	if err := reader.QueryRow(`SELECT run_id FROM planner_run_history`).Scan(&history); err != nil || history != "itsaplan-900" {
+		t.Fatalf("completed planner history = %q, %v", history, err)
 	}
 	for outcome, want := range map[string]float64{"created": 2, "delegated": 1, "joe": 1, "backlog": 0, "dropped": 0, "deduplicated": 0} {
 		if got := testutil.ToFloat64(v.m.PlannerProposals.WithLabelValues("smoke", outcome)); got != want {
