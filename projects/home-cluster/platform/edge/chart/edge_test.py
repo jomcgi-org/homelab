@@ -1405,3 +1405,17 @@ def test_staged_grimoire_library_route(docs):
         ],
         "to": [{"group": "", "kind": "Service", "name": "grimoire-corpus"}],
     }
+    corpus_egress = {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "grimoire",
+                    "app.kubernetes.io/name": "grimoire-corpus",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    }
+    proxy = ("CiliumNetworkPolicy", "proxy")
+    assert corpus_egress not in docs[proxy]["spec"]["egress"]
+    assert corpus_egress in enabled[proxy]["spec"]["egress"]
