@@ -122,13 +122,27 @@ func TestRoundPromptHeadCI(t *testing.T) {
 		if head != "" {
 			statuses = []github.Status{{Context: "pr-checks", SHA: head, Creator: "ci", State: "success", URL: "https://ci.example/run/1"}}
 		}
-		got := roundPrompt(&p, &store.WorkItem{}, &store.PullRequest{}, &d, nil, statuses, nil, "Review", 1)
+		got := roundPrompt(&Binding{Review: p}, &store.WorkItem{}, &store.PullRequest{}, &d, nil, statuses, nil, "Review", 1)
 		want := "No recorded CI result for pr-checks on abc"
 		if head == "abc" {
 			want = "Workflow result on abc: pr-checks success"
 		}
-		if !strings.Contains(got, want) || strings.Contains(got, "https://ci.example/run/1") != (head == "abc") {
+		if !strings.Contains(got, want) || strings.Contains(got, "ci.example") || strings.Contains(got, "/commit/abc/checks") != (head == "abc") {
 			t.Errorf("observed head %q: %s", head, got)
 		}
+	}
+}
+
+func TestRepairPromptSelectsTrustedCheckRun(t *testing.T) {
+	b := Binding{Owner: "example", Repo: "repo", Review: ReviewPolicy{RequiredChecks: []Check{{Name: "build", AppID: 9}}}}
+	d := github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: "abc"}}
+	run := github.CheckRun{ID: 7, Name: "build", AppID: 9, HeadSHA: "abc", Conclusion: "untrusted conclusion", URL: "untrusted URL"}
+	stale, foreign, older := run, run, run
+	stale.ID, stale.HeadSHA = 10, "old"
+	foreign.ID, foreign.AppID = 11, 8
+	older.ID, older.Conclusion = 5, "success"
+	got := roundPrompt(&b, &store.WorkItem{}, &store.PullRequest{}, &d, []github.CheckRun{run, stale, foreign, older}, nil, nil, "Review", 1)
+	if !strings.Contains(got, "build unknown") || !strings.Contains(got, "https://github.com/example/repo/runs/7") || strings.Contains(got, "untrusted") {
+		t.Fatal(got)
 	}
 }

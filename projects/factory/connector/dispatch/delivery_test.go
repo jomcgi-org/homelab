@@ -2256,6 +2256,7 @@ func TestMergeQueueFailureRevisesInTheMappedSessionWithGroupEvidence(t *testing.
 	}
 	text := last.msg.Parts[0].Text
 	for _, want := range []string{
+		"Workflow result on sha-1: test success", "Workflow result on sha-1: build success",
 		"Review round 1 for HL-7", "merge queue ejected", "group-sha-1", "completed / failure",
 		"https://github.com/jomcgi-org/homelab/runs/12345", `Status "build": error`,
 		"https://github.com/jomcgi-org/homelab/commit/group-sha-1/checks", "CI infrastructure flaked",
