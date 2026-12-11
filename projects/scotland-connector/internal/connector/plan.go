@@ -213,6 +213,7 @@ func has(list []string, v string) bool {
 // walkCandidate is a walk ranked by its verdict before its option is built:
 // building every option would format a reason for walks that are dropped.
 type walkCandidate struct {
+	selected           walks.Day
 	access             *WalkAccess
 	startFrom, startBy time.Time
 	w                  *walks.Walk
@@ -271,11 +272,21 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 				}
 				continue
 			}
-			assessment := w.Assess(d, ds.HourlyUntil)
-			c.access, c.startFrom, c.startBy = accessFor(access, w, assessment.StartFrom, assessment.StartBy)
+			c.access, c.startFrom, c.startBy = accessFor(access, w, d.Best.Start)
 			if c.access == nil {
 				continue
 			}
+			earliest, latest := c.startFrom, c.startBy
+			from, by, fits := transitStarts(w, d, ds.HourlyUntil, earliest, latest)
+			if !fits {
+				finish := latest.Add(time.Duration(w.DurationH * float64(time.Hour)))
+				d = ds.DayBetween(w, day, now, ask.lim, earliest, finish)
+				from, by, fits = transitStarts(w, d, ds.HourlyUntil, earliest, latest)
+				if !fits {
+					continue
+				}
+			}
+			c.startFrom, c.startBy = from, by
 		}
 		v := w.Verdict(d)
 		if screen != nil {
@@ -293,6 +304,7 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 			continue
 		}
 		c.rank, c.good = v.Rank(), d.Best.GoodHours
+		c.selected = d
 		top = append(top, c)
 	}
 	switch {
@@ -326,7 +338,7 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	out := make([]WalkOption, len(top))
 	for i, c := range top {
 		ask.startFrom, ask.startBy = c.startFrom, c.startBy
-		out[i], _ = walkOption(ds, c.w, day, now, ask)
+		out[i], _ = walkOptionForDay(ds, c.w, c.selected, ask)
 		if c.access != nil {
 			out[i].Access = c.access
 		}
@@ -579,33 +591,41 @@ type WalkAccess struct {
 	Note     string   `json:"note"`
 }
 
-func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, start, end time.Time) (*WalkAccess, time.Time, time.Time) {
+func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, serviceDate time.Time) (*WalkAccess, time.Time, time.Time) {
 	stop := snapshot.Walks[w.ID]
-	local := start.In(lightLondon)
+	local := serviceDate.In(lightLondon)
 	day := stop.Days[local.Format(time.DateOnly)]
 	if stop.ID == "" || len(day.Routes) == 0 {
-		return nil, start, end
+		return nil, time.Time{}, time.Time{}
 	}
 	date := local.Format(time.DateOnly) + " "
 	arrival, err := time.ParseInLocation(time.DateTime, date+day.Arrival, lightLondon)
 	departure, err2 := time.ParseInLocation(time.DateTime, date+day.Departure, lightLondon)
 	// Morning ends at noon and evening starts at 18:00 UK local time.
 	if err != nil || err2 != nil || arrival.Hour() >= 12 || departure.Hour() < 18 {
-		return nil, start, end
+		return nil, time.Time{}, time.Time{}
 	}
 	// Estimate each stop-to-trailhead transfer at 4 km/h. Round inward to
 	// whole minutes so neither bus coincides with the required transfer.
 	transfer := time.Duration(stop.Distance / 4000 * float64(time.Hour))
 	earliest := arrival.Add(transfer).Truncate(time.Minute).Add(time.Minute)
 	latest := departure.Add(-transfer - time.Duration(w.DurationH*float64(time.Hour)) - time.Nanosecond).Truncate(time.Minute)
-	if earliest.After(start) {
-		start = earliest
+	if earliest.After(latest) {
+		return nil, time.Time{}, time.Time{}
 	}
-	if latest.Before(end) {
-		end = latest
+	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}, earliest, latest
+}
+
+func transitStarts(w *walks.Walk, d walks.Day, horizon, earliest, latest time.Time) (time.Time, time.Time, bool) {
+	a := w.Assess(d, horizon)
+	if a.StartFrom.IsZero() {
+		return time.Time{}, time.Time{}, false
 	}
-	if start.After(end) {
-		return nil, start, end
+	if earliest.Before(a.StartFrom) {
+		earliest = a.StartFrom
 	}
-	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}, start, end
+	if latest.After(a.StartBy) {
+		latest = a.StartBy
+	}
+	return earliest, latest, !earliest.After(latest)
 }

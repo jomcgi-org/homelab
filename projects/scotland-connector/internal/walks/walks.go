@@ -806,12 +806,27 @@ func (d *Dataset) DayFor(w *Walk, day int32, now time.Time) Day {
 
 // DayWithin is DayFor with the caller's limits on what counts as a good hour.
 func (d *Dataset) DayWithin(w *Walk, day int32, now time.Time, lim Limits) Day {
+	return d.DayBetween(w, day, now, lim, time.Time{}, time.Time{})
+}
+
+// DayBetween considers forecast hours overlapping the available walking time.
+func (d *Dataset) DayBetween(w *Walk, day int32, now time.Time, lim Limits, earliest, finish time.Time) Day {
 	cutoff := now.Truncate(time.Hour)
 	if cutoff.Before(now) {
 		cutoff = cutoff.Add(time.Hour)
 	}
 	until := w.Horizon(d.HourlyUntil)
-	dw := w.dayAt(day, cutoff.Unix(), until, coverageUntil(day, until), lim)
+	coverage := coverageUntil(day, until)
+	if first := earliest.Truncate(time.Hour); first.After(cutoff) {
+		cutoff = first
+	}
+	if !finish.IsZero() {
+		end := finish.Add(time.Hour - time.Nanosecond).Truncate(time.Hour)
+		if end.Before(until) {
+			until = end
+		}
+	}
+	dw := w.dayAt(day, cutoff.Unix(), until, coverage, lim)
 	dw.From = cutoff
 	return dw
 }
