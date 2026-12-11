@@ -2084,7 +2084,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 		case split:
 			kind, number = "Split", wi.SplitRounds+1
 		}
-		prompt = roundPrompt(p, wi, pr, d, checks, statuses, acting, kind, number)
+		prompt = roundPrompt(b, wi, pr, d, checks, statuses, acting, kind, number)
 		if wi.State == store.WorkBlocked {
 			prompt = heldRebasePrompt(wi, pr, d, b.BaseBranch, number)
 		}
@@ -2849,14 +2849,14 @@ const reviewResponse = "The reviewer reads the PR's commit messages, not your re
 	"so the reviewer reviews a new head.\n"
 
 // observedCI selects the latest result from the configured check publisher.
-func observedCI(c Check, head string, checks []github.CheckRun, statuses []github.Status) (string, string) {
+func observedCI(c Check, head string, checks []github.CheckRun, statuses []github.Status) (string, int64) {
 	if c.AppID == 0 {
 		for _, status := range statuses { // newest first
 			if status.Context == c.Name && status.SHA == head && strings.EqualFold(status.Creator, c.StatusCreator) {
-				return status.State, status.URL
+				return promptCIClass(status.State), 0
 			}
 		}
-		return "", ""
+		return "", 0
 	}
 	var latest *github.CheckRun
 	for i := range checks {
@@ -2866,26 +2866,44 @@ func observedCI(c Check, head string, checks []github.CheckRun, statuses []githu
 		}
 	}
 	if latest == nil {
-		return "", ""
+		return "", 0
 	}
 	if latest.Conclusion == "" {
-		return latest.Status, latest.URL
+		return promptCIClass(latest.Status), latest.ID
 	}
-	return latest.Conclusion, latest.URL
+	return promptCIClass(latest.Conclusion), latest.ID
+}
+
+func promptCIClass(value string) string {
+	switch value {
+	case "success", "failure", "error", "pending", "queued", "in_progress", "cancelled", "neutral", "skipped", "timed_out", "action_required", "stale", "startup_failure", "waiting", "requested":
+		return value
+	default:
+		return "unknown"
+	}
 }
 
 // roundPrompt asks for a revision: what requested changes, and the PR's
 // unresolved review threads from trusted authors.
-func roundPrompt(p *ReviewPolicy, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, acting []*candidate, kind string, number int) string {
+func roundPrompt(b *Binding, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, acting []*candidate, kind string, number int) string {
+	p := &b.Review
 	var s strings.Builder
 	fmt.Fprintf(&s, "%s round %d for %s. Pull request #%d (%s) at %s on %s needs changes. "+
 		"Address the feedback below, push the fixes to %s, and say what you changed or why you did not.\n",
 		kind, number, wi.IssueKey, pr.Number, pr.URL, d.HeadSHA, wi.Branch, wi.Branch)
 	for _, c := range p.RequiredChecks {
-		result, link := observedCI(c, d.HeadSHA, checks, statuses)
+		if wi.State == store.WorkBlocked {
+			fmt.Fprintf(&s, "CI was not checked for %s on %s during held-conflict repair.\n", c.Name, d.HeadSHA)
+			continue
+		}
+		result, id := observedCI(c, d.HeadSHA, checks, statuses)
 		if result == "" {
 			fmt.Fprintf(&s, "No recorded CI result for %s on %s. Cite this gap if needed.\n", c.Name, d.HeadSHA)
 			continue
+		}
+		link := fmt.Sprintf("https://github.com/%s/commit/%s/checks", b.repo(), d.HeadSHA)
+		if id > 0 {
+			link = fmt.Sprintf("https://github.com/%s/runs/%d", b.repo(), id)
 		}
 		fmt.Fprintf(&s, "Workflow result on %s: %s %s %q. Individual target results require separate evidence.\n", d.HeadSHA, c.Name, result, link)
 	}
@@ -3233,6 +3251,8 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 	}
 	limited := wi.ReviewRounds >= b.Review.roundCap(wi)
 	held := b.Review.held(d.Labels) != ""
+	var checks []github.CheckRun
+	var statuses []github.Status
 	var feedback string
 	var ciFailure bool
 	// ciFailure also classifies the removal at the review cap.
@@ -3244,15 +3264,30 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		}
 		// The human-gate marker belongs to the PR-head check. The reviewer's
 		// synthetic-commit check has only a generic failure summary.
-		if b.Review.ReviewerCheck != nil {
+		needChecks := b.Review.ReviewerCheck != nil
+		needStatuses := false
+		for _, c := range b.Review.RequiredChecks {
+			needChecks = needChecks || c.AppID != 0
+			needStatuses = needStatuses || c.AppID == 0
+		}
+		if needChecks {
 			if err := e.beginEjectionRead(ctx, pr, "head-checks", d.HeadSHA); err != nil {
 				return err
 			}
-			checks, err := e.gh.CheckRuns(ctx, b.repo(), d.HeadSHA)
+			checks, err = e.gh.CheckRuns(ctx, b.repo(), d.HeadSHA)
 			if err != nil {
 				return err
 			}
 			held = reviewerHold(&b.Review, d.HeadSHA, checks)
+		}
+		if !held && needStatuses {
+			if err := e.beginEjectionRead(ctx, pr, "head-statuses", d.HeadSHA); err != nil {
+				return err
+			}
+			statuses, err = e.gh.Statuses(ctx, b.repo(), d.HeadSHA)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	// Evidence reads may take time. Refresh both the issue and PR stops
@@ -3324,7 +3359,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		action = queueActionHeld
 	case rebuild && rebaseLeft:
 		action = queueActionRebaseRound
-		prompt = roundPrompt(&b.Review, wi, pr, latest, nil, nil,
+		prompt = roundPrompt(b, wi, pr, latest, checks, statuses,
 			[]*candidate{{text: feedback + "\n" + rebuildFeedback(b.BaseBranch, wi.Branch, removal.reason(), pr.EnqueuedHeadSHA) + "\n"}},
 			"Rebase", wi.RebaseRounds+1)
 	case rebuild:
@@ -3335,7 +3370,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		if latest.Mergeable == "CONFLICTING" {
 			feedback += "\n" + conflictFeedback(b.BaseBranch) + "\n"
 		}
-		prompt = roundPrompt(&b.Review, wi, pr, latest, nil, nil, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
+		prompt = roundPrompt(b, wi, pr, latest, checks, statuses, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
 	}
 	// An infrastructure removal past the re-queue cap raises the alert too.
 	alert := action == queueActionCapped || action == queueActionRoundLimit ||
