@@ -5315,6 +5315,7 @@ def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
     assert "Default to the factory-run MCP tools" not in control["systemPrompt"]
     assert trial_tools["factory-run"] == ["find_tools", "run", "call"]
     assert "Default to the factory-run MCP tools" in trial["systemPrompt"]
+    assert "Use `call(tool, args)` only when `run` fails" in trial["systemPrompt"]
 
 
 def test_factory_run_validation_fails_closed() -> None:

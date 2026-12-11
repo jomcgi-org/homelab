@@ -259,21 +259,34 @@ func formatStubs(policy *CallerPolicy, matches []MatchedTool) string {
 const playwrightWorkedExample = `// Worked example: web research driving playwright browser tabs + extract + decide
 // (return only the collated summary via print):
 /*
-const urls = ["https://example.com/a", "https://example.com/b"];
-const summaries = [];
-for (const url of urls) {
-  await codemode.browser_tabs({ action: "new" });
-  await codemode.browser_navigate({ url });
-  const snap = await codemode.browser_snapshot({});
-  const fields = await extract(JSON.stringify(snap), ["title", "key_facts", "date"]);
-  summaries.push({ url, ...fields });
+const query = "Playwright browser contexts";
+const searchURL = "https://www.google.com/search?q=" + encodeURIComponent(query);
+await codemode.browser_navigate({ url: searchURL });
+const search = await codemode.browser_snapshot({});
+const candidates = await extract(search, {
+  links: { type: "text", instructions: "List up to five relevant result titles and their full public HTTPS URLs, one per line." }
+});
+const links = (candidates.answers.links.value || "").split("\n").slice(0, 5);
+const pages = [];
+try {
+  for (const link of links) {
+    const url = link.match(/https:\/\/[^\s]+/)?.[0];
+    if (!url || !JSON.stringify(search).includes(url)) continue;
+    const pick = await decide({ query, link }, ["Does this result address the query?"]);
+    if (Object.values(pick.answers)[0]?.value !== true) continue;
+    // Navigation and snapshots use the active tab. Capture each before switching.
+    await codemode.browser_tabs({ action: "new" });
+    await codemode.browser_navigate({ url });
+    const snapshot = await codemode.browser_snapshot({});
+    pages.push({ url, snapshot });
+  }
+  const summaries = await Promise.all(pages.map(async ({ url, snapshot }) => ({
+    url, facts: (await extract(snapshot, ["key_facts"])).answers.key_facts.value
+  })));
+  print(JSON.stringify(summaries));
+} finally {
+  await codemode.browser_close({});
 }
-await codemode.browser_close({});
-const verdict = await decide(
-  { summaries },
-  ["Do the sources agree?", "Is more research needed?"],
-);
-print(JSON.stringify({ summaries, verdict }));
 */
 `
 
