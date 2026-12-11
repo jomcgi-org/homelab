@@ -238,7 +238,10 @@ func TestOutboxReaderColumns(t *testing.T) {
 		if _, err := reader.Exec(`SELECT payload FROM outbox`); !errors.As(err, &state) || state.SQLState() != "42501" {
 			t.Errorf("%s payload read: %v", role, err)
 		}
-		rows, err := reader.Query(`SELECT id, unavailable_since, last_error FROM outbox
+		if _, err := reader.Exec(`SELECT last_error FROM outbox`); !errors.As(err, &state) || state.SQLState() != "42501" {
+			t.Errorf("%s last_error read: %v", role, err)
+		}
+		rows, err := reader.Query(`SELECT id, unavailable_since FROM outbox
  WHERE unavailable_since IS NOT NULL AND delivered_at IS NULL AND abandoned_at IS NULL
  ORDER BY unavailable_since LIMIT 20`)
 		if err != nil {
