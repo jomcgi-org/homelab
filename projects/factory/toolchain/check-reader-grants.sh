@@ -23,5 +23,5 @@ export TEST_SRCDIR="$work" LD_LIBRARY_PATH="$runtime/usr/lib:$runtime/lib"
 } >"$work/grants.mod"
 cp go.sum "$work/grants.sum"
 GOTOOLCHAIN=local GOPROXY=direct CGO_ENABLED=0 "$runtime/usr/lib/go/bin/go" test \
-	-modfile="$work/grants.mod" -count=1 -run '^TestPlannerConversationReaderGrants$' \
+	-modfile="$work/grants.mod" -count=1 -run '^Test(PlannerConversationReaderGrants|OutboxReaderColumns)$' \
 	./projects/factory/connector/migrations

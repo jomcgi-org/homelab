@@ -25,7 +25,7 @@ test "$1" = test
 grep -Fxq 'require github.com/lib/pq v1.2.3' "${2#-modfile=}"
 test "$3" = -count=1
 test "$4" = -run
-test "$5" = '^TestPlannerConversationReaderGrants$'
+test "$5" = '^Test(PlannerConversationReaderGrants|OutboxReaderColumns)$'
 test "$6" = ./projects/factory/connector/migrations
 touch invoked
 exit "$TEST_GO_STATUS"

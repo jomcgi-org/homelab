@@ -413,10 +413,13 @@ func TestFactorySchemaOutboxReaderColumns(t *testing.T) {
 			for _, col := range out.Columns {
 				columns[col.Name] = true
 			}
-			for _, name := range []string{"id", "unavailable_since", "last_error", "delivered_at", "abandoned_at"} {
+			for _, name := range []string{"id", "unavailable_since", "delivered_at", "abandoned_at"} {
 				if !columns[name] {
 					t.Errorf("missing outbox column %q", name)
 				}
+			}
+			if columns["last_error"] {
+				t.Error("schema lists outbox.last_error")
 			}
 			if columns["payload"] {
 				t.Error("schema lists outbox.payload")
