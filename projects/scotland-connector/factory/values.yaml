@@ -15,6 +15,9 @@ config:
   roadworksKey: roadworks/latest.json
   hikesManifestBucket: factory-public
   hikesManifestKey: hikes/latest.json
+  # The connector reads the DoBIH hill index that hikes/latest.json names
+  # (HOME-1113), for the plan and check hill_class and hill_name filters.
+  hillsEnabled: true
   # UKV walk-start samples (HOME-1118), which the Hikes ukv job publishes
   # through the factory-public mirror. Only the factory copy reads them; the
   # retired hub copy keeps deploy/values.yaml off. Rollback is this flag.
