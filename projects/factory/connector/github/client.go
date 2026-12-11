@@ -768,20 +768,25 @@ type commitStatus struct {
 
 // StatusFrom reads newest first until the requested creator and context match.
 func (c *Client) StatusFrom(ctx context.Context, repo, sha, name, creator string, retryForbidden bool, before func(int) error) (string, error) {
+	status, err := c.StatusDetailFrom(ctx, repo, sha, name, creator, retryForbidden, before)
+	return status.State, err
+}
+
+func (c *Client) StatusDetailFrom(ctx context.Context, repo, sha, name, creator string, retryForbidden bool, before func(int) error) (Status, error) {
 	for page := 1; ; page++ {
 		var out []commitStatus
 		path := fmt.Sprintf("%s/commits/%s/statuses?per_page=100&page=%d", repoPath(repo), url.PathEscape(sha), page)
 		err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: func() error { return before(page) }, retryForbidden: retryForbidden})
 		if err != nil {
-			return "", err
+			return Status{}, err
 		}
 		for _, s := range out {
 			if s.Context == name && strings.EqualFold(s.Creator.Login, creator) {
-				return s.State, nil
+				return Status{Context: s.Context, State: s.State, Creator: s.Creator.Login, SHA: sha, URL: s.TargetURL}, nil
 			}
 		}
 		if len(out) < 100 {
-			return "", nil
+			return Status{}, nil
 		}
 	}
 }

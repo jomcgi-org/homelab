@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/factory/connector/buildbuddy"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
@@ -122,7 +123,7 @@ func TestRoundPromptHeadCI(t *testing.T) {
 		if head != "" {
 			statuses = []github.Status{{Context: "pr-checks", SHA: head, Creator: "ci", State: "success", URL: "https://ci.example/run/1"}}
 		}
-		got := roundPrompt(&Binding{Review: p}, &store.WorkItem{}, &store.PullRequest{}, &d, nil, statuses, nil, "Review", 1)
+		got := roundPrompt(nil, &Binding{Review: p}, &store.WorkItem{}, &store.PullRequest{}, &d, nil, statuses, nil, "Review", 1)
 		want := "No recorded CI result for pr-checks on abc"
 		if head == "abc" {
 			want = "Workflow result on abc: pr-checks success"
@@ -144,8 +145,26 @@ func TestRepairPromptSelectsTrustedCheckRun(t *testing.T) {
 	stale.ID, stale.HeadSHA = 10, "old"
 	foreign.ID, foreign.AppID = 11, 8
 	older.ID, older.Conclusion = 5, "success"
-	got := roundPrompt(&b, &store.WorkItem{}, &store.PullRequest{}, &d, []github.CheckRun{run, stale, foreign, older}, nil, nil, "Review", 1)
+	got := roundPrompt(nil, &b, &store.WorkItem{}, &store.PullRequest{}, &d, []github.CheckRun{run, stale, foreign, older}, nil, nil, "Review", 1)
 	if !strings.Contains(got, "build unknown") || !strings.Contains(got, "https://github.com/example/repo/runs/7") || strings.Contains(got, "untrusted") {
 		t.Fatal(got)
+	}
+}
+
+func TestRepairPromptBuildBuddyRunLink(t *testing.T) {
+	const prefix = "https://ci.example/invocation/"
+	const link = prefix + "0e6dd11c-9ec9-4642-b65c-591c3788d4fc"
+	logs := &buildbuddy.Client{InvocationPrefix: prefix}
+	check := Check{Name: "pr-checks", StatusCreator: "buildbot"}
+	for _, candidate := range []string{link, link + "?untrusted", "https://foreign.example/run"} {
+		status := github.Status{Context: check.Name, Creator: check.StatusCreator, SHA: "abc", State: "success", URL: candidate}
+		_, got := observedCI(logs, "example/repo", check, "abc", nil, []github.Status{status})
+		want := "https://github.com/example/repo/commit/abc/checks"
+		if candidate == link {
+			want = link
+		}
+		if got != want {
+			t.Errorf("link for %q = %q, want %q", candidate, got, want)
+		}
 	}
 }

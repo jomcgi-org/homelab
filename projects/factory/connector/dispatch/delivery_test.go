@@ -6108,16 +6108,21 @@ func (g *fakeGitHub) ListCheckRunsWithJournal(ctx context.Context, repo, sha str
 }
 
 func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator string, _ bool, before func(int) error) (string, error) {
+	status, err := g.StatusDetailFrom(ctx, repo, sha, name, creator, false, before)
+	return status.State, err
+}
+
+func (g *fakeGitHub) StatusDetailFrom(ctx context.Context, repo, sha, name, creator string, _ bool, before func(int) error) (github.Status, error) {
 	if err := before(1); err != nil {
-		return "", err
+		return github.Status{}, err
 	}
 	sts, err := g.Statuses(ctx, repo, sha)
 	for _, s := range sts {
 		if s.Context == name && strings.EqualFold(s.Creator, creator) {
-			return s.State, err
+			return s, err
 		}
 	}
-	return "", err
+	return github.Status{}, err
 }
 
 func TestEmptyCIFailuresStillPointAtCILog(t *testing.T) {
