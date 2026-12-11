@@ -390,6 +390,28 @@ export function MetricsPage({
       <div className="measures">
         <DashboardChart
           formatValue={formatShort}
+          title="Tokens per shipped issue"
+          category="Issue"
+          unit="tokens"
+          points={story.charts.tokensPerShippedIssue ?? []}
+        />
+        <DashboardChart
+          formatValue={formatShort}
+          formatLabel={axisLabel}
+          title="Weekly cache hit rate"
+          category="Week"
+          unit="%"
+          points={story.charts.weeklyCacheHitRate ?? []}
+        />
+        <DashboardChart
+          formatValue={formatShort}
+          title="Token usage by model"
+          category="Model"
+          unit="tokens"
+          points={story.charts.tokensByModel ?? []}
+        />
+        <DashboardChart
+          formatValue={formatShort}
           formatLabel={axisLabel}
           title="Merged per week"
           headline={weekSentence(story.charts.shippedPerWeek, now)}

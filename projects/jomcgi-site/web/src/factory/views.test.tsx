@@ -1441,3 +1441,34 @@ it("names a square in a card beside it, outside the tab order", async () => {
   // The card holds no control: the square is the link.
   expect(document.querySelector(".floor-card a")).toBeNull();
 });
+
+it("shows model token counts in a table and missing usage as empty", async () => {
+  const snapshot = await fixtureSnapshot();
+  const story = snapshot.story!;
+  render(
+    <Pages
+      snapshot={{
+        ...snapshot,
+        story: {
+          ...story,
+          charts: {
+            ...story.charts,
+            tokensByModel: [{ label: "Model A", value: 120 }],
+          },
+        },
+      }}
+      path="/factory/metrics"
+    />,
+  );
+  const table = screen.getByRole("table", {
+    name: "Token usage by model, tokens",
+  });
+  expect(within(table).getByRole("row", { name: "Model A 120" })).toBeDefined();
+  for (const name of ["Tokens per shipped issue", "Weekly cache hit rate"]) {
+    expect(
+      within(screen.getByRole("figure", { name })).getByText(
+        "No measurements yet.",
+      ),
+    ).toBeDefined();
+  }
+});

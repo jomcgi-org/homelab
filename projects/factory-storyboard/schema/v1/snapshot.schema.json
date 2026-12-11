@@ -62,7 +62,7 @@
           "type": "number"
         },
         "unit": {
-          "enum": ["issues", "goals", "hours", "rounds", "%"]
+          "enum": ["issues", "goals", "hours", "rounds", "%", "tokens"]
         }
       },
       "required": ["label", "value", "unit"],
@@ -329,6 +329,24 @@
               }
             },
             "reviewRounds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/point"
+              }
+            },
+            "tokensPerShippedIssue": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/point"
+              }
+            },
+            "weeklyCacheHitRate": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ratePoint"
+              }
+            },
+            "tokensByModel": {
               "type": "array",
               "items": {
                 "$ref": "#/definitions/point"
