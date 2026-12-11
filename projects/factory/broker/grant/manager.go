@@ -351,6 +351,11 @@ func (m *Manager) Check(ctx context.Context) {
 	case err != nil:
 		outcome = "error"
 	}
+	var plan string
+	if g, err := m.store.LoadGrant(m.opts.Grant); err == nil {
+		plan, _ = codexchatgpt.PlanType(g.TokenBundle.AccessToken)
+	}
+	m.opts.Metrics.SetGrantPlan(m.opts.Grant, plan)
 	m.opts.Metrics.RefreshOutcomes.WithLabelValues(m.opts.Grant, outcome).Inc()
 }
 
@@ -473,7 +478,13 @@ func (m *Manager) loginStatus(w http.ResponseWriter, r *http.Request) {
 	login := m.login
 	m.mu.Unlock()
 	resp := map[string]any{"grant": m.opts.Grant, "login": login.state, "detail": login.detail, "grant_state": "missing"}
-	switch g, err := m.store.LoadGrant(m.opts.Grant); {
+	g, err := m.store.LoadGrant(m.opts.Grant)
+	if err == nil {
+		if plan, ok := codexchatgpt.PlanType(g.TokenBundle.AccessToken); ok {
+			resp["plan_type"] = plan
+		}
+	}
+	switch {
 	case err != nil:
 		resp["grant_state"] = "error"
 	case m.broker.NeedsLogin(m.opts.Grant):

@@ -24,6 +24,7 @@ func ParseQuotaHeaders(h http.Header, statusCode int, now time.Time) (quota.Obse
 		status = "rejected"
 	}
 	obs := quota.Observation{
+		PlanType:    strings.TrimSpace(h.Get("x-codex-plan-type")),
 		Provider:    "codex",
 		ObservedAt:  now.UTC().Format(time.RFC3339),
 		Status:      status,

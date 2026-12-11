@@ -38,6 +38,7 @@ type Window struct {
 
 // Observation is the JSON contract accepted from an egress proxy.
 type Observation struct {
+	PlanType      string   `json:"plan_type,omitempty"`
 	Provider      string   `json:"provider"`
 	ObservedAt    string   `json:"observed_at"`
 	Status        string   `json:"status"`

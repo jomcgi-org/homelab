@@ -14,6 +14,13 @@ import (
 
 // AccountID returns the ChatGPT account ID claim from a Codex access token.
 func AccountID(token string) (string, bool) {
+	return authClaim(token, "chatgpt_account_id")
+}
+
+// PlanType reads the reported plan for display.
+func PlanType(token string) (string, bool) { return authClaim(token, "chatgpt_plan_type") }
+
+func authClaim(token, name string) (string, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return "", false
@@ -23,14 +30,16 @@ func AccountID(token string) (string, bool) {
 		return "", false
 	}
 	var claims struct {
-		Auth struct {
-			AccountID string `json:"chatgpt_account_id"`
-		} `json:"https://api.openai.com/auth"`
+		Auth map[string]json.RawMessage `json:"https://api.openai.com/auth"`
 	}
-	if json.Unmarshal(payload, &claims) != nil || claims.Auth.AccountID == "" {
+	if json.Unmarshal(payload, &claims) != nil {
 		return "", false
 	}
-	return claims.Auth.AccountID, true
+	var value string
+	if json.Unmarshal(claims.Auth[name], &value) != nil {
+		return "", false
+	}
+	return value, value != ""
 }
 
 type usageWindow struct {
@@ -44,6 +53,7 @@ type usageWindow struct {
 // observation for the "codex" provider.
 func DecodeUsage(body io.Reader, now time.Time) (quota.Observation, error) {
 	var payload struct {
+		PlanType  string `json:"plan_type"`
 		RateLimit *struct {
 			Allowed      *bool        `json:"allowed"`
 			LimitReached *bool        `json:"limit_reached"`
@@ -62,7 +72,7 @@ func DecodeUsage(body io.Reader, now time.Time) (quota.Observation, error) {
 	if limit == nil || limit.Allowed == nil || limit.LimitReached == nil {
 		return quota.Observation{}, errors.New("missing rate limit details")
 	}
-	obs := quota.Observation{Provider: "codex", ObservedAt: now.UTC().Format(time.RFC3339), Status: "allowed"}
+	obs := quota.Observation{PlanType: strings.TrimSpace(payload.PlanType), Provider: "codex", ObservedAt: now.UTC().Format(time.RFC3339), Status: "allowed"}
 	if *limit.LimitReached || !*limit.Allowed {
 		obs.Status = "rejected"
 	}
