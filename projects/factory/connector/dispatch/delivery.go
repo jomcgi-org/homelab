@@ -390,7 +390,7 @@ func (e *Engine) pollHeld(ctx context.Context, b *Binding, wi *store.WorkItem, p
 	}
 	conflictOnly := *d
 	conflictOnly.Threads = nil
-	_, err = e.applyReviewEvents(ctx, held, b, pr, &conflictOnly,
+	_, err = e.applyReviewEvents(ctx, held, b, pr, &conflictOnly, nil, nil,
 		[]candidate{{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)}})
 	if errors.Is(err, store.ErrNotReview) {
 		return nil // the hold changed meanwhile, or an Arbiter ruling is pending
@@ -1801,7 +1801,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	} else {
 		cands = reviewCandidates(wi, b, pr, d, checks, statuses)
 	}
-	return e.applyReviewEvents(ctx, wi, b, pr, d, cands)
+	return e.applyReviewEvents(ctx, wi, b, pr, d, checks, statuses, cands)
 }
 
 func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) []candidate {
@@ -1930,7 +1930,7 @@ func (e *Engine) previewPassed(ctx context.Context, repo, sha string, prID int64
 	return found, nil
 }
 
-func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, cands []candidate) (bool, error) {
+func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, cands []candidate) (bool, error) {
 	p := &b.Review
 	ids := make([]string, 0, len(cands))
 	for _, c := range cands {
@@ -2084,7 +2084,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 		case split:
 			kind, number = "Split", wi.SplitRounds+1
 		}
-		prompt = roundPrompt(p, wi, pr, d, acting, kind, number)
+		prompt = roundPrompt(p, wi, pr, d, checks, statuses, acting, kind, number)
 		if wi.State == store.WorkBlocked {
 			prompt = heldRebasePrompt(wi, pr, d, b.BaseBranch, number)
 		}
@@ -2848,13 +2848,47 @@ const reviewResponse = "The reviewer reads the PR's commit messages, not your re
 	"Only if you can show every finding is wrong and no fix is needed, record the responses in an empty commit (`git commit --allow-empty`) and push it, " +
 	"so the reviewer reviews a new head.\n"
 
+// observedCI selects the latest result from the configured check publisher.
+func observedCI(c Check, head string, checks []github.CheckRun, statuses []github.Status) (string, string) {
+	if c.AppID == 0 {
+		for _, status := range statuses { // newest first
+			if status.Context == c.Name && status.SHA == head && strings.EqualFold(status.Creator, c.StatusCreator) {
+				return status.State, status.URL
+			}
+		}
+		return "", ""
+	}
+	var latest *github.CheckRun
+	for i := range checks {
+		r := &checks[i]
+		if r.Name == c.Name && r.AppID == c.AppID && r.HeadSHA == head && (latest == nil || r.ID > latest.ID) {
+			latest = r
+		}
+	}
+	if latest == nil {
+		return "", ""
+	}
+	if latest.Conclusion == "" {
+		return latest.Status, latest.URL
+	}
+	return latest.Conclusion, latest.URL
+}
+
 // roundPrompt asks for a revision: what requested changes, and the PR's
 // unresolved review threads from trusted authors.
-func roundPrompt(p *ReviewPolicy, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, acting []*candidate, kind string, number int) string {
+func roundPrompt(p *ReviewPolicy, wi *store.WorkItem, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, acting []*candidate, kind string, number int) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "%s round %d for %s. Pull request #%d (%s) at %s on %s needs changes. "+
 		"Address the feedback below, push the fixes to %s, and say what you changed or why you did not.\n",
 		kind, number, wi.IssueKey, pr.Number, pr.URL, d.HeadSHA, wi.Branch, wi.Branch)
+	for _, c := range p.RequiredChecks {
+		result, link := observedCI(c, d.HeadSHA, checks, statuses)
+		if result == "" {
+			fmt.Fprintf(&s, "No recorded CI result for %s on %s. Cite this gap if needed.\n", c.Name, d.HeadSHA)
+			continue
+		}
+		fmt.Fprintf(&s, "Workflow result on %s: %s %s %q. Individual target results require separate evidence.\n", d.HeadSHA, c.Name, result, link)
+	}
 	if kind == "Split" {
 		s.WriteString("\nThe PR is over the reviewer's size budget, so the reviewer read none of it. Reduce it to one " +
 			"coherent part of the change within the budget, and name the parts you removed in the commit message.\n")
@@ -3290,7 +3324,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		action = queueActionHeld
 	case rebuild && rebaseLeft:
 		action = queueActionRebaseRound
-		prompt = roundPrompt(&b.Review, wi, pr, latest,
+		prompt = roundPrompt(&b.Review, wi, pr, latest, nil, nil,
 			[]*candidate{{text: feedback + "\n" + rebuildFeedback(b.BaseBranch, wi.Branch, removal.reason(), pr.EnqueuedHeadSHA) + "\n"}},
 			"Rebase", wi.RebaseRounds+1)
 	case rebuild:
@@ -3301,7 +3335,7 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 		if latest.Mergeable == "CONFLICTING" {
 			feedback += "\n" + conflictFeedback(b.BaseBranch) + "\n"
 		}
-		prompt = roundPrompt(&b.Review, wi, pr, latest, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
+		prompt = roundPrompt(&b.Review, wi, pr, latest, nil, nil, []*candidate{{text: feedback}}, "Review", wi.ReviewRounds+1)
 	}
 	// An infrastructure removal past the re-queue cap raises the alert too.
 	alert := action == queueActionCapped || action == queueActionRoundLimit ||
