@@ -3311,7 +3311,7 @@ func restartAfterPass(t *testing.T, h *harness, change func()) (*Engine, context
 	return h.start()
 }
 
-func TestRestartRecoveryBacksOffUnreadableHistory(t *testing.T) {
+func TestRestartRecoveryRetriesUnreadableHistoryEveryPoll(t *testing.T) {
 	h := newPR7Harness(t)
 	h.startupRecovery = true
 	now := time.Now()
@@ -3319,28 +3319,21 @@ func TestRestartRecoveryBacksOffUnreadableHistory(t *testing.T) {
 	e, ctx, _ := h.start()
 	reader := &historyProbe{GitHub: e.gh, failed: true}
 	e.gh = reader
-	start := now
-	for _, poll := range []struct {
-		offset time.Duration
-		reads  int
-	}{
-		{0, 1},
-		{time.Second, 2},
-		{time.Minute, 2},
-		{time.Minute + time.Second, 3},
-		{3 * time.Minute, 3},
-		{3*time.Minute + time.Second, 4},
-	} {
-		now = start.Add(poll.offset)
+	for poll := 1; poll <= 4; poll++ {
+		now = now.Add(time.Second)
 		e.Tick(ctx)
-		if got := reader.calls; got != poll.reads {
-			t.Fatalf("at %v: got %d history reads, want %d", poll.offset, got, poll.reads)
+		if got := reader.calls; got != poll {
+			t.Fatalf("after poll %d: got %d history reads, want %d", poll, got, poll)
 		}
 		failIf(t, e.recoveryOf(&e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA}) != recoveryPending, "unreadable history cleared recovery")
 		failIf(t, h.taskOn(7, shaA, 1) != "" || len(h.gh.enqueues()) != 0, "pending recovery started review or enqueue")
 		check := h.gh.check(shaA)
 		failIf(t, check != nil && check.Conclusion == ConclusionSuccess, "pending recovery passed")
 	}
+	reader.failed = false
+	now = now.Add(time.Second)
+	e.Tick(ctx)
+	failIf(t, e.recoveryOf(&e.cfg.Bindings[0], github.PullRequest{Number: 7, HeadSHA: shaA}) != recoveryClear, "readable history did not clear recovery on the next poll")
 }
 
 func TestRestartRecoversContextWithoutAHold(t *testing.T) {
