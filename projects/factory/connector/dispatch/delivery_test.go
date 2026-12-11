@@ -6724,6 +6724,13 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			} else {
 				logs.failures = buildbuddy.Parse(line)
 				v.failStatus(head, ciPrefix+invocation)
+				before := len(v.events())
+				logs.err = errors.New("temporary log read failure")
+				v.poll()
+				if len(v.events()) != before || len(v.rounds()) != 1 {
+					t.Fatalf("inconclusive read consumed the event: %v", v.events())
+				}
+				logs.err = nil
 			}
 			v.poll()
 			events := v.events()
