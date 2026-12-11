@@ -28,6 +28,7 @@ go_test(
     ],
     data = [
         ":sql",
+        "//projects/home-cluster/platform/grafana/resources:runbooks/FactoryItsaplanOutage.json",
         "@postgres_test//:postgres",
     ],
     deps = [
