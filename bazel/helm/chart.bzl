@@ -4,7 +4,7 @@ load("//bazel/helm:images.bzl", "helm_images_values")
 load("//bazel/helm:push.bzl", "helm_package", "helm_push")
 load("//bazel/helm:test.bzl", "helm_lint_test")
 
-def helm_chart(name, publish = False, repository = "oci://ghcr.io/jomcgi/homelab/charts", source_url = "https://github.com/jomcgi/homelab", visibility = None, lint = True, images = None):
+def helm_chart(name, publish = False, repository = "oci://ghcr.io/jomcgi/homelab/charts", source_url = "https://github.com/jomcgi/homelab", visibility = None, lint = True, images = None, homelab_values = None):
     """Declares a Helm chart directory with optional lint testing and OCI publishing.
 
     This macro replaces chart_files() and adds support for packaging charts as
@@ -17,6 +17,7 @@ def helm_chart(name, publish = False, repository = "oci://ghcr.io/jomcgi/homelab
         source_url: Base GitHub repository URL for chart deep linking (default: github.com/jomcgi/homelab)
         visibility: Visibility for the filegroup target
         lint: If True, create a helm lint test (default: True)
+        homelab_values: Optional values file to bundle as values-homelab.yaml.
         images: Optional dict mapping Helm values path strings to image labels.
                 Each label must expose an OciImageInfo provider (produced automatically
                 by go_image, apko_image, and py3_image as the "{name}.info" target).
@@ -63,6 +64,7 @@ def helm_chart(name, publish = False, repository = "oci://ghcr.io/jomcgi/homelab
             name = name + ".package",
             srcs = native.glob(["**/*"]),
             url = source_url + "/tree/main/" + native.package_name(),
+            homelab_values = homelab_values,
             values_overlay = images_values_target,
         )
 

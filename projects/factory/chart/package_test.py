@@ -76,12 +76,8 @@ def test_readme_model_choice_matches_homelab_roles() -> None:
     deployment = yaml.safe_load(_DEPLOY.read_text())
     agents = deployment["agents"]
     planner = agents["planner"]
-    source = "projects/factory/chart/values-homelab.yaml"
-    lines = (
-        Path(os.environ.get("HOMELAB_VALUES", _CHART / "values-homelab.yaml"))
-        .read_text()
-        .splitlines()
-    )
+    source = "projects/factory/deploy/values.yaml"
+    lines = _DEPLOY.read_text().splitlines()
 
     def linked_settings(label: str):
         link = re.escape(f"[{label}]({source}#L")

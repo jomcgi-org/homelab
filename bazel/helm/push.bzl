@@ -40,6 +40,10 @@ def _helm_package_impl(ctx):
 
     values_overlay_merge = ""
     extra_inputs = list(ctx.files.srcs)
+    bundle_values = ""
+    if ctx.file.homelab_values:
+        extra_inputs.append(ctx.file.homelab_values)
+        bundle_values = 'cp "$1" "$WORK_DIR/values-homelab.yaml"'
     if ctx.file.values_overlay:
         values_overlay_merge = (
             "\"{yq}\" eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' " +
@@ -52,6 +56,7 @@ def _helm_package_impl(ctx):
         extra_inputs.append(ctx.file.values_overlay)
 
     ctx.actions.run_shell(
+        arguments = [ctx.file.homelab_values.path] if ctx.file.homelab_values else [],
         outputs = [output],
         inputs = extra_inputs,
         tools = [ctx.executable._helm] + ([ctx.executable._yq] if ctx.file.values_overlay else []),
@@ -67,6 +72,7 @@ BUILD.bazel
 *.bzl
 .git/
 HELMIGNORE
+{bundle_values}
 {url_patch}
 {values_overlay_merge}
 "{helm}" package "$WORK_DIR" --destination "{out_dir}"
@@ -79,6 +85,7 @@ rm -rf "$WORK_DIR"
             chart_dir = chart_dir,
             out_dir = output.dirname,
             output = output.path,
+            bundle_values = bundle_values,
             url_patch = url_patch,
             values_overlay_merge = values_overlay_merge,
         ),
@@ -100,6 +107,7 @@ helm_package = rule(
             doc = "URL to inject into Chart.yaml org.opencontainers.image.url annotation. " +
                   "Used by GHCR to deep-link to the chart's source directory.",
         ),
+        "homelab_values": attr.label(allow_single_file = True),
         "values_overlay": attr.label(
             allow_single_file = True,
             doc = "Optional generated values file to deep-merge into the chart's " +

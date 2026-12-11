@@ -49,11 +49,9 @@ py_test(
     deps = ["@pip//pytest"],
 )
 
-# helm_chart's glob includes values-homelab.yaml as an optional values file.
-# package_test checks it matches deploy/values.yaml until the Application
-# switches to bundled values after a compatible release has published.
 helm_chart(
     name = "chart",
+    homelab_values = "//projects/factory/deploy:deploy_values",
     images = {
         "broker.image": "//projects/factory/broker/image:image.info",
         "codexTrial.image": "//projects/factory/codex-code-mode:image.info",
@@ -104,7 +102,6 @@ py_test(
     args = ["$(rootpath package_test.py)"],
     data = [
         "testdata/activation.rendered.txt",
-        "values-homelab.yaml",
         ":chart",
         ":chart.package",
         "//:README.md",
@@ -116,7 +113,6 @@ py_test(
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HOMELAB_VALUES": "$(rootpath values-homelab.yaml)",
         "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },

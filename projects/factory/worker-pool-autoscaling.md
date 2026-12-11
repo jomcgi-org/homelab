@@ -218,7 +218,7 @@ before the 11-22 fix. The pool leaves 5 only after 30 min with no actor.
 4. Enable the reviewer pool, after the chart and connector image that
    publish `pending` at 0 are live (chart 0.126.4): `autoscaling: {enabled:
    true, minReplicas: 3, spare: 2, maxReplicas: 5}` under `agents.reviewer` in
-   `deploy/values.yaml` (and its `values-homelab.yaml` mirror), an
+   `deploy/values.yaml`, an
    `ignoreDifferences` entry for `homelab-reviewer` in `application.yaml`. The
    pool starts at 5. After the 30 min window the
    HPA removes 2 workers, one per 5 min, and the deletion cost keeps the
@@ -311,8 +311,7 @@ arm on the destination. Every open source block must have an
 open destination block of the same class and reason. The connector checks the selected arm before
 creating each work item on the new binding. Other bindings continue dispatch.
 
-In the homelab repository entry of deploy/values.yaml and its packaged
-values-homelab.yaml copy, set `pool: factory-agents` and
+In the homelab repository entry of `deploy/values.yaml`, set `pool: factory-agents` and
 `drainPools: [homelab-codex]` together. For a routing rollback, verify parity toward homelab-codex, keep the
 drain-capable chart pin and swap these values to `pool: homelab-codex` and
 `drainPools: [factory-agents]`. Keep the drain-capable pin and the retired pool's Agents while any session
