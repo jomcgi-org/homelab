@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 go_library(
     name = "personal-mcp",
@@ -17,4 +18,10 @@ go_test(
     srcs = ["personal_mcp_test.go"],
     embed = [":personal-mcp"],
     deps = ["//projects/factory/broker/actorjwt"],
+)
+
+py_test(
+    name = "readme_test",
+    srcs = ["readme_test.py"],
+    data = ["README.md"],
 )
