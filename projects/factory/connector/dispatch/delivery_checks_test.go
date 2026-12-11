@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
@@ -110,5 +111,24 @@ func TestReviewRetryHoldIsNotAHumanGate(t *testing.T) {
 	d.Reviews = []github.Review{{Author: "jomcgi", State: "CHANGES_REQUESTED", CommitSHA: "abc"}}
 	if got := currentReviewWait(&p, d, retry, nil); got != "review_failing" {
 		t.Fatalf("retry hold under requested changes wait = %q, want review_failing", got)
+	}
+}
+
+func TestRoundPromptHeadCI(t *testing.T) {
+	p := ReviewPolicy{RequiredChecks: []Check{{Name: "pr-checks", StatusCreator: "ci"}}}
+	d := github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: "abc"}}
+	for _, head := range []string{"abc", "stale", ""} {
+		var statuses []github.Status
+		if head != "" {
+			statuses = []github.Status{{Context: "pr-checks", SHA: head, Creator: "ci", State: "success", URL: "https://ci.example/run/1"}}
+		}
+		got := roundPrompt(&p, &store.WorkItem{}, &store.PullRequest{}, &d, nil, statuses, nil, "Review", 1)
+		want := "No recorded CI result for pr-checks on abc"
+		if head == "abc" {
+			want = "Workflow result on abc: pr-checks success"
+		}
+		if !strings.Contains(got, want) || strings.Contains(got, "https://ci.example/run/1") != (head == "abc") {
+			t.Errorf("observed head %q: %s", head, got)
+		}
 	}
 }
