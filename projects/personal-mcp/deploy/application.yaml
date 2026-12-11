@@ -16,7 +16,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: personal-mcp
-    targetRevision: 0.5.44
+    targetRevision: 0.5.46
     helm:
       releaseName: personal-mcp
   destination:
