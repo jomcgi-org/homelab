@@ -27,7 +27,7 @@ var usageT0 = time.Date(2026, 11, 16, 0, 14, 0, 0, time.UTC)
 
 // usageBody is a /wham/usage answer with one primary window.
 func usageBody(allowed bool, used int, reset time.Time) string {
-	return fmt.Sprintf(`{"rate_limit":{"allowed":%t,"limit_reached":%t,"primary_window":`+
+	return fmt.Sprintf(`{"plan_type":"team","rate_limit":{"allowed":%t,"limit_reached":%t,"primary_window":`+
 		`{"used_percent":%d,"limit_window_seconds":18000,"reset_at":%d,"reset_after_seconds":3600}}}`,
 		allowed, !allowed, used, reset.Unix())
 }
@@ -174,6 +174,9 @@ func TestUsageRefreshReadsWithoutReading(t *testing.T) {
 	f.backend.set(func(b *usageBackend) { b.body = usageBody(true, 40, usageT0.Add(5*time.Hour)) })
 	if got := f.refresher.check(context.Background()); got != "refreshed" {
 		t.Fatalf("outcome = %q", got)
+	}
+	if got := f.quota.GrantPlan(f.tokens.Grant(), "acct-1"); got != "team" {
+		t.Fatalf("usage plan = %q", got)
 	}
 	f.backend.mu.Lock()
 	header, path := f.backend.header, f.backend.path

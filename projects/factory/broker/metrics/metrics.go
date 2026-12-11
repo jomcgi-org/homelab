@@ -3,6 +3,8 @@
 package metrics
 
 import (
+	"sync"
+
 	"github.com/jomcgi/homelab/projects/factory/broker/toolmetrics"
 	shared "github.com/jomcgi/homelab/projects/shared/go/tokenbroker/metrics"
 	"github.com/prometheus/client_golang/prometheus"
@@ -26,6 +28,7 @@ type Metrics struct {
 	Refresh *shared.Metrics
 	// GrantState is 1 for the grant's current state and 0 otherwise.
 	GrantState *prometheus.GaugeVec
+	planMu     sync.Mutex
 	grantPlan  *prometheus.GaugeVec
 	// GrantExpiry is the access token expiry as Unix seconds.
 	GrantExpiry *prometheus.GaugeVec
@@ -119,6 +122,8 @@ func (m *Metrics) SetGrantPlan(grant, plan string) {
 	default:
 		plan = "unknown"
 	}
+	m.planMu.Lock()
+	defer m.planMu.Unlock()
 	m.grantPlan.DeletePartialMatch(prometheus.Labels{"grant": grant})
 	m.grantPlan.WithLabelValues(grant, plan).Set(1)
 }

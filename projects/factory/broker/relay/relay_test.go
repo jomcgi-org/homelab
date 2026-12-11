@@ -1549,6 +1549,8 @@ func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
 		t.Fatal("recorder never started the blocked write")
 	}
 	record(start.Add(2*time.Second), "warning")
+	q.recordAccount("current", quota.Observation{PlanType: "pro"}, final)
+	q.recordAccount("previous", quota.Observation{PlanType: "team"}, final.Add(time.Millisecond))
 	record(final, "allowed")
 	release()
 	deadline := time.Now().Add(5 * time.Second)
@@ -1559,14 +1561,49 @@ func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	checkStatus(QuotaStatus{ReceivedAt: final.Format(time.RFC3339Nano)})
-	if p.writes != 3 {
-		t.Fatalf("persistence attempts = %d, want seed, failure and latest only", p.writes)
+	if p.writes != 5 {
+		t.Fatalf("persistence attempts = %d, want seed, failure, two account plans and latest reading", p.writes)
 	}
 	reloaded, err := quota.NewPersistentStore(p)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if reloaded.GrantPlan(grant, "current") != "pro" || reloaded.GrantPlan(grant, "previous") != "team" {
+		t.Fatal("coalesced account plans did not survive reload")
+	}
 	if got := reloaded.GetGrantAt(grant, final); got.Status != "allowed" || !got.ReceivedAt.Equal(final) {
 		t.Fatalf("persisted reading = %+v", got)
+	}
+}
+
+type switchedAccountTokens struct{ grantOnly }
+
+func (*switchedAccountTokens) AccessToken(context.Context) (grant.Token, error) {
+	return grant.Token{AccessToken: "first", AccountID: "previous"}, nil
+}
+
+func (*switchedAccountTokens) RefreshRejected(context.Context, string) (grant.Token, error) {
+	return grant.Token{AccessToken: "second", AccountID: "acct-1"}, nil
+}
+
+func TestRetryRecordsPlanForReplacementAccount(t *testing.T) {
+	h := newHarness(t, false)
+	h.handler.Tokens = &switchedAccountTokens{grantOnly{"codex-primary"}}
+	h.backend.set(func(b *backend) {
+		b.respond = func(w http.ResponseWriter, r *http.Request) { w.Header().Set("x-codex-plan-type", "plus"); sse(w, nil) }
+	})
+	resp := h.post("/v1/responses", h.actorJWT())
+	if resp.StatusCode != http.StatusOK || h.backend.count() != 2 {
+		t.Fatal("expected successful retry")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for h.quota.GrantPlan("codex-primary", "acct-1") != "plus" {
+		if time.Now().After(deadline) {
+			t.Fatal("retry account plan missing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if h.quota.GrantPlan("codex-primary", "previous") != "" {
+		t.Fatal("plan recorded for rejected account")
 	}
 }

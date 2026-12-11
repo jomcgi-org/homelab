@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"sync"
 	"time"
@@ -127,16 +128,15 @@ type storedObservation struct {
 }
 
 type observedPlan struct {
-	Account    string
 	PlanType   string
 	ReceivedAt time.Time
 }
 
 type persistedState struct {
-	Plans        map[string]observedPlan      `json:"plans,omitempty"`
-	Version      int                          `json:"version"`
-	Observations map[string]storedObservation `json:"providers"`
-	Grants       map[string]storedObservation `json:"grants"`
+	Plans        map[string]map[string]observedPlan `json:"plans,omitempty"`
+	Version      int                                `json:"version"`
+	Observations map[string]storedObservation       `json:"providers"`
+	Grants       map[string]storedObservation       `json:"grants"`
 }
 
 // Store keeps only the latest observation for each provider, and separately
@@ -168,7 +168,7 @@ func KeepCommittedOnWriteFailure() StoreOption {
 
 func emptyState() persistedState {
 	return persistedState{
-		Version: persistenceVersion, Plans: make(map[string]observedPlan),
+		Version: persistenceVersion, Plans: make(map[string]map[string]observedPlan),
 		Observations: make(map[string]storedObservation),
 		Grants:       make(map[string]storedObservation),
 	}
@@ -227,8 +227,8 @@ func (s *Store) PutAccountGrant(grant, provider, account string, obs Observation
 func (s *Store) GrantPlan(grant, account string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	p := s.state.Plans[grant]
-	if !s.readable || account == "" || p.Account != account {
+	p := s.state.Plans[grant][account]
+	if !s.readable || account == "" {
 		return ""
 	}
 	return p.PlanType
@@ -257,9 +257,12 @@ func (s *Store) put(grant, provider, account string, obs Observation, receivedAt
 			}
 		}
 		if plan != "" && account != "" && grant != "" {
-			old := next.Plans[grant]
-			if !receivedAt.Before(old.ReceivedAt) && (old.Account != account || old.PlanType != plan || !old.ReceivedAt.Equal(receivedAt)) {
-				next.Plans[grant] = observedPlan{Account: account, PlanType: plan, ReceivedAt: receivedAt}
+			if next.Plans[grant] == nil {
+				next.Plans[grant] = make(map[string]observedPlan)
+			}
+			old := next.Plans[grant][account]
+			if !receivedAt.Before(old.ReceivedAt) && (old.PlanType != plan || !old.ReceivedAt.Equal(receivedAt)) {
+				next.Plans[grant][account] = observedPlan{PlanType: plan, ReceivedAt: receivedAt}
 				changed = true
 			}
 		}
@@ -358,7 +361,7 @@ func compareRecords(left, right storedObservation) int {
 func cloneState(state persistedState) persistedState {
 	cloned := emptyState()
 	for k, v := range state.Plans {
-		cloned.Plans[k] = v
+		cloned.Plans[k] = maps.Clone(v)
 	}
 	for provider, record := range state.Observations {
 		cloned.Observations[provider] = cloneRecord(record)
@@ -698,7 +701,7 @@ func SplitPlanMetadata(data []byte) ([]byte, []byte, error) {
 
 type planMetadata struct {
 	Snapshot [32]byte
-	Plans    map[string]observedPlan
+	Plans    map[string]map[string]observedPlan
 }
 
 // JoinPlanMetadata ignores stale metadata after an older broker writes state.json.
