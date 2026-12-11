@@ -120,7 +120,7 @@ func TestAccessServiceDateAndStartWindow(t *testing.T) {
 	tuesday := time.Date(2026, 10, 20, 8, 0, 0, 0, lightLondon)
 	for _, offset := range []int{-2, -1, 0} {
 		start := tuesday.AddDate(0, 0, offset)
-		a, from, by := accessFor(snapshot, &w, start, start.Add(3*time.Hour))
+		a, from, by := accessFor(snapshot, &w, start)
 		if offset != 0 {
 			if a != nil {
 				t.Fatal("unexpected service", start)
@@ -136,7 +136,7 @@ func TestAccessServiceDateAndStartWindow(t *testing.T) {
 		{Arrival: "12:00:00", Departure: "22:00:00", Routes: []string{"12"}},
 	} {
 		snapshot.Walks["walk"].Days["2026-10-20"] = day
-		if a, _, _ := accessFor(snapshot, &w, tuesday, tuesday.Add(7*time.Hour)); a != nil {
+		if a, _, _ := accessFor(snapshot, &w, tuesday); a != nil {
 			t.Fatal("unexpected access", day)
 		}
 	}

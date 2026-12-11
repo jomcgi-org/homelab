@@ -291,7 +291,11 @@ type walkAsk struct {
 
 // walkOption assesses one walk on one day.
 func walkOption(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, ask walkAsk) (WalkOption, float64) {
-	d := ds.DayWithin(w, day, now, ask.lim)
+	return walkOptionForDay(ds, w, ds.DayWithin(w, day, now, ask.lim), ask)
+}
+
+func walkOptionForDay(ds *walks.Dataset, w *walks.Walk, d walks.Day, ask walkAsk) (WalkOption, float64) {
+	day := d.Day
 	a := w.AssessWithin(d, ds.HourlyUntil, ask.startFrom, ask.startBy)
 	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
 	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills}
