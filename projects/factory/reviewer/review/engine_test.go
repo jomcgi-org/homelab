@@ -3432,6 +3432,27 @@ func TestUnreadableRecoveryBlocksUntilItsReadSucceeds(t *testing.T) {
 
 // HOME-751: a failed review-state read is not "not reviewed". The merge
 // group gets no conclusion until a poll reads the state.
+func TestMergeGroupRetriesPassingGateRefresh(t *testing.T) {
+	h := newPR7Harness(t)
+	e, ctx, _ := h.start()
+	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+	e.Wait()
+	b := &e.cfg.Bindings[0]
+	b.HumanGatePaths = []string{"unrelated/**"}
+	h.gh.withLock(func() {
+		h.gh.queue = []github.MergeQueueEntry{{State: "AWAITING_CHECKS", HeadCommit: "mg-7", Number: 7, PRHeadSHA: shaA}}
+		h.gh.failCheckSHA = shaA
+	})
+	e.Tick(ctx)
+	failIf(t, testutil.ToFloat64(h.m.GitHubErrors.WithLabelValues("homelab", "create_check")) == 0, "refresh write did not fail")
+	failIf(t, h.gh.check("mg-7") != nil, "failed refresh concluded the merge group")
+	h.gh.withLock(func() { h.gh.failCheckSHA = "" })
+	e.Tick(ctx)
+	group := h.gh.check("mg-7")
+	failIf(t, group == nil || group.Conclusion != ConclusionSuccess, "merge group after retry = %+v", group)
+	failIf(t, mustState(t, h.gh.check(shaA).Text).GatePathsDigest != gatePathsDigest(b.HumanGatePaths), "retry did not persist the refreshed digest")
+}
+
 func TestMergeGroupWaitsForAReadableReviewState(t *testing.T) {
 	queue := func(h *harness) {
 		h.gh.withLock(func() {

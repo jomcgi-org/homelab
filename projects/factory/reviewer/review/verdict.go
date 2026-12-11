@@ -545,16 +545,17 @@ func (e *Engine) approval(ctx context.Context, b *Binding, pr github.PullRequest
 
 // reconcileGate revalidates completed human gates and persists changes.
 // It returns the current check (nil on write failure) and whether to defer enqueue.
-func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (*github.CheckRun, bool) {
+// retryRefresh also defers the merge group until a passing refresh is persisted.
+func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun, held, retryRefresh bool) {
 	if run.Title == "No review report" {
-		return run, true
+		return run, true, false
 	}
 	st, ok := LoadState(run.Text)
 	if st.Semgrep != nil && (st.Semgrep.NoReport || !st.Semgrep.Verified) {
-		return run, true
+		return run, true, false
 	}
 	if !ok && run.Conclusion != ConclusionSuccess {
-		return run, false
+		return run, false, false
 	}
 	st.Incomplete = st.Incomplete || !ok
 	if st.Incomplete && run.Conclusion == ConclusionSuccess {
@@ -568,7 +569,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		run = e.gateCheck(ctx, b, pr, run, st, ConclusionFailure,
 			"Review state incomplete", incompleteStateMessage, nil, e.prLog(b, pr))
 		if run == nil {
-			return nil, true
+			return nil, true, false
 		}
 	}
 	recovered, carried := false, false
@@ -577,7 +578,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		var rec replay
 		st, rec = e.retrySameHeadHistory(ctx, b, pr, run, st)
 		if rec == replayUnread {
-			return run, true
+			return run, true, false
 		}
 		recovered = rec == replayDone
 		// A gap keeps it incomplete for good; persist the findings it carries.
@@ -585,7 +586,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 			gateFindings(st.Gate) != gateFindings(before.Gate))
 	}
 	if recovered && st.IssuesPending {
-		return e.holdIssues(ctx, b, pr, run, st, nil), true
+		return e.holdIssues(ctx, b, pr, run, st, nil), true, false
 	}
 	labels := gateLabels(b, pr.Labels)
 	gate := &Gate{}
@@ -624,9 +625,9 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	if err != nil {
 		e.ghError(ctx, e.prLog(b, pr), b, "invariants", err)
 		if run.Conclusion != ConclusionSuccess {
-			return run, true
+			return run, true, false
 		}
-		return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, policyWait, "The reviewer could not verify the base invariant policy.", &CommentUpdate{Verdict: VerdictHold, Headline: policyWait}, e.prLog(b, pr)), true
+		return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, policyWait, "The reviewer could not verify the base invariant policy.", &CommentUpdate{Verdict: VerdictHold, Headline: policyWait}, e.prLog(b, pr)), true, false
 	}
 	gate, recovery := e.recoveryGate(b, pr, gate)
 	priorNonce := gate.ApprovalNonce
@@ -640,12 +641,12 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 			st.Gate = gate
 		}
 		if !changed && run.Conclusion == ConclusionFailure && strings.Contains(run.Summary, labelHistoryMarker) {
-			return run, true
+			return run, true, false
 		}
 		cur := e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, "Waiting for hold history",
 			"The reviewer could not read complete label history. It will retry before allowing this head to pass.\n\n"+labelHistoryMarker,
 			&CommentUpdate{Verdict: VerdictHold, Headline: "Waiting for complete label history"}, e.prLog(b, pr))
-		return cur, true
+		return cur, true, false
 	}
 	changed = gate.observeLabelEvents(b, events) || changed
 	gate, retained := e.retainGate(b, pr, gate, priorNonce != gate.ApprovalNonce)
@@ -657,9 +658,9 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		if changed || run.Conclusion != ConclusionFailure {
 			return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure,
 				"Unresolved review findings", "The earlier review still blocks this head.",
-				&CommentUpdate{Verdict: VerdictChanges, Headline: "Unresolved review findings", Gate: gate}, e.prLog(b, pr)), true
+				&CommentUpdate{Verdict: VerdictChanges, Headline: "Unresolved review findings", Gate: gate}, e.prLog(b, pr)), true, false
 		}
-		return run, true
+		return run, true, false
 	}
 	// A skipped review has no model verdict to fall back on, even on ungated paths.
 	if !gate.Needed() && st.IssueDigest == authorApprovedDigest && len(st.Blocking) == 0 {
@@ -673,12 +674,12 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 			conclusion, title, note, verdict = ConclusionFailure, "Waiting for verified authorship", "The reviewer could not confirm authorship for this head.", VerdictHold
 		}
 		if !changed && run.Conclusion == conclusion && run.Title == title && gate.Authorship == who {
-			return run, conclusion != ConclusionSuccess
+			return run, conclusion != ConclusionSuccess, false
 		}
 		gate.Authorship, gate.Approver = who, ""
 		st.Gate = gate
 		return e.gateCheck(ctx, b, pr, run, st, conclusion, title, note,
-			&CommentUpdate{Verdict: verdict, Headline: title, Note: note, Gate: gate}, e.prLog(b, pr)), true
+			&CommentUpdate{Verdict: verdict, Headline: title, Note: note, Gate: gate}, e.prLog(b, pr)), true, false
 	}
 	if !gate.Needed() {
 		// Complete label history ends a wait for it; a confirmed context
@@ -687,9 +688,10 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		if !recovered && !history && (!recovery || run.Conclusion == ConclusionSuccess) &&
 			!(len(st.Blocking) > 0 && run.Conclusion != ConclusionFailure) {
 			if refresh {
-				return e.gateCheck(ctx, b, pr, run, st, run.Conclusion, run.Title, "The reviewer rechecked the gated paths.", nil, e.prLog(b, pr)), true
+				current = e.gateCheck(ctx, b, pr, run, st, run.Conclusion, run.Title, "The reviewer rechecked the gated paths.", nil, e.prLog(b, pr))
+				return current, true, current == nil && run.Conclusion == ConclusionSuccess
 			}
-			return run, len(st.Blocking) > 0
+			return run, len(st.Blocking) > 0, false
 		}
 		title, why := "Hold history checked", "The complete label history contains no human hold."
 		if !history {
@@ -699,10 +701,10 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		if len(st.Blocking) > 0 {
 			return e.gateCheck(ctx, b, pr, run, st, ConclusionFailure, "Blocking findings remain",
 				why+" The review's other blocking findings still need to be resolved.",
-				&CommentUpdate{Verdict: VerdictChanges, Headline: "Blocking findings remain"}, e.prLog(b, pr)), true
+				&CommentUpdate{Verdict: VerdictChanges, Headline: "Blocking findings remain"}, e.prLog(b, pr)), true, false
 		}
 		return e.gateCheck(ctx, b, pr, run, st, ConclusionSuccess, title, why,
-			&CommentUpdate{Verdict: VerdictApproved, Headline: "No blocking findings"}, e.prLog(b, pr)), true
+			&CommentUpdate{Verdict: VerdictApproved, Headline: "No blocking findings"}, e.prLog(b, pr)), true, false
 	}
 	// Unreadable approval closes a pass, but creates no new sticky hold.
 	before := gate.ApprovalSnapshot
@@ -733,7 +735,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 		u.Verdict, u.Headline = VerdictChanges, title
 	}
 	if !changed && conclusion == run.Conclusion {
-		return run, !gate.approved() || len(st.Blocking) > 0
+		return run, !gate.approved() || len(st.Blocking) > 0, false
 	}
 	l := e.prLog(b, pr)
 	st.Gate = gate // Keep the cleared record, session and both evidence bindings.
@@ -741,7 +743,7 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 	if cur != nil && conclusion == ConclusionFailure && run.Conclusion == ConclusionSuccess {
 		e.notifyGate(ctx, b, l, "the current human gate")
 	}
-	return cur, true
+	return cur, true, false
 }
 
 // gateCheck posts a new review check run on the head that changes only its
