@@ -364,9 +364,17 @@ def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
     ] == [("OnePasswordItem", ns, "factory-workers-ai")]
 
 
-def test_schema_rejects_an_unknown_egress_name() -> None:
-    with pytest.raises(RuntimeError, match="agents.codex.egress"):
-        _render(["agents.codex.egress={github-git,workers}"])
+def test_schema_rejects_an_unknown_egress_name(tmp_path: Path) -> None:
+    values = tmp_path / "values.yaml"
+    values.write_bytes(_DEPLOY_VALUES.read_bytes())
+    with patch.object(subprocess, "run", wraps=subprocess.run) as helm:
+        diagnostics = []
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="agents.codex.egress") as error:
+                _render(["agents.codex.egress={github-git,workers}"], values=values)
+            diagnostics.append(str(error.value))
+        assert diagnostics[0] == diagnostics[1]
+        helm.assert_called_once()
 
 
 def test_credential_provider_reads_only_granted_namespaces() -> None:
