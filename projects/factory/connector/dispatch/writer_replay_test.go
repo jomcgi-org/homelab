@@ -535,3 +535,49 @@ func TestWriterSentAtIsTheIssueCommit(t *testing.T) {
 		t.Fatalf("sent_at = %s, want %s (the clock at MarkIssued)", sentAt, want)
 	}
 }
+
+// Replay the capacity_epochs handover using the database clock that timestamps
+// writer epochs. The older connector acquires the writer without declaring pools.
+func TestWeeklyCapacityHandoverReplay(t *testing.T) {
+	v := newEnv(t)
+	v.e.Release()
+	v.cfg.Bindings[0].ItsaplanProject = "HOME"
+	v.e = v.engine("declaring-writer")
+	var start time.Time
+	if err := v.st.DB.QueryRowContext(v.ctx, "SELECT clock_timestamp()").Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	v.e.Release()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w, err := v.st.TryAcquireWriter(v.ctx, "older-writer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w != nil {
+			w.Release()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("older writer did not acquire the lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	v.e = v.engine("newer-writer")
+
+	// The prior week starts before the undeclared epoch. The next full
+	// week sees only the newer writer's three declared slots.
+	m, err := v.st.DeliveryMetrics(v.ctx, store.DeliveryMetricsQuery{
+		Project: "HOME", Now: start.Add(14 * 24 * time.Hour),
+		CoderPools: map[string]int{"coder": 2, "coder-b": 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := m.Windows[1]; w.Busy != nil || w.Sent != nil || w.Idle != nil || w.OverCapacity != nil || w.Held != nil {
+		t.Fatalf("week spanning undeclared writer = %+v", w)
+	}
+	if w := m.Windows[0]; w.Idle == nil || *w.Idle != 3*7*24 {
+		t.Fatalf("week after declaration = %+v, want 504 idle slot hours", w)
+	}
+}
