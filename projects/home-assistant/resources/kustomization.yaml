@@ -17,6 +17,8 @@ configMapGenerator:
       - bedroom-package.yaml
       - install-auth-oidc.py
       - auth-oidc-requirements.lock
+      - install-tuya-local.py
+      - tuya-local-requirements.lock
   - name: mosquitto
     files:
       - mosquitto.conf

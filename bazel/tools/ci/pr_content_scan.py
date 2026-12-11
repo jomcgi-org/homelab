@@ -104,9 +104,16 @@ VENDORED_RENDERS = {
 # may add them. Every other rule still applies there, and every other file
 # still fails on them. Joe's decision (HOME-1515):
 # https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162
+# Home Assistant pins /32 LAN device egress rules in home-assistant.yaml, so
+# that file may add private IPv4 addresses. Every other rule still applies
+# there, and every other file still fails on them. Joe's decision (HOME-2024):
+# https://factory-plan.jomcgi.dev/factory/issue/HOME-2024#comment-32347
 ALLOWED_LABELS = {
     "projects/home-cluster/platform/onepassword/admission.yaml": frozenset(
         {"1Password vault item path"}
+    ),
+    "projects/home-assistant/resources/home-assistant.yaml": frozenset(
+        {"private IPv4 address"}
     ),
 }
 

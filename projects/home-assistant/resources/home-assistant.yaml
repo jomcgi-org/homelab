@@ -88,15 +88,40 @@ spec:
               mountPath: /seed/auth-oidc-requirements.lock
               subPath: auth-oidc-requirements.lock
               readOnly: true
+        # Local Tuya device control (make-all/tuya-local). The script checks
+        # the pinned release zip against SHA256 and installs the packages in
+        # tuya-local-requirements.lock with --require-hashes.
+        - name: tuya-local
+          image: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
+          command: [python3, -I, /seed/install-tuya-local.py]
+          securityContext:
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: configuration
+              mountPath: /seed/install-tuya-local.py
+              subPath: install-tuya-local.py
+              readOnly: true
+            - name: configuration
+              mountPath: /seed/tuya-local-requirements.lock
+              subPath: tuya-local-requirements.lock
+              readOnly: true
       containers:
         - name: home-assistant
           image: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:24e541ddae5818bf8eb27898b9ba00d0c344a655aa5097e9e9bd4b19356be847
           env:
             - name: TZ
               value: Europe/London
-            # Locked packages from the auth-oidc init container.
+            # Locked packages from the auth-oidc and tuya-local init containers.
             - name: PYTHONPATH
-              value: /config/deps/auth_oidc
+              value: /config/deps/auth_oidc:/config/deps/tuya_local
           # The image's s6 init runs as root.
           securityContext:
             allowPrivilegeEscalation: false
@@ -244,4 +269,10 @@ spec:
             - port: "8009"
               protocol: TCP
             - port: "8443"
+              protocol: TCP
+    # MeacoDry Arete Two dehumidifier (Tuya Local TCP control channel).
+    - toCIDR: [192.168.4.77/32]
+      toPorts:
+        - ports:
+            - port: "6668"
               protocol: TCP

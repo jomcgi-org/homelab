@@ -54,7 +54,10 @@ database role and no backend route.
   and brick names, bucket URIs, 1Password references and secret-shaped
   assignments. The PR content scan in `buildbuddy.yaml` reports the same
   markers. Only the 1Password admission list may add vault item paths
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162)).
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1515#comment-23162)),
+  and only the Home Assistant manifest may add private IPv4 addresses for LAN
+  device egress
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-2024#comment-32347)).
   The 1Password admission list runs in `Warn` and `Audit` mode (it does not
   `Deny`).
   It is a fixed marker list: an identifier matching no marker publishes

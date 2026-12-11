@@ -281,3 +281,63 @@ def test_admission_list_allows_only_vault_item_paths(tmp_path, monkeypatch):
     output = run_scan()
     assert output.returncode == 1
     assert "1Password vault item path" in output.stdout
+
+
+def test_home_assistant_manifest_allows_only_private_ipv4(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    (tmp_path / "base").write_text("base\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("commit", "--allow-empty", "-m", "edit")
+    folder = tmp_path / "projects/home-assistant/resources"
+    folder.mkdir(parents=True)
+    manifest = folder / "home-assistant.yaml"
+    cidr_line = "    - toCIDR: [" + "192." + "168.4.77/32]\n"
+
+    def scan_with(path, text):
+        path.write_text(text)
+        git("add", ".")
+        git("commit", "--amend", "-m", "edit")
+        output = run_scan()
+        return output.returncode, output.stdout + output.stderr
+
+    # (a) home-assistant.yaml may add a private IPv4 address.
+    status, text = scan_with(manifest, cidr_line)
+    assert status == 0, text
+    # (b) The same line fails in every other file, a sibling included.
+    for other in (
+        folder / "README.md",
+        folder / "home-assistant.yml",
+        tmp_path / "home-assistant.yaml",
+        tmp_path / "x" / "projects/home-assistant/resources/home-assistant.yaml",
+    ):
+        other.parent.mkdir(parents=True, exist_ok=True)
+        status, text = scan_with(other, cidr_line)
+        assert status == 1, other
+        assert "private IPv4 address" in text
+        git("rm", "-q", str(other))
+    # (c) Every other rule still fails in home-assistant.yaml.
+    for marker, label in (
+        ("op" + "://vault/item", "1Password op:" + "// reference"),
+        ("vaults/" + "k8s-homelab/items/fixture", "1Password vault item path"),
+        ("node" + "-1", "cluster node name"),
+        ("app.ns.svc" + ".cluster.local", "in-cluster service hostname"),
+    ):
+        status, text = scan_with(manifest, cidr_line + "    " + marker + "\n")
+        assert status == 1, label
+        assert f"home-assistant.yaml': {label}" in text
+        assert "private IPv4 address" not in text
+    # The allowance never covers commit messages.
+    manifest.write_text(cidr_line)
+    git("add", ".")
+    git("commit", "--amend", "-m", cidr_line.strip())
+    output = run_scan()
+    assert output.returncode == 1
+    assert "private IPv4 address" in output.stdout

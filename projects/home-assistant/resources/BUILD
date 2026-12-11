@@ -17,7 +17,10 @@ filegroup(
 
 py_library(
     name = "resources",
-    srcs = ["install-auth-oidc.py"],
+    srcs = [
+        "install-auth-oidc.py",
+        "install-tuya-local.py",
+    ],
     visibility = ["//:__subpackages__"],
 )
 
@@ -62,4 +65,19 @@ py_test(
     srcs = ["heating_dashboard_test.py"],
     data = ["heating-dashboard.yaml"],
     deps = ["@pip//pyyaml"],
+)
+
+py_test(
+    name = "tuya_local_test",
+    srcs = ["tuya_local_test.py"],
+    data = [
+        "home-assistant.yaml",
+        "install-tuya-local.py",
+        "kustomization.yaml",
+        "tuya-local-requirements.lock",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

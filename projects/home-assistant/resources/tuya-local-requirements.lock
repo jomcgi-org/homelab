@@ -1,0 +1,14 @@
+# Python packages for make-all/tuya-local 2026.11.2 that Home Assistant
+# 2026.11.3 lacks. The tuya-local init container installs them with
+# uv --require-hashes --no-deps. Their other dependencies come from the
+# HA image: tuya-device-sharing-sdk==0.2.15 and paho-mqtt==2.1.0 are in
+# requirements_all.txt; cryptography==50.0.2, requests==2.34.2 and
+# probatio==0.13.0 are in requirements.txt. Hashes are from PyPI; check a
+# bump with
+#   uv pip compile --generate-hashes --no-deps
+colorama==0.4.6 \
+    --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6 \
+    --hash=sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44
+tinytuya==1.21.2 \
+    --hash=sha256:edac1dc9726713d4f6a7fc0c31ca4e24860b9901f2a99911390d192b6a9737bb \
+    --hash=sha256:062ad5d464facae9ceff701ee4a3e524ddac12183452c94335b0d67828a13071

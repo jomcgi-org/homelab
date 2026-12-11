@@ -106,6 +106,26 @@ The button automation listens on the Twilight's Zigbee2MQTT topic. Keep its
 Zigbee2MQTT name as the IEEE address `0x001788010e4a2b1b`, and rename it in
 Home Assistant only.
 
+## Tuya Local devices
+
+The `tuya-local` init container installs the pinned
+[tuya-local](https://github.com/make-all/tuya-local) custom integration and its
+locked Python packages (`tinytuya`, `colorama`).
+
+The MeacoDry Arete Two dehumidifier uses the LAN IP pinned in
+`resources/home-assistant.yaml` (Tuya local TCP port `6668`, MAC
+`c0:f8:53:de:db:bc`). Tuya UDP discovery broadcasts do not reach the pod, so
+keep a DHCP reservation for it and enter its IP address during setup:
+
+1. In Home Assistant, open **Settings → Devices & services → Add integration**
+   and choose **Tuya Local**.
+2. Choose **Cloud-assisted setup**, enter your Smart Life user code, and scan
+   the QR code in the Smart Life app.
+3. Select the MeacoDry Arete Two dehumidifier (Hub: `None`), then enter the
+   pinned IP address as the host when local discovery finishes without finding
+   it. Home Assistant uses the local key from Smart Life to talk to the
+   dehumidifier directly over the LAN.
+
 ## HTTP settings
 
 Home Assistant keeps its HTTP settings in `/config/.storage/http`. The
