@@ -646,11 +646,12 @@ def test_trial_overlay_renders_complexity_map() -> None:
 def test_deployed_trial_drain() -> None:
     docs = _render()
     binding = _config(docs)["bindings"][0]
-    trial = yaml.safe_load((_CHART_DIR / "files/coder-trial-values.yaml").read_text())
-    assert binding["arms"] == trial["connector"]["bindings"]["homelab"]["arms"]
     assert binding["runtime"]["arm"] == "control"
     assert "complexityMap" not in binding
-    assert [a["name"] for a in binding["arms"] if a["weight"]] == ["control"]
+    assert {a["name"]: a["weight"] for a in binding["arms"] if a["weight"]} == {
+        "control": 80,
+        "code-runner": 20,
+    }
     for arm in binding["arms"][1:]:
         name = f"{binding['kagentAgent']}-{arm['name']}"
         agent = _in(docs, "Agent", binding["kagentNamespace"], name)

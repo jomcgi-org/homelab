@@ -4925,7 +4925,12 @@ def test_factory_run_ships_off_in_the_chart_and_on_in_deploy() -> None:
         assert "factory-run MCP tools" not in inline.get("systemPrompt", "")
 
     deploy_docs = _render_deploy()
-    assert _in(deploy_docs, "Deployment", "factory", "factory-run")
+    assert (
+        _env(_in(deploy_docs, "Deployment", "factory", "factory-run"))[
+            "OTEL_EXPORTER_OTLP_ENDPOINT"
+        ]
+        == "http://otel-collector.otel-collector.svc:4317"
+    )
     catalog = yaml.safe_load(
         _in(deploy_docs, "ConfigMap", "factory", "factory-run-catalog")["data"][
             "catalog.yaml"
@@ -5273,29 +5278,7 @@ def test_factory_run_discord_unsafe_explicit_opt_in_and_isolation() -> None:
 
 
 def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
-    arms = [
-        {
-            "name": "control",
-            "model": "gpt-6.2-astra",
-            "reasoningEffort": "xhigh",
-            "weight": 80,
-        },
-        {
-            "name": "code-runner",
-            "model": "gpt-6.2-astra",
-            "reasoningEffort": "xhigh",
-            "weight": 20,
-        },
-    ]
-    docs = _render_deploy(
-        [
-            f"json:connector.bindings.homelab.arms={json.dumps(arms)}",
-            "factoryRun.enabled=true",
-            "json:factoryRun.callers={}",
-            "json:factoryRun.catalog={}",
-            "factoryRun.callers.coderArms.homelab={code-runner}",
-        ]
-    )
+    docs = _render_deploy()
     remote = _in(docs, "RemoteMCPServer", "factory-r-homelab", "factory-run")["spec"]
     assert remote["actorJwt"] == {"audiences": ["factory-run"]}
 
@@ -5370,7 +5353,7 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     coder_eps = {ep["name"]: ep for ep in catalog["factory-r-homelab"]["endpoints"]}
     assert list(coder_eps) == ["observe"]
     assert "ci_log" in coder_eps["observe"]["tools_allowlist"]
-    coder = _in(docs, "Agent", "factory-r-homelab", "homelab-codex")["spec"]
+    coder = _in(docs, "Agent", "factory-r-homelab", "homelab-codex-code-runner")["spec"]
     coder_tools = {
         t["mcp"]["server"]["name"] for t in coder["template"]["inline"]["tools"]
     }

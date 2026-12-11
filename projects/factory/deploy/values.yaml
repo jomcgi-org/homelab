@@ -787,7 +787,8 @@ connector:
     homelab:
       # Retain these arms for pinned retries when complexityMap is withdrawn.
       arms:
-        - { name: control, model: gpt-6.2-astra, reasoningEffort: xhigh, weight: 100 }
+        - { name: control, model: gpt-6.2-astra, reasoningEffort: xhigh, weight: 80 }
+        - { name: code-runner, model: gpt-6.2-astra, reasoningEffort: xhigh, weight: 20 }
         - { name: sol-medium, model: gpt-6.2-sol, reasoningEffort: medium, weight: 0 }
         - { name: sol-high, model: gpt-6.2-sol, reasoningEffort: high, weight: 0 }
         - { name: astra-medium, model: gpt-6.2-astra, reasoningEffort: medium, weight: 0 }
@@ -1229,6 +1230,7 @@ tlaChecks:
 # credential provider ships; observe stays in factory-r-homelab's catalog, and
 # hideDirectMCP moves redundant direct MCP tools behind factory-run + EgressPolicy.
 factoryRun:
+  otlpEndpoint: http://otel-collector.otel-collector.svc:4317
   enabled: true
   template: code-runner-v3
   hideDirectMCP: true
@@ -1239,8 +1241,8 @@ factoryRun:
       unsafe: true
     discordExplorer: true
     discordOperator: true
-    coders:
-      - homelab
+    coderArms:
+      homelab: [code-runner]
     reviewers:
       - homelab
     planner: true
