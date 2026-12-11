@@ -344,7 +344,7 @@ Enforces all REVIEW.md caller isolation rules:
 {{- end -}}
 {{- end -}}
 {{- $guildRecall := and ($a.hindsightRecall | default false) (eq $server "homelab") $a.route (eq $a.servers "own") (eq $ns "discord-1501965852042330302") (eq $a.guild "1501965852042330302") -}}
-{{- if $guildRecall -}}
+{{- if and $guildRecall (not $fr.excludeStaticSecretEndpoints) -}}
 {{- $endpoints = append $endpoints (dict
   "name" "discord-memory"
   "url" (printf "http://hindsight-api.hindsight-discord.svc.%s:8888/mcp/" $.Values.clusterDomain)
@@ -353,7 +353,7 @@ Enforces all REVIEW.md caller isolation rules:
   "tools" (include "factory.factoryRunStaticTools" (list "recall") | fromJsonArray)
 ) -}}
 {{- end -}}
-{{- if and $d.github.enabled $d.bridge.enabled $tooled -}}
+{{- if and $d.github.enabled $d.bridge.enabled $tooled (not $fr.excludeStaticSecretEndpoints) -}}
 {{- $endpoints = append $endpoints (dict
   "name" "github"
   "url" (printf "http://github-mcp.%s.svc.%s:8082/readonly" $d.bridge.namespace $.Values.clusterDomain)
@@ -404,7 +404,7 @@ Enforces all REVIEW.md caller isolation rules:
 {{- $repoReads := index ($o.repositoryReads | default dict) ($r.name | default "") -}}
 {{- if include "factory.factoryRunForCoderBinding" (dict "root" $ "repo" $r.name) -}}
 {{- $endpoints := list -}}
-{{- if $r.memory -}}
+{{- if and $r.memory (not $fr.excludeStaticSecretEndpoints) -}}
 {{- $endpoints = append $endpoints (dict
   "name" "memory"
   "url" $r.memory.url
@@ -509,7 +509,7 @@ Enforces all REVIEW.md caller isolation rules:
 {{- if include "factory.factoryRunForMemoryAudit" . -}}
 {{- $pr := include "factory.plannerRepository" . | fromJson -}}
 {{- $endpoints := list -}}
-{{- if $pr.memory -}}
+{{- if and $pr.memory (not $fr.excludeStaticSecretEndpoints) -}}
 {{- $endpoints = append $endpoints (dict
   "name" "audit"
   "url" $pr.memory.url

@@ -5359,7 +5359,7 @@ def test_factory_run_validation_fails_closed() -> None:
 
 
 def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
-    docs = _render_deploy()
+    docs = _render_deploy(["clusterDomain=example.test"])
     catalog = yaml.safe_load(
         _in(docs, "ConfigMap", "factory", "factory-run-catalog")["data"]["catalog.yaml"]
     )["callers"]
@@ -5394,7 +5394,7 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     )["spec"]["destinations"]
     assert rev_egress == [
         {
-            "origin": "http://factory-observe.factory-discord.svc.cluster.local:8080",
+            "origin": "http://factory-observe.factory-discord.svc.example.test:8080",
             "authentication": {
                 "header": "Authorization",
                 "prefix": "Bearer ",
@@ -5415,7 +5415,7 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     )["spec"]["destinations"]
     assert plan_egress == [
         {
-            "origin": "http://factory-observe.factory-discord.svc.cluster.local:8080",
+            "origin": "http://factory-observe.factory-discord.svc.example.test:8080",
             "authentication": {
                 "header": "Authorization",
                 "prefix": "Bearer ",
@@ -5424,6 +5424,14 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
         }
     ]
 
+    def by_service(destinations: list[dict]) -> dict[str, list[str] | None]:
+        out: dict[str, list[str] | None] = {}
+        for d in destinations:
+            host = d["origin"].split("://", 1)[1].split(":", 1)[0]
+            key = host.split(".", 1)[0] if ".svc." in host else host
+            out[key] = d.get("authentication", {}).get("actorJwt", {}).get("audiences")
+        return out
+
     # Bosun keeps notes (Hermes memory vault) + factory-run direct, delegates the rest.
     bosun = _in(docs, "Agent", "discord-1501965852042330302", "homelab")["spec"]
     bosun_tools = {
@@ -5431,24 +5439,16 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     }
     assert bosun_tools == {"factory-run", "notes"}
     assert bosun["egressPolicyRefs"] == [{"name": "factory-run-mcp"}]
-    bosun_origins = {
-        d["origin"]: d.get("authentication", {}).get("actorJwt", {}).get("audiences")
-        for d in _in(
-            docs, "EgressPolicy", "discord-1501965852042330302", "factory-run-mcp"
-        )["spec"]["destinations"]
-    }
-    assert bosun_origins == {
-        "https://scotland-mcp.jomcgi.dev": None,
-        "http://bosun-history.factory-discord.svc.cluster.local:8080": [
-            "bosun-history"
-        ],
-        "http://browser-mcp.factory-discord.svc.cluster.local:8080": None,
-        "http://factory-observe.factory-discord.svc.cluster.local:8080": [
-            "factory-observe"
-        ],
-        "http://bosun-requests.factory-discord.svc.cluster.local:8080": [
-            "bosun-requests"
-        ],
+    assert by_service(
+        _in(docs, "EgressPolicy", "discord-1501965852042330302", "factory-run-mcp")[
+            "spec"
+        ]["destinations"]
+    ) == {
+        "scotland-mcp.jomcgi.dev": None,
+        "bosun-history": ["bosun-history"],
+        "browser-mcp": None,
+        "factory-observe": ["factory-observe"],
+        "bosun-requests": ["bosun-requests"],
     }
 
     # discord-unsafe delegates all MCPs (no memory vault) and never gets bosun-requests.
@@ -5458,24 +5458,16 @@ def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
     }
     assert unsafe_tools == {"factory-run"}
     assert unsafe["egressPolicyRefs"] == [{"name": "factory-run-mcp"}]
-    unsafe_origins = {
-        d["origin"]: d.get("authentication", {}).get("actorJwt", {}).get("audiences")
-        for d in _in(docs, "EgressPolicy", "discord-unsafe", "factory-run-mcp")["spec"][
+    assert by_service(
+        _in(docs, "EgressPolicy", "discord-unsafe", "factory-run-mcp")["spec"][
             "destinations"
         ]
-    }
-    assert unsafe_origins == {
-        "https://scotland-mcp.jomcgi.dev": None,
-        "http://bosun-artifacts.factory-discord.svc.cluster.local:8080": [
-            "bosun-artifacts"
-        ],
-        "http://bosun-history.factory-discord.svc.cluster.local:8080": [
-            "bosun-history"
-        ],
-        "http://browser-mcp.factory-discord.svc.cluster.local:8080": None,
-        "http://factory-observe.factory-discord.svc.cluster.local:8080": [
-            "factory-observe"
-        ],
+    ) == {
+        "scotland-mcp.jomcgi.dev": None,
+        "bosun-artifacts": ["bosun-artifacts"],
+        "bosun-history": ["bosun-history"],
+        "browser-mcp": None,
+        "factory-observe": ["factory-observe"],
     }
 
     # Memory-audit keeps static-secret audit direct and gets workersAiPrompt (endpoints: []).
