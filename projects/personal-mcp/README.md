@@ -16,7 +16,7 @@ ci test -- //projects/personal-mcp/...  # run Go unit tests, image build, and He
 | --- | --- | --- |
 | `ghcr-imagepull-secret` | 1Password vault `k8s-homelab`, item `ghcr-read-permissions` | Pulls the private GHCR image |
 | `personal-mcp-home-assistant` | 1Password vault `k8s-homelab`, item `personal-mcp-home-assistant` (field `token`) | Authenticates `GET /api/states` calls to Home Assistant |
-| `actorJwt.atespaces` | `projects/personal-mcp/deploy/application.yaml` valuesObject | Allowlists Substrate atespaces that may call `POST /mcp` |
+| `actorJwt.atespaces` | [Chart defaults](chart/values.yaml#L50-L56) (empty list) | Allowlists Substrate atespaces that may call `POST /mcp` |
 | `homeAssistant.url` | `projects/personal-mcp/chart/values.yaml` | In-cluster Home Assistant API base URL |
 
 ## Operate
@@ -27,7 +27,7 @@ The chart stages off by default (`replicas: 0`, `homeAssistant.onepassword.enabl
 
 1. In Home Assistant, create a long-lived access token for a read-only or dedicated account.
 2. In 1Password vault `k8s-homelab`, create item `personal-mcp-home-assistant` with field `token` set to that token.
-3. In `projects/personal-mcp/deploy/application.yaml`, set `homeAssistant.onepassword.enabled: true`, `replicas: 1`, and `actorJwt.atespaces`.
+3. In [deploy/application.yaml](deploy/application.yaml), add `spec.source.helm.valuesObject` alongside `releaseName`. In that object, set `homeAssistant.onepassword.enabled: true`, `replicas: 1`, and `actorJwt.atespaces` to the list of permitted Substrate atespaces.
 4. Merge the PR and wait for Argo CD to sync `personal-mcp` and `home-assistant`.
 5. Confirm `personal-mcp` pods pass `/readyz` on port 9090.
 
