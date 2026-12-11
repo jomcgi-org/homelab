@@ -3430,12 +3430,31 @@ func TestUnreadableRecoveryBlocksUntilItsReadSucceeds(t *testing.T) {
 	failIf(t, h.gh.check(shaA).ID != passed || len(h.gh.enqueues()) != 1, "the confirmed context was not enqueued on its pass")
 }
 
-// HOME-751: a failed review-state read is not "not reviewed". The merge
-// group gets no conclusion until a poll reads the state.
 func TestMergeGroupRetriesPassingGateRefresh(t *testing.T) {
 	h := newPR7Harness(t)
 	e, ctx, _ := h.start()
 	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
+	assertPassingRefreshRetries(t, h, e, ctx)
+}
+
+func TestMergeGroupRetriesAuthorApprovedGateRefresh(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Bindings[0].AuthorApproved = true
+	pr := authoredPR()
+	pr.Files[0].Path = "docs/example.md"
+	h.gh.addPR(pr)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	eventually(t, "the author pass", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Title == authorApprovedTitle && c.Conclusion == ConclusionSuccess
+	})
+	assertPassingRefreshRetries(t, h, e, ctx)
+}
+
+func assertPassingRefreshRetries(t *testing.T, h *harness, e *Engine, ctx context.Context) {
+	t.Helper()
 	e.Wait()
 	b := &e.cfg.Bindings[0]
 	b.HumanGatePaths = []string{"unrelated/**"}
@@ -3453,6 +3472,8 @@ func TestMergeGroupRetriesPassingGateRefresh(t *testing.T) {
 	failIf(t, mustState(t, h.gh.check(shaA).Text).GatePathsDigest != gatePathsDigest(b.HumanGatePaths), "retry did not persist the refreshed digest")
 }
 
+// HOME-751: a failed review-state read is not "not reviewed". The merge
+// group gets no conclusion until a poll reads the state.
 func TestMergeGroupWaitsForAReadableReviewState(t *testing.T) {
 	queue := func(h *harness) {
 		h.gh.withLock(func() {

@@ -673,13 +673,16 @@ func (e *Engine) reconcileGate(ctx context.Context, b *Binding, pr github.PullRe
 			who = ""
 			conclusion, title, note, verdict = ConclusionFailure, "Waiting for verified authorship", "The reviewer could not confirm authorship for this head.", VerdictHold
 		}
-		if !changed && run.Conclusion == conclusion && run.Title == title && gate.Authorship == who {
+		// Authorship is verified each poll. The prior check records its evidence in the summary.
+		sameVerdict := run.Conclusion == conclusion && run.Title == title && (who == "" || strings.Contains(run.Summary, who))
+		if !changed && sameVerdict {
 			return run, conclusion != ConclusionSuccess, false
 		}
 		gate.Authorship, gate.Approver = who, ""
 		st.Gate = gate
-		return e.gateCheck(ctx, b, pr, run, st, conclusion, title, note,
-			&CommentUpdate{Verdict: verdict, Headline: title, Note: note, Gate: gate}, e.prLog(b, pr)), true, false
+		current = e.gateCheck(ctx, b, pr, run, st, conclusion, title, note,
+			&CommentUpdate{Verdict: verdict, Headline: title, Note: note, Gate: gate}, e.prLog(b, pr))
+		return current, true, current == nil && refresh && sameVerdict && conclusion == ConclusionSuccess
 	}
 	if !gate.Needed() {
 		// Complete label history ends a wait for it; a confirmed context
