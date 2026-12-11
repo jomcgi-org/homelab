@@ -8,7 +8,9 @@ tests:
   - interval: 1m
     input_series:
       - series: 'factory_guarded_push_probe_failed{job="factory-connector"}'
-        values: "0 1 0"
+        values: "0 1 0 0"
+      - series: 'factory_guarded_push_cleanup_pending{job="factory-connector"}'
+        values: "0 0 2 0"
     alert_rule_test:
       - eval_time: 0m
         alertname: FactoryGuardedPushProbeFailed
@@ -20,12 +22,24 @@ tests:
               job: factory-connector
               severity: critical
             exp_annotations:
-              graph: "max(factory_guarded_push_probe_failed)"
+              graph: "max({__name__=~\"factory_guarded_push_probe_failed|factory_guarded_push_cleanup_pending\"})"
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed"
-              summary: "Shared homelab coder guarded push verification failed"
-              action: "Inspect the connector guarded push probe log and the gateway and receiver rollouts."
+              summary: "Guarded push verification failed or cleanup is pending"
+              action: "Check factory_guarded_push_cleanup_pending, the connector guarded push probe log and the gateway and receiver rollouts."
       - eval_time: 2m
+        alertname: FactoryGuardedPushProbeFailed
+        exp_alerts:
+          - exp_labels:
+              job: factory-connector
+              severity: critical
+            exp_annotations:
+              graph: "max({__name__=~\"factory_guarded_push_probe_failed|factory_guarded_push_cleanup_pending\"})"
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed"
+              summary: "Guarded push verification failed or cleanup is pending"
+              action: "Check factory_guarded_push_cleanup_pending, the connector guarded push probe log and the gateway and receiver rollouts."
+      - eval_time: 3m
         alertname: FactoryGuardedPushProbeFailed
         exp_alerts: []
 
