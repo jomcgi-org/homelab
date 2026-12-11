@@ -6430,7 +6430,8 @@ func TestIdleStaleBaseRebaseAlertsWithoutReviewerResult(t *testing.T) {
 }
 
 func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
-	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{Targets: []string{"//projects/factory/chart:package_test"}}})
+	logs := &fakeCILogs{failures: &buildbuddy.Failures{Targets: []string{"//projects/factory/chart:package_test"}}}
+	v := ciEnv(t, logs)
 	v.cfg.Bindings[0].Review.MaxReviewRounds = 4
 	policy := &v.cfg.Bindings[0].Review
 	policy.RequiredChecks = append(policy.RequiredChecks, dispatch.Check{Name: "lint", AppID: 100})
@@ -6445,8 +6446,13 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(v.e)
-	v.failStatus("sha-2", ciPrefix+"5d2f36f8-72a8-4c37-b831-4a100c9ff2a7")
+	const repeatedInvocation = "5d2f36f8-72a8-4c37-b831-4a100c9ff2a7"
+	before := len(logs.reads)
+	v.failStatus("sha-2", ciPrefix+repeatedInvocation)
 	v.poll()
+	if got := logs.reads[before:]; !slices.Equal(got, []string{repeatedInvocation}) {
+		t.Fatalf("same-tree log reads = %v, want [%s]", got, repeatedInvocation)
+	}
 	v.poll()
 	events := v.events()
 	if len(v.rounds()) != 1 || events[len(events)-1].Disposition != "no_progress" {

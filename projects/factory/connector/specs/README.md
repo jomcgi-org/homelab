@@ -394,8 +394,9 @@ The review-round model follows one eligible review on one blocked PR. It assumes
 configured idle retry, a coder that pushes once the guard recovers, and no new
 feedback during the outage. A hold is fixed for the episode. The retry spends one review round. A successful push advances the head.
 A second idle turn enables the cap outcome.
-After a push, the model classifies a repeated required CI failure. An unchanged
-tree spends no additional round. A changed tree can use the remaining budget.
+After a push, the model classifies a repeated required CI failure. On an unchanged
+tree, an unreadable status log keeps the scan pending. An ordinary repeated failure
+spends no round. A current-tip message finding or a changed tree can use the remaining budget.
 
 Run the five `review_round*_test` targets. The witness reaches a new head
 after one retry. The two-turn outage reaches the cap. Disabling retries,
