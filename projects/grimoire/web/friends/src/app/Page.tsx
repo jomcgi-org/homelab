@@ -13,6 +13,7 @@ import {
 import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import { useEffect } from "react";
+import { AppearanceControl } from "./Appearance";
 import { SendFeedback } from "./SendFeedback";
 import { useSignIn } from "./useSignIn";
 
@@ -73,6 +74,7 @@ export function Page({
             </StackItem>
             <HStack gap={2} wrap="wrap" hAlign="end">
               {actions}
+              <AppearanceControl />
               {showFeedback && <SendFeedback />}
             </HStack>
           </HStack>
