@@ -134,7 +134,10 @@ func TestRoundPromptHeadCI(t *testing.T) {
 }
 
 func TestRepairPromptSelectsTrustedCheckRun(t *testing.T) {
-	b := Binding{Owner: "example", Repo: "repo", Review: ReviewPolicy{RequiredChecks: []Check{{Name: "build", AppID: 9}}}}
+	b := Binding{
+		Binding: store.Binding{Owner: "example", Repo: "repo"},
+		Review:  ReviewPolicy{RequiredChecks: []Check{{Name: "build", AppID: 9}}},
+	}
 	d := github.PullRequestDetail{PullRequest: github.PullRequest{HeadSHA: "abc"}}
 	run := github.CheckRun{ID: 7, Name: "build", AppID: 9, HeadSHA: "abc", Conclusion: "untrusted conclusion", URL: "untrusted URL"}
 	stale, foreign, older := run, run, run
