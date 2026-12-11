@@ -452,24 +452,34 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 	defer st.DB.Close()
 	defer st.WriterDB.Close()
 	caller := &guardCaller{kagent.CallerIdentity{Issuer: "issuer", ServiceAccountUID: "replacement", Authority: "authority", A2AEndpoint: "a2a", GRPCTarget: "grpc"}}
-	m := metrics.New(nil)
+	reg := prometheus.NewRegistry()
+	m := metrics.New(reg)
 	engine := dispatch.New(dispatch.Config{Caller: caller, Holder: "test"}, st, nil, nil, nil, nil, m, slog.Default())
 	if ok, err := engine.Acquire(ctx); !ok || err != nil {
 		t.Fatalf("acquire writer: %v", err)
 	}
 	defer engine.Release()
-	handler := scrapeHandler(prometheus.NewRegistry(), engine.RefreshDispatchMetrics)
-	var failures, deadlines []string
+	handler := scrapeHandler(reg, engine.RefreshDispatchMetrics)
+	var failures, deadlines, pendingCounts []string
 	check := func(pending, overdue int) {
 		t.Helper()
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
-		failures = append(failures, fmt.Sprint(testutil.ToFloat64(m.GuardProbeFailed)))
+		sample := func(name string) string {
+			t.Helper()
+			for _, line := range strings.Split(response.Body.String(), "\n") {
+				if v, ok := strings.CutPrefix(line, name+" "); ok {
+					return v
+				}
+			}
+			t.Fatalf("missing %s in scrape", name)
+			return ""
+		}
+		failures = append(failures, sample("factory_guarded_push_probe_failed"))
+		deadlines = append(deadlines, sample("factory_guarded_push_cleanup_overdue"))
+		pendingCounts = append(pendingCounts, sample("factory_guarded_push_cleanup_pending"))
 		for name, value := range map[string]int{"pending": pending, "overdue": overdue} {
 			want := fmt.Sprintf("factory_guarded_push_cleanup_%s %d\n", name, value)
-			if name == "overdue" {
-				deadlines = append(deadlines, fmt.Sprint(value))
-			}
 			if !strings.Contains(response.Body.String(), want) {
 				t.Fatalf("missing %q in scrape: %s", want, response.Body.String())
 			}
@@ -519,6 +529,11 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 					t.Fatal(err)
 				}
 				check(1, 0)
+				execSQL("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
+				check(1, 1)
+				if _, err := st.DB.ExecContext(ctx, "UPDATE factory_private.guard_probe_cleanup SET retry_at=$1 WHERE request_id='probe'", deadline); err != nil {
+					t.Fatal(err)
+				}
 				return nil
 			}
 			watchGuardRollouts(other, slog.Default(), release, engine.CheckGuardCleanup, func(context.Context, string) error { return nil }, otherFailed, func(delay time.Duration) <-chan time.Time {
@@ -529,6 +544,7 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 				return nil
 			}, create)
 		case 2:
+			check(1, 0)
 			checkDeadline()
 			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("verified revision missed pending cleanup")
@@ -578,9 +594,11 @@ tests:
     values: %q
   - series: factory_guarded_push_cleanup_overdue
     values: %q
+  - series: factory_guarded_push_cleanup_pending
+    values: %q
   promql_expr_test:
-`, rule, strings.Join(failures, " "), strings.Join(deadlines, " "))
-		for minute, firing := range []int{0, 1, 0} {
+`, rule, strings.Join(failures, " "), strings.Join(deadlines, " "), strings.Join(pendingCounts, " "))
+		for minute, firing := range []int{0, 1, 1, 1, 0} {
 			suite += fmt.Sprintf(`  - expr: 'count(ALERTS{alertname="FactoryGuardedPushProbeFailed",alertstate="firing"}) or vector(0)'
     eval_time: %dm
     exp_samples: [{labels: '{}', value: %d}]
