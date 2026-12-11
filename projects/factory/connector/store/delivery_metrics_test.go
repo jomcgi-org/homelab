@@ -260,7 +260,7 @@ func TestDeliveryMetricsSlotOverlap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := m.Windows[0]; w.Busy != nil || w.Sent != nil || w.Idle != nil || w.Held != nil {
+	if w := m.Windows[0]; w.Busy != nil || w.Sent != nil || w.Idle != nil || w.OverCapacity != nil || w.Held != nil {
 		t.Fatalf("uncovered window = %+v", w)
 	}
 }

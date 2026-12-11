@@ -227,3 +227,17 @@ tlc_test(
     invariant = "ParkedPR",
     spec = "review_round.tla",
 )
+
+tlc_test(
+    name = "capacity_epochs_test",
+    cfg = "capacity_epochs_normal.cfg",
+    spec = "capacity_epochs.tla",
+)
+
+tlc_test(
+    name = "capacity_epochs_latest_only_test",
+    cfg = "capacity_epochs_latest.cfg",
+    expect = "fail",
+    invariant = "WeeklyCoverage",
+    spec = "capacity_epochs.tla",
+)
