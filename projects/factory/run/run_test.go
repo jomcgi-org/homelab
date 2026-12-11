@@ -1241,7 +1241,8 @@ const decide = ({link}, [question]) => ({answers: {
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "BAZEL_BINDIR=.")
 	cmd.Stdin = bytes.NewReader(body)
-	out, err := cmd.CombinedOutput()
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
 	if err != nil || strings.TrimSpace(string(out)) != "[{\"url\":\"https://example.org/relevant\",\"facts\":\"source facts\"}]\nclosed" {
 		t.Fatalf("research example: %s (%v)", out, err)
 	}

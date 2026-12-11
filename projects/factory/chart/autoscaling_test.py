@@ -36,6 +36,7 @@ def _without_autoscaling() -> Path:
     # Scale-to-zero scenarios use the chart's single control arm.
     binding = values["connector"]["bindings"]["homelab"]
     binding.pop("arms", None)
+    values["factoryRun"]["callers"]["coderArms"].pop("homelab")
     binding.pop("complexityMap", None)
     for agent in ("codex", "reviewer"):
         values["agents"][agent].pop("autoscaling", None)
