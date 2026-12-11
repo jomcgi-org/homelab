@@ -2,7 +2,9 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 	corev1 "k8s.io/api/core/v1"
@@ -42,5 +44,37 @@ func TestQuotaStateStoreMissingObjectIsUnavailable(t *testing.T) {
 	_, _, err := store.Load()
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("Load error = %v, want NotFound", err)
+	}
+}
+
+func TestQuotaPlanReloadAndDowngrade(t *testing.T) {
+	client := fake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "quota", Namespace: "factory"}})
+	backend := &QuotaStateStore{Client: client, Namespace: "factory", Name: "quota"}
+	s, err := quota.NewPersistentStore(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := s.PutGrant("grant", "codex", quota.Observation{Status: "rejected", ObservedAt: now.Format(time.RFC3339), PlanType: "team"}, now); err != nil {
+		t.Fatal(err)
+	}
+	s, err = quota.NewPersistentStore(backend)
+	if err != nil || s.GetGrant("grant").PlanType != "team" {
+		t.Fatal("plan did not survive reload", err)
+	}
+	cm, err := client.CoreV1().ConfigMaps("factory").Get(t.Context(), "quota", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cm.Data[quotaStateKey], "plan_type") {
+		t.Fatal("plan leaked into legacy snapshot")
+	}
+	delete(cm.Data, "plans.json")
+	if _, err := client.CoreV1().ConfigMaps("factory").Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err = quota.NewPersistentStore(backend)
+	if err != nil || s.GetGrant("grant").Status != "rejected" {
+		t.Fatal("legacy snapshot lost observation", err)
 	}
 }

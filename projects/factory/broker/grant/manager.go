@@ -19,6 +19,7 @@ import (
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/broker"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider/codexchatgpt"
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/store"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -46,6 +47,7 @@ type Token struct {
 }
 
 type Options struct {
+	Quota        *quota.Store
 	Grant        string
 	Client       kubernetes.Interface
 	Namespace    string
@@ -353,7 +355,7 @@ func (m *Manager) Check(ctx context.Context) {
 	}
 	var plan string
 	if g, err := m.store.LoadGrant(m.opts.Grant); err == nil {
-		plan, _ = codexchatgpt.PlanType(g.TokenBundle.AccessToken)
+		plan = m.planType(g.TokenBundle.AccessToken)
 	}
 	m.opts.Metrics.SetGrantPlan(m.opts.Grant, plan)
 	m.opts.Metrics.RefreshOutcomes.WithLabelValues(m.opts.Grant, outcome).Inc()
@@ -473,6 +475,16 @@ func (m *Manager) setLogin(s loginState) {
 	m.mu.Unlock()
 }
 
+func (m *Manager) planType(access string) string {
+	if plan, ok := codexchatgpt.PlanType(access); ok {
+		return plan
+	}
+	if m.opts.Quota != nil {
+		return m.opts.Quota.GetGrant(m.opts.Grant).PlanType
+	}
+	return ""
+}
+
 func (m *Manager) loginStatus(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	login := m.login
@@ -480,7 +492,7 @@ func (m *Manager) loginStatus(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"grant": m.opts.Grant, "login": login.state, "detail": login.detail, "grant_state": "missing"}
 	g, err := m.store.LoadGrant(m.opts.Grant)
 	if err == nil {
-		if plan, ok := codexchatgpt.PlanType(g.TokenBundle.AccessToken); ok {
+		if plan := m.planType(g.TokenBundle.AccessToken); plan != "" {
 			resp["plan_type"] = plan
 		}
 	}
