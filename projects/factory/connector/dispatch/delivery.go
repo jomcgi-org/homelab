@@ -1763,7 +1763,8 @@ type candidate struct {
 	split bool
 
 	// ciURL is a CI status's link, used only to find its invocation.
-	ciURL string
+	ciURL      string
+	tipMessage bool
 	// goal marks the reviewer's own check holding a goal finding of the
 	// work item's issue: its round carries the goal check's reasons.
 	goal bool
@@ -1870,8 +1871,9 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 			trusted: trusted,
 			text: fmt.Sprintf("Check %q concluded %s (%s): %s\n\n%s", c.Name, c.Conclusion, c.URL, c.Title,
 				clip(c.Summary, maxCheckFeedback)),
-			split: reviewerSplit(p, c),
-			goal:  reviewerGoal(p, c, wi.IssueKey),
+			tipMessage: hasTipFinding(buildbuddy.Parse(c.Summary), c.HeadSHA),
+			split:      reviewerSplit(p, c),
+			goal:       reviewerGoal(p, c, wi.IssueKey),
 		})
 	}
 	for _, st := range statuses {
@@ -1973,11 +1975,17 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
 			var repeated bool
-			if c.ci && !done && !selected[key] && d.HeadTree != "" {
-				repeated, err = e.st.RepeatedCIFailure(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
+			if c.ci && !c.tipMessage && !done && !selected[key] && d.HeadTree != "" {
+				repeated, err = e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
 				if err != nil {
 					return false, err
 				}
+			}
+			if repeated && c.ciURL != "" {
+				if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
+					return false, err
+				}
+				repeated = !c.tipMessage
 			}
 			if repeated {
 				noProgress = true
@@ -2066,17 +2074,9 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 					goals = append(goals, g)
 				}
 			}
-			if c.ciURL == "" {
-				continue
-			}
-			text, diagnostic, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
-			if err != nil {
+			if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
 				return false, err
 			}
-			if c.ci && diagnostic != "" {
-				c.ev.FailureKey += "/" + diagnostic
-			}
-			c.text += text
 		}
 		kind, number := "Review", wi.ReviewRounds+1
 		switch {
@@ -2334,7 +2334,7 @@ func (e *Engine) applyCapOutcome(ctx context.Context, wi *store.WorkItem, b *Bin
 			}
 			if st.State == "failure" || st.State == "error" {
 				feedback = append(feedback, fmt.Sprintf("Status %q is %s.", st.Context, st.State))
-				log, _, err := e.ciFailures(ctx, b, pr, d, d.HeadSHA, st.URL)
+				log, _, _, err := e.ciFailures(ctx, b, pr, d, d.HeadSHA, st.URL)
 				if err != nil {
 					return false, err
 				}
@@ -3555,13 +3555,39 @@ type CIBase interface {
 	FileContent(ctx context.Context, repo, path, ref string) ([]byte, error)
 }
 
-func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, string, error) {
+func hasTipFinding(f *buildbuddy.Failures, sha string) bool {
+	for _, finding := range f.Content {
+		if finding.Path == "commit "+sha {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate) error {
+	if c.ciURL == "" {
+		return nil
+	}
+	text, diagnostic, tip, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
+	if err != nil {
+		return err
+	}
+	c.ciURL = ""
+	c.tipMessage = tip
+	c.text += text
+	if c.ci && diagnostic != "" {
+		c.ev.FailureKey += "/" + diagnostic
+	}
+	return nil
+}
+
+func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, string, bool, error) {
 	if e.cfg.CILogs == nil {
-		return "", "", nil
+		return "", "", false, nil
 	}
 	id, ok := e.cfg.CILogs.Invocation(statusURL)
 	if !ok {
-		return "", "", nil
+		return "", "", false, nil
 	}
 	var fenceErr error
 	before := func(operation, resource string) error {
@@ -3581,7 +3607,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		return before("ci-log", fmt.Sprintf("%s/page/%d", id, page))
 	})
 	if fenceErr != nil {
-		return "", "", fenceErr
+		return "", "", false, fenceErr
 	}
 	if err == nil {
 		base, ok := e.gh.(CIBase)
@@ -3589,7 +3615,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 			err = &buildbuddy.Error{Class: "base_read", Err: errors.New("missing main base")}
 		} else {
 			if err := before("ci-base-tree", d.BaseSHA); err != nil {
-				return "", "", err
+				return "", "", false, err
 			}
 			var tree *github.Tree
 			tree, err = base.Tree(ctx, b.repo(), d.BaseSHA)
@@ -3604,19 +3630,19 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 				})
 			}
 			if fenceErr != nil {
-				return "", "", fenceErr
+				return "", "", false, fenceErr
 			}
 			if err == nil && len(f.Content) > 0 {
 				f.Content, err = e.prContent(ctx, b, pr, f.Content, before)
 				if fenceErr != nil {
-					return "", "", fenceErr
+					return "", "", false, fenceErr
 				}
 			}
 			if err != nil {
 				// Credential refusals use the dispatch retry path, never a false pass.
 				var he *github.HTTPError
 				if errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
-					return "", "", &github.HTTPError{Status: he.Status}
+					return "", "", false, &github.HTTPError{Status: he.Status}
 				}
 				err = &buildbuddy.Error{Class: "base_read", Err: err}
 			}
@@ -3627,7 +3653,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		e.m.CILogReads.WithLabelValues(class).Inc()
 		e.log.WarnContext(ctx, "CI log read failed", "pr", pr.Number, "invocation", id, "class", class)
 		return fmt.Sprintf("\nThe connector could not read which targets failed in invocation %s (%s). "+
-			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", nil
+			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", false, nil
 	}
 	e.m.CILogReads.WithLabelValues("ok").Inc()
 	if sha == d.HeadSHA {
@@ -3648,10 +3674,10 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 	}
 	text := formatFailures(id, f)
 	if len(names) == 0 || f.Truncated {
-		return text, "", nil
+		return text, "", hasTipFinding(f, sha), nil
 	}
 	slices.Sort(names)
-	return text, failureKey(slices.Compact(names)...), nil
+	return text, failureKey(slices.Compact(names)...), hasTipFinding(f, sha), nil
 }
 
 var baseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -3782,7 +3808,7 @@ func (e *Engine) ejectionFeedback(ctx context.Context, b *Binding, pr *store.Pul
 				if want.StatusCreator != "" && strings.EqualFold(st.Creator, want.StatusCreator) && st.Context == want.Name {
 					ciFailure = ciFailure || i < len(b.Review.RequiredChecks)
 					fmt.Fprintf(&s, "- Status %q: %s (%s).\n", want.Name, st.State, commitURL)
-					text, _, err := e.ciFailures(ctx, b, pr, d, pr.MergeGroupSHA, st.URL)
+					text, _, _, err := e.ciFailures(ctx, b, pr, d, pr.MergeGroupSHA, st.URL)
 					if err != nil {
 						return "", false, err
 					}
