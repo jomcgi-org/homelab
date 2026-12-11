@@ -41,7 +41,7 @@ def _policy(name, *values):
     return {doc["kind"]: doc for doc in docs if doc["metadata"]["name"] == name}
 
 
-def _check_secret(docs):
+def _check_secret(docs, namespaces=("sample-review",)):
     policy = docs["ValidatingAdmissionPolicy"]
     spec = policy["spec"]
     assert spec["failurePolicy"] == "Fail"
@@ -69,7 +69,7 @@ def _check_secret(docs):
           object.metadata.name == 'factory-broker-grant-codex-primary') ||
         (request.namespace != 'factory' &&
           (request.userInfo.username == {broker} ||
-            request.namespace in ['sample-review']) &&
+            request.namespace in {list(namespaces)!r}) &&
           object.metadata.name == 'github-git' &&
           has(object.type) && object.type == 'Opaque')
     """
@@ -142,17 +142,19 @@ def test_broker_admission(name, check):
         check(docs)
 
 
-def test_deployed_review_broker_namespaces():
+def test_deployed_broker_admission():
     values = Path(__file__).resolve().parent.parent / "deploy/values.yaml"
-    docs = _policy(
-        "factory-broker-secrets", "-f", os.environ.get("DEPLOY_VALUES", str(values))
-    )
+    deploy = os.environ.get("DEPLOY_VALUES", str(values))
+    docs = _policy("factory-broker-secrets", "-f", deploy)
     (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]
     (namespaces,) = re.findall(
         r"request\.namespace in (\[[^\]]*\])", validation["expression"]
     )
-    assert set(ast.literal_eval(namespaces)) == {
+    enrolled = ast.literal_eval(namespaces)
+    assert set(enrolled) == {
         "factory-r-homelab-review",
         "factory-r-homelab-planner",
         "factory-memory-audit",
     }
+    _check_secret(docs, enrolled)
+    _check_operator(_policy("factory-broker-operator-pods", "-f", deploy))
