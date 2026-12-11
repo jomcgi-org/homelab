@@ -19,6 +19,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider/codexchatgpt"
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/store"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -664,7 +665,12 @@ func TestGrantPlan(t *testing.T) {
 	h.seed(t, time.Now(), time.Now().Add(48*time.Hour))
 	reg := prometheus.NewRegistry()
 	h.metrics.Register(reg)
-	for _, tc := range []struct{ plan, label string }{{"pro", "pro"}, {"future", "unknown"}} {
+	now := time.Now().UTC()
+	h.mgr.opts.Quota = quota.NewStore()
+	if err := h.mgr.opts.Quota.PutGrant(grantName, "codex", quota.Observation{ObservedAt: now.Format(time.RFC3339), Status: "rejected", PlanType: "plus"}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ plan, label string }{{"pro", "pro"}, {"future", "unknown"}, {"", "plus"}} {
 		g := h.stored(t)
 		g.TokenBundle.AccessToken = "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_plan_type":"`+tc.plan+`"}}`)) + ".signature"
 		if err := h.store.SaveGrant(g); err != nil {
@@ -673,7 +679,11 @@ func TestGrantPlan(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.mgr.AdminHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/codex/login", nil))
 		var status map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || status["plan_type"] != tc.plan {
+		want := tc.plan
+		if want == "" {
+			want = "plus"
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || status["plan_type"] != want {
 			t.Fatal("missing grant plan")
 		}
 		h.mgr.Check(context.Background())

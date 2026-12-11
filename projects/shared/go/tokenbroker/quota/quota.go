@@ -76,6 +76,7 @@ type Pacing struct {
 
 // View is the latest observation plus state derived when it is read.
 type View struct {
+	PlanType      string
 	Provider      string
 	Grant         string
 	Observed      bool
@@ -438,7 +439,7 @@ func (s *Store) get(provider string, now time.Time) View {
 func makeView(stored storedObservation, now time.Time) View {
 	obs := stored.Observation
 	view := View{
-		Provider: obs.Provider, Observed: true, ObservedAt: obs.ObservedAt,
+		PlanType: obs.PlanType, Provider: obs.Provider, Observed: true, ObservedAt: obs.ObservedAt,
 		Status: obs.Status, ReachedType: obs.ReachedType, OverageStatus: obs.OverageStatus,
 		ReceivedAt: stored.ReceivedAt, Exhausted: obs.Status == "rejected",
 		Windows: make([]ViewWindow, 0, len(obs.Windows)),
@@ -635,4 +636,56 @@ func ValidObservation(obs Observation, receivedAt time.Time) bool {
 		}
 	}
 	return true
+}
+
+// SplitPlanMetadata keeps the v1 snapshot readable by older brokers. Both
+// keys are committed in the same ConfigMap resource-version update.
+func SplitPlanMetadata(data []byte) ([]byte, []byte, error) {
+	state, err := decodeState(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	plans := map[string]string{}
+	for prefix, records := range map[string]map[string]storedObservation{"grant/": state.Grants, "provider/": state.Observations} {
+		for key, r := range records {
+			if r.Observation.PlanType != "" {
+				plans[prefix+key] = r.Observation.PlanType
+				r.Observation.PlanType = ""
+				records[key] = r
+			}
+		}
+	}
+	if len(plans) == 0 {
+		return data, nil, nil
+	}
+	legacy, err := json.Marshal(state)
+	if err != nil {
+		return nil, nil, err
+	}
+	metadata, err := json.Marshal(planMetadata{Snapshot: sha256.Sum256(legacy), Plans: plans})
+	return legacy, metadata, err
+}
+
+type planMetadata struct {
+	Snapshot [32]byte
+	Plans    map[string]string
+}
+
+// JoinPlanMetadata ignores stale metadata after an older broker writes state.json.
+func JoinPlanMetadata(data, metadata []byte) ([]byte, error) {
+	var m planMetadata
+	if len(metadata) == 0 || json.Unmarshal(metadata, &m) != nil || m.Snapshot != sha256.Sum256(data) {
+		return data, nil
+	}
+	state, err := decodeState(data)
+	if err != nil {
+		return nil, err
+	}
+	for prefix, records := range map[string]map[string]storedObservation{"grant/": state.Grants, "provider/": state.Observations} {
+		for key, r := range records {
+			r.Observation.PlanType = m.Plans[prefix+key]
+			records[key] = r
+		}
+	}
+	return json.Marshal(state)
 }

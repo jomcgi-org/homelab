@@ -37,7 +37,8 @@ func (s *QuotaStateStore) Load() ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return []byte(configMap.Data[quotaStateKey]), configMap.ResourceVersion, nil
+	data, err := quota.JoinPlanMetadata([]byte(configMap.Data[quotaStateKey]), []byte(configMap.Data["plans.json"]))
+	return data, configMap.ResourceVersion, err
 }
 
 // CompareAndSwap replaces the dedicated state key only when resourceVersion
@@ -54,7 +55,16 @@ func (s *QuotaStateStore) CompareAndSwap(revision string, data []byte) (string, 
 	if configMap.Data == nil {
 		configMap.Data = make(map[string]string)
 	}
-	configMap.Data[quotaStateKey] = string(data)
+	legacy, plans, err := quota.SplitPlanMetadata(data)
+	if err != nil {
+		return "", err
+	}
+	configMap.Data[quotaStateKey] = string(legacy)
+	if len(plans) > 0 {
+		configMap.Data["plans.json"] = string(plans)
+	} else {
+		delete(configMap.Data, "plans.json")
+	}
 	updated, err := configMaps.Update(s.ctx(), configMap, metav1.UpdateOptions{})
 	if apierrors.IsConflict(err) {
 		return "", quota.ErrPersistenceConflict
