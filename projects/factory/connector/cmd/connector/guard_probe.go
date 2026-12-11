@@ -30,26 +30,24 @@ func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch
 		if err == nil {
 			release, err = releases.Release(ctx)
 		}
-		// Restore the failure signal from durable cleanup even when the new
-		// deployment is still progressing and cannot run its probe yet.
+		var current dispatch.Deployment
 		ready := err == nil && release.Synced && release.Healthy && len(release.History) > 0
-		if err == nil && !ready {
+		if ready {
+			current = release.History[len(release.History)-1]
+		}
+		probing := ready && current != verified
+		if probing {
+			run, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			err = probe(run, current.Revision)
+			cancel()
+		}
+		if err == nil {
 			err = checkCleanup(ctx)
 		}
-		if ready {
-			current := release.History[len(release.History)-1]
-			if current == verified {
-				err = checkCleanup(ctx)
-			} else {
-				run, cancel := context.WithTimeout(ctx, 10*time.Minute)
-				err = probe(run, current.Revision)
-				cancel()
-				if err == nil {
-					verified = current
-					failed.Set(0)
-					log.Info("shared coder guarded push verified", "revision", current.Revision)
-				}
-			}
+		if err == nil && probing {
+			verified = current
+			failed.Set(0)
+			log.Info("shared coder guarded push verified", "revision", current.Revision)
 		}
 		if err != nil && ctx.Err() == nil {
 			verified = dispatch.Deployment{}
