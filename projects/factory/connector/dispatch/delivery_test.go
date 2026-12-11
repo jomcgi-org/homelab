@@ -39,6 +39,7 @@ import (
 // branch, reviews, check runs and statuses per commit, and a merge queue that
 // takes a PR only at its expected head.
 type fakeGitHub struct {
+	waitReads         *github.Client
 	beforeCompare     func(string)
 	retargetAtEnqueue string
 	probeEnqueue      bool
@@ -4399,6 +4400,52 @@ func TestHoldLabelKeepsAPassingHeadOutOfTheQueue(t *testing.T) {
 	}
 }
 
+type waitReadTokens struct{}
+
+func (waitReadTokens) Token(context.Context, string) (string, error) { return "test", nil }
+func (waitReadTokens) Invalidate(string)                             {}
+
+func TestWaitReadsJournalForbiddenRetry(t *testing.T) {
+	for _, stage := range []string{"head", "queued"} {
+		t.Run(stage, func(t *testing.T) {
+			v := newDeliveryEnv(t)
+			v.delivered()
+			if stage == "queued" {
+				v.gh.green("sha-1")
+				v.poll()
+			}
+			v.cfg.Bindings[0].Review.RequiredChecks = append(v.cfg.Bindings[0].Review.RequiredChecks, dispatch.Check{Name: "build", StatusCreator: "ci-bot"})
+			seen := map[string]bool{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := r.URL.RequestURI()
+				if !seen[key] {
+					seen[key] = true
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/statuses") {
+					fmt.Fprint(w, "[]")
+					return
+				}
+				fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
+			}))
+			defer server.Close()
+			v.gh.waitReads = &github.Client{BaseURL: server.URL, Tokens: waitReadTokens{}}
+			v.poll()
+			keys := []string{"wait-status/jomcgi-org/homelab/1/sha-1/build/ci-bot/1"}
+			if stage == "queued" {
+				keys = []string{"queued-wait/jomcgi-org/homelab/1/sha-1/status/build/ci-bot/1", "wait-check/jomcgi-org/homelab/1/sha-1/100/test/1"}
+			}
+			for _, key := range keys {
+				var attempts int
+				if err := v.st.DB.QueryRow("SELECT attempts FROM status_read WHERE message_id = $1", key).Scan(&attempts); err != nil || attempts != 2 {
+					t.Errorf("%s: attempts=%d err=%v", key, attempts, err)
+				}
+			}
+		})
+	}
+}
+
 func TestQueuedReviewerHoldRefreshesWait(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.delivered()
@@ -6100,14 +6147,20 @@ func (g *fakeGitHub) MergedSince(_ context.Context, _, _ string, since time.Time
 	return g.mergedListing, nil
 }
 
-func (g *fakeGitHub) ListCheckRunsWithJournal(ctx context.Context, repo, sha string, _ github.CheckRunFilter, _ bool, before func(int) error) ([]github.CheckRun, error) {
+func (g *fakeGitHub) ListCheckRunsWithJournal(ctx context.Context, repo, sha string, filter github.CheckRunFilter, retryForbidden bool, before func(int) error) ([]github.CheckRun, error) {
+	if g.waitReads != nil {
+		return g.waitReads.ListCheckRunsWithJournal(ctx, repo, sha, filter, retryForbidden, before)
+	}
 	if err := before(1); err != nil {
 		return nil, err
 	}
 	return g.CheckRuns(ctx, repo, sha)
 }
 
-func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator string, _ bool, before func(int) error) (string, error) {
+func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator string, retryForbidden bool, before func(int) error) (string, error) {
+	if g.waitReads != nil {
+		return g.waitReads.StatusFrom(ctx, repo, sha, name, creator, retryForbidden, before)
+	}
 	status, err := g.StatusDetailFrom(ctx, repo, sha, name, creator, false, before)
 	return status.State, err
 }

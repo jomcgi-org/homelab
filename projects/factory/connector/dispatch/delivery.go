@@ -3084,7 +3084,7 @@ func (e *Engine) waitChecks(ctx context.Context, b *Binding, pr *store.PullReque
 			continue
 		}
 		filter := github.CheckRunFilter{Name: c.Name, AppID: c.AppID, All: true}
-		found, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), sha, filter, false, func(page int) error {
+		found, err := e.gh.ListCheckRunsWithJournal(ctx, b.repo(), sha, filter, true, func(page int) error {
 			return e.BeginStatusRead(ctx, fmt.Sprintf("wait-check/%s/%d/%s/%d/%s/%d", b.repo(), pr.Number, sha, c.AppID, c.Name, page))
 		})
 		if err != nil {
@@ -3111,7 +3111,7 @@ func (e *Engine) refreshHeadWait(ctx context.Context, b *Binding, pr *store.Pull
 		}) {
 			continue
 		}
-		state, err := e.gh.StatusFrom(ctx, b.repo(), d.HeadSHA, check.Name, check.StatusCreator, false, func(page int) error {
+		state, err := e.gh.StatusFrom(ctx, b.repo(), d.HeadSHA, check.Name, check.StatusCreator, true, func(page int) error {
 			return e.BeginStatusRead(ctx, fmt.Sprintf("wait-status/%s/%d/%s/%s/%s/%d", b.repo(), pr.Number, d.HeadSHA, check.Name, check.StatusCreator, page))
 		})
 		if err != nil {
@@ -3140,7 +3140,7 @@ func (e *Engine) refreshQueuedWait(ctx context.Context, b *Binding, pr *store.Pu
 			if c.StatusCreator == "" {
 				continue
 			}
-			state, err := e.gh.StatusFrom(ctx, b.repo(), sha, c.Name, c.StatusCreator, false, journal("status/"+c.Name+"/"+c.StatusCreator))
+			state, err := e.gh.StatusFrom(ctx, b.repo(), sha, c.Name, c.StatusCreator, true, journal("status/"+c.Name+"/"+c.StatusCreator))
 			if err != nil {
 				return nil, nil, err
 			}
