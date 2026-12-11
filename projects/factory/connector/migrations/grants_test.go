@@ -274,6 +274,7 @@ func TestPlannerConversationReaderGrants(t *testing.T) {
 	if _, err := migrations.GrantReaders(context.Background(), owner); err != nil {
 		t.Fatal(err)
 	}
+	testConfirmedPlannerHistory(t, owner)
 	for _, role := range []string{"bosun_reader", "bosun_gloves_reader"} {
 		t.Run(role, func(t *testing.T) {
 			reader := pgtest.AsRole(t, owner, role)
@@ -354,7 +355,7 @@ assessment bosun_request bosun_request_status cancellation ci_head codex_call co
 deferred_fence delivery_attempt delivery_outcome delivery_read escape_scan escaped_defect
 fix_verdict github_consumer_checkpoint github_fact github_receipt grant_block hold_ruling human_gate_attempt
 human_gate_issue joe_decision merge_lesson notify_attempt outbox outbox_kind
-pending_merge_review planner_pending planner_proposal planner_run planner_schedule planner_tracker_attempt
+pending_merge_review planner_pending planner_proposal planner_run planner_run_history planner_schedule planner_tracker_attempt planner_tracker_history
 pr_delivery_results pull_request quota_read reaper_writer recovery_hold renovate_attempt
 renovate_major repo_binding review_event review_verdict run schema_migrations
 scoped_worker_fence session_deletion session_merge session_merge_scan status_read
@@ -403,5 +404,78 @@ func TestInventoryMismatch(t *testing.T) {
 				t.Fatalf("unexpected diagnostic %q", got)
 			}
 		})
+	}
+}
+
+func testConfirmedPlannerHistory(t *testing.T, owner *sql.DB) {
+	t.Helper()
+	write := func(query string) {
+		t.Helper()
+		if _, err := owner.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader := pgtest.AsRole(t, owner, "factory_reader")
+	check := func(want int) {
+		t.Helper()
+		for _, relation := range []string{"planner_run_history", "planner_proposal", "planner_tracker_history"} {
+			var got int
+			err := reader.QueryRow("SELECT count(*) FROM " + relation + " WHERE run_id='history'").Scan(&got)
+			if err != nil || got != want {
+				t.Fatalf("%s count = %d, want %d: %v", relation, got, want, err)
+			}
+		}
+	}
+	write(`INSERT INTO planner_run(run_id,schedule,finished_at) VALUES ('history','reader-test',now());
+		INSERT INTO planner_proposal(run_id,fingerprint,disposition,issue_key,issue_id)
+		VALUES ('history','proposal','joe','HOME-22',22);
+		INSERT INTO planner_tracker_attempt(run_id,fingerprint,operation,resource,writer_epoch)
+		VALUES ('history','proposal','GetIssue','22',1)`)
+	check(0)
+	write(`INSERT INTO factory_private.issue_withheld(issue_key,issue_id,withheld) VALUES ('HOME-22',22,false)`)
+	check(1)
+	write(`UPDATE planner_tracker_attempt SET resource='23' WHERE run_id='history'`)
+	check(0)
+	write(`UPDATE planner_tracker_attempt SET resource='22' WHERE run_id='history'`)
+	check(1)
+	write(`UPDATE factory_private.issue_withheld SET withheld=true WHERE issue_id=22`)
+	check(0)
+	write(`UPDATE factory_private.issue_withheld SET withheld=false WHERE issue_id=22;
+		UPDATE planner_run SET input_snapshot='{"private":"original"}' WHERE run_id='history'`)
+	check(0)
+	// Reapply the migration over populated history and roll back its transaction.
+	// Both the candidate schema and the previous schema must see the full snapshot.
+	ctx := context.Background()
+	tx, err := owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := migrations.DropReaderPolicies(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`DROP VIEW planner_tracker_history, planner_run_history;
+		DROP FUNCTION factory_private.planner_run_visible(text), factory_private.planner_text_confirmed(text);
+		DROP FUNCTION factory_reader_relations();
+		ALTER FUNCTION factory_reader_base_relations() RENAME TO factory_reader_relations`); err != nil {
+		t.Fatal(err)
+	}
+	body, err := migrations.Body("HOME-1413_planner_history")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.RunMigration(ctx, tx, body); err != nil {
+		t.Fatal(err)
+	}
+	var preserved bool
+	if err := tx.QueryRow(`SELECT input_snapshot = '{"private":"original"}'::jsonb FROM planner_run WHERE run_id='history'`).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("migration changed connector snapshot: %v", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var original string
+	if err := owner.QueryRow(`SELECT input_snapshot->>'private' FROM planner_run WHERE run_id='history'`).Scan(&original); err != nil || original != "original" {
+		t.Fatalf("connector snapshot = %q, %v", original, err)
 	}
 }

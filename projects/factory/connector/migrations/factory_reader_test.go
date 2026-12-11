@@ -361,17 +361,19 @@ func TestEveryLinkUsesTheVisibilityPredicate(t *testing.T) {
 // TestReadableColumnsAreReviewed until someone adds it here and, when it
 // holds free text, to the table's text scan.
 var reviewedColumns = map[string]string{
-	"codex_call":       "id atespace session_id actor_uid delivery_attempt_id started_at",
-	"codex_usage":      "call_id response_id input_tokens cached_input_tokens output_tokens model service_tier",
-	"delivery_attempt": "id run_id seq run_attempt work_item_epoch decision_id kind message_id kagent_namespace kagent_agent context_id task_id state error_class error evidence_uri writer_epoch issues first_sent_at sent_at finished_at context event_count event_at tool_running rendered_prompt guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class execution_possible kagent_outcome actual_start_sha start_mismatch placement_waits analysis_main_sha activation_verdict reverted_at",
-	"delivery_outcome": "node_id work_item_id number arm task_class guidance_version first_build_minutes rework_minutes review_rounds ci_fix_rounds tokens time_held merged_at merge_sha abandoned reverted_at checked_until metrics_recorded retry_at scan_until",
-	"joe_decision":     "id issue_key field new_value rationale old_value guild_id channel_id message_id author_id joe_words verified_at confirmed_at proposal_message_id issue_id field_written_at state refusal attempts retries next_attempt_at proposed_at created_at applied_at note_quote_verified",
-	"merge_lesson":     "work_item_id head_sha lesson",
-	"planner_proposal": "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at verdict metric cause replay_present",
-	"planner_schedule": "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day triage_observe triage_refusal_streak decay_enabled",
-	"pull_request":     "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title mergeable polled_wait ci_failing review_wait stopped_grace_since active_reopen_count",
-	"repo_binding":     "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
-	"review_event":     "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id failure_key limited_by_rebase",
+	"codex_call":              "id atespace session_id actor_uid delivery_attempt_id started_at",
+	"codex_usage":             "call_id response_id input_tokens cached_input_tokens output_tokens model service_tier",
+	"delivery_attempt":        "id run_id seq run_attempt work_item_epoch decision_id kind message_id kagent_namespace kagent_agent context_id task_id state error_class error evidence_uri writer_epoch issues first_sent_at sent_at finished_at context event_count event_at tool_running rendered_prompt guidance_system_prompt model reasoning_effort arm base_sha prompt_hash task_class execution_possible kagent_outcome actual_start_sha start_mismatch placement_waits analysis_main_sha activation_verdict reverted_at",
+	"delivery_outcome":        "node_id work_item_id number arm task_class guidance_version first_build_minutes rework_minutes review_rounds ci_fix_rounds tokens time_held merged_at merge_sha abandoned reverted_at checked_until metrics_recorded retry_at scan_until",
+	"joe_decision":            "id issue_key field new_value rationale old_value guild_id channel_id message_id author_id joe_words verified_at confirmed_at proposal_message_id issue_id field_written_at state refusal attempts retries next_attempt_at proposed_at created_at applied_at note_quote_verified",
+	"merge_lesson":            "work_item_id head_sha lesson",
+	"planner_proposal":        "run_id fingerprint disposition reserved_at closed_at issue_key reproducible title description priority create_started next_attempt filing_stopped issue_id outcome_checked_at verdict metric cause replay_present",
+	"planner_run_history":     "run_id schedule started_at finished_at input_tokens output_tokens",
+	"planner_tracker_history": "run_id attempts last_attempt refusals",
+	"planner_schedule":        "name namespace ceiling min_interval cooldown per_run low_yield issue_title instructions enabled prompt max_per_day max_per_week max_delegated_per_day triage_observe triage_refusal_streak decay_enabled",
+	"pull_request":            "id work_item_id number node_id head_sha merge_queue_state state created_at updated_at url polled_at enqueued_head_sha ejected_head_sha merge_commit_sha merged_at merge_group_sha human_gate_polled_at held_since held_duration title mergeable polled_wait ci_failing review_wait stopped_grace_since active_reopen_count",
+	"repo_binding":            "name owner repo base_branch itsaplan_project kagent_namespace kagent_agent branch_prefix max_engineering_retries updated_at review_merges_since",
+	"review_event":            "id pull_request_id github_node_id commit_sha author kind disposition created_at source round_run_id failure_key limited_by_rebase",
 	// rounds (HOME-1519) holds finding IDs and classes from the same public
 	// check run as summary; its row policy hides the row with its work item.
 	"review_verdict": "pull_request_id head_sha number conclusion title summary completed_at rounds",
