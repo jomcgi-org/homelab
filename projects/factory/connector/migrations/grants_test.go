@@ -360,22 +360,35 @@ stopped_pr_attempt storyboard_delivery storyboard_messages storyboard_prose_mess
 storyboard_pull_requests storyboard_reviews storyboard_run_usage task_metadata_read task_transcript triage_action
 triage_card triage_digest triage_index triage_override triage_read triage_report triage_run unassigned_worker_loss
 work_item worker_deletion worker_fence worker_pool_capacity writer`
-	want := strings.Fields(publicRelations)
-	if !slices.Equal(seenPublic, want) {
-		var added, missing []string
-		for _, name := range seenPublic {
-			if !slices.Contains(want, name) {
-				added = append(added, name)
-			}
-		}
-		for _, name := range want {
-			if !slices.Contains(seenPublic, name) {
-				missing = append(missing, name)
-			}
-		}
-		t.Errorf("readable public inventory mismatch: added %v, missing %v", added, missing)
+	if mismatch := inventoryMismatch(seenPublic, strings.Fields(publicRelations)); mismatch != "" {
+		t.Error(mismatch)
 	}
 	if !found {
 		t.Error("planner_run missing from readable relations")
+	}
+}
+
+func inventoryMismatch(seenPublic, want []string) string {
+	if slices.Equal(seenPublic, want) {
+		return ""
+	}
+	var added, missing []string
+	for _, name := range seenPublic {
+		if !slices.Contains(want, name) {
+			added = append(added, name)
+		}
+	}
+	for _, name := range want {
+		if !slices.Contains(seenPublic, name) {
+			missing = append(missing, name)
+		}
+	}
+	return fmt.Sprintf("readable public inventory mismatch: added %v, missing %v", added, missing)
+}
+
+func TestInventoryMismatch(t *testing.T) {
+	got := inventoryMismatch([]string{"common", "new_table"}, []string{"common", "old_view"})
+	if got != "readable public inventory mismatch: added [new_table], missing [old_view]" {
+		t.Fatal(got)
 	}
 }
