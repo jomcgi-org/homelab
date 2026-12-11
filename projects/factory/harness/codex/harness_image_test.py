@@ -66,43 +66,6 @@ def test_image_bundles_gpt_6_3_astra_catalog(tmp_path: Path) -> None:
     by_slug = {m["slug"]: m for m in catalog["models"]}
     assert by_slug["gpt-6.3-astra"]["apply_patch_tool_type"] == "freeform"
     assert by_slug["gpt-6.2-astra"]["apply_patch_tool_type"] == "freeform"
-    # Extract the pinned Codex binary from the base image and prove it accepts
-    # /etc/codex/config.toml and loads gpt-6.3-astra under --strict-config.
-    base_layout = Path(os.environ["BASE_LAYOUT"])
-    rootfs = tmp_path / "rootfs"
-    rootfs.mkdir()
-    for digest in _layers(base_layout):
-        with tarfile.open(_blob(base_layout, digest)) as base_layer:
-            for member in base_layer.getmembers():
-                name = member.name.removeprefix("./")
-                if name in ("usr/local/bin/codex",):
-                    base_layer.extract(member, rootfs, filter="data")
-    codex_bin = rootfs / "usr/local/bin/codex"
-    codex_bin.chmod(0o755)
-    codex_home = tmp_path / "home"
-    codex_home.mkdir()
-    script = """
-set -eu
-mount --make-rprivate /
-mkdir -p /etc/codex 2>/dev/null || true
-mount --bind "$1/etc/codex" /etc/codex
-CODEX_HOME="$1/home" "$2" app-server --strict-config --stdio <<'RPC'
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"0.0.1"}}}
-{"jsonrpc":"2.0","method":"initialized","params":{}}
-{"jsonrpc":"2.0","id":2,"method":"model/list","params":{}}
-RPC
-"""
-    run = subprocess.run(
-        ["unshare", "-Urm", "sh", "-c", script, "sh", str(tmp_path), str(codex_bin)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert run.returncode == 0, run.stderr
-    responses = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
-    model_resp = next(r for r in responses if r.get("id") == 2)
-    slugs = [m.get("model") or m.get("id") for m in model_resp["result"]["data"]]
-    assert "gpt-6.3-astra" in slugs, slugs
 
 
 def test_image_runs_the_pinned_mandoline() -> None:

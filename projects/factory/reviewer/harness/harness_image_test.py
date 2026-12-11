@@ -239,6 +239,71 @@ def test_factory_model_starts_in_the_image(rootfs: Path) -> None:
     assert "check" in run.stdout
 
 
+def test_codex_loads_gpt_6_3_astra_from_system_config(rootfs: Path) -> None:
+    """The pinned Codex binary loads /etc/codex/config.toml under --strict-config."""
+    env = [*_env(), "CODEX_HOME=/tmp/codex", "HOME=/tmp/codex"]
+    proc = subprocess.Popen(
+        [
+            "unshare",
+            "-Urm",
+            "sh",
+            "-c",
+            _CHROOT,
+            "sh",
+            sys.executable,
+            _ENTER,
+            str(rootfs),
+            str(len(env)),
+            *env,
+            "sh",
+            "-c",
+            "mkdir -p /tmp/codex && exec /usr/local/bin/codex app-server --strict-config --stdio",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert (
+        proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    )
+
+    def send(msg: dict) -> None:
+        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.flush()
+
+    def recv_id(want: int) -> dict:
+        for line in proc.stdout:
+            if not line.strip():
+                continue
+            msg = json.loads(line)
+            if msg.get("id") == want:
+                return msg
+        raise AssertionError(
+            f"app-server closed before id={want}: {proc.stderr.read()}"
+        )
+
+    try:
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"clientInfo": {"name": "test", "version": "0.0.1"}},
+            }
+        )
+        recv_id(1)
+        send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+        send({"jsonrpc": "2.0", "id": 2, "method": "model/list", "params": {}})
+        model_resp = recv_id(2)
+        slugs = [m.get("model") or m.get("id") for m in model_resp["result"]["data"]]
+        assert "gpt-6.3-astra" in slugs, slugs
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=30)
+    assert proc.returncode == 0, proc.stderr.read()
+
+
 def _require_landlock() -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
