@@ -133,8 +133,6 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
     package: tuple[Path, Path],
 ) -> None:
     _, values = package
-    # Both paths remain checked in during preparation. This fails if a later
-    # edit updates the live git values without updating the bundled copy.
     assert (values / "values-homelab.yaml").read_bytes() == _DEPLOY.read_bytes()
     expected = yaml.safe_load((_CHART / "values.yaml").read_text())
     published = yaml.safe_load((values / "values.yaml").read_text())
