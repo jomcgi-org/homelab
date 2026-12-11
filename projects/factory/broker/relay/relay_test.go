@@ -1540,7 +1540,7 @@ func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
 	release := sync.OnceFunc(func() { close(p.release) })
 	defer release()
 	record := func(at time.Time, status string) {
-		q.record(quota.Observation{ObservedAt: at.Add(-time.Millisecond).Format(time.RFC3339Nano), Status: status}, at)
+		q.recordAccount("account", quota.Observation{ObservedAt: at.Add(-time.Millisecond).Format(time.RFC3339Nano), Status: status}, at)
 	}
 	record(start.Add(time.Second), "warning")
 	select {

@@ -55,7 +55,7 @@ func ParseQuotaHeaders(h http.Header, statusCode int, now time.Time) (quota.Obse
 		obs.Windows = append(obs.Windows, window)
 	}
 	if len(obs.Windows) == 0 && status != "rejected" {
-		return quota.Observation{}, false
+		return quota.Observation{PlanType: obs.PlanType}, false
 	}
 	return obs, true
 }

@@ -76,7 +76,6 @@ type Pacing struct {
 
 // View is the latest observation plus state derived when it is read.
 type View struct {
-	PlanType      string
 	Provider      string
 	Grant         string
 	Observed      bool
@@ -127,7 +126,14 @@ type storedObservation struct {
 	ReceivedAt  time.Time   `json:"received_at"`
 }
 
+type observedPlan struct {
+	Account    string
+	PlanType   string
+	ReceivedAt time.Time
+}
+
 type persistedState struct {
+	Plans        map[string]observedPlan      `json:"plans,omitempty"`
 	Version      int                          `json:"version"`
 	Observations map[string]storedObservation `json:"providers"`
 	Grants       map[string]storedObservation `json:"grants"`
@@ -162,7 +168,7 @@ func KeepCommittedOnWriteFailure() StoreOption {
 
 func emptyState() persistedState {
 	return persistedState{
-		Version:      persistenceVersion,
+		Version: persistenceVersion, Plans: make(map[string]observedPlan),
 		Observations: make(map[string]storedObservation),
 		Grants:       make(map[string]storedObservation),
 	}
@@ -204,19 +210,38 @@ func NewPersistentStore(persistence Persistence, opts ...StoreOption) (*Store, e
 // provider view with the same candidate. Each view independently keeps its
 // newest record, while both decisions are committed in one durable snapshot.
 func (s *Store) PutGrant(grant, provider string, obs Observation, receivedAt time.Time) error {
-	return s.put(grant, provider, obs, receivedAt)
+	return s.put(grant, provider, "", obs, receivedAt)
 }
 
 // Put records one provider-level observation.
 func (s *Store) Put(provider string, obs Observation, receivedAt time.Time) error {
-	return s.put("", provider, obs, receivedAt)
+	return s.put("", provider, "", obs, receivedAt)
 }
 
-func (s *Store) put(grant, provider string, obs Observation, receivedAt time.Time) error {
+// PutAccountGrant records plan metadata independently of quota windows.
+func (s *Store) PutAccountGrant(grant, provider, account string, obs Observation, receivedAt time.Time) error {
+	return s.put(grant, provider, account, obs, receivedAt)
+}
+
+// GrantPlan returns only metadata attributed to the current account.
+func (s *Store) GrantPlan(grant, account string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p := s.state.Plans[grant]
+	if !s.readable || account == "" || p.Account != account {
+		return ""
+	}
+	return p.PlanType
+}
+
+func (s *Store) put(grant, provider, account string, obs Observation, receivedAt time.Time) error {
 	obs.Provider = provider
 	obs.Windows = append([]Window(nil), obs.Windows...)
+	plan := obs.PlanType
+	obs.PlanType = ""
+	planOnly := obs.Status == "" && plan != "" && account != "" && grant != ""
 	candidate := storedObservation{Observation: obs, ReceivedAt: receivedAt.UTC()}
-	if provider == "" || !ValidObservation(candidate.Observation, candidate.ReceivedAt) {
+	if provider == "" || (!planOnly && !ValidObservation(candidate.Observation, candidate.ReceivedAt)) {
 		return errors.New("invalid quota observation")
 	}
 
@@ -224,9 +249,19 @@ func (s *Store) put(grant, provider string, obs Observation, receivedAt time.Tim
 	defer s.mu.Unlock()
 	for attempts := 0; attempts < 5; attempts++ {
 		next := cloneState(s.state)
-		changed := replaceIfNewer(next.Observations, provider, candidate)
-		if grant != "" {
-			changed = replaceIfNewer(next.Grants, grant, candidate) || changed
+		changed := false
+		if !planOnly {
+			changed = replaceIfNewer(next.Observations, provider, candidate)
+			if grant != "" {
+				changed = replaceIfNewer(next.Grants, grant, candidate) || changed
+			}
+		}
+		if plan != "" && account != "" && grant != "" {
+			old := next.Plans[grant]
+			if !receivedAt.Before(old.ReceivedAt) && (old.Account != account || old.PlanType != plan || !old.ReceivedAt.Equal(receivedAt)) {
+				next.Plans[grant] = observedPlan{Account: account, PlanType: plan, ReceivedAt: receivedAt}
+				changed = true
+			}
 		}
 		if !changed {
 			return nil
@@ -322,6 +357,9 @@ func compareRecords(left, right storedObservation) int {
 
 func cloneState(state persistedState) persistedState {
 	cloned := emptyState()
+	for k, v := range state.Plans {
+		cloned.Plans[k] = v
+	}
 	for provider, record := range state.Observations {
 		cloned.Observations[provider] = cloneRecord(record)
 	}
@@ -439,7 +477,7 @@ func (s *Store) get(provider string, now time.Time) View {
 func makeView(stored storedObservation, now time.Time) View {
 	obs := stored.Observation
 	view := View{
-		PlanType: obs.PlanType, Provider: obs.Provider, Observed: true, ObservedAt: obs.ObservedAt,
+		Provider: obs.Provider, Observed: true, ObservedAt: obs.ObservedAt,
 		Status: obs.Status, ReachedType: obs.ReachedType, OverageStatus: obs.OverageStatus,
 		ReceivedAt: stored.ReceivedAt, Exhausted: obs.Status == "rejected",
 		Windows: make([]ViewWindow, 0, len(obs.Windows)),
@@ -645,19 +683,11 @@ func SplitPlanMetadata(data []byte) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	plans := map[string]string{}
-	for prefix, records := range map[string]map[string]storedObservation{"grant/": state.Grants, "provider/": state.Observations} {
-		for key, r := range records {
-			if r.Observation.PlanType != "" {
-				plans[prefix+key] = r.Observation.PlanType
-				r.Observation.PlanType = ""
-				records[key] = r
-			}
-		}
-	}
+	plans := state.Plans
 	if len(plans) == 0 {
 		return data, nil, nil
 	}
+	state.Plans = nil
 	legacy, err := json.Marshal(state)
 	if err != nil {
 		return nil, nil, err
@@ -668,7 +698,7 @@ func SplitPlanMetadata(data []byte) ([]byte, []byte, error) {
 
 type planMetadata struct {
 	Snapshot [32]byte
-	Plans    map[string]string
+	Plans    map[string]observedPlan
 }
 
 // JoinPlanMetadata ignores stale metadata after an older broker writes state.json.
@@ -681,11 +711,6 @@ func JoinPlanMetadata(data, metadata []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for prefix, records := range map[string]map[string]storedObservation{"grant/": state.Grants, "provider/": state.Observations} {
-		for key, r := range records {
-			r.Observation.PlanType = m.Plans[prefix+key]
-			records[key] = r
-		}
-	}
+	state.Plans = m.Plans
 	return json.Marshal(state)
 }
