@@ -291,6 +291,24 @@ def test_upstream_factory_contracts(tmp_path):
                 migration_args,
                 env=env,
             )
+            # Both entries survive only if the later reader inventories win.
+            withheld = run(
+                [
+                    pg_bin / "psql",
+                    "--dbname",
+                    env["FACTORY_CONNECTOR_DATABASE_URL"],
+                    "-XAtc",
+                    """SELECT relname FROM public.factory_reader_relations()
+                       WHERE relname IN ('planner_pending', 'storyboard_run_usage')
+                         AND rule = 'withheld'
+                       ORDER BY relname""",
+                ],
+                env=env,
+            )
+            assert withheld.stdout.splitlines() == [
+                "planner_pending",
+                "storyboard_run_usage",
+            ]
             result = run(
                 [
                     bun,
