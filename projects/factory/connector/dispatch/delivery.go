@@ -2863,7 +2863,7 @@ func (e *Engine) promptStatuses(ctx context.Context, b *Binding, head string, be
 		if c.StatusCreator == "" {
 			continue
 		}
-		status, err := e.gh.StatusDetailFrom(ctx, b.repo(), head, c.Name, c.StatusCreator, false, func(int) error {
+		status, err := e.gh.StatusDetailFrom(ctx, b.repo(), head, c.Name, c.StatusCreator, true, func(int) error {
 			return before(head + "/" + c.Name + "/" + c.StatusCreator)
 		})
 		if err != nil {

@@ -2112,7 +2112,13 @@ func TestCommitTreeAndMergeBaseReadTheNamedCommits(t *testing.T) {
 }
 
 func TestStatusDetailFromPreservesMatchingTargetURL(t *testing.T) {
+	requests := 0
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		_, _ = w.Write([]byte(`[
 			{"context":"pr-checks","state":"success","creator":{"login":"foreign"},"target_url":"https://ci.example/foreign"},
 			{"context":"pr-checks","state":"failure","creator":{"login":"trusted"},"target_url":"https://ci.example/run/2"},
@@ -2122,8 +2128,8 @@ func TestStatusDetailFromPreservesMatchingTargetURL(t *testing.T) {
 	defer gh.Close()
 	c := &Client{BaseURL: gh.URL, Tokens: fixedTokens{}}
 	calls := 0
-	got, err := c.StatusDetailFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", false, func(page int) error { calls++; return nil })
-	if err != nil || got.State != "failure" || got.URL != "https://ci.example/run/2" || calls != 1 {
+	got, err := c.StatusDetailFrom(context.Background(), "example-org/homelab", "head", "pr-checks", "trusted", true, func(page int) error { calls++; return nil })
+	if err != nil || got.State != "failure" || got.URL != "https://ci.example/run/2" || calls != 2 {
 		t.Fatalf("status %+v calls %d err %v", got, calls, err)
 	}
 }

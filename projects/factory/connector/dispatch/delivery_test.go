@@ -50,6 +50,7 @@ type fakeGitHub struct {
 	branches          map[string]*fakeBranch
 	prs               []*fakePR
 	checks            map[string][]github.CheckRun
+	promptRetried403  bool
 	statusHistory     map[string][]github.Status
 	statuses          map[string][]github.Status
 	creates           int
@@ -4710,6 +4711,9 @@ func TestReviewPromptFindsPublisherBehindNewerStatus(t *testing.T) {
 	if prompt := v.lastSendText(); !strings.Contains(prompt, "Workflow result on sha-1: pr-checks success") {
 		t.Fatalf("missing configured publisher result in prompt: %s", prompt)
 	}
+	if !v.gh.promptRetried403 {
+		t.Fatal("repair prompt status read disabled credential refresh on 403")
+	}
 }
 
 func TestCIStatusRoundNamesFailingTargetsAndTests(t *testing.T) {
@@ -6126,7 +6130,8 @@ func (g *fakeGitHub) StatusFrom(ctx context.Context, repo, sha, name, creator st
 	return status.State, err
 }
 
-func (g *fakeGitHub) StatusDetailFrom(ctx context.Context, repo, sha, name, creator string, _ bool, before func(int) error) (github.Status, error) {
+func (g *fakeGitHub) StatusDetailFrom(ctx context.Context, repo, sha, name, creator string, retryForbidden bool, before func(int) error) (github.Status, error) {
+	g.promptRetried403 = g.promptRetried403 || retryForbidden
 	if err := before(1); err != nil {
 		return github.Status{}, err
 	}
