@@ -262,10 +262,16 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 			return errors.New("outstanding cleanup")
 		}
 		return nil
-	}, func(context.Context, string) error { return nil }, failed, after, func(context.Context, string) error {
+	}, func(context.Context, string) error { return nil }, failed, after, func(_ context.Context, revision string) error {
+		if revision != polls[i].revision {
+			t.Fatalf("%s: probed revision %q, want %q", polls[i].name, revision, polls[i].revision)
+		}
 		probes++
 		return nil
 	})
+	if i != len(polls) {
+		t.Fatalf("watcher stopped after %d of %d polls", i, len(polls))
+	}
 }
 
 func TestWatcherChecksCleanupAfterSuccessfulProbe(t *testing.T) {
