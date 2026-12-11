@@ -364,14 +364,23 @@ def test_workers_ai_opt_in_gives_the_coder_the_route() -> None:
     ] == [("OnePasswordItem", ns, "factory-workers-ai")]
 
 
-def test_schema_rejects_an_unknown_egress_name(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("agents.codex.egress={github-git,workers}", "agents.codex.egress"),
+        ("discord.bridge.enabled=true", "discord.bridge needs discord.agent"),
+    ],
+)
+def test_identical_invalid_renders_launch_helm_once(
+    tmp_path: Path, override: str, message: str
+) -> None:
     values = tmp_path / "values.yaml"
     values.write_bytes(_DEPLOY_VALUES.read_bytes())
     with patch.object(subprocess, "run", wraps=subprocess.run) as helm:
         diagnostics = []
         for _ in range(2):
-            with pytest.raises(RuntimeError, match="agents.codex.egress") as error:
-                _render(["agents.codex.egress={github-git,workers}"], values=values)
+            with pytest.raises(RuntimeError, match=message) as error:
+                _render([override], values=values)
             diagnostics.append(str(error.value))
         assert diagnostics[0] == diagnostics[1]
         helm.assert_called_once()
@@ -1905,8 +1914,6 @@ def test_discord_is_off_by_default_and_checks_its_wiring() -> None:
         if d["metadata"].get("namespace")
         in ("factory-discord", "factory-discord-agent")
     ]
-    with pytest.raises(RuntimeError, match="discord.bridge needs discord.agent"):
-        _render(["discord.bridge.enabled=true"])
     with pytest.raises(RuntimeError, match="kagent.rbac.namespaces"):
         _render(["discord.agent.enabled=true"])
     # The Agent's namespace is its own, and its runtime matches every other.
