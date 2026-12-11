@@ -300,7 +300,7 @@ func (e *Engine) outcome(ctx context.Context, code trace.Span, round int, b *Bin
 		if key == "" {
 			in.goal = nil // The State keeps no answer for another issue.
 		} else {
-			in.goal = e.goalCheck(ctx, b, pr, round, in, r, commits, l)
+			in.goal = e.goalCheck(ctx, b, pr, round, in, r, headActivation(pr.HeadSHA, commits), l)
 		}
 		assessActivation(r, pr.HeadSHA, commits)
 		prior := in.prior.Previous()

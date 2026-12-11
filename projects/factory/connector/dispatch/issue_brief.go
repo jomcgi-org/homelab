@@ -41,10 +41,10 @@ const previousSelfCheckBrief = selfCheckIntro +
 	"Put in the public pull request body only evidence safe to publish, never issue text.\n\n"
 
 const selfCheckBrief = selfCheckIntro +
-	"- For each behavior change, add to the head commit: Regression: test name | old behavior | failing assertion.\n" +
+	"- Show each regression in the test diff. Head commit: Regression: test name | old behavior | failing assertion.\n" +
 	"- Read the diff hunk by hunk.\n" +
 	"3. Put each \"Done when\" line's evidence in your final message. " +
-	"Public PR body: only evidence safe to publish, never issue text.\n\n"
+	"PR body: only evidence safe to publish, never issue text.\n\n"
 
 // plannerEvidenceContract precedes an issue that quotes planner output, on
 // the first send and on a replacement session.

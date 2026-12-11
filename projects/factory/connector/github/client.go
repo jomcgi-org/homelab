@@ -1283,7 +1283,7 @@ var privateSubject = regexp.MustCompile(strings.Join([]string{
 // PrivateSubject reports whether publishing the subject could expose private data.
 func PrivateSubject(subject string) bool { return privateSubject.MatchString(subject) }
 
-// RegressionRows selects complete public claims for both the PR and the goal reviewer.
+// RegressionRows selects complete public claims for the public PR body.
 func RegressionRows(message string) string {
 	const budget = 4000
 	var rows strings.Builder

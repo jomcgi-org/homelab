@@ -768,6 +768,20 @@ func TestInitialPRCarriesPublicRegressionEvidence(t *testing.T) {
 	}
 }
 
+func TestInitialPROmitsMalformedRegressionRows(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.deliverSubject("fix(test): retry deliveries\n\nRegression: Missing | old behavior\nRegression: Blank |   | assertion\nRegression: Extra | old | assertion | unexpected\nRegression: Valid | old | assertion")
+	body := v.gh.PRs()[0].body
+	for _, invalid := range []string{"Missing |", "Blank |", "Extra |"} {
+		if strings.Contains(body, invalid) {
+			t.Errorf("initial PR contains malformed mapping %q", invalid)
+		}
+	}
+	if !strings.Contains(body, "Valid | old | assertion") {
+		t.Fatal("missing valid mapping after malformed rows")
+	}
+}
+
 func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {
 	for name, subject := range map[string]string{
 		"secret":         "fix(auth): rotate ghp_" + strings.Repeat("a", 36),

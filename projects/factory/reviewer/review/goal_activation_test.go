@@ -27,24 +27,23 @@ func TestHeadActivationReadsOnlyThePendingHeadStep(t *testing.T) {
 	}
 }
 
-func TestFirstGoalReviewReceivesOnlyCompleteHeadRegressionRows(t *testing.T) {
+func TestFirstGoalReviewReadsRegressionCheckFromDiff(t *testing.T) {
 	h, _ := issueHarness(t)
 	withComments(h)
-	row := "TestRetry | old behavior | " + strings.Repeat("x", 900)
-	message := "Refs HOME-58\n" + strings.Repeat("Regression: "+row+"\n", 4) + "Regression: TestOverflow | old | " + strings.Repeat("y", 900)
-	stale := prCommit("earlier", "Regression: TestStale | old | wrong assertion")
+	const claim = "TestCommitOnly | old | unsupported assertion"
+	const check = "+func TestRetryAfterFailure(t *testing.T) {"
 	h.gh.withLock(func() {
 		pr := h.gh.prs[7]
-		pr.Commits[0].Commit.Message = message
-		pr.Commits = append([]github.PullRequestCommit{stale}, pr.Commits...)
+		pr.Commits[0].Commit.Message = "Refs HOME-58\n\nRegression: " + claim
+		pr.Files = []github.PullRequestFile{{Path: "retry_test.go", Status: "added", Additions: 1, Patch: check}}
 	})
 	h.k.goal = goalReply(`{"criteria":[],"overall":"met"}`)
 	e, ctx, _ := h.start()
 	h.k.finish(runReview(t, h, e, ctx, 7, shaA), kagent.StateCompleted, report(t, passing))
 	e.Wait()
 	texts := goalTexts(h)
-	if len(texts) == 0 || strings.Count(texts[0], "> "+row) != 4 || strings.Contains(texts[0], "TestStale") || strings.Contains(texts[0], "TestOverflow") {
-		t.Fatal("first goal prompt must quote the four complete rows from its exact head")
+	if len(texts) == 0 || !strings.Contains(texts[0], check) || strings.Contains(texts[0], claim) {
+		t.Fatal("first goal review must see the test diff and exclude commit-only regression claims")
 	}
 }
 
