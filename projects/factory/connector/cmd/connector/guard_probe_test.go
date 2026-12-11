@@ -216,30 +216,55 @@ func TestWatcherSkipsVerifiedDeploymentOnNextPoll(t *testing.T) {
 	}
 }
 
-func TestWatcherReportsPendingCleanupOnVerifiedDeployment(t *testing.T) {
+type watcherRelease struct{ snapshot dispatch.Release }
+
+func (r *watcherRelease) Release(context.Context) (*dispatch.Release, error) { return &r.snapshot, nil }
+
+func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	polls := []struct {
+		name, revision string
+		healthy        bool
+		wantProbes     int
+		wantGauge      float64
+	}{
+		{"initial verification", "one", true, 1, 0},
+		{"already verified", "one", true, 1, 1},
+		{"progressing", "two", false, 1, 1},
+		{"newly ready", "two", true, 2, 1},
+	}
+	var release watcherRelease
+	setRelease := func(i int) {
+		release.snapshot = dispatch.Release{Synced: true, Healthy: polls[i].healthy, History: []dispatch.Deployment{{Revision: polls[i].revision}}}
+	}
+	setRelease(0)
 	failed := metrics.New(nil).GuardProbeFailed
 	var pending error
-	probes := 0
+	i, probes, checks := 0, 0, 0
 	after := func(time.Duration) <-chan time.Time {
-		if pending == nil {
-			if probes != 1 || testutil.ToFloat64(failed) != 0 {
-				t.Fatal("first poll did not verify deployment")
-			}
+		row := polls[i]
+		if gauge := testutil.ToFloat64(failed); gauge != row.wantGauge || probes != row.wantProbes || checks != i+1 {
+			t.Fatalf("%s: gauge=%v probes=%d cleanup checks=%d", row.name, gauge, probes, checks)
+		}
+		i++
+		if i == 1 {
 			pending = errors.New("outstanding cleanup")
-		} else {
+		}
+		if i == len(polls) {
 			cancel()
+		} else {
+			setRelease(i)
 		}
 		return time.After(0)
 	}
-	watchGuardRollouts(ctx, slog.Default(), new(wrongTipProbe), func(context.Context) error { return pending }, func(context.Context, string) error { return nil }, failed, after, func(context.Context, string) error {
+	watchGuardRollouts(ctx, slog.Default(), &release, func(context.Context) error {
+		checks++
+		return pending
+	}, func(context.Context, string) error { return nil }, failed, after, func(context.Context, string) error {
 		probes++
 		return nil
 	})
-	if got := testutil.ToFloat64(failed); got != 1 || probes != 1 {
-		t.Fatalf("after cleanup became pending: gauge=%v probes=%d", got, probes)
-	}
 }
 
 func TestWatcherChecksCleanupAfterSuccessfulProbe(t *testing.T) {
