@@ -481,6 +481,17 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 		probes++
 		return nil
 	}
+	var deadline time.Time
+	checkDeadline := func() {
+		t.Helper()
+		var current time.Time
+		if err := st.DB.QueryRowContext(ctx, "SELECT retry_at FROM factory_private.guard_probe_cleanup WHERE request_id='probe'").Scan(&current); err != nil {
+			t.Fatal(err)
+		}
+		if !current.Equal(deadline) {
+			t.Fatalf("cleanup deadline moved from %v to %v", deadline, current)
+		}
+	}
 	poll := 0
 	after := func(delay time.Duration) <-chan time.Time {
 		poll++
@@ -489,14 +500,33 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 			if probes != 1 || delay != time.Minute || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("initial revision did not verify")
 			}
-			exec(`INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
- VALUES ('probe','factory','coder','session','caller',now()+interval '13 minutes')`)
-			check(1, 0)
+			// A second watcher probes while the first retains its verified revision.
+			other, stop := context.WithCancel(ctx)
+			defer stop()
+			otherFailed := prometheus.NewGauge(prometheus.GaugeOpts{Name: "other_probe_failed"})
+			create := func(ctx context.Context, _ string) error {
+				err := st.DB.QueryRowContext(ctx, `INSERT INTO factory_private.guard_probe_cleanup(request_id, namespace, agent, session_id, caller, retry_at)
+ VALUES ('probe','factory','coder','session','caller',now()+interval '13 minutes') RETURNING retry_at`).Scan(&deadline)
+				if err != nil {
+					t.Fatal(err)
+				}
+				check(1, 0)
+				return nil
+			}
+			watchGuardRollouts(other, slog.Default(), release, engine.CheckGuardCleanup, func(context.Context, string) error { return nil }, otherFailed, func(delay time.Duration) <-chan time.Time {
+				if delay != 5*time.Minute || testutil.ToFloat64(otherFailed) != 1 {
+					t.Fatal("successful probe hid cleanup created during the probe")
+				}
+				stop()
+				return nil
+			}, create)
 		case 2:
+			checkDeadline()
 			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("verified revision missed pending cleanup")
 			}
 		case 3:
+			checkDeadline()
 			if probes != 2 || delay != 5*time.Minute || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("successful retry masked pending cleanup")
 			}
