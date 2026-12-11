@@ -5891,6 +5891,119 @@ func TestRecutWithoutNewTipOpensNoPR(t *testing.T) {
 	}
 }
 
+// TestCICapOutcomeRecutsAndClosesAfterMaxRecuts verifies that a PR at the
+// review-round cap with failing required CI (and no reviewer check, as under
+// reviewAfterChecks) re-cuts in a fresh session while MaxRecuts allows, then
+// closes and stops once MaxRecuts is spent, while respecting hold labels.
+func TestCICapOutcomeRecutsAndClosesAfterMaxRecuts(t *testing.T) {
+	v := capEnv(t, 1)
+	v.cfg.Bindings[0].Review.RequiredChecks = []dispatch.Check{{Name: "pr-checks", StatusCreator: "buildbuddy-io[bot]"}}
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+	head := capRounds(v, 1)
+
+	// Hold label prevents auto-recut/close even when required CI fails at the cap.
+	v.gh.label(1, "needs-human")
+	v.gh.status(head, "pr-checks", "buildbuddy-io[bot]", "failure")
+	v.poll()
+	if w := v.work(101); w.Recuts != 0 || w.State != store.WorkReview {
+		t.Fatalf("held PR re-cut on CI cap: %+v", w)
+	}
+
+	// Clearing the hold label triggers re-cut 1 of 1 with CI failure context.
+	v.gh.label(1)
+	v.poll()
+	if w := v.work(101); w.Recuts != 1 || w.State != store.WorkActive {
+		t.Fatalf("CI-capped PR did not start re-cut 1: %+v", w)
+	}
+	sends := v.kg.Sends()
+	if msg := sends[len(sends)-1].msg.Parts[0].Text; !strings.Contains(msg, `Status "pr-checks" is failure.`) {
+		t.Fatalf("re-cut prompt missing failing CI status:\n%s", msg)
+	}
+	if v.gh.byNumber(1).pr.State != "closed" {
+		t.Fatalf("old PR #1 state = %s, want closed", v.gh.byNumber(1).pr.State)
+	}
+
+	// Complete the re-cut with a new PR #2, spend its review rounds, and fail CI
+	// again: with MaxRecuts spent, the connector closes PR #2 and stops delivery.
+	v.gh.push("factory/HL-7", "sha-10", "fix: recut")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	head2 := capRounds(v, 10)
+	v.gh.status(head2, "pr-checks", "buildbuddy-io[bot]", "failure")
+	v.poll()
+	if w := v.work(101); w.State != store.WorkStopped {
+		t.Fatalf("work item after exhausting MaxRecuts on CI cap = %+v, want stopped", w)
+	}
+	if v.gh.byNumber(2).pr.State != "closed" {
+		t.Fatalf("PR #2 state = %s, want closed after MaxRecuts", v.gh.byNumber(2).pr.State)
+	}
+}
+
+// TestRebaseCapOutcomeRecutsAndClosesAfterMaxRecuts verifies that a conflicting
+// PR at MaxRebaseRounds re-cuts from the base branch while MaxRecuts allows,
+// then closes and stops once MaxRecuts is spent, while respecting hold labels.
+func TestRebaseCapOutcomeRecutsAndClosesAfterMaxRecuts(t *testing.T) {
+	v := capEnv(t, 1)
+	v.cfg.Bindings[0].Review.MaxRebaseRounds = 1
+	v.e.Release()
+	v.e = v.engine("connector-a")
+	v.delivered()
+
+	// Spend the 1 rebase round and leave the new head still conflicting.
+	v.gh.conflict(1)
+	v.poll()
+	v.gh.push("factory/HL-7", "sha-rebased", "rebase")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "rebased", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.conflict(1)
+
+	// Hold label prevents auto-recut/close at the rebase cap.
+	v.gh.label(1, "human")
+	v.poll()
+	if w := v.work(101); w.Recuts != 0 || w.State != store.WorkReview {
+		t.Fatalf("held PR re-cut on rebase cap: %+v", w)
+	}
+
+	// Clearing the hold label starts re-cut 1 of 1 and closes PR #1.
+	v.gh.label(1)
+	v.poll()
+	if w := v.work(101); w.Recuts != 1 || w.State != store.WorkActive {
+		t.Fatalf("rebase-capped PR did not start re-cut 1: %+v", w)
+	}
+	sends := v.kg.Sends()
+	if msg := sends[len(sends)-1].msg.Parts[0].Text; !strings.Contains(msg, "rebase rounds and still conflicts") {
+		t.Fatalf("re-cut prompt missing rebase-cap reason:\n%s", msg)
+	}
+	if v.gh.byNumber(1).pr.State != "closed" {
+		t.Fatalf("old PR #1 state = %s, want closed", v.gh.byNumber(1).pr.State)
+	}
+
+	// Complete the re-cut with PR #2, spend its rebase round, and conflict again:
+	// with MaxRecuts spent, the connector closes PR #2 and stops delivery.
+	v.gh.push("factory/HL-7", "sha-recut-rebase", "fix: recut from base")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.conflict(2)
+	v.poll()
+	v.gh.push("factory/HL-7", "sha-recut-rebased", "rebase 2")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "rebased", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.gh.conflict(2)
+	v.poll()
+	if w := v.work(101); w.State != store.WorkStopped {
+		t.Fatalf("work item after exhausting MaxRecuts on rebase cap = %+v, want stopped", w)
+	}
+	if v.gh.byNumber(2).pr.State != "closed" {
+		t.Fatalf("PR #2 state = %s, want closed after MaxRecuts", v.gh.byNumber(2).pr.State)
+	}
+}
+
 // TestCapOutcomeActsOnARecordedRoundLimit covers HOME-756: a PR that hit the
 // cap before deferral, with its failure already recorded as round_limit, is
 // marked for the reviewer, and its later capped review starts a re-cut. A

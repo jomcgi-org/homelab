@@ -91,7 +91,10 @@ flowchart TD
   delivery with a comment on the issue that names the PR. The work item no
   longer holds a slot, and a new run on the issue starts again. No person
   is needed to unblock the factory.
-- A CI-only failure at the cap still records `round_limit`, as before.
+- A failing required CI check at the review-round cap (with no completed review
+  check on the head), or a conflict at the rebase-round cap, also starts a
+  re-cut in a fresh session (or closes the PR and stops delivery once
+  `maxRecuts` is spent) while no hold label or reviewer hold applies.
 
 ## Rollout
 

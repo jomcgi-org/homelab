@@ -807,6 +807,7 @@ connector:
       maxReviewRounds: 6
       deferAtReviewCap: true
       maxRebaseRounds: 6
+      stoppedPRGrace: "72h"
       reviewerCheck:
         name: factory review
         appId: 5758326

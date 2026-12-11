@@ -1626,6 +1626,12 @@ func (e *Engine) pollPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		return err
 	}
 	e.recordCI(ctx, b, pr, d, checks, statuses)
+	if acted, err := e.nonReviewCapOutcome(ctx, wi, b, pr, d, checks, statuses); err != nil || acted {
+		if errors.Is(err, store.ErrNotReview) {
+			return nil // delivery moved on meanwhile
+		}
+		return err
+	}
 	if err := e.refreshHeadWait(ctx, b, pr, d, checks, statuses); err != nil {
 		return err
 	}
@@ -2281,6 +2287,39 @@ func (e *Engine) capOutcome(ctx context.Context, wi *store.WorkItem, b *Binding,
 	return e.applyCapOutcome(ctx, wi, b, pr, d, latest, nil, nil)
 }
 
+// nonReviewCapOutcome extends cap re-cut/close to PRs stuck past their round
+// cap without a failing capped review: failing required CI at the review-round
+// cap (where reviewAfterChecks skips review) or persistent conflicts at the
+// rebase-round cap. Hold labels and reviewer holds still prevent auto-close.
+func (e *Engine) nonReviewCapOutcome(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) (bool, error) {
+	p := &b.Review
+	if !p.DeferAtReviewCap || wi.State != store.WorkReview || p.held(d.Labels) != "" || reviewerHold(p, d.HeadSHA, checks) {
+		return false, nil
+	}
+	if p.MaxRebaseRounds > 0 && wi.RebaseRounds >= p.MaxRebaseRounds && d.Mergeable == "CONFLICTING" {
+		return e.applyCapOutcomeWith(ctx, wi, b, pr, d, nil, checks, statuses,
+			fmt.Sprintf("used all %d rebase rounds and still conflicts with %s", p.MaxRebaseRounds, b.BaseBranch),
+			fmt.Sprintf("PR #%d (%s) still conflicted with %s at the rebase-round cap after %d re-cuts; the factory closed it", pr.Number, pr.URL, b.BaseBranch, wi.Recuts),
+			fmt.Sprintf("%s used its %d rebase rounds on PR #%d (%s), and %s still conflicts with %s. "+
+				"The factory closes that PR and starts re-cut %d of %d in a fresh kagent session; a new PR follows.",
+				wi.IssueKey, p.MaxRebaseRounds, pr.Number, pr.URL, short(d.HeadSHA), b.BaseBranch, wi.Recuts+1, p.MaxRecuts))
+	}
+	if p.atCap(wi) && requiredCIFailing(p, d.HeadSHA, checks, statuses) {
+		if p.ReviewerCheck != nil && p.ReviewerCheck.AppID != 0 {
+			if review := newestReview(p, d.HeadSHA, checks); review != nil && review.Status == "completed" {
+				return false, nil
+			}
+		}
+		return e.applyCapOutcomeWith(ctx, wi, b, pr, d, nil, checks, statuses,
+			fmt.Sprintf("used all %d review rounds, and required CI still fails", p.roundCap(wi)),
+			fmt.Sprintf("PR #%d (%s) still failed required CI at the review-round cap after %d re-cuts; the factory closed it", pr.Number, pr.URL, wi.Recuts),
+			fmt.Sprintf("%s used its %d review rounds on PR #%d (%s), and required CI on %s still fails. "+
+				"The factory closes that PR and starts re-cut %d of %d in a fresh kagent session; a new PR follows.",
+				wi.IssueKey, p.roundCap(wi), pr.Number, pr.URL, short(d.HeadSHA), wi.Recuts+1, p.MaxRecuts))
+	}
+	return false, nil
+}
+
 func (e *Engine) deliveryIssueStopped(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, kind, head string) (string, error) {
 	return e.readIssueStopped(ctx, wi, b, func(operation string) error {
 		resource := strconv.FormatInt(wi.IssueID, 10)
@@ -2293,6 +2332,17 @@ func (e *Engine) deliveryIssueStopped(ctx context.Context, wi *store.WorkItem, b
 
 func (e *Engine) applyCapOutcome(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, latest *github.CheckRun, checks []github.CheckRun, statuses []github.Status) (bool, error) {
 	p := &b.Review
+	return e.applyCapOutcomeWith(ctx, wi, b, pr, d, latest, checks, statuses,
+		fmt.Sprintf("used all %d review rounds, and its review still fails", p.roundCap(wi)),
+		fmt.Sprintf("PR #%d (%s) still had an unresolved review at the review-round cap after %d re-cuts; "+
+			"the factory closed it", pr.Number, pr.URL, wi.Recuts),
+		fmt.Sprintf("%s used its %d review rounds on PR #%d (%s), and the review of %s still fails. "+
+			"The factory closes that PR and starts re-cut %d of %d in a fresh kagent session; a new PR follows.",
+			wi.IssueKey, p.roundCap(wi), pr.Number, pr.URL, short(d.HeadSHA), wi.Recuts+1, p.MaxRecuts))
+}
+
+func (e *Engine) applyCapOutcomeWith(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, latest *github.CheckRun, checks []github.CheckRun, statuses []github.Status, why, stopReason, recutComment string) (bool, error) {
+	p := &b.Review
 	reason, err := e.deliveryIssueStopped(ctx, wi, b, pr, "cap", d.HeadSHA)
 	if err != nil {
 		return false, err
@@ -2301,18 +2351,15 @@ func (e *Engine) applyCapOutcome(ctx context.Context, wi *store.WorkItem, b *Bin
 		return true, e.stopWork(ctx, wi, reason)
 	}
 	if wi.Recuts >= p.MaxRecuts {
-		reason := fmt.Sprintf("PR #%d (%s) still had an unresolved review at the review-round cap after %d re-cuts; "+
-			"the factory closed it", pr.Number, pr.URL, wi.Recuts)
 		if err := e.st.JournalCapClose(ctx, e.st.DB, wi.ID, pr.Number, d.HeadSHA); err != nil {
 			return false, err
 		}
 		wi.RecutPR, wi.RecutHead, wi.RecutClosed = pr.Number, d.HeadSHA, false
-		if err := e.stopWork(ctx, wi, reason); err != nil {
+		if err := e.stopWork(ctx, wi, stopReason); err != nil {
 			return false, err
 		}
 		return true, e.closeCapped(ctx, wi, b)
 	}
-	why := fmt.Sprintf("used all %d review rounds, and its review still fails", p.roundCap(wi))
 	var feedback []string
 	for _, want := range p.RequiredChecks {
 		if want.AppID != 0 {
@@ -2356,10 +2403,7 @@ func (e *Engine) applyCapOutcome(ctx context.Context, wi *store.WorkItem, b *Bin
 			return err
 		}
 		return e.st.Enqueue(ctx, tx, store.OutboxComment, fmt.Sprintf("comment/recut/%d/%d", wi.ID, wi.Recuts+1), round.ID, "",
-			commentPayload{IssueID: wi.IssueID, Body: fmt.Sprintf(
-				"%s used its %d review rounds on PR #%d (%s), and the review of %s still fails. "+
-					"The factory closes that PR and starts re-cut %d of %d in a fresh kagent session; a new PR follows.",
-				wi.IssueKey, p.roundCap(wi), pr.Number, pr.URL, short(d.HeadSHA), wi.Recuts+1, p.MaxRecuts)})
+			commentPayload{IssueID: wi.IssueID, Body: recutComment})
 	})
 	if err != nil {
 		return false, err
