@@ -1,4 +1,5 @@
 load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The image audit renders this directory with kustomize
@@ -80,4 +81,10 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_venv_binary(
+    name = "install-tuya-local",
+    srcs = ["install-tuya-local.py"],
+    visibility = ["//:__subpackages__"],
 )
