@@ -53,7 +53,7 @@ VARIABLES
     sentLog,    \* history: every <<attempt, bytes>> put on the wire
     turnLog     \* history: the send that started each task (witness only)
 
-VARIABLES cleanup, evidence, retrying, retired, inspected, external, replaced
+VARIABLES cleanup, evidence, retrying, retired, inspected, external, replaced, admissionSafe
 
 vars == <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
           replies, task, taskSess, windowOver, sentLog, turnLog>>
@@ -84,6 +84,7 @@ Init ==
     /\ evidence = {}
     /\ retired = {}
     /\ inspected = {}
+    /\ admissionSafe = TRUE
     /\ replaced = {}
     /\ external = [c \in Epochs |-> "absent"]
     /\ retrying = {}
@@ -394,8 +395,8 @@ WriterNext ==
     \/ Takeover
     \/ EditIssue
 
-allVars == <<vars, cleanup, evidence, retrying, retired, inspected, external, replaced>>
-Next == WriterNext /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, external, replaced>>
+allVars == <<vars, cleanup, evidence, retrying, retired, inspected, external, replaced, admissionSafe>>
+Next == WriterNext /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, external, replaced, admissionSafe>>
 Spec == Init /\ [][Next]_allVars
 
 \* Runs and sessions are interchangeable model values. Symmetry is sound
@@ -446,6 +447,9 @@ CheckGuardCleanup(c) ==
 
 StartProbe(c) ==
     /\ CheckGuardCleanup(c)
+    \* Observe the durable rows at dispatch, before this create overwrites its slot.
+    /\ admissionSafe' = /\ cleanup[c] = "absent"
+                        /\ \A o \in Epochs : cleanup[o] # "absent" => o \in evidence
     /\ c \notin retired
     /\ cleanup' = [cleanup EXCEPT ![c] = "create"]
     /\ external' = [external EXCEPT ![c] = "inFlight"]
@@ -455,46 +459,46 @@ StartProbe(c) ==
 SettleCreate(c) ==
     /\ external[c] = "inFlight"
     /\ external' = [external EXCEPT ![c] = "session"]
-    /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, replaced>>
+    /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, replaced, admissionSafe>>
 
 ResolveGuardSession(c) ==
     /\ cleanup[c] = "create"
     /\ external[c] # "inFlight"
     /\ c \notin retired
     /\ cleanup' = [cleanup EXCEPT ![c] = "session"]
-    /\ UNCHANGED <<evidence, retrying, retired, inspected, external, replaced>>
+    /\ UNCHANGED <<evidence, retrying, retired, inspected, external, replaced, admissionSafe>>
 
 RecordGuardRef(c) ==
     /\ cleanup[c] = "session"
     /\ c \notin (retired \cup retrying)
     /\ cleanup' = [cleanup EXCEPT ![c] = "ref"]
     /\ external' = [external EXCEPT ![c] = "sessionAndRef"]
-    /\ UNCHANGED <<evidence, retrying, retired, inspected, replaced>>
+    /\ UNCHANGED <<evidence, retrying, retired, inspected, replaced, admissionSafe>>
 
 RetireCaller(c) ==
     /\ cleanup[c] # "absent"
     /\ retired' = retired \cup {c}
     /\ retrying' = retrying \ {c}
-    /\ UNCHANGED <<cleanup, evidence, inspected, external, replaced>>
+    /\ UNCHANGED <<cleanup, evidence, inspected, external, replaced, admissionSafe>>
 
 \* Controller and GitHub confirm session/runtime and ref absence after create settles.
 ConfirmExternalCleanup(c) ==
     /\ c \in retired
     /\ external[c] \in {"session", "sessionAndRef"}
     /\ external' = [external EXCEPT ![c] = "absent"]
-    /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, replaced>>
+    /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, replaced, admissionSafe>>
 
 InspectRetirement(c) ==
     /\ c \in retired
     /\ external[c] = "absent"
     /\ inspected' = inspected \cup {c}
-    /\ UNCHANGED <<cleanup, evidence, retrying, retired, external, replaced>>
+    /\ UNCHANGED <<cleanup, evidence, retrying, retired, external, replaced, admissionSafe>>
 
 \* inspected represents a current row version. An owner claim invalidates it.
 VerifyRetirement(c) ==
     /\ c \in inspected
     /\ evidence' = evidence \cup {c}
-    /\ UNCHANGED <<cleanup, retrying, retired, inspected, external, replaced>>
+    /\ UNCHANGED <<cleanup, retrying, retired, inspected, external, replaced, admissionSafe>>
 
 RetryGuardSessionCleanup(c) ==
     /\ cleanup[c] # "absent"
@@ -502,14 +506,14 @@ RetryGuardSessionCleanup(c) ==
     /\ inspected' = inspected \ {c}
     /\ retired' = retired \ {c}
     /\ retrying' = retrying \cup {c}
-    /\ UNCHANGED <<cleanup, external, replaced>>
+    /\ UNCHANGED <<cleanup, external, replaced, admissionSafe>>
 
 RecoverGuardRef(c) ==
     /\ c \in retrying
     /\ cleanup[c] = "ref"
     /\ cleanup' = [cleanup EXCEPT ![c] = "session"]
     /\ external' = [external EXCEPT ![c] = IF @ = "absent" THEN @ ELSE "session"]
-    /\ UNCHANGED <<evidence, retrying, retired, inspected, replaced>>
+    /\ UNCHANGED <<evidence, retrying, retired, inspected, replaced, admissionSafe>>
 
 FinishGuardCleanup(c) ==
     /\ c \in retrying
@@ -517,7 +521,7 @@ FinishGuardCleanup(c) ==
     /\ cleanup' = [cleanup EXCEPT ![c] = "absent"]
     /\ external' = [external EXCEPT ![c] = "absent"]
     /\ retrying' = retrying \ {c}
-    /\ UNCHANGED <<evidence, retired, inspected, replaced>>
+    /\ UNCHANGED <<evidence, retired, inspected, replaced, admissionSafe>>
 
 GuardNext ==
     \E c \in Epochs :
@@ -539,9 +543,7 @@ GuardSpec == Init /\ [][GuardStep]_allVars
 GuardAdmission ==
     /\ \A o \in evidence : o \in retired /\ external[o] = "absent"
     /\ (retrying \intersect evidence) = {}
-    /\ \A c \in Epochs : CheckGuardCleanup(c) =>
-        /\ cleanup[c] = "absent"
-        /\ \A o \in Epochs : cleanup[o] # "absent" => o \in evidence
+    /\ admissionSafe
 
 NoReplacementSweep ==
     ~ \E o \in replaced : cleanup[o] = "absent"
