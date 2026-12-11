@@ -1,6 +1,6 @@
 -- Evaluate all links in one statement snapshot. Unclassified issue keys
 -- and runs with opaque inputs, private conversations or unfiled proposals
--- stay withheld. Neither view stores a copy of the connector's data.
+-- stay withheld. Visibility is evaluated on read, including after a flag change.
 SET LOCAL lock_timeout = '10s';
 
 CREATE FUNCTION factory_private.planner_text_confirmed(body text) RETURNS boolean
@@ -23,12 +23,22 @@ CREATE FUNCTION factory_private.planner_run_visible(id text) RETURNS boolean
         WHERE r.run_id = $1 AND r.finished_at IS NOT NULL AND NOT r.conversation
           AND r.opening_message IS NULL AND r.continuation IS NULL
           AND r.triage_snapshot IS NULL AND coalesce(r.input_snapshot, '{}'::jsonb) = '{}'::jsonb
-          AND factory_private.planner_text_confirmed(to_jsonb(r)::text)
+          AND (r.run_id = 'itsaplan-' || r.itsaplan_run_id::text
+               OR factory_private.planner_text_confirmed(r.run_id))
+          AND (r.message_id IS NULL OR r.message_id = 'planner-' || encode(sha256(convert_to(r.run_id, 'UTF8')), 'hex')
+               OR factory_private.planner_text_confirmed(r.message_id))
+          -- Recognize generated session and task handles. Check other values for issue links.
+          AND (r.context_id ~ '^ctx-[0-9]+$' OR pg_input_is_valid(r.context_id, 'uuid')
+               OR factory_private.planner_text_confirmed(r.context_id))
+          AND (r.task_id ~ '^task-[0-9]+$' OR pg_input_is_valid(r.task_id, 'uuid')
+               OR factory_private.planner_text_confirmed(r.task_id))
+          AND factory_private.planner_text_confirmed(
+              (to_jsonb(r) - ARRAY['run_id', 'message_id', 'context_id', 'task_id'])::text)
           AND EXISTS (SELECT FROM public.planner_proposal p WHERE p.run_id = r.run_id)
           AND NOT EXISTS (
               SELECT FROM public.planner_proposal p
               WHERE p.run_id = r.run_id AND (
-                  NOT factory_private.planner_text_confirmed(to_jsonb(p)::text)
+                  NOT factory_private.planner_text_confirmed((to_jsonb(p) - 'run_id')::text)
                   OR NOT EXISTS (SELECT FROM factory_private.issue_withheld w
                                  WHERE w.issue_key = p.issue_key AND w.issue_id = p.issue_id
                                    AND NOT w.withheld AND NOT factory_private.factory_reader_key_hidden(w.issue_key))))
@@ -46,22 +56,74 @@ CREATE FUNCTION factory_private.planner_run_visible(id text) RETURNS boolean
     $$;
 GRANT EXECUTE ON FUNCTION factory_private.planner_run_visible(text) TO PUBLIC;
 
-CREATE VIEW public.planner_run_history WITH (security_barrier = true) AS
-SELECT r.run_id, r.schedule, r.started_at, r.finished_at, r.input_tokens, r.output_tokens
-FROM public.planner_run r
-WHERE factory_private.planner_run_visible(r.run_id);
+-- Hold source writers until both the initial copy and its maintenance triggers
+-- commit. Subsequent writes update only their own projection, in the same
+-- transaction. No worker locks both projections or consumes stale marks.
+LOCK TABLE public.planner_run, public.planner_tracker_attempt IN SHARE ROW EXCLUSIVE MODE;
 
-CREATE VIEW public.planner_tracker_history WITH (security_barrier = true) AS
-SELECT a.run_id, a.attempts, a.last_attempt, a.refusals
-FROM public.planner_tracker_attempt a JOIN public.planner_run_history r USING (run_id);
+CREATE TABLE public.planner_run_history AS
+SELECT run_id, schedule, started_at, finished_at, input_tokens, output_tokens FROM public.planner_run;
+ALTER TABLE public.planner_run_history ADD PRIMARY KEY (run_id);
+
+CREATE FUNCTION factory_private.sync_planner_run_history() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        TRUNCATE public.planner_run_history;
+        RETURN NULL;
+    END IF;
+    IF TG_OP IN ('DELETE', 'UPDATE') THEN
+        DELETE FROM public.planner_run_history
+        WHERE run_id = OLD.run_id;
+    END IF;
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        INSERT INTO public.planner_run_history (run_id, schedule, started_at, finished_at, input_tokens, output_tokens)
+        VALUES (NEW.run_id, NEW.schedule, NEW.started_at, NEW.finished_at, NEW.input_tokens, NEW.output_tokens);
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER sync_planner_run_history
+AFTER INSERT OR UPDATE OF run_id, schedule, started_at, finished_at, input_tokens, output_tokens OR DELETE ON public.planner_run
+FOR EACH ROW EXECUTE FUNCTION factory_private.sync_planner_run_history();
+CREATE TRIGGER truncate_planner_run_history AFTER TRUNCATE ON public.planner_run
+FOR EACH STATEMENT EXECUTE FUNCTION factory_private.sync_planner_run_history();
+
+CREATE TABLE public.planner_tracker_history AS
+SELECT run_id, fingerprint, operation, resource, attempts, last_attempt, refusals FROM public.planner_tracker_attempt;
+ALTER TABLE public.planner_tracker_history ADD PRIMARY KEY (run_id, fingerprint, operation, resource);
+
+CREATE FUNCTION factory_private.sync_planner_tracker_history() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        TRUNCATE public.planner_tracker_history;
+        RETURN NULL;
+    END IF;
+    IF TG_OP IN ('DELETE', 'UPDATE') THEN
+        DELETE FROM public.planner_tracker_history
+        WHERE run_id = OLD.run_id AND fingerprint = OLD.fingerprint AND operation = OLD.operation AND resource = OLD.resource;
+    END IF;
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        INSERT INTO public.planner_tracker_history (run_id, fingerprint, operation, resource, attempts, last_attempt, refusals)
+        VALUES (NEW.run_id, NEW.fingerprint, NEW.operation, NEW.resource, NEW.attempts, NEW.last_attempt, NEW.refusals);
+    END IF;
+    RETURN NULL;
+END
+$$;
+CREATE TRIGGER sync_planner_tracker_history
+AFTER INSERT OR UPDATE OF run_id, fingerprint, operation, resource, attempts, last_attempt, refusals OR DELETE ON public.planner_tracker_attempt
+FOR EACH ROW EXECUTE FUNCTION factory_private.sync_planner_tracker_history();
+CREATE TRIGGER truncate_planner_tracker_history AFTER TRUNCATE ON public.planner_tracker_attempt
+FOR EACH STATEMENT EXECUTE FUNCTION factory_private.sync_planner_tracker_history();
 
 ALTER FUNCTION public.factory_reader_relations() RENAME TO factory_reader_base_relations;
 CREATE FUNCTION public.factory_reader_relations() RETURNS TABLE (relname name, rule text)
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
     SELECT * FROM public.factory_reader_base_relations()
-    UNION ALL VALUES ('planner_run_history'::name, 'reviewed: no sensitive data'),
-                     ('planner_tracker_history'::name, 'reviewed: no sensitive data')
+    UNION ALL VALUES ('planner_run_history'::name, 'embargo policy'),
+                     ('planner_tracker_history'::name, 'embargo policy')
     $$;
 
 CREATE OR REPLACE FUNCTION public.factory_reader_rules() RETURNS TABLE (tbl name, visible text)
@@ -94,6 +156,8 @@ CREATE OR REPLACE FUNCTION public.factory_reader_rules() RETURNS TABLE (tbl name
         ('triage_index', 'NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws('' '', title, blocked_by, summary))'),
         ('triage_action', 'NOT public.factory_reader_key_hidden(target) AND NOT public.factory_reader_text_hidden(concat_ws('' '', args::text, state_before::text, reason)) AND (overrides IS NULL OR EXISTS (SELECT 1 FROM public.joe_decision AS d WHERE d.id = triage_action.overrides))'),
         -- An unfiled proposal has no issue yet: withheld.
+        ('planner_run_history', 'factory_private.planner_run_visible(run_id)'),
+        ('planner_tracker_history', 'run_id IN (SELECT run_id FROM public.planner_run_history)'),
         ('planner_proposal', 'run_id IN (SELECT run_id FROM public.planner_run_history) AND issue_key IS NOT NULL AND NOT public.factory_reader_key_hidden(issue_key) AND NOT public.factory_reader_text_hidden(concat_ws('' '', title, fingerprint))'),
         -- A CHECK allows HOME keys only; the key check hides a HOME issue
         -- that the delivery chain hides.
