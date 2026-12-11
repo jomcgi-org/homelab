@@ -1442,33 +1442,46 @@ it("names a square in a card beside it, outside the tab order", async () => {
   expect(document.querySelector(".floor-card a")).toBeNull();
 });
 
-it("shows model token counts in a table and missing usage as empty", async () => {
-  const snapshot = await fixtureSnapshot();
-  const story = snapshot.story!;
-  render(
-    <Pages
-      snapshot={{
-        ...snapshot,
-        story: {
-          ...story,
-          charts: {
-            ...story.charts,
-            tokensByModel: [{ label: "Model A", value: 120 }],
+const usageSeries = [
+  [
+    "tokensPerShippedIssue",
+    "Tokens per shipped issue",
+    "tokens",
+    "DEMO-104",
+    350,
+  ],
+  ["weeklyCacheHitRate", "Weekly cache hit rate", "%", "2030-05-20", 75],
+  ["tokensByModel", "Token usage by model", "tokens", "Model A", 120],
+] as const;
+
+it.each(usageSeries)(
+  "renders the %s table and its empty state on the metrics route",
+  async (key, title, unit, label, value) => {
+    const snapshot = await fixtureSnapshot();
+    const story = snapshot.story!;
+    const { rerender } = render(
+      <Pages snapshot={snapshot} path="/factory/metrics" />,
+    );
+    const figure = () => within(screen.getByRole("figure", { name: title }));
+    expect(figure().getByText("No measurements yet.")).toBeDefined();
+    expect(figure().queryByRole("table")).toBeNull();
+
+    rerender(
+      <Pages
+        snapshot={{
+          ...snapshot,
+          story: {
+            ...story,
+            charts: { ...story.charts, [key]: [{ label, value }] },
           },
-        },
-      }}
-      path="/factory/metrics"
-    />,
-  );
-  const table = screen.getByRole("table", {
-    name: "Token usage by model, tokens",
-  });
-  expect(within(table).getByRole("row", { name: "Model A 120" })).toBeDefined();
-  for (const name of ["Tokens per shipped issue", "Weekly cache hit rate"]) {
+        }}
+        path="/factory/metrics"
+      />,
+    );
+    const table = figure().getByRole("table", { name: `${title}, ${unit}` });
     expect(
-      within(screen.getByRole("figure", { name })).getByText(
-        "No measurements yet.",
-      ),
+      within(table).getByRole("row", { name: `${label} ${value}` }),
     ).toBeDefined();
-  }
-});
+    expect(figure().queryByText("No measurements yet.")).toBeNull();
+  },
+);
