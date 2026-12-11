@@ -1231,6 +1231,7 @@ factoryRun:
   enabled: true
   template: code-runner-v3
   hideDirectMCP: true
+  excludeStaticSecretEndpoints: true
   callers:
     discordServerAgents:
       homelab: true
@@ -1247,29 +1248,5 @@ factoryRun:
     intsecTriage: true
     fable: true
     arbiter: true
-  catalog:
-    factory-r-homelab:
-      workers_ai: true
-      endpoints:
-        - name: observe
-          url: http://factory-observe.factory-discord.svc.cluster.local:8080/repository/mcp
-          auth: forward_bearer
-          tools_allowlist:
-            - metrics
-            - alerts
-            - rollout_status
-            - k8s_get
-            - logs
-            - ci_log
-          tools:
-            - name: metrics
-            - name: alerts
-            - name: rollout_status
-            - name: k8s_get
-            - name: logs
-            - name: ci_log
-    factory-memory-audit:
-      workers_ai: true
-      endpoints: []
 
 # The factory chart publishes this file as values-homelab.yaml.

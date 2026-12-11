@@ -2524,6 +2524,10 @@ factoryRun:
   # (HOME-925, HOME-929). Static-secret MCPs (hindsight) and Hermes memory vault
   # bindings stay direct.
   hideDirectMCP: false
+  # When true, omit static-secret MCP endpoints (such as Hindsight memory/audit)
+  # from derived caller catalogs so code-runner fork children only connect to
+  # actorJwt / unauthenticated endpoints until cross-atespace secret injection ships.
+  excludeStaticSecretEndpoints: false
   # Appended to each bound Agent's systemPrompt when its catalog has MCP endpoints.
   prompt: |
     Default to the factory-run MCP tools (find_tools, run, call) for all MCP
