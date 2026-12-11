@@ -288,7 +288,7 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		}
 		v := w.Verdict(d)
 		if screen != nil {
-			weather := w.Assess(d, ds.HourlyUntil)
+			weather := w.AssessWithin(d, ds.HourlyUntil, c.startFrom, c.startBy)
 			var reason string
 			v, reason = screen.walk(day, w, weather)
 			if warningExclusion == "" && (weather.Verdict == verdict.Go || weather.Verdict == verdict.Marginal) && (v == verdict.No || v == verdict.Unknown) {
