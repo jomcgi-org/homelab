@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -456,18 +459,23 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 	}
 	defer engine.Release()
 	handler := scrapeHandler(prometheus.NewRegistry(), engine.RefreshDispatchMetrics)
+	var failures, deadlines []string
 	check := func(pending, overdue int) {
 		t.Helper()
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+		failures = append(failures, fmt.Sprint(testutil.ToFloat64(m.GuardProbeFailed)))
 		for name, value := range map[string]int{"pending": pending, "overdue": overdue} {
 			want := fmt.Sprintf("factory_guarded_push_cleanup_%s %d\n", name, value)
+			if name == "overdue" {
+				deadlines = append(deadlines, fmt.Sprint(value))
+			}
 			if !strings.Contains(response.Body.String(), want) {
 				t.Fatalf("missing %q in scrape: %s", want, response.Body.String())
 			}
 		}
 	}
-	exec := func(query string) {
+	execSQL := func(query string) {
 		t.Helper()
 		if _, err := st.DB.ExecContext(ctx, query); err != nil {
 			t.Fatal(err)
@@ -531,13 +539,13 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 				t.Fatal("successful retry masked pending cleanup")
 			}
 			release.snapshot.Healthy = false
-			exec("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
+			execSQL("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
 		case 4:
 			check(1, 1)
 			if delay != 5*time.Minute || probes != 2 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
 				t.Fatal("progressing rollout cleared cleanup failure or dispatched a probe")
 			}
-			exec("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
+			execSQL("UPDATE factory_private.guard_probe_cleanup SET retirement_evidence='verified' WHERE request_id='probe'")
 			release.snapshot.Healthy = true
 		case 5:
 			check(0, 0)
@@ -549,6 +557,43 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 		return time.After(0)
 	}
 	watchGuardRollouts(run, slog.Default(), release, engine.CheckGuardCleanup, func(context.Context, string) error { return nil }, m.GuardProbeFailed, after, probe)
+	t.Run("firing alert across cleanup lifecycle", func(t *testing.T) {
+		tool := promtoolPath(t)
+		rule := "projects/home-cluster/platform/prometheus/resources/rules/factory/factory-connector.yml"
+		if root := os.Getenv("TEST_SRCDIR"); root != "" {
+			rule = filepath.Join(root, os.Getenv("TEST_WORKSPACE"), rule)
+		} else {
+			rule = filepath.Join("../../../../..", rule)
+		}
+		rule, err := filepath.Abs(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		suite := fmt.Sprintf(`rule_files: [%q]
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: factory_guarded_push_probe_failed
+    values: %q
+  - series: factory_guarded_push_cleanup_overdue
+    values: %q
+  promql_expr_test:
+`, rule, strings.Join(failures, " "), strings.Join(deadlines, " "))
+		for minute, firing := range []int{0, 1, 0} {
+			suite += fmt.Sprintf(`  - expr: 'count(ALERTS{alertname="FactoryGuardedPushProbeFailed",alertstate="firing"}) or vector(0)'
+    eval_time: %dm
+    exp_samples: [{labels: '{}', value: %d}]
+`, minute, firing)
+		}
+		path := filepath.Join(t.TempDir(), "cleanup.yml")
+		if err := os.WriteFile(path, []byte(suite), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(tool, "test", "rules", path).CombinedOutput(); err != nil {
+			t.Fatalf("cleanup alert lifecycle: %v\n%s", err, out)
+		}
+	})
 }
 
 func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {

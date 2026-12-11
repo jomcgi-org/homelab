@@ -11,6 +11,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 exports_files(["cloudflare_exporter.py"])
 
 exports_files(
+    ["rules/factory/factory-connector.yml"],
+    visibility = ["//projects/factory/connector/cmd/connector:__pkg__"],
+)
+
+exports_files(
     ["scrape-ingress.yaml"],
     visibility = ["//projects/factory/chart:__pkg__"],
 )

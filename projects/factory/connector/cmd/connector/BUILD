@@ -79,6 +79,7 @@ go_test(
     ],
     data = [
         ":connector",
+        "//projects/home-cluster/platform/prometheus/resources:rules/factory/factory-connector.yml",
         "@postgres_test//:postgres",
         "@promtool_3_15_1_linux_amd64//:binary",
     ],
