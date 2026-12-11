@@ -158,9 +158,11 @@ py_test(
 py_test(
     name = "images_test",
     srcs = ["images_test.py"],
+    data = ["//:pyproject.toml"],
     deps = [
         ":grimoire",
         "@pip//httpx",
+        "@pip//packaging",
         "@pip//pytest",
     ],
 )

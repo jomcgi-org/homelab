@@ -1,5 +1,23 @@
+import tomllib
+from importlib.metadata import version
+from pathlib import Path
 from urllib.parse import urlunsplit
+from packaging.requirements import Requirement
+from packaging.version import Version
+
 from grimoire import images
+
+
+def test_pillow_security_floor():
+    project = Path(__file__).parents[4] / "pyproject.toml"
+    dependencies = tomllib.loads(project.read_text())["project"]["dependencies"]
+    pillow = next(r for r in map(Requirement, dependencies) if r.name == "pillow")
+    floor = Version("13.0.0")
+    assert any(
+        spec.operator == ">=" and Version(spec.version) >= floor
+        for spec in pillow.specifier
+    )
+    assert version("pillow") in pillow.specifier
 
 
 def test_parse_s3_uri_requires_bucket_and_key():
