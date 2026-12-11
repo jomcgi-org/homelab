@@ -13,7 +13,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: argocd-healer
-    targetRevision: 0.8.44
+    targetRevision: 0.9.28
     helm:
       releaseName: argocd-healer
   destination:
