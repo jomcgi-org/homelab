@@ -50,6 +50,7 @@ type fakeGitHub struct {
 	branches          map[string]*fakeBranch
 	prs               []*fakePR
 	checks            map[string][]github.CheckRun
+	statusHistory     map[string][]github.Status
 	statuses          map[string][]github.Status
 	creates           int
 	enqueues          []string
@@ -4698,6 +4699,19 @@ func (v *env) lastSendText() string {
 
 const invocation = "4d2f36f8-72a8-4c37-b831-4a100c9ff2a7"
 
+func TestReviewPromptFindsPublisherBehindNewerStatus(t *testing.T) {
+	v := ciEnv(t, &fakeCILogs{})
+	v.gh.status("sha-1", "pr-checks", "buildbuddy-io[bot]", "success")
+	trusted := v.gh.statuses["sha-1"][0]
+	v.gh.status("sha-1", "pr-checks", "other", "failure")
+	v.gh.statusHistory = map[string][]github.Status{"sha-1": {v.gh.statuses["sha-1"][0], trusted}}
+	v.gh.review(1, "CHANGES_REQUESTED", "reviewer", "sha-1", "Please rename the helper.")
+	v.poll()
+	if prompt := v.lastSendText(); !strings.Contains(prompt, "Workflow result on sha-1: pr-checks success") {
+		t.Fatalf("missing configured publisher result in prompt: %s", prompt)
+	}
+}
+
 func TestCIStatusRoundNamesFailingTargetsAndTests(t *testing.T) {
 	ci := &fakeCILogs{pages: 2, failures: &buildbuddy.Failures{
 		Targets: []string{"//projects/factory/chart:package_test"},
@@ -6117,6 +6131,9 @@ func (g *fakeGitHub) StatusDetailFrom(ctx context.Context, repo, sha, name, crea
 		return github.Status{}, err
 	}
 	sts, err := g.Statuses(ctx, repo, sha)
+	if history, ok := g.statusHistory[sha]; ok {
+		sts = history
+	}
 	for _, s := range sts {
 		if s.Context == name && strings.EqualFold(s.Creator, creator) {
 			return s, err

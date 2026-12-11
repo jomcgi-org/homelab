@@ -391,7 +391,7 @@ func (e *Engine) pollHeld(ctx context.Context, b *Binding, wi *store.WorkItem, p
 	}
 	conflictOnly := *d
 	conflictOnly.Threads = nil
-	_, err = e.applyReviewEvents(ctx, held, b, pr, &conflictOnly, nil, nil,
+	_, err = e.applyReviewEvents(ctx, held, b, pr, &conflictOnly, nil,
 		[]candidate{{ev: conflictEvent(pr, d), trusted: true, text: conflictFeedback(b.BaseBranch)}})
 	if errors.Is(err, store.ErrNotReview) {
 		return nil // the hold changed meanwhile, or an Arbiter ruling is pending
@@ -1802,7 +1802,7 @@ func (e *Engine) reviewEvents(ctx context.Context, wi *store.WorkItem, b *Bindin
 	} else {
 		cands = reviewCandidates(wi, b, pr, d, checks, statuses)
 	}
-	return e.applyReviewEvents(ctx, wi, b, pr, d, checks, statuses, cands)
+	return e.applyReviewEvents(ctx, wi, b, pr, d, checks, cands)
 }
 
 func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status) []candidate {
@@ -1931,7 +1931,7 @@ func (e *Engine) previewPassed(ctx context.Context, repo, sha string, prID int64
 	return found, nil
 }
 
-func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, statuses []github.Status, cands []candidate) (bool, error) {
+func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, cands []candidate) (bool, error) {
 	p := &b.Review
 	ids := make([]string, 0, len(cands))
 	for _, c := range cands {
@@ -2085,9 +2085,16 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 		case split:
 			kind, number = "Split", wi.SplitRounds+1
 		}
-		prompt = roundPrompt(e.cfg.CILogs, b, wi, pr, d, checks, statuses, acting, kind, number)
 		if wi.State == store.WorkBlocked {
 			prompt = heldRebasePrompt(wi, pr, d, b.BaseBranch, number)
+		} else {
+			promptStatuses, err := e.promptStatuses(ctx, b, d.HeadSHA, func(resource string) error {
+				return e.beginDeliveryRead(ctx, pr, "review", d.HeadSHA, "head-statuses", resource)
+			})
+			if err != nil {
+				return false, err
+			}
+			prompt = roundPrompt(e.cfg.CILogs, b, wi, pr, d, checks, promptStatuses, acting, kind, number)
 		}
 		if d.Mergeable == "CONFLICTING" && !rebase {
 			// A consumed conflict cannot start another rebase, but independent
@@ -2849,6 +2856,26 @@ const reviewResponse = "The reviewer reads the PR's commit messages, not your re
 	"Only if you can show every finding is wrong and no fix is needed, record the responses in an empty commit (`git commit --allow-empty`) and push it, " +
 	"so the reviewer reviews a new head.\n"
 
+// promptStatuses reads the newest status for each configured publisher.
+func (e *Engine) promptStatuses(ctx context.Context, b *Binding, head string, before func(string) error) ([]github.Status, error) {
+	var statuses []github.Status
+	for _, c := range b.Review.RequiredChecks {
+		if c.StatusCreator == "" {
+			continue
+		}
+		status, err := e.gh.StatusDetailFrom(ctx, b.repo(), head, c.Name, c.StatusCreator, false, func(int) error {
+			return before(head + "/" + c.Name + "/" + c.StatusCreator)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if status.State != "" {
+			statuses = append(statuses, status)
+		}
+	}
+	return statuses, nil
+}
+
 // observedCI selects the latest result from the configured check publisher.
 func observedCI(logs CILogs, repo string, c Check, head string, checks []github.CheckRun, statuses []github.Status) (string, string) {
 	link := fmt.Sprintf("https://github.com/%s/commit/%s/checks", repo, head)
@@ -3282,19 +3309,11 @@ func (e *Engine) ejected(ctx context.Context, wi *store.WorkItem, b *Binding, pr
 			held = reviewerHold(&b.Review, d.HeadSHA, checks)
 		}
 		if !held {
-			for _, c := range b.Review.RequiredChecks {
-				if c.StatusCreator == "" {
-					continue
-				}
-				status, err := e.gh.StatusDetailFrom(ctx, b.repo(), d.HeadSHA, c.Name, c.StatusCreator, false, func(int) error {
-					return e.beginEjectionRead(ctx, pr, "head-statuses", d.HeadSHA+"/"+c.Name+"/"+c.StatusCreator)
-				})
-				if err != nil {
-					return err
-				}
-				if status.State != "" {
-					statuses = append(statuses, status)
-				}
+			statuses, err = e.promptStatuses(ctx, b, d.HeadSHA, func(resource string) error {
+				return e.beginEjectionRead(ctx, pr, "head-statuses", resource)
+			})
+			if err != nil {
+				return err
 			}
 		}
 	}
