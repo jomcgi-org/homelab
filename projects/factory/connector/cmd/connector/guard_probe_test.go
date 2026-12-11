@@ -242,6 +242,23 @@ func TestWatcherReportsPendingCleanupOnVerifiedDeployment(t *testing.T) {
 	}
 }
 
+func TestWatcherChecksCleanupAfterSuccessfulProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failed := metrics.New(nil).GuardProbeFailed
+	var pending error
+	watchGuardRollouts(ctx, slog.Default(), new(wrongTipProbe), func(context.Context) error { return pending }, func(context.Context, string) error { return nil }, failed, func(time.Duration) <-chan time.Time {
+		cancel()
+		return nil
+	}, func(context.Context, string) error {
+		pending = errors.New("cleanup became pending during verification")
+		return nil
+	})
+	if got := testutil.ToFloat64(failed); got != 1 {
+		t.Fatalf("failure gauge after successful probe with pending cleanup = %v, want 1", got)
+	}
+}
+
 func clearGuardQueue(context.Context) error { return nil }
 
 type rolloutSequence struct{ polls int }
