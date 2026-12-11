@@ -51,6 +51,18 @@ exports_files(
 )
 
 tar(
+    name = "catalog_layer",
+    srcs = [
+        "config.toml",
+        "@factory_codex_catalog//file",
+    ],
+    mtree = [
+        "./etc/codex/config.toml type=file mode=0444 content=$(execpath config.toml) uid=0 gid=0 time=1672560000",
+        "./etc/codex/models.json type=file mode=0444 content=$(execpath @factory_codex_catalog//file) uid=0 gid=0 time=1672560000",
+    ],
+)
+
+tar(
     name = "model_layer",
     srcs = [
         "factory-model",
@@ -69,6 +81,7 @@ oci_image(
     name = "image",
     base = "@codex_harness_linux_amd64",
     tars = [
+        ":catalog_layer",
         ":model_layer",
         ":explorer_layer",
         "//bazel/tools/mandoline:libexec_layer",
