@@ -224,15 +224,17 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	polls := []struct {
-		name, revision string
-		healthy        bool
-		wantProbes     int
-		wantGauge      float64
+		name, revision          string
+		healthy, cleanupPending bool
+		wantProbes              int
+		wantGauge               float64
 	}{
-		{"initial verification", "one", true, 1, 0},
-		{"already verified", "one", true, 1, 1},
-		{"progressing", "two", false, 1, 1},
-		{"newly ready", "two", true, 2, 1},
+		{"initial verification", "one", true, false, 1, 0},
+		{"already verified", "one", true, true, 1, 1},
+		{"progressing", "two", false, true, 1, 1},
+		{"newly ready", "two", true, true, 2, 1},
+		{"cleanup recovered", "two", true, false, 3, 0},
+		{"verified after recovery", "two", true, false, 3, 0},
 	}
 	var release watcherRelease
 	setRelease := func(i int) {
@@ -240,7 +242,6 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 	}
 	setRelease(0)
 	failed := metrics.New(nil).GuardProbeFailed
-	var pending error
 	i, probes, checks := 0, 0, 0
 	after := func(time.Duration) <-chan time.Time {
 		row := polls[i]
@@ -248,9 +249,6 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 			t.Fatalf("%s: gauge=%v probes=%d cleanup checks=%d", row.name, gauge, probes, checks)
 		}
 		i++
-		if i == 1 {
-			pending = errors.New("outstanding cleanup")
-		}
 		if i == len(polls) {
 			cancel()
 		} else {
@@ -260,7 +258,10 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 	}
 	watchGuardRollouts(ctx, slog.Default(), &release, func(context.Context) error {
 		checks++
-		return pending
+		if polls[i].cleanupPending {
+			return errors.New("outstanding cleanup")
+		}
+		return nil
 	}, func(context.Context, string) error { return nil }, failed, after, func(context.Context, string) error {
 		probes++
 		return nil
