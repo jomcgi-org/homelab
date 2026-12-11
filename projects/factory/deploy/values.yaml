@@ -1252,3 +1252,5 @@ factoryRun:
     factory-memory-audit:
       workers_ai: true
       endpoints: []
+
+# The factory chart publishes this file as values-homelab.yaml.
