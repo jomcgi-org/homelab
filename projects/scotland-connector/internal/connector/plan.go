@@ -279,9 +279,7 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 			earliest, latest := c.startFrom, c.startBy
 			from, by, fits := transitStarts(w, d, ds.HourlyUntil, earliest, latest)
 			if !fits {
-				finish := latest.Add(time.Duration(w.DurationH * float64(time.Hour)))
-				d = ds.DayBetween(w, day, now, ask.lim, earliest, finish)
-				from, by, fits = transitStarts(w, d, ds.HourlyUntil, earliest, latest)
+				d, from, by, fits = reachableSpell(ds, w, day, now, ask.lim, earliest, latest)
 				if !fits {
 					continue
 				}
@@ -614,6 +612,19 @@ func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, serviceDate time.T
 		return nil, time.Time{}, time.Time{}
 	}
 	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}, earliest, latest
+}
+
+// reachableSpell checks each run against the exact bus times.
+func reachableSpell(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, lim walks.Limits, earliest, latest time.Time) (best walks.Day, from, by time.Time, fits bool) {
+	finish := latest.Add(time.Duration(w.DurationH * float64(time.Hour)))
+	available := ds.DayBetween(w, day, now, lim, earliest, finish)
+	for candidate := range w.Spells(available) {
+		f, b, ok := transitStarts(w, candidate, ds.HourlyUntil, earliest, latest)
+		if ok && (!fits || candidate.Best.GoodHours > best.Best.GoodHours) {
+			best, from, by, fits = candidate, f, b, true
+		}
+	}
+	return
 }
 
 func transitStarts(w *walks.Walk, d walks.Day, horizon, earliest, latest time.Time) (time.Time, time.Time, bool) {
