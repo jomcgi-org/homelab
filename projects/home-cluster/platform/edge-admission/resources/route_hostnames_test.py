@@ -94,6 +94,23 @@ def test_application_hostnames(route_specs, namespace, predicate):
     assert expected in {" ".join(v["expression"].split()) for v in validations}
 
 
+def test_grimoire_corpus_hostname_owner(route_specs):
+    host_check = "!object.spec.hostnames.exists(h, h == 'grimoire.jomcgi.dev')"
+    validations = route_specs["ValidatingAdmissionPolicy"]["validations"]
+    assert [
+        " ".join(v["expression"].split())
+        for v in validations
+        if host_check in v["expression"]
+    ] == [
+        f"request.namespace == 'edge' || !has(object.spec.hostnames) || {host_check} || "
+        "(request.namespace == 'grimoire' && request.kind.kind == 'HTTPRoute' && "
+        "object.metadata.name == 'grimoire-corpus' && "
+        "has(object.spec.rules) && size(object.spec.rules) > 0 && "
+        "object.spec.rules.all(r, has(r.matches) && size(r.matches) > 0 && "
+        "r.matches.all(m, has(m.path) && m.path.type == 'PathPrefix' && m.path.value == '/library')))"
+    ]
+
+
 def test_t3_ate_admission_policies_enforced():
     docs = [
         d

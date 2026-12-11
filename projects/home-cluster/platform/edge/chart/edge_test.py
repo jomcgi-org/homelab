@@ -923,7 +923,6 @@ def test_kagent_hostname_is_owned_and_published():
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
         "friends.jomcgi.dev",
-        "grimoire.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
