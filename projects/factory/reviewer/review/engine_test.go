@@ -2758,38 +2758,47 @@ func TestRestartedReviewerStillLowersLateFindings(t *testing.T) {
 	}
 }
 
-// TestRestartedReviewerRereviewsWhenTheEarlierHeadIsGone reattaches to a
-// later head's task after a restart when GitHub no longer has the earlier
-// head. The task's prompt may have lowered late findings, so the review
-// starts a full one in a new attempt instead of assessing that reply.
-func TestRestartedReviewerRereviewsWhenTheEarlierHeadIsGone(t *testing.T) {
-	h := newHarness(t)
-	addPR7(h)
-	e1, ctx1, stop1 := h.start()
-	h.k.finish(runReview(t, h, e1, ctx1, 7, shaA), kagent.StateCompleted, report(t, passing))
-	eventually(t, "the first check", func() bool { return h.gh.check(shaA).Status == "completed" })
-	eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
-	shaB := strings.Repeat("b", 40)
-	h.gh.push(7, shaB)
-	task := runReview(t, h, e1, ctx1, 7, shaB)
-	eventually(t, "the task recorded on the check", func() bool { return RecordedTask(h.gh.check(shaB).Summary).ID == task })
-	stop1()
-	late := report(t, map[string]any{"summary": "s", "findings": []any{
-		map[string]any{"id": "x.go:correctness", "severity": "medium", "path": "x.go", "line": 5, "title": "Late race", "earlier": true},
-	}})
-	h.k.finish(task, kagent.StateCompleted, late)
-	h.gh.failWith("GET /repos/"+testRepo+"/compare/"+shaA+"..."+shaB, 404)
-	e2, ctx2, _ := h.start()
-	e2.Tick(ctx2)
-	var second string
-	eventually(t, "a second attempt", func() bool { second = h.taskOn(7, shaB, 2); return second != "" })
-	if prompt := h.k.sent()[len(h.k.sent())-1].Parts[0].Text; !strings.Contains(prompt, "so there is no interdiff: review the whole change again") {
-		t.Fatalf("the second attempt is not a full review:\n%s", prompt)
-	}
-	h.k.finish(second, kagent.StateCompleted, late)
-	eventually(t, "the check on "+shaB, func() bool { return h.gh.check(shaB).Status == "completed" })
-	if c := h.gh.check(shaB); c.Conclusion != ConclusionFailure || strings.Contains(c.Summary, "lowered") {
-		t.Fatalf("check = %s:\n%s", c.Conclusion, c.Summary)
+func TestRestartedReviewerRereviewsWithoutUsableScope(t *testing.T) {
+	for name, missing := range map[string]bool{"missing head": true, "missing file list": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			addPR7(h)
+			e1, ctx1, stop1 := h.start()
+			h.k.finish(runReview(t, h, e1, ctx1, 7, shaA), kagent.StateCompleted, report(t, passing))
+			eventually(t, "the first check", func() bool { return h.gh.check(shaA).Status == "completed" })
+			eventually(t, "the review slot to free", func() bool { return testutil.ToFloat64(h.m.InFlight) == 0 })
+			shaB := strings.Repeat("b", 40)
+			h.gh.push(7, shaB)
+			task := runReview(t, h, e1, ctx1, 7, shaB)
+			eventually(t, "the task recorded on the check", func() bool { return RecordedTask(h.gh.check(shaB).Summary).ID == task })
+			stop1()
+			late := report(t, map[string]any{"summary": "s", "findings": []any{
+				map[string]any{"id": "x.go:correctness", "severity": "medium", "path": "x.go", "line": 5, "title": "Late race", "earlier": true},
+			}})
+			h.k.finish(task, kagent.StateCompleted, report(t, passing))
+			if missing {
+				h.gh.failWith("GET /repos/"+testRepo+"/compare/"+shaA+"..."+shaB, 404)
+			} else {
+				h.gh.mu.Lock()
+				h.gh.compares = map[string]map[string]any{shaA + "..." + shaB: {"status": "ahead"}}
+				h.gh.mu.Unlock()
+			}
+			e2, ctx2, _ := h.start()
+			e2.Tick(ctx2)
+			var second string
+			eventually(t, "a second attempt", func() bool { second = h.taskOn(7, shaB, 2); return second != "" })
+			if prompt := h.k.sent()[len(h.k.sent())-1].Parts[0].Text; missing && !strings.Contains(prompt, "so there is no interdiff: review the whole change again") {
+				t.Fatalf("the second attempt is not a full review:\n%s", prompt)
+			}
+			if c := h.gh.check(shaB); c.Status == "completed" {
+				t.Fatalf("old reply completed check: %s", c.Conclusion)
+			}
+			h.k.finish(second, kagent.StateCompleted, late)
+			eventually(t, "the check on "+shaB, func() bool { return h.gh.check(shaB).Status == "completed" })
+			if c := h.gh.check(shaB); c.Conclusion != ConclusionFailure || strings.Contains(c.Summary, "lowered") {
+				t.Fatalf("check = %s:\n%s", c.Conclusion, c.Summary)
+			}
+		})
 	}
 }
 
