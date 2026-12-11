@@ -192,3 +192,16 @@ def test_story_accepts_delivery_metrics():
         restoreHours=dict(label="Time to restore", value=10, unit="hours"),
     )
     validator("story").validate(story)
+
+
+def test_optional_usage_series():
+    story = read(MANIFEST["story"])
+    story["stats"]["usage"] = {"label": "Usage", "value": 100, "unit": "tokens"}
+    story["charts"].update(
+        tokensPerShippedIssue=[{"label": "Issue", "value": 100}],
+        weeklyCacheHitRate=[{"label": "Week", "value": 75}],
+        tokensByModel=[{"label": "Model", "value": 100}],
+    )
+    validator("story").validate(story)
+    story["charts"]["weeklyCacheHitRate"][0]["value"] = 101
+    assert not validator("story").is_valid(story)

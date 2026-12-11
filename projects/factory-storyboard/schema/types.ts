@@ -18,7 +18,7 @@ export interface Manifest {
 export interface Stat {
   label: string;
   value: number;
-  unit: "issues" | "goals" | "hours" | "rounds" | "%";
+  unit: "issues" | "goals" | "hours" | "rounds" | "%" | "tokens";
 }
 export interface Point {
   label: string;
@@ -62,6 +62,9 @@ export interface Story {
     shippedPerWeek: Point[];
     issueToMergeHours: Point[];
     reviewRounds: Point[];
+    tokensPerShippedIssue?: Point[];
+    weeklyCacheHitRate?: Point[];
+    tokensByModel?: Point[];
     firstPassReviewRate: Point[];
   };
 }
