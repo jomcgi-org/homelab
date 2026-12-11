@@ -495,7 +495,7 @@
       "kind": "assumption",
       "file": "projects/factory/connector/config/config.go",
       "symbol": "File.validateAndDefault",
-      "body": "sha256:86ae0a64777c0611e3ad84281899f806f1e6cfd5882d04a3f99a4bf5bc53ca41",
+      "body": "sha256:ffd0db2f78be3951ef86570cdf42aa2e19a026cabf4bf69f29fb2fe998087f45",
       "callee_slice": "sha256:747a98d290cfd3d96cc2a28d5ea57ed95e354045ce8fc19ac7bac7e6044f9681",
       "callees": {
         "Check": "sha256:dd5a1d984dd63935568054b74b3ee59f42d54264167ee6d8dad900c21893644a",
@@ -583,7 +583,7 @@
       "kind": "assumption",
       "file": "projects/factory/connector/config/config.go",
       "symbol": "File.validateAndDefault",
-      "body": "sha256:86ae0a64777c0611e3ad84281899f806f1e6cfd5882d04a3f99a4bf5bc53ca41",
+      "body": "sha256:ffd0db2f78be3951ef86570cdf42aa2e19a026cabf4bf69f29fb2fe998087f45",
       "callee_slice": "sha256:747a98d290cfd3d96cc2a28d5ea57ed95e354045ce8fc19ac7bac7e6044f9681",
       "callees": {
         "Check": "sha256:dd5a1d984dd63935568054b74b3ee59f42d54264167ee6d8dad900c21893644a",
@@ -610,6 +610,30 @@
       "callee_slice": "sha256:c26d3b694c27f5ce7b7aa064806e768f4cfd632f71dcf997353d642088e9905a",
       "callees": {
         "commitWithHooks": "sha256:c6db6838abc8bc305a25ab22c0146e621423155ec532ed8fde768664a5a11e25"
+      }
+    },
+    {
+      "name": "CheckGuardCleanup",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/sessions.go",
+      "symbol": "Engine.CheckGuardCleanup",
+      "body": "sha256:a63d86eb0d15154e86693dba6dbdcb5126156a30704ef81d4b65f9f731a2c4d3",
+      "callee_slice": "sha256:fbc9d17c6ce121e299b267f4da2eea6337c50d30dae5e96d0f08b2c6aab22020",
+      "callees": {
+        "callerUncertain": "sha256:5f28573243317e9c2647d7f1dd2271612563fc9d90856cfcaac25a29bbd251a6"
+      }
+    },
+    {
+      "name": "RetryGuardSessionCleanup",
+      "kind": "action",
+      "file": "projects/factory/connector/dispatch/sessions.go",
+      "symbol": "Engine.retryGuardSessionCleanup",
+      "body": "sha256:1d604c3d3ad50774842fba84bead314799a5304cb40c88c573a37c1b229a86e1",
+      "callee_slice": "sha256:25582bf272009ea899db7036e7b57d6b70f5dfdbcccf2101647db2c0de19278e",
+      "callees": {
+        "Engine.BeginStatusRead": "sha256:cdcc66bcb13d2d795ff2d8a74f81873262fcd169ae7f0eb3b67e8fb94a2ae975",
+        "Engine.SetGuardRef": "sha256:558bca67f9785605483cc7e41cd909f0c3740846dbe76c7904a668fc54509486",
+        "Engine.TrackGuardSession": "sha256:96891c70201e9204d4303cc016cd21d2dd9b9e498f0ce129273fd62a5155277d"
       }
     }
   ]

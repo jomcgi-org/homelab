@@ -53,6 +53,8 @@ VARIABLES
     sentLog,    \* history: every <<attempt, bytes>> put on the wire
     turnLog     \* history: the send that started each task (witness only)
 
+VARIABLES cleanup, evidence, retrying
+
 vars == <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
           replies, task, taskSess, windowOver, sentLog, turnLog>>
 
@@ -78,6 +80,9 @@ TypeOK ==
     /\ \A t \in turnLog : t.id \in Attempts /\ t.ep \in Epochs /\ t.afterClose \in BOOLEAN
 
 Init ==
+    /\ cleanup = [c \in Epochs |-> "absent"]
+    /\ evidence = {}
+    /\ retrying = {}
     /\ epoch = 1
     /\ alive = [e \in Epochs |-> e = 1]
     /\ sendQ = [e \in Epochs |-> {}]
@@ -373,7 +378,7 @@ EditIssue ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
                    net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
-Next ==
+WriterNext ==
     \/ \E e \in Epochs :
           \/ \E r \in Runs : Claim(e, r) \/ RecordNext(e, r) \/ ConfirmCancel(e, r) \/ Resume(e, r)
           \/ \E a \in Attempts : Issue(e, a) \/ Wire(e, a) \/ Reconcile(e, a) \/ CloseAttempt(e, a)
@@ -385,7 +390,9 @@ Next ==
     \/ Takeover
     \/ EditIssue
 
-Spec == Init /\ [][Next]_vars
+allVars == <<vars, cleanup, evidence, retrying>>
+Next == WriterNext /\ UNCHANGED <<cleanup, evidence, retrying>>
+Spec == Init /\ [][Next]_allVars
 
 \* Runs and sessions are interchangeable model values. Symmetry is sound
 \* for these safety invariants; no config checks liveness.
@@ -426,4 +433,78 @@ ClosedMeansStopped ==
 \* of the last epoch sent it) and the superseded run's close.
 NoReassignedTurnAfterTakeover ==
     ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
+
+\* Focused probe projection. One request per caller suffices to exercise
+\* the existential pending-row query across both caller identities.
+CheckGuardCleanup(c) ==
+    \A owner \in Epochs :
+        cleanup[owner] = "absent" \/ (owner # c /\ owner \in evidence)
+
+StartProbe(c) ==
+    /\ CheckGuardCleanup(c)
+    /\ cleanup' = [cleanup EXCEPT ![c] = "create"]
+    /\ UNCHANGED <<evidence, retrying>>
+
+ResolveGuardSession(c) ==
+    /\ cleanup[c] = "create"
+    /\ cleanup' = [cleanup EXCEPT ![c] = "session"]
+    /\ evidence' = evidence \ {c}
+    /\ UNCHANGED retrying
+
+\* Publishing records the expected ref before it can be pushed.
+RecordGuardRef(c) ==
+    /\ cleanup[c] = "session"
+    /\ cleanup' = [cleanup EXCEPT ![c] = "ref"]
+    /\ evidence' = evidence \ {c}
+    /\ UNCHANGED retrying
+
+\* Operator verifies retirement, session/runtime and ref absence for
+\* this exact row version. The row and its recorded obligations survive.
+VerifyRetirement(c) ==
+    /\ cleanup[c] \in {"create", "session", "ref"}
+    /\ c \notin evidence
+    /\ evidence' = evidence \cup {c}
+    /\ retrying' = retrying \ {c}
+    /\ UNCHANGED cleanup
+
+\* A due owner claims its row, invalidating evidence before external
+\* work. A failed/incomplete recovery can leave the row here for retry.
+RetryGuardSessionCleanup(c) ==
+    /\ cleanup[c] # "absent"
+    /\ evidence' = evidence \ {c}
+    /\ retrying' = retrying \cup {c}
+    /\ UNCHANGED cleanup
+
+RecoverGuardRef(c) ==
+    /\ c \in retrying
+    /\ cleanup[c] = "ref"
+    /\ cleanup' = [cleanup EXCEPT ![c] = "session"]
+    /\ evidence' = evidence \ {c}
+    /\ UNCHANGED retrying
+
+\* Session deletion confirmed or session not found.
+FinishGuardCleanup(c) ==
+    /\ cleanup[c] = "session"
+    /\ c \notin evidence
+    /\ cleanup' = [cleanup EXCEPT ![c] = "absent"]
+    /\ retrying' = retrying \ {c}
+    /\ c \in retrying
+    /\ UNCHANGED evidence
+
+GuardNext ==
+    \E c \in Epochs : StartProbe(c) \/ ResolveGuardSession(c) \/ RecordGuardRef(c) \/
+        VerifyRetirement(c) \/ RetryGuardSessionCleanup(c) \/
+        RecoverGuardRef(c) \/ FinishGuardCleanup(c)
+
+GuardStep == GuardNext /\ UNCHANGED vars
+GuardSpec == Init /\ [][GuardStep]_allVars
+
+GuardAdmission ==
+    /\ (retrying \intersect evidence) = {}
+    /\ \A c \in Epochs : CheckGuardCleanup(c) =>
+        /\ cleanup[c] = "absent"
+        /\ \A o \in Epochs : cleanup[o] # "absent" => o \in evidence
+
+NoReplacementProbe ==
+    ~ \E c, o \in Epochs : c # o /\ o \in evidence /\ cleanup[c] # "absent"
 =============================================================================

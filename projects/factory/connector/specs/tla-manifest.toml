@@ -272,3 +272,15 @@ name = "D1"
 kind = "assumption"
 file = "projects/factory/connector/store/store.go"
 symbol = "Writer.Tx"
+
+[[anchor]]
+name = "CheckGuardCleanup"
+kind = "action"
+file = "projects/factory/connector/dispatch/sessions.go"
+symbol = "Engine.CheckGuardCleanup"
+
+[[anchor]]
+name = "RetryGuardSessionCleanup"
+kind = "action"
+file = "projects/factory/connector/dispatch/sessions.go"
+symbol = "Engine.retryGuardSessionCleanup"
