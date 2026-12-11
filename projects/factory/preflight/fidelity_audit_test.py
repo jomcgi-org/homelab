@@ -641,7 +641,7 @@ tlc_test(
     name = "work_item_writer_cleanup_witness_test",
     cfg = "work_item_writer_cleanup_witness.cfg",
     expect = "fail",
-    invariant = "NoReplacementProbe",
+    invariant = "NoReplacementSweep",
     spec = _SPEC,
 )
 
