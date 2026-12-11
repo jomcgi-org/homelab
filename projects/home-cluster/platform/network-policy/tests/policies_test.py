@@ -60,7 +60,7 @@ def test_rendered_api_ports(release, chart):
     if release == "factory":
         args = [
             "-f",
-            str(chart / "values-homelab.yaml"),
+            str(chart.parent / "deploy/values.yaml"),
             "--set",
             "runbookRevert.enabled=true",
         ]
