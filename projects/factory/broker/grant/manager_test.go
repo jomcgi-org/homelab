@@ -705,3 +705,34 @@ func TestGrantPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentPlanPublication(t *testing.T) {
+	m := metrics.New()
+	r := prometheus.NewRegistry()
+	m.Register(r)
+	start := make(chan struct{})
+	var writers sync.WaitGroup
+	for _, plan := range []string{"pro", "plus", "team", "free"} {
+		writers.Go(func() {
+			<-start
+			for range 100 {
+				m.SetGrantPlan(grantName, plan)
+			}
+		})
+	}
+	close(start)
+	writers.Wait()
+	families, err := r.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == metrics.Prefix+"_codex_grant_plan_info" {
+			if len(family.Metric) != 1 {
+				t.Fatalf("current plan series = %d, want 1", len(family.Metric))
+			}
+			return
+		}
+	}
+	t.Fatal("missing current plan")
+}

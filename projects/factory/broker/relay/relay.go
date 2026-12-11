@@ -865,7 +865,7 @@ type quotaRecorder struct {
 	logger *slog.Logger
 
 	mu      sync.Mutex
-	plan    *pendingObservation
+	plans   map[string]*pendingObservation
 	pending *pendingObservation
 	wake    chan struct{}
 }
@@ -889,7 +889,12 @@ func (q *quotaRecorder) recordAccount(account string, obs quota.Observation, rec
 		q.pending = next
 	}
 	if obs.PlanType != "" {
-		q.plan = next
+		if q.plans == nil {
+			q.plans = make(map[string]*pendingObservation)
+		}
+		if prior := q.plans[account]; prior == nil || !receivedAt.Before(prior.receivedAt) {
+			q.plans[account] = next
+		}
 	}
 	q.mu.Unlock()
 	select {
@@ -902,11 +907,14 @@ func (q *quotaRecorder) run() {
 	for range q.wake {
 		q.mu.Lock()
 		next := q.pending
-		plan := q.plan
+		plans := q.plans
 		q.pending = nil
-		q.plan = nil
+		q.plans = nil
 		q.mu.Unlock()
-		if plan != nil && plan != next {
+		for _, plan := range plans {
+			if plan == next {
+				continue
+			}
 			metadata := quota.Observation{PlanType: plan.obs.PlanType}
 			if err := q.store.PutAccountGrant(q.grant, QuotaProvider, plan.account, metadata, plan.receivedAt); err != nil {
 				q.logger.Warn("codex plan not recorded", "err", err)
