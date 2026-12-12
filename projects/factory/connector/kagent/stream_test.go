@@ -155,3 +155,82 @@ func FuzzReadTaskStream(f *testing.F) {
 		}
 	})
 }
+
+func TestStreamTaskStateBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		state               string
+		terminal, quiescent bool
+	}{
+		{StateCompleted, true, true},
+		{StateCanceled, true, true},
+		{StateFailed, true, true},
+		{StateRejected, true, true},
+		{StateInputRequired, false, true},
+		{StateAuthRequired, false, true},
+		{StateWorking, false, false},
+		{StateSubmitted, false, false},
+		{"", false, false},
+		{"future", false, false},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			frame := sseResult(`{"task":{"status":{"state":"` + tc.state + `"}}}`)
+			task, err := readTaskStream(strings.NewReader(frame), nil)
+			if tc.terminal {
+				if err != nil || task == nil || task.Status.State != tc.state {
+					t.Fatalf("terminal snapshot = %+v, %v", task, err)
+				}
+			} else if task != nil || !errors.Is(err, ErrStreamEnded) {
+				t.Fatalf("unfinished stream = %+v, %v", task, err)
+			}
+			if got := Quiescent(tc.state); got != tc.quiescent {
+				t.Errorf("Quiescent(%q) = %t", tc.state, got)
+			}
+		})
+	}
+}
+
+func TestSparseArtifactUpdates(t *testing.T) {
+	var text TextOf
+	for _, tc := range []struct {
+		frame, want string
+		changed     bool
+	}{
+		{`{"task":{"artifacts":[null,{},{"artifactId":"a","parts":[{"text":"draft"}]}]}}`, "draft", true},
+		{`{"artifactUpdate":{"append":true}}`, "draft", false},
+		{`{"artifactUpdate":{"artifact":{"artifactId":"a"}}}`, "", true},
+	} {
+		var event StreamEvent
+		if err := json.Unmarshal([]byte(tc.frame), &event); err != nil {
+			t.Fatal(err)
+		}
+		if changed := text.Add(event); changed != tc.changed || text.Text() != tc.want {
+			t.Fatalf("%s: text %q, changed %t", tc.frame, text.Text(), changed)
+		}
+	}
+}
+
+func TestStreamErrorPrecedesTerminalResult(t *testing.T) {
+	frame := "data: " + `{"result":{"task":{"status":{"state":"TASK_STATE_COMPLETED"}}},` + "\r\ndata: " + `"error":{"code":-32001,"message":"gone"}}` + "\r\n\r\n"
+	task, err := readTaskStream(strings.NewReader(frame), func(StreamEvent) { t.Fatal("delivered result from error frame") })
+	if task != nil || !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("error frame = %+v, %v", task, err)
+	}
+}
+
+func TestSessionFailureBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		s             Session
+		crashed, gone bool
+	}{
+		{Session{}, false, false},
+		{Session{State: RuntimeFailed, Operation: OperationNone}, false, false},
+		{Session{State: RuntimeReady, Operation: OperationRevert}, false, false},
+		{Session{State: RuntimeFailed, Operation: OperationRevert}, true, false},
+		{Session{State: RuntimeDeleting, FailureReason: ReasonRuntimeCrashed}, true, true},
+		{Session{State: RuntimeDeleted}, false, true},
+	} {
+		if tc.s.Crashed() != tc.crashed || tc.s.Gone() != tc.gone {
+			t.Errorf("%+v: crashed %t, gone %t", tc.s, tc.s.Crashed(), tc.s.Gone())
+		}
+	}
+}
