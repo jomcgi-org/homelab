@@ -3,9 +3,11 @@ package syncer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"nhooyr.io/websocket"
@@ -557,5 +559,64 @@ func TestSyncerSessionNameUpgradeAndPreservationOnDelete(t *testing.T) {
 	}
 	if got := mgr.threads[tid].SettledOverride; got == nil || *got != "settled" {
 		t.Fatalf("pass 2 expected settled, got %v", got)
+	}
+}
+
+type conflictingThreadManager struct {
+	*fakeThreadManager
+	attempts int
+}
+
+func (m *conflictingThreadManager) SetThreadSettled(ctx context.Context, id string, settled bool) error {
+	m.attempts++
+	if m.attempts == 1 {
+		return errors.New("thread was updated concurrently")
+	}
+	return m.fakeThreadManager.SetThreadSettled(ctx, id, settled)
+}
+
+func TestRunRetriesConflictingSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		interval, delay time.Duration
+	}{
+		{"configured", 3 * time.Second, 3 * time.Second},
+		{"zero uses default", 0, 15 * time.Second},
+		{"negative uses default", -time.Second, 15 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mgr := &conflictingThreadManager{fakeThreadManager: newFakeThreadManager("project", "instance")}
+				id := fakeImportedThreadID("instance", "actor:space/session")
+				thread := &ThreadShell{ID: id, ProjectID: "project", Title: "My title", SettledOverride: strPtr("active")}
+				mgr.threads[id] = thread
+				s, err := New(Config{Bridge: &stubBridge{}, Importer: mgr, ProjectID: "project", InstanceID: "instance", SyncTitles: true, SyncSettled: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The previously running actor disappeared. Its manual title cannot
+				// tell reconciliation whether the state transition was applied.
+				s.lastState[id] = "RUNNING"
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- s.Run(ctx, tc.interval) }()
+				synctest.Wait()
+				time.Sleep(tc.delay - time.Nanosecond)
+				synctest.Wait()
+				if mgr.attempts != 1 || *thread.SettledOverride != "active" {
+					t.Fatalf("before retry: attempts=%d override=%s", mgr.attempts, *thread.SettledOverride)
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if mgr.attempts != 2 || *thread.SettledOverride != "settled" || thread.Title != "My title" {
+					t.Fatalf("after retry: attempts=%d thread=%+v", mgr.attempts, thread)
+				}
+				cancel()
+				if err := <-done; err != context.Canceled {
+					t.Fatalf("Run returned %v, want context.Canceled", err)
+				}
+			})
+		})
 	}
 }
