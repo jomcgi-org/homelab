@@ -631,6 +631,20 @@ tlc_test(
     spec = _SPEC,
 )
 
+tlc_test(
+    name = "work_item_writer_cleanup_test",
+    cfg = "work_item_writer_cleanup.cfg",
+    spec = _SPEC,
+)
+
+tlc_test(
+    name = "work_item_writer_cleanup_witness_test",
+    cfg = "work_item_writer_cleanup_witness.cfg",
+    expect = "fail",
+    invariant = "NoReplacementSweep",
+    spec = _SPEC,
+)
+
 # Non-vacuity: TLC must reach a reassigned turn after a takeover.
 tlc_test(
     name = "work_item_writer_witness_test",
@@ -712,7 +726,7 @@ def test_a_move_between_declaration_forms_is_no_finding():
         fidelity_audit.tlc_targets(DIRECT_FORM),
         fidelity_audit.tlc_targets(macro),
     )
-    assert old == new and len(old) == 9
+    assert old == new and len(old) == 11
     assert new["work_item_writer_large_test"]["tags"] == "manual"
     for before, after in (
         (DIRECT_FORM, macro),

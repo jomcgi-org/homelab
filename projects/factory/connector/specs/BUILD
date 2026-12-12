@@ -45,6 +45,17 @@ tla_spec_tests(
             "name": "work_item_writer_edits_test",
             "cfg": "work_item_writer_edits.cfg",
         },
+        {
+            "name": "work_item_writer_cleanup_test",
+            "cfg": "work_item_writer_cleanup.cfg",
+        },
+        {
+            "name": "work_item_writer_cleanup_witness_test",
+            "cfg": "work_item_writer_cleanup_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoReplacementSweep",
+            "witness": True,
+        },
         # Non-vacuity: TLC must reach a reassigned turn after a takeover.
         {
             "name": "work_item_writer_witness_test",
