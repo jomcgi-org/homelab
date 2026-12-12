@@ -23,3 +23,26 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateDurationBounds(t *testing.T) {
+	for _, tc := range []struct {
+		ms    int64
+		valid bool
+	}{
+		{0, true},
+		{86_400_000, true},
+		{86_400_001, false},
+	} {
+		e := Event{Role: "unknown", Subcommand: "unknown", Outcome: "ok", Lang: "none", DurationMS: tc.ms}
+		if err := e.Validate(); (err == nil) != tc.valid {
+			t.Errorf("duration_ms=%d: Validate() = %v, want valid=%t", tc.ms, err, tc.valid)
+		}
+	}
+}
+
+func TestValidateEmptyResultWithWarning(t *testing.T) {
+	e := Event{Role: "reviewer", Subcommand: "find", Outcome: "empty_result", Lang: "go", EmptyResult: true, Warning: true, Scoped: true}
+	if err := e.Validate(); err != nil {
+		t.Fatalf("empty scoped search with a warning: %v", err)
+	}
+}
