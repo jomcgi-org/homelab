@@ -33,6 +33,7 @@ import (
 
 // GitHub is the subset of the GitHub client delivery uses.
 type GitHub interface {
+	ComparisonCommits(context.Context, string, string, string, func(int) error) (map[string]bool, error)
 	CloseStoppedPullRequest(context.Context, string, int, func() error) error
 	IssueComments(context.Context, string, int) ([]github.Comment, bool, error)
 	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, bool, func(int) error) ([]github.CheckRun, error)
@@ -1970,10 +1971,25 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 	if err != nil {
 		return "", err
 	}
-	filter := buildbuddy.ScanFilter{Scope: fmt.Sprintf("%d/%s/%s", pr.ID, d.HeadTree, d.HeadSHA), Delivered: func(f buildbuddy.ContentFinding) bool { return keys["commit-"+failureKey(f.Path, f.Rule)] }}
+	filter := buildbuddy.ScanFilter{Scope: fmt.Sprintf("%d/%s/%s/%s", pr.ID, d.HeadTree, d.HeadSHA, d.BaseSHA), Delivered: func(f buildbuddy.ContentFinding) bool { return keys["commit-"+failureKey(f.Path, f.Rule)] }}
+	var rangeErr error
+	filter.OverflowRange = func() (map[string]bool, error) {
+		commits, err := e.gh.ComparisonCommits(ctx, b.repo(), d.BaseSHA, d.HeadSHA, func(page int) error {
+			return e.beginDeliveryRead(ctx, pr, "review", d.HeadSHA, "commit-range", fmt.Sprintf("%s...%s/page/%d", d.BaseSHA, d.HeadSHA, page))
+		})
+		rangeErr = err
+		for sha := range commits {
+			rangeSHAs[sha] = true
+		}
+		return commits, err
+	}
 	if c.commitScan.incomplete && c.summary != "" {
 		previous := c.commitScan.findings
-		c.commitScan = scanFindings(buildbuddy.Parse(c.summary, filter))
+		parsed, err := buildbuddy.ParseFiltered(c.summary, filter)
+		if err != nil {
+			return "", err
+		}
+		c.commitScan = scanFindings(parsed)
 		c.commitScan.verifiedOnly = true
 		for _, f := range previous {
 			if filter.Delivered(f) {
@@ -1989,7 +2005,10 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 	if err := e.readCandidateCI(ctx, b, pr, d, c, filter); err != nil {
 		return "", err
 	}
-	if c.commitScan.unavailable {
+	if rangeErr != nil {
+		return "", rangeErr
+	}
+	if c.commitScan.unavailable || c.commitScan.incomplete {
 		return "", nil
 	}
 	var fresh []buildbuddy.ContentFinding
@@ -2008,10 +2027,7 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 			fresh = append(fresh, finding)
 		}
 	}
-	if c.commitScan.incomplete {
-		c.commitScan.verifiedOnly = true
-		c.text += "\nThe CI evidence limit may have omitted commit findings. Reproduce the content scan across the PR commit range."
-	} else if len(fresh) == 0 {
+	if len(fresh) == 0 {
 		return store.EventNoProgress, nil
 	}
 	if len(fresh) != len(c.commitScan.findings) {

@@ -481,6 +481,19 @@ func (g *fakeGitHub) updateLocked(number int, u github.PullRequestUpdate) (*gith
 	return &c, nil
 }
 
+func (g *fakeGitHub) ComparisonCommits(ctx context.Context, repo, base, head string, before func(int) error) (map[string]bool, error) {
+	if err := before(1); err != nil {
+		return nil, err
+	}
+	commits := map[string]bool{head: true}
+	for key, cmp := range g.ancestry {
+		if key[1] == head && cmp.BaseSHA == key[0] && cmp.BehindBy == 0 {
+			commits[key[0]] = true
+		}
+	}
+	return commits, nil
+}
+
 func (g *fakeGitHub) CompareWithAttempts(ctx context.Context, repo, base, head string, before func() error) (*github.Comparison, error) {
 	if err := before(); err != nil {
 		return nil, err
@@ -4682,7 +4695,10 @@ func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.Be
 	}
 	f.reads = append(f.reads, id)
 	if f.log != "" {
-		return buildbuddy.Parse(f.log, filters...), f.err
+		if len(filters) > 0 && f.err == nil {
+			return buildbuddy.ParseFiltered(f.log, filters[0])
+		}
+		return buildbuddy.Parse(f.log), f.err
 	}
 	return f.failures, f.err
 }
@@ -6929,6 +6945,53 @@ func TestFreshCommitAfterFullDeliveredList(t *testing.T) {
 	}
 }
 
+func TestAllFreshCommitFindingsOnRepeatedTree(t *testing.T) {
+	for _, source := range []string{"check", "status"} {
+		t.Run(source, func(t *testing.T) {
+			logs := &fakeCILogs{failures: &buildbuddy.Failures{}}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise messages")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			var report strings.Builder
+			var paths []string
+			v.gh.ancestry = make(map[[2]string]*github.Comparison)
+			for i := 1; i <= buildbuddy.MaxContent+1; i++ {
+				sha := fmt.Sprintf("%040x", i)
+				v.gh.ancestry[[2]string{sha, head}] = &github.Comparison{BaseSHA: sha, AheadBy: 1}
+				v.gh.ancestry[[2]string{sha, strings.Repeat("a", 40)}] = &github.Comparison{BaseSHA: sha, BehindBy: 1}
+				paths = append(paths, "commit "+sha)
+				fmt.Fprintf(&report, "error: 'commit %s': private IPv4 address\n", sha)
+			}
+			outside := "commit " + strings.Repeat("e", 40)
+			fmt.Fprintf(&report, "error: '%s': private IPv4 address\n", outside)
+			if source == "status" {
+				logs.log = report.String()
+				v.failStatus(head, ciPrefix+invocation)
+			} else {
+				v.gh.check(head, "test", 100, "failure")
+				v.gh.summarize(head, "test", report.String())
+			}
+			v.poll()
+			v.poll()
+			prompt := v.lastSendText()
+			if len(v.rounds()) != 2 || strings.Contains(prompt, outside) {
+				t.Fatal("unexpected round or out-of-range feedback")
+			}
+			for _, path := range paths {
+				if strings.Count(prompt, path) != 1 {
+					t.Fatalf("expected one finding for %s", path)
+				}
+			}
+		})
+	}
+}
+
 // Seed a delivered round directly so classification cannot mask a broken key lookup.
 func TestDeliveredCommitFindingsRequiresEveryKeyOnTheSameTree(t *testing.T) {
 	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
@@ -6974,7 +7037,6 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 		rounds        int
 		disposition   string
 	}{
-		{"commit list overflow", failed, &buildbuddy.Failures{Truncated: true, CommitScanIncomplete: true}, 2, "acted"},
 		{"complete bounded lists", failed, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
 		{"setup", &buildbuddy.Failures{}, &buildbuddy.Failures{}, 1, "no_progress"},
 		{"lost diagnostics", failed, &buildbuddy.Failures{}, 1, "no_progress"},
@@ -6993,12 +7055,6 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 			logs.failures = tc.second
 			v.failStatus("sha-2", ciPrefix+"5d2f36f8-72a8-4c37-b831-4a100c9ff2a7")
 			v.poll()
-			if tc.second.CommitScanIncomplete {
-				if !strings.Contains(v.lastSendText(), "Reproduce the content scan") {
-					t.Fatal("missing bounded scan recovery")
-				}
-				v.poll()
-			}
 			events := v.events()
 			if len(v.rounds()) != tc.rounds || events[len(events)-1].Disposition != tc.disposition {
 				t.Fatalf("rounds=%v events=%v", v.rounds(), events)

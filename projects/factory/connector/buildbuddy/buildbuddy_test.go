@@ -327,7 +327,7 @@ func TestResumeImmutableLogAfterDeliveredFindings(t *testing.T) {
 	late := "error: '" + fresh + "': private IPv4 address"
 	filter := ScanFilter{Scope: "round", Delivered: func(f ContentFinding) bool { return f.Path != fresh }}
 	want := []ContentFinding{{Path: fresh, Rule: "private IPv4 address"}}
-	if got := Parse(prefix.String()+late, filter); !reflect.DeepEqual(got.Content, want) {
+	if got, err := ParseFiltered(prefix.String()+late, filter); err != nil || !reflect.DeepEqual(got.Content, want) {
 		t.Fatalf("check summary: %+v", got)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

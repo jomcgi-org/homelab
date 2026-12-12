@@ -86,8 +86,9 @@ var ContentRules = map[string]bool{
 
 // ScanFilter excludes previously delivered commit findings before the content limit.
 type ScanFilter struct {
-	Scope     string
-	Delivered func(ContentFinding) bool
+	OverflowRange func() (map[string]bool, error)
+	Scope         string
+	Delivered     func(ContentFinding) bool
 }
 
 type logCursor struct {
@@ -215,8 +216,12 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage, fil
 		cursor = &logCursor{parser: newParser()}
 	}
 	p := cursor.parser
+	p.overflowRange = filter.OverflowRange
 	p.delivered = filter.Delivered
-	defer func() { p.delivered = nil }()
+	defer func() {
+		p.delivered = nil
+		p.overflowRange = nil
+	}()
 	startPage := cursor.page
 	reads := 0
 	var fenceErr error
@@ -271,9 +276,16 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage, fil
 		// The page is untrusted code output. Only candidate identifiers enter
 		// the parser; neither the page nor its token is evidence for a prompt.
 		p.write(out.Log.Contents)
+		if p.rangeErr != nil {
+			delete(c.cursors, cacheKey)
+			return nil, p.rangeErr
+		}
 		if out.NextPageToken == "" || out.NextPageToken == token {
 			delete(c.cursors, cacheKey)
 			f := p.done(false)
+			if p.rangeErr != nil {
+				return nil, p.rangeErr
+			}
 			if len(f.Targets) > 0 && len(f.Tests) == 0 {
 				addTestResults(id, f, read)
 				if fenceErr != nil {
@@ -395,13 +407,20 @@ func addTestResults(id string, f *Failures, read func(string, any) ([]byte, erro
 }
 
 // Parse returns the failures named in a whole log.
-func Parse(log string, filters ...ScanFilter) *Failures {
+func Parse(log string) *Failures {
 	p := newParser()
-	if len(filters) > 0 {
-		p.delivered = filters[0].Delivered
-	}
 	p.write(log)
 	return p.done(false)
+}
+
+// ParseFiltered applies the same replay and overflow checks as paged logs.
+func ParseFiltered(log string, filter ScanFilter) (*Failures, error) {
+	p := newParser()
+	p.delivered = filter.Delivered
+	p.overflowRange = filter.OverflowRange
+	p.write(log)
+	failures := p.done(false)
+	return failures, p.rangeErr
 }
 
 var (
@@ -426,6 +445,9 @@ var (
 )
 
 type parser struct {
+	overflowRange  func() (map[string]bool, error)
+	verifiedRange  map[string]bool
+	rangeErr       error
 	delivered      func(ContentFinding) bool
 	commitOverflow bool
 	partial        string
@@ -510,13 +532,23 @@ func (p *parser) addContent(path, rule string) {
 		p.truncated = true
 		if IsCommitPath(path) {
 			// Reserve the bounded evidence for commit findings on message-only pushes.
-			for i, f := range p.content {
+			for i, f := range p.content[:MaxContent] {
 				if !IsCommitPath(f.Path) {
 					delete(p.seen, f.Path+"\x00"+f.Rule)
 					p.content[i] = ContentFinding{Path: path, Rule: rule}
 					p.seen[key] = true
 					return
 				}
+			}
+			if p.overflowRange != nil {
+				if p.verifiedRange == nil && p.rangeErr == nil {
+					p.verifiedRange, p.rangeErr = p.overflowRange()
+				}
+				if p.verifiedRange[strings.TrimPrefix(path, "commit ")] {
+					p.content = append(p.content, ContentFinding{Path: path, Rule: rule})
+					p.seen[key] = true
+				}
+				return
 			}
 			p.commitOverflow = true
 		}
