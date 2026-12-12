@@ -247,3 +247,34 @@ func TestQuotaProviderConfig(t *testing.T) {
 		t.Fatal("accepted invalid quotaProvider")
 	}
 }
+
+func TestParseValidationBoundaries(t *testing.T) {
+	_, binding, _ := strings.Cut(sample, "bindings:\n")
+	other := strings.Replace(binding, "name: homelab", "name: other", 1)
+	for _, tc := range []struct {
+		name, file, wantError string
+	}{
+		{"missing owner", strings.Replace(sample, "    owner: jomcgi-org\n", "", 1), "binding 0: owner is required"},
+		{"missing namespace", strings.Replace(sample, "    kagentNamespace: factory-review\n", "", 1), "binding 0: kagentNamespace is required"},
+		{"unitless retry", sample + "intervals: {retryBackoff: 15}", "missing unit"},
+		{"negative reissue", sample + "intervals: {reissue: -1ns}", "intervals must be positive"},
+		{"duplicate name across branches", sample + strings.Replace(binding, "baseBranch: main", "baseBranch: next", 1), "duplicate binding \"homelab\""},
+		{"duplicate target across names", sample + strings.Replace(other, "repo: homelab", "repo: HomeLab", 1), "is bound twice"},
+		{"distinct branches", sample + strings.Replace(other, "baseBranch: main", "baseBranch: next", 1), ""},
+		{"one veto in one decision", sample + "arbiter: {overturnThreshold: 1, overturnWindow: 1}", ""},
+		{"two vetoes in one decision", sample + "arbiter: {overturnThreshold: 2, overturnWindow: 1}", "arbiter.overturnThreshold"},
+		{"minimum diff budgets", sample + "    maxDiffLines: 1\n    maxDiffFiles: 1", ""},
+		{"negative line budget", sample + "    maxDiffLines: -1", "diff budgets must be positive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.file))
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("Parse error = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
