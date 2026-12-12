@@ -87,3 +87,77 @@ def test_committed_cases_pass_the_check():
 
     cases = json.loads((Path(__file__).parent / "cases.json").read_text())
     assert check_cases(cases) is None
+
+
+def test_saved_replay_distinguishes_warnings_image_from_garage(
+    tmp_path, monkeypatch, capsys
+):
+    sys.path.insert(0, str(Path(__file__).parent))
+    import score
+
+    cases = json.loads(Path(score.__file__).with_name("cases.json").read_text())
+    cases = [case for case in cases if case["pr"] == 8973]
+    assert {case["escape"] for case in cases} == {"8973-home-1089", "8973-home-1518"}
+    assert len({case["head"] for case in cases}) == 1
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    monkeypatch.setattr(score, "__file__", str(tmp_path / "score.py"))
+
+    def replay(_, case):
+        return {
+            "base": case["base"],
+            "conclusion": "failure",
+            "findings": [{"id": "mtime"}],
+            "blocking_ids": ["mtime"],
+            "matched_id": "mtime" if case["escape"] == "8973-home-1518" else None,
+        }
+
+    results = str(tmp_path / "results.json")
+    monkeypatch.setattr(score, "replay", replay)
+    monkeypatch.setattr(
+        sys, "argv", ["score.py", "--reviewer", "fixture", "--output", results]
+    )
+    score.main()
+    live = capsys.readouterr().out
+    assert "Agent finding recall: 50.0% (1/2)" in live
+    assert "Check conclusion recall: 50.0% (1/2)" in live
+    monkeypatch.setattr(sys, "argv", ["score.py", results])
+    score.main()
+    assert capsys.readouterr().out == live
+
+
+def test_legacy_head_row_requires_unique_escape_head(tmp_path):
+    directory = Path(__file__).parent
+    shutil.copy(directory / "score.py", tmp_path)
+    manifest = tmp_path / "cases.json"
+    case = {
+        "base": "b",
+        "head": "h",
+        "split": "scored",
+        "answer": "first",
+        "escape": "first",
+    }
+    manifest.write_text(json.dumps([case]))
+    evidence = tmp_path / "results.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "h": {
+                    "base": "b",
+                    "conclusion": "success",
+                    "findings": [],
+                    "blocking_ids": [],
+                    "matched_id": None,
+                }
+            }
+        )
+    )
+    command = [sys.executable, tmp_path / "score.py", evidence]
+    assert "Agent finding recall: 0.0% (0/1)" in subprocess.check_output(
+        command, text=True
+    )
+    manifest.write_text(
+        json.dumps([case, dict(case, escape="second", answer="second")])
+    )
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "missing case-specific replay for h/first" in result.stderr

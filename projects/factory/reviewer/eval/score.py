@@ -4,6 +4,7 @@ import argparse
 import json
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -65,7 +66,7 @@ def main():
     source.add_argument("results", nargs="?", type=Path)
     source.add_argument("--reviewer", metavar="EXECUTABLE")
     parser.add_argument("--split", choices=("scored", "tuning"), default="scored")
-    parser.add_argument("--output", type=Path, help="save per-head replay evidence")
+    parser.add_argument("--output", type=Path, help="save per-case replay evidence")
     args = parser.parse_args()
     if args.output and not args.reviewer:
         parser.error("--output requires --reviewer")
@@ -78,11 +79,20 @@ def main():
         parser.error(problem)
     results = json.loads(args.results.read_text()) if args.results else {}
     agent = check = blocks = defects = controls = 0
+    head_counts = Counter(case["head"] for case in cases)
     for case in cases:
         if case["split"] != args.split:
             continue
         head = case["head"]
-        row = replay(args.reviewer, case) if args.reviewer else results.get(head, {})
+        key = f"{head}/{case['escape']}" if "escape" in case else head
+        if args.reviewer:
+            row = replay(args.reviewer, case)
+        elif key in results:
+            row = results[key]
+        elif head_counts[head] == 1:
+            row = results.get(head, {})
+        else:
+            parser.error(f"missing case-specific replay for {key}")
         if row.get("base") != case["base"] or row.get("conclusion") not in (
             "failure",
             "success",
@@ -93,7 +103,7 @@ def main():
         blocking = set(row["blocking_ids"])
         if matched is not None and (not matched or matched not in findings):
             parser.error(f"unknown matched finding on {head}")
-        results[head] = row
+        results[key] = row
         failed = row["conclusion"] == "failure"
         if case["answer"] is None:
             controls += 1
