@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/cel-go/cel"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -372,4 +373,65 @@ func fixtureCases(t *testing.T) []admissionCase {
 		}
 	}
 	return cases
+}
+
+func TestGithubScopeBoundaries(t *testing.T) {
+	env, err := cel.NewEnv(cel.Variable("object", cel.DynType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks []cel.Program
+	for _, policy := range render(t, "ESO_GUARDS") {
+		if policy.GetKind() != "ValidatingAdmissionPolicy" || policy.GetName() != prefix+"github-scope" {
+			continue
+		}
+		validations, _, err := unstructured.NestedSlice(policy.Object, "spec", "validations")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, validation := range validations {
+			expression := validation.(map[string]any)["expression"].(string)
+			ast, issues := env.Compile(expression)
+			if issues.Err() != nil {
+				t.Fatal(issues.Err())
+			}
+			check, err := env.Program(ast)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checks = append(checks, check)
+		}
+	}
+	if len(checks) == 0 {
+		t.Fatal("missing GitHub scope validations")
+	}
+	valid := map[string]string{"contents": "read"}
+	for _, tc := range []struct {
+		name         string
+		repositories []string
+		permissions  map[string]string
+		allowed      bool
+	}{
+		{"minimum scope", []string{"homelab"}, valid, true},
+		{"multiple valid grants", []string{"homelab", "docs"}, map[string]string{"contents": "read", "issues": "read"}, true},
+		{"empty second repository", []string{"homelab", ""}, valid, false},
+		{"empty permission among valid entries", []string{"homelab"}, map[string]string{"contents": "read", "issues": ""}, false},
+		{"unnamed permission among valid entries", []string{"homelab"}, map[string]string{"contents": "read", "": "read"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := map[string]any{"repositories": tc.repositories, "permissions": tc.permissions}
+			input := map[string]any{"object": map[string]any{"spec": spec}}
+			allowed := true
+			for _, check := range checks {
+				result, _, err := check.Eval(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				allowed = allowed && result.Value().(bool)
+			}
+			if allowed != tc.allowed {
+				t.Errorf("allowed = %t, want %t", allowed, tc.allowed)
+			}
+		})
+	}
 }
