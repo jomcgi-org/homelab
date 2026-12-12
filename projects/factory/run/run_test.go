@@ -1268,3 +1268,81 @@ try { await research(); } catch (err) { print(err.message); }
 		t.Fatalf("research example: %s (%v)", out, err)
 	}
 }
+
+func TestRouterEmptyEndpointEncoding(t *testing.T) {
+	const script = "print(\"λ\")\n"
+	for _, template := range []string{"code-runner", "code-runner-v3"} {
+		t.Run(template, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Script    string
+					Endpoints json.RawMessage
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					return
+				}
+				if payload.Script != script || string(payload.Endpoints) != "[]" {
+					t.Errorf("unexpected payload: %+v", payload)
+				}
+			}))
+			defer srv.Close()
+			router, err := NewHTTPRouter(srv.URL, template, srv.Client().Transport.(*http.Transport).TLSClientConfig, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := router.Run(context.Background(), "child", RunPayload{Script: script}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRouterScriptErrorBounds(t *testing.T) {
+	exact := strings.Repeat("x", 1024)
+	for _, tc := range []struct{ name, body, want string }{
+		{"blank", " \t\n", "script execution failed"},
+		{"exact", exact, exact},
+		{"over", exact + "y", exact},
+		{"split rune", exact[:1023] + "λ", exact[:1023]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			router := &HTTPRouter{baseURL: srv.URL, client: srv.Client(), maxResponse: MaxOutputBytes}
+			output, err := router.Run(context.Background(), "child", RunPayload{})
+			var re *RouterError
+			if output != "" || !errors.As(err, &re) || re.Kind != "script_error" || re.Status != http.StatusBadRequest || re.Message != tc.want {
+				t.Fatalf("Run returned %q, %#v; want script_error with message %q", output, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestEndpointAllowsToolBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		allowed []string
+		tool    string
+		want    bool
+	}{
+		{"empty name unrestricted", nil, "", false},
+		{"unrestricted", nil, "read", true},
+		{"exact", []string{"list", "read"}, "read", true},
+		{"prefix", []string{"read_all"}, "read", false},
+		{"case", []string{"read"}, "Read", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ep := Endpoint{ToolsAllowlist: tc.allowed}
+			for _, index := range []map[string]bool{nil, toSet(tc.allowed)} {
+				ep.allowSet = index
+				if got := ep.AllowsTool(tc.tool); got != tc.want {
+					t.Errorf("AllowsTool(%q) with index %v = %t, want %t", tc.tool, index, got, tc.want)
+				}
+			}
+		})
+	}
+}
