@@ -6753,8 +6753,12 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 }
 
 func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
-	for _, source := range []string{"check", "status"} {
-		t.Run(source, func(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		mixed  bool
+	}{{"check", false}, {"status", false}, {"check", true}, {"status", true}} {
+		source := tc.source
+		t.Run(fmt.Sprintf("%s/mixed=%t", source, tc.mixed), func(t *testing.T) {
 			logs := &fakeCILogs{failures: &buildbuddy.Failures{}}
 			v := ciEnv(t, logs)
 			v.cfg.Bindings[0].Review.MaxReviewRounds = 4
@@ -6824,6 +6828,9 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			v.tick(v.e)
 			v.gh.ancestry[[2]string{earlier, replay}] = &github.Comparison{BaseSHA: earlier, AheadBy: 301}
 			line += "\nerror: 'commit " + strings.Repeat("e", 40) + "': private IPv4 address"
+			if tc.mixed {
+				line += "\nerror: 'commit " + replay + "': private IPv4 address"
+			}
 			if source == "check" {
 				v.gh.check(replay, "test", 100, "failure")
 				v.gh.summarize(replay, "test", line)
@@ -6834,7 +6841,11 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			v.poll()
 			events = v.events()
 			last = events[len(events)-1]
-			if len(v.rounds()) != 2 || last.CommitSHA != replay || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
+			if tc.mixed {
+				if len(v.rounds()) != 3 || last.Disposition != store.EventActed || strings.Contains(v.lastSendText(), "commit "+earlier) || !strings.Contains(v.lastSendText(), "commit "+replay) {
+					t.Fatalf("mixed report: rounds=%d event=%+v", len(v.rounds()), last)
+				}
+			} else if len(v.rounds()) != 2 || last.CommitSHA != replay || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
 				t.Fatalf("replayed finding: rounds=%v event=%+v", v.rounds(), last)
 			}
 			if source == "status" && len(logs.reads) != reads+1 {

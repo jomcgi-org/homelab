@@ -1957,6 +1957,51 @@ func (e *Engine) previewPassed(ctx context.Context, repo, sha string, prID int64
 	return found, nil
 }
 
+// sameTreeCIDisposition leaves an unreadable repeated failure pending. For a
+// repeated tree only unseen commit findings in the current PR justify a round.
+func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate, rangeSHAs map[string]bool) (string, error) {
+	repeated, err := e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
+	if err != nil || !repeated {
+		return store.EventActed, err
+	}
+	if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
+		return "", err
+	}
+	if c.commitScan.unavailable {
+		return "", nil
+	}
+	var report strings.Builder
+	var fresh []buildbuddy.ContentFinding
+	for _, finding := range c.commitScan.findings {
+		sha := strings.TrimPrefix(finding.Path, "commit ")
+		if _, checked := rangeSHAs[sha]; !checked {
+			rangeSHAs[sha], err = e.commitInRange(ctx, b, pr, d, sha)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !rangeSHAs[sha] {
+			continue
+		}
+		delivered, err := e.st.DeliveredCommitFindings(ctx, pr.ID, d.HeadTree, commitFindingKeys([]buildbuddy.ContentFinding{finding}))
+		if err != nil {
+			return "", err
+		}
+		if !delivered {
+			fresh = append(fresh, finding)
+			fmt.Fprintf(&report, "Content scan: %q contains %q\n", finding.Path, finding.Rule)
+		}
+	}
+	if len(fresh) == 0 {
+		return store.EventNoProgress, nil
+	}
+	if len(fresh) != len(c.commitScan.findings) {
+		c.text = report.String()
+	}
+	c.commitScan.findings = fresh
+	return store.EventActed, nil
+}
+
 func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, cands []candidate) (bool, error) {
 	p := &b.Review
 	ids := make([]string, 0, len(cands))
@@ -1999,43 +2044,17 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				c.ev.FailureKey = ""
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
-			var repeated bool
+			var disposition string
 			if c.ci && !done && !selected[key] && d.HeadTree != "" {
-				repeated, err = e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
+				disposition, err = e.sameTreeCIDisposition(ctx, wi, b, pr, d, c, rangeSHAs)
 				if err != nil {
 					return false, err
 				}
-			}
-			if repeated && c.ciURL != "" {
-				if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
-					return false, err
-				}
-				if c.commitScan.unavailable {
-					continue // Leave this node unseen until its log can be read.
+				if disposition == "" {
+					continue // Retry an inconclusive read without recording the node.
 				}
 			}
-			if repeated && len(c.commitScan.findings) > 0 {
-				for _, finding := range c.commitScan.findings {
-					sha := strings.TrimPrefix(finding.Path, "commit ")
-					if _, checked := rangeSHAs[sha]; checked {
-						continue
-					}
-					rangeSHAs[sha], err = e.commitInRange(ctx, b, pr, d, sha)
-					if err != nil {
-						return false, err
-					}
-				}
-				c.commitScan.findings = slices.DeleteFunc(c.commitScan.findings, func(f buildbuddy.ContentFinding) bool {
-					return !rangeSHAs[strings.TrimPrefix(f.Path, "commit ")]
-				})
-				if len(c.commitScan.findings) > 0 {
-					repeated, err = e.st.DeliveredCommitFindings(ctx, pr.ID, d.HeadTree, commitFindingKeys(c.commitScan.findings))
-					if err != nil {
-						return false, err
-					}
-				}
-			}
-			if repeated {
+			if disposition == store.EventNoProgress {
 				noProgress = true
 				c.ev.Disposition = store.EventNoProgress
 			} else if done {
