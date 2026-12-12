@@ -105,3 +105,59 @@ func TestRequire(t *testing.T) {
 		t.Fatalf("API failure status = %d", rec.Code)
 	}
 }
+
+func TestActorToken(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		keys, auth []string
+		want       string
+	}{
+		{"missing headers", nil, nil, ""},
+		{"raw API key", []string{"actor"}, nil, "actor"},
+		{"empty API key", []string{""}, nil, ""},
+		{"mixed case bearer with padding", nil, []string{"bEaReR   actor\t"}, "actor"},
+		{"scheme alone", nil, []string{"Bearer"}, ""},
+		{"blank token", nil, []string{"Bearer  \t"}, ""},
+		{"tab after scheme", nil, []string{"Bearer\tactor"}, ""},
+		{"duplicate keys", []string{"actor", "actor"}, nil, ""},
+		{"duplicate authorization", nil, []string{"Bearer actor", "Bearer actor"}, ""},
+		{"both credentials", []string{"actor"}, []string{"Bearer actor"}, ""},
+		{"present empty authorization", []string{"actor"}, []string{""}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, key := range tc.keys {
+				req.Header.Add("x-api-key", key)
+			}
+			for _, value := range tc.auth {
+				req.Header.Add("authorization", value)
+			}
+			if got, ok := ActorToken(req); got != tc.want || ok != (tc.want != "") {
+				t.Fatalf("ActorToken = (%q, %t), want (%q, %t)", got, ok, tc.want, tc.want != "")
+			}
+		})
+	}
+}
+
+func TestReviewRejectsIncompleteIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, username, reviewError string
+	}{
+		{"missing username", "", ""},
+		{"authenticated with error", "actor", "review failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset()
+			client.PrependReactor("create", "tokenreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &authenticationv1.TokenReview{Status: authenticationv1.TokenReviewStatus{
+					Authenticated: true, Audiences: []string{"broker"},
+					User: authenticationv1.UserInfo{Username: tc.username}, Error: tc.reviewError,
+				}}, nil
+			})
+			reviewer := Reviewer{Client: client, Audience: "broker"}
+			if user, err := reviewer.Review(context.Background(), "token"); user != "" || !errors.Is(err, ErrUnauthenticated) {
+				t.Fatalf("Review = (%q, %v), want empty user and ErrUnauthenticated", user, err)
+			}
+		})
+	}
+}
