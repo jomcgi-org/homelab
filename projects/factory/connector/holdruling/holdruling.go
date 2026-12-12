@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -130,7 +131,7 @@ func Parse(reply string, relaxable []int) (r Ruling, invalid string) {
 		Instruction *string `json:"instruction"`
 		Reason      *string `json:"reason"`
 	}
-	if dec.Decode(&a) != nil || dec.More() || a.Decision == nil || a.Moves == nil || a.Instruction == nil || a.Reason == nil {
+	if dec.Decode(&a) != nil || dec.Decode(new(any)) != io.EOF || a.Decision == nil || a.Moves == nil || a.Instruction == nil || a.Reason == nil {
 		return Ruling{}, BadShape
 	}
 	r = Ruling{Decision: *a.Decision, Moves: *a.Moves, Instruction: strings.TrimSpace(*a.Instruction), Reason: strings.TrimSpace(*a.Reason)}
