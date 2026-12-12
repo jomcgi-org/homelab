@@ -1724,6 +1724,21 @@ func TestDelegatedIdentitySessionEnrichmentSteeringWatchAndDeleteGuardrail(t *te
 		t.Fatalf("WatchThread disconnect cancelled remote task! cancelCalls=%d", cancelCountAfterWatch)
 	}
 
+	// A fresh watcher rediscovers the running task and receives its terminal event.
+	delegA2A.subscribeFn = func(_ context.Context, _ kagent.AgentRef, id string, _ func(kagent.StreamEvent)) (*kagent.Task, error) {
+		if id != "task-running" {
+			t.Fatalf("resubscribed to %q", id)
+		}
+		return &kagent.Task{ID: id, Status: kagent.TaskStatus{State: kagent.StateCompleted}}, nil
+	}
+	var last protocol.TurnEvent
+	if err := svc.WatchThread(context.Background(), "fact-sess-1", func(ev protocol.TurnEvent) error {
+		last = ev
+		return nil
+	}); err != nil || last.Type != protocol.EventDone || last.TaskID != "task-running" {
+		t.Fatalf("reconnected watch ended with %+v, err=%v", last, err)
+	}
+
 	// 4. DeleteThread refuses delegated session unless force=true.
 	if _, err := svc.DeleteThread(context.Background(), "fact-sess-1", false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("DeleteThread(force=false) err = %v, want ErrConflict", err)
@@ -1794,5 +1809,34 @@ func TestDelegatedIdentitySessionEnrichmentSteeringWatchAndDeleteGuardrail(t *te
 	}
 	if len(listResp.Threads) != 1 || listResp.Threads[0].SessionID != "fact-sess-1" || !listResp.Threads[0].Delegated {
 		t.Fatalf("unexpected delegated threads response: %+v", listResp.Threads)
+	}
+}
+
+func TestListThreadsRepeatedSessionAcrossPages(t *testing.T) {
+	fs := newFakeSessions()
+	fs.listPages["agents/coder"] = map[string]listPage{
+		"":     {sessions: []*kagent.Session{{ID: "shared", Name: "first"}}, next: "next"},
+		"next": {sessions: []*kagent.Session{{ID: "shared", Name: "second"}, {ID: "unique"}}},
+	}
+	svc := newTestService(t, fs, newFakeA2A(), nil)
+	list, err := svc.ListThreadsWithOptions(context.Background(), "agents/coder", false)
+	if err != nil || len(list.Threads) != 2 {
+		t.Fatalf("list = %+v, err = %v", list, err)
+	}
+	if list.Threads[0].SessionID != "unique" || list.Threads[1].SessionID != "shared" || list.Threads[1].Name != "first" {
+		t.Fatalf("unexpected merged pages: %+v", list.Threads)
+	}
+}
+
+func TestGetThreadActorErrorPreservesPolicy(t *testing.T) {
+	fs := newFakeSessions()
+	fs.add(&kagent.Session{ID: "one", AgentNamespace: "agents", AgentName: "coder"})
+	svc := newTestService(t, fs, newFakeA2A(), &fakeAte{actorErr: errors.New("actor unavailable")})
+	detail, err := svc.GetThread(context.Background(), "one")
+	if err != nil || detail.Actor == nil || detail.Actor.Available || detail.Actor.Error != "actor unavailable" {
+		t.Fatalf("actor = %+v, err = %v", detail.Actor, err)
+	}
+	if detail.EgressPolicy == nil || !detail.EgressPolicy.Available || detail.EgressPolicy.Name != "coder-egress" {
+		t.Fatalf("egress = %+v", detail.EgressPolicy)
 	}
 }
