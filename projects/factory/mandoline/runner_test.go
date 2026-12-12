@@ -312,3 +312,69 @@ func TestBrokerOriginIsTheTaskPinOrigin(t *testing.T) {
 		t.Fatalf("origin %q", BrokerOrigin)
 	}
 }
+
+func TestTaskPinResponseBoundaries(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	body := `{"main_sha":"` + sha + `"}`
+	atLimit := body + strings.Repeat(" ", 1024-len(body))
+	for _, tc := range []struct {
+		name, body string
+		valid      bool
+	}{
+		{"exact limit", atLimit, true},
+		{"one byte over", atLimit + " ", false},
+		{"empty", "", false},
+		{"missing pin", "{}", false},
+		{"short SHA", strings.Replace(body, sha, sha[:39], 1), false},
+		{"uppercase SHA", strings.Replace(body, sha, strings.ToUpper(sha), 1), false},
+		{"unknown field", strings.TrimSuffix(body, "}") + `,"extra":null}`, false},
+		{"second value", body + " null", false},
+		{"trailing garbage", body + "!", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			got, err := readAssignedMain(context.Background(), server.URL)
+			if tc.valid {
+				if err != nil || got != sha {
+					t.Fatalf("pin = %q, err = %v", got, err)
+				}
+			} else if err == nil || got != "" {
+				t.Fatalf("invalid response returned pin = %q, err = %v", got, err)
+			}
+		})
+	}
+}
+
+func TestClassifyCallerResult(t *testing.T) {
+	valid := []byte(`{"schemaVersion":1,"command":"slice"}`)
+	for _, tc := range []struct {
+		name   string
+		output captured
+		status string
+	}{
+		{"valid slice", captured{stdout: valid}, "complete"},
+		{"empty output", captured{}, "error"},
+		{"wrong command", captured{stdout: []byte(`{"schemaVersion":1,"command":"callers"}`)}, "error"},
+		{"wrong version", captured{stdout: []byte(`{"schemaVersion":2,"command":"slice"}`)}, "error"},
+		{"failed exit with valid result", captured{stdout: valid, err: os.ErrInvalid}, "error"},
+		{"missing executable", captured{err: os.ErrNotExist}, "missing_dependency"},
+		{"truncated before deadline", captured{stdout: valid, truncated: true, err: context.DeadlineExceeded}, "truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classify(Envelope{Commit: "fixture"}, "callers", tc.output)
+			if got.Status != tc.status || got.Commit != "fixture" {
+				t.Fatalf("unexpected envelope: %+v", got)
+			}
+			if tc.status == "complete" {
+				if string(got.Result) != string(valid) || len(got.Gaps) != 0 {
+					t.Fatalf("unexpected complete result: %+v", got)
+				}
+			} else if got.Result != nil || len(got.Gaps) != 1 || got.Gaps[0] == "" {
+				t.Fatalf("unexpected failure details: %+v", got)
+			}
+		})
+	}
+}
