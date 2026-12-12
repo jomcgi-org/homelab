@@ -276,32 +276,53 @@ func TestWatcherReportsPendingCleanupAcrossPolls(t *testing.T) {
 func TestWatcherCleanupTransitions(t *testing.T) {
 	for _, healthy := range []bool{false, true} {
 		for _, revision := range []string{"one", "two"} {
-			for _, timing := range []string{"clear", "before poll", "during probe"} {
-				t.Run(fmt.Sprintf("healthy=%t/revision=%s/%s", healthy, revision, timing), func(t *testing.T) {
+			for _, tc := range []struct {
+				name        string
+				err         error
+				during      bool
+				wantFailure bool
+			}{
+				{name: "clear"},
+				{name: "pending before poll", err: dispatch.ErrGuardCleanupPending},
+				{name: "wrapped during probe", err: fmt.Errorf("cleanup: %w", dispatch.ErrGuardCleanupPending), during: true},
+				{name: "read failure before poll", err: errors.New("cleanup read failed"), wantFailure: true},
+				{name: "read failure during probe", err: errors.New("cleanup read failed"), during: true, wantFailure: true},
+			} {
+				t.Run(fmt.Sprintf("healthy=%t/revision=%s/%s", healthy, revision, tc.name), func(t *testing.T) {
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
 					release := watcherRelease{dispatch.Release{Synced: true, Healthy: true, History: []dispatch.Deployment{{Revision: "one"}}}}
 					failed := metrics.New(nil).GuardProbeFailed
 					var pending error
-					poll, checks := 0, 0
+					poll, checks, probes := 0, 0, 0
 					watchGuardRollouts(ctx, slog.Default(), &release, func(context.Context) error {
 						checks++
 						return pending
 					}, func(context.Context, string) error { return nil }, failed, func(time.Duration) <-chan time.Time {
 						want := 0.0
-						if poll == 1 && (timing == "before poll" || (timing == "during probe" && healthy && revision != "one")) {
+						if poll == 1 && tc.wantFailure && (!tc.during || (healthy && revision != "one")) {
 							want = 1
 						}
 						if got := testutil.ToFloat64(failed); got != want || checks != poll+1 {
 							t.Fatalf("poll %d: gauge=%v want %v, checks=%d want %d", poll, got, want, checks, poll+1)
+						}
+						wantProbes := 1
+						if poll >= 1 && healthy && revision != "one" {
+							wantProbes++
+						}
+						if poll == 2 && revision != "one" && (!healthy || tc.err != nil) {
+							wantProbes++
+						}
+						if probes != wantProbes {
+							t.Fatalf("poll %d: probes=%d want %d", poll, probes, wantProbes)
 						}
 						poll++
 						switch poll {
 						case 1:
 							release.snapshot.Healthy = healthy
 							release.snapshot.History[0].Revision = revision
-							if timing == "before poll" {
-								pending = errors.New("cleanup pending before poll")
+							if !tc.during {
+								pending = tc.err
 							}
 						case 2:
 							pending = nil
@@ -311,8 +332,9 @@ func TestWatcherCleanupTransitions(t *testing.T) {
 						}
 						return time.After(0)
 					}, func(context.Context, string) error {
-						if poll == 1 && timing == "during probe" {
-							pending = errors.New("cleanup pending during probe")
+						probes++
+						if poll == 1 && tc.during {
+							pending = tc.err
 						}
 						return nil
 					})
@@ -877,10 +899,15 @@ func FuzzGuardRolloutPolls(f *testing.F) {
 		pendingBefore
 		pendingDuring
 		probeFails
+		readFails
+		wrapped
 		ready = healthy | synced
 	)
 	f.Add([]byte{ready, ready | pendingBefore, healthy, ready})
 	f.Add([]byte{ready | pendingDuring, ready | probeFails, ready, ready | nextRevision})
+	f.Add([]byte{ready, ready | pendingBefore | nextRevision, ready, ready | nextRevision})
+	f.Add([]byte{ready | probeFails, ready | wrapped | pendingDuring, ready})
+	f.Add([]byte{ready, ready | readFails | pendingBefore, ready | wrapped | pendingBefore, ready})
 	f.Fuzz(func(t *testing.T, polls []byte) {
 		if len(polls) == 0 || len(polls) > 64 {
 			return
@@ -906,7 +933,13 @@ func FuzzGuardRolloutPolls(f *testing.F) {
 		check := func(context.Context) error {
 			checked = true
 			if pending {
-				return errors.New("pending cleanup")
+				if polls[poll]&readFails != 0 {
+					return errors.New("cleanup read failed")
+				}
+				if polls[poll]&wrapped != 0 {
+					return fmt.Errorf("cleanup: %w", dispatch.ErrGuardCleanupPending)
+				}
+				return dispatch.ErrGuardCleanupPending
 			}
 			return nil
 		}
@@ -933,9 +966,9 @@ func FuzzGuardRolloutPolls(f *testing.F) {
 			switch {
 			case probed && flags&probeFails != 0:
 				wantGauge, verified = 1, ""
-			case pending:
+			case pending && flags&readFails != 0:
 				wantGauge = 1
-			case flags&ready == ready:
+			case !pending && flags&ready == ready:
 				wantGauge, verified = 0, revision
 			}
 			if got := testutil.ToFloat64(failed); got != wantGauge || (!checked && !(probed && flags&probeFails != 0)) {
