@@ -551,3 +551,57 @@ func TestScopedDetection(t *testing.T) {
 		}
 	}
 }
+
+func TestFlagNameBoundaries(t *testing.T) {
+	long := "--" + strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name       string
+		args, want []string
+	}{
+		{"length limits", []string{long + "x", "-abcd", "-aBc", long}, []string{long, "-aBc"}},
+		{"malformed names", []string{"--Mixed", "--bad_name", "-7", "---"}, nil},
+		{"consumed and positional values", []string{"--output", "--quiet", "--json=yes", "--json", "--", "-q"}, []string{"--json", "--output"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseArgs(tc.args).flagNames; !slices.Equal(got, tc.want) {
+				t.Fatalf("flag names = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProcessFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		code         int
+	}{
+		{"missing executable", "", 127},
+		{"child exits 127", "exit 127", 127},
+		{"maximum exit status", "exit 255", 255},
+		{"terminated by signal", "kill -TERM $$", 128 + int(syscall.SIGTERM)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, false)
+			e.w.Binary = filepath.Join(e.dir, "child")
+			if tc.script != "" {
+				if err := os.WriteFile(e.w.Binary, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, _, stderr := e.run("", "find")
+			if code != tc.code {
+				t.Errorf("exit code = %d, want %d", code, tc.code)
+			}
+			if tc.script == "" {
+				if !strings.Contains(stderr, "cannot start Mandoline") || !strings.Contains(stderr, e.w.Binary) {
+					t.Errorf("missing start error in stderr %q", stderr)
+				}
+			} else if stderr != "" {
+				t.Errorf("unexpected stderr %q", stderr)
+			}
+			if r := e.last(); r.ExitCode != tc.code || r.ErrorClass != "error" {
+				t.Errorf("recorded exit %d, class %q", r.ExitCode, r.ErrorClass)
+			}
+		})
+	}
+}
