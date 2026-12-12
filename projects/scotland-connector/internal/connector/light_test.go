@@ -163,7 +163,7 @@ func TestLightDatesAndMissingEvents(t *testing.T) {
 			}
 			last = w.From
 		}
-		if date == "2026-06-21" && (d.Nautical.Dawn != nil || d.Astronomical.Dawn != nil) {
+		if date == "2026-06-21" && (d.Nautical.Dawn != nil || d.Astronomical.Dawn != nil || d.Nautical.Dusk != nil || d.Astronomical.Dusk != nil) {
 			t.Fatal("invented summer twilight crossing")
 		}
 	}

@@ -1099,6 +1099,9 @@ func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 		duration, good                            int
 		hours                                     []int
 	}{
+		// Two missing hours split the spells. A start exactly at bus arrival is excluded.
+		{"arrival one second before spell", "09:59:59", "09:00", "09:00", "09:00", "", 2, 2, []int{9, 10, 13, 14}},
+		{"arrival at spell start", "10:00:00", "13:00", "13:00", "13:00", "", 2, 2, []int{9, 10, 13, 14}},
 		{"missed morning", "11:30:00", "13:00", "13:00", "13:00", "", 3, 3, []int{6, 7, 8, 9, 13, 14, 15}},
 		// The bus misses the three-hour spell. Both later spells fit the one-hour walk.
 		{"longest reachable fallback", "11:30:00", "15:00", "15:00", "16:00", "", 1, 2, []int{7, 8, 9, 12, 15, 16}},

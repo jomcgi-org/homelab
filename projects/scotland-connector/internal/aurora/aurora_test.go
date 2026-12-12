@@ -81,6 +81,7 @@ func TestAssessment(t *testing.T) {
 	}{
 		{"favorable", "go", func(*aurora.Snapshot, *time.Time, *time.Time) {}},
 		{"cloudy", "no", func(s *aurora.Snapshot, _, _ *time.Time) { s.Sites[0].Weather.Hours[1].Cloud = ptr(80) }},
+		{"clear cloud limit inclusive", "go", func(s *aurora.Snapshot, _, _ *time.Time) { s.Sites[0].Weather.Hours[1].Cloud = ptr(25) }},
 		{"cloud boundary", "marginal", func(s *aurora.Snapshot, _, _ *time.Time) { s.Sites[0].Weather.Hours[1].Cloud = ptr(25.01) }},
 		{"obstructed", "no", func(s *aurora.Snapshot, _, _ *time.Time) { s.Sites[0].Terrain.North[0] = ptr(10) }},
 		{"terrain marginal", "marginal", func(s *aurora.Snapshot, _, _ *time.Time) { s.Sites[0].Terrain.North[0] = ptr(3.01) }},
