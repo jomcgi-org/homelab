@@ -34,7 +34,7 @@ func ParseQuotaHeaders(h http.Header, statusCode int, now time.Time) (quota.Obse
 	for _, name := range []string{"primary", "secondary"} {
 		prefix := "x-codex-" + name + "-"
 		used, ok := finiteFloat(h.Get(prefix + "used-percent"))
-		if !ok {
+		if !ok || used < 0 {
 			continue
 		}
 		window := quota.Window{Name: name, UsedPercent: used}

@@ -66,3 +66,57 @@ func TestTokenPlan(t *testing.T) {
 		t.Fatal("invalid token reported a plan")
 	}
 }
+
+func TestInvalidPrimaryHeaderPreservesSecondary(t *testing.T) {
+	for _, raw := range []string{"broken", "NaN", "+Inf", "-Inf", "-0.5"} {
+		t.Run(raw, func(t *testing.T) {
+			h := http.Header{}
+			h.Set("x-codex-primary-used-percent", raw)
+			h.Set("x-codex-secondary-used-percent", "0")
+			h.Set("x-codex-secondary-window-minutes", "60")
+			h.Set("x-codex-secondary-reset-at", "tomorrow")
+			obs, ok := ParseQuotaHeaders(h, http.StatusOK, time.Unix(0, 0))
+			if !ok || len(obs.Windows) != 1 {
+				t.Fatalf("windows = %+v, observed = %v", obs.Windows, ok)
+			}
+			w := obs.Windows[0]
+			if w.Name != "secondary" || w.UsedPercent != 0 || w.WindowMinutes != 60 || w.ResetsAt != "" {
+				t.Fatalf("secondary window = %+v", w)
+			}
+		})
+	}
+}
+
+func TestUsagePrimaryOnly(t *testing.T) {
+	const body = `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":12,"limit_window_seconds":3600,"reset_at":3600,"reset_after_seconds":3600}}}`
+	now := time.Unix(0, 0)
+	obs, err := DecodeUsage(strings.NewReader(body+"\n"), now)
+	if err != nil || len(obs.Windows) != 1 {
+		t.Fatalf("windows = %+v, err = %v", obs.Windows, err)
+	}
+	w := obs.Windows[0]
+	if w.Name != "primary" || w.UsedPercent != 12 || w.WindowMinutes != 60 || w.ResetsAt != "1970-01-01T01:00:00Z" {
+		t.Fatalf("primary window = %+v", w)
+	}
+	for _, suffix := range []string{" {}", " null", " !"} {
+		if _, err := DecodeUsage(strings.NewReader(body+suffix), now); err == nil {
+			t.Errorf("accepted trailing %q", suffix)
+		}
+	}
+}
+
+func TestAccountIDClaims(t *testing.T) {
+	for _, tc := range []struct{ payload, want string }{
+		{`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct","chatgpt_plan_type":42}}`, "acct"},
+		{`{"chatgpt_account_id":"outside"}`, ""},
+		{`{"https://api.openai.com/auth":{"chatgpt_account_id":42}}`, ""},
+		{`{"https://api.openai.com/auth":{"chatgpt_account_id":null}}`, ""},
+		{`{"https://api.openai.com/auth":{"chatgpt_account_id":""}}`, ""},
+		{`{`, ""},
+	} {
+		token := "header." + base64.RawURLEncoding.EncodeToString([]byte(tc.payload)) + ".signature"
+		if got, ok := AccountID(token); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("AccountID for %s = %q, %v", tc.payload, got, ok)
+		}
+	}
+}
