@@ -616,3 +616,75 @@ func TestKeepCommittedOnWriteFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestPacingAcrossOverlappingResets(t *testing.T) {
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Minute)
+	obs := Observation{ObservedAt: now.Format(time.RFC3339), Status: "allowed", Windows: []Window{
+		{Name: "hour", WindowMinutes: 60, UsedPercent: 0, ResetsAt: now.Add(time.Hour).Format(time.RFC3339)},
+		{Name: "minute", WindowMinutes: 1, UsedPercent: 100, ResetsAt: reset.Format(time.RFC3339)},
+	}}
+	store := NewStore()
+	if err := store.PutGrant("g", "codex", obs, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		offset             time.Duration
+		state              string
+		exhausted, expired bool
+		blockedUntil       string
+	}{
+		{-time.Nanosecond, "unknown", true, false, ""},
+		{time.Minute - time.Nanosecond, "wait_for_reset", true, false, reset.Format(time.RFC3339)},
+		{time.Minute, "awaiting_report", false, true, ""},
+		{time.Minute + time.Nanosecond, "awaiting_report", false, true, ""},
+	} {
+		t.Run(tc.offset.String(), func(t *testing.T) {
+			view := store.GetGrantAt("g", now.Add(tc.offset))
+			p := view.Pacing
+			if p.State != tc.state || p.BlockedUntil != tc.blockedUntil || view.Exhausted != tc.exhausted || view.Windows[1].Expired != tc.expired {
+				t.Fatalf("state=%s blockedUntil=%q exhausted=%t expired=%t", p.State, p.BlockedUntil, view.Exhausted, view.Windows[1].Expired)
+			}
+			if tc.offset < 0 {
+				if p.BudgetRemainingPercent != nil {
+					t.Fatal("future reading supplied a budget")
+				}
+			} else if p.BudgetRemainingPercent == nil || *p.BudgetRemainingPercent != 100 || p.BudgetResetsAt != obs.Windows[0].ResetsAt {
+				t.Fatalf("lost unspent hour budget: %+v", p)
+			}
+		})
+	}
+}
+
+func TestConflictRetryLimitKeepsCommittedReading(t *testing.T) {
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	p := &memoryPersistence{}
+	store, err := NewPersistentStore(p, KeepCommittedOnWriteFailure())
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := Observation{ObservedAt: now.Format(time.RFC3339), Status: "warning"}
+	if err := store.PutGrant("g", "codex", obs, now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	obs.ObservedAt, obs.Status = now.Format(time.RFC3339), "allowed"
+	p.conflicts = 5
+	if err := store.PutGrant("g", "codex", obs, now); err == nil || p.conflicts != 0 {
+		t.Fatalf("retry limit: err=%v conflicts left=%d", err, p.conflicts)
+	}
+	if got := store.GetGrantAt("g", now); !got.Observed || got.Status != "warning" {
+		t.Fatalf("last committed reading unavailable after conflicts: %+v", got)
+	}
+	p.conflicts = 4
+	if err := store.PutGrant("g", "codex", obs, now); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewPersistentStore(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.GetGrantAt("g", now); got.Status != "allowed" {
+		t.Fatalf("last retry did not persist candidate: %+v", got)
+	}
+}
