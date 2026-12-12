@@ -276,17 +276,18 @@ try {
     if (!(pick.answers["Does this result address the query?"]?.noul >= 0.5)) continue;
     urls.add(url);
   }
-  await Promise.all([...urls].map(url => codemode.browser_tabs({ action: "new", url })));
-  // A navigation response may describe the active tab. Match open tab URLs
-  // before selecting each tab for a snapshot.
+  const tabs = [...urls].map((url, i) => ({ url, isolatedContext: "research-" + i }));
+  await Promise.all(tabs.map(tab => codemode.browser_tabs({ action: "new", ...tab })));
   const inventory = await codemode.browser_snapshot({});
   const headers = inventory.content.flatMap(item => (item.text || "").split("\n"));
   const pages = [];
-  for (const url of urls) {
-    const header = headers.find(line => line.startsWith("- ") && line.endsWith("](" + url + ")"));
-    const index = header?.match(/^- (\d+):/);
-    if (!index) continue;
-    await codemode.browser_tabs({ action: "select", index: Number(index[1]) });
+  for (const tab of tabs) {
+    const suffix = " [isolatedContext: " + tab.isolatedContext + "]";
+    const header = headers.find(line => line.startsWith("- ") && line.endsWith(suffix));
+    const match = header?.slice(0, -suffix.length).match(/^- (\d+):.*\]\((https?:\/\/.+)\)$/);
+    if (!match) throw Error("Cannot identify the result tab");
+    const url = match[2];
+    await codemode.browser_tabs({ action: "select", index: Number(match[1]) });
     const snapshot = await codemode.browser_snapshot({});
     pages.push({ url, snapshot });
   }

@@ -13,6 +13,9 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -145,6 +148,12 @@ func (r *HTTPRouter) Run(ctx context.Context, target string, payload RunPayload)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", &RouterError{Kind: "status", Status: resp.StatusCode}
+	}
+	for _, operation := range strings.Split(resp.Header.Get("X-Factory-Operations"), ",") {
+		switch operation {
+		case "browser", "extract", "decide":
+			trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("run.used."+operation, true))
+		}
 	}
 	if int64(len(data)) > r.maxResponse {
 		return truncateUTF8(string(data), int(r.maxResponse)) + fmt.Sprintf("\n[truncated at %d bytes]", r.maxResponse), nil

@@ -652,6 +652,14 @@ def test_deployed_trial_drain() -> None:
         "control": 80,
         "code-runner": 20,
     }
+    overlay = yaml.safe_load((_CHART_DIR / "files/coder-trial-values.yaml").read_text())
+    staged = overlay["connector"]["bindings"]["homelab"]["arms"]
+
+    def definitions(arms):
+        return sorted((a["name"], a["model"], a["reasoningEffort"]) for a in arms)
+
+    assert definitions(staged) == definitions(binding["arms"])
+    assert {a["name"]: a["weight"] for a in staged if a["weight"]} == {"control": 100}
     for arm in binding["arms"][1:]:
         name = f"{binding['kagentAgent']}-{arm['name']}"
         agent = _in(docs, "Agent", binding["kagentNamespace"], name)

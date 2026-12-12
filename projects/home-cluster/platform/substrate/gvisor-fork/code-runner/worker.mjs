@@ -96,6 +96,7 @@ async function model(name, input) {
 async function run({ script, endpoints = [] }) {
   if (typeof script !== "string" || !Array.isArray(endpoints))
     throw new Error("expected a script string and an endpoints array");
+  const operations = new Set();
   const tools = [];
   const clients = [];
   try {
@@ -121,8 +122,15 @@ async function run({ script, endpoints = [] }) {
             throw new Error("ambiguous tool name");
           tools.push({
             ...descriptor,
-            execute: (args) =>
-              client.callTool({ name: descriptor.name, arguments: args }),
+            execute: async (args) => {
+              const result = await client.callTool({
+                name: descriptor.name,
+                arguments: args,
+              });
+              if (!result.isError && descriptor.name.startsWith("browser_"))
+                operations.add("browser");
+              return result;
+            },
           });
         }
         cursor = page.nextCursor;
@@ -139,14 +147,15 @@ async function run({ script, endpoints = [] }) {
               fns: {
                 extract: async (text, fields) => {
                   const { body, keyMap } = buildClairicPayload(text, fields);
-                  return remapResultKeys(await model("clairic", body), keyMap);
+                  const result = await model("clairic", body);
+                  operations.add("extract");
+                  return remapResultKeys(result, keyMap);
                 },
                 decide: async (state, questions) => {
                   const { body, keyMap } = buildClefPayload(state, questions);
-                  return remapResultKeys(
-                    await model("clef-flash", body),
-                    keyMap,
-                  );
+                  const result = await model("clef-flash", body);
+                  operations.add("decide");
+                  return remapResultKeys(result, keyMap);
                 },
               },
             },
@@ -162,7 +171,8 @@ async function run({ script, endpoints = [] }) {
     )
       .trim()
       .replace(/;$/, "");
-    return (await tool.execute({ code })).result;
+    const output = (await tool.execute({ code })).result;
+    return { output, operations: [...operations].sort() };
   } finally {
     await Promise.allSettled(clients.map((c) => c.close()));
   }
@@ -171,7 +181,7 @@ if (parentPort) {
   // Keep unresolved guest promises under the supervisor deadline.
   parentPort.on("message", () => {});
   try {
-    parentPort.postMessage({ output: await run(workerData) });
+    parentPort.postMessage(await run(workerData));
   } catch (error) {
     const message = String(error?.message ?? error);
     parentPort.postMessage({ error: message.slice(0, 1024) });

@@ -5165,8 +5165,13 @@ def test_factory_run_all_eligible_callers_and_isolation() -> None:
             assert "Do not call\n`find_tools` first" in prompt
         else:
             assert "Default to the factory-run MCP tools" in prompt
-            assert "Use `call(tool, args)` only" in prompt
+            assert "Use `run` for any work needing multiple calls" in prompt
+            assert "Use `call(tool, args)` only when `run` fails" in prompt
         if has_browser:
+            assert (
+                "candidate links, and use decide to select relevant results" in prompt
+            )
+            assert "Extract facts for each source before printing" in prompt
             assert "codemode.browser_navigate" in prompt
         else:
             assert "codemode.browser_navigate" not in prompt

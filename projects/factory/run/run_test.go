@@ -991,6 +991,7 @@ func TestHTTPRouterBoundsOutputAndMapsErrors(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte("syntax error"))
 		default:
+			w.Header().Set("X-Factory-Operations", "browser,extract,decide,unknown")
 			_, _ = w.Write([]byte("ok:" + payload.Endpoints[0].URL + "," + payload.Endpoints[1].URL))
 		}
 	}))
@@ -1002,7 +1003,18 @@ func TestHTTPRouterBoundsOutputAndMapsErrors(t *testing.T) {
 		maxResponse: 64,
 	}
 
-	out, err := rt.Run(context.Background(), "code-runner/child-1", RunPayload{Script: "ok", Endpoints: []RunEndpoint{{URL: "http://a"}, {URL: "http://b"}}})
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	ctx, span := tp.Tracer("test").Start(context.Background(), "factory.run")
+	out, err := rt.Run(ctx, "code-runner/child-1", RunPayload{Script: "ok", Endpoints: []RunEndpoint{{URL: "http://a"}, {URL: "http://b"}}})
+	span.End()
+	attrs := map[string]string{}
+	for _, attr := range recorder.Ended()[0].Attributes() {
+		attrs[string(attr.Key)] = attr.Value.Emit()
+	}
+	if !reflect.DeepEqual(attrs, map[string]string{"run.used.browser": "true", "run.used.extract": "true", "run.used.decide": "true"}) {
+		t.Fatalf("unexpected run trace attributes: %v", attrs)
+	}
 	if err != nil || out != "ok:http://a,http://b" {
 		t.Fatalf("unexpected Run result: out=%q err=%v", out, err)
 	}
@@ -1214,14 +1226,14 @@ let page, opened = false;
 const good = "https://example.org/relevant", bad = "https://example.org/unrelated";
 const codemode = {
   browser_navigate({url}) { if (url === bad) throw Error("unrelated page"); page = url; },
-  browser_tabs({action, url, index}) {
-    if (action === "new" && url === good) opened = true;
+  browser_tabs({action, url, index, isolatedContext}) {
+    if (action === "new" && url === good && isolatedContext === "research-0") opened = true;
     else if (action === "select" && index === 1) page = good;
     else throw Error("unexpected tab");
   },
   browser_snapshot() {
     if (page === good) return "source facts";
-    if (opened) return {content: [{text: "- 1: [result](" + good + ")"}]};
+    if (opened) return {content: [{text: "- 1: [result](https://example.org/final) [isolatedContext: research-0]"}]};
     return good + "\n" + bad;
   },
   browser_close() { print("closed"); }
@@ -1243,7 +1255,7 @@ const decide = ({link}, [question]) => ({answers: {
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(out)) != "[{\"url\":\"https://example.org/relevant\",\"facts\":\"source facts\"}]\nclosed" {
+	if err != nil || strings.TrimSpace(string(out)) != "[{\"url\":\"https://example.org/final\",\"facts\":\"source facts\"}]\nclosed" {
 		t.Fatalf("research example: %s (%v)", out, err)
 	}
 }
