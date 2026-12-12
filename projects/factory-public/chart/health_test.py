@@ -191,7 +191,7 @@ def test_upload_is_signed_put_to_the_health_bucket_key(monkeypatch):
         (b'{"success":true,"result":{"deployments":[]}}', "down"),
         (b'{"success":true,"result":', "down"),
         (
-            b'{"success":true,"issues":[],"result":{"deployments":[{"id":"private-id",'
+            b'{"success":true,"result":{"deployments":[{"id":"private-id",'
             b'"created_on":"2026-11-19T08:00:00Z"}]}}',
             "up",
         ),

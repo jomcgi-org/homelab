@@ -506,13 +506,9 @@ def resolve(prefix):
     return keys
 
 
-def test_source_mirror_survives_an_interrupted_copy(tmp_path):
-    job = render()["CronJob", "factory-public-hikes-mirror"]
+def mirror_runner(tmp_path, garage, job_name):
+    job = render()["CronJob", job_name]
     container = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
-    garage, r2 = tmp_path / "garage", tmp_path / "r2"
-    bucket, prefix = garage / "hikes", r2 / "factory-public" / "hikes"
-    bucket.mkdir(parents=True)
-    prefix.mkdir(parents=True)
     # The library's directory-backed rclone stand-in (fake_rclone.py).
     binary = tmp_path / "bin" / "rclone"
     binary.parent.mkdir()
@@ -529,7 +525,10 @@ def test_source_mirror_survives_an_interrupted_copy(tmp_path):
         env = {
             **os.environ,
             **{var["name"]: var["value"] for var in container["env"] if "value" in var},
-            "FAKE_REMOTES": json.dumps({"GARAGE": str(garage), "R2": str(r2_root)}),
+            "FAKE_REMOTES": json.dumps(
+                {name: str(garage) for name in ("GARAGE", "SRC0", "SRC1")}
+                | {"R2": str(r2_root)}
+            ),
             "FAKE_STATE": state,
             "PATH": str(binary.parent) + os.pathsep + os.environ["PATH"],
         }
@@ -539,6 +538,76 @@ def test_source_mirror_survives_an_interrupted_copy(tmp_path):
         result = subprocess.run(container["command"], env=env, capture_output=True)
         headers = Path(state) / "headers.json"
         return result, json.loads(headers.read_text()) if headers.exists() else {}
+
+    return mirror
+
+
+@pytest.mark.parametrize("damage", ["invalid-json", "missing-track", "wrong-digest"])
+def test_snapshot_reader_rejects_broken_generation(tmp_path, damage):
+    keys = generation(tmp_path, 48.5)
+    assert resolve(tmp_path) == keys
+    snapshot = json.loads((tmp_path / "latest.json").read_text())["snapshot"]
+    track = json.loads((tmp_path / snapshot).read_text())["vessels"][0]["track"]
+    if damage == "invalid-json":
+        (tmp_path / snapshot).write_text("{")
+        with pytest.raises(json.JSONDecodeError):
+            resolve(tmp_path)
+    elif damage == "missing-track":
+        (tmp_path / track).unlink()
+        with pytest.raises(AssertionError, match="names missing"):
+            resolve(tmp_path)
+    else:
+        (tmp_path / track).write_text("{}")
+        with pytest.raises(AssertionError, match=track):
+            resolve(tmp_path)
+
+
+def test_root_mirror_publishes_empty_issue_index(tmp_path):
+    garage, r2 = tmp_path / "garage", tmp_path / "r2"
+    bucket = garage / "factory-public"
+    public = r2 / "factory-public"
+    objects = bucket / "objects"
+    objects.mkdir(parents=True)
+    mirror = mirror_runner(tmp_path, garage, "factory-public-factory-public-mirror")
+
+    def store(document):
+        body = json.dumps(document).encode()
+        path = objects / (hashlib.sha256(body).hexdigest() + ".json")
+        path.write_bytes(body)
+        return path.relative_to(bucket).as_posix()
+
+    def publish(entries, index):
+        story = store({"issues": entries})
+        manifest = {
+            "version": 1,
+            "story": story,
+            "issues": index,
+            "goals": {},
+            "sessions": {},
+            "generatedAt": "2026-01-01T00:00:00Z",
+        }
+        (bucket / "manifest.json").write_text(json.dumps(manifest))
+        result, _ = mirror(r2)
+        assert result.returncode == 0, result.stderr
+        published = json.loads((public / "manifest.json").read_bytes())
+        assert published == manifest
+        return json.loads((public / published["story"]).read_bytes())["issues"]
+
+    issue = store({"key": "DEMO-1"})
+    entries = [{"key": "DEMO-1", "state": "Shipped"}]
+    assert publish(entries, {"DEMO-1": issue}) == entries
+    assert (public / issue).is_file()
+    (bucket / issue).unlink()
+    assert publish([], {}) == []
+    assert not (public / issue).exists()
+
+
+def test_source_mirror_survives_an_interrupted_copy(tmp_path):
+    garage, r2 = tmp_path / "garage", tmp_path / "r2"
+    bucket, prefix = garage / "hikes", r2 / "factory-public" / "hikes"
+    bucket.mkdir(parents=True)
+    prefix.mkdir(parents=True)
+    mirror = mirror_runner(tmp_path, garage, "factory-public-hikes-mirror")
 
     def interrupt_at_every_step(expected):
         """Stop a run before each call and between each object write or delete.
