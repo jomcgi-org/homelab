@@ -12,10 +12,12 @@ flowchart LR
     R -->|authenticates generator| G[ESO generator]
     G -->|mints| T[Temporary Secret]
     T -->|copies named key| S[Consumer Secret]
-    S -->|supplies token| J[Job]
+    S -->|token key via DEPENDABOT_TOKEN| J[Semgrep sync Job]
 ```
 
-The diagram follows the GitHub App implementation. A regular OnePasswordItem can terminate at the materialized Secret. The wrapper enables Connect and the operator, while the consumer chart declares issuance and copying separately. [Connect configuration][connect] · [Issuer][mint] · [Consumer][copy]
+The diagram follows the GitHub App implementation. A regular OnePasswordItem can terminate at the materialized Secret. The wrapper enables Connect and the operator, while the consumer chart declares issuance and copying separately. [Connect configuration][connect] · [Issuer][mint] · [Consumer][copy] · [Job environment][job]
+
+The Job reads the copied token at startup. The reference is optional, so a successful Semgrep sync can conceal a skipped Dependabot sync. Verify an authenticated Dependabot read from a new Job. [Job environment][job]
 
 ## Blast-radius matrix
 
@@ -23,6 +25,8 @@ The diagram follows the GitHub App implementation. A regular OnePasswordItem can
 | --- | --- | --- |
 | Bootstrap to Connect | Bootstrap material is provisioned outside Git. Two Connect replicas tolerate one voluntary disruption, but placement on separate nodes is a preference. The operator runs one replica. A healthy API alone cannot demonstrate fresh delivery. [Bootstrap][boot] · [Replica configuration][connect] | Before installation, confirm both bootstrap inputs exist through the provisioning owner. Check actual placement and reconcile a synthetic item after a voluntary disruption. |
 | Item selection to namespace | The parameterized policy checks creates and updates against a namespace inventory. Its binding uses Warn and Audit. Inventory coverage and request rejection are different controls. [Item policy][items] | Compare rendered item declarations against the inventory, review warnings privately and exercise both assigned and unassigned synthetic items before proposing enforcement. |
+| Dependabot issuer admission | The issuer requests the Dependabot sync item in the credential namespace. Its inventory lists only the broker GitHub App item. Deny would reject creation and updates of the Dependabot item and prevent rebuilding the issuer root. [Issuer request][request] · [Inventory][inventory] · [Item policy][items] | Before enabling Deny, review and authorize the exact namespace/item pair, reconcile the inventory with the rendered request and verify that pair passes create and update while an unassigned pair fails. |
+| Repository write access | A separate generator uses the broker App root to mint repository contents-write access for homelab. Its scoped reader copies the derived credential into the repository binding namespace. Disclosure there permits repository writes for the token lifetime. [Git issuer][gitissuer] · [Git copy][gitcopy] | Verify the reader can get only its named derived Secret and that the read-only pilot cannot receive the write credential. |
 | Root to issuer | ESO and the item operator are trusted controllers. Root access has a longer impact horizon than the expiry of any single issued credential. Admission constrains generator placement and shape, while authorization governs who may change grants. [Controller boundary][guards] · [Issuer][mint] | Verify consumer identities cannot change minting configuration or grants. Exercise admission with the chart's positive and negative cases. [Admission suite][suite] |
 | Issuer to consumer | A scoped reader and explicit key constrain the copied material. A stale copy can outlive successful issuer reconciliation. The example runs independent mint and copy timers. [Reader][reader] · [Consumer][copy] · [Timing][timing] | Observe both refresh timestamps, then run the intended consumer operation. Confirm a sibling identity cannot read the test credential. |
 | Controller to provider | The base egress policy depends on cluster DNS and consumer-owned provider access. A provider outage can stop renewal while existing copies still work. [Network contract][network] · [Timing][timing] | In staging, simulate unavailable issuance and measure time until the consumer loses sufficient remaining lifetime for one job. |
@@ -50,10 +54,17 @@ Priorities below are proposed engineering order. Provider overlap support and li
 ## Rotation runbook
 
 1. **Prepare.** The proposed rotation owner records the affected credential class, issuer, consumer reload method and rollback deadline privately. Confirm independent bootstrap recovery, issuer support for overlap and a working canary. If overlap is unavailable, schedule a maintenance window. [Bootstrap][boot] · [Timing][timing]
-2. **Replace one layer.** For bootstrap, provision the replacement out of band and verify Connect and operator reconciliation with a synthetic item. For an issuer root, provision the replacement at the source and reconcile the issuer before touching any consumer. For a derived token, exercise normal renewal. Preserve the target name, keys and access scope. [Bootstrap][boot] · [Issuer][mint] · [Consumer][copy]
+2. **Replace one layer.** For bootstrap, provision the replacement out of band and perform a controlled rolling restart of every affected Connect and operator replica. Both Connect containers load OP_SESSION at startup and the operator loads OP_CONNECT_TOKEN at startup. Wait for each affected Deployment rollout to complete and confirm all previous pods have terminated. Then reconcile a fresh synthetic item and verify the expected new revision reached its target before revoking the previous credentials. [Connect containers][envconnect] · [Operator container][envoperator] For an issuer root, provision the replacement at the source and reconcile the issuer before touching any consumer. For a derived token, exercise normal renewal. Preserve the target name, keys and access scope. [Bootstrap][boot] · [Issuer][mint] · [Consumer][copy]
 3. **Verify propagation.** Record timestamps and success conditions without Secret bodies. Observe a fresh mint, then a subsequent copy, then an authenticated operation in a newly started consumer. Exercise reload in any long-lived consumer. The example's nominal 60-minute lifetime minus 20-minute mint and 5-minute copy intervals leaves 35 minutes before retries or startup delay. [Timing][timing] · [Consumer][copy]
-4. **Abort or revoke.** On failure before revocation, pause cutover, restore the previous valid source if safe, and repeat both reconciliation checks. For suspected compromise or a revoked source, issue a fresh replacement through the independent recovery path. After healthy cutover revoke the predecessor with the issuer, check rejection of the old credential and observe another full renewal. Removing a chart alone cannot establish revocation. [Bootstrap][boot] · [Lifecycle][lifecycle] · [Timing][timing]
+4. **Abort or revoke.** On failure before revocation, pause cutover, restore the previous valid source if safe, and repeat both reconciliation checks. For bootstrap rollback, restart every affected replica again, wait for completed rollouts and verify a fresh synthetic item using the restored configuration. For suspected compromise or a revoked source, issue a fresh replacement through the independent recovery path. After healthy cutover revoke the predecessor with the issuer, check rejection of the old credential and observe another full renewal. Removing a chart alone cannot establish revocation. [Bootstrap][boot] · [Lifecycle][lifecycle] · [Timing][timing]
 
+[job]: ../../projects/factory/chart/templates/semgrep-sync.yaml#L83-L90
+[request]: ../../projects/factory/chart/templates/dependabot-token.yaml#L31-L42
+[inventory]: ../../projects/home-cluster/platform/onepassword/admission.yaml#L25-L31
+[gitissuer]: ../../projects/factory/chart/templates/homelab-git-token.yaml#L12-L35
+[gitcopy]: ../../projects/factory/chart/templates/homelab-git-token.yaml#L115-L150
+[envconnect]: ../../projects/home-cluster/platform/onepassword/chart/charts/connect/templates/connect-deployment.yaml#L71-L140
+[envoperator]: ../../projects/home-cluster/platform/onepassword/chart/charts/connect/templates/operator-deployment.yaml#L85-L90
 [boot]: ../../projects/home-cluster/platform/onepassword/chart/values.yaml#L7-L18
 [connect]: ../../projects/home-cluster/platform/onepassword/chart/values.yaml#L26-L71
 [items]: ../../projects/home-cluster/platform/onepassword/admission.yaml#L87-L117
