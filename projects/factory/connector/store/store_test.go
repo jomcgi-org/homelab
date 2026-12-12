@@ -1083,3 +1083,69 @@ func TestRetiredArmRouteSurvivesLaterDelegation(t *testing.T) {
 		t.Fatalf("later delegation: id=%d agent=%s session=%q epoch=%d", next.ID, next.KagentAgent, next.SessionID, next.Epoch)
 	}
 }
+
+func TestLeaseExpiredAtCutoff(t *testing.T) {
+	for _, state := range []string{"ambiguous", "accepted", "tool running"} {
+		t.Run(state, func(t *testing.T) {
+			f := newRecoveryFixture(t)
+			f.must(f.st.SetRunState(f.ctx, f.st.DB, 1, store.RunDispatched, ""))
+			if state != "ambiguous" {
+				f.must(f.st.MarkAccepted(f.ctx, f.st.DB, f.target.ID, "session", "task"))
+				f.must(f.st.SetAttemptEvents(f.ctx, f.st.DB, f.target.ID, 1, state == "tool running", f.now))
+			}
+			for _, delta := range []time.Duration{-time.Microsecond, 0, time.Microsecond} {
+				cutoff := f.now.Add(delta)
+				inactive := f.now.Add(-time.Hour)
+				sent, quiet, tool := inactive, inactive, inactive
+				switch state {
+				case "ambiguous":
+					sent = cutoff
+				case "accepted":
+					quiet = cutoff
+				case "tool running":
+					tool = cutoff
+				}
+				got, err := f.st.LeaseExpired(f.ctx, sent, quiet, tool)
+				f.must(err)
+				if delta <= 0 && len(got) != 0 {
+					t.Fatalf("offset %v expired %d attempts", delta, len(got))
+				}
+				if delta > 0 && (len(got) != 1 || got[0].ID != f.target.ID) {
+					t.Fatalf("offset %v: want attempt %d, got %v", delta, f.target.ID, got)
+				}
+			}
+		})
+	}
+}
+
+func TestDueOutboxPageBoundaries(t *testing.T) {
+	st, ctx := open(t), t.Context()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	st.Now = func() time.Time { return now }
+	if err := st.Enqueue(ctx, st.DB, store.OutboxComment, "page-boundary", 0, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := st.DB.QueryRowContext(ctx, "SELECT id FROM outbox WHERE dedupe_key = 'page-boundary'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name           string
+		at             time.Time
+		after, through int64
+		limit, want    int
+	}{
+		{"due exactly now", now, id - 1, id, 1, 1},
+		{"due later", now.Add(-time.Microsecond), id - 1, id, 1, 0},
+		{"cursor at item", now, id, id + 1, 1, 0},
+		{"snapshot before item", now, 0, id - 1, 1, 0},
+		{"zero limit", now, id - 1, id, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := st.DueOutboxPage(ctx, tc.at, tc.limit, true, tc.after, tc.through)
+			if err != nil || len(got) != tc.want || (tc.want == 1 && got[0].ID != id) {
+				t.Fatalf("page = %v, err = %v; want %d items", got, err, tc.want)
+			}
+		})
+	}
+}
