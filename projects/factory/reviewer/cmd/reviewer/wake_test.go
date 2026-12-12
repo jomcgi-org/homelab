@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -668,5 +669,31 @@ func TestOnePollStartsFocusForAllReadyReplies(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("poll did not start a focused pass")
+	}
+}
+
+func TestConsumeReturnsShutdownError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		want error
+	}{
+		{"cancelled", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, context.Canceled},
+		{"expired deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Unix(0, 0))
+		}, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			err := consume(ctx, newFakeEngine(), &memStore{}, nil, nil, nil, ownApp, "review-bot", newWakeMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("consume returned %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
