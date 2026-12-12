@@ -28,7 +28,8 @@ CREATE FUNCTION factory_private.planner_run_visible(id text) RETURNS boolean
           AND (r.message_id IS NULL OR r.message_id = 'planner-' || encode(sha256(convert_to(r.run_id, 'UTF8')), 'hex')
                OR factory_private.planner_text_confirmed(r.message_id))
           -- Recognize generated session and task handles. Check other values for issue links.
-          AND (r.context_id ~ '^ctx-[0-9]+$' OR pg_input_is_valid(r.context_id, 'uuid')
+          AND (r.context_id = 'ctx-planner-' || encode(sha256(convert_to(r.run_id, 'UTF8')), 'hex')
+               OR r.context_id ~ '^ctx-[0-9]+$' OR pg_input_is_valid(r.context_id, 'uuid')
                OR factory_private.planner_text_confirmed(r.context_id))
           AND (r.task_id ~ '^task-[0-9]+$' OR pg_input_is_valid(r.task_id, 'uuid')
                OR factory_private.planner_text_confirmed(r.task_id))
