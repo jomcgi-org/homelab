@@ -278,3 +278,27 @@ def test_nothing_is_cluster_scoped_except_the_scrape_rule_and_the_guards() -> No
             for shape in ("serviceaccount", "pods", "workloads")
         },
     }
+
+
+def test_scrape_requires_both_the_prometheus_namespace_and_pod_label() -> None:
+    spec = _one("CiliumClusterwideNetworkPolicy", "prometheus-scrape-engine-gate")[
+        "spec"
+    ]
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    name = "app.kubernetes.io/name"
+    (rule,) = spec["ingress"]
+    assert set(rule) == {"fromEndpoints", "toPorts"}
+    for labels, allowed in [
+        ({namespace: "prometheus", name: "prometheus", "app": "other"}, True),
+        ({name: "prometheus"}, False),
+        ({namespace: "ate-system", name: "prometheus"}, False),
+        ({namespace: "prometheus", "app": "prometheus", name: "other"}, False),
+    ]:
+        assert (
+            any(
+                peer["matchLabels"].items() <= labels.items()
+                for peer in rule["fromEndpoints"]
+            )
+            == allowed
+        )
+    assert rule["toPorts"] == [{"ports": [{"port": "9090", "protocol": "TCP"}]}]
