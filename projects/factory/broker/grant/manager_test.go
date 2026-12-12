@@ -462,6 +462,8 @@ func TestDeviceLogin(t *testing.T) {
 
 type loginAdapter struct {
 	starts, exchanges            int
+	refreshCalls                 int
+	refreshErr                   error
 	tokens                       provider.TokenResponse
 	exchanged                    chan struct{}
 	afterExchange                func()
@@ -489,6 +491,10 @@ func (a *loginAdapter) ExchangeCode(context.Context, provider.AuthorizationCodeR
 }
 
 func (a *loginAdapter) RefreshToken(context.Context, string) (provider.TokenResponse, error) {
+	a.refreshCalls++
+	if a.refreshErr != nil {
+		return provider.TokenResponse{}, a.refreshErr
+	}
 	if a.refreshStarted != nil {
 		close(a.refreshStarted)
 		<-a.refreshAllow
@@ -735,4 +741,99 @@ func TestConcurrentPlanPublication(t *testing.T) {
 		}
 	}
 	t.Fatal("missing current plan")
+}
+
+func saveEdgeGrant(t *testing.T, h *harness, refresh string) {
+	t.Helper()
+	if err := h.store.SaveGrant(store.Grant{Name: grantName, LastRefresh: time.Now(), TokenBundle: store.TokenBundle{
+		AccessToken: "seed", RefreshToken: refresh, AccountID: "acct-1", ExpiresAt: time.Now().Add(5 * 24 * time.Hour),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueuedRejectionsShareRotationAndCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		a := newLoginAdapter()
+		a.refreshStarted, a.refreshAllow = make(chan struct{}), make(chan struct{})
+		h := newLoginHarness(t, a)
+		saveEdgeGrant(t, h, "initial")
+		type result struct {
+			tok Token
+			err error
+		}
+		results := make(chan result, 2)
+		reject := func() { tok, err := h.mgr.RefreshRejected(ctx, "seed"); results <- result{tok, err} }
+		go reject()
+		<-a.refreshStarted
+		go reject()
+		synctest.Wait()
+		close(a.refreshAllow)
+		for range 2 {
+			r := <-results
+			if r.err != nil || r.tok.AccessToken == "seed" || r.tok.AccessToken != h.stored(t).TokenBundle.AccessToken {
+				t.Fatalf("queued rejection did not return the persisted rotation: %v", r.err)
+			}
+		}
+		a.refreshStarted = nil
+		time.Sleep(h.mgr.opts.ForceCooldown - time.Nanosecond)
+		if err := h.mgr.ForceRefresh(ctx); err != nil || a.refreshCalls != 1 {
+			t.Fatalf("before cooldown: calls=%d err=%v", a.refreshCalls, err)
+		}
+		time.Sleep(time.Nanosecond)
+		if err := h.mgr.ForceRefresh(ctx); err != nil || a.refreshCalls != 2 {
+			t.Fatalf("at cooldown: calls=%d err=%v", a.refreshCalls, err)
+		}
+	})
+}
+
+func TestBlockedGrantRequiresNewRefreshToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newLoginAdapter()
+		h := newLoginHarness(t, a)
+		saveEdgeGrant(t, h, "consumed")
+		a.refreshErr = provider.ErrRefreshTokenReused
+		ctx := context.Background()
+		if err := h.mgr.ForceRefresh(ctx); !errors.Is(err, ErrUnavailable) || h.state("refresh_blocked") != 1 {
+			t.Fatalf("consumed refresh: %v", err)
+		}
+		calls := a.refreshCalls
+		time.Sleep(h.mgr.opts.ForceCooldown)
+		saveEdgeGrant(t, h, "consumed")
+		if err := h.mgr.ForceRefresh(ctx); !errors.Is(err, ErrUnavailable) || a.refreshCalls != calls {
+			t.Fatalf("timestamp-only replacement: calls=%d err=%v", a.refreshCalls, err)
+		}
+		time.Sleep(time.Second)
+		saveEdgeGrant(t, h, "replacement")
+		a.refreshErr = nil
+		if err := h.mgr.ForceRefresh(ctx); err != nil || a.refreshCalls != calls+1 || h.state("ready") != 1 || h.state("refresh_blocked") != 0 {
+			t.Fatalf("replacement refresh: calls=%d err=%v", a.refreshCalls, err)
+		}
+	})
+}
+
+func TestMissingSecretRecreatedEmptyThenPopulated(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		h := newLoginHarness(t, newLoginAdapter())
+		secrets := h.client.CoreV1().Secrets(namespace)
+		if err := secrets.Delete(ctx, prefix+grantName, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.mgr.AccessToken(ctx); !errors.Is(err, ErrUnavailable) || h.state("missing") != 1 {
+			t.Fatalf("missing Secret: %v", err)
+		}
+		if _, err := secrets.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: prefix + grantName, Namespace: namespace}}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(h.mgr.opts.RetryAfter)
+		if _, err := h.mgr.AccessToken(ctx); !errors.Is(err, ErrLoginRequired) || h.state("missing") != 0 || h.state("login_required") != 1 {
+			t.Fatalf("empty Secret: %v", err)
+		}
+		saveEdgeGrant(t, h, "replacement")
+		if tok, err := h.mgr.AccessToken(ctx); err != nil || tok.AccessToken != "seed" || h.state("ready") != 1 || h.state("login_required") != 0 {
+			t.Fatalf("populated Secret: %v", err)
+		}
+	})
 }
