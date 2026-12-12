@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 )
 
 func TestOnlyGatewayIdentity(t *testing.T) {
@@ -263,5 +270,168 @@ func write(t *testing.T, path string, data []byte, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, data, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGatewayRequiresVerifiedLeaf(t *testing.T) {
+	id, err := url.Parse(gatewayID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := &x509.Certificate{URIs: []*url.URL{id}}
+	other := &x509.Certificate{}
+	for _, tc := range []struct {
+		name    string
+		chains  [][]*x509.Certificate
+		allowed bool
+	}{
+		{"unverified peer", nil, false},
+		{"identity on issuer only", [][]*x509.Certificate{{other, gateway}}, false},
+		{"verified gateway leaf", [][]*x509.Certificate{{}, {gateway, other}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := tls.ConnectionState{PeerCertificates: []*x509.Certificate{gateway}, VerifiedChains: tc.chains}
+			if err := authorizeGateway(state); (err == nil) != tc.allowed {
+				t.Fatalf("authorizeGateway returned %v", err)
+			}
+		})
+	}
+}
+
+func TestFailedPushCleansUp(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   io.Reader
+		status int
+	}{
+		{"truncated body", io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF)), http.StatusBadRequest},
+		{"fetch failure after spool", strings.NewReader("complete"), http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
+			h := newReceiver(filepath.Join(dir, "missing.git"), "", "")
+			req := httptest.NewRequest(http.MethodPost, route+"/git-receive-pack", tc.body)
+			req.SetBasicAuth("x-access-token", "fixture")
+			req.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d", w.Code, tc.status)
+			}
+			if len(h.busy) != 0 {
+				t.Error("receiver still busy")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("leftover spool entries: %v", entries)
+			}
+		})
+	}
+}
+
+func TestRejectsReplayedRefUpdate(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "upstream.git")
+	git(t, dir, "init", "--bare", repo)
+	local := filepath.Join(dir, "local")
+	git(t, dir, "init", local)
+	for _, msg := range []string{"base", "tip"} {
+		git(t, local, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "--allow-empty", "-m", msg)
+	}
+	const ref = "refs/heads/factory/fixture"
+	git(t, local, "push", repo, "HEAD^:"+ref, "HEAD:refs/heads/source")
+	staging := filepath.Join(dir, "staging.git")
+	git(t, dir, "clone", "--bare", repo, staging)
+	base, tip := git(t, local, "rev-parse", "HEAD^"), git(t, local, "rev-parse", "HEAD")
+	// Replay a deletion after the upstream ref advanced. The receiver must
+	// refresh staging before Git compares the command's expected old tip.
+	line := base + " " + strings.Repeat("0", 40) + " " + ref + "\x00report-status\n"
+	body := fmt.Sprintf("%04x%s0000", len(line)+4, line)
+	h := newReceiver(staging, "", repo)
+	for _, tc := range []struct{ name, report string }{
+		{"original", "ok " + ref + "\n"}, {"stale replay", "ng " + ref + " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, route+"/git-receive-pack", strings.NewReader(body))
+			req.SetBasicAuth("x-access-token", "fixture")
+			req.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.report) {
+				t.Fatalf("status %d, response %q", w.Code, w.Body.String())
+			}
+		})
+		if tc.name == "original" {
+			git(t, repo, "update-ref", ref, tip, base)
+		}
+	}
+	if got := git(t, staging, "rev-parse", ref); got != tip {
+		t.Errorf("staging tip %s, want %s", got, tip)
+	}
+}
+
+func TestClientCertificateSignature(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	now := time.Unix(1700000000, 0)
+	ca := &x509.Certificate{
+		SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	issue := func(cert *x509.Certificate) []byte {
+		t.Helper()
+		der, err := x509.CreateCertificate(rand.Reader, cert, ca, key.Public(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	root := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issue(ca)})
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bundle, trust := filepath.Join(dir, "server.pem"), filepath.Join(dir, "ca.pem")
+	write(t, trust, root, 0o600)
+	write(t, bundle, append(root, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...), 0o600)
+	cfg, err := loadTLS(bundle, trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClientAuth != tls.RequireAndVerifyClientCert {
+		t.Fatalf("client auth mode %v", cfg.ClientAuth)
+	}
+	id, err := url.Parse(gatewayID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := issue(&x509.Certificate{SerialNumber: big.NewInt(2), NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, URIs: []*url.URL{id}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	for _, tc := range []struct {
+		name    string
+		corrupt bool
+	}{{"signed", false}, {"damaged signature", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := bytes.Clone(leaf)
+			if tc.corrupt {
+				raw[len(raw)-1] ^= 1
+			}
+			cert, err := x509.ParseCertificate(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chains, err := cert.Verify(x509.VerifyOptions{Roots: cfg.ClientCAs, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+			if (err != nil) != tc.corrupt {
+				t.Fatalf("signature verification returned %v", err)
+			}
+			if err == nil {
+				if err := cfg.VerifyConnection(tls.ConnectionState{VerifiedChains: chains}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
