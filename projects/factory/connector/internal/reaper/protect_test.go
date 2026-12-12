@@ -7,8 +7,11 @@ import (
 	retirementselection "github.com/jomcgi/homelab/projects/home-cluster/platform/substrate/worker-retirement/selection"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func costOf(t *testing.T, client *fake.Clientset, ns, name string) string {
@@ -114,5 +117,26 @@ func TestSuspendingActorSetsFloorAndOnlyIdleSiblingRetires(t *testing.T) {
 	}
 	if len(selected) != 1 || selected[0] != "b-idle" {
 		t.Fatalf("retirement candidates=%v, want only b-idle", selected)
+	}
+}
+
+func TestProtectBusyWorkersContinuesAfterListedPodDisappears(t *testing.T) {
+	pool := Pool{"factory-r-homelab", "homelab-codex"}
+	gone := worker("a-gone", pool.Name, corev1.PodRunning, corev1.ConditionTrue, false)
+	active := worker("z-active", pool.Name, corev1.PodRunning, corev1.ConditionTrue, false)
+	client := fake.NewSimpleClientset(gone, active)
+	client.PrependReactor("patch", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.PatchAction).GetName() == gone.Name {
+			return true, nil, apierrors.NewNotFound(corev1.Resource("pods"), gone.Name)
+		}
+		return false, nil, nil
+	})
+	busy := map[Pool]map[string]struct{}{pool: {active.Name: {}, gone.Name: {}}}
+	err := ProtectBusyWorkers(context.Background(), client.CoreV1(), []Pool{pool}, busy)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("missing pod patch error = %v, want NotFound", err)
+	}
+	if got := costOf(t, client, pool.Namespace, active.Name); got != "1" {
+		t.Fatalf("surviving active worker cost = %q, want 1", got)
 	}
 }

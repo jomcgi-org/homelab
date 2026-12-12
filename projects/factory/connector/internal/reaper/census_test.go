@@ -314,3 +314,23 @@ func TestCheckUnboundNeedsEachPoolConfigured(t *testing.T) {
 		t.Fatalf("error = %q, want %q", err, want)
 	}
 }
+
+func TestLatestExpiresAndReplacesBusyPods(t *testing.T) {
+	pool := Pool{"factory-r-homelab", "homelab-codex"}
+	now := time.Unix(1000, 0)
+	d := NewDemand(nil)
+	d.now = func() time.Time { return now }
+	d.Observe(Snapshot{Busy: map[Pool]int{pool: 1}, Pods: map[Pool]map[string]struct{}{pool: {"departed": {}}}})
+	now = now.Add(maxCensusAge)
+	if s, ok := d.Latest(); !ok || s.Busy[pool] != 1 {
+		t.Fatal("lost busy worker at freshness boundary")
+	}
+	now = now.Add(time.Nanosecond)
+	if _, ok := d.Latest(); ok {
+		t.Fatal("expired placement still available")
+	}
+	d.Observe(Snapshot{Busy: map[Pool]int{}})
+	if s, ok := d.Latest(); !ok || s.Busy[pool] != 0 || len(s.Pods[pool]) != 0 {
+		t.Fatalf("fresh idle census retained departed worker: %+v, fresh=%v", s, ok)
+	}
+}

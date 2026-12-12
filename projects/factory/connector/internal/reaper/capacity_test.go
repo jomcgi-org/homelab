@@ -143,3 +143,12 @@ func TestApplyCensusDropsStaleLeaseBeforePatchingWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestCapacitiesLastBusyWorkerTerminating(t *testing.T) {
+	pool := Pool{"factory-r-homelab", "homelab-codex"}
+	client := fake.NewSimpleClientset(worker("last", pool.Name, corev1.PodRunning, corev1.ConditionTrue, true))
+	got, err := Capacities(context.Background(), client.CoreV1(), []Pool{pool}, map[Pool]int{pool: 1})
+	if err != nil || len(got) != 1 || got[0] != (Capacity{Pool: pool, Ready: 0, Busy: 1}) {
+		t.Fatalf("last worker terminating: capacities=%v err=%v, want zero ready and one busy", got, err)
+	}
+}
