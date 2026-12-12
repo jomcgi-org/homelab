@@ -28,3 +28,43 @@ func TestCases(t *testing.T) {
 		}
 	}
 }
+
+func TestWithheldBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project string
+		labels  []string
+		reason  string
+	}{
+		{"empty project", "", nil, "project:"},
+		{"padded project", "HOME ", nil, "project:HOME "},
+		{"nil labels", "HOME", nil, ""},
+		{"padded labels", "HOME", []string{" private", "security "}, ""},
+		{"first matching input label", "HOME", []string{"", "INTSEC", "private"}, "label:INTSEC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withheld, reason := Withheld(tc.project, tc.labels)
+			if withheld != (tc.reason != "") || reason != tc.reason {
+				t.Errorf("Withheld(%q, %q) = %v, %q; want %v, %q", tc.project, tc.labels, withheld, reason, tc.reason != "", tc.reason)
+			}
+		})
+	}
+}
+
+func TestMustParseRejectsInvalidRule(t *testing.T) {
+	for _, tc := range []struct{ name, input string }{
+		{"malformed JSON", "{"},
+		{"wrong label type", `{"projects":["HOME"],"withheldLabels":"private"}`},
+		{"empty projects", `{"projects":[],"withheldLabels":["private"]}`},
+		{"missing labels", `{"projects":["HOME"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("mustParse accepted invalid rule")
+				}
+			}()
+			mustParse([]byte(tc.input))
+		})
+	}
+}
