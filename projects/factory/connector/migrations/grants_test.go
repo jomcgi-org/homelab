@@ -539,3 +539,49 @@ func testConfirmedPlannerHistory(t *testing.T, owner *sql.DB) {
 		t.Fatalf("connector snapshot = %q, %v", original, err)
 	}
 }
+
+func TestApplyFillsLedgerGapOnce(t *testing.T) {
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const version = "HOME-1718_outbox_first_attempt"
+	if _, err := db.Exec("ALTER TABLE outbox DROP COLUMN first_attempt_at"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM schema_migrations WHERE version = $1", version); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		if err := migrations.Apply(context.Background(), db); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		// Resolving the restored column also checks that Apply ran the body.
+		if _, err := db.Exec("SELECT first_attempt_at FROM outbox LIMIT 0"); err != nil {
+			t.Fatal(err)
+		}
+		var recorded bool
+		if err := db.QueryRow("SELECT EXISTS (SELECT FROM schema_migrations WHERE version = $1)", version).Scan(&recorded); err != nil || !recorded {
+			t.Fatalf("pass %d recorded = %v, err = %v", pass, recorded, err)
+		}
+	}
+}
+
+func TestInventoryMismatchBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		seen, want []string
+		message    string
+	}{
+		{"empty", nil, []string{}, ""},
+		{"unexpected only", []string{"a", "b"}, nil, "readable public inventory mismatch: added [a b], missing []"},
+		{"missing only", nil, []string{"a", "b"}, "readable public inventory mismatch: added [], missing [a b]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := inventoryMismatch(tc.seen, tc.want); got != tc.message {
+				t.Errorf("got %q, want %q", got, tc.message)
+			}
+		})
+	}
+}
