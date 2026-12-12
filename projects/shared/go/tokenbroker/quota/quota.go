@@ -310,7 +310,7 @@ func (s *Store) put(grant, provider, account string, obs Observation, receivedAt
 		s.revision = revision
 		s.readable = true
 	}
-	s.markUnavailableLocked()
+	s.writeFailedLocked()
 	return errors.New("persist quota state: compare-and-swap retries exhausted")
 }
 
