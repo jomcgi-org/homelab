@@ -75,12 +75,22 @@ func TestRejectsWithoutCounting(t *testing.T) {
 		{"symbol as subcommand", http.MethodPost, strings.Replace(event, `"find"`, `"MySecretFunction"`, 1), good, 400, "enum"},
 		{"path as lang", http.MethodPost, strings.Replace(event, `"go"`, `"internal/payments/charge.go"`, 1), good, 400, "enum"},
 		{"unknown field", http.MethodPost, strings.Replace(event, `{`, `{"raw_cmd_token":"x",`, 1), good, 400, "body"},
+		{"empty body", http.MethodPost, "", good, 400, "body"},
+		{"trailing garbage", http.MethodPost, event + "!", good, 400, "body"},
+		{"wrong numeric type", http.MethodPost, strings.Replace(event, "1500", `"1500"`, 1), good, 400, "body"},
+		{"invalid API key", http.MethodPost, event, map[string]string{"X-Api-Key": "invalid"}, 401, "actor"},
+		{"wrong auth scheme", http.MethodPost, event, map[string]string{"Authorization": "Basic good-jwt"}, 401, "token"},
 		{"two objects", http.MethodPost, event + event, good, 400, "body"},
 		{"oversized", http.MethodPost, strings.Replace(event, `"go"`, `"go"`+strings.Repeat(" ", 600), 1), good, 400, "body"},
 	}
 	for _, c := range cases {
+		counter := m.Rejected.WithLabelValues(c.reason)
+		before := testutil.ToFloat64(counter)
 		if code := post(t, h, c.method, c.body, c.headers); code != c.code {
 			t.Errorf("%s: got %d, want %d", c.name, code, c.code)
+		}
+		if got := testutil.ToFloat64(counter) - before; got != 1 {
+			t.Errorf("%s: %s rejections increased by %v, want 1", c.name, c.reason, got)
 		}
 	}
 	if got := total(t, m.Calls); got != 0 {
@@ -225,5 +235,32 @@ func TestRatioSeriesStartAtZero(t *testing.T) {
 	}
 	if got := total(t, m.Calls) + total(t, m.ScopedCalls) + total(t, m.ActiveActors); got != 0 {
 		t.Fatalf("pre-created series hold %v", got)
+	}
+}
+
+func TestRoleOfOverlappingNames(t *testing.T) {
+	roleOf := RoleOf([]string{"coding-planner"}, []string{"factory-intsec-review"})
+	for namespace, want := range map[string]string{
+		"coding-planner":         "coder",
+		"factory-intsec-review":  "reviewer",
+		"factory-intsec-planner": "planner",
+		"factory-arbiter-copy":   "",
+		"factory-planner-copy":   "",
+	} {
+		if got := roleOf(namespace); got != want {
+			t.Errorf("RoleOf(%q) = %q, want %q", namespace, got, want)
+		}
+	}
+}
+
+func TestUnknownCommandBucket(t *testing.T) {
+	m := NewMetrics()
+	h := Handler(verifier{}, m, nil)
+	body := `{"role":"reviewer","subcommand":"unknown","outcome":"unknown_cmd","lang":"none"}`
+	if code := post(t, h, http.MethodPost, body, map[string]string{"X-Api-Key": "good-jwt"}); code != http.StatusNoContent {
+		t.Fatal(code)
+	}
+	if got := testutil.ToFloat64(m.Calls.WithLabelValues("reviewer", "unknown", "unknown_cmd")); got != 1 {
+		t.Fatalf("unknown command calls = %v, want 1", got)
 	}
 }
