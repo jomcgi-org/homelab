@@ -236,6 +236,7 @@ def test_factory_edge_and_argocd_callback_hosts():
         "https://home.jomcgi.dev/oauth2/callback",
         "https://artifact.jomcgi.dev/oauth2/callback",
         "https://notes.jomcgi.dev/oauth2/callback",
+        "https://grimoire.jomcgi.dev/library/oauth2/callback",
     }
     assert all(
         uri["matching_mode"] == "strict"
