@@ -369,7 +369,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(count(kube_deployment_status_replicas_unavailable > 0) or vector(0)) + (count((kube_statefulset_replicas - kube_statefulset_status_replicas_ready) > 0) or vector(0)) + (count(kube_daemonset_status_number_unavailable > 0) or vector(0))",
+          "expr": "count(workload:replicas_missing:count > 0) or vector(0)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -556,9 +556,9 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (node, device) (container_fs_usage_bytes{id=\"/\",device=~\"/dev/mapper/.+|/dev/nvme.+|/dev/sd.+\"} / container_fs_limit_bytes{id=\"/\",device=~\"/dev/mapper/.+|/dev/nvme.+|/dev/sd.+\"})",
+          "expr": "max by (node) (container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\"}) / 0.95",
           "refId": "A",
-          "legendFormat": "{{node}} {{device}}"
+          "legendFormat": "{{node}}"
         }
       ],
       "fieldConfig": {

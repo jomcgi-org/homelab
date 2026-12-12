@@ -731,14 +731,14 @@
     {
       "type": "stat",
       "title": "Fullest root disk",
-      "description": "Root filesystem use on the fullest node. Image garbage collection starts at 70%, and the kubelet evicts pods above 90%.",
+      "description": "Root filesystem use on the fullest node, adjusted for reserved space. NodeDiskFilling warns above 72% and NodeDiskCritical fires above 78% after their hold periods.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(max by (node, device) (container_fs_usage_bytes{id=\"/\",device=~\"/dev/mapper/.+|/dev/nvme.+|/dev/sd.+\"} / container_fs_limit_bytes{id=\"/\",device=~\"/dev/mapper/.+|/dev/nvme.+|/dev/sd.+\"}))",
+          "expr": "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\"}) / 0.95",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -757,16 +757,16 @@
               },
               {
                 "color": "orange",
-                "value": 0.7
+                "value": 0.72
               },
               {
                 "color": "red",
-                "value": 0.8
+                "value": 0.78
               }
             ]
           },
           "mappings": [],
-          "noValue": "0"
+          "noValue": "No data"
         },
         "overrides": []
       },
