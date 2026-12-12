@@ -53,6 +53,8 @@ VARIABLES
     sentLog,    \* history: every <<attempt, bytes>> put on the wire
     turnLog     \* history: the send that started each task (witness only)
 
+VARIABLES cleanup, evidence, retrying, retired, inspected, external, replaced, admissionSafe
+
 vars == <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att, text, net,
           replies, task, taskSess, windowOver, sentLog, turnLog>>
 
@@ -78,6 +80,14 @@ TypeOK ==
     /\ \A t \in turnLog : t.id \in Attempts /\ t.ep \in Epochs /\ t.afterClose \in BOOLEAN
 
 Init ==
+    /\ cleanup = [c \in Epochs |-> "absent"]
+    /\ evidence = {}
+    /\ retired = {}
+    /\ inspected = {}
+    /\ admissionSafe = TRUE
+    /\ replaced = {}
+    /\ external = [c \in Epochs |-> "absent"]
+    /\ retrying = {}
     /\ epoch = 1
     /\ alive = [e \in Epochs |-> e = 1]
     /\ sendQ = [e \in Epochs |-> {}]
@@ -373,7 +383,7 @@ EditIssue ==
     /\ UNCHANGED <<epoch, alive, sendQ, wiEpoch, wiSession, runState, att,
                    net, replies, task, taskSess, windowOver, sentLog, turnLog>>
 
-Next ==
+WriterNext ==
     \/ \E e \in Epochs :
           \/ \E r \in Runs : Claim(e, r) \/ RecordNext(e, r) \/ ConfirmCancel(e, r) \/ Resume(e, r)
           \/ \E a \in Attempts : Issue(e, a) \/ Wire(e, a) \/ Reconcile(e, a) \/ CloseAttempt(e, a)
@@ -385,7 +395,9 @@ Next ==
     \/ Takeover
     \/ EditIssue
 
-Spec == Init /\ [][Next]_vars
+allVars == <<vars, cleanup, evidence, retrying, retired, inspected, external, replaced, admissionSafe>>
+Next == WriterNext /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, external, replaced, admissionSafe>>
+Spec == Init /\ [][Next]_allVars
 
 \* Runs and sessions are interchangeable model values. Symmetry is sound
 \* for these safety invariants; no config checks liveness.
@@ -426,4 +438,113 @@ ClosedMeansStopped ==
 \* of the last epoch sent it) and the superseded run's close.
 NoReassignedTurnAfterTakeover ==
     ~ \E t \in turnLog : t.ep = MaxEpoch /\ t.afterClose
+
+\* Focused probe projection. One request per caller suffices to exercise
+\* the existential pending-row query across both caller identities.
+CheckGuardCleanup(c) ==
+    \A owner \in Epochs :
+        cleanup[owner] = "absent" \/ (owner # c /\ owner \in evidence)
+
+StartProbe(c) ==
+    /\ CheckGuardCleanup(c)
+    \* Observe the durable rows at dispatch, before this create overwrites its slot.
+    /\ admissionSafe' = /\ cleanup[c] = "absent"
+                        /\ \A o \in Epochs : cleanup[o] # "absent" => o \in evidence
+    /\ c \notin retired
+    /\ cleanup' = [cleanup EXCEPT ![c] = "create"]
+    /\ external' = [external EXCEPT ![c] = "inFlight"]
+    /\ replaced' = (replaced \ {c}) \cup {o \in evidence : cleanup[o] = "ref"}
+    /\ UNCHANGED <<evidence, retrying, retired, inspected>>
+
+SettleCreate(c) ==
+    /\ external[c] = "inFlight"
+    /\ external' = [external EXCEPT ![c] = "session"]
+    /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, replaced, admissionSafe>>
+
+ResolveGuardSession(c) ==
+    /\ cleanup[c] = "create"
+    /\ external[c] # "inFlight"
+    /\ c \notin retired
+    /\ cleanup' = [cleanup EXCEPT ![c] = "session"]
+    /\ UNCHANGED <<evidence, retrying, retired, inspected, external, replaced, admissionSafe>>
+
+RecordGuardRef(c) ==
+    /\ cleanup[c] = "session"
+    /\ c \notin (retired \cup retrying)
+    /\ cleanup' = [cleanup EXCEPT ![c] = "ref"]
+    /\ external' = [external EXCEPT ![c] = "sessionAndRef"]
+    /\ UNCHANGED <<evidence, retrying, retired, inspected, replaced, admissionSafe>>
+
+RetireCaller(c) ==
+    /\ cleanup[c] # "absent"
+    /\ retired' = retired \cup {c}
+    /\ retrying' = retrying \ {c}
+    /\ UNCHANGED <<cleanup, evidence, inspected, external, replaced, admissionSafe>>
+
+\* Controller and GitHub confirm session/runtime and ref absence after create settles.
+ConfirmExternalCleanup(c) ==
+    /\ c \in retired
+    /\ external[c] \in {"session", "sessionAndRef"}
+    /\ external' = [external EXCEPT ![c] = "absent"]
+    /\ UNCHANGED <<cleanup, evidence, retrying, retired, inspected, replaced, admissionSafe>>
+
+InspectRetirement(c) ==
+    /\ c \in retired
+    /\ external[c] = "absent"
+    /\ inspected' = inspected \cup {c}
+    /\ UNCHANGED <<cleanup, evidence, retrying, retired, external, replaced, admissionSafe>>
+
+\* inspected represents a current row version. An owner claim invalidates it.
+VerifyRetirement(c) ==
+    /\ c \in inspected
+    /\ evidence' = evidence \cup {c}
+    /\ UNCHANGED <<cleanup, retrying, retired, inspected, external, replaced, admissionSafe>>
+
+RetryGuardSessionCleanup(c) ==
+    /\ cleanup[c] # "absent"
+    /\ evidence' = evidence \ {c}
+    /\ inspected' = inspected \ {c}
+    /\ retired' = retired \ {c}
+    /\ retrying' = retrying \cup {c}
+    /\ UNCHANGED <<cleanup, external, replaced, admissionSafe>>
+
+RecoverGuardRef(c) ==
+    /\ c \in retrying
+    /\ cleanup[c] = "ref"
+    /\ cleanup' = [cleanup EXCEPT ![c] = "session"]
+    /\ external' = [external EXCEPT ![c] = IF @ = "absent" THEN @ ELSE "session"]
+    /\ UNCHANGED <<evidence, retrying, retired, inspected, replaced, admissionSafe>>
+
+FinishGuardCleanup(c) ==
+    /\ c \in retrying
+    /\ cleanup[c] = "session"
+    /\ cleanup' = [cleanup EXCEPT ![c] = "absent"]
+    /\ external' = [external EXCEPT ![c] = "absent"]
+    /\ retrying' = retrying \ {c}
+    /\ UNCHANGED <<evidence, retired, inspected, replaced, admissionSafe>>
+
+GuardNext ==
+    \E c \in Epochs :
+        \/ StartProbe(c)
+        \/ SettleCreate(c)
+        \/ ResolveGuardSession(c)
+        \/ RecordGuardRef(c)
+        \/ RetireCaller(c)
+        \/ ConfirmExternalCleanup(c)
+        \/ InspectRetirement(c)
+        \/ VerifyRetirement(c)
+        \/ RetryGuardSessionCleanup(c)
+        \/ RecoverGuardRef(c)
+        \/ FinishGuardCleanup(c)
+
+GuardStep == GuardNext /\ UNCHANGED vars
+GuardSpec == Init /\ [][GuardStep]_allVars
+
+GuardAdmission ==
+    /\ \A o \in evidence : o \in retired /\ external[o] = "absent"
+    /\ (retrying \intersect evidence) = {}
+    /\ admissionSafe
+
+NoReplacementSweep ==
+    ~ \E o \in replaced : cleanup[o] = "absent"
 =============================================================================
