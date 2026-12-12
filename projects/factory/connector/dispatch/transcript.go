@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/itsaplan"
@@ -58,6 +61,7 @@ func appendContent(out []itsaplan.Event, id, text string) []itsaplan.Event {
 // acknowledgements and restarts. Artifact byte cursors advance in the same
 // transaction as the events they produce, independently of delivery progress.
 type transcriptState struct {
+	SecretRead    bool             `json:"secretRead"`
 	ArtifactText  bool             `json:"artifactText"`
 	Events        []itsaplan.Event `json:"events"`
 	HistoryEvents int              `json:"historyEvents"`
@@ -78,9 +82,34 @@ func artifactMessageID(taskID, artifactID string) string {
 
 func textHash(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 
+// Tool calls can arrive in a separate artifact from the prose of the same task.
+var secretReadCommand = regexp.MustCompile(`(?i)\bkubectl\b[^;&|\n]*\bget\b[^;&|\n]*\bsecrets?\b|\bop\s+(read|item\s+get)\b|(^|[^\w.-])(env|printenv)($|[^\w.-])|\.env\b|/var/run/secrets\b`)
+
+func readsSecrets(parts []kagent.Part) bool {
+	for _, part := range parts {
+		if part.Metadata[kagent.PartTypeKey] == kagent.PartToolCall {
+			input, err := json.Marshal(part.Data)
+			if err != nil || secretReadCommand.Match(input) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *transcriptState) appendTask(t *kagent.Task) error {
 	// History messages are complete and append-only. Retain the old rendering
 	// for rollout compatibility with offsets acknowledged before journals existed.
+	for _, message := range t.History {
+		if message != nil && readsSecrets(message.Parts) {
+			s.SecretRead = true
+		}
+	}
+	for _, artifact := range t.Artifacts {
+		if artifact != nil && readsSecrets(artifact.Parts) {
+			s.SecretRead = true
+		}
+	}
 	history := Events(t)
 	if len(history) < s.HistoryEvents {
 		return fmt.Errorf("task history shrank below the persisted transcript cursor")
@@ -190,10 +219,11 @@ func (e *Engine) prepareEvents(ctx context.Context, r *store.Run, t *kagent.Task
 		admitted := state.ArtifactText
 		state.ArtifactText = admitted || e.cfg.ArtifactTranscripts || len(state.Artifacts) > 0
 		previous := len(state.Events)
+		previousSecretRead := state.SecretRead
 		if err := state.appendTask(t); err != nil {
 			return err
 		}
-		if !fresh && len(state.Events) == previous && admitted == state.ArtifactText {
+		if !fresh && len(state.Events) == previous && admitted == state.ArtifactText && previousSecretRead == state.SecretRead {
 			return nil
 		}
 		journal.State, err = json.Marshal(state)
@@ -300,4 +330,69 @@ func clip(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// replayStoryboardTask classifies one previously published journal per tick.
+// Rotate failed reads behind the remaining tasks and leave their prose withheld.
+func (e *Engine) replayStoryboardTask(ctx context.Context) error {
+	var run int64
+	var attempt int
+	var id string
+	var ref kagent.AgentRef
+	err := e.w.Tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `UPDATE storyboard_transcript_replay SET tried_at = now()
+ WHERE (run_id, attempt, task_id) = (SELECT run_id, attempt, task_id
+ FROM storyboard_transcript_replay WHERE tried_at < now() - interval '1 minute'
+ ORDER BY tried_at, run_id, attempt, task_id LIMIT 1)
+ RETURNING run_id, attempt, task_id, kagent_namespace, kagent_agent`).Scan(&run, &attempt, &id, &ref.Namespace, &ref.Name)
+	})
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	task, err := e.tasks.GetTask(ctx, ref, id)
+	unavailable := errors.Is(err, kagent.ErrTaskNotFound) || errors.Is(err, kagent.ErrResponseTooLarge)
+	if err != nil && !unavailable {
+		return err
+	}
+	if !unavailable && (task == nil || task.ID != id || task.Status.State != kagent.StateCompleted) {
+		return fmt.Errorf("incomplete storyboard replay task")
+	}
+	return e.w.Tx(ctx, func(tx *sql.Tx) error {
+		journal, err := e.st.GetTranscript(ctx, tx, run, attempt, id)
+		if err != nil {
+			return err
+		}
+		if journal != nil {
+			var state transcriptState
+			if err = json.Unmarshal(journal.State, &state); err != nil {
+				return err
+			}
+			// Reconcile against the recorded event and artifact cursors before
+			// accepting a clean result. Keep the original journal and offsets.
+			if unavailable || state.appendTask(task) != nil {
+				state.SecretRead = true
+			}
+			var fields map[string]json.RawMessage
+			if err = json.Unmarshal(journal.State, &fields); err != nil {
+				return err
+			}
+			fields["secretRead"] = json.RawMessage(strconv.FormatBool(state.SecretRead))
+			journal.State, err = json.Marshal(fields)
+			if err != nil {
+				return err
+			}
+			if err = e.st.SaveTranscript(ctx, tx, run, attempt, id, journal); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM storyboard_transcript_replay WHERE run_id=$1 AND attempt=$2 AND task_id=$3`, run, attempt, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `CALL public.install_storyboard_secret_filter()`)
+		return err
+	})
 }

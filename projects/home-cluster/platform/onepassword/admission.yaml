@@ -24,6 +24,7 @@ data:
     vaults/k8s-homelab/items/factory-discord-llm
   factory: |-
     vaults/k8s-homelab/items/factory-gh-app
+    vaults/k8s-homelab/items/factory-semgrep
     vaults/k8s-homelab/items/factory-semgrep-sync
     vaults/k8s-homelab/items/factory-storyboard-readers
     vaults/k8s-homelab/items/ghcr-read-permissions

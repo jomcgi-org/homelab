@@ -530,3 +530,35 @@ func TestCompatibilityReleaseResumesAdmittedArtifactsAfterRollback(t *testing.T)
 		})
 	}
 }
+
+func TestStoryboardReplaysLegacyJournalFromOriginalToolParts(t *testing.T) {
+	for _, command := range []string{"ls", "op read op://test/item/field"} {
+		t.Run(strings.Fields(command)[0], func(t *testing.T) {
+			v := newArtifactEnv(t)
+			v.its.add(1, "coder", 101, "HL-1", "Do it.")
+			v.tick(v.e)
+			id := v.kg.lastTask()
+			tool := &kagent.Artifact{ArtifactID: "command", Parts: []kagent.Part{{
+				Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall}, Data: map[string]any{"command": command},
+			}}}
+			artifactSnapshot(v, id, kagent.StateCompleted, textArtifact("prose", "Finished"), tool)
+			v.tick(v.e)
+			// The pre-upgrade journal kept only prose and artifact cursors.
+			if _, err := v.st.DB.Exec(`UPDATE task_transcript SET state=convert_to(((convert_from(state,'UTF8')::jsonb)-'secretRead')::text,'UTF8')
+ WHERE task_id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v.st.DB.Exec(`INSERT INTO storyboard_transcript_replay
+ SELECT run_id,attempt,task_id,'factory-homelab','coder','-infinity'::timestamptz
+ FROM task_transcript WHERE task_id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+			v.tick(v.e)
+			var marked bool
+			if err := v.st.DB.QueryRow(`SELECT (convert_from(state,'UTF8')::json->>'secretRead')::boolean
+ FROM task_transcript WHERE task_id=$1`, id).Scan(&marked); err != nil || marked != (command != "ls") {
+				t.Fatalf("replayed marker = %t (%v)", marked, err)
+			}
+		})
+	}
+}

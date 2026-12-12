@@ -122,6 +122,7 @@ go_test(
         "sessions_test.go",
         "task_metadata_test.go",
         "task_output_test.go",
+        "transcript_secret_test.go",
         "transcript_test.go",
         "transitions_test.go",
         "triage_delegate_test.go",

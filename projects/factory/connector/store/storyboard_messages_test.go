@@ -7,17 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
+	"github.com/jomcgi/homelab/projects/factory/connector/migrations"
 	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
 // storyboardJournal encodes a journal as the connector stores it.
 func storyboardJournal(t *testing.T, events ...map[string]string) []byte {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"events": events, "historyEvents": len(events)})
+	b, err := json.Marshal(map[string]any{"secretRead": false, "events": events, "historyEvents": len(events)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +112,7 @@ func TestStoryboardMessages(t *testing.T) {
 	}
 	finished, err := json.Marshal(map[string]any{
 		"artifactText": true,
+		"secretRead":   false,
 		"artifacts": []map[string]any{
 			{"id": "prose", "closed": true},
 			{"id": "still-open", "closed": false},
@@ -154,6 +157,44 @@ func TestStoryboardMessages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Rebuild the old publisher schema with a persisted, unclassified journal.
+	if _, err := st.DB.Exec(`DROP VIEW storyboard_messages, storyboard_prose_messages;
+        DROP TABLE storyboard_transcript_replay;
+        DROP PROCEDURE install_storyboard_secret_filter();
+        UPDATE task_transcript SET state=convert_to(replace(convert_from(state,'UTF8'),',"secretRead":false',''),'UTF8')
+        WHERE task_id='finished'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"20261119215000_storyboard_messages", "20261121125100_storyboard_artifact_prose", "HOME-520_storyboard_secret_reads"} {
+		body, err := migrations.Body(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = st.DB.Exec(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pending int
+	if err := st.DB.QueryRow(`SELECT count(*) FROM storyboard_transcript_replay`).Scan(&pending); err != nil || pending != 2 {
+		t.Fatalf("upgrade queue = %d, err %v", pending, err)
+	}
+	for _, view := range []string{"storyboard_messages", "storyboard_prose_messages"} {
+		var visible bool
+		if err := reader.QueryRow("SELECT EXISTS(SELECT FROM " + view + " WHERE text='Coded it')").Scan(&visible); err != nil || !visible {
+			t.Fatalf("history during replay through %s = %t (%v)", view, visible, err)
+		}
+	}
+	// Commit a clean replay result and the projection switch together.
+	if _, err := st.DB.Exec(`UPDATE task_transcript SET state=convert_to('{"secretRead":false,' || substr(convert_from(state,'UTF8'),2),'UTF8')
+        WHERE run_id=414 AND task_id='finished' AND attempt=1;
+        DELETE FROM storyboard_transcript_replay;
+        CALL install_storyboard_secret_filter()`); err != nil {
+		t.Fatal(err)
+	}
+	var clean bool
+	if err := reader.QueryRow(`SELECT EXISTS(SELECT FROM storyboard_messages WHERE text='Coded it')`).Scan(&clean); err != nil || !clean {
+		t.Fatalf("rollback history after replay = %t (%v)", clean, err)
+	}
 	const done = "2026-11-02T12:00:00Z"
 	want := []string{
 		storyboardRow("HOME", 213, "old", "stale", "2026-11-02T10:00:00Z", 1, 1, "Old session reply"),
@@ -166,8 +207,38 @@ func TestStoryboardMessages(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("messages =\n%s\nwant\n%s", got, want)
 	}
+	// A separate tool artifact can mark the journal after its prose arrived.
+	if _, err := st.DB.Exec(`UPDATE task_transcript SET state = convert_to(
+            replace(convert_from(state, 'UTF8'), '"secretRead":false', '"secretRead":true'), 'UTF8')
+            WHERE run_id = 414 AND attempt = 1 AND task_id = 'finished'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := storyboardMessages(t, reader); fmt.Sprint(got) != fmt.Sprint(want[:1]) {
+		t.Fatalf("prose after secret read = %v, want %v", got, want[:1])
+	}
+	// Include column-only SELECT grants: they can expose prose even when
+	// the role has no relation-level privilege.
+	var readable string
+	if err := reader.QueryRow(`SELECT string_agg(c.relname, ',' ORDER BY c.relname)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        AND ((c.relkind = 'S' AND has_sequence_privilege(current_user,c.oid,'SELECT,USAGE,UPDATE'))
+        OR (c.relkind IN ('r','p','v','m','f')
+		AND has_any_column_privilege(current_user, c.oid, 'SELECT')))`).Scan(&readable); err != nil {
+		t.Fatal(err)
+	}
+	const views = "storyboard_delivery,storyboard_messages,storyboard_prose_messages,storyboard_pull_requests,storyboard_reviews"
+	if readable != views {
+		t.Fatalf("storyboard readable relations = %s, want %s", readable, views)
+	}
+	for _, view := range strings.Split(views, ",") {
+		var exposed bool
+		if err := reader.QueryRow("SELECT EXISTS (SELECT FROM public." + view + " v WHERE row_to_json(v)::text LIKE '%Coded it%')").Scan(&exposed); err != nil || exposed {
+			t.Fatalf("marked journal text through %s: %t (%v)", view, exposed, err)
+		}
+	}
 	var previousProse int
-	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_messages WHERE text = 'Codex prose segment'`).Scan(&previousProse); err != nil || previousProse != 0 {
+	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_messages WHERE task_id = 'finished'`).Scan(&previousProse); err != nil || previousProse != 0 {
 		t.Fatalf("previous publisher's view includes prose: %d, %v", previousProse, err)
 	}
 

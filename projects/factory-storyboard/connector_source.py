@@ -78,7 +78,9 @@ def messages_view_ready(cursor):
     # The view is absent until the connector applies its migration. The
     # factory and storyboard charts roll out independently.
     cursor.execute(
-        "SELECT to_regclass('public.storyboard_prose_messages') IS NOT NULL AS ready"
+        """SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+             WHERE attrelid = to_regclass('public.storyboard_prose_messages')
+               AND attname = 'secret_read_filtered' AND NOT attisdropped) AS ready"""
     )
     return cursor.fetchone()["ready"]
 

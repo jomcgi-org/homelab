@@ -298,3 +298,134 @@ def test_code_spans_near_other_delimiters(source, expected):
     assert public_texts([source], [], lambda _: set()) == [expected]
     turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
     assert public_turns([turn], [], lambda _: set())[0]["text"] == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "kubectl get secret/example",
+        "kubectl get -n factory Secrets -o yaml",
+        "op read $REFERENCE",
+        "op item get test",
+        "env",
+        "/usr/bin/printenv",
+        "cat config/.env.local",
+        "cat /var/run/secrets/token",
+    ],
+)
+def test_secret_read_withholds_whole_turn(command):
+    turn = dict(
+        number=1,
+        role="assistant",
+        at="now",
+        text="result",
+        toolCalls=[dict(name="shell", input=command, output="value")],
+    )
+    clean = dict(turn, toolCalls=[dict(name="shell", input="ls", output="")])
+    result = public_turns([turn, clean], [], lambda _: set())
+    assert result[0] == dict(number=1, role="assistant", at="now", withheld=True)
+    assert result[1]["withheld"] is False
+
+
+def test_cached_batch_retries_incomplete_and_skips_unchanged(monkeypatch):
+    from io import BytesIO
+    from publisher import cached_turn_scan
+
+    store = Mock()
+    store.exceptions.NoSuchKey = KeyError
+    db = {}
+    store.get_object.side_effect = lambda Bucket, Key: {"Body": BytesIO(db[Key])}
+    store.put_object.side_effect = lambda Bucket, Key, Body: db.update({Key: Body})
+    leaks, secrets = Mock(return_value={0}), Mock(return_value={1})
+    monkeypatch.setenv("SCAN_IMAGES", "fixture")
+    rules = {"rules": ["old"]}
+
+    def fetch():
+        return rules
+
+    bodies = [b"a", b"b", b"c", b"a"]
+    for _ in range(2):
+        assert cached_turn_scan(bodies, store, "private", leaks, secrets, fetch) == {
+            0,
+            1,
+            3,
+        }
+    leaks.assert_called_once_with(bodies[:3])
+    secrets.assert_called_once_with(bodies[:3], rules)
+    leaks.return_value = set()
+    secrets.side_effect = OSError()
+    assert cached_turn_scan(
+        bodies + [b"d"], store, "private", leaks, secrets, fetch
+    ) == {
+        0,
+        1,
+        3,
+        4,
+    }
+    secrets.side_effect = None
+    secrets.return_value = set()
+    assert cached_turn_scan(
+        bodies + [b"d"], store, "private", leaks, secrets, fetch
+    ) == {
+        0,
+        1,
+        3,
+    }
+
+    rules["rules"] = ["new"]
+    secrets.return_value = {2}
+    assert cached_turn_scan(bodies, store, "private", leaks, secrets, fetch) == {2}
+    secrets.assert_called_with(bodies[:3], rules)
+
+
+def test_semgrep_uses_local_results_and_requires_complete_coverage(
+    tmp_path, monkeypatch
+):
+    from io import BytesIO
+    import publisher
+
+    (tmp_path / "semgrep-core-proprietary").touch()
+    (tmp_path / "libs").mkdir()
+    (tmp_path / ".tok").write_text("local-engine-placeholder")
+    monkeypatch.setenv("SEMGREP_APP_TOKEN", "rules-fetch-fixture")
+    conn = Mock()
+    create = Mock(return_value=conn)
+    monkeypatch.setattr(publisher.http.client, "HTTPSConnection", create)
+    incomplete = False
+
+    def response():
+        resp = BytesIO(b'{"rule_config":{"rules":[{"id":"example"}]}}')
+        resp.status = 200
+        return resp
+
+    def run(args, **kwargs):
+        assert "-disable-secrets-validation" in args
+        assert kwargs["env"]["SEMGREP_APP_TOKEN"] == "local-engine-placeholder"
+        targets = json.loads(Path(args[args.index("-targets") + 1]).read_bytes())[1]
+        paths = [target[1]["path"]["fpath"] for target in targets]
+        assert [Path(path).read_bytes() for path in paths] == [b"first", b"second"]
+        return Mock(
+            stdout=json.dumps(
+                {
+                    "errors": [],
+                    "paths": {"scanned": paths[:1] if incomplete else paths},
+                    "results": [{"path": paths[1]}],
+                }
+            )
+        )
+
+    conn.getresponse.side_effect = response
+    monkeypatch.setattr(publisher.subprocess, "run", run)
+    assert publisher.semgrep(
+        [b"first", b"second"], publisher.secrets_rules(), tmp_path
+    ) == {1}
+    create.assert_called_once_with("semgrep.dev", timeout=30)
+    method, url = conn.request.call_args.args
+    assert method == "GET" and "is_secrets_scan=true" in url and "dry_run=true" in url
+    assert (
+        conn.request.call_args.kwargs["headers"]["Authorization"]
+        == "Bearer rules-fetch-fixture"
+    )
+    incomplete = True
+    with pytest.raises(ValueError, match="incomplete"):
+        publisher.semgrep([b"first", b"second"], publisher.secrets_rules(), tmp_path)

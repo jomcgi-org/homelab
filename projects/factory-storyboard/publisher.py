@@ -2,6 +2,10 @@
 
 from datetime import timedelta
 import hashlib
+import http.client
+import logging
+import os
+import shutil
 import json
 from pathlib import Path
 import re
@@ -126,7 +130,10 @@ def public_turns(turns, user_ids, scan=gitleaks):
     public = []
     for index, (turn, content) in enumerate(zip(turns, contents)):
         header = {key: turn[key] for key in ("number", "at", "role")}
-        if index in flagged:
+        if index in flagged or any(
+            _SECRET_READ.search(call["input"]) or _SECRET_READ.search(call["name"])
+            for call in turn["toolCalls"]
+        ):
             public.append({**header, "withheld": True})
         else:
             public.append({**header, "withheld": False, **content})
@@ -183,3 +190,132 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
                         Metadata={"dropped": "1"},
                         ContentType="application/json",
                     )
+
+
+_SECRET_READ = re.compile(
+    r"\bkubectl\b[^;&|\n]*?\bget\b[^;&|\n]*?\bsecrets?\b"
+    r"|\bop\s+(?:read|item\s+get)\b"
+    r"|(?<![\w.-])(?:env|printenv)(?![\w.-])"
+    r"|(?<![\w.-])\.env\b|/var/run/secrets\b",
+    re.I,
+)
+
+
+def secrets_rules():
+    """Download the deployment's Secrets rules, then scan entirely locally."""
+    conn = http.client.HTTPSConnection("semgrep.dev", timeout=30)
+    try:
+        conn.request(
+            "GET",
+            "/api/agent/deployments/scans/config?is_secrets_scan=true"
+            "&dry_run=true&full_scan=true&semgrep_version=1.186.0",
+            headers={
+                "Authorization": "Bearer " + os.environ["SEMGREP_APP_TOKEN"],
+                "User-Agent": "Semgrep/1.186.0",
+            },
+        )
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Secrets rules unavailable")
+        config = json.load(response)
+    finally:
+        conn.close()
+    config = config.get("rule_config", config)
+    if isinstance(config, str):
+        config = json.loads(config)
+    if not config["rules"]:
+        raise ValueError("empty Secrets rules")
+    return {"rules": config["rules"]}
+
+
+def semgrep(bodies, rules, engine_dir=Path("/engine/semgrep")):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        # OCI image volumes may be mounted noexec.
+        engine = root / "semgrep-core-proprietary"
+        shutil.copy(engine_dir / engine.name, engine)
+        shutil.copytree(engine_dir / "libs", root / "libs")
+        (root / "rules.json").write_bytes(encode(rules))
+        targets = []
+        paths = {}
+        for index, body in enumerate(bodies):
+            path = root / f"{index}.json"
+            path.write_bytes(body)
+            paths[str(path)] = index
+            targets.append(
+                [
+                    "CodeTarget",
+                    {
+                        "path": {"fpath": str(path), "ppath": "/" + path.name},
+                        "analyzer": "regex",
+                        "products": ["secrets"],
+                    },
+                ]
+            )
+        (root / "targets.json").write_bytes(encode(["Targets", targets]))
+        proc = subprocess.run(
+            [
+                str(engine),
+                "-rules",
+                str(root / "rules.json"),
+                "-targets",
+                str(root / "targets.json"),
+                "-json",
+                "-j",
+                "1",
+                "-secrets",
+                "-disable-secrets-validation",
+                "-pro_intra_file",
+            ],
+            env={
+                "LD_LIBRARY_PATH": str(root / "libs"),
+                "SEMGREP_APP_TOKEN": (engine_dir / ".tok").read_text().strip(),
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=180,
+            check=True,
+        )
+        report = json.loads(proc.stdout)
+        if (
+            report["errors"]
+            or report.get("skipped_rules")
+            or set(report["paths"]["scanned"]) != paths.keys()
+        ):
+            raise ValueError("incomplete Secrets scan")
+        return {paths[match["path"]] for match in report["results"]}
+
+
+def cached_turn_scan(
+    bodies, store, bucket, leaks=gitleaks, secrets=semgrep, fetch=secrets_rules
+):
+    try:
+        rules = fetch()
+        policy = hashlib.sha256(encode([os.environ["SCAN_IMAGES"], rules])).hexdigest()
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        logging.warning("Secrets rules unavailable; withholding turns")
+        return set(range(len(bodies)))
+    key = f"turn-verdicts/v2/{policy}.json"
+    try:
+        cache = json.load(store.get_object(Bucket=bucket, Key=key)["Body"])
+    except store.exceptions.NoSuchKey:
+        cache = {}
+    digests = [hashlib.sha256(body).hexdigest() for body in bodies]
+    missing = {d: b for d, b in zip(digests, bodies) if type(cache.get(d)) is not bool}
+    if missing:
+        batch = list(missing.values())
+        try:
+            flagged = leaks(batch) | secrets(batch, rules)
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+            subprocess.SubprocessError,
+        ):
+            logging.warning("turn scan incomplete; withholding new turns until retry")
+            return {i for i, d in enumerate(digests) if d in missing or cache[d]}
+        cache.update({d: i in flagged for i, d in enumerate(missing)})
+        store.put_object(Bucket=bucket, Key=key, Body=encode(cache))
+    return {i for i, d in enumerate(digests) if cache[d]}
