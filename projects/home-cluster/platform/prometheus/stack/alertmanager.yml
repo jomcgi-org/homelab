@@ -13,11 +13,11 @@ route:
     - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
       receiver: relay-no-resolved
       group_by: ["..."]
-    - matchers: ['alertname="FactoryGuardedPushProbeFailed"']
+    - matchers: ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
       receiver: delivery-owner
       continue: true
       group_wait: 0s
-    - matchers: ['alertname="FactoryGuardedPushProbeFailed"']
+    - matchers: ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
       receiver: relay
       group_wait: 0s
     - matchers: ['alertname="FactoryConnectorStalled"']

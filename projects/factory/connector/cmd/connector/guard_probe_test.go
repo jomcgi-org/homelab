@@ -541,7 +541,7 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 				return nil
 			}
 			watchGuardRollouts(other, slog.Default(), release, engine.CheckGuardCleanup, func(context.Context, string) error { return nil }, otherFailed, func(delay time.Duration) <-chan time.Time {
-				if delay != 5*time.Minute || testutil.ToFloat64(otherFailed) != 1 {
+				if delay != 5*time.Minute || testutil.ToFloat64(otherFailed) != 0 {
 					t.Fatal("successful probe hid cleanup created during the probe")
 				}
 				stop()
@@ -550,19 +550,19 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 		case 2:
 			check(1, 0)
 			checkDeadline()
-			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("verified revision missed pending cleanup")
 			}
 		case 3:
 			checkDeadline()
-			if probes != 2 || delay != 5*time.Minute || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+			if probes != 1 || delay != 5*time.Minute || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("successful retry masked pending cleanup")
 			}
 			release.snapshot.Healthy = false
 			execSQL("UPDATE factory_private.guard_probe_cleanup SET retry_at=now() WHERE request_id='probe'")
 		case 4, 5:
 			check(1, 1)
-			if delay != 5*time.Minute || probes != 2 || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+			if delay != 5*time.Minute || probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("progressing rollout cleared cleanup failure or dispatched a probe")
 			}
 			if poll == 4 {
@@ -572,20 +572,20 @@ func TestGuardCleanupQueueScrape(t *testing.T) {
 			release.snapshot.Healthy = true
 		case 6:
 			check(0, 0)
-			if probes != 3 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
+			if probes != 1 || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("rollout did not verify after retirement")
 			}
 			release.snapshot.History = append(release.snapshot.History, dispatch.Deployment{Revision: "two"})
 			probeErr = errors.New("verification failed")
 		case 7:
 			check(0, 0)
-			if probes != 4 || delay != 5*time.Minute {
+			if probes != 2 || delay != 5*time.Minute {
 				t.Fatal("failed probe did not schedule retry")
 			}
 			probeErr = nil
 		case 8:
 			check(0, 0)
-			if probes != 5 || delay != time.Minute {
+			if probes != 3 || delay != time.Minute {
 				t.Fatal("probe retry did not recover")
 			}
 			cancel()
@@ -618,8 +618,8 @@ tests:
     values: %q
   promql_expr_test:
 `, rule, strings.Join(failures, " "), strings.Join(deadlines, " "), strings.Join(pendingCounts, " "))
-		for minute, firing := range []int{0, 1, 1, 1, 1, 0, 1, 0} {
-			suite += fmt.Sprintf(`  - expr: 'count(ALERTS{alertname="FactoryGuardedPushProbeFailed",alertstate="firing"}) or vector(0)'
+		for minute, firing := range []int{0, 1, 0, 1, 1, 0, 1, 0} {
+			suite += fmt.Sprintf(`  - expr: 'count(ALERTS{alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)",alertstate="firing"}) or vector(0)'
     eval_time: %dm
     exp_samples: [{labels: '{}', value: %d}]
 `, minute, firing)
@@ -668,7 +668,7 @@ func TestReplacementCallerVerifiesNextRolloutAfterRetiredCleanup(t *testing.T) {
 		polls++
 		switch polls {
 		case 1, 2:
-			if p.branch != "" || testutil.ToFloat64(m.GuardProbeFailed) != 1 {
+			if p.branch != "" || testutil.ToFloat64(m.GuardProbeFailed) != 0 {
 				t.Fatal("replacement dispatched or cleared alert before retired cleanup")
 			}
 			if polls == 1 {
@@ -796,7 +796,7 @@ func TestMalformedReceiptAcrossWriterRestartAndNextRollout(t *testing.T) {
 	newer := &progressingGuardRollout{deletingGuardProbe: &deletingGuardProbe{checking: make(chan struct{}), confirm: make(chan struct{})}}
 	close(newer.confirm)
 	after := func(time.Duration) <-chan time.Time {
-		if newer.polls <= 3 && (testutil.ToFloat64(m.GuardProbeFailed) != 1 || newer.branch != "") {
+		if newer.polls <= 3 && (testutil.ToFloat64(m.GuardProbeFailed) != 0 || newer.branch != "") {
 			t.Fatalf("new rollout cleared failure or dispatched on poll %d", newer.polls)
 		}
 		switch newer.polls {
@@ -931,9 +931,11 @@ func FuzzGuardRolloutPolls(f *testing.F) {
 				t.Fatalf("poll %d: probed=%t want %t", poll, probed, wantProbe)
 			}
 			switch {
-			case pending || (probed && flags&probeFails != 0):
+			case probed && flags&probeFails != 0:
 				wantGauge, verified = 1, ""
-			case probed:
+			case pending:
+				wantGauge = 1
+			case flags&ready == ready:
 				wantGauge, verified = 0, revision
 			}
 			if got := testutil.ToFloat64(failed); got != wantGauge || (!checked && !(probed && flags&probeFails != 0)) {
