@@ -378,3 +378,65 @@ func TestYoungStaleOperationPreservesReplacementBudget(t *testing.T) {
 		t.Fatal("attempts charged", got)
 	}
 }
+
+func TestReserveBoundaries(t *testing.T) {
+	deadline := time.Unix(3600, 0).UTC()
+	for _, tc := range []struct {
+		name          string
+		tries         int
+		offset, delay time.Duration
+	}{
+		{"initial", 0, 0, 5 * time.Minute},
+		{"just before deadline", 1, -time.Nanosecond, 0},
+		{"at deadline", 1, 0, 10 * time.Minute},
+		{"overdue final attempt", 2, time.Hour, 20 * time.Minute},
+		{"at cap after deadline", 3, time.Hour, 0},
+		{"above cap after deadline", 4, time.Hour, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := deadline.Add(tc.offset)
+			before := budget{Tries: tc.tries, Next: deadline}
+			want := before
+			if tc.delay != 0 {
+				want = budget{Tries: tc.tries + 1, Next: now.Add(tc.delay)}
+			}
+			got, ok := reserve(before, now)
+			if got != want || ok != (tc.delay != 0) {
+				t.Fatalf("reserve = (%v, %t), want (%v, %t)", got, ok, want, tc.delay != 0)
+			}
+		})
+	}
+}
+
+func TestHealStopsAtInvalidRender(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"forbidden", http.StatusForbidden, `{"manifests":["{\"kind\":\"Pod\"}"]}`},
+		{"empty manifest set", http.StatusOK, `{"manifests":[]}`},
+		{"malformed second manifest", http.StatusOK, `{"manifests":["{\"kind\":\"Pod\"}","{"]}`},
+		{"missing kind", http.StatusOK, `{"manifests":["{}"]}`},
+		{"list kind", http.StatusOK, `{"manifests":["{\"kind\":\"PodList\"}"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var a application
+			a.Status.Sync.Revision = "abc"
+			a.Metadata.ResourceVersion = "42"
+			old := client.Transport
+			t.Cleanup(func() { client.Transport = old })
+			calls := 0
+			client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if calls != 1 || r.Method != "GET" || r.URL.String() != api+"app/manifests?revision=abc" {
+					t.Fatalf("unexpected request %d: %s %s", calls, r.Method, r.URL)
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			if err := heal(api+"app", "abc", &a, 2); err == nil || calls != 1 {
+				t.Fatalf("heal returned %v after %d requests", err, calls)
+			}
+		})
+	}
+}
