@@ -226,9 +226,11 @@ func TestReconcileMarksMissingMessagesDeleted(t *testing.T) {
 	s, r, _ := setup(t)
 	seed(t, s)
 	// A page covering minutes 1 to 3 returned only 1 and 3.
-	n, err := s.Reconcile(ctx, guild, general, id(1), id(3), []string{id(1), id(3)})
-	if err != nil || n != 1 {
-		t.Fatalf("reconcile marked %d, %v", n, err)
+	for _, want := range []int64{1, 0} {
+		n, err := s.Reconcile(ctx, guild, general, id(1), id(3), []string{id(1), id(3)})
+		if err != nil || n != want {
+			t.Fatalf("reconcile marked %d, want %d: %v", n, want, err)
+		}
 	}
 	got, err := r.Around(ctx, AroundArgs{Server: guild, MessageID: id(2)})
 	if err != nil {
@@ -546,5 +548,61 @@ func TestProposalConfirmation(t *testing.T) {
 	}
 	if got, _ := s.ProposalFor(ctx, 44); got.ConfirmedBy != "" {
 		t.Fatal("a late ✅ confirmed")
+	}
+}
+
+func TestDayCursorAtTextBudget(t *testing.T) {
+	s, r, _ := setup(t)
+	ctx := context.Background()
+	const full = MaxChars / MaxText
+	var rows []Row
+	for i := 1; i <= full+1; i++ {
+		rows = append(rows, row(i, general, "joe", strings.Repeat("x", MaxText)))
+	}
+	if err := s.Upsert(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, after  string
+		first, count int
+		next         string
+	}{
+		{"overflow by one message", "", 1, full, id(full)},
+		{"exact budget", id(1), 2, full, ""},
+		{"resume after overflow", id(full), full + 1, 1, ""},
+		{"past last message", id(full + 1), 0, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := r.Day(ctx, DayArgs{Server: guild, Channel: general, Date: day.Format(time.DateOnly), After: tc.after, Limit: full + 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Messages) != tc.count || got.NextAfter != tc.next || got.Truncated != (tc.next != "") {
+				t.Fatalf("count=%d next=%q truncated=%v", len(got.Messages), got.NextAfter, got.Truncated)
+			}
+			for i, m := range got.Messages {
+				if want := id(tc.first + i); m.ID != want {
+					t.Fatalf("message %d: got ID %s, want %s", i, m.ID, want)
+				}
+			}
+		})
+	}
+}
+
+func TestMalformedDayArguments(t *testing.T) {
+	for _, tc := range []struct{ name, payload string }{
+		{"incomplete object", `{"limit":`},
+		{"string limit", `{"limit":"2"}`},
+		{"unknown cursor field", `{"next_after":"123"}`},
+		{"array", `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args DayArgs
+			err := strictDecode(json.RawMessage(tc.payload), &args)
+			var param *ParamError
+			if !errors.As(err, &param) || param.Param != "arguments" {
+				t.Fatalf("got %v, want arguments error", err)
+			}
+		})
 	}
 }
