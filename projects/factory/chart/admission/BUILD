@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_test")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 go_test(
     name = "admission_test",
@@ -32,5 +33,21 @@ go_test(
         "@io_k8s_client_go//kubernetes",
         "@io_k8s_client_go//rest",
         "@io_k8s_sigs_controller_runtime//pkg/envtest",
+    ],
+)
+
+py_test(
+    name = "worker_name_test",
+    srcs = ["worker_name_test.py"],
+    data = [
+        "//projects/factory/chart",
+        "//projects/factory/chart:Chart.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ],
+    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "//projects/factory/chart:render_helper",
+        "@pip//pytest",
     ],
 )
