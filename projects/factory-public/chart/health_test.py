@@ -3,7 +3,11 @@
 import datetime
 import importlib.util
 import json
+from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
+
+import pytest
 
 SPEC = importlib.util.spec_from_file_location(
     "health", Path(__file__).resolve().parent / "files" / "health.py"
@@ -179,3 +183,52 @@ def test_upload_is_signed_put_to_the_health_bucket_key(monkeypatch):
     assert request.get_header("Authorization").startswith(
         "AWS4-HMAC-SHA256 Credential=GKexample/20261119/garage/s3/aws4_request"
     )
+
+
+@pytest.mark.parametrize(
+    ("response", "state"),
+    [
+        (b'{"success":true,"result":{"deployments":[]}}', "down"),
+        (b'{"success":true,"result":', "down"),
+        (
+            b'{"success":true,"issues":[],"result":{"deployments":[{"id":"private-id",'
+            b'"created_on":"2026-11-19T08:00:00Z"}]}}',
+            "up",
+        ),
+        (
+            b'{"success":true,"result":{"deployments":[{"id":{"detail":"private"},'
+            b'"created_on":"2026-11-19T08:00:00Z"}]}}',
+            "down",
+        ),
+        (403, "down"),
+        (503, "down"),
+    ],
+)
+def test_worker_response_publishes_only_component_state(
+    monkeypatch, capsys, response, state
+):
+    def read(request, timeout):
+        if isinstance(response, int):
+            raise HTTPError(
+                request.full_url, response, "private upstream reason", {}, None
+            )
+        return BytesIO(response)
+
+    uploads = []
+    monkeypatch.setattr(health, "urlopen", read)
+    monkeypatch.setattr(health, "clock", lambda: NOW)
+    monkeypatch.setattr(health, "CHECKS", {"jomcgi-site-worker": health.worker})
+    monkeypatch.setattr(health, "put", lambda body, env, now: uploads.append(body))
+    for key, value in ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("ALERT_TEST", raising=False)
+    health.main()
+    expected = {
+        "status": "healthy" if state == "up" else "unhealthy",
+        "generatedAt": "2026-11-19T08:00:00Z",
+        "components": [{"name": "jomcgi-site-worker", "state": state}],
+    }
+    assert [json.loads(body) for body in uploads] == [expected]
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == expected
+    assert captured.err == ""
