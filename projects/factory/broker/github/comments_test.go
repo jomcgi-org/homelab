@@ -52,7 +52,7 @@ func newCommentHarness(t *testing.T) (*harness, *fakeComments, *CommentProxy) {
 		101: {number: 7, pr: true, login: "someone", body: "a person"},
 		102: {number: 9, pr: false, login: bot, body: "<!-- factory-review -->\non an issue"},
 	}}
-	mint := h.gh.Config.Handler
+	mint := h.gh.handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/repos/") {
 			mint.ServeHTTP(w, r)
@@ -269,7 +269,7 @@ func TestCommentProxyDiscardsUnmatchedBodies(t *testing.T) {
 			h, _, p := newCommentHarness(t)
 			body := strings.Repeat("x", 60<<10)
 			heap := make(chan uint64, 1)
-			mint := h.gh.Config.Handler
+			mint := h.gh.handler
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !strings.HasPrefix(r.URL.Path, "/repos/") {
 					mint.ServeHTTP(w, r)
@@ -496,7 +496,7 @@ func TestInlineReviewLifecycle(t *testing.T) {
 			if !strings.HasPrefix(r.URL.Path, "/app/") {
 				t.Errorf("unexpected operation %s", r.URL.Path)
 			}
-			h.gh.Config.Handler.ServeHTTP(w, r)
+			h.gh.handler.ServeHTTP(w, r)
 		}
 	}))
 	defer srv.Close()
@@ -582,7 +582,7 @@ func inlineResolveHarness(t *testing.T, answer string) (p *CommentProxy, log *by
 			if !strings.HasPrefix(r.URL.Path, "/app/") {
 				t.Errorf("unexpected operation %s", r.URL.Path)
 			}
-			h.gh.Config.Handler.ServeHTTP(w, r)
+			h.gh.handler.ServeHTTP(w, r)
 			return
 		}
 		var in map[string]any
@@ -700,7 +700,7 @@ func TestConcurrentInlineReviews(t *testing.T) {
 		case "/repos/example-org/homelab/pulls/8/reviews":
 			fmt.Fprint(w, `{"id":43}`)
 		default:
-			h.gh.Config.Handler.ServeHTTP(w, r)
+			h.gh.handler.ServeHTTP(w, r)
 		}
 	}))
 	defer srv.Close()

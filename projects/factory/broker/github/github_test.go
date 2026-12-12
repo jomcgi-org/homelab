@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/config"
@@ -39,7 +40,7 @@ type mintRequest struct {
 // fakeGitHub fakes POST /app/installations/{id}/access_tokens, checking the
 // App JWT and echoing the requested downscope.
 type fakeGitHub struct {
-	*httptest.Server
+	handler  http.Handler
 	mu       sync.Mutex
 	requests []mintRequest
 	serial   int
@@ -52,7 +53,7 @@ type fakeGitHub struct {
 func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, appID, installation, owner string) *fakeGitHub {
 	t.Helper()
 	f := &fakeGitHub{fail: map[string]bool{}}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete && r.URL.Path == "/installation/token" {
 			f.mu.Lock()
 			f.revoked = append(f.revoked, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
@@ -105,8 +106,7 @@ func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, appID, installation, owner
 			"token": fmt.Sprintf("ghs_fake%d", serial), "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 			"permissions": perms, "repositories": repos,
 		})
-	}))
-	t.Cleanup(f.Close)
+	})
 	return f
 }
 
@@ -179,7 +179,7 @@ func newHarness(t *testing.T) *harness {
 	defaults := config.Defaults().GitHub
 	client := fake.NewSimpleClientset()
 	return &harness{gh: gh, client: client, metrics: m, minter: &Minter{
-		App:    &App{APIURL: gh.URL, AppID: "12345", InstallationID: "678", Key: key, Client: gh.Client()},
+		App:    &App{APIURL: "https://github.invalid", AppID: "12345", InstallationID: "678", Key: key, Client: &http.Client{Transport: gh}},
 		Client: client,
 		Bindings: []config.Binding{
 			{Name: "homelab", Repository: "example-org/homelab", Namespace: "factory-homelab"},
@@ -364,5 +364,77 @@ func TestConnectorToken(t *testing.T) {
 	}
 	if rec := get("example-org/unbound"); rec.Code != http.StatusNotFound {
 		t.Fatalf("unbound repository = %d", rec.Code)
+	}
+}
+
+func (f *fakeGitHub) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		defer r.Body.Close()
+	}
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	return w.Result(), nil
+}
+
+func TestRunRetriesPartialRoundThenResumesInterval(t *testing.T) {
+	h := newHarness(t)
+	m := h.minter
+	m.RetryInterval = time.Minute
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		h.gh.fail["homelab"] = true
+		go m.Run(ctx)
+		check := func(want int) {
+			t.Helper()
+			synctest.Wait()
+			if n := len(h.gh.lastRequests()); n != want {
+				t.Fatalf("mint attempts = %d, want %d", n, want)
+			}
+		}
+		check(2)
+		h.secret(t, "factory-site")
+		delete(h.gh.fail, "homelab")
+		time.Sleep(m.RetryInterval - time.Nanosecond)
+		check(2)
+		time.Sleep(time.Nanosecond)
+		check(4)
+		h.secret(t, "factory-homelab")
+		time.Sleep(m.Interval - time.Nanosecond)
+		check(4)
+		time.Sleep(time.Nanosecond)
+		check(6)
+	})
+}
+
+func TestConnectorRefreshAtMinLife(t *testing.T) {
+	h := newHarness(t)
+	synctest.Test(t, func(t *testing.T) {
+		get := func() Token {
+			t.Helper()
+			tok, err := h.minter.ConnectorToken(t.Context(), "example-org/site")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tok
+		}
+		first := get()
+		time.Sleep(time.Until(first.ExpiresAt) - h.minter.ConnectorMinLife - time.Nanosecond)
+		if get().Token != first.Token {
+			t.Fatal("refreshed above minimum lifetime")
+		}
+		time.Sleep(time.Nanosecond)
+		next := get()
+		if next.Token == first.Token || get().Token != next.Token || len(h.gh.lastRequests()) != 2 {
+			t.Fatal("expected one refresh at minimum lifetime and reuse afterward")
+		}
+	})
+}
+
+func TestScopeRejectsElevatedGrants(t *testing.T) {
+	for _, granted := range []map[string]string{{"contents": "write"}, {"contents": "read", "metadata": "write"}, {"metadata": "read"}} {
+		if err := checkScope("org/repo", map[string]string{"contents": "read"}, granted, true); err == nil {
+			t.Errorf("accepted mismatched permissions %v", granted)
+		}
 	}
 }
