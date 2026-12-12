@@ -40,6 +40,7 @@ import (
 // takes a PR only at its expected head.
 type fakeGitHub struct {
 	waitReads         *github.Client
+	ancestry          map[[2]string]*github.Comparison
 	beforeCompare     func(string)
 	retargetAtEnqueue string
 	probeEnqueue      bool
@@ -487,12 +488,15 @@ func (g *fakeGitHub) CompareWithAttempts(ctx context.Context, repo, base, head s
 	return g.Compare(ctx, repo, base, head)
 }
 
-func (g *fakeGitHub) Compare(_ context.Context, _, _, head string) (*github.Comparison, error) {
+func (g *fakeGitHub) Compare(_ context.Context, _, base, head string) (*github.Comparison, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls++
 	if g.beforeCompare != nil {
 		g.beforeCompare(head)
+	}
+	if cmp := g.ancestry[[2]string{base, head}]; cmp != nil {
+		return cmp, nil
 	}
 	b := g.branches[head]
 	if b == nil {
@@ -6764,14 +6768,38 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
 			v.clk.Advance(5 * time.Second)
 			v.tick(v.e)
-			v.gh.commits = map[int][]github.PullRequestCommit{1: {{SHA: earlier}, {SHA: head}}}
+			base := strings.Repeat("a", 40)
+			v.gh.ancestry = map[[2]string]*github.Comparison{
+				{earlier, head}: {BaseSHA: earlier, AheadBy: 300},
+				{earlier, base}: {BaseSHA: earlier, BehindBy: 301},
+			}
 			line := "error: 'commit " + earlier + "': private IPv4 address"
 			if source == "check" {
 				v.gh.check(head, "test", 100, "failure")
-				v.gh.summarize(head, "test", line)
+				v.gh.summarize(head, "test", strings.Repeat("context\n", 10000)+line)
 			} else {
 				logs.failures = buildbuddy.Parse(line)
 				v.failStatus(head, ciPrefix+invocation)
+			}
+			if source == "check" {
+				v.gh.beforeCompare = func(endpoint string) {
+					if endpoint == head {
+						v.gh.beforeCompare = nil
+						if _, err := v.st.DB.Exec("UPDATE writer SET epoch = epoch + 1"); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				v.clk.Advance(61 * time.Second)
+				if err := v.e.Tick(v.ctx); !errors.Is(err, store.ErrNotWriter) {
+					t.Fatalf("lost epoch: %v", err)
+				}
+				var attempts int
+				if err := v.st.DB.QueryRow("SELECT coalesce(sum(attempts),0) FROM delivery_read WHERE operation='commit-ancestry'").Scan(&attempts); err != nil || attempts != 1 {
+					t.Fatalf("fenced attempts=%d err=%v", attempts, err)
+				}
+				v.e.Release()
+				v.e = v.engine("successor")
 			}
 			v.poll()
 			events := v.events()
@@ -6779,13 +6807,22 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			if len(v.rounds()) != 2 || last.CommitSHA != head || last.Disposition != store.EventActed || last.RoundRunID == 0 || !strings.Contains(v.lastSendText(), earlier) {
 				t.Fatalf("message-only push: rounds=%v event=%+v", v.rounds(), last)
 			}
+			var attempts int
+			wantAttempts := 1
+			if source == "check" {
+				wantAttempts++
+			}
+			if err := v.st.DB.QueryRow("SELECT attempts FROM delivery_read WHERE operation='commit-ancestry' AND resource=$1", earlier+"..."+head).Scan(&attempts); err != nil || attempts != wantAttempts {
+				t.Fatalf("head ancestry attempts=%d err=%v", attempts, err)
+			}
+
 			reads := len(logs.reads)
 			replay := strings.Repeat("d", 40)
 			v.gh.push("factory/HL-7", replay, "fix: retry")
 			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
 			v.clk.Advance(5 * time.Second)
 			v.tick(v.e)
-			v.gh.commits[1] = append(v.gh.commits[1], github.PullRequestCommit{SHA: replay})
+			v.gh.ancestry[[2]string{earlier, replay}] = &github.Comparison{BaseSHA: earlier, AheadBy: 301}
 			line += "\nerror: 'commit " + strings.Repeat("e", 40) + "': private IPv4 address"
 			if source == "check" {
 				v.gh.check(replay, "test", 100, "failure")
@@ -6804,6 +6841,32 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 				t.Fatalf("replay diagnostic reads = %d, want one", len(logs.reads)-reads)
 			}
 		})
+	}
+}
+
+// Seed a delivered round directly so classification cannot mask a broken key lookup.
+func TestDeliveredCommitFindingsRequiresEveryKeyOnTheSameTree(t *testing.T) {
+	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
+	v.gh.byNumber(1).tree = "tree-a"
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	var prID int64
+	if err := v.st.DB.QueryRow("UPDATE review_event SET failure_key='source/commit-first/commit-second' WHERE disposition='acted' RETURNING pull_request_id").Scan(&prID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tree string
+		keys []string
+		want bool
+	}{
+		{"tree-a", []string{"commit-second"}, true},
+		{"tree-a", []string{"commit-second", "commit-new"}, false},
+		{"tree-b", []string{"commit-second"}, false},
+	} {
+		got, err := v.st.DeliveredCommitFindings(v.ctx, prID, tc.tree, tc.keys)
+		if err != nil || got != tc.want {
+			t.Errorf("delivered(%s, %v) = %v, %v; want %v", tc.tree, tc.keys, got, err, tc.want)
+		}
 	}
 }
 
