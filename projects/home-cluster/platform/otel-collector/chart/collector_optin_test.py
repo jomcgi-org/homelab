@@ -587,7 +587,17 @@ def test_factory_renders_gateway():
         "latency",
         "probabilistic",
         "string_attribute",
+        "ottl_condition",
     }
+    bosun = next(p for p in policies if p["name"] == "bosun-runs")
+    assert bosun["ottl_condition"]["span"] == [
+        'resource.attributes["service.name"] == "factory-run" and name == "factory.run" '
+        'and attributes["caller.atespace"] == "discord-1501965852042330302"'
+    ]
+    assert (
+        'resource.attributes["service.name"] != "factory-run"'
+        in config["processors"]["filter/allowlist"]["traces"]["span"][1]
+    )
     lifecycle = next(p for p in policies if p["name"] == "factory-lifecycle")
     assert lifecycle["string_attribute"] == {
         "key": "factory.lifecycle",
@@ -1436,7 +1446,9 @@ def test_audit_filter_requires_a_routine_list():
     assert "logs.auditFilter.routine" in result.stderr
 
 
-@pytest.mark.parametrize("service_name", ["factory-reviewer", "kagent-harness"])
+@pytest.mark.parametrize(
+    "service_name", ["factory-reviewer", "factory-run", "kagent-harness"]
+)
 def test_factory_trace_content_removed_before_sampling(tmp_path, service_name):
     config = _named_collector_config(_render_overlay("values-factory"), RELEASE)
     processors = config["service"]["pipelines"]["traces"]["processors"]
