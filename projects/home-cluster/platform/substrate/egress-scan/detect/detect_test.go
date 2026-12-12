@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -280,5 +281,69 @@ func TestBlockFindingStillDeniesWhenDetectorExhaustsBudget(t *testing.T) {
 	v := h.Scan(context.Background(), in("x"))
 	if v.Outcome != OutcomeBlocked || v.Failure != FailureNone || !v.Deny {
 		t.Fatalf("block finding with exhausted budget: %s", v)
+	}
+}
+
+func TestScanInputByteBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int
+		input string
+		want  Outcome
+	}{
+		{"one byte below", 3, "é", OutcomeBlocked},
+		{"exactly at limit", 3, "éx", OutcomeBlocked},
+		{"one byte over", 3, "éé", OutcomeFailed},
+		{"unlimited", 0, "éé", OutcomeBlocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []string
+			d := &fake{name: "fake", detect: func(_ context.Context, input Input) ([]Finding, error) {
+				seen = append(seen, input.Text())
+				return []Finding{{RuleID: "match"}}, nil
+			}}
+			h := NewHost(d, Config{Mode: ModeEnforce, FailureMode: FailDeny, Limits: Limits{MaxInputBytes: tc.limit}})
+			v := h.Scan(context.Background(), in(tc.input))
+			if v.Outcome != tc.want || !v.Deny {
+				t.Fatalf("got %s, want %s and deny", v, tc.want)
+			}
+			if tc.want == OutcomeFailed {
+				if v.Failure != FailureOversize || len(seen) != 0 {
+					t.Errorf("oversize input: %s, detector saw %q", v, seen)
+				}
+			} else if !slices.Equal(seen, []string{tc.input}) || v.Failure != FailureNone {
+				t.Errorf("accepted input: %s, detector saw %q", v, seen)
+			}
+		})
+	}
+}
+
+func TestScanReportBeforeNextInput(t *testing.T) {
+	report := Finding{Detector: "indicator", RuleID: "hint", Class: ClassReport, Start: 0, End: 1}
+	block := Finding{Detector: "fake", RuleID: "match", Class: ClassBlock, Start: 1, End: 2}
+	for _, tc := range []struct {
+		name    string
+		next    string
+		want    []Finding
+		outcome Outcome
+	}{
+		{"indicator then clean", "clean", []Finding{report}, OutcomeClean},
+		{"indicator then credential", "match", []Finding{report, block}, OutcomeBlocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fake{name: "fake", detect: func(_ context.Context, input Input) ([]Finding, error) {
+				switch input.Text() {
+				case "hint":
+					return []Finding{report}, nil
+				case "match":
+					return []Finding{{RuleID: "match", Start: 1, End: 2}}, nil
+				}
+				return nil, nil
+			}}
+			v := NewHost(d, Config{Mode: ModeEnforce, FailureMode: FailDeny}).Scan(context.Background(), in("hint"), in(tc.next))
+			if v.Outcome != tc.outcome || v.Deny != (tc.outcome == OutcomeBlocked) || !slices.Equal(v.Findings, tc.want) {
+				t.Errorf("got %s with %+v, want %s with %+v", v, v.Findings, tc.outcome, tc.want)
+			}
+		})
 	}
 }
