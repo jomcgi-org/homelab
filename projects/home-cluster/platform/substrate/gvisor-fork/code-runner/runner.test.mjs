@@ -142,7 +142,18 @@ test("extract and decide normalize shorthand arrays and typed schemas", async (t
     const d2 = await decide("OOMKilled", { is_oom: { type: "noul", instructions: "OOM?" } });
     print(JSON.stringify({ e1, e2, d1, d2 }));
   `;
-  const out = JSON.parse(await run({ endpoints: [], script }, 5000));
+  const child = createServer();
+  await new Promise((resolve) => child.listen(0, "127.0.0.1", resolve));
+  t.after(() => child.close());
+  const response = await fetch(
+    "http://127.0.0.1:" + child.address().port + "/run",
+    {
+      method: "POST",
+      body: JSON.stringify({ endpoints: [], script }),
+    },
+  );
+  assert.equal(response.headers.get("X-Factory-Operations"), "decide,extract");
+  const out = await response.json();
 
   assert.equal(seen.length, 4);
   assert.ok(seen.every((s) => s.auth === "Bearer placeholder"));

@@ -3,7 +3,7 @@ import http from "node:http";
 
 // Default to 55 s so the child returns a clean error before atenet-router's
 // 60 s request timeout turns it into a 504.
-export function run(data, timeout = 55000) {
+async function runWithOperations(data, timeout = 55000) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./worker.mjs", import.meta.url), {
       workerData: data,
@@ -21,10 +21,14 @@ export function run(data, timeout = 55000) {
     }
     worker.once("error", finish);
     worker.once("message", (msg) =>
-      finish("error" in msg ? new Error(msg.error) : null, msg.output),
+      finish("error" in msg ? new Error(msg.error) : null, msg),
     );
     worker.once("exit", () => finish(new Error("script worker exited")));
   });
+}
+
+export async function run(data, timeout) {
+  return (await runWithOperations(data, timeout)).output;
 }
 
 export function createServer() {
@@ -50,7 +54,11 @@ export function createServer() {
         if (size > 1024 * 1024) throw new Error("request too large");
         chunks.push(chunk);
       }
-      const output = await run(JSON.parse(Buffer.concat(chunks)));
+      const { output, operations } = await runWithOperations(
+        JSON.parse(Buffer.concat(chunks)),
+      );
+      if (req.url === "/run")
+        res.setHeader("X-Factory-Operations", operations.join(","));
       res.end(req.url === "/scan" ? JSON.stringify({ output }) : output);
     } catch (error) {
       if (req.url === "/scan")
