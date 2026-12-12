@@ -383,3 +383,53 @@ func TestParseDetailedRejectionReasons(t *testing.T) {
 		t.Fatalf("invalid utf8 envelope: err=%v reasons=%v", err, res.Reasons)
 	}
 }
+
+func TestClaimedSchedulePromptBoundaries(t *testing.T) {
+	const frame = "Carry out the following task:\n\n"
+	const selector = RunPromptPrefix + "triage"
+	for _, tc := range []struct{ name, prompt, want string }{
+		{"framed with trailing newline", frame + selector + "\n", "triage"},
+		{"missing name", frame + RunPromptPrefix, ""},
+		{"nested frame", frame + frame + selector, ""},
+		{"prefix embedded in task", frame + "run " + selector, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ScheduleName(tc.prompt); got != tc.want {
+				t.Errorf("ScheduleName(%q) = %q, want %q", tc.prompt, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProposalAndTrackedFingerprintBoundaries(t *testing.T) {
+	const prefix = "repo:area:item:"
+	limit := prefix + strings.Repeat("a", 256-len(prefix))
+	for _, tc := range []struct {
+		name, fingerprint string
+		tracked, accepted bool
+	}{
+		{"exact byte limit", limit, true, true},
+		{"one byte over", limit + "a", false, false},
+		{"namespace shares prefix", "repo:areas:item:failure", true, false},
+		{"empty object", "repo:area::failure", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := (Tracked{Fingerprint: tc.fingerprint, Issue: "HOME-1"}).Validate()
+			if (err == nil) != tc.tracked {
+				t.Errorf("Tracked.Validate() = %v, want valid %v", err, tc.tracked)
+			}
+			message := fmt.Sprintf(`[{"title":"finding","body":"details","fingerprint":%q,"priority":"low","fix":"agent","evidence":["https://example.org/run"]}]`, tc.fingerprint)
+			got, err := ParseDetailed([]byte(message), "repo:area")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.accepted {
+				if len(got.Proposals) != 1 || got.Proposals[0].Fingerprint != tc.fingerprint || got.Dropped != 0 {
+					t.Errorf("expected intact fingerprint, got %+v", got)
+				}
+			} else if len(got.Proposals) != 0 || got.Dropped != 1 || got.Reasons[RejectInvalidFingerprint] != 1 {
+				t.Errorf("expected one rejected fingerprint, got %+v", got)
+			}
+		})
+	}
+}
