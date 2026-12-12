@@ -1,0 +1,33 @@
+# Frontend audit, 12 December 2026
+
+This review follows the Svelte route sources, the HTML script budget and the snapshot publisher at main commit `e9241b4dd23b78086727b710edad26fb042f83a2`. Bundle sizes and production cache hits remain unmeasured. The backlog ranks incorrect information above excess transfer and future rendering risks.
+
+## High priority
+
+### Announce the displayed sort order in the leaderboard table
+
+The ranked table gives readers numeric values alongside the scatter plot. Selecting **hard** sorts by a negated pass rate. With a positive sort direction, the highest rate comes first, yet the header announces ascending order. Floor and tool success use the same convention. This gives a screen reader user the opposite interpretation of the ranking. See `SORT_GET`, `rows`, `sortBy` and the header button. [web/hub/src/routes/public/app/llm-leaderboard/+page.svelte:74-100](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/app/llm-leaderboard/+page.svelte#L74-L100) [web/hub/src/routes/public/app/llm-leaderboard/+page.svelte:315-342](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/app/llm-leaderboard/+page.svelte#L315-L342)
+
+Sort on the displayed metric and choose the initial direction for each column separately. Derive the arrow and `aria-sort` from that direction. Activate **hard** with the keyboard on two models with different pass rates. Compare their displayed fractions with the announced direction, then repeat after reversing the order. [web/hub/src/routes/public/app/llm-leaderboard/+page.svelte:350-365](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/app/llm-leaderboard/+page.svelte#L350-L365)
+
+## Medium priority
+
+### Version the cached photo when a preset changes
+
+In snapshot mode, `snapshotTrips` copies a WebP from R2 using the image key and preset. It checks the file signature and writes those bytes under the same names. If an encoder replaces a preset under an existing key, the published URL stays fixed. A returning browser can reuse the previous photo for a year. Ordinary versioned JSON avoids this risk because its filename includes a content digest. [data/trips.mjs:139-153](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/data/trips.mjs#L139-L153) [web/src/trips-data.ts:26](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/src/trips-data.ts#L26) [web/public/_headers:69-71](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/public/_headers#L69-L71) [data/snapshot.mjs:1-6](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/data/snapshot.mjs#L1-L6) [web/public/_headers:45-48](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/public/_headers#L45-L48)
+
+Use revalidation for snapshot photos until the publisher versions the encoded bytes. Publish two fixtures with the same key and preset but different WebP bytes. Reload with a warm cache and check that the second image appears. Keep the immutable header test for versioned JSON.
+
+### Remove static diagrams from the engineering route's client code
+
+Opening the engineering page brings eleven diagram components into its static import graph. The page looks up each component by project ID and renders it inline. This couples the route's client bundle to drawings below the viewport, even for readers who only use the index. [web/hub/src/routes/public/engineering/diagrams/index.js:3-28](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/engineering/diagrams/index.js#L3-L28) [web/hub/src/routes/public/engineering/+page.svelte:15](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/engineering/+page.svelte#L15) [web/hub/src/routes/public/engineering/+page.svelte:119](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/engineering/+page.svelte#L119) [web/hub/src/routes/public/engineering/+page.svelte:158-159](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/engineering/+page.svelte#L158-L159)
+
+Start with one static drawing. Serve its SVG as an image with an accessible name and reserve its dimensions. Compare cold-load script bytes before and after on the built route. Check the diagram with scripts disabled. The existing `BUDGET_BYTES` limit is 500 KiB gzip. Its `initialScripts` counts script tags and preloads, so also capture imports that the browser requests during hydration. [web/budget.mjs:9-11](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/budget.mjs#L9-L11) [web/budget.mjs:36-59](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/budget.mjs#L36-L59) [web/budget.mjs:95-107](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/budget.mjs#L95-L107)
+
+## Low priority
+
+### Keep URL selection in sync when the leaderboard route stays mounted
+
+The Svelte route seeds `selected` once from page data and the query parameter. `shown` then filters the ranked rows through that set. The selector's `choose` handler updates both state and URL. If navigation reuses the component for a different query, the original selection can survive. A static HTML snapshot also needs a consistent initial selection when the browser opens a filtered link. These are conditional rendering risks. [web/hub/src/routes/public/app/llm-leaderboard/+page.svelte:28-57](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/jomcgi-site/web/hub/src/routes/public/app/llm-leaderboard/+page.svelte#L28-L57)
+
+Use the same default selection for prerendering and the first hydration pass. Synchronize selection with the current query after mount and on navigation. Open a filtered link in a fresh browser, then navigate to another selection on the same route. Check for hydration warnings and compare the table rows with each URL. Exercise Back after ordinary link navigation and verify that selector clicks still replace the current history entry.
