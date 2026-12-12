@@ -108,7 +108,7 @@ The connector claims assignment, mention and delegation runs by agent key.
 Blockers and missing briefs hold the run without taking a slot. A run whose issue is in the backlog with no delegate ends (HOME-1557). A free slot
 goes by due date, wait and priority ([admission order](admission-order.md)); a merged blocker waiting only for its activation does not hold a run ([start on merge](start-on-merge.md)).
 The heartbeat renews the lease. itsaplan reads live connector phases via `factory-run-phases`.
-A stop counter fences older delegations across restart and reassignment. A new work item gets a weighted coder arm ([trial arms](../run-provenance.md)); the homelab split ships off until HOME-444 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-247#comment-4565)).
+A stop counter fences older delegations across restart and reassignment. For new work items, the [Homelab binding](../deploy/values.yaml#L787-L795) weights `control` at 80 and `code-runner` at 20 (see [trial arms](../run-provenance.md)).
 
 For a new session the coordinator reads the issue and attachment names. The
 attempt stores a bounded brief with quoted issue text, checklists and links.

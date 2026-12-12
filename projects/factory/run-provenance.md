@@ -150,22 +150,16 @@ Also confirm that rows admitted before the migration still have null values.
 The local PostgreSQL tests cover the migration and write paths. Live rollout
 verification needs the deployed services and is a separate acceptance step.
 
-### Activating and rolling back the Homelab trial
+### Homelab coder trial and rollback
 
-The first release ships arm support with one active control. HOME-444
-defines one arm for each Codex setting on the cost-quality frontier: Sol
-medium, Sol high, Astra medium, Astra high and Astra xhigh (control). The trial
-arms have weight 0, so all new work goes to control. The complexity router
-(HOME-811) assigns the trial arms by a rating of each item
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-444#comment-11016)). The arms stay
-staged in `chart/files/coder-trial-values.yaml` until HOME-811 ships. The
-Homelab coder pool scales to zero, and the chart refuses that with any
-non-control arm. Once the deployment pin supports complexity routing and the coder pool minimum
-is at least one, copy the staged arms and complexity map into both Homelab values files. The
-scoped chart tests render this overlay.
+The [Homelab binding](deploy/values.yaml#L787-L795) assigns new items with
+weights of 80 for `control` and 20 for `code-runner`. Both use GPT-6.2 Astra
+with xhigh reasoning effort. The four model variants (`sol-medium`, `sol-high`,
+`astra-medium` and `astra-high`) have weight zero and remain available for
+pinned retries.
 
-To stop the trial, remove the binding’s `complexityMap` from both values files,
-set every trial weight to zero, and retain their definitions
+To stop new trial assignments, set the `code-runner` weight to zero in the
+Homelab binding. Keep the other trial weights at zero and retain all arm definitions
 on the arm-capable release. New work goes to control. Assigned work continues
 with its Agent, ModelConfig and broker effort endpoint. Trial resources carry
 ArgoCD prune protection. Keep the compatible connector and broker running
