@@ -146,3 +146,36 @@ func TestContractNamesTheAnswerShape(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRejectsMalformedFinalRuling(t *testing.T) {
+	const valid = `{"decision":"escalate","moves":[],"instruction":"","reason":"review"}`
+	for _, tc := range []struct{ name, body, want string }{
+		{"trailing bracket", valid + "]", BadShape},
+		{"trailing brace", valid + " }", BadShape},
+		{"null decision", strings.Replace(valid, `"escalate"`, "null", 1), BadShape},
+		{"uppercase decision", strings.Replace(valid, "escalate", "ESCALATE", 1), BadDecision},
+		{"padded decision", strings.Replace(valid, "escalate", " escalate ", 1), BadDecision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, invalid := Parse(answer(valid)+answer(tc.body), nil)
+			if invalid != tc.want || r.Decision != "" || r.Moves != nil || r.Instruction != "" || r.Reason != "" {
+				t.Fatalf("Parse = %+v, %q; want empty ruling, %q", r, invalid, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseInstructionBoundary(t *testing.T) {
+	for _, tc := range []struct{ name, instruction, want string }{
+		{"at byte limit", strings.Repeat("é", MaxInstruction/2), ""},
+		{"one byte over", strings.Repeat("é", MaxInstruction/2) + "x", BadInstruction},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"decision":"narrow","moves":[],"instruction":" ` + tc.instruction + ` ","reason":"review"}`
+			r, invalid := Parse(answer(body), nil)
+			if invalid != tc.want || (invalid == "" && r.Instruction != tc.instruction) {
+				t.Fatalf("Parse returned instruction length %d and invalid %q, want %q", len(r.Instruction), invalid, tc.want)
+			}
+		})
+	}
+}
