@@ -41,18 +41,24 @@ func watchGuardRollouts(ctx context.Context, log *slog.Logger, releases dispatch
 			err = probe(run, current.Revision)
 			cancel()
 		}
+		if err != nil && !errors.Is(err, dispatch.ErrGuardCleanupPending) {
+			verified = dispatch.Deployment{}
+		}
 		if err == nil {
 			err = checkCleanup(ctx)
 		}
+		if err == nil && ready {
+			failed.Set(0)
+		}
 		if err == nil && probing {
 			verified = current
-			failed.Set(0)
 			log.Info("shared coder guarded push verified", "revision", current.Revision)
 		}
 		if err != nil && ctx.Err() == nil {
-			verified = dispatch.Deployment{}
-			failed.Set(1)
-			log.Error("guarded push probe failed", "error", err)
+			if !errors.Is(err, dispatch.ErrGuardCleanupPending) {
+				failed.Set(1)
+			}
+			log.Error("guarded push verification blocked", "error", err)
 			delay = 5 * time.Minute
 		}
 		select {

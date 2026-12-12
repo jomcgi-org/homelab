@@ -327,7 +327,9 @@ type GuardProgress struct {
 	Retry, Done bool
 }
 
-// All rollouts share one failure gauge. A caller must drain its own rows.
+var ErrGuardCleanupPending = errors.New("prior guarded push cleanup is pending")
+
+// A caller must drain its own rows.
 // A retired caller can also be reconciled by an operator with independent
 // evidence of ref and session absence (push-guard/README.md).
 func (e *Engine) CheckGuardCleanup(ctx context.Context) error {
@@ -341,7 +343,7 @@ func (e *Engine) CheckGuardCleanup(ctx context.Context) error {
 			return err
 		}
 		if pending {
-			return errors.New("prior guarded push cleanup is pending")
+			return ErrGuardCleanupPending
 		}
 		return nil
 	})

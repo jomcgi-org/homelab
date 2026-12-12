@@ -80,7 +80,7 @@ def test_receiver_cutover(tmp_path):
         "receiver": "discord",
     } in config["route"]["routes"]
     assert {
-        "matchers": ['alertname="FactoryGuardedPushProbeFailed"'],
+        "matchers": ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"'],
         "receiver": "delivery-owner",
         "continue": True,
         "group_wait": "0s",
@@ -88,7 +88,8 @@ def test_receiver_cutover(tmp_path):
     probe_routes = [
         route
         for route in config["route"]["routes"]
-        if route.get("matchers") == ['alertname="FactoryGuardedPushProbeFailed"']
+        if route.get("matchers")
+        == ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
     ]
     assert [route["receiver"] for route in probe_routes] == ["delivery-owner", "relay"]
     assert probe_routes[1]["group_wait"] == "0s"

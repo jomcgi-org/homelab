@@ -1964,6 +1964,7 @@ emptyDir: a restart forgets them.
 | [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
 | [FactoryIdleRoundsParked](https://factory-runbooks.jomcgi.dev/FactoryIdleRoundsParked) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryItsaplanOutage](https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
+| [FactoryGuardedPushCleanupOverdue](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushCleanupOverdue) | [Guarded push probe](../factory/push-guard/README.md) |
 | [FactoryGuardedPushProbeFailed](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed) | [Guarded push probe](../factory/push-guard/README.md) |
 | [FactoryKagentSendRefused](https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryMergeQueueNeedsPerson](https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
