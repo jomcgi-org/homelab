@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -68,5 +69,53 @@ func TestPoolDemandPublishesNothingWhenTheReadFails(t *testing.T) {
 	}
 	if failures != 1 {
 		t.Fatalf("failures counted = %d, want 1", failures)
+	}
+}
+
+func TestPoolDemandRefreshesEachScrape(t *testing.T) {
+	pool := Pool{"ns", "coder"}
+	other := Pool{"ns", "reviewer"}
+	var counts map[Pool]int64
+	var readErr error
+	var readContext context.Context
+	d := NewPoolDemand([]Pool{pool, pool}, func(ctx context.Context) (map[Pool]int64, error) {
+		readContext = ctx
+		return counts, readErr
+	}, nil)
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(d)
+	for _, tc := range []struct {
+		name   string
+		counts map[Pool]int64
+		err    error
+		want   map[string]float64
+	}{
+		{"busy", map[Pool]int64{pool: 2, other: 1}, nil, map[string]float64{"coder": 2, "reviewer": 1}},
+		{"failed partial read", map[Pool]int64{other: 3}, errors.New("read failed"), nil},
+		{"idle after recovery", nil, nil, map[string]float64{"coder": 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counts, readErr = tc.counts, tc.err
+			families, err := reg.Gather()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if readContext.Err() != context.Canceled {
+				t.Fatalf("context after scrape = %v, want canceled", readContext.Err())
+			}
+			got := map[string]float64{}
+			for _, family := range families {
+				for _, metric := range family.Metric {
+					for _, label := range metric.Label {
+						if label.GetName() == "pool" {
+							got[label.GetValue()] = metric.Gauge.GetValue()
+						}
+					}
+				}
+			}
+			if !maps.Equal(got, tc.want) {
+				t.Fatalf("pool demand = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
