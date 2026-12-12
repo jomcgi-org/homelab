@@ -2,5 +2,5 @@ apiVersion: v2
 name: t3-ate
 description: In-cluster bridge from operator-node T3 Code ACP sessions to kagent and Agent Substrate (ate.dev)
 type: application
-version: 0.9.31
+version: 0.9.33
 appVersion: "0.1.0"
