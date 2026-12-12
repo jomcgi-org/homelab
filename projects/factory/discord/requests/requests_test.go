@@ -265,3 +265,59 @@ func TestUnrepliedAndMarkReplied(t *testing.T) {
 		t.Fatal("still listed after reply")
 	}
 }
+
+func TestCreateRequestDescriptionBoundary(t *testing.T) {
+	h, _ := handler(t, joe)
+	for _, tc := range []struct {
+		name      string
+		length    int
+		wantError bool
+	}{
+		{"one rune over", MaxDescription + 1, true},
+		{"at limit", MaxDescription, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := `{"title":"boundary","description":"` + strings.Repeat("x", tc.length) + `"}`
+			_, out := call(t, h, "good", tool("create_request", args))
+			isErr, msg, sc := result(t, out)
+			if isErr != tc.wantError || (isErr && !strings.Contains(msg, "description")) || (!isErr && sc["state"] != "pending") {
+				t.Fatalf("create_request returned %v", out)
+			}
+		})
+	}
+}
+
+func TestRetryRequestAfterFiling(t *testing.T) {
+	store, admin := requesterDB(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		state, message string
+		replyable      bool
+	}{
+		{"filed", "11", false},
+		{"canceled", "12", true},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			origin := Origin{Guild: guild, Channel: channel, Message: tc.message, Author: joe}
+			first, err := store.Create(ctx, origin, "original", "description")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := admin.Exec(`UPDATE bosun_request SET state = $1, issue_id = id WHERE id = $2`, tc.state, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			retry, err := store.Create(ctx, origin, "replacement", "edited description")
+			if err != nil || retry.ID != first.ID || retry.Title != "original" || retry.State != tc.state {
+				t.Fatalf("retry = %+v, %v", retry, err)
+			}
+			err = store.MarkReplied(ctx, first.ID)
+			if (err == nil) != tc.replyable {
+				t.Fatalf("MarkReplied returned %v", err)
+			}
+			status, err := store.Get(ctx, guild, first.ID)
+			if err != nil || status.Replied != tc.replyable || status.State != tc.state {
+				t.Fatalf("after MarkReplied = %+v, %v", status, err)
+			}
+		})
+	}
+}
