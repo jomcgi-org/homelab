@@ -541,6 +541,8 @@ GuardStep == GuardNext /\ UNCHANGED vars
 GuardSpec == Init /\ [][GuardStep]_allVars
 
 GuardAdmission ==
+    \* Check the SQL admission decision even for callers that cannot start a probe.
+    /\ \A c \in Epochs : cleanup[c] # "absent" => ~CheckGuardCleanup(c)
     /\ \A o \in evidence : o \in retired /\ external[o] = "absent"
     /\ (retrying \intersect evidence) = {}
     /\ admissionSafe
