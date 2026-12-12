@@ -7,12 +7,25 @@ from pathlib import Path, PurePosixPath as P
 
 import pytest
 
-from check_bundles import links, validate, report, shape
+from check_bundles import links, validate, report, review_includes, shape
 
 RULES = json.loads(Path("docs/templates/bundles.yaml").read_text())
 ARCH = P("projects/api/ARCHITECTURE.md")
 README = ARCH.with_name("README.md")
 GOOD = "```mermaid\ngraph LR\n```\n## Direction\n| Component | Untrusted input | Credentials held |\n| --- | --- | --- |\n| worker | none | none |"
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(
+        Path(
+            "projects/factory/reviewer/review/testdata/include_headers.json"
+        ).read_text()
+    ),
+    ids=lambda case: case["name"],
+)
+def test_include_headers(case):
+    assert review_includes(case["header"]) == case["want"]
 
 
 @pytest.mark.parametrize(

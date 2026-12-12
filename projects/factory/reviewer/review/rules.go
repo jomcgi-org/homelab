@@ -137,6 +137,13 @@ func includes(content string) []string {
 	return nil
 }
 
+// boundedIncludes counts duplicate entries toward the per-file limit.
+func boundedIncludes(content string) ([]string, int) {
+	paths := includes(content)
+	count := min(len(paths), maxIncludesEach)
+	return paths[:count], len(paths) - count
+}
+
 // LoadRules reads, from the base branch's current commit and never from the
 // PR head, the REVIEW.md files that apply to the changed paths with the
 // files they include, and the context documents. A PR cannot change the
@@ -192,11 +199,8 @@ func LoadRules(ctx context.Context, gh RulesReader, repo, base string, paths, co
 			return false, err
 		}
 		loaded[p] = true
-		incs := includes(string(b))
-		if len(incs) > maxIncludesEach {
-			omitted[p] += len(incs) - maxIncludesEach
-			incs = incs[:maxIncludesEach]
-		}
+		incs, overflow := boundedIncludes(string(b))
+		omitted[p] += overflow
 		for _, inc := range incs {
 			c, ok := lookupPath(inc)
 			if !ok {
