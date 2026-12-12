@@ -6716,6 +6716,26 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	}
 }
 
+func TestPersistentFirstCILogFailureStartsOneRepair(t *testing.T) {
+	logs := &fakeCILogs{err: &buildbuddy.Error{Class: "status_404", Err: errors.New("private upstream detail")}}
+	v := ciEnv(t, logs)
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	if len(v.events()) != 0 || len(v.rounds()) != 0 {
+		t.Fatal("first failed read consumed status")
+	}
+	v.poll()
+	text := v.lastSendText()
+	if len(v.rounds()) != 1 || !strings.Contains(text, invocation+" (status_404)") ||
+		!strings.Contains(text, "ci_log") || strings.Contains(text, "private upstream detail") {
+		t.Fatal("persistent read failure must start repair with the safe diagnostic")
+	}
+	v.poll()
+	if len(v.rounds()) != 1 {
+		t.Fatal("replayed failed status started another round")
+	}
+}
+
 func TestFirstCIFailureRecordsOverflow(t *testing.T) {
 	for _, source := range []string{"check", "status"} {
 		t.Run(source, func(t *testing.T) {

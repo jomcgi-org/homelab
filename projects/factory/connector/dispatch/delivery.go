@@ -2009,7 +2009,17 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 	if rangeErr != nil {
 		return "", rangeErr
 	}
-	if c.commitScan.unavailable || c.commitScan.incomplete {
+	if c.commitScan.readFailed && !repeated {
+		// Keep the retry budget across polls and writer restarts. On the
+		// second failure the trusted status and invocation hint can drive repair.
+		id := fmt.Sprintf("ci-read-failure/%d/%s/%s", pr.ID, d.HeadSHA, c.ev.NodeID)
+		attempts, err := e.w.RecordFailedCIRead(ctx, pr.ID, id, c.ev.NodeID)
+		if err != nil || attempts < 2 {
+			return "", err
+		}
+		return store.EventActed, nil
+	}
+	if c.commitScan.readFailed || c.commitScan.unavailable || c.commitScan.incomplete {
 		return "", nil
 	}
 	if !repeated {
@@ -3776,6 +3786,7 @@ func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRe
 type commitScanResult struct {
 	verifiedOnly bool
 	excluded     []buildbuddy.ContentFinding
+	readFailed   bool
 	unavailable  bool
 	incomplete   bool
 	findings     []buildbuddy.ContentFinding
@@ -3888,7 +3899,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		e.m.CILogReads.WithLabelValues(class).Inc()
 		e.log.WarnContext(ctx, "CI log read failed", "pr", pr.Number, "invocation", id, "class", class)
 		return fmt.Sprintf("\nThe connector could not read which targets failed in invocation %s (%s). "+
-			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", commitScanResult{unavailable: true}, nil
+			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", commitScanResult{readFailed: true}, nil
 	}
 	e.m.CILogReads.WithLabelValues("ok").Inc()
 	if sha == d.HeadSHA {

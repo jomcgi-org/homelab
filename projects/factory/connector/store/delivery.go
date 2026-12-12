@@ -122,6 +122,18 @@ func (w *Writer) RecordDeliveryRead(ctx context.Context, prID int64, messageID, 
 	})
 }
 
+// RecordFailedCIRead counts failed initial status reads under the writer fence.
+func (w *Writer) RecordFailedCIRead(ctx context.Context, prID int64, messageID, resource string) (int, error) {
+	var attempts int
+	err := w.Tx(ctx, func(tx *sql.Tx) error {
+		if err := recordDeliveryRead(ctx, tx, prID, w.Epoch, messageID, "ci-read-failure", resource); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `SELECT attempts FROM delivery_read WHERE message_id = $1`, messageID).Scan(&attempts)
+	})
+	return attempts, err
+}
+
 func recordDeliveryRead(ctx context.Context, q Querier, prID, epoch int64, messageID, operation, resource string) error {
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO delivery_read (message_id, pull_request_id, operation, resource, writer_epoch)
