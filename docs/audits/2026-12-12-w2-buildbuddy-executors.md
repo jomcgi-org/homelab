@@ -1,0 +1,35 @@
+# Sizing a local BuildBuddy executor
+
+Keep required checks on the hosted pool. Trial one trusted action on one eligible server before selecting hardware. Current action peaks and spare cluster capacity remain unverified.
+
+## High priority: size actions separately from the workflow runner
+
+The `pr-checks` runner requests 8 CPUs, 10 GB RAM and 120 GB disk. It fetches full Git history. Bazel can submit 80 jobs to the remote executor. Multiplying the runner request by 80 would budget a checkout and Bazel client for every action. [Workflow resources](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/buildbuddy.yaml#L3-L14) and [CI execution settings](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/bazel/remote.bazelrc#L19-L26).
+
+Keep the runner hosted during the trial. Route a trial client to a private pool with one slot. Verify that its image supports the managed execution platform and native GCC registration. Run a compile, a link and a test from the same revision. Record CPU time, elapsed time, peak resident memory and peak scratch bytes per action. [Toolchain selection](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/bazel/remote.bazelrc#L44-L56) and [CI workload](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/buildbuddy.yaml#L296-L311).
+
+Start with Kubernetes allocatable. Subtract resident workloads, executor overhead and a margin for bursts. The kubelet already reserves one CPU and 2 GiB for system and Kubernetes services together. Its eviction thresholds include 500 MiB available memory and 10% available node storage. [Kubelet settings](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/k3s-config.yaml#L67-L75).
+
+Compute three slot limits. Divide spare CPU by busy cores per action, spare RAM by peak action memory, and available scratch by peak action bytes. Use the largest measured demand in each denominator. Round down and take the smallest limit. A zero rules out that node. One slot adds queue time but bounds initial contention. Increase concurrency one slot at a time. Compare queue wait, throttling and elapsed build time with hosted runs of the same targets. Stop on memory pressure or degraded control plane latency.
+
+## High priority: protect the node and its credentials
+
+All three servers participate in etcd. The agent label selects joining servers and excludes the operator workstation. Existing workers already share those servers. Require the agent label and a separate opt-in label on one trial server. This sacrifices failover while bounding contention. Verify the scheduled node and confirm that work queues when the selected node is unavailable. [Server roles](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/k3s-config.yaml#L5-L15) and [agent pool registration](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/k3s-agent-pool.yaml#L1-L11).
+
+Pull requests, queue pushes and main share the workflow. Authorize trusted revisions at the scheduler. A contributor can change a pool name in a build file. Give the executor its own namespace and identity. Keep registration credentials outside action sandboxes. Disable service account token mounts for actions and deny access to host paths, runtime sockets and cluster services. Limit worker egress to required services. [Workflow triggers](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/buildbuddy.yaml#L15-L26), [runner authentication](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/bazel/remote.bazelrc#L13-L14) and [network policy engine](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/k3s-config.yaml#L31-L38).
+
+The cluster enforces baseline pod security by default. Existing exemptions serve named workloads. If the runtime requires host privileges, use a dedicated machine before admitting untrusted jobs. That adds hardware cost but separates action failures from etcd. Verify admission with a server-side dry run. Check that an untrusted identity cannot schedule a trial action or write trusted cache entries. [Admission defaults and exemptions](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/pod-security.yaml#L8-L42).
+
+## Medium priority: bound local NVMe use
+
+A previous workload saturated the workstation disk shared with etcd and database replicas. A byte limit alone cannot reserve I/O latency. Prefer a separate scratch device with a quota and a bounded worker file cache. Budget unpacked inputs, temporary files, outputs awaiting upload and image layers. Reserve space for overlapping cleanup. The workstation collector ages client cache entries under `BAZEL_DISK_CACHE`. An executor needs its own cleanup policy. [Shared disk incident](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/README.md#L160-L170) and [collector scope](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/node-disk-gc.sh#L39-L63).
+
+Separate storage costs a device and loses warm data when work moves. Compare free bytes, free inodes, write latency and etcd commit latency during a cold link and a concurrent image pull. Cancel an action and confirm scratch usage returns to its idle level.
+
+## Low priority: move the shared cache
+
+Keep the hosted action cache and content-addressable store during the trial. A result hit avoids execution. On a miss, the worker needs input blobs and must upload outputs for later consumers. Compression and upload chunking reduce some transfers. Minimal downloads limit what the client retrieves. The embedded registry shares container layers between nodes. Bazel input blobs use a separate cache. [Cache and transfer flags](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/bazel/remote.bazelrc#L19-L36) and [registry configuration](https://github.com/jomcgi-org/homelab/blob/e9241b4dd23b78086727b710edad26fb042f83a2/projects/home-cluster/nodes/k3s-config.yaml#L40-L44).
+
+A local shared cache could reduce uplink traffic but adds persistent storage, eviction policy and access control. First compare the same action with cold and warm worker storage. Force execution while preserving shared input blobs. Record transferred bytes and input-fetch time. Then allow a result hit and confirm the scheduler dispatches zero actions. Consider moving the shared cache only if transfers still dominate build time.
+
+A future trial requires compatible worker software, scoped credentials, an authorized pool and measured headroom. To unwind it, restore hosted routing, drain the worker and revoke its registration. Remove its scratch volume after verifying the hosted build succeeds. Shared cache entries can persist until eviction.
