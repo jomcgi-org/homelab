@@ -814,3 +814,29 @@ func TestTriageLimitsRemindersToMissingResults(t *testing.T) {
 		})
 	}
 }
+
+func TestDependabotFalsePositiveWithUnusableAlertList(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{"empty", "[]"},
+		{"invalid after valid", `[{"alert":3},{"alert":0}]`},
+		{"wrong type after valid", `[{"alert":3},{"alert":"7"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.tr.issues[3].Description = syncDescription("dependabot/GHSA-2345-6789-cfgh", tc.data)
+			dep := &fakeDependabot{}
+			j := w.job()
+			j.Dependabot = dep
+			w.k.answer = line(`{"issue":4,"verdict":"false_positive","reason":"not_used","note":"fixture"}`)
+			if err := j.Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(dep.dismissed) != 0 || len(w.tr.labelled) != 1 || w.tr.labelled[0] != 4 {
+				t.Fatalf("dismissals %v, labelled issues %v", dep.dismissed, w.tr.labelled)
+			}
+		})
+	}
+}

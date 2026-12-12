@@ -288,3 +288,29 @@ func TestFixDescriptionRequestsLiveInvariant(t *testing.T) {
 		}
 	}
 }
+
+func TestParseResultNoteByteBoundary(t *testing.T) {
+	limit := strings.Repeat("é", 500)
+	for _, tc := range []struct {
+		name     string
+		note     string
+		accepted bool
+	}{
+		{"limit after trimming", " " + limit + " ", true},
+		{"one byte over", limit + "x", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := ParseResult(line(`{"issue":1,"verdict":"secret","note":"`+tc.note+`"}`), batchOf(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.accepted {
+				if len(result.Verdicts) != 1 || result.Verdicts[0].Note != limit || len(result.Rejected) != 0 {
+					t.Fatalf("expected one trimmed verdict, got %+v", result)
+				}
+			} else if len(result.Verdicts) != 0 || result.Rejected[1] == "" {
+				t.Fatalf("expected rejection for issue 1, got %+v", result)
+			}
+		})
+	}
+}
