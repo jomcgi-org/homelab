@@ -73,7 +73,7 @@ def worker(now, env):
         return False
     latest = max(deployments, key=lambda d: parse(d["created_on"]))
     created = parse(latest["created_on"])
-    return bool(latest["id"]) and created <= checked
+    return isinstance(latest["id"], str) and bool(latest["id"]) and created <= checked
 
 
 CHECKS = {"factory-cluster": cluster, "jomcgi-site-worker": worker}
