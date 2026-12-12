@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -72,6 +73,18 @@ func fixture(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestUploadMissingTripAndImage(t *testing.T) {
+	s := service{slots: make(chan struct{}, 1)}
+	status, out := upload(t, s, "", nil)
+	want := []any{
+		map[string]any{"type": "missing", "loc": []any{"query", "trip"}, "msg": "Field required", "input": nil},
+		map[string]any{"type": "missing", "loc": []any{"body", "image"}, "msg": "Field required", "input": nil},
+	}
+	if status != http.StatusUnprocessableEntity || !reflect.DeepEqual(out["detail"], want) {
+		t.Fatalf("missing trip and image: got %d %v, want 422 with both field errors", status, out)
+	}
 }
 
 // Invalid uploads keep the hub's status codes and write nothing.

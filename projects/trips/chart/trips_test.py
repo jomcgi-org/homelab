@@ -64,3 +64,12 @@ def test_namespace_policy():
     docs = render_trips("--namespace", "trips")
     for kind in ("ResourceQuota", "LimitRange"):
         assert docs[kind, "trips"]["metadata"]["namespace"] == "trips"
+
+
+def test_resuming_export_keeps_public_mirror_suspended():
+    docs = render_trips(
+        "--set",
+        "workloadsEnabled=true,image.digest=sha256:fixture,exportSuspended=false",
+    )
+    assert docs["CronJob", "trips-export"]["spec"]["suspend"] is False
+    assert docs["CronJob", "trips-trips-public-mirror"]["spec"]["suspend"] is True
