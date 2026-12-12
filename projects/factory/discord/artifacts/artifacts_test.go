@@ -337,3 +337,66 @@ func TestPrivateFilesGoUnderPrivate(t *testing.T) {
 		t.Fatalf("delete: %v %v", res, fake.objects)
 	}
 }
+
+func TestPutDecodedSize(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		size  int
+		valid bool
+	}{
+		{"empty", 0, false},
+		{"one byte", 1, true},
+		{"at limit", MaxBytes, true},
+		{"over limit", MaxBytes + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s3, err := NewS3("https://example.invalid", "garage", "artifacts", "test", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrote := false
+			s3.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				wrote = true
+				if r.ContentLength != int64(tc.size) {
+					t.Errorf("PUT length = %d, want %d", r.ContentLength, tc.size)
+				}
+				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+			})
+			store := Store{S3: s3}
+			content := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", tc.size)))
+			got, err := store.Put(context.Background(), PutArgs{Place: Place{Server: Private, Channel: channel}, Path: "size.txt", Encoding: "base64", Content: content})
+			if wrote != tc.valid {
+				t.Errorf("sent PUT = %t, want %t", wrote, tc.valid)
+			}
+			if tc.valid {
+				if err != nil || got.Bytes != tc.size {
+					t.Fatalf("bytes = %d, err = %v, want %d bytes", got.Bytes, err, tc.size)
+				}
+			} else if pe, ok := err.(*ParamError); !ok || pe.Param != "content" {
+				t.Fatalf("want content error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCleanPathBoundaries(t *testing.T) {
+	dir := strings.Repeat("a", 100)
+	for _, tc := range []struct {
+		name, path string
+		valid      bool
+	}{
+		{"100 byte segment", dir + "/a.txt", true},
+		{"101 byte segment", dir + "a/a.txt", false},
+		{"200 byte path", dir + "/" + strings.Repeat("b", 95) + ".txt", true},
+		{"201 byte path", dir + "/" + strings.Repeat("b", 96) + ".txt", false},
+		{"five segments", "a/b/c/d/e.txt", true},
+		{"six segments", "a/b/c/d/e/f.txt", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CleanPath(tc.path)
+			if (err == nil) != tc.valid {
+				t.Errorf("CleanPath(%q) error = %v, want valid = %t", tc.path, err, tc.valid)
+			}
+		})
+	}
+}
