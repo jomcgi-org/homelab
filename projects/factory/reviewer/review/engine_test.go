@@ -6149,3 +6149,73 @@ func TestClosedQueuedHeadGetsNoReplacementHumanGateCheck(t *testing.T) {
 		t.Fatalf("closed head's checks = %+v, want original successful check %d", h.gh.checksOn(shaA), original.ID)
 	}
 }
+
+func TestSmallInterdiffBoundaries(t *testing.T) {
+	add := github.PullRequestFile{Patch: "+line", Additions: 49}
+	remove := github.PullRequestFile{Patch: "-line", Deletions: 50}
+	one := github.PullRequestFile{Patch: "+line", Additions: 1}
+	for _, tc := range []struct {
+		name       string
+		comparison *github.CommitComparison
+		want       bool
+	}{
+		{"missing comparison", nil, false},
+		{"empty comparison", &github.CommitComparison{Status: "ahead"}, false},
+		{"diverged", &github.CommitComparison{Status: "diverged", Files: []github.PullRequestFile{one}}, false},
+		{"truncated", &github.CommitComparison{Status: "ahead", Truncated: true, Files: []github.PullRequestFile{one}}, false},
+		{"later patch missing", &github.CommitComparison{Status: "ahead", Files: []github.PullRequestFile{one, {Deletions: 1}}}, false},
+		{"three files and 100 lines", &github.CommitComparison{Status: "ahead", Files: []github.PullRequestFile{add, remove, one}}, true},
+		{"101 lines", &github.CommitComparison{Status: "ahead", Files: []github.PullRequestFile{remove, remove, one}}, false},
+		{"four small files", &github.CommitComparison{Status: "ahead", Files: []github.PullRequestFile{one, one, one, one}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := smallInterdiff(tc.comparison); got != tc.want {
+				t.Fatalf("smallInterdiff() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestApprovalByPushesHistoryLimit(t *testing.T) {
+	fixture := authoredPR()
+	pr := github.PullRequest{Author: fixture.Author, HeadRef: fixture.HeadRef, HeadSHA: fixture.Head}
+	b := &Binding{HumanApprovers: []string{fixture.Author}}
+	for _, tc := range []struct {
+		count int
+		want  bool
+	}{
+		{github.MaxListed, true},
+		{github.MaxListed + 1, false},
+	} {
+		t.Run(strconv.Itoa(tc.count), func(t *testing.T) {
+			// Older activity predates this branch creation and cannot change its push chain.
+			events := make([]github.RefActivity, tc.count)
+			copy(events, fixture.Activity)
+			if got := approvalByPushes(b, pr, events); (got != "") != tc.want {
+				t.Fatalf("approvalByPushes() = %q, want waiver %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveRetryDeadline(t *testing.T) {
+	next := time.Unix(100, 0)
+	for _, tc := range []struct {
+		name                     string
+		offset                   time.Duration
+		queued, stopped, blocked bool
+	}{
+		{"before deadline", -time.Nanosecond, false, false, true},
+		{"at deadline", 0, false, false, false},
+		{"after deadline", time.Nanosecond, false, false, false},
+		{"already queued at deadline", 0, true, false, true},
+		{"stopped after deadline", time.Nanosecond, false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			retry := resolveRetry{next: next, queued: tc.queued, stopped: tc.stopped}
+			if got := retry.blocked(next.Add(tc.offset)); got != tc.blocked {
+				t.Fatalf("blocked() = %t, want %t", got, tc.blocked)
+			}
+		})
+	}
+}
