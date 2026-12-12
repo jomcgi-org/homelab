@@ -427,3 +427,14 @@ func TestFactorySchemaOutboxReaderColumns(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLRejectsDatabaseBeforeOpeningLogin(t *testing.T) {
+	f := FactorySQL{Normal: &FactoryDB{}, Databases: []string{"factory", ArchiveDatabase, "itsaplan"}}
+	for _, db := range []string{"factory_other", "Factory", ArchiveDatabase, "itsaplan"} {
+		_, err := f.SQL(t.Context(), homelabAtespace, SQLArgs{Database: db, Query: "SELECT 1"})
+		var pe *ParamError
+		if !errors.As(err, &pe) || pe.Param != "database" {
+			t.Errorf("database %q: %v", db, err)
+		}
+	}
+}
