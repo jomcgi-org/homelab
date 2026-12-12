@@ -192,3 +192,15 @@ func TestChecksAreCountedByRouteWithTheAllowlist(t *testing.T) {
 		t.Errorf("checks_total has %d series, want %d", series, 7*3)
 	}
 }
+
+func TestMalformedDestinationDoesNotConsumeRouteCapacity(t *testing.T) {
+	l := newLabeler(nil, 1)
+	for _, host := range []string{"https://example.test", "example.test#fragment", "example.test:bad"} {
+		if got := l.route(host); got != labelOther {
+			t.Errorf("route(%q) = %q, want other", host, got)
+		}
+	}
+	if got := l.route("EXAMPLE.TEST.:443"); got != "example.test:443" {
+		t.Errorf("first valid route = %q, want example.test:443", got)
+	}
+}

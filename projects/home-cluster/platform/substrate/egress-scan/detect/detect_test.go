@@ -271,3 +271,14 @@ func TestReportFindingBeforeAnErrorIsAFailure(t *testing.T) {
 		t.Errorf("a block finding before an error is a verdict: %s", v)
 	}
 }
+
+func TestBlockFindingStillDeniesWhenDetectorExhaustsBudget(t *testing.T) {
+	d := &fake{name: "fake", detect: func(context.Context, Input) ([]Finding, error) {
+		return []Finding{{Class: ClassReport}, {Class: ClassBlock}}, ErrBudget
+	}}
+	h := NewHost(d, Config{Mode: ModeEnforce, FailureMode: FailAllow})
+	v := h.Scan(context.Background(), in("x"))
+	if v.Outcome != OutcomeBlocked || v.Failure != FailureNone || !v.Deny {
+		t.Fatalf("block finding with exhausted budget: %s", v)
+	}
+}
