@@ -1536,7 +1536,6 @@ func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
 	checkStatus(QuotaStatus{Exhausted: true, ReceivedAt: start.Format(time.RFC3339Nano), ResetsAt: reset})
 
 	q := newQuotaRecorder(store, grant, slog.Default())
-	defer close(q.wake)
 	release := sync.OnceFunc(func() { close(p.release) })
 	defer release()
 	record := func(at time.Time, status string) {
@@ -1605,6 +1604,31 @@ func TestRetryRecordsPlanForReplacementAccount(t *testing.T) {
 	}
 	if h.quota.GrantPlan("codex-primary", "previous") != "" {
 		t.Fatal("plan recorded for rejected account")
+	}
+}
+
+type failingFlushWriter struct {
+	*httptest.ResponseRecorder
+	remaining int
+}
+
+func (w *failingFlushWriter) FlushError() error {
+	if w.remaining == 0 {
+		return io.ErrClosedPipe
+	}
+	w.remaining--
+	return nil
+}
+
+func TestStreamStopsReadingAfterFailedFlush(t *testing.T) {
+	for _, successful := range []int{0, 1} {
+		body := strings.NewReader(strings.Repeat("x", 64<<10))
+		resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}
+		w := &failingFlushWriter{httptest.NewRecorder(), successful}
+		got := streamResponse(w, resp, nil, "codex", time.Minute, nil)
+		if got.name != "client_canceled" || body.Len() == 0 {
+			t.Fatalf("after %d successful flushes: outcome=%v unread=%d", successful, got, body.Len())
+		}
 	}
 }
 

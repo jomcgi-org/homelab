@@ -56,7 +56,12 @@ type Minter struct {
 	Logger               *slog.Logger
 
 	mu        sync.Mutex
-	connector map[string]Token
+	connector map[string]*connectorTokenCache
+}
+
+type connectorTokenCache struct {
+	mu    sync.Mutex
+	token Token
 }
 
 // Run mints every binding's agent token now and then every Interval, sooner
@@ -147,8 +152,18 @@ func (m *Minter) ConnectorToken(ctx context.Context, repository string) (Token, 
 		return Token{}, errUnbound
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if tok, ok := m.connector[repository]; ok && time.Until(tok.ExpiresAt) > m.ConnectorMinLife {
+	if m.connector == nil {
+		m.connector = make(map[string]*connectorTokenCache)
+	}
+	entry := m.connector[repository]
+	if entry == nil {
+		entry = &connectorTokenCache{}
+		m.connector[repository] = entry
+	}
+	m.mu.Unlock()
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if tok := entry.token; !tok.ExpiresAt.IsZero() && time.Until(tok.ExpiresAt) > m.ConnectorMinLife {
 		return tok, nil
 	}
 	tok, err := m.App.Mint(ctx, repository, m.ConnectorPermissions)
@@ -160,10 +175,7 @@ func (m *Minter) ConnectorToken(ctx context.Context, repository string) (Token, 
 	if err != nil {
 		return Token{}, err
 	}
-	if m.connector == nil {
-		m.connector = map[string]Token{}
-	}
-	m.connector[repository] = tok
+	entry.token = tok
 	return tok, nil
 }
 

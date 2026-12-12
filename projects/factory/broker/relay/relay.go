@@ -639,7 +639,9 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 	}
 	w.WriteHeader(resp.StatusCode)
 	rc := http.NewResponseController(w)
-	_ = rc.Flush()
+	if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return outcome{"client_canceled", resp.StatusCode}
+	}
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -650,7 +652,9 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return outcome{"client_canceled", resp.StatusCode}
 			}
-			_ = rc.Flush()
+			if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return outcome{"client_canceled", resp.StatusCode}
+			}
 		}
 		if err == io.EOF {
 			if observer != nil {
@@ -867,7 +871,7 @@ type quotaRecorder struct {
 	mu      sync.Mutex
 	plans   map[string]*pendingObservation
 	pending *pendingObservation
-	wake    chan struct{}
+	running bool
 }
 
 type pendingObservation struct {
@@ -877,9 +881,7 @@ type pendingObservation struct {
 }
 
 func newQuotaRecorder(store *quota.Store, grant string, logger *slog.Logger) *quotaRecorder {
-	q := &quotaRecorder{store: store, grant: grant, logger: logger, wake: make(chan struct{}, 1)}
-	go q.run()
-	return q
+	return &quotaRecorder{store: store, grant: grant, logger: logger}
 }
 
 func (q *quotaRecorder) recordAccount(account string, obs quota.Observation, receivedAt time.Time) {
@@ -896,16 +898,21 @@ func (q *quotaRecorder) recordAccount(account string, obs quota.Observation, rec
 			q.plans[account] = next
 		}
 	}
-	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
+	if !q.running {
+		q.running = true
+		go q.run()
 	}
+	q.mu.Unlock()
 }
 
 func (q *quotaRecorder) run() {
-	for range q.wake {
+	for {
 		q.mu.Lock()
+		if q.pending == nil && len(q.plans) == 0 {
+			q.running = false
+			q.mu.Unlock()
+			return
+		}
 		next := q.pending
 		plans := q.plans
 		q.pending = nil
