@@ -2,7 +2,12 @@ package observe
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha512"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -704,6 +709,60 @@ func TestGuidanceAdmissionLookupFailure(t *testing.T) {
 		}
 		if !strings.Contains(logs.String(), "guidance admission lookup failed") || strings.Contains(logs.String(), "private") || strings.Contains(logs.String(), "active_tool_guidance_session") {
 			t.Fatal("expected a sanitized admission error")
+		}
+	}
+}
+
+func TestHandlerChecksSignedActorAudienceList(t *testing.T) {
+	const issuer = "https://issuer.example"
+	const audience = "factory-observe"
+	now := time.Unix(1800000000, 0)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	jwks := fmt.Sprintf(`{"keys":[{"kid":"test","kty":"EC","alg":"ES384","crv":"P-384","x":"%s","y":"%s"}]}`, b64(key.X.FillBytes(make([]byte, 48))), b64(key.Y.FillBytes(make([]byte, 48))))
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			body = `{"issuer":"https://issuer.example","jwks_uri":"https://issuer.example/keys"}`
+		case "/keys":
+			body = jwks
+		default:
+			return nil, fmt.Errorf("unexpected path %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	v, err := actorjwt.New(actorjwt.Options{Issuer: issuer, Audience: audience, Now: func() time.Time { return now }, HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{Reader: &Reader{}, Verifier: v, Log: slog.Default()}
+	for _, tc := range []struct {
+		aud    []string
+		status int
+	}{
+		{[]string{"other", audience}, http.StatusOK},
+		{[]string{"other", audience + "-repository"}, http.StatusUnauthorized},
+	} {
+		claims, err := json.Marshal(map[string]any{"iss": issuer, "aud": tc.aud, "exp": now.Add(time.Hour).Unix(), "sub": "actor/test/session", "actor.ate.dev": map[string]string{"atespace": "test", "actorName": "session"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := b64([]byte(`{"alg":"ES384","kid":"test"}`)) + "." + b64(claims)
+		hash := sha512.Sum384([]byte(input))
+		r, s, err := ecdsa.Sign(rand.Reader, key, hash[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig := make([]byte, 96)
+		r.FillBytes(sig[:48])
+		s.FillBytes(sig[48:])
+		status, _ := call(t, h, "Bearer "+input+"."+b64(sig), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+		if status != tc.status {
+			t.Errorf("aud %q: status %d, want %d", tc.aud, status, tc.status)
 		}
 	}
 }

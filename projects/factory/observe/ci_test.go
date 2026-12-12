@@ -159,3 +159,37 @@ func TestCILogToolRedactsAndIsListedOnlyWithAKey(t *testing.T) {
 		t.Fatalf("ci_log text = %s", text)
 	}
 }
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCILogInvalidUUIDShape(t *testing.T) {
+	r := Reader{CI: &CI{}}
+	for _, id := range []string{testInvocation[:35], testInvocation + "0", "g" + testInvocation[1:], strings.Replace(testInvocation, "-", "", 1)} {
+		_, err := r.CILog(t.Context(), CILogArgs{Invocation: id})
+		var pe *ParamError
+		if !errors.As(err, &pe) || pe.Param != "invocation" {
+			t.Errorf("invocation %q: %v", id, err)
+		}
+	}
+}
+
+func TestGetLogPageByteLimit(t *testing.T) {
+	const page = `{"log":{"contents":"line"},"nextPageToken":"1"}`
+	for _, extra := range []int{0, 1} {
+		body := page + strings.Repeat(" ", ciMaxPageBytes-len(page)+extra)
+		client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		ci := CI{APIURL: "https://ci.example"}
+		got, next, err := ci.page(t.Context(), client, nil, testInvocation, "0")
+		if extra == 0 {
+			if err != nil || got != "line" || next != "1" {
+				t.Fatalf("at limit: got %q, %q, %v", got, next, err)
+			}
+		} else if err == nil || got != "" || next != "" {
+			t.Fatalf("over limit: got %q, %q, %v", got, next, err)
+		}
+	}
+}
