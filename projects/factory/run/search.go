@@ -259,11 +259,15 @@ func formatStubs(policy *CallerPolicy, matches []MatchedTool) string {
 const playwrightWorkedExample = `// Worked example: web research driving playwright browser tabs + extract + decide
 // (return only the collated summary via print):
 /*
+function checked(result, operation, source) {
+  if (result?.isError) throw Error(operation + " failed for " + source);
+  return result;
+}
 const query = "Playwright browser contexts";
 const searchURL = "https://www.google.com/search?q=" + encodeURIComponent(query);
 try {
-  await codemode.browser_navigate({ url: searchURL });
-  const search = await codemode.browser_snapshot({});
+  checked(await codemode.browser_navigate({ url: searchURL }), "Navigate", searchURL);
+  const search = checked(await codemode.browser_snapshot({}), "Search snapshot", searchURL);
   const candidates = await extract(search, {
     links: { type: "text", instructions: "List up to five relevant result titles and their full public HTTPS URLs, one per line." }
   });
@@ -277,8 +281,8 @@ try {
     urls.add(url);
   }
   const tabs = [...urls].map((url, i) => ({ url, isolatedContext: "research-" + i }));
-  await Promise.all(tabs.map(tab => codemode.browser_tabs({ action: "new", ...tab })));
-  const inventory = await codemode.browser_snapshot({});
+  await Promise.all(tabs.map(async tab => checked(await codemode.browser_tabs({ action: "new", ...tab }), "Open tab", tab.url)));
+  const inventory = checked(await codemode.browser_snapshot({}), "Tab inventory", searchURL);
   const headers = inventory.content.flatMap(item => (item.text || "").split("\n"));
   const pages = [];
   for (const tab of tabs) {
@@ -287,8 +291,8 @@ try {
     const match = header?.slice(0, -suffix.length).match(/^- (\d+):.*\]\((https?:\/\/.+)\)$/);
     if (!match) throw Error("Cannot identify the result tab");
     const url = match[2];
-    await codemode.browser_tabs({ action: "select", index: Number(match[1]) });
-    const snapshot = await codemode.browser_snapshot({});
+    checked(await codemode.browser_tabs({ action: "select", index: Number(match[1]) }), "Select tab", url);
+    const snapshot = checked(await codemode.browser_snapshot({}), "Snapshot", url);
     pages.push({ url, snapshot });
   }
   const summaries = await Promise.all(pages.map(async ({ url, snapshot }) => ({

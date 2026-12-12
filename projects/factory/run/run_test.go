@@ -1222,13 +1222,16 @@ func TestAdvertisedResearchScript(t *testing.T) {
 	}
 	example, _, _ = strings.Cut(example, "*/")
 	const fixture = `
-let page, opened = false;
+let page, opened = false, failSelect = false;
 const good = "https://example.org/relevant", bad = "https://example.org/unrelated";
 const codemode = {
   browser_navigate({url}) { if (url === bad) throw Error("unrelated page"); page = url; },
   browser_tabs({action, url, index, isolatedContext}) {
     if (action === "new" && url === good && isolatedContext === "research-0") opened = true;
-    else if (action === "select" && index === 1) page = good;
+    else if (action === "select" && index === 1) {
+      if (failSelect) return {isError: true, content: [{text: "selection failed"}]};
+      page = good;
+    }
     else throw Error("unexpected tab");
   },
   browser_snapshot() {
@@ -1244,7 +1247,13 @@ const decide = ({link}, [question]) => ({answers: {
   [question]: {type: "noul", noul: link === good ? 0.95 : 0.05}
 }});
 `
-	body, err := json.Marshal(RunPayload{Script: "{\n" + fixture + example + "\n}", Endpoints: []RunEndpoint{}})
+	script := fixture + "\nasync function research() {\n" + example + "\n}\n" + `
+await research();
+opened = false;
+failSelect = true;
+try { await research(); } catch (err) { print(err.message); }
+`
+	body, err := json.Marshal(RunPayload{Script: "{\n" + script + "\n}", Endpoints: []RunEndpoint{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1255,7 +1264,7 @@ const decide = ({link}, [question]) => ({answers: {
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(out)) != "[{\"url\":\"https://example.org/final\",\"facts\":\"source facts\"}]\nclosed" {
+	if err != nil || strings.TrimSpace(string(out)) != "[{\"url\":\"https://example.org/final\",\"facts\":\"source facts\"}]\nclosed\nclosed\nSelect tab failed for https://example.org/final" {
 		t.Fatalf("research example: %s (%v)", out, err)
 	}
 }
