@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const secret = "ghp_not-a-real-token"
@@ -118,5 +120,45 @@ func TestInstallCopiesAnExecutable(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o755 || info.Size() == 0 {
 		t.Fatalf("mode %v size %d", info.Mode().Perm(), info.Size())
+	}
+}
+
+func TestRegistryCacheDuration(t *testing.T) {
+	config := writeConfig(t, `{"auths":{"ghcr.io":{"username":"u","password":"p"}}}`)
+	for _, image := range []string{"ghcr.io/team/image", "other.example/team/image"} {
+		t.Run(image, func(t *testing.T) {
+			resp, err := ask(t, image, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			duration, err := time.ParseDuration(resp.CacheDuration)
+			if err != nil || duration != 5*time.Minute || resp.CacheKeyType != "Registry" {
+				t.Errorf("cache duration = %q, scope = %q, want five minutes per registry", resp.CacheDuration, resp.CacheKeyType)
+			}
+		})
+	}
+}
+
+func TestRejectsEmptyRegistryCredentials(t *testing.T) {
+	for _, tc := range []struct{ name, entry string }{
+		{"empty entry", `{}`},
+		{"username only", `{"username":"u"}`},
+		{"password only", `{"password":"p"}`},
+		{"empty decoded username", `{"auth":"` + base64.StdEncoding.EncodeToString([]byte(":p")) + `"}`},
+		{"empty decoded password", `{"auth":"` + base64.StdEncoding.EncodeToString([]byte("u:")) + `"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := writeConfig(t, `{"auths":{"ghcr.io":`+tc.entry+`}}`)
+			if _, err := ask(t, "ghcr.io/team/image", config); err == nil {
+				t.Fatal("expected error for incomplete credentials")
+			}
+		})
+	}
+}
+
+func TestMissingConfigFile(t *testing.T) {
+	_, err := ask(t, "ghcr.io/team/image", filepath.Join(t.TempDir(), "missing"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected file-not-found error, got %v", err)
 	}
 }
