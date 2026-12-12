@@ -677,3 +677,51 @@ func TestFailedRefreshLogsOnlyItsStage(t *testing.T) {
 		t.Fatalf("log = %s", got)
 	}
 }
+
+func TestSourceProjectsEmptyAndPartialState(t *testing.T) {
+	bindings := []config.Binding{{Name: "homelab", ItsaplanProject: "HOME"}}
+	for _, tc := range []struct {
+		name       string
+		bindings   []config.Binding
+		store      fakeStore
+		wantFlight []InFlight
+	}{
+		{
+			name:       "no bindings",
+			store:      fakeStore{names: []string{}},
+			wantFlight: []InFlight{},
+		},
+		{
+			name:       "row from an unbound project",
+			bindings:   bindings,
+			store:      fakeStore{items: []store.StatusItem{{BindingName: "other", Key: "OTHER-1"}}},
+			wantFlight: []InFlight{},
+		},
+		{
+			name:     "stored PR without GitHub status",
+			bindings: bindings,
+			store: fakeStore{liveTotal: 1, items: []store.StatusItem{{
+				BindingName: "homelab", IssueID: 7, Key: "HOME-7", State: "review", ReviewRounds: 2,
+				PRNumber: 17, PRURL: "https://example.org/pull/17",
+			}}},
+			wantFlight: []InFlight{{
+				Key: "HOME-7", Title: "Change", State: "review", ReviewRounds: 2,
+				PR: &github.PRStatus{Number: 17, URL: "https://example.org/pull/17", CI: "unknown", Review: "unknown", Queue: "unknown"},
+			}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := Source{Bindings: tc.bindings, Store: tc.store, Plan: missingOwnerPlan{}}
+			got, err := source.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.InFlight, tc.wantFlight) {
+				t.Fatalf("inFlight = %#v, want %#v", got.InFlight, tc.wantFlight)
+			}
+			if got.InFlightTotal != 0 || got.NeedsYou == nil || len(got.NeedsYou) != 0 || got.Shipped == nil || len(got.Shipped) != 0 {
+				t.Fatalf("expected empty needsYou and shipped lists and no excess in-flight total, got %+v", got)
+			}
+		})
+	}
+}
