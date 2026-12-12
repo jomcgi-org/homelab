@@ -3,6 +3,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +246,53 @@ func TestQuotaProviderConfig(t *testing.T) {
 	}
 	if _, err := Parse([]byte(sample + "quotaProvider: other\n")); err == nil {
 		t.Fatal("accepted invalid quotaProvider")
+	}
+}
+
+func TestParseDiffBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		lines, files         int
+		wantLines, wantFiles int
+		wantErr              bool
+	}{
+		{"default lines", 0, 1, DefaultMaxDiffLines, 1, false},
+		{"default files", 1, 0, 1, DefaultMaxDiffFiles, false},
+		{"negative lines", -1, 1, 0, 0, true},
+		{"negative files", 1, -1, 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := fmt.Sprintf("    maxDiffLines: %d\n    maxDiffFiles: %d\n", tc.lines, tc.files)
+			c, err := Parse([]byte(sample + fields))
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "diff budgets") {
+					t.Fatalf("expected diff budget error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := c.Bindings[0]
+			if b.MaxDiffLines != tc.wantLines || b.MaxDiffFiles != tc.wantFiles {
+				t.Errorf("budgets = (%d, %d), want (%d, %d)", b.MaxDiffLines, b.MaxDiffFiles, tc.wantLines, tc.wantFiles)
+			}
+		})
+	}
+}
+
+func TestParseRejectsInvalidSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, wantErr string
+	}{
+		{"negative concurrency", "concurrency: -1", "concurrency must be positive"},
+		{"unknown interval", "intervals: {pollDelay: 1s}", "field pollDelay not found"},
+		{"unknown required check field", "        statusAuthor: bot", "field statusAuthor not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse([]byte(sample + tc.fields + "\n")); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
 	}
 }
