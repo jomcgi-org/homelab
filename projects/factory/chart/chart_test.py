@@ -5306,6 +5306,15 @@ def test_factory_run_coder_trial_arm_keeps_control_unchanged() -> None:
     assert "Default to the factory-run MCP tools" in trial["systemPrompt"]
     assert "Use `call(tool, args)` only when `run` fails" in trial["systemPrompt"]
 
+    connector_cfg = yaml.safe_load(
+        _in(docs, "ConfigMap", "factory", "factory-connector")["data"]["config.yaml"]
+    )
+    binding = connector_cfg["bindings"][0]
+    assert binding["runtime"]["systemPrompt"] == control["systemPrompt"]
+    arms_by_name = {arm["name"]: arm for arm in binding["arms"]}
+    assert "systemPrompt" not in arms_by_name["control"]
+    assert arms_by_name["code-runner"]["systemPrompt"] == trial["systemPrompt"]
+
 
 def test_factory_run_validation_fails_closed() -> None:
     with pytest.raises(RuntimeError, match="ACTOR_JWT_ATESPACES must be non-empty"):

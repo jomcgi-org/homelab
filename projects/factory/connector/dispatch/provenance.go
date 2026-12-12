@@ -82,6 +82,9 @@ func (e *Engine) prepareProvenance(ctx context.Context, r *store.Run, wi *store.
 		for _, arm := range b.Arms {
 			if arm.Name == wi.FirstArm {
 				runtime.Arm, runtime.Model, runtime.ReasoningEffort = arm.Name, arm.Model, arm.ReasoningEffort
+				if arm.SystemPrompt != "" {
+					runtime.SystemPrompt = arm.SystemPrompt
+				}
 				found = true
 				break
 			}
