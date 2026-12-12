@@ -1,0 +1,48 @@
+# Discord gloves safety audit
+
+At `94433a38f5f88e6925e9d868ac56124d182bdf2c`, the gloves directory supplies the two notice GIFs. The bridge owns the channel window and Helm renders the alternate agent's tool bindings. [discord/unsafe.go L53–60](../../projects/factory/discord/unsafe.go#L53-L60) [discord/unsafe.go L344–355](../../projects/factory/discord/unsafe.go#L344-L355) [chart/templates/discord-server-agents.yaml L25–46](../../projects/factory/chart/templates/discord-server-agents.yaml#L25-L46)
+
+## Two paths open the same channel window
+
+```mermaid
+flowchart LR
+    M[Message] -->|validate and parse| C[modeCommand]
+    C -->|apply off command| W[openWindow]
+    R[ReactionAdd] -->|match operator and emoji| O[acceptOffer]
+    O -->|reserve replay| W
+    W -->|store deadline| U[unsafeWindow]
+    U -->|classify new message| D[UnsafeTurn]
+```
+
+The direct path checks operator identity and bridge acceptance before parsing the message. Normalization, a twelve-word limit, an allowed vocabulary and a duration parser produce a typed decision. The dispatcher switches on that decision without evaluating command text in a shell. [discord/unsafe.go L118–159](../../projects/factory/discord/unsafe.go#L118-L159) [discord/unsafe.go L175–259](../../projects/factory/discord/unsafe.go#L175-L259) [discord/unsafe.go L371–394](../../projects/factory/discord/unsafe.go#L371-L394)
+
+After a blocked turn, the bridge can post an offer. It serializes the message as JSON for a one-line suggestion, clips the result and supplies the actual invitation itself. These are presentation controls. Acceptance requires the configured operator's native emoji, matching offer ID and channel, and a strict before-deadline check under the mutex. The ten-minute clock starts after line generation and before the Discord post. [discord/bridge.go L756–778](../../projects/factory/discord/bridge.go#L756-L778) [discord/offer.go L31–52](../../projects/factory/discord/offer.go#L31-L52) [discord/offer.go L62–96](../../projects/factory/discord/offer.go#L62-L96) [discord/offer.go L157–192](../../projects/factory/discord/offer.go#L157-L192) [discord/share.go L182–196](../../projects/factory/discord/share.go#L182-L196) [discord/offer.go L226–245](../../projects/factory/discord/offer.go#L226-L245)
+
+## Expiry, replay and cancellation
+
+The chart supplies the durations and deployment values enable the agent and mode. Reopening before expiry preserves the session start and replaces the deadline. New messages check the deadline even if the timer fires late. An old timer compares the stored end before deleting anything. Cancellation stops the timer, and restart discards the process-local window. Manual closure deletes the window before queuing its notice. [chart/values.yaml L1139–1151](../../projects/factory/chart/values.yaml#L1139-L1151) [deploy/values.yaml L1077–1085](../../projects/factory/deploy/values.yaml#L1077-L1085) [discord/unsafe.go L17–30](../../projects/factory/discord/unsafe.go#L17-L30) [discord/unsafe.go L277–308](../../projects/factory/discord/unsafe.go#L277-L308) [discord/unsafe.go L344–368](../../projects/factory/discord/unsafe.go#L344-L368) [discord/unsafe.go L371–425](../../projects/factory/discord/unsafe.go#L371-L425)
+
+Expiry governs new admissions. The bridge records a decision before queuing and reads that decision at execution, so an admitted message can finish after closure. For offer replay, a taking bit serializes duplicate reactions. Drain refuses admission, queue refusal restores the previous decision and successful reservation consumes the offer. Expiry or cancellation deletes the pending offer. [discord/bridge.go L299–311](../../projects/factory/discord/bridge.go#L299-L311) [discord/bridge.go L578–605](../../projects/factory/discord/bridge.go#L578-L605) [discord/offer.go L195–218](../../projects/factory/discord/offer.go#L195-L218) [discord/offer.go L226–268](../../projects/factory/discord/offer.go#L226-L268) [discord/offer.go L293–314](../../projects/factory/discord/offer.go#L293-L314)
+
+Credit exhaustion has a separate 24-hour retry clock. Its operator reaction authorizes one replay in the recorded window even after channel closure. Queue refusal restores the decision and clears the attempt. Each accepted retry gets a distinct A2A message ID. [discord/credits.go L35–47](../../projects/factory/discord/credits.go#L35-L47) [discord/credits.go L73–104](../../projects/factory/discord/credits.go#L73-L104) [discord/credits.go L109–157](../../projects/factory/discord/credits.go#L109-L157) [discord/credits.go L160–176](../../projects/factory/discord/credits.go#L160-L176)
+
+## Tool and history boundaries
+
+The chart rejects direct routing, memory and directly declared tool sets for the gloves agent. Its toolsFrom source must be enabled and routed. The rendered-policy test compares MCP bindings with the routed agent and excludes factory requests. It separately checks the empty Hermes configuration, artifact and history actor lists, and the unsafe route. This review covers repository configuration. Live permissions were not verified. [chart/templates/discord-server-agents.yaml L25–46](../../projects/factory/chart/templates/discord-server-agents.yaml#L25-L46) [chart/chart_test.py L3718–3764](../../projects/factory/chart/chart_test.py#L3718-L3764) [chart/chart_test.py L3767–3785](../../projects/factory/chart/chart_test.py#L3767-L3785)
+
+A gloves turn can read context and recall. The bridge skips remember, clears model-requested research, thread creation and reply redirection, delivers remaining actions and returns before retention. The footer fits even on clipped replies. History recognition requires the bot author and a last-line marker and follows the reply reference to identify the associated input. Tests cover archive exclusion and action delivery. [discord/bridge.go L621–645](../../projects/factory/discord/bridge.go#L621-L645) [discord/bridge.go L677–703](../../projects/factory/discord/bridge.go#L677-L703) [discord/bridge.go L781–826](../../projects/factory/discord/bridge.go#L781-L826) [discord/unsafe.go L65–102](../../projects/factory/discord/unsafe.go#L65-L102) [discord/unsafe_test.go L344–384](../../projects/factory/discord/unsafe_test.go#L344-L384) [discord/unsafe_test.go L499–579](../../projects/factory/discord/unsafe_test.go#L499-L579)
+
+## Failure signals
+
+Offer generation waits five seconds. The detached call can continue for up to one minute. Failure, empty output or timeout selects a canned line. A failed post leaves no registered offer. Reaction failure leaves a usable offer. Command and expiry logs distinguish state transitions from failed expiry notices. Turn accounting records agent time and preview edits, removes a failed preview and classifies credit failures separately. Production counts and latency were not verified. [discord/offer.go L41–52](../../projects/factory/discord/offer.go#L41-L52) [discord/offer.go L98–129](../../projects/factory/discord/offer.go#L98-L129) [discord/offer.go L174–192](../../projects/factory/discord/offer.go#L174-L192) [discord/unsafe.go L391–425](../../projects/factory/discord/unsafe.go#L391-L425) [discord/bridge.go L719–754](../../projects/factory/discord/bridge.go#L719-L754)
+
+## Ranked follow-ups
+
+Impact and effort are engineering estimates. The checks below are proposed regression tests.
+
+| Rank | Impact / effort | Finding and remediation | Check |
+| --- | --- | --- | --- |
+| 1 | High / small | The optional line writer calls the configured alternate agent before offer acceptance. JSON framing and a fresh session leave the agent's configured tools available. Use the existing canned line here or bind a separately rendered tool-free writer. [discord/cmd/discord-bridge/operator.go L110–118](../../projects/factory/discord/cmd/discord-bridge/operator.go#L110-L118) [discord/offer.go L98–128](../../projects/factory/discord/offer.go#L98-L128) [discord/offer.go L161–176](../../projects/factory/discord/offer.go#L161-L176) [chart/chart_test.py L3724–3746](../../projects/factory/chart/chart_test.py#L3724-L3746) | Assert zero calls to a tool-capable agent while composing the offer. |
+| 2 | Medium / small | Expired retry records can retain message content during idle periods. Schedule deletion at the retry deadline as the offer path already does. [discord/credits.go L60–81](../../projects/factory/discord/credits.go#L60-L81) [discord/credits.go L93–99](../../projects/factory/discord/credits.go#L93-L99) [discord/credits.go L109–119](../../projects/factory/discord/credits.go#L109-L119) [discord/offer.go L204–218](../../projects/factory/discord/offer.go#L204-L218) | Advance the clock without subsequent traffic and check that the entry disappears. |
+| 3 | Medium / medium | Both pending limits check capacity before Discord I/O and insert later. Concurrent posts can each observe a spare slot. Reserve capacity under the lock and release on failure. [discord/offer.go L161–187](../../projects/factory/discord/offer.go#L161-L187) [discord/credits.go L73–99](../../projects/factory/discord/credits.go#L73-L99) | Synchronize two posters at the final available slot and assert only one registration. |
+| 4 | Low / small | Deployment commentary describes a tool-free agent while chart values select homelab tools. Update the comment to name the inheritance source and routed-only exclusion. [deploy/values.yaml L1077–1085](../../projects/factory/deploy/values.yaml#L1077-L1085) [chart/values.yaml L1040–1045](../../projects/factory/chart/values.yaml#L1040-L1045) [chart/chart_test.py L3733–3741](../../projects/factory/chart/chart_test.py#L3733-L3741) | Compare the deployment comment with the rendered-policy assertion. |
