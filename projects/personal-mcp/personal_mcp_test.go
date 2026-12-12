@@ -575,3 +575,67 @@ func TestOutputCappedAt48KiB(t *testing.T) {
 		t.Errorf("truncated output is not valid UTF-8")
 	}
 }
+
+func TestRequestBoundaries(t *testing.T) {
+	const ping = `{"jsonrpc":"2.0","method":"ping","id":1}`
+	atLimit := ping + strings.Repeat(" ", maxBody-len(ping))
+	h := &Handler{Verifier: stubVerifier{}}
+	for _, tc := range []struct {
+		name, body      string
+		status, rpcCode int
+	}{
+		{"exact body limit", atLimit, http.StatusOK, 0},
+		{"one byte over", atLimit + " ", http.StatusRequestEntityTooLarge, -32600},
+		{"whitespace before batch", "  []", http.StatusBadRequest, -32600},
+		{"truncated JSON", "{", http.StatusBadRequest, -32700},
+		{"missing method", `{"jsonrpc":"2.0","id":1}`, http.StatusBadRequest, -32600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := callMCP(t, h, tc.body, nil)
+			var resp response
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+			}
+			if tc.rpcCode == 0 {
+				if resp.Error != nil || resp.Result == nil || string(resp.ID) != "1" {
+					t.Fatalf("unexpected ping response: %s", rec.Body)
+				}
+			} else if resp.Error == nil || resp.Error.Code != tc.rpcCode {
+				t.Fatalf("error = %+v, want code %d", resp.Error, tc.rpcCode)
+			}
+		})
+	}
+}
+
+func TestMalformedAuthorization(t *testing.T) {
+	h := &Handler{Verifier: stubVerifier{}}
+	for _, header := range []string{"Basic sample", "Bearer", "Bearer "} {
+		t.Run(header, func(t *testing.T) {
+			rec := callMCP(t, h, "{", map[string]string{"Authorization": header})
+			if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Fatalf("status %d, challenge %q", rec.Code, rec.Header().Get("WWW-Authenticate"))
+			}
+		})
+	}
+}
+
+func TestToolErrorBoundaries(t *testing.T) {
+	h := &Handler{Verifier: stubVerifier{}, Reader: &Reader{}, Log: testLogger()}
+	for _, tc := range []struct{ name, params, want string }{
+		{"malformed params", "[]", "tools/call needs a tool name and arguments"},
+		{"unknown tool", `{"name":"missing"}`, "Unknown tool: missing"},
+		{"unknown argument", `{"name":"heating_status","arguments":{"extra":true}}`, `Invalid arguments: unknown field "extra"`},
+		{"unconfigured backend", `{"name":"home_state"}`, "Backend error; try again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+tc.params+"}", nil)
+			msg, isError := decodeToolCall(t, rec)
+			if !isError || msg != tc.want {
+				t.Fatalf("isError = %v, text = %q, want tool error %q", isError, msg, tc.want)
+			}
+		})
+	}
+}
