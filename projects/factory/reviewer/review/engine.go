@@ -953,7 +953,8 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 				continue
 			}
 			delete(e.waiting, prKey{b.Name, pr.Number})
-			cur, held := e.reconcileGate(ctx, b, pr, cur)
+			cur, held, retryRefresh := e.reconcileGate(ctx, b, pr, cur)
+			unknown[pr.Number] = retryRefresh
 			cur = e.reconcileRegression(ctx, b, pr, cur)
 			// A failed write returns nil; do not refetch the stale pass.
 			reviews[pr.Number] = cur
@@ -4040,7 +4041,7 @@ func ownedSection(st State) string {
 // base branch, and it is not queued. Other authors' PRs get the check only.
 // The check run records the enqueue, so a head the queue sends back is not
 // enqueued again; a new push starts over.
-// unread reports that a failed read left the PR's state unknown.
+// unread reports that the merge-group decision must wait for another poll.
 func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (current *github.CheckRun, unread bool) {
 	current = run
 	if !reviewPassed(run) || strings.Contains(run.Summary, enqueuedMarker) || !containsFold(b.EnqueueAuthors, pr.Author) {
@@ -4067,7 +4068,7 @@ func (e *Engine) maybeEnqueue(ctx context.Context, b *Binding, pr github.PullReq
 		return nil, false
 	case !slices.Equal(gateLabels(b, pr.Labels), gateLabels(b, q.Labels)):
 		pr.Labels = q.Labels
-		current, _ = e.reconcileGate(ctx, b, pr, run)
+		current, _, unread = e.reconcileGate(ctx, b, pr, run)
 		return // Persist the latest holds before enqueue or group authorization.
 	case q.MergeQueueState != "":
 		e.m.Enqueues.WithLabelValues(b.Name, "already_queued").Inc()
