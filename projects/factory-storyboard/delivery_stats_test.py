@@ -48,3 +48,21 @@ def test_empty_public_issue_set():
     stats, charts = delivery_statistics([], datetime.now(timezone.utc))
     assert set(stats) == {"active", "shipped"}
     assert all(not points for points in charts.values())
+
+
+def test_no_merges_in_window_preserves_historical_delivery():
+    captured = datetime(2026, 11, 12, tzinfo=timezone.utc)
+    merged = captured - timedelta(days=8)
+    row = dict(
+        issue_key="HOME-1",
+        created_at=merged - timedelta(hours=2),
+        merged_at=merged,
+        state="Shipped",
+        pr_number=1,
+        review_rounds=0,
+        reverted_at=None,
+    )
+    stats, charts = delivery_statistics([row], captured)
+    assert stats["shipped"]["value"] == 1
+    assert charts["issueToMergeHours"] == [{"label": "HOME-1", "value": 2}]
+    assert {"sevenDayMerges", "changeFailureRate", "restoreHours"}.isdisjoint(stats)

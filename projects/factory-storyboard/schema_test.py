@@ -205,3 +205,11 @@ def test_optional_usage_series():
     validator("story").validate(story)
     story["charts"]["weeklyCacheHitRate"][0]["value"] = 101
     assert not validator("story").is_valid(story)
+
+
+def test_issue_event_requires_its_own_timestamp():
+    issue = read(MANIFEST["issues"]["DEMO-104"])
+    event = issue["timeline"][0]
+    validator("issue").validate(issue)
+    del event["at"]
+    assert not validator("issue").is_valid(issue)
