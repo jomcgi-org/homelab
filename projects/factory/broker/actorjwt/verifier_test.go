@@ -7,7 +7,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -321,5 +325,83 @@ func TestParseKey(t *testing.T) {
 				t.Fatalf("parse() = %q, %v; want %q", got.alg, err, tc.want)
 			}
 		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestVerifyBoundaries(t *testing.T) {
+	const issuer = "https://issuer.example"
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	old := fakes.NewES384Signer(t, "old")
+	next := fakes.NewES384Signer(t, "next")
+	published := old
+	fetches := 0
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var body any
+		switch r.URL.String() {
+		case issuer + "/.well-known/openid-configuration":
+			body = map[string]string{"issuer": issuer, "jwks_uri": issuer + "/keys"}
+		case issuer + "/keys":
+			fetches++
+			body = map[string]any{"keys": []map[string]string{published.JWK()}}
+		default:
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})}
+	v, err := New(Options{Issuer: issuer, Audience: audience, HTTPClient: client, Now: c.Now, AllowedAtespaces: []string{"team"}, MinRefetch: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(t *testing.T, token, want string) {
+		t.Helper()
+		id, err := v.Verify(context.Background(), token)
+		if reason(err) != want || (want != "" && id != (Identity{})) || (want == "" && id.Subject != "actor/team/session") {
+			t.Fatalf("Verify returned %+v, %v; want reason %q", id, err, want)
+		}
+	}
+	now := c.Now()
+	for _, tc := range []struct {
+		name, space, field string
+		value              any
+		want               string
+	}{
+		{"expiry at skew", "team", "exp", now.Unix() - 30, ReasonExpired},
+		{"expiry inside skew", "team", "exp", now.Unix() - 29, ""},
+		{"not before at skew", "team", "nbf", now.Unix() + 30, ""},
+		{"not before beyond skew", "team", "nbf", now.Unix() + 31, ReasonNotYetValid},
+		{"audience prefix", "team", "aud", []string{audience + "-other"}, ReasonAudience},
+		{"second audience matches", "team", "aud", []string{"other", audience}, ""},
+		{"atespace prefix", "team-other", "aud", audience, ReasonAtespace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := fakes.ActorClaims(issuer, audience, tc.space, "session", now)
+			claims[tc.field] = tc.value
+			verify(t, old.Sign(t, claims), tc.want)
+		})
+	}
+	verify(t, b64("{")+".e30.AA", ReasonMalformed)
+	verify(t, b64(`{"alg":"ES384","kid":"old"}`)+".e30.%", ReasonMalformed)
+
+	claims := fakes.ActorClaims(issuer, audience, "team", "session", now)
+	published = next
+	token := next.Sign(t, claims)
+	c.advance(time.Minute - time.Nanosecond)
+	verify(t, token, ReasonUnknownKey)
+	if fetches != 1 {
+		t.Fatalf("before refetch boundary: %d JWKS requests, want 1", fetches)
+	}
+	c.advance(time.Nanosecond)
+	verify(t, token, "")
+	verify(t, old.Sign(t, claims), ReasonUnknownKey)
+	if fetches != 2 {
+		t.Fatalf("after rotation: %d JWKS requests, want 2", fetches)
 	}
 }
