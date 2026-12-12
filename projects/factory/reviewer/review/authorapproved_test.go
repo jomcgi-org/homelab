@@ -95,6 +95,7 @@ func TestAuthorApprovedPassSurvivesIssueReconciliation(t *testing.T) {
 func TestAuthorApprovedUngatedPassRechecksActivity(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.Bindings[0].AuthorApproved = true
+	h.cfg.Bindings[0].ItsaplanProject = "HOME"
 	pr := authoredPR()
 	pr.Files[0].Path = "docs/example.md"
 	h.gh.addPR(pr)
@@ -110,5 +111,11 @@ func TestAuthorApprovedUngatedPassRechecksActivity(t *testing.T) {
 	c := h.gh.check(shaA)
 	if c.Conclusion != ConclusionFailure || c.Title != "Waiting for verified authorship" {
 		t.Fatalf("unexpected verdict after activity read failed: %s, %s", c.Conclusion, c.Title)
+	}
+	h.gh.failWith("GET /repos/"+testRepo+"/activity", 0)
+	e.Tick(ctx)
+	c = h.gh.check(shaA)
+	if c.Conclusion != ConclusionSuccess || c.Title != authorApprovedTitle {
+		t.Fatalf("unexpected verdict after activity recovered: %s, %s", c.Conclusion, c.Title)
 	}
 }
