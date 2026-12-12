@@ -736,3 +736,66 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestParseBindingIdentityCollisions(t *testing.T) {
+	_, binding, ok := strings.Cut(sample, "bindings:\n")
+	if !ok {
+		t.Fatal("sample has no bindings")
+	}
+	for _, tc := range []struct {
+		name, owner, project, wantError string
+	}{
+		{"second", "another-owner", "OTHER", ""},
+		{"homelab", "another-owner", "OTHER", "duplicate binding name or repository"},
+		{"second", "jomcgi-org", "OTHER", "duplicate binding name or repository"},
+		{"second", "another-owner", "HL", "project HL has two bindings"},
+	} {
+		t.Run(tc.name+"/"+tc.owner+"/"+tc.project, func(t *testing.T) {
+			second := strings.NewReplacer("name: homelab", "name: "+tc.name, "owner: jomcgi-org", "owner: "+tc.owner, "itsaplanProject: HL", "itsaplanProject: "+tc.project).Replace(binding)
+			cfg, err := Parse([]byte(sample + second))
+			if tc.wantError == "" {
+				if err != nil || len(cfg.Bindings) != 2 {
+					t.Fatalf("expected both bindings, got %v, %v", cfg, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) || cfg != nil {
+				t.Fatalf("Parse returned %v, %v; want nil and %q", cfg, err, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestParseNestedCheckFields(t *testing.T) {
+	for _, tc := range []struct{ field, wantError string }{
+		{"requiredChecks: [{name: ci, appId: 1, appID: 2}]", `unknown field "appID"`},
+		{"reviewerCheck: {name: review, <<: {appID: 2}}", `unknown field "appID"`},
+		{"reviewerCheck: {name: review, appId: 1, statusCreator: bot}", "exactly one"},
+		{"requiredChecks: [{appId: 1}]", "needs a name"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			cfg, err := Parse([]byte(sample + "    " + tc.field + "\n"))
+			if cfg != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("Parse returned %v, %v; want nil and %q", cfg, err, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestParseEngineeringRetryBounds(t *testing.T) {
+	for _, n := range []int64{-1, 0, 2147483647, 2147483648} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			cfg, err := Parse([]byte(sample + fmt.Sprintf("    maxEngineeringRetries: %d\n", n)))
+			if n < 0 || n > 2147483647 {
+				if err == nil || cfg != nil {
+					t.Fatalf("accepted out-of-range retry limit %d", n)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Bindings[0].MaxEngineeringRetries; got == nil || int64(*got) != n {
+				t.Errorf("retry limit did not retain %d", n)
+			}
+		})
+	}
+}
