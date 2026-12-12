@@ -6748,12 +6748,25 @@ func TestFirstCheckSummaryRecordsOverflow(t *testing.T) {
 	v.gh.check("sha-1", "test", 100, "failure")
 	v.gh.summarize("sha-1", "test", summary.String())
 	v.poll()
-	var recorded string
-	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE source = 'test' AND disposition = $1", store.EventActed).Scan(&recorded); err != nil {
-		t.Fatal(err)
+	if len(v.rounds()) != 1 || strings.Count(v.lastSendText(), "commit "+earlier) != 1 {
+		t.Fatal("first round must deliver the overflow finding once")
 	}
-	if !strings.Contains(recorded, "commit-"+failureKey("commit "+earlier, "private IPv4 address")) || strings.Count(v.lastSendText(), "commit "+earlier) != 1 {
-		t.Fatal("first round must deliver and record the overflow finding together")
+
+	head := strings.Repeat("b", 40)
+	v.gh.push("factory/HL-7", head, "fix: revise tip message")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	base := strings.Repeat("a", 40)
+	v.gh.ancestry[[2]string{earlier, head}] = &github.Comparison{BaseSHA: earlier, AheadBy: 1}
+	v.gh.ancestry[[2]string{earlier, base}] = &github.Comparison{BaseSHA: earlier, BehindBy: 1}
+	v.gh.check(head, "test", 100, "failure")
+	v.gh.summarize(head, "test", "error: 'commit "+earlier+"': private IPv4 address")
+	v.poll()
+	events := v.events()
+	last := events[len(events)-1]
+	if len(v.rounds()) != 1 || last.CommitSHA != head || last.Disposition != store.EventNoProgress {
+		t.Fatal("message-only push redelivered the overflow finding or left it pending")
 	}
 }
 
