@@ -2285,3 +2285,58 @@ func TestCancelRequestBeforeTaskID(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+func TestServeFinalFrameAtEOF(t *testing.T) {
+	const request = `{"jsonrpc":"2.0","method":"authenticate","id":"last"}`
+	type response struct {
+		id   string
+		code int
+	}
+	success := response{id: `"last"`}
+	parseError := response{id: "null", code: ErrCodeParseError}
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  []response
+	}{
+		{"empty stream", "", nil},
+		{"blank frames and trailing whitespace", "\r\n\t\n ", nil},
+		{"complete request without newline", request, []response{success}},
+		{"truncated request without newline", `{"id":1,"method":`, []response{parseError}},
+		{"two objects on one line then final request", request + request + "\r\n" + request, []response{parseError, success}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			server, err := NewServer(ServerConfig{Bridge: newMockBridge(), In: strings.NewReader(tc.input), Out: &out})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := server.Serve(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				line, err := out.ReadBytes('\n')
+				if err != nil {
+					t.Fatalf("reading response for %s: %v", want.id, err)
+				}
+				var got rawEnvelope
+				if err := json.Unmarshal(line, &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.JSONRPC != JSONRPCVersion || string(got.ID) != want.id {
+					t.Fatalf("want JSON-RPC response for %s, got %s", want.id, line)
+				}
+				if want.code == 0 {
+					if got.Error != nil || string(got.Result) != "{}" {
+						t.Fatalf("want successful authentication, got %s", line)
+					}
+				} else if got.Error == nil || got.Error.Code != want.code || got.Result != nil {
+					t.Fatalf("want RPC error %d, got %s", want.code, line)
+				}
+			}
+			if out.Len() != 0 {
+				t.Fatalf("unexpected trailing output: %q", out.Bytes())
+			}
+		})
+	}
+}
