@@ -670,3 +670,31 @@ func TestCheckSuggestsWalkName(t *testing.T) {
 		t.Fatal(item)
 	}
 }
+
+func TestToolErrorContent(t *testing.T) {
+	h := handler()
+	h.svc = fixture.Service(false)
+	const retry = "Forecast data is still loading; retry in a minute."
+	for _, tc := range []struct {
+		name, tool, args, message string
+	}{
+		{"nested unknown field", "check", `{"items":[{"walk_nam":"Nevis"}]}`, `bad arguments: unknown field "walk_nam"`},
+		{"non-string instant", "aurora", `{"lat":57,"lon":-4,"at":42}`, "bad arguments: cannot unmarshal number into Go value of type string"},
+		{"below minimum limit", "plan", `{"lat":57,"lon":-4,"limit":0}`, "Invalid limit: between 1 and 5"},
+		{"above maximum limit", "plan", `{"lat":57,"lon":-4,"limit":6}`, "Invalid limit: between 1 and 5"},
+		{"unloaded sky at minimum limit", "plan", `{"lat":57,"lon":-4,"activities":["stargaze"],"limit":1}`, retry},
+		{"unloaded walks at maximum limit", "plan", `{"lat":57,"lon":-4,"activities":["walk"],"limit":5}`, retry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := callTool(t, h, tc.tool, tc.args).Result
+			content, ok := result["content"].([]any)
+			if result["isError"] != true || !ok || len(content) != 1 {
+				t.Fatalf("unexpected error result: %v", result)
+			}
+			item, ok := content[0].(map[string]any)
+			if !ok || item["type"] != "text" || item["text"] != tc.message {
+				t.Errorf("content = %v, want text %q", content, tc.message)
+			}
+		})
+	}
+}
