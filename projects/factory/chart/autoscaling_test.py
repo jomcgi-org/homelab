@@ -33,6 +33,7 @@ def _without_autoscaling() -> Path:
     deploy values enable. The one test of the deploy values themselves renders
     them as they are."""
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    values["repositories"][0].pop("drainPools", None)
     # Scale-to-zero scenarios use the chart's single control arm.
     binding = values["connector"]["bindings"]["homelab"]
     binding.pop("arms", None)
@@ -49,7 +50,7 @@ _BASE_VALUES = _without_autoscaling()
 
 
 def _render(
-    sets: list[str] | None = None, defaults: bool = True
+    sets: list[str] | None = None, defaults: bool = True, single_pool: bool = False
 ) -> list[dict[str, Any]]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
@@ -61,6 +62,8 @@ def _render(
         "--values",
         str(_BASE_VALUES if defaults else _DEPLOY_VALUES),
     ]
+    if single_pool:
+        argv += ["--set-json", "repositories[0].drainPools=[]"]
     for s in sets or []:
         argv += ["--set", s]
     return render_chart(argv)
@@ -384,7 +387,11 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
     assert _render(defaults=False) == _render(
         ["repositories[0].pool=homelab-codex"], defaults=False
     )
-    docs = _render(["repositories[0].pool=factory-agents"], defaults=False)
+    docs = _render(
+        ["repositories[0].pool=factory-agents"],
+        defaults=False,
+        single_pool=True,
+    )
     ns, name = _CODER[0], "factory-agents"
     pool = _one(docs, "WorkerPool", ns, name)
     assert pool["metadata"]["labels"]["kagent.dev/worker-pool-name"] == name
@@ -416,14 +423,16 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
 def test_deploy_values_keep_a_coder_ready_for_arm_sends():
     docs = _render(defaults=False)
     hpas = {h["metadata"]["name"]: h for h in _hpas(docs)}
-    assert set(hpas) == {_CODER[1], _REVIEW[1]}
+    assert set(hpas) == {_CODER[1], "factory-agents", _REVIEW[1]}
     hpa = hpas[_CODER[1]]
     assert hpa["spec"]["minReplicas"] == 1
     assert hpa["spec"]["maxReplicas"] == 32
     assert _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"] == 16
-    assert _reaper_pools(docs) == (
-        f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
-    )
+    assert set(_reaper_pools(docs).split(",")) == {
+        f"{_CODER[0]}/{_CODER[1]}=2",
+        f"{_CODER[0]}/factory-agents=2",
+        f"{_REVIEW[0]}/{_REVIEW[1]}=2",
+    }
     cm = _one(docs, "ConfigMap", "factory", "factory-connector")
     wait = yaml.safe_load(cm["data"]["config.yaml"])["intervals"]["workerWait"]
     assert wait == "5m"
@@ -434,7 +443,7 @@ def test_deploy_values_keep_a_coder_ready_for_arm_sends():
 
 def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
     # The reviewer pool holds its concurrency (12) at least and never more than
-    # its 14 workers. Only it is "unbound": the connector
+    # its 14 workers. The staged pool and reviewer are unbound. The connector
     # publishes the coder pool's pending series, and a second 0 from the reaper
     # would hide a failed connector read.
     docs = _render(defaults=False)
@@ -442,7 +451,10 @@ def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
     pool = _one(docs, "WorkerPool", *_REVIEW)
     assert hpa["minReplicas"] == 12
     assert hpa["maxReplicas"] == 14 == pool["spec"]["replicas"]
-    assert _reaper_unbound(docs) == f"{_REVIEW[0]}/{_REVIEW[1]}"
+    assert set(_reaper_unbound(docs).split(",")) == {
+        f"{_REVIEW[0]}/{_REVIEW[1]}",
+        f"{_CODER[0]}/factory-agents",
+    }
     # The reaper may patch pods (the deletion cost) in the review namespace.
     assert _reaper_verbs(docs, _REVIEW[0]) == [
         "get",
@@ -570,7 +582,7 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
             for d in docs
         }
 
-    baseline = objects(_render(defaults=False))
+    baseline = objects(_render(defaults=False, single_pool=True))
     previous = baseline
 
     def original_pool_yaml(argv):
@@ -602,7 +614,9 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
         "-f",
         str(_DEPLOY_VALUES),
     ]
-    original = original_pool_yaml(command)
+    original = original_pool_yaml(
+        [*command, "--set-json", "repositories[0].drainPools=[]"]
+    )
     assert ("Harness", "codex") in original
     for active, draining in ((old, new), (new, old), (old, new)):
         # Helm replaces arrays on --set. Load the whole repository binding.
