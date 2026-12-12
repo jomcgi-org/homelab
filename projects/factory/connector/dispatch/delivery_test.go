@@ -4864,23 +4864,6 @@ func TestCIContentScanNamesOnlyThisPRsFiles(t *testing.T) {
 	}
 }
 
-func TestCILogReadFailureStillStartsTheRound(t *testing.T) {
-	ci := &fakeCILogs{err: &buildbuddy.Error{Class: "status_401", Err: errors.New("unauthorized")}}
-	v := ciEnv(t, ci)
-	v.failStatus("sha-1", ciPrefix+invocation)
-	v.poll()
-	if n := len(v.rounds()); n != 1 {
-		t.Fatalf("rounds = %d, want the round despite the failed read", n)
-	}
-	if text := v.lastSendText(); !strings.Contains(text, "could not read which targets failed in invocation "+
-		invocation+" (status_401)") || strings.Contains(text, "unauthorized") {
-		t.Fatalf("round prompt = %s, want the failure by class only", text)
-	}
-	if text := v.lastSendText(); !strings.Contains(text, "If your tools include ci_log, call it with invocation "+invocation) {
-		t.Fatalf("round prompt = %s, want the ci_log hint", text)
-	}
-}
-
 func TestCIStatusOutsideTheConfiguredPrefixIsNotRead(t *testing.T) {
 	ci := &fakeCILogs{failures: &buildbuddy.Failures{Targets: []string{"//x:y"}}}
 	v := ciEnv(t, ci)
@@ -4918,9 +4901,8 @@ func TestCIMissingMainBaseFailsClosed(t *testing.T) {
 	v.gh.byNumber(1).pr.BaseRef = "attacker-branch"
 	v.failStatus("sha-1", ciPrefix+invocation)
 	v.poll()
-	text := v.lastSendText()
-	if !strings.Contains(text, "base_read") || strings.Contains(text, "Target:") || len(v.gh.baseReads) != 0 {
-		t.Fatalf("prompt: %s; reads %q", text, v.gh.baseReads)
+	if len(v.rounds()) != 0 || len(v.events()) != 0 || len(v.gh.baseReads) != 0 {
+		t.Fatal("missing trusted base must leave the event pending without reading the tree")
 	}
 }
 
@@ -6734,39 +6716,60 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	}
 }
 
-func TestFirstCheckSummaryRecordsOverflow(t *testing.T) {
-	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
-	v.gh.byNumber(1).tree = "same-tree"
-	v.gh.ancestry = make(map[[2]string]*github.Comparison)
-	var summary strings.Builder
-	var earlier string
-	for i := 0; i <= buildbuddy.MaxContent; i++ {
-		earlier = fmt.Sprintf("%040x", i+1)
-		v.gh.ancestry[[2]string{earlier, "sha-1"}] = &github.Comparison{BaseSHA: earlier, AheadBy: 1}
-		fmt.Fprintf(&summary, "error: 'commit %s': private IPv4 address\n", earlier)
-	}
-	v.gh.check("sha-1", "test", 100, "failure")
-	v.gh.summarize("sha-1", "test", summary.String())
-	v.poll()
-	if len(v.rounds()) != 1 || strings.Count(v.lastSendText(), "commit "+earlier) != 1 {
-		t.Fatal("first round must deliver the overflow finding once")
-	}
+func TestFirstCIFailureRecordsOverflow(t *testing.T) {
+	for _, source := range []string{"check", "status"} {
+		t.Run(source, func(t *testing.T) {
+			logs := &fakeCILogs{}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.gh.ancestry = make(map[[2]string]*github.Comparison)
+			var summary strings.Builder
+			var earlier string
+			for i := 0; i <= buildbuddy.MaxContent; i++ {
+				earlier = fmt.Sprintf("%040x", i+1)
+				v.gh.ancestry[[2]string{earlier, "sha-1"}] = &github.Comparison{BaseSHA: earlier, AheadBy: 1}
+				fmt.Fprintf(&summary, "error: 'commit %s': private IPv4 address\n", earlier)
+			}
+			if source == "check" {
+				v.gh.check("sha-1", "test", 100, "failure")
+				v.gh.summarize("sha-1", "test", summary.String())
+			} else {
+				v.failStatus("sha-1", ciPrefix+invocation)
+				logs.err = errors.New("temporary log failure")
+				v.poll()
+				if len(v.events()) != 0 || len(v.rounds()) != 0 {
+					t.Fatal("failed first read consumed status")
+				}
+				logs.err = nil
+				logs.failures = &buildbuddy.Failures{UnreadPages: true, Truncated: true}
+				v.poll()
+				if len(v.events()) != 0 || len(v.rounds()) != 0 {
+					t.Fatal("unread first log pages consumed status")
+				}
+				logs.log = summary.String()
+			}
+			v.poll()
+			if len(v.rounds()) != 1 || strings.Count(v.lastSendText(), "commit "+earlier) != 1 {
+				t.Fatal("first round must deliver the overflow finding once")
+			}
 
-	head := strings.Repeat("b", 40)
-	v.gh.push("factory/HL-7", head, "fix: revise tip message")
-	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
-	v.clk.Advance(5 * time.Second)
-	v.tick(v.e)
-	base := strings.Repeat("a", 40)
-	v.gh.ancestry[[2]string{earlier, head}] = &github.Comparison{BaseSHA: earlier, AheadBy: 1}
-	v.gh.ancestry[[2]string{earlier, base}] = &github.Comparison{BaseSHA: earlier, BehindBy: 1}
-	v.gh.check(head, "test", 100, "failure")
-	v.gh.summarize(head, "test", "error: 'commit "+earlier+"': private IPv4 address")
-	v.poll()
-	events := v.events()
-	last := events[len(events)-1]
-	if len(v.rounds()) != 1 || last.CommitSHA != head || last.Disposition != store.EventNoProgress {
-		t.Fatal("message-only push redelivered the overflow finding or left it pending")
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise tip message")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			base := strings.Repeat("a", 40)
+			v.gh.ancestry[[2]string{earlier, head}] = &github.Comparison{BaseSHA: earlier, AheadBy: 1}
+			v.gh.ancestry[[2]string{earlier, base}] = &github.Comparison{BaseSHA: earlier, BehindBy: 1}
+			v.gh.check(head, "test", 100, "failure")
+			v.gh.summarize(head, "test", "error: 'commit "+earlier+"': private IPv4 address")
+			v.poll()
+			events := v.events()
+			last := events[len(events)-1]
+			if len(v.rounds()) != 1 || last.CommitSHA != head || last.Disposition != store.EventNoProgress {
+				t.Fatal("message-only push redelivered the overflow finding or left it pending")
+			}
+		})
 	}
 }
 

@@ -1960,18 +1960,19 @@ func (e *Engine) previewPassed(ctx context.Context, repo, sha string, prID int64
 	return found, nil
 }
 
-// sameTreeCIDisposition leaves an unreadable repeated failure pending. For a
+// sameTreeCIDisposition leaves an unreadable CI failure pending. For a
 // repeated tree only unseen commit findings in the current PR justify a round.
 func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate, rangeSHAs map[string]bool) (string, error) {
 	repeated, err := e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
-	if err != nil || (!repeated && !c.commitScan.incomplete) {
+	repeated = repeated && d.HeadTree != ""
+	if err != nil || (!repeated && !c.commitScan.incomplete && c.ciURL == "") {
 		return store.EventActed, err
 	}
 	keys, err := e.st.DeliveredCommitKeys(ctx, pr.ID, d.HeadTree)
 	if err != nil {
 		return "", err
 	}
-	filter := buildbuddy.ScanFilter{Scope: fmt.Sprintf("%d/%s/%s/%s", pr.ID, d.HeadTree, d.HeadSHA, d.BaseSHA), Delivered: func(f buildbuddy.ContentFinding) bool { return keys["commit-"+failureKey(f.Path, f.Rule)] }}
+	filter := buildbuddy.ScanFilter{Scope: fmt.Sprintf("%d/%s/%s/%s", pr.ID, d.HeadTree, d.HeadSHA, d.BaseSHA), Delivered: func(f buildbuddy.ContentFinding) bool { return repeated && keys["commit-"+failureKey(f.Path, f.Rule)] }}
 	var rangeErr error
 	filter.OverflowRange = func() (map[string]bool, error) {
 		commits, err := e.gh.ComparisonCommits(ctx, b.repo(), d.BaseSHA, d.HeadSHA, func(page int) error {
@@ -2002,11 +2003,6 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 			}
 		}
 	}
-	// The first failure still starts a round for ordinary CI evidence. Resolve
-	// summary overflow first so every finding printed has a delivery key.
-	if !repeated {
-		return store.EventActed, nil
-	}
 	if err := e.readCandidateCI(ctx, b, pr, d, c, filter); err != nil {
 		return "", err
 	}
@@ -2015,6 +2011,9 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 	}
 	if c.commitScan.unavailable || c.commitScan.incomplete {
 		return "", nil
+	}
+	if !repeated {
+		return store.EventActed, nil
 	}
 	var fresh []buildbuddy.ContentFinding
 	for _, finding := range c.commitScan.findings {
@@ -2085,7 +2084,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
 			var disposition string
-			if c.ci && !done && !selected[key] && d.HeadTree != "" {
+			if c.ci && !done && !selected[key] {
 				disposition, err = e.sameTreeCIDisposition(ctx, wi, b, pr, d, c, rangeSHAs)
 				if err != nil {
 					return false, err
