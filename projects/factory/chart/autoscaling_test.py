@@ -419,7 +419,7 @@ def test_deploy_values_keep_a_coder_ready_for_arm_sends():
     assert set(hpas) == {_CODER[1], _REVIEW[1]}
     hpa = hpas[_CODER[1]]
     assert hpa["spec"]["minReplicas"] == 1
-    assert hpa["spec"]["maxReplicas"] == 32
+    assert hpa["spec"]["maxReplicas"] == 62
     assert _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"] == 16
     assert _reaper_pools(docs) == (
         f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
@@ -433,15 +433,15 @@ def test_deploy_values_keep_a_coder_ready_for_arm_sends():
 
 
 def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
-    # The reviewer pool holds its concurrency (12) at least and never more than
-    # its 14 workers. Only it is "unbound": the connector
+    # The reviewer pool holds its concurrency (20) at least and never more than
+    # its 22 workers. Only it is "unbound": the connector
     # publishes the coder pool's pending series, and a second 0 from the reaper
     # would hide a failed connector read.
     docs = _render(defaults=False)
     hpa = _one(docs, "HorizontalPodAutoscaler", *_REVIEW)["spec"]
     pool = _one(docs, "WorkerPool", *_REVIEW)
-    assert hpa["minReplicas"] == 12
-    assert hpa["maxReplicas"] == 14 == pool["spec"]["replicas"]
+    assert hpa["minReplicas"] == 20
+    assert hpa["maxReplicas"] == 22 == pool["spec"]["replicas"]
     assert _reaper_unbound(docs) == f"{_REVIEW[0]}/{_REVIEW[1]}"
     # The reaper may patch pods (the deletion cost) in the review namespace.
     assert _reaper_verbs(docs, _REVIEW[0]) == [
