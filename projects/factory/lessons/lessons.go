@@ -17,6 +17,7 @@ package lessons
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -72,7 +73,7 @@ func Split(answer string) (string, Field) {
 	dec := json.NewDecoder(bytes.NewReader([]byte(trimmed[start:])))
 	dec.DisallowUnknownFields()
 	var l line
-	if dec.Decode(&l) != nil || dec.More() || (l.Lesson == "" && len(l.Lessons) == 0) {
+	if dec.Decode(&l) != nil || dec.Decode(new(any)) != io.EOF || (l.Lesson == "" && len(l.Lessons) == 0) {
 		return answer, Field{}
 	}
 	all := l.Lessons

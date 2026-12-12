@@ -83,3 +83,58 @@ func TestToolRetainTagsEachLesson(t *testing.T) {
 		t.Fatal("empty field made a body")
 	}
 }
+
+func TestSplitFinalLine(t *testing.T) {
+	const lesson = `{"head":"` + head + `","lesson":" kept "}`
+	for _, tc := range []struct {
+		name   string
+		answer string
+		valid  bool
+	}{
+		{"final line with whitespace", "  result\r\n" + lesson + "\r\n ", true},
+		{"followed by prose", lesson + "\nresult", false},
+		{"truncated object", "result\n" + lesson[:len(lesson)-1], false},
+		{"second JSON value", "result\n" + lesson + " {}", false},
+		{"stray closing bracket", "result\n" + lesson + "]", false},
+		{"unknown nested field", "result\n" + `{"lessons":[{"kind":"code","extra":true}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rest, f := Split(tc.answer)
+			if tc.valid {
+				if rest != "result" || f.Head != head || f.CodeText() != "kept" {
+					t.Fatalf("rest %q, field %+v", rest, f)
+				}
+			} else if rest != tc.answer || f.Head != "" || len(f.Lessons) != 0 {
+				t.Fatalf("malformed or non-final line was consumed: rest %q, field %+v", rest, f)
+			}
+		})
+	}
+}
+
+func TestSplitLessonByteLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		kind        string
+		tool        string
+		size        int
+		wantCount   int
+		wantInvalid int
+	}{
+		{"code at limit", Code, "", MaxCodeBytes, 1, 0},
+		{"code over limit", Code, "", MaxCodeBytes + 1, 0, 0},
+		{"tool at limit", ToolUsage, "git", MaxToolBytes, 1, 0},
+		{"tool over limit", ToolUsage, "git", MaxToolBytes + 1, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat("é", tc.size/2) + strings.Repeat("x", tc.size%2)
+			input, err := json.Marshal(line{Head: head, Lessons: []Lesson{{Kind: tc.kind, Tool: tc.tool, Text: " " + body + " "}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rest, f := Split(string(input))
+			if rest != "" || len(f.Lessons) != tc.wantCount || f.InvalidToolLessons != tc.wantInvalid {
+				t.Fatalf("rest length %d, kept %d, invalid %d", len(rest), len(f.Lessons), f.InvalidToolLessons)
+			}
+		})
+	}
+}
