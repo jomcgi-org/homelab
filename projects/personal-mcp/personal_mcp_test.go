@@ -575,3 +575,57 @@ func TestOutputCappedAt48KiB(t *testing.T) {
 		t.Errorf("truncated output is not valid UTF-8")
 	}
 }
+
+type statesTransport func(*http.Request) (*http.Response, error)
+
+func (f statesTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestHomeStateLimitBoundary(t *testing.T) {
+	transport := statesTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || req.URL.RequestURI() != "/api/states" {
+			t.Fatalf("unexpected backend request %s %s", req.Method, req.URL.RequestURI())
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[{"entity_id":"sensor.b"},{"entity_id":"sensor.a"}]`))}, nil
+	})
+	reader := &Reader{BaseURL: "http://ha.invalid", Token: "fixture", Client: &http.Client{Transport: transport}}
+	for _, limit := range []int{1, 2} {
+		got, err := reader.HomeState(context.Background(), HomeStateArgs{Limit: limit})
+		if err != nil || got.TotalMatched != 2 || got.Returned != limit || len(got.Entities) != limit || got.Truncated != (limit == 1) || got.Entities[0].EntityID != "sensor.a" {
+			t.Fatalf("limit %d: got %+v, err %v", limit, got, err)
+		}
+	}
+}
+
+func TestRenderUnicodeBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		limit     int
+		want      string
+		truncated bool
+	}{
+		{2, `"`, true},
+		{3, `"é`, true},
+		{4, `"é"`, false},
+	} {
+		h := Handler{Reader: &Reader{MaxResponse: tc.limit}}
+		got, structured := h.render("é")
+		prefix, _, truncated := strings.Cut(got, "\n[truncated at ")
+		if prefix != tc.want || truncated != tc.truncated || (structured == nil) != tc.truncated {
+			t.Errorf("limit %d: text %q, structured %v", tc.limit, got, structured)
+		}
+	}
+}
+
+func TestRejectedToolArguments(t *testing.T) {
+	h := &Handler{Reader: &Reader{}, Verifier: stubVerifier{}, Log: testLogger()}
+	for _, tc := range []struct{ args, want string }{
+		{`{"sql":"SELECT 1"}`, "unknown field"},
+		{`{"limit":[]}`, "limit"},
+		{`{"password=fixturesecret":1}`, Redacted},
+	} {
+		rec := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"home_state","arguments":`+tc.args+`}}`, nil)
+		msg, failed := decodeToolCall(t, rec)
+		if !failed || !strings.Contains(msg, tc.want) || strings.Contains(msg, "fixturesecret") {
+			t.Errorf("unexpected tool response %q, isError %v", msg, failed)
+		}
+	}
+}

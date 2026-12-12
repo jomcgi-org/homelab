@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 )
@@ -222,7 +223,7 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	switch {
 	case errors.As(err, &pe):
 		h.logger().Info("tool refused", "tool", p.Name, "actor", id.Subject, "param", pe.Param)
-		return toolError("Invalid " + pe.Error())
+		return toolError(Redact("Invalid " + pe.Error()))
 	case errors.As(err, &ae):
 		h.logger().Info("api refused", "tool", p.Name, "actor", id.Subject, "status", ae.Status)
 		return toolError(Redact(ae.Error()))
@@ -267,10 +268,7 @@ func (h *Handler) render(out any) (string, any) {
 	}
 	cut := b[:limit]
 	// Never end inside a multi-byte UTF-8 sequence.
-	for len(cut) > 0 && cut[len(cut)-1]&0xC0 == 0x80 {
-		cut = cut[:len(cut)-1]
-	}
-	if len(cut) > 0 && cut[len(cut)-1] >= 0xC0 {
+	for !utf8.RuneStart(b[len(cut)]) {
 		cut = cut[:len(cut)-1]
 	}
 	return string(cut) + fmt.Sprintf("\n[truncated at %d bytes: narrow the filter or limit]", limit), nil
