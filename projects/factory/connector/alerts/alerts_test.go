@@ -459,3 +459,61 @@ func TestPrometheusReadsFiringAndHistory(t *testing.T) {
 		t.Fatalf("history = %s, want 77h", got)
 	}
 }
+
+func TestFilingThreshold(t *testing.T) {
+	const threshold = 24 * time.Hour
+	for _, tc := range []struct {
+		name    string
+		history time.Duration
+		active  time.Duration
+		creates int
+	}{
+		{"overlapping durations just below threshold", threshold - time.Nanosecond, threshold - time.Nanosecond, 0},
+		{"history reaches threshold", threshold, time.Minute, 1},
+		{"continuous firing reaches threshold", time.Minute, threshold, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, src, plan, c, _ := setup(t)
+			s.MinFiring = threshold
+			a := disk
+			a.ActiveAt = c.t.Add(-tc.active)
+			src.firing = []Alert{a}
+			src.history[Key(a.Labels)] = tc.history
+			runPass(t, s)
+			if plan.creates != tc.creates {
+				t.Errorf("creates = %d, want %d", plan.creates, tc.creates)
+			}
+		})
+	}
+}
+
+func TestAdoptionRequiresProjectAndMarker(t *testing.T) {
+	marker := Marker(Fingerprint(Key(disk.Labels)))
+	for _, tc := range []struct {
+		name        string
+		projectID   int64
+		description string
+		adopt       bool
+	}{
+		{"exact marker in project", 1, "<!-- " + marker + " -->", true},
+		{"exact marker in another project", 2, "<!-- " + marker + " -->", false},
+		{"marker in prose", 1, marker, false},
+		{"longer marker", 1, "<!-- " + marker + "0 -->", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, src, plan, _, db := setup(t)
+			const candidateID = 42
+			plan.issues[candidateID] = &itsaplan.Issue{ID: candidateID, ProjectID: tc.projectID, Identifier: "TEST-42", Description: tc.description}
+			src.firing = []Alert{disk}
+			src.history[Key(disk.Labels)] = s.MinFiring
+			runPass(t, s)
+			var linked int64
+			if err := db.QueryRow("SELECT issue_id FROM alert_ticket").Scan(&linked); err != nil {
+				t.Fatal(err)
+			}
+			if (linked == candidateID) != tc.adopt {
+				t.Errorf("linked issue = %d, want adoption of %d = %t", linked, candidateID, tc.adopt)
+			}
+		})
+	}
+}
