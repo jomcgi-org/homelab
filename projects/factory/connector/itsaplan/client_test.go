@@ -699,3 +699,36 @@ func TestCommentAdmissionDeadlineIsBeforeSend(t *testing.T) {
 		t.Fatalf("retry error %v, request path %q", err, got.path)
 	}
 }
+
+func TestBackoffGrowthAndReset(t *testing.T) {
+	w := &keyWindow{turn: make(chan struct{}, 1)}
+	for i, want := range []time.Duration{2, 4, 8, 16, 32, 60, 60} {
+		w.turn <- struct{}{}
+		w.finish(http.StatusServiceUnavailable, false)
+		if w.delay != want*time.Second {
+			t.Fatalf("failure %d: delay = %v, want %v", i+1, w.delay, want*time.Second)
+		}
+	}
+	w.turn <- struct{}{}
+	w.finish(http.StatusOK, false)
+	if w.failed || w.delay != 0 {
+		t.Fatalf("after recovery: failed = %t, delay = %v", w.failed, w.delay)
+	}
+	w.turn <- struct{}{}
+	w.finish(http.StatusTooManyRequests, false)
+	if w.delay != 2*time.Second {
+		t.Errorf("first failure after recovery: delay = %v", w.delay)
+	}
+}
+
+func TestMalformedConflictBodies(t *testing.T) {
+	for _, body := range []string{"", `{"code":"wip_limit_exceeded"`, `{"code":["wip_limit_exceeded"]}`, `{"error":{"code":"wip_limit_exceeded"}}`} {
+		t.Run(body, func(t *testing.T) {
+			c := server(t, http.StatusConflict, body, &seen{})
+			_, err := c.Claim(context.Background(), "coder")
+			if !errors.Is(err, ErrConflict) || errors.Is(err, ErrWIPLimit) || IsUnavailable(err) {
+				t.Fatalf("conflict classification for %q: %v", body, err)
+			}
+		})
+	}
+}

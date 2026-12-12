@@ -19,6 +19,11 @@ func TestParseBoundaries(t *testing.T) {
 		name, description string
 		want              []string
 	}{
+		{"zero padded ordinal", "Done when\n01. first", nil},
+		{"checkbox without content", "Done when\n- first\n- [ ]", nil},
+		{"tab after marker", "Done when\n-\tfirst", nil},
+		{"three space heading indent", "   Done when\n- [X] ready", []string{"ready"}},
+		{"four space heading indent", "    Done when\n- [X] ready", nil},
 		{"different bullets", "Done when\n+ first\n* second", nil},
 		{"different ordered delimiters", "Done when\n1) first\n2. second", nil},
 		{"bullet then number", "Done when\n- first\n2. second", nil},
