@@ -8,10 +8,17 @@ kind: Kustomization
 resources:
   - network-policy.yaml
   - legacy-job.yaml
+  - v3-job.yaml
   - job.yaml
 
 configMapGenerator:
   - name: code-runner-provision-v2
+    namespace: ate-system
+    files:
+      - provision.py=v3-provision.py
+      - template.yaml=v3-template.yaml
+      - template.json=v3-template.json
+  - name: code-runner-provision-v4
     namespace: ate-system
     files:
       - provision.py=provision.py

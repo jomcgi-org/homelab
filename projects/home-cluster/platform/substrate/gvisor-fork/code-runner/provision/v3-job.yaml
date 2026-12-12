@@ -1,0 +1,109 @@
+# Provisioning of the serving code-runner atespace (HOME-922, HOME-925, HOME-927):
+#   1. atespace code-runner
+#   2. access-policy granting editor to user:system:serviceaccount:factory:factory-run
+#   3. fork ActorTemplate code-runner (template.yaml: code-runner image by digest
+#      plus read-only egress-mitm.ate.dev trustBundle volume)
+#   4. wait for a ready seed on WorkerPool/code-runner
+#
+# Runs once as ate-system/ate-client (global owner in values/substrate.yaml).
+# A Job's pod template is immutable: editing provision.py, template.yaml or
+# template.json changes the generated ConfigMap hash and requires bumping the
+# run suffix (-1 -> -2) in the same change.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: code-runner-provision-4
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    # The run's result is in its log. A failed run must not leave the substrate
+    # Application Degraded, or ArgoCDAppStuck fires on it (HOME-950).
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  suspend: false
+  backoffLimit: 0
+  # The worker wait (900 s), the seed wait (600 s) and the calls between them.
+  activeDeadlineSeconds: 2000
+  template:
+    metadata:
+      labels:
+        app: code-runner-provision
+    spec:
+      serviceAccountName: ate-client
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 30
+      # The in-cluster Kubernetes config kubectl-ate needs for the
+      # ClusterTrustBundles. The ate API takes the audience token below.
+      automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: ghcr-imagepull-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provision
+          image: python:3.14.10-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+          command: [python3, -I, /config/provision.py]
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: HOME
+              value: /tmp
+            - name: MODE
+              value: apply
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 64Mi
+            limits:
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: cli
+              mountPath: /cli
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: config
+          configMap:
+            name: code-runner-provision-v2
+        # The fork build of kubectl-ate at fork commit 92de8c14ecc2.
+        - name: cli
+          image:
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-92de8c14ecc2@sha256:9e6fb4c314596aeabc380f5c27bbe3d022f1786fcb7f1bc5c1443b83c2933316
+            pullPolicy: IfNotPresent
+        # The ate API's JWT provider accepts this audience (api-server-config.yaml).
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  expirationSeconds: 3600
+                  path: token

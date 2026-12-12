@@ -50,8 +50,8 @@ TEMPLATE_JSON_FILE = Path(os.environ.get("TEMPLATE_JSON_FILE", "/config/template
 # creates and the principal that it makes an editor, so a stray variable must
 # not move them.
 ATESPACE = "code-runner"
-TEMPLATE = "code-runner-v3"
-EXPECTED_TEMPLATE = "code-runner-v3"
+TEMPLATE = "code-runner-v4"
+EXPECTED_TEMPLATE = "code-runner-v4"
 POOL = os.environ.get("POOL", "code-runner")
 # The editor member. The API wants "user:<principal>". The principal of a
 # ServiceAccount token is system:serviceaccount:<ns>:<name>.

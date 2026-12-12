@@ -1,0 +1,77 @@
+{
+  "metadata": {
+    "atespace": "code-runner",
+    "name": "code-runner-v3"
+  },
+  "workerSelector": {
+    "matchLabels": {
+      "workload": "code-runner"
+    }
+  },
+  "containers": [
+    {
+      "name": "code-runner",
+      "image": "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:e50e0aee1ed092876ef1a6401a2f0775f1c55260f98b6ed65d7d310f7437df80",
+      "command": ["/bin/sh", "/runner/start.sh"],
+      "env": [
+        {
+          "name": "NODE_EXTRA_CA_CERTS",
+          "value": "/etc/substrate/ca/egress-mitm.crt"
+        }
+      ],
+      "volumeMounts": [
+        {
+          "name": "egress-mitm-ca",
+          "mountPath": "/etc/substrate/ca"
+        }
+      ],
+      "wakeupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 80
+        },
+        "timeoutSeconds": 20
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "egress-mitm-ca",
+      "systemInfo": {
+        "dataSources": [
+          {
+            "trustBundle": {
+              "names": ["egress-mitm.ate.dev"],
+              "path": "egress-mitm.crt"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "resources": {
+    "limits": {
+      "cpuMillicores": 1000,
+      "memoryBytes": 536870912
+    }
+  },
+  "snapshotConfig": {
+    "goldenSnapshotConfig": {
+      "mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"
+    }
+  },
+  "forkConfig": {
+    "mode": "FORK_MODE_SEED_AND_FORK",
+    "seedResources": {
+      "limits": {
+        "cpuMillicores": 1000,
+        "memoryBytes": 805306368
+      }
+    },
+    "singleUse": true,
+    "maxLifetimeSeconds": 120,
+    "pidsLimit": 256,
+    "logBytesLimit": 1048576,
+    "egress": "FORK_EGRESS_GATEWAY"
+  }
+}

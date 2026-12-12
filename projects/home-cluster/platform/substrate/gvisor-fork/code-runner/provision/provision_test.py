@@ -32,7 +32,7 @@ _CLI_IMAGE = (
 _EDITOR = "user:system:serviceaccount:factory:factory-run"
 _TEMPLATE = (_HERE / "template.yaml").read_text()
 _TEMPLATE_JSON = (_HERE / "template.json").read_text()
-_PROVISION_JOB = "code-runner-provision-4"
+_PROVISION_JOB = "code-runner-provision-5"
 
 
 def _load():
@@ -70,7 +70,7 @@ def test_template_yaml_and_json_match_and_pin_the_built_image_digest() -> None:
     (container,) = yaml_doc["containers"]
     digest = Path(os.environ["CODE_RUNNER_DIGEST"]).read_text().strip()
     assert container["image"] == f"{_CODE_RUNNER_IMAGE}@{digest}"
-    assert yaml_doc["metadata"] == {"atespace": "code-runner", "name": "code-runner-v3"}
+    assert yaml_doc["metadata"] == {"atespace": "code-runner", "name": "code-runner-v4"}
 
 
 def test_template_configures_trust_bundle_and_gateway_egress() -> None:
@@ -231,7 +231,8 @@ def test_template_checks_pass_and_catch_edits() -> None:
     ("job_name", "wave", "prefix", "cli_image"),
     [
         ("code-runner-provision-1", "2", "legacy-", _LEGACY_CLI_IMAGE),
-        (_PROVISION_JOB, "3", "", _CLI_IMAGE),
+        ("code-runner-provision-4", "3", "v3-", _CLI_IMAGE),
+        (_PROVISION_JOB, "4", "", _CLI_IMAGE),
     ],
 )
 def test_job_is_locked_down_and_uses_fork_cli(
@@ -296,7 +297,7 @@ def test_network_policies_restrict_job_to_kube_6443_and_ate_api_443() -> None:
 def test_editor_is_factory_run_service_account() -> None:
     mod = _load()
     assert mod.ATESPACE == "code-runner"
-    assert mod.TEMPLATE == "code-runner-v3"
+    assert mod.TEMPLATE == "code-runner-v4"
     assert mod.POOL == "code-runner"
     assert mod.EDITOR == _EDITOR
 
@@ -366,7 +367,7 @@ def test_apply_is_idempotent_and_refuses_template_drift(tmp_path: Path) -> None:
             body["metadata"] = {"uid": "pol-1", "version": "1"}
             state["policy"] = body
             return subprocess.CompletedProcess(cmd, 0, "created", "")
-        if cmd[:5] == ["get", "actor-template", "code-runner-v3", "-a", "code-runner"]:
+        if cmd[:5] == ["get", "actor-template", "code-runner-v4", "-a", "code-runner"]:
             if not state["template"]:
                 return subprocess.CompletedProcess(cmd, 1, "", "not found")
             return subprocess.CompletedProcess(
