@@ -36,16 +36,16 @@ Cap == /\ state = "parked" /\ retries = 1 /\ ~hold /\ CapEnabled
 
 \* On head 1 the same required check fails again. Its previous round
 \* consumed the CI retry on head 0's tree.
-ClassifyCI == /\ state \in {"same_tree", "changed_tree", "tip_failure"} /\ ~hold
+ClassifyCI == /\ state \in {"same_tree", "changed_tree", "commit_failure"} /\ ~hold
               /\ IF state = "same_tree"
                     THEN /\ state' = "no_progress" /\ UNCHANGED rounds
                     ELSE /\ rounds < 2 /\ state' = "ci_round" /\ rounds' = rounds + 1
               /\ UNCHANGED <<head, acted, retries, remaining, hold>>
 
 \* A pending same-tree scan may fail to read (stutter), find an ordinary
-\* failure, or find a message failure on the current tip.
+\* failure, or find a message failure on a verified PR commit.
 ReadTipScan == /\ state = "tip_scan" /\ ~hold
-               /\ state' \in {"tip_scan", "same_tree", "tip_failure"}
+               /\ state' \in {"tip_scan", "same_tree", "commit_failure"}
                /\ UNCHANGED <<head, acted, retries, remaining, hold, rounds>>
 
 IndependentReview == /\ state = "no_progress" /\ ~hold /\ rounds < 2

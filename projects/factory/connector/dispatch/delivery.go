@@ -1779,7 +1779,7 @@ type candidate struct {
 
 	// ciURL is a CI status's link, used only to find its invocation.
 	ciURL      string
-	tipMessage tipScanResult
+	commitScan commitScanResult
 	// goal marks the reviewer's own check holding a goal finding of the
 	// work item's issue: its round carries the goal check's reasons.
 	goal bool
@@ -1886,7 +1886,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 			trusted: trusted,
 			text: fmt.Sprintf("Check %q concluded %s (%s): %s\n\n%s", c.Name, c.Conclusion, c.URL, c.Title,
 				clip(c.Summary, maxCheckFeedback)),
-			tipMessage: tipFinding(buildbuddy.Parse(c.Summary), c.HeadSHA),
+			commitScan: scanFindings(buildbuddy.Parse(c.Summary)),
 			split:      reviewerSplit(p, c),
 			goal:       reviewerGoal(p, c, wi.IssueKey),
 		})
@@ -1963,6 +1963,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	var record, acting, sameSource []*candidate
 	rebaseRule := "merge_conflict"
 	var rebase, noProgress bool
+	var rangeSHAs map[string]bool
 	for i := range cands {
 		c := &cands[i]
 		if seen[c.ev.NodeID] {
@@ -1990,7 +1991,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
 			var repeated bool
-			if c.ci && c.tipMessage != tipFindingPresent && !done && !selected[key] && d.HeadTree != "" {
+			if c.ci && !done && !selected[key] && d.HeadTree != "" {
 				repeated, err = e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
 				if err != nil {
 					return false, err
@@ -2000,10 +2001,37 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
 					return false, err
 				}
-				if c.tipMessage == tipScanUnavailable {
+				if c.commitScan.unavailable {
 					continue // Leave this node unseen until its log can be read.
 				}
-				repeated = c.tipMessage != tipFindingPresent
+			}
+			if repeated && len(c.commitScan.findings) > 0 {
+				if rangeSHAs == nil && slices.ContainsFunc(c.commitScan.findings, func(f buildbuddy.ContentFinding) bool {
+					return f.Path != "commit "+d.HeadSHA
+				}) {
+					if err := e.guard(ctx); err != nil {
+						return false, err
+					}
+					commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, d.HeadSHA)
+					if err != nil && !errors.Is(err, github.ErrTooMany) {
+						return false, err
+					}
+					rangeSHAs = make(map[string]bool, len(commits))
+					if err == nil {
+						for _, commit := range commits {
+							rangeSHAs[commit.SHA] = true
+						}
+					}
+				}
+				c.commitScan.findings = slices.DeleteFunc(c.commitScan.findings, func(f buildbuddy.ContentFinding) bool {
+					return f.Path != "commit "+d.HeadSHA && !rangeSHAs[strings.TrimPrefix(f.Path, "commit ")]
+				})
+				if len(c.commitScan.findings) > 0 {
+					repeated, err = e.st.DeliveredCommitFindings(ctx, pr.ID, d.HeadTree, commitFindingKeys(c.commitScan.findings))
+					if err != nil {
+						return false, err
+					}
+				}
 			}
 			if repeated {
 				noProgress = true
@@ -2094,6 +2122,9 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 			}
 			if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
 				return false, err
+			}
+			if c.ci && len(c.commitScan.findings) > 0 {
+				c.ev.FailureKey += "/" + strings.Join(commitFindingKeys(c.commitScan.findings), "/")
 			}
 		}
 		kind, number := "Review", wi.ReviewRounds+1
@@ -3630,21 +3661,27 @@ type CIBase interface {
 	FileContent(ctx context.Context, repo, path, ref string) ([]byte, error)
 }
 
-type tipScanResult uint8
+type commitScanResult struct {
+	unavailable bool
+	findings    []buildbuddy.ContentFinding
+}
 
-const (
-	noTipFinding tipScanResult = iota
-	tipFindingPresent
-	tipScanUnavailable
-)
-
-func tipFinding(f *buildbuddy.Failures, sha string) tipScanResult {
+func scanFindings(f *buildbuddy.Failures) commitScanResult {
+	var result commitScanResult
 	for _, finding := range f.Content {
-		if finding.Path == "commit "+sha {
-			return tipFindingPresent
+		if scanCommit.MatchString(finding.Path) {
+			result.findings = append(result.findings, finding)
 		}
 	}
-	return noTipFinding
+	return result
+}
+
+func commitFindingKeys(findings []buildbuddy.ContentFinding) []string {
+	var keys []string
+	for _, finding := range findings {
+		keys = append(keys, "commit-"+failureKey(finding.Path, finding.Rule))
+	}
+	return keys
 }
 
 func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate) error {
@@ -3656,7 +3693,7 @@ func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.Pull
 		return err
 	}
 	c.ciURL = ""
-	c.tipMessage = tip
+	c.commitScan = tip
 	c.text += text
 	if c.ci && diagnostic != "" {
 		c.ev.FailureKey += "/" + diagnostic
@@ -3664,13 +3701,13 @@ func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.Pull
 	return nil
 }
 
-func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, string, tipScanResult, error) {
+func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, string, commitScanResult, error) {
 	if e.cfg.CILogs == nil {
-		return "", "", noTipFinding, nil
+		return "", "", commitScanResult{}, nil
 	}
 	id, ok := e.cfg.CILogs.Invocation(statusURL)
 	if !ok {
-		return "", "", noTipFinding, nil
+		return "", "", commitScanResult{}, nil
 	}
 	var fenceErr error
 	before := func(operation, resource string) error {
@@ -3690,7 +3727,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		return before("ci-log", fmt.Sprintf("%s/page/%d", id, page))
 	})
 	if fenceErr != nil {
-		return "", "", noTipFinding, fenceErr
+		return "", "", commitScanResult{}, fenceErr
 	}
 	if err == nil {
 		base, ok := e.gh.(CIBase)
@@ -3698,7 +3735,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 			err = &buildbuddy.Error{Class: "base_read", Err: errors.New("missing main base")}
 		} else {
 			if err := before("ci-base-tree", d.BaseSHA); err != nil {
-				return "", "", noTipFinding, err
+				return "", "", commitScanResult{}, err
 			}
 			var tree *github.Tree
 			tree, err = base.Tree(ctx, b.repo(), d.BaseSHA)
@@ -3713,19 +3750,19 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 				})
 			}
 			if fenceErr != nil {
-				return "", "", noTipFinding, fenceErr
+				return "", "", commitScanResult{}, fenceErr
 			}
 			if err == nil && len(f.Content) > 0 {
 				f.Content, err = e.prContent(ctx, b, pr, f.Content, before)
 				if fenceErr != nil {
-					return "", "", noTipFinding, fenceErr
+					return "", "", commitScanResult{}, fenceErr
 				}
 			}
 			if err != nil {
 				// Credential refusals use the dispatch retry path, never a false pass.
 				var he *github.HTTPError
 				if errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
-					return "", "", noTipFinding, &github.HTTPError{Status: he.Status}
+					return "", "", commitScanResult{}, &github.HTTPError{Status: he.Status}
 				}
 				err = &buildbuddy.Error{Class: "base_read", Err: err}
 			}
@@ -3736,7 +3773,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 		e.m.CILogReads.WithLabelValues(class).Inc()
 		e.log.WarnContext(ctx, "CI log read failed", "pr", pr.Number, "invocation", id, "class", class)
 		return fmt.Sprintf("\nThe connector could not read which targets failed in invocation %s (%s). "+
-			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", tipScanUnavailable, nil
+			"Reproduce the failure from the changed code before pushing.", id, class) + ciLogHint(id), "", commitScanResult{unavailable: true}, nil
 	}
 	e.m.CILogReads.WithLabelValues("ok").Inc()
 	if sha == d.HeadSHA {
@@ -3757,10 +3794,10 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 	}
 	text := formatFailures(id, f)
 	if len(names) == 0 || f.Truncated {
-		return text, "", tipFinding(f, sha), nil
+		return text, "", scanFindings(f), nil
 	}
 	slices.Sort(names)
-	return text, failureKey(slices.Compact(names)...), tipFinding(f, sha), nil
+	return text, failureKey(slices.Compact(names)...), scanFindings(f), nil
 }
 
 var baseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)

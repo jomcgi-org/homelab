@@ -647,6 +647,19 @@ func (s *Store) PriorCIFailureOnTree(ctx context.Context, workID, prID int64, tr
 	return repeated, err
 }
 
+// DeliveredCommitFindings checks individual commit/rule keys across rounds on this tree.
+func (s *Store) DeliveredCommitFindings(ctx context.Context, prID int64, tree string, keys []string) (bool, error) {
+	var delivered bool
+	err := s.DB.QueryRowContext(ctx, `SELECT NOT EXISTS (
+		SELECT unnest($3::text[])
+		EXCEPT
+		SELECT unnest(string_to_array(ev.failure_key, '/'))
+		FROM review_event ev JOIN run r ON r.id=ev.round_run_id
+		WHERE ev.pull_request_id=$1 AND r.round_head_tree=$2 AND ev.disposition='acted'
+	)`, prID, tree, pq.Array(keys)).Scan(&delivered)
+	return delivered, err
+}
+
 // StartRound records a review round: a connector run in the work item's
 // session, counted against its bound. The run waits until the work item and
 // its agent key's concurrency let dispatch send it.

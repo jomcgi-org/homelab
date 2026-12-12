@@ -6748,6 +6748,65 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 	}
 }
 
+func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
+	for _, source := range []string{"check", "status"} {
+		t.Run(source, func(t *testing.T) {
+			logs := &fakeCILogs{failures: &buildbuddy.Failures{}}
+			v := ciEnv(t, logs)
+			v.cfg.Bindings[0].Review.MaxReviewRounds = 4
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			earlier := strings.Repeat("c", 40)
+			v.gh.push("factory/HL-7", earlier, "fix: revise earlier message")
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise the commit message")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			v.gh.commits = map[int][]github.PullRequestCommit{1: {{SHA: earlier}, {SHA: head}}}
+			line := "error: 'commit " + earlier + "': private IPv4 address"
+			if source == "check" {
+				v.gh.check(head, "test", 100, "failure")
+				v.gh.summarize(head, "test", line)
+			} else {
+				logs.failures = buildbuddy.Parse(line)
+				v.failStatus(head, ciPrefix+invocation)
+			}
+			v.poll()
+			events := v.events()
+			last := events[len(events)-1]
+			if len(v.rounds()) != 2 || last.CommitSHA != head || last.Disposition != store.EventActed || last.RoundRunID == 0 || !strings.Contains(v.lastSendText(), earlier) {
+				t.Fatalf("message-only push: rounds=%v event=%+v", v.rounds(), last)
+			}
+			reads := len(logs.reads)
+			replay := strings.Repeat("d", 40)
+			v.gh.push("factory/HL-7", replay, "fix: retry")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			v.gh.commits[1] = append(v.gh.commits[1], github.PullRequestCommit{SHA: replay})
+			line += "\nerror: 'commit " + strings.Repeat("e", 40) + "': private IPv4 address"
+			if source == "check" {
+				v.gh.check(replay, "test", 100, "failure")
+				v.gh.summarize(replay, "test", line)
+			} else {
+				logs.failures = buildbuddy.Parse(line)
+				v.failStatus(replay, ciPrefix+invocation)
+			}
+			v.poll()
+			events = v.events()
+			last = events[len(events)-1]
+			if len(v.rounds()) != 2 || last.CommitSHA != replay || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
+				t.Fatalf("replayed finding: rounds=%v event=%+v", v.rounds(), last)
+			}
+			if source == "status" && len(logs.reads) != reads+1 {
+				t.Fatalf("replay diagnostic reads = %d, want one", len(logs.reads)-reads)
+			}
+		})
+	}
+}
+
 func TestSameHeadRequiredStatusRerun(t *testing.T) {
 	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
 	v.gh.byNumber(1).tree = "tree-a"
