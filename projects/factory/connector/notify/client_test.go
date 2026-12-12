@@ -278,3 +278,29 @@ func TestTriageDigestRendersDecisionAndActionOutcomes(t *testing.T) {
 		t.Fatal("accepted free-form notification")
 	}
 }
+
+func TestNotifyRetryStatusBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		status, attempts int
+	}{
+		{428, 1},
+		{429, 3},
+		{430, 1},
+		{499, 1},
+		{500, 3},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			c := client(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.status) })
+			c.backoff = 0
+			attempts := 0
+			c.config.BeforeRequest = func(context.Context, string, string) error {
+				attempts++
+				return nil
+			}
+			err := c.Notify(context.Background(), "info", smoke())
+			if err == nil || err.Error() != fmt.Sprintf("notify: HTTP %d", tc.status) || attempts != tc.attempts {
+				t.Fatalf("Notify() = %v after %d attempts; want HTTP %d after %d", err, attempts, tc.status, tc.attempts)
+			}
+		})
+	}
+}
