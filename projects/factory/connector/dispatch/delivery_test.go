@@ -6746,21 +6746,18 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			for i := 0; i < buildbuddy.MaxContent; i++ {
 				fmt.Fprintf(&full, "error: 'file%d': private IPv4 address\n", i)
 			}
+			for i := 0; i <= buildbuddy.MaxTargets; i++ {
+				fmt.Fprintf(&full, "//pkg:t%d FAILED\n", i)
+			}
 			full.WriteString(line)
-			before := len(v.events())
 			if source == "check" {
 				v.gh.summarize(head, "test", full.String())
 			} else {
 				logs.failures = buildbuddy.Parse(full.String())
 			}
 			v.poll()
-			if len(v.events()) != before || len(v.rounds()) != 1 {
-				t.Fatal("truncated report consumed the event")
-			}
-			if source == "check" {
-				v.gh.summarize(head, "test", line)
-			} else {
-				logs.failures = buildbuddy.Parse(line)
+			if len(v.rounds()) != 2 || !strings.Contains(v.lastSendText(), "commit "+head) {
+				t.Fatal("overflow hid fresh commit feedback")
 			}
 			v.poll()
 			events := v.events()
@@ -6932,6 +6929,8 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 		rounds        int
 		disposition   string
 	}{
+		{"bounded log", failed, &buildbuddy.Failures{Truncated: true, CommitScanIncomplete: true}, 2, "acted"},
+		{"complete bounded lists", failed, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
 		{"setup", &buildbuddy.Failures{}, &buildbuddy.Failures{}, 1, "no_progress"},
 		{"lost diagnostics", failed, &buildbuddy.Failures{}, 1, "no_progress"},
 		{"timeout", failed, buildbuddy.Parse(target + " TIMEOUT"), 1, "no_progress"},
@@ -6949,6 +6948,12 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 			logs.failures = tc.second
 			v.failStatus("sha-2", ciPrefix+"5d2f36f8-72a8-4c37-b831-4a100c9ff2a7")
 			v.poll()
+			if tc.second.CommitScanIncomplete {
+				if !strings.Contains(v.lastSendText(), "Reproduce the content scan") {
+					t.Fatal("missing bounded scan recovery")
+				}
+				v.poll()
+			}
 			events := v.events()
 			if len(v.rounds()) != tc.rounds || events[len(events)-1].Disposition != tc.disposition {
 				t.Fatalf("rounds=%v events=%v", v.rounds(), events)

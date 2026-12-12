@@ -43,6 +43,8 @@ type Failures struct {
 	Content []ContentFinding
 	// Truncated is set when the log or the lists hit a bound.
 	Truncated bool
+	// CommitScanIncomplete means unread log bytes or omitted commit findings may hide a message failure.
+	CommitScanIncomplete bool
 }
 
 // Empty reports no failing target or test.
@@ -362,13 +364,14 @@ var (
 )
 
 type parser struct {
-	partial   string
-	outcomes  map[string]string
-	targets   []string
-	tests     []string
-	content   []ContentFinding
-	seen      map[string]bool
-	truncated bool
+	commitOverflow bool
+	partial        string
+	outcomes       map[string]string
+	targets        []string
+	tests          []string
+	content        []ContentFinding
+	seen           map[string]bool
+	truncated      bool
 }
 
 func newParser() *parser { return &parser{seen: map[string]bool{}} }
@@ -428,6 +431,10 @@ func (p *parser) add(list *[]string, max int, id string) {
 	*list = append(*list, id)
 }
 
+var commitPath = regexp.MustCompile(`^commit [0-9a-f]{40}$`)
+
+func IsCommitPath(path string) bool { return commitPath.MatchString(path) }
+
 func (p *parser) addContent(path, rule string) {
 	key := path + "\x00" + rule
 	if len(path) > maxIDLength || !ContentRules[rule] || p.seen[key] {
@@ -435,6 +442,18 @@ func (p *parser) addContent(path, rule string) {
 	}
 	if len(p.content) >= MaxContent {
 		p.truncated = true
+		if IsCommitPath(path) {
+			// Reserve the bounded evidence for commit findings on message-only pushes.
+			for i, f := range p.content {
+				if !IsCommitPath(f.Path) {
+					delete(p.seen, f.Path+"\x00"+f.Rule)
+					p.content[i] = ContentFinding{Path: path, Rule: rule}
+					p.seen[key] = true
+					return
+				}
+			}
+			p.commitOverflow = true
+		}
 		return
 	}
 	p.seen[key] = true
@@ -446,5 +465,5 @@ func (p *parser) done(truncated bool) *Failures {
 		p.line(p.partial)
 		p.partial = ""
 	}
-	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, Truncated: truncated || p.truncated}
+	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, CommitScanIncomplete: truncated || p.commitOverflow, Truncated: truncated || p.truncated}
 }

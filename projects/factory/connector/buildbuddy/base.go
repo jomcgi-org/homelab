@@ -31,7 +31,7 @@ var (
 // Content findings name PR paths, not base paths, so Filter keeps them for
 // the caller to check against the PR's own file list.
 func Filter(ctx context.Context, f *Failures, files map[string]bool, read func(context.Context, string) ([]byte, error)) (*Failures, error) {
-	out := &Failures{Content: f.Content, Truncated: f.Truncated}
+	out := &Failures{Content: f.Content, CommitScanIncomplete: f.CommitScanIncomplete, Truncated: f.Truncated}
 	cache := map[string][]byte{}
 	total := 0
 	get := func(name string) ([]byte, error) {

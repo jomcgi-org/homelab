@@ -1990,7 +1990,9 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 			fresh = append(fresh, finding)
 		}
 	}
-	if len(fresh) == 0 {
+	if c.commitScan.incomplete {
+		c.text += "\nThe CI evidence limit may have omitted commit findings. Reproduce the content scan across the PR commit range."
+	} else if len(fresh) == 0 {
 		return store.EventNoProgress, nil
 	}
 	if len(fresh) != len(c.commitScan.findings) {
@@ -3054,7 +3056,7 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 	s.WriteString("\n### Feedback\n")
 	seenFindings := make(map[buildbuddy.ContentFinding]bool)
 	for _, c := range acting {
-		if !c.ci || len(c.commitScan.findings) == 0 {
+		if !c.ci || (len(c.commitScan.findings) == 0 && len(c.commitScan.excluded) == 0) {
 			fmt.Fprintf(&s, "\n%s\n", c.text)
 			continue
 		}
@@ -3735,13 +3737,14 @@ func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRe
 type commitScanResult struct {
 	excluded    []buildbuddy.ContentFinding
 	unavailable bool
+	incomplete  bool
 	findings    []buildbuddy.ContentFinding
 }
 
 func scanFindings(f *buildbuddy.Failures) commitScanResult {
-	result := commitScanResult{unavailable: f.Truncated}
+	result := commitScanResult{incomplete: f.CommitScanIncomplete}
 	for _, finding := range f.Content {
-		if scanCommit.MatchString(finding.Path) {
+		if buildbuddy.IsCommitPath(finding.Path) {
 			result.findings = append(result.findings, finding)
 		}
 	}
@@ -3874,9 +3877,6 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 
 var baseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// scanCommit is how pr_content_scan.py names a commit message.
-var scanCommit = regexp.MustCompile(`^commit [0-9a-f]{40}$`)
-
 // prContent keeps the content scan findings that name a file the PR
 // changes, a commit message or the scan's redacted path. The PR's file list
 // comes from GitHub, so a line a test prints cannot name another path.
@@ -3896,7 +3896,7 @@ func (e *Engine) prContent(ctx context.Context, b *Binding, pr *store.PullReques
 	}
 	var out []buildbuddy.ContentFinding
 	for _, c := range found {
-		if changed[c.Path] || c.Path == "[redacted path]" || scanCommit.MatchString(c.Path) {
+		if changed[c.Path] || c.Path == "[redacted path]" || buildbuddy.IsCommitPath(c.Path) {
 			out = append(out, c)
 		}
 	}
