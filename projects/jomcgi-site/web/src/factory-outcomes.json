@@ -1,18 +1,18 @@
 [
   {
     "arm": "control",
-    "n": 588,
+    "n": 653,
     "merge_rate": {
-      "value": 0.82993,
-      "low": 0.79745,
-      "high": 0.85813
+      "value": 0.82236,
+      "low": 0.79118,
+      "high": 0.84976
     },
     "revert_rate": {
       "value": 0.0,
       "low": 0,
-      "high": 0.00781
+      "high": 0.0071
     },
     "median_rounds": 0,
-    "median_minutes": 32.92541001666666
+    "median_minutes": 30.504087833333333
   }
 ]
