@@ -2387,3 +2387,80 @@ func FuzzGraphQLResponse(f *testing.F) {
 		}
 	})
 }
+
+func TestListPullRequestsPageBoundaries(t *testing.T) {
+	const capRows = MaxListed * MaxPullPages
+	for _, tc := range []struct {
+		name        string
+		rows, pages int
+		complete    bool
+	}{
+		{"empty", 0, 1, true},
+		{"exact page requires empty successor", MaxListed, 2, true},
+		{"short final allowed page", capRows - 1, MaxPullPages, true},
+		{"full final allowed page", capRows, MaxPullPages, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, seen := pagedServer(t, "/repos/owner/repo/pulls", tc.rows, func(i int) string {
+				return fmt.Sprintf(`{"number":%d}`, i)
+			})
+			client := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+			prs, complete, err := client.ListPullRequests(context.Background(), "owner/repo", "main")
+			if err != nil || complete != tc.complete || len(prs) != tc.rows || len(*seen) != tc.pages {
+				t.Fatalf("got %d rows in %d pages, complete=%v, err=%v", len(prs), len(*seen), complete, err)
+			}
+			for i, pr := range prs {
+				if pr.Number != i+1 {
+					t.Fatalf("row %d has PR number %d", i, pr.Number)
+				}
+			}
+		})
+	}
+}
+
+func TestRetryAfterSecondsBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		header   string
+		accepted bool
+	}{
+		{"0", true}, {"86400", true}, {"86401", false}, {"-1", false}, {"1.5", false},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			var limit RateLimit
+			req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
+			resp := &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{"Retry-After": {tc.header}}}
+			before := time.Now()
+			limit.observe(req, resp, nil, nil)
+			if !tc.accepted {
+				if !limit.secondary.IsZero() {
+					t.Fatalf("invalid delay set cooldown until %v", limit.secondary)
+				}
+				return
+			}
+			seconds, _ := strconv.Atoi(tc.header)
+			delay := time.Duration(seconds) * time.Second
+			if limit.secondary.Before(before.Add(delay)) || limit.secondary.After(time.Now().Add(delay)) {
+				t.Fatalf("cooldown %v outside expected %v delay", limit.secondary, delay)
+			}
+		})
+	}
+}
+
+func TestGraphQLErrorPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name, members, message string
+		notFound               bool
+	}{
+		{"empty then missing", `"errors":[],"errors":[{"type":"NOT_FOUND","message":"absent"}]`, "absent", true},
+		{"missing then forbidden", `"errors":[{"type":"NOT_FOUND","message":"gone"}],"errors":[{"type":"FORBIDDEN","message":"denied"}]`, "gone", true},
+		{"forbidden before missing", `"errors":[{"type":"FORBIDDEN","message":"denied"},{"type":"NOT_FOUND","message":"gone"}]`, "FORBIDDEN: denied", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := "original"
+			err := decodeGraphQLResponse([]byte(`{"data":"partial",`+tc.members+`}`), &out)
+			if err == nil || errors.Is(err, ErrNotFound) != tc.notFound || !strings.Contains(err.Error(), tc.message) || out != "original" {
+				t.Fatalf("got data %q and error %v", out, err)
+			}
+		})
+	}
+}
