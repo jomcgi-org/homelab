@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -374,5 +375,31 @@ func TestServiceDynamicDiscoveryMergeWildcardDelegationAndFallback(t *testing.T)
 	fallbackResp := svc.AgentsWithContext(ctx)
 	if len(fallbackResp.Agents) != 2 {
 		t.Fatalf("expected stale cache fallback with 2 agents, got %+v", fallbackResp.Agents)
+	}
+}
+
+type discoveryTransport func(*http.Request) (*http.Response, error)
+
+func (f discoveryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDiscoverMinimalAgentWithoutAnnotations(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: discoveryTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[{"metadata":{"namespace":"agents","name":"plain"}}]}`))}, nil
+	})}
+	d, err := NewKubeAgentDiscoverer(KubeAgentDiscovererConfig{APIServerURL: "https://example.invalid", CallerTokenFile: token, HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := d.ListAgents(context.Background())
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("agents = %+v, err = %v", agents, err)
+	}
+	a := agents[0]
+	if a.ID != "agents/plain" || a.DisplayName != a.ID || a.Atespace != "agents" || a.Description != "" || a.Harness != "" {
+		t.Fatalf("minimal agent = %+v", a)
 	}
 }
