@@ -1607,3 +1607,62 @@ func TestRetryRecordsPlanForReplacementAccount(t *testing.T) {
 		t.Fatal("plan recorded for rejected account")
 	}
 }
+
+func TestStreamResponseFiltersHeaders(t *testing.T) {
+	for _, name := range []string{"sEt-CoOkIe", "PROXY-AUTHENTICATE", "trailer", "Content-Length"} {
+		t.Run(name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header: http.Header{
+					name:      {"first", "second"},
+					"X-Trace": {"one", "two"},
+				},
+				Body: io.NopCloser(strings.NewReader("")),
+			}
+			rec := httptest.NewRecorder()
+			streamResponse(rec, resp, nil, "codex", time.Minute, nil)
+			for key := range rec.Header() {
+				if strings.EqualFold(key, name) {
+					t.Errorf("stripped header %q reached the client", key)
+				}
+			}
+			if got := rec.Header().Values("X-Trace"); len(got) != 2 || got[0] != "one" || got[1] != "two" {
+				t.Errorf("forwarded X-Trace = %q", got)
+			}
+		})
+	}
+}
+
+func TestUpstreamFailureUsesRequestContext(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want outcome
+	}{
+		{"transport canceled", context.Background(), context.Canceled, outcome{"upstream_unreachable", http.StatusBadGateway}},
+		{"transport timeout", context.Background(), context.DeadlineExceeded, outcome{"upstream_unreachable", http.StatusBadGateway}},
+		{"client canceled", canceled, io.ErrUnexpectedEOF, outcome{"client_canceled", 499}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rl := &Relay{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			req := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(tc.ctx)
+			rec := httptest.NewRecorder()
+			rec.Code = 0
+			if got := rl.upstreamFailure(rec, req, tc.err); got != tc.want {
+				t.Fatalf("outcome = %+v, want %+v", got, tc.want)
+			}
+			if tc.ctx.Err() != nil {
+				if rec.Code != 0 || rec.Body.Len() != 0 {
+					t.Errorf("wrote response after cancellation: %d %q", rec.Code, rec.Body)
+				}
+				return
+			}
+			if rec.Code != http.StatusBadGateway || factoryError(t, rec.Result())["factory_error"] != ErrUpstreamUnreachable {
+				t.Errorf("unexpected upstream failure response: %d %q", rec.Code, rec.Body)
+			}
+		})
+	}
+}
