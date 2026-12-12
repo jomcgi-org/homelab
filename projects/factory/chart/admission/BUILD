@@ -39,6 +39,7 @@ go_test(
 py_test(
     name = "worker_name_test",
     srcs = ["worker_name_test.py"],
+    args = ["$(rootpath worker_name_test.py)"],
     data = [
         "//projects/factory/chart",
         "//projects/factory/chart:Chart.yaml",
