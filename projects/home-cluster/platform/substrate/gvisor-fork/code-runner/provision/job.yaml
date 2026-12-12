@@ -12,10 +12,10 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: code-runner-provision-4
+  name: code-runner-provision-5
   namespace: ate-system
   annotations:
-    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-wave: "4"
     # The run's result is in its log. A failed run must not leave the substrate
     # Application Degraded, or ArgoCDAppStuck fires on it (HOME-950).
     argocd.argoproj.io/ignore-healthcheck: "true"
@@ -93,7 +93,7 @@ spec:
             sizeLimit: 64Mi
         - name: config
           configMap:
-            name: code-runner-provision-v2
+            name: code-runner-provision-v4
         # The fork build of kubectl-ate at fork commit 92de8c14ecc2.
         - name: cli
           image:
