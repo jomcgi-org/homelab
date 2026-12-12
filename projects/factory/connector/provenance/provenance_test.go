@@ -125,3 +125,45 @@ func TestComplexityRollback(t *testing.T) {
 		t.Fatalf("rollback assigned %s, rating %d", arm, rating)
 	}
 }
+
+func TestWeightedBucketBoundaries(t *testing.T) {
+	arms := []Arm{{Name: "off-first"}, {Name: "small", Weight: 3}, {Name: "off-middle"}, {Name: "large", Weight: 7}, {Name: "off-last"}}
+	// Fixed keys land in buckets 0, 2, 3 and 9 of the ten-bucket range.
+	for _, tc := range []struct{ key, want string }{
+		{"route-18", "small"}, {"route-8", "small"}, {"route-1", "large"}, {"route-4", "large"},
+	} {
+		if got := SelectArm(tc.key, arms); got != tc.want {
+			t.Errorf("SelectArm(%q) = %q, want %q", tc.key, got, tc.want)
+		}
+	}
+	if got := SelectArm("route-18", []Arm{{Name: "off-a"}, {Name: "off-b"}}); got != "control" {
+		t.Errorf("all weights zero: got %q, want control", got)
+	}
+}
+
+func TestComplexityRouteFallbacks(t *testing.T) {
+	arms := []Arm{{Name: "weighted", Weight: 1}, {Name: "base"}, {Name: "cheap"}}
+	for _, tc := range []struct {
+		name, key, base, cheap, want string
+		routed, stepped              bool
+	}{
+		{"unknown cheaper unselected", "route-1", "base", "unknown", "base", true, false},
+		{"known cheaper selected", "route-18", "base", "cheap", "cheap", true, true},
+		{"unknown cheaper selected", "route-18", "base", "unknown", "weighted", false, false},
+		{"unknown base with known cheaper", "route-18", "unknown", "cheap", "weighted", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := ComplexityMap{Version: "v1", Routes: []ComplexityRoute{{Arm: tc.base, Cheaper: tc.cheap}}}
+			got, rating, step := m.Select(tc.key, arms, []string{"complexity:1"})
+			if got != tc.want || rating != 1 {
+				t.Errorf("selection = (%q, %d), want (%q, 1)", got, rating, tc.want)
+			}
+			if (step != nil) != tc.routed || (step != nil && *step != tc.stepped) {
+				t.Errorf("wrong step metadata: want present=%t, stepped=%t", tc.routed, tc.stepped)
+			}
+			if got := m.CanRoute(tc.key, arms); got != tc.routed {
+				t.Errorf("CanRoute = %t, want %t", got, tc.routed)
+			}
+		})
+	}
+}
