@@ -1970,7 +1970,6 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 	if c.commitScan.unavailable {
 		return "", nil
 	}
-	var report strings.Builder
 	var fresh []buildbuddy.ContentFinding
 	for _, finding := range c.commitScan.findings {
 		sha := strings.TrimPrefix(finding.Path, "commit ")
@@ -1989,14 +1988,13 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 		}
 		if !delivered {
 			fresh = append(fresh, finding)
-			fmt.Fprintf(&report, "Content scan: %q contains %q\n", finding.Path, finding.Rule)
 		}
 	}
 	if len(fresh) == 0 {
 		return store.EventNoProgress, nil
 	}
 	if len(fresh) != len(c.commitScan.findings) {
-		c.text = report.String()
+		c.commitScan.excluded = slices.DeleteFunc(slices.Clone(c.commitScan.findings), func(f buildbuddy.ContentFinding) bool { return slices.Contains(fresh, f) })
 	}
 	c.commitScan.findings = fresh
 	return store.EventActed, nil
@@ -3066,6 +3064,9 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 		for _, f := range c.commitScan.findings {
 			formatted[fmt.Sprintf("Content scan: %q contains %q", f.Path, f.Rule)] = f
 		}
+		for _, f := range c.commitScan.excluded {
+			formatted[fmt.Sprintf("Content scan: %q contains %q", f.Path, f.Rule)] = f
+		}
 		s.WriteByte('\n')
 		for line := range strings.SplitSeq(c.text, "\n") {
 			f, found := formatted[line]
@@ -3075,7 +3076,7 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 				}
 			}
 			if found {
-				if seenFindings[f] {
+				if seenFindings[f] || slices.Contains(c.commitScan.excluded, f) {
 					continue
 				}
 				seenFindings[f] = true
@@ -3732,12 +3733,13 @@ func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRe
 }
 
 type commitScanResult struct {
+	excluded    []buildbuddy.ContentFinding
 	unavailable bool
 	findings    []buildbuddy.ContentFinding
 }
 
 func scanFindings(f *buildbuddy.Failures) commitScanResult {
-	var result commitScanResult
+	result := commitScanResult{unavailable: f.Truncated}
 	for _, finding := range f.Content {
 		if scanCommit.MatchString(finding.Path) {
 			result.findings = append(result.findings, finding)

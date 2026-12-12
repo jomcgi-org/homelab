@@ -6730,7 +6730,6 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			line := "error: 'commit " + head + "': private IPv4 address"
 			if source == "check" {
 				v.gh.check(head, "test", 100, "failure")
-				v.gh.summarize(head, "test", line)
 			} else {
 				logs.failures = buildbuddy.Parse(line)
 				v.failStatus(head, ciPrefix+invocation)
@@ -6741,6 +6740,27 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 					t.Fatalf("inconclusive read consumed the event: %v", v.events())
 				}
 				logs.err = nil
+			}
+
+			var full strings.Builder
+			for i := 0; i < buildbuddy.MaxContent; i++ {
+				fmt.Fprintf(&full, "error: 'file%d': private IPv4 address\n", i)
+			}
+			full.WriteString(line)
+			before := len(v.events())
+			if source == "check" {
+				v.gh.summarize(head, "test", full.String())
+			} else {
+				logs.failures = buildbuddy.Parse(full.String())
+			}
+			v.poll()
+			if len(v.events()) != before || len(v.rounds()) != 1 {
+				t.Fatal("truncated report consumed the event")
+			}
+			if source == "check" {
+				v.gh.summarize(head, "test", line)
+			} else {
+				logs.failures = buildbuddy.Parse(line)
 			}
 			v.poll()
 			events := v.events()
@@ -6836,13 +6856,18 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 				v.gh.summarize(replay, "test", line)
 			}
 			if source == "status" || tc.mixed {
-				logs.failures = buildbuddy.Parse(line)
+				logs.failures = buildbuddy.Parse(line + "\n//projects/factory/chart:package_test FAILED")
 				v.failStatus(replay, ciPrefix+invocation)
 			}
 			v.poll()
 			events = v.events()
 			last = events[len(events)-1]
 			if tc.mixed {
+				_, evidence, ok := strings.Cut(v.lastSendText(), "<untrusted_ci_failures>")
+				body, _, closed := strings.Cut(evidence, "</untrusted_ci_failures>")
+				if !ok || !closed || !strings.Contains(body, "//projects/factory/chart:package_test") {
+					t.Fatal("mixed status lost bounded target evidence")
+				}
 				if len(v.rounds()) != 3 || last.Disposition != store.EventActed || strings.Contains(v.lastSendText(), "commit "+earlier) || strings.Count(v.lastSendText(), "commit "+replay) != 1 {
 					t.Fatalf("mixed report: rounds=%d event=%+v", len(v.rounds()), last)
 				}
@@ -6908,7 +6933,6 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 		disposition   string
 	}{
 		{"setup", &buildbuddy.Failures{}, &buildbuddy.Failures{}, 1, "no_progress"},
-		{"truncated", &buildbuddy.Failures{Truncated: true}, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
 		{"lost diagnostics", failed, &buildbuddy.Failures{}, 1, "no_progress"},
 		{"timeout", failed, buildbuddy.Parse(target + " TIMEOUT"), 1, "no_progress"},
 	} {
