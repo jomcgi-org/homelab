@@ -2050,6 +2050,10 @@ def test_role_criteria_ship_with_the_consuming_service() -> None:
             key = f"{role}.acceptance.txt"
             lines = config[key].strip().splitlines()
             assert len(lines) <= 10
+            if role == "coder":
+                criterion = next(line for line in lines if line.startswith("CODER-1 "))
+                assert "Verify the named test on the reviewed head" in criterion
+                assert "assertion the previous behavior would violate" in criterion
             ids = [line.split()[0] for line in lines]
             assert len(set(ids)) == len(ids)
             assert all(

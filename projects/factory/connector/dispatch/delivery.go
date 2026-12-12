@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"regexp"
@@ -547,12 +548,14 @@ func (e *Engine) syncPR(ctx context.Context, wi *store.WorkItem, b *Binding, pr 
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
-		if _, err := e.deliveryDetail(ctx, repo, pr.Number); err != nil {
+		detail, err := e.deliveryDetail(ctx, repo, pr.Number)
+		if err != nil {
 			return nil, err
 		}
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
+		body += regressionEvidence(detail.HeadMessage)
 		got, err := e.gh.UpdatePullRequest(ctx, repo, pr.Number, github.PullRequestUpdate{Body: &body})
 		if err != nil {
 			return nil, err
@@ -1098,18 +1101,13 @@ func (e *Engine) followUp(ctx context.Context, wi *store.WorkItem, b *Binding, p
 	})
 }
 
-// These patterns mirror the secret and internal-marker rules in
-// bazel/tools/ci/pr_content_scan.py. For a title, discard the entire
-// subject on a match so surrounding context cannot disclose more details.
-var privateSubject = regexp.MustCompile(strings.Join([]string{
-	`gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}`,
-	`(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`,
-	`\.svc\.cluster\.local|op:` + `//|vaults/[\pL\pN_-]+/items/`,
-	`\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)(?:\.\d{1,3}){2}\b`,
-	`\b(?:node|brick)-\d+\b|\bs3:` + `//`,
-	`[\pL\pN_-]+\.internal\b`,
-	`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY)[ \t]*[=:][ \t]*\S`,
-}, "|"))
+func regressionEvidence(message string) string {
+	rows := github.RegressionRows(message)
+	if rows == "" {
+		return ""
+	}
+	return "\n### Regression evidence\n\n<pre>" + html.EscapeString(rows) + "</pre>\n"
+}
 
 // findOrOpenPR returns the branch's PR, opening it when GitHub has none. A
 // failed open looks again: the PR may exist although its response was lost.
@@ -1121,11 +1119,12 @@ func (e *Engine) findOrOpenPR(ctx context.Context, repo string, wi *store.WorkIt
 	if err != nil {
 		return nil, err
 	}
+	body += regressionEvidence(cmp.HeadMessage)
 	if found != nil && !replaced(wi, found) {
 		return e.adoptPR(ctx, repo, b, found, body)
 	}
 	title := strings.TrimSpace(cmp.HeadSubject)
-	if title == "" || privateSubject.MatchString(title) {
+	if title == "" || github.PrivateSubject(title) {
 		title = wi.IssueKey + ": factory delivery"
 	}
 	if err := e.guard(ctx); err != nil {

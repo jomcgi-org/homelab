@@ -510,7 +510,7 @@ func (g *fakeGitHub) Compare(_ context.Context, _, base, head string) (*github.C
 	if b == nil {
 		return nil, github.ErrNotFound
 	}
-	return &github.Comparison{BaseSHA: b.comparedBase, BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: b.subject}, nil
+	return &github.Comparison{BaseSHA: b.comparedBase, BehindBy: b.behind, AheadBy: b.ahead, HeadSHA: b.head, HeadSubject: strings.SplitN(b.subject, "\n", 2)[0], HeadMessage: b.message}, nil
 }
 
 func (g *fakeGitHub) PullRequestDetail(ctx context.Context, repo string, number int) (*github.PullRequestDetail, error) {
@@ -758,6 +758,36 @@ func (v *env) rounds() []*store.Run {
 		out = append(out, v.run(id))
 	}
 	return out
+}
+
+// Regression: TestInitialPRCarriesPublicRegressionEvidence | the initial PR omitted the rows | the escaped evidence is absent
+func TestInitialPRCarriesPublicRegressionEvidence(t *testing.T) {
+	v := newDeliveryEnv(t)
+	suffix := strings.Repeat("x", 900)
+	row := "TestRetry | returned <early> | want A & B " + suffix
+	wantRow := "TestRetry | returned &lt;early&gt; | want A &amp; B " + suffix
+	v.deliverSubject("fix(test): retry deliveries\n\nRegression: TestSecret | op:" + "//private | want two\nprivate prose\n" + strings.Repeat("Regression: "+row+"\n", 4) + "Regression: TestOverflow | old | " + strings.Repeat("y", 900))
+	body := v.gh.PRs()[0].body
+	if strings.Count(body, wantRow) != 4 || strings.Contains(body, row) {
+		t.Fatal("initial PR must HTML-escape each complete regression row")
+	}
+	if strings.Contains(body, "TestOverflow") || strings.Contains(body, "private") {
+		t.Fatal("initial PR must contain only the public regression row")
+	}
+}
+
+func TestInitialPROmitsMalformedRegressionRows(t *testing.T) {
+	v := newDeliveryEnv(t)
+	v.deliverSubject("fix(test): retry deliveries\n\nRegression: Missing | old behavior\nRegression: Blank |   | assertion\nRegression: Extra | old | assertion | unexpected\nRegression: Valid | old | assertion")
+	body := v.gh.PRs()[0].body
+	for _, invalid := range []string{"Missing |", "Blank |", "Extra |"} {
+		if strings.Contains(body, invalid) {
+			t.Errorf("initial PR contains malformed mapping %q", invalid)
+		}
+	}
+	if !strings.Contains(body, "Valid | old | assertion") {
+		t.Fatal("missing valid mapping after malformed rows")
+	}
 }
 
 func TestPrivateSubjectUsesFallbackPRTitle(t *testing.T) {
@@ -1433,7 +1463,7 @@ func TestNoSecondPullRequestAfterLostResponseOrRestart(t *testing.T) {
 	v := newDeliveryEnv(t)
 	v.its.add(1, "coder", 101, "HL-7", "Fix it.")
 	v.tick(v.e)
-	v.gh.push("factory/HL-7", "sha-1", "fix: one")
+	v.gh.push("factory/HL-7", "sha-1", "fix: one\n\nRegression: TestOne | previous | want first")
 	v.gh.loseCreate = true
 	// The lookup after the lost response fails too, so nothing is recorded.
 	v.gh.findErr = []error{nil, errors.New("github: 502")}
@@ -1457,13 +1487,16 @@ func TestNoSecondPullRequestAfterLostResponseOrRestart(t *testing.T) {
 	v.its.add(2, "coder", 101, "HL-7", "Also fix the other test.")
 	v.clk.Advance(5 * time.Second)
 	v.tick(b)
-	v.gh.push("factory/HL-7", "sha-2", "fix: two")
+	v.gh.push("factory/HL-7", "sha-2", "fix: two\n\nRegression: TestTwo | revised | want second")
 	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done again", nil)
 	v.clk.Advance(5 * time.Second)
 	v.tick(b)
 	prs := v.gh.PRs()
 	if len(prs) != 1 || v.gh.creates != 1 {
 		t.Fatalf("PRs = %d after %d opens, want one", len(prs), v.gh.creates)
+	}
+	if !strings.Contains(prs[0].body, "TestTwo | revised | want second") || strings.Contains(prs[0].body, "TestOne | previous | want first") {
+		t.Fatal("updated PR must carry only the current head evidence")
 	}
 	if !strings.Contains(prs[0].body, "itsaplan run 2") || !strings.Contains(prs[0].body, "`itsaplan-run/2/revision`") {
 		t.Fatalf("PR body was not updated for run 2:\n%s", prs[0].body)
