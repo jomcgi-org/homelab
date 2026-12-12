@@ -159,6 +159,7 @@ func TestCapsAreEnforced(t *testing.T) {
 		"/v1/plan?lat=57&lon=-3.8&radius_km=101",
 		"/v1/plan?lat=57&lon=-3.8&from=tomorrow",
 		"/v1/plan?lat=57&lon=-3.8&from=2026-10-20&to=2026-10-27",
+		"/v1/plan?lat=57&lon=-3.8&activities=walk,ski",
 		"/v1/plan?lat=57&lon=-3.8&activities=ski",
 		"/v1/plan?lat=57&lon=-3.8&max_ascent_m=lots",
 		"/v1/plan?lat=57&lon=-3.8&max_duration_h=0",
