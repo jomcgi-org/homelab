@@ -316,3 +316,38 @@ func TestTargetOnlySummaryReadsTestLog(t *testing.T) {
 		t.Fatalf("failures %v, error %v, fences %v", got, err, fences)
 	}
 }
+
+func TestFailuresGetLogResponses(t *testing.T) {
+	const emptyLog = `{"log":{"contents":""}}`
+	for _, tc := range []struct {
+		name      string
+		status    int
+		body      string
+		wantClass string
+	}{
+		{"exact page limit", http.StatusOK, emptyLog + strings.Repeat(" ", MaxPageBytes-len(emptyLog)), ""},
+		{"malformed contents", http.StatusOK, `{"log":{"contents":[]}}`, "decode"},
+		{"missing invocation", http.StatusNotFound, emptyLog, "status_404"},
+		{"service unavailable", http.StatusServiceUnavailable, "temporarily unavailable", "status_503"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/GetLog" {
+					t.Errorf("unexpected request to %s", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+			client := Client{APIURL: srv.URL, HTTP: srv.Client(), KeyFile: keyFile(t, "key")}
+			got, err := client.Failures(context.Background(), "4d2f36f8-72a8-4c37-b831-4a100c9ff2a7", func(int) error { return nil })
+			if tc.wantClass == "" {
+				if err != nil || got == nil || !got.Empty() || got.Truncated {
+					t.Fatalf("want complete empty log, got %+v, %v", got, err)
+				}
+			} else if got != nil || Class(err) != tc.wantClass {
+				t.Fatalf("got %+v, %v; want nil, %s", got, err, tc.wantClass)
+			}
+		})
+	}
+}
