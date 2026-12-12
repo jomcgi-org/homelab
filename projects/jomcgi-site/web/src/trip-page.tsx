@@ -1,3 +1,4 @@
+import { Button } from "@astryxdesign/core/Button";
 import { photoUrl, readBoot, useTrip } from "./trips-data";
 import { DayList, Elevation, LazyMap, TripFrame } from "./trips-ui";
 import { groupByDay } from "./trips-model.mjs";
@@ -78,12 +79,8 @@ export function TripPage({ initial = readBoot() }: { initial?: Boot } = {}) {
             </section>
           )}
           <div className="trip-controls">
-            <button type="button" onClick={() => void download("gpx")}>
-              ↓ GPX
-            </button>
-            <button type="button" onClick={() => void download("json")}>
-              ↓ JSON
-            </button>
+            <Button label="↓ GPX" onClick={() => void download("gpx")} />
+            <Button label="↓ JSON" onClick={() => void download("json")} />
           </div>
         </>
       )}
