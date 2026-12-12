@@ -9,7 +9,14 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from worker import HORIZONS, STEP, MetricsHandler, collect_profiles, render_metrics
+from worker import (
+    HORIZONS,
+    STEP,
+    MetricsHandler,
+    collect_profiles,
+    forecast_points,
+    render_metrics,
+)
 
 END = 604800
 PROFILE = {
@@ -91,7 +98,26 @@ def test_metrics_scrape_is_quiet():
         assert log.getvalue() == ""
 
 
+def test_sparse_zero_history_and_nonfinite_predictions():
+    history = [(END - 3 * STEP, "0"), (END - STEP, "NaN"), (END, "0")]
+    model = Mock()
+    model.forecast.return_value.quantile.return_value = np.array(
+        [-1000, np.nan, 12, np.inf, 0, 9000]
+    )
+    points = forecast_points(model, history, END, (), min_samples=2)
+    (observed,) = model.forecast.call_args.args
+    np.testing.assert_equal(observed[-4:], [0, np.nan, np.nan, 0])
+    assert [(p.horizon, p.budget) for p in points if p.policy == "timestral"] == [
+        (STEP, 0),
+        (3 * STEP, 12),
+        (5 * STEP, 0),
+        (6 * STEP, 9000),
+    ]
+    assert [p.budget for p in points if p.policy == "baseline"] == [0] * HORIZONS
+
+
 if __name__ == "__main__":
     test_configured_target_joins_pod_and_shared_signals_on_the_time_grid()
     test_unavailable_optional_signal_keeps_memory_forecast()
     test_metrics_scrape_is_quiet()
+    test_sparse_zero_history_and_nonfinite_predictions()

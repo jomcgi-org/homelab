@@ -1,0 +1,48 @@
+rule_files:
+  - scorecard.rules
+
+evaluation_interval: 5m
+tests:
+  - interval: 5m
+    input_series:
+      - series: 'capacity:workload_pod_memory_due_budget_bytes{namespace="trial",workload="example",policy="timestral"}'
+        values: "100 100 100 100"
+      - series: 'capacity:workload_pod_memory_working_set_bytes:max{namespace="trial",workload="example"}'
+        values: "100 900 25 stale"
+    promql_expr_test:
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 0m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="trial",workload="example",policy="timestral"}'
+            value: 0
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 5m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="trial",workload="example",policy="timestral"}'
+            value: 1
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 10m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_exceeded{namespace="trial",workload="example",policy="timestral"}'
+            value: 0
+      - expr: capacity:workload_pod_memory_budget_exceeded
+        eval_time: 15m
+        exp_samples: []
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
+        eval_time: 0m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="trial",workload="example",policy="timestral"}'
+            value: 0
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
+        eval_time: 5m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="trial",workload="example",policy="timestral"}'
+            value: 0
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
+        eval_time: 10m
+        exp_samples:
+          - labels: 'capacity:workload_pod_memory_budget_surplus_bytes{namespace="trial",workload="example",policy="timestral"}'
+            value: 75
+      - expr: capacity:workload_pod_memory_budget_surplus_bytes
+        eval_time: 15m
+        exp_samples: []

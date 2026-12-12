@@ -87,3 +87,17 @@ py_test(
         "@timestral_source//:timestral",
     ],
 )
+
+sh_test(
+    name = "scorecard_test",
+    srcs = ["scorecard_test.sh"],
+    args = [
+        "$(rootpath @promtool_3_15_1_linux_amd64//:binary)",
+        "$(rootpath :scorecard_test.yml)",
+    ],
+    data = [
+        "scorecard.rules",
+        "scorecard_test.yml",
+        "@promtool_3_15_1_linux_amd64//:binary",
+    ],
+)
