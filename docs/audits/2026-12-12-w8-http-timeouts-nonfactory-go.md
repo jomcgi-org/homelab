@@ -352,7 +352,7 @@ These are source assertions and named test cases. Each entry identifies a regres
 
 ## Go call sites and direct test references
 
-The middle column gives the expression that establishes the boundary. The last column identifies tests in the package that name the enclosing function or method. A direct reference establishes reachability only. “Unverified” means the boundary still needs a behavioral assertion or a trace through an indirect caller.
+The middle column gives the expression that establishes the boundary. The last column identifies tests in the package that name the enclosing function or method. These are candidate tests. Methods on different receivers can share a name, so a name match alone cannot establish reachability. “Unverified” means the boundary still needs a behavioral assertion or a trace through an indirect caller.
 
 | Source | Boundary inside the enclosing function | Direct test references |
 | --- | --- | --- |
