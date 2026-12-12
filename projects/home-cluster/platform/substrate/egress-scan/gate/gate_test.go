@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -649,3 +650,38 @@ func TestShutdownOrderIsDrainDelayThenListenersThenPoolThenAdmin(t *testing.T) {
 type fakeServer func()
 
 func (f fakeServer) Shutdown(context.Context) error { f(); return nil }
+
+func TestScanDiscardsReplyOnRouterFailure(t *testing.T) {
+	const partial = "private partial reply"
+	const detail = "private router detail"
+	for _, tc := range []struct {
+		name    string
+		err     error
+		status  int
+		outcome string
+		calls   int64
+	}{
+		{"timeout", &sendError{Kind: sendTimeout}, http.StatusGatewayTimeout, outcomeDeadline, 1},
+		{"unknown error on both children", errors.New(detail), http.StatusBadGateway, outcomeChildError, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.start()
+			e.rt.fn = func(context.Context, string, int) (sendResult, error) {
+				return sendResult{Body: []byte(partial)}, tc.err
+			}
+			req := httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader("scan input"))
+			rec := httptest.NewRecorder()
+			e.gate.handler().ServeHTTP(rec, req)
+			if rec.Code != tc.status || rec.Body.String() != tc.outcome+"\n" {
+				t.Fatalf("response = %d %q, want %d %q", rec.Code, rec.Body.String(), tc.status, tc.outcome+"\n")
+			}
+			if got := e.rt.calls.Load(); got != tc.calls {
+				t.Errorf("router calls = %d, want %d", got, tc.calls)
+			}
+			if logs := e.logs.String(); strings.Contains(logs, partial) || strings.Contains(logs, detail) {
+				t.Error("failure log included private router data")
+			}
+		})
+	}
+}
