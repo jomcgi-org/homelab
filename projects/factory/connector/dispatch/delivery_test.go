@@ -4651,6 +4651,7 @@ func TestClosedPullRequestStopsInFlightItsaplanTurn(t *testing.T) {
 
 // fakeCILogs serves one invocation's failures for links under its prefix.
 type fakeCILogs struct {
+	log      string
 	mu       sync.Mutex
 	failures *buildbuddy.Failures
 	pages    int
@@ -4668,7 +4669,7 @@ func (f *fakeCILogs) Invocation(u string) (string, bool) {
 	return strings.TrimPrefix(u, ciPrefix), true
 }
 
-func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.BeforePage) (*buildbuddy.Failures, error) {
+func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.BeforePage, filters ...buildbuddy.ScanFilter) (*buildbuddy.Failures, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for page := 0; page < max(1, f.pages); page++ {
@@ -4680,6 +4681,9 @@ func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.Be
 		}
 	}
 	f.reads = append(f.reads, id)
+	if f.log != "" {
+		return buildbuddy.Parse(f.log, filters...), f.err
+	}
 	return f.failures, f.err
 }
 
@@ -6892,6 +6896,39 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 	}
 }
 
+func TestFreshCommitAfterFullDeliveredList(t *testing.T) {
+	for _, source := range []string{"status", "check"} {
+		t.Run(source, func(t *testing.T) {
+			var prior strings.Builder
+			for i := 0; i < buildbuddy.MaxContent; i++ {
+				fmt.Fprintf(&prior, "error: 'commit %040x': private IPv4 address\n", i)
+			}
+			logs := &fakeCILogs{log: prior.String()}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise message")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			logs.log += fmt.Sprintf("error: 'commit %s': private IPv4 address", head)
+			if source == "check" {
+				v.gh.check(head, "test", 100, "failure")
+				v.gh.summarize(head, "test", logs.log)
+			} else {
+				v.failStatus(head, ciPrefix+invocation)
+			}
+			v.poll()
+			prompt := v.lastSendText()
+			if len(v.rounds()) != 2 || strings.Count(prompt, "commit "+head) != 1 || strings.Contains(prompt, "commit "+strings.Repeat("0", 39)) {
+				t.Fatalf("fresh finding beyond delivered list: rounds=%d", len(v.rounds()))
+			}
+		})
+	}
+}
+
 // Seed a delivered round directly so classification cannot mask a broken key lookup.
 func TestDeliveredCommitFindingsRequiresEveryKeyOnTheSameTree(t *testing.T) {
 	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
@@ -6902,19 +6939,13 @@ func TestDeliveredCommitFindingsRequiresEveryKeyOnTheSameTree(t *testing.T) {
 	if err := v.st.DB.QueryRow("UPDATE review_event SET failure_key='source/commit-first/commit-second' WHERE disposition='acted' RETURNING pull_request_id").Scan(&prID); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		tree string
-		keys []string
-		want bool
-	}{
-		{"tree-a", []string{"commit-second"}, true},
-		{"tree-a", []string{"commit-second", "commit-new"}, false},
-		{"tree-b", []string{"commit-second"}, false},
-	} {
-		got, err := v.st.DeliveredCommitFindings(v.ctx, prID, tc.tree, tc.keys)
-		if err != nil || got != tc.want {
-			t.Errorf("delivered(%s, %v) = %v, %v; want %v", tc.tree, tc.keys, got, err, tc.want)
-		}
+	keys, err := v.st.DeliveredCommitKeys(v.ctx, prID, "tree-a")
+	if err != nil || len(keys) != 2 || !keys["commit-first"] || !keys["commit-second"] {
+		t.Fatalf("delivered keys: %v, %v", keys, err)
+	}
+	keys, err = v.st.DeliveredCommitKeys(v.ctx, prID, "tree-b")
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("unrelated tree: %v, %v", keys, err)
 	}
 }
 

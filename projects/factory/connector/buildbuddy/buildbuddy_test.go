@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -314,5 +315,59 @@ func TestTargetOnlySummaryReadsTestLog(t *testing.T) {
 	got, err := c.Failures(context.Background(), id, func(page int) error { fences = append(fences, page); return nil })
 	if err != nil || !reflect.DeepEqual(got.Tests, []string{"p/image_test.py::test_image"}) || !reflect.DeepEqual(fences, []int{0, 1, 2, 3, 4}) {
 		t.Fatalf("failures %v, error %v, fences %v", got, err, fences)
+	}
+}
+
+func TestResumeImmutableLogAfterDeliveredFindings(t *testing.T) {
+	fresh := fmt.Sprintf("commit %040x", MaxContent+1)
+	var prefix strings.Builder
+	for i := 0; i < MaxContent; i++ {
+		fmt.Fprintf(&prefix, "error: 'commit %040x': private IPv4 address\n", i)
+	}
+	late := "error: '" + fresh + "': private IPv4 address"
+	filter := ScanFilter{Scope: "round", Delivered: func(f ContentFinding) bool { return f.Path != fresh }}
+	want := []ContentFinding{{Path: fresh, Rule: "private IPv4 address"}}
+	if got := Parse(prefix.String()+late, filter); !reflect.DeepEqual(got.Content, want) {
+		t.Fatalf("check summary: %+v", got)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req getLogRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		page, _ := strconv.Atoi(req.PageToken)
+		var out getLogResponse
+		if page < MaxPages {
+			out.NextPageToken = strconv.Itoa(page + 1)
+		}
+		switch page {
+		case 0:
+			out.Log.Contents = prefix.String()
+		case MaxPages - 1:
+			out.Log.Contents = late[:12]
+		case MaxPages:
+			out.Log.Contents = late[12:]
+		}
+		json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+	c := Client{APIURL: srv.URL, KeyFile: keyFile(t, "key"), HTTP: srv.Client()}
+	reads := 0
+	fence := func(page int) error {
+		if page != reads {
+			t.Fatalf("page %d, want %d", page, reads)
+		}
+		reads++
+		return nil
+	}
+	const id = "4d2f36f8-72a8-4c37-b831-4a100c9ff2a7"
+	first, err := c.Failures(context.Background(), id, fence, filter)
+	if err != nil || !first.UnreadPages {
+		t.Fatalf("first batch: %+v, %v", first, err)
+	}
+	last, err := c.Failures(context.Background(), id, fence, filter)
+	if err != nil || last.UnreadPages || reads != MaxPages+1 || !reflect.DeepEqual(last.Content, want) {
+		t.Fatalf("second batch: %+v, %v", last, err)
 	}
 }
