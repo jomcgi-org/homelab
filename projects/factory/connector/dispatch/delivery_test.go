@@ -7201,8 +7201,7 @@ func TestStaleBasePROnlyFailureUsesReview(t *testing.T) {
 			v.gh.files = map[int][]github.PullRequestFile{1: {{Path: "new/BUILD"}, {Path: "new/pr_test.go"}}}
 			v.cfg.Bindings[0].Review.MaxRebaseRounds = budget
 			v.gh.branches["factory/HL-7"].behind = 1
-			v.gh.mainMoves(1, "base-1")
-			v.gh.branches["factory/HL-7"].comparedBase = "base-1"
+			v.gh.branches["factory/HL-7"].comparedBase = v.gh.byNumber(1).pr.BaseSHA
 			v.gh.byNumber(1).previewSHA = "preview"
 			v.gh.status("preview", "pr-checks", "buildbuddy-io[bot]", "failure")
 			v.failStatus("sha-1", ciPrefix+invocation)
