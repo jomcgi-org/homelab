@@ -293,3 +293,48 @@ func TestSkippedFilesAreNamedInTheRunComment(t *testing.T) {
 		t.Error("a negative skipped count parsed")
 	}
 }
+
+func TestFindingTitleFunctionBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		function string
+		title    string
+	}{
+		{"", "INTSEC high authz: a.go"},
+		{"-", "INTSEC high authz: a.go"},
+		{"Read\t@v2", "INTSEC high authz: a.go Read (at)v2"},
+	} {
+		r := Record{Severity: "high", BugClass: "authz", Location: "a.go:10:2", Function: tc.function}
+		if got := NewFinding(r).Title; got != tc.title {
+			t.Errorf("function %q: title = %q, want %q", tc.function, got, tc.title)
+		}
+	}
+}
+
+func TestFindingFingerprintByteBoundary(t *testing.T) {
+	atLimit := "intsec:" + strings.Repeat("a", maxFingerprintLen-len("intsec:")-len("é")) + "é"
+	for _, tc := range []struct {
+		key  string
+		want bool
+	}{
+		{atLimit, true},
+		{atLimit + "a", false},
+		{"intsec:a\u00a0b", false},
+	} {
+		got, ok := FindingFingerprint(findingMarker + quoted(tc.key) + "\nbody")
+		if ok != tc.want || (ok && got != tc.key) {
+			t.Errorf("marker for %q returned (%q, %t), want accepted=%t", tc.key, got, ok, tc.want)
+		}
+	}
+}
+
+func TestParseResultEmptyRecords(t *testing.T) {
+	for _, records := range [][]map[string]any{nil, {}} {
+		env, err := ParseResult(resultLine(t, records...), "projects/factory/broker", base)
+		if err != nil {
+			t.Fatalf("records %#v: %v", records, err)
+		}
+		if len(env.Records) != 0 || env.Head != head || env.Base != base {
+			t.Errorf("records %#v: unexpected result %+v", records, env)
+		}
+	}
+}
