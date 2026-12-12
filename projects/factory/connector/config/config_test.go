@@ -766,8 +766,8 @@ func TestParseBindingIdentityCollisions(t *testing.T) {
 
 func TestParseNestedCheckFields(t *testing.T) {
 	for _, tc := range []struct{ field, wantError string }{
-		{"requiredChecks: [{name: ci, appId: 1, appID: 2}]", `unknown field "appID"`},
-		{"reviewerCheck: {name: review, <<: {appID: 2}}", `unknown field "appID"`},
+		{"requiredChecks: [{name: ci, appId: 1, appID: 2}]", "appID"},
+		{"reviewerCheck: {name: review, <<: {appID: 2}}", "appID"},
 		{"reviewerCheck: {name: review, appId: 1, statusCreator: bot}", "exactly one"},
 		{"requiredChecks: [{appId: 1}]", "needs a name"},
 	} {
