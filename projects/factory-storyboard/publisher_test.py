@@ -298,3 +298,14 @@ def test_code_spans_near_other_delimiters(source, expected):
     assert public_texts([source], [], lambda _: set()) == [expected]
     turn = dict(number=1, at="", role="assistant", text=source, toolCalls=[])
     assert public_turns([turn], [], lambda _: set())[0]["text"] == expected
+
+
+def test_public_turn_strips_private_fields_at_both_levels():
+    call = dict(name="read", input="file", output="contents")
+    header = dict(number=1, at="2026-11-02T12:00:00Z", role="assistant")
+    turn = dict(
+        header, text="done", userId="private", toolCalls=[dict(call, trace="private")]
+    )
+    assert public_turns([turn], [], matching(b"private")) == [
+        dict(header, text="done", withheld=False, toolCalls=[call])
+    ]

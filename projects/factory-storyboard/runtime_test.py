@@ -717,3 +717,20 @@ def test_issue_index(monkeypatch, enabled, merged_at):
         assert story["issues"] == expected
     else:
         assert "issues" not in story
+
+
+def test_pr_without_open_time_keeps_title_and_skips_timeline_event(monkeypatch):
+    Store(
+        monkeypatch,
+        [],
+        prs=[(4, dict(pr_number=10, title="Fix timing", opened_at=None))],
+    )
+    docs = runtime.documents(
+        None, "HOME", PROJECT, board((4, 1, [])), no_secrets, review_detail=True
+    )
+    issue = docs[2]["HOME-4"]
+    assert issue["pullRequests"] == [dict(number=10, title="Fix timing")]
+    assert [(event["kind"], event["at"]) for event in issue["timeline"]] == [
+        ("opened", "2026-11-02T00:00:00.000Z")
+    ]
+    validate(docs)
