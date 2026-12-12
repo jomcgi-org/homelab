@@ -2168,3 +2168,120 @@ func TestInteractiveFactoryActorSessionHistoryWatchSteerAndRestart(t *testing.T)
 	}
 	mb.mu.Unlock()
 }
+
+func TestServeRecoversFrameBoundary(t *testing.T) {
+	// Put the ID after a parameter that exceeds the reader's 64 KiB buffer.
+	input := "{broken\n" + `{"jsonrpc":"2.0","method":"authenticate","params":{"methodId":"` +
+		strings.Repeat("a", 128*1024) + `"},"id":17}` + "\n" +
+		`{"jsonrpc":"2.0","id":18}` + "\n"
+	var out bytes.Buffer
+	server, err := NewServer(ServerConfig{Bridge: newMockBridge(), In: strings.NewReader(input), Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		id   string
+		code int
+	}{{"null", ErrCodeParseError}, {"17", 0}, {"18", ErrCodeInvalidRequest}} {
+		line, err := out.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply rawEnvelope
+		if err := json.Unmarshal(line, &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.JSONRPC != JSONRPCVersion || string(reply.ID) != want.id {
+			t.Fatalf("unexpected envelope: %s", line)
+		}
+		if want.code == 0 {
+			if reply.Error != nil || string(reply.Result) != "{}" {
+				t.Fatalf("authenticate response: %s", line)
+			}
+		} else if reply.Error == nil || reply.Error.Code != want.code {
+			t.Fatalf("want error %d, got %s", want.code, line)
+		}
+	}
+	if out.Len() != 0 {
+		t.Fatalf("extra output: %s", out.Bytes())
+	}
+}
+
+func TestServeDisconnectMidFrame(t *testing.T) {
+	r, w := io.Pipe()
+	defer r.Close()
+	go func() {
+		_, _ = io.WriteString(w, `{"method":"initialize","id":`)
+		_ = w.CloseWithError(io.ErrUnexpectedEOF)
+	}()
+	var out bytes.Buffer
+	server, err := NewServer(ServerConfig{Bridge: newMockBridge(), In: r, Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Serve(context.Background()); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("Serve returned %v, want transport error", err)
+	}
+	var reply rawEnvelope
+	if err := json.Unmarshal(out.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if string(reply.ID) != "null" || reply.Error == nil || reply.Error.Code != ErrCodeParseError {
+		t.Fatalf("partial request response: %s", out.Bytes())
+	}
+}
+
+func TestCancelRequestBeforeTaskID(t *testing.T) {
+	bridge := newMockBridge()
+	started := make(chan struct{})
+	bridge.runTurnFn = func(ctx context.Context, _ string, _ protocol.TurnRequest, _ func(protocol.TurnEvent) error) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	h := startTestHarness(t, bridge, "")
+	h.sendRequest(1, MethodSessionNew, map[string]any{})
+	resp, _ := h.readUntilResponse("1")
+	var session SessionNewResult
+	if err := json.Unmarshal(resp.Result, &session); err != nil {
+		t.Fatal(err)
+	}
+	h.sendRequest(2, MethodSessionPrompt, map[string]any{
+		"sessionId": session.SessionID,
+		"prompt":    []map[string]string{{"type": "text", "text": "hello"}},
+	})
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("turn did not start")
+	}
+	h.sendRequest(3, MethodSessionCancel, map[string]string{"sessionId": session.SessionID})
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		reply := h.readMessage()
+		id := string(reply.ID)
+		if id == "" {
+			continue
+		}
+		if seen[id] || reply.Error != nil {
+			t.Fatalf("unexpected reply: %+v", reply)
+		}
+		switch id {
+		case "2":
+			var result SessionPromptResult
+			if err := json.Unmarshal(reply.Result, &result); err != nil || result.StopReason != protocol.StopCancelled {
+				t.Fatalf("prompt result: %s", reply.Result)
+			}
+		case "3":
+			if string(reply.Result) != "{}" {
+				t.Fatalf("cancel result: %s", reply.Result)
+			}
+		default:
+			t.Fatalf("unexpected response ID %s", id)
+		}
+		seen[id] = true
+	}
+}
