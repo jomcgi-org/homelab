@@ -1,11 +1,11 @@
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The Go packages that tla-manifest.toml anchors.
 _ANCHORED_SRCS = [
-    "//projects/factory/connector/dispatch:tla_anchored_srcs",
-    "//projects/factory/connector/planner:tla_anchored_srcs",
-    "//projects/factory/connector/store:tla_anchored_srcs",
+    "//projects/factory/connector/dispatch:fix_verdicts.go",
+    "//projects/factory/connector/dispatch:planner.go",
+    "//projects/factory/connector/planner:fixverdict.go",
+    "//projects/factory/connector/store:fix_verdicts.go",
 ]
 
 # invariant: HOME-1522-1

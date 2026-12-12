@@ -57,6 +57,12 @@ def test_committed_fixture_lock_matches():
     assert drift.check_manifest(FsTree(ROOT), MANIFEST) == []
 
 
+@pytest.mark.parametrize("files", [[GO, PY], [GO, PY, TS, "extra.go"]])
+def test_declared_files_must_match_even_in_observe_mode(tree, files, capsys):
+    assert run(tree, "check", "--observe", MANIFEST, "--anchored-files", *files) == 2
+    assert "BUILD anchor list differs" in capsys.readouterr().err
+
+
 def test_lock_is_stable(tree):
     before = tree.read(LOCK)
     assert run(tree, "lock", MANIFEST) == 0
@@ -157,6 +163,21 @@ def test_callee_in_another_package_file_is_read(tree):
             manifest_lib.Anchor("Claim", "action", GO, "Worker.ClaimJob")
         ]
     )
+
+
+@pytest.mark.parametrize("replacement", ["return false", ""])
+def test_full_tree_observe_reports_unanchored_helper_drift(tree, replacement, capsys):
+    helper = tree.root / DATA / "anchors/helper.go"
+    helper.write_text("package anchors\nfunc enabled() bool { return true }\n")
+    edit(tree, GO, 'return id != ""', 'return enabled() && id != ""')
+    assert run(tree, "lock", MANIFEST) == 0
+
+    if replacement:
+        helper.write_text(f"package anchors\nfunc enabled() bool {{ {replacement} }}\n")
+    else:
+        helper.unlink()
+    assert run(tree, "check", "--observe", MANIFEST) == 0
+    assert "callee enabled changed" in capsys.readouterr().out
 
 
 def test_test_files_are_not_callees(tree):
