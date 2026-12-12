@@ -126,3 +126,74 @@ func TestManifestJoinsSummits(t *testing.T) {
 		t.Fatalf("unexpected joined walk %+v", w)
 	}
 }
+
+func TestAccessStoreCoverageBoundaries(t *testing.T) {
+	const body = `{"schema_version":2,"generated_at":"2020-01-31T23:30:00-02:00","walks":{}}`
+	get := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{"access": {Body: []byte(body), ETag: "empty"}}}
+	s := NewAccess("stars", "access", time.Minute, get, slog.Default())
+	if err := s.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	current := s.Current()
+	if current == nil || current.Walks == nil || len(current.Walks) != 0 {
+		t.Fatalf("expected loaded empty walk map, got %+v", current)
+	}
+	generated := time.Date(2020, 2, 1, 1, 30, 0, 0, time.UTC)
+	expiry := time.Date(2020, 2, 8, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, date string
+		now        time.Time
+		want       bool
+	}{
+		{"before generation", "2020-02-01", generated.Add(-time.Nanosecond), false},
+		{"previous UTC date", "2020-01-31", generated, false},
+		{"first UTC date", "2020-02-01", generated, true},
+		{"last instant", "2020-02-07", expiry.Add(-time.Nanosecond), true},
+		{"outside service window", "2020-02-08", generated, false},
+		{"expired snapshot", "2020-02-07", expiry, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := current.Covers(tc.date, tc.now); got != tc.want {
+				t.Errorf("Covers(%q, %v) = %v, want %v", tc.date, tc.now, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAccessStoreReplacement(t *testing.T) {
+	const body = `{"generated_at":"2020-02-01T00:00:00Z","walks":{"a":{"stop_id":"first"}}}`
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"older by one nanosecond", strings.Replace(body, "2020-02-01T00:00:00Z", "2020-01-31T23:59:59.999999999Z", 1)},
+		{"null map", `{"generated_at":"2020-02-01T00:00:00Z","walks":null}`},
+		{"missing clock", `{"walks":{}}`},
+		{"invalid JSON", "{"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			get := &fakeR2{calls: map[string]int{}, tags: map[string]string{}, objects: map[string]r2.Object{"access": {Body: []byte(body), ETag: "v1"}}}
+			s := NewAccess("stars", "access", time.Minute, get, slog.Default())
+			ctx := context.Background()
+			if err := s.Refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+			first := s.Current()
+			get.objects["access"] = r2.Object{Body: []byte(tc.body), ETag: "v2"}
+			if err := s.Refresh(ctx); err == nil || s.Current() != first {
+				t.Fatalf("invalid replacement: err=%v, current=%+v", err, s.Current())
+			}
+			// A corrected replacement with the same generation clock and walk ID is valid.
+			get.objects["access"] = r2.Object{Body: []byte(strings.Replace(body, "first", "second", 1)), ETag: "v2"}
+			if err := s.Refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+			current := s.Current()
+			if get.tags["access"] != "v1" || current == nil || len(current.Walks) != 1 || current.Walks["a"].ID != "second" {
+				t.Fatalf("retry tag=%q, current=%+v", get.tags["access"], current)
+			}
+			if err := s.Refresh(ctx); err != nil || get.tags["access"] != "v2" || s.Current() != current {
+				t.Fatalf("repeated refresh: err=%v, tag=%q, current=%+v", err, get.tags["access"], s.Current())
+			}
+		})
+	}
+}
