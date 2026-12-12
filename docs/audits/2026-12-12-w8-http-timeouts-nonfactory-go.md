@@ -265,3 +265,174 @@ Line numbers are relative to each linked file at the audited revision. Retry ent
 - Garage retries errors ending in 403 or 404 when waiting for key propagation. Six attempts permit five five-second sleeps. Verify another status returns on the first attempt and persistent 404 stops on the sixth. See `projects/home-cluster/platform/garage/resources/garage_init.py:430-442`.
 - Edge trust sync checks a monotonic deadline after reading the Secret and sleeps a full poll interval. Verify a missing Secret at expiry produces the diagnostic and account for the last request and sleep in the Job budget. See `projects/home-cluster/platform/edge/chart/files/factory_auth_trust_sync.py:79-107`.
 - Asset staging retries opening a URL after an OS error with linearly increasing waits and a 60-second socket timeout. Reading and hashing the body happens after open_url returns. Test a mid-body disconnect separately from an open failure. See `projects/home-cluster/platform/substrate/gvisor-fork/assets/stage.py:45-53,66-78`.
+
+## Polling, reconciliation and test waits
+
+Each entry pairs the repeat condition with the wait inside its body. A fixed attempt count bounds the number of calls. Its elapsed time also depends on each call and sleep.
+
+- `projects/home-cluster/platform/authentik/chart/runtime/check.sh:11-16` — `for ((attempt = 1; attempt <= 60; attempt++)); do` reaches `sleep 5`.
+- `projects/home-cluster/platform/authentik/chart/runtime/social.py:27-70` — loop condition or iterable `('factory-auth.yaml', 'factory-kubectl.yaml', 'factory-social.yaml', 'bosun-apply.yaml')`, wait `sleep(2)` (L65).
+- `projects/home-cluster/platform/authentik/chart/runtime/social.py:58-68` — loop condition or iterable `range(30)`, wait `sleep(2)` (L65).
+- `projects/home-cluster/platform/authentik/resources/secret_init.py:137-152` — loop condition or iterable `COPIES`, wait `time.sleep(10)` (L143).
+- `projects/home-cluster/platform/authentik/resources/secret_init.py:141-144` — loop condition or iterable `current is None and time.monotonic() < deadline`, wait `time.sleep(10)` (L143).
+- `projects/home-cluster/platform/edge/chart/files/factory_auth_trust_sync.py:87-106` — loop condition or iterable `True`, wait `sleep(poll_interval)` (L106).
+- `projects/home-cluster/platform/edge/tests/oidc/run.sh:163-169` — `for _ in {1..30}; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/edge/tests/oidc/run.sh:205-207` — `for _ in {1..15}; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/edge/tests/oidc/run.sh:260-262` — `for _ in {1..15}; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/edge/tests/oidc/run.sh:311-313` — `for _ in {1..15}; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/edge/tests/oidc/session.py:41-52` — loop condition or iterable `True`, wait `time.sleep(1)` (L52).
+- `projects/home-cluster/platform/edge/tests/oidc/session.py:183-187` — loop condition or iterable `True`, wait `time.sleep(1)` (L187).
+- `projects/home-cluster/platform/edge/tests/oidc/session.py:220-247` — loop condition or iterable `True`, wait `time.sleep(1)` (L247).
+- `projects/home-cluster/platform/edge/tests/oidc/session.py:278-291` — loop condition or iterable `True`, wait `time.sleep(1)` (L291).
+- `projects/home-cluster/platform/garage/resources/garage_init.py:436-442` — loop condition or iterable `range(1, tries + 1)`, wait `time.sleep(wait)` (L442).
+- `projects/home-cluster/platform/garage/resources/garage_init.py:544-562` — loop condition or iterable `True`, wait `time.sleep(10)` (L562).
+- `projects/home-cluster/platform/grafana/resources/provision_viewer.py:85-86` — loop condition or iterable `True`, wait `time.sleep(86400)` (L86).
+- `projects/home-cluster/platform/grafana/tests/provision.py:37-42` — loop condition or iterable `range(90)`, wait `time.sleep(1)` (L42).
+- `projects/home-cluster/platform/grafana/tests/viewer_read.py:31-41` — loop condition or iterable `range(30)`, wait `time.sleep(1)` (L41).
+- `projects/home-cluster/platform/onepassword/tests/isolated.sh:31-34` — `for _ in {1..60}; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/onepassword/tests/isolated.sh:53-55` — `for _ in {1..30}; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/otel-collector/chart/collector_optin_test.py:1034-1042` — loop condition or iterable `range(300)`, wait `time.sleep(0.1)` (L1040).
+- `projects/home-cluster/platform/otel-collector/chart/collector_optin_test.py:1544-1550` — loop condition or iterable `range(100)`, wait `time.sleep(0.1)` (L1548).
+- `projects/home-cluster/platform/prometheus/resources/cloudflare_exporter.py:193-195` — loop condition or iterable `True`, wait `time.sleep(interval)` (L195).
+- `projects/home-cluster/platform/substrate/egress-scan/gate/provision/provision.py:154-162` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L156).
+- `projects/home-cluster/platform/substrate/egress-scan/gate/provision/provision.py:176-199` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L199).
+- `projects/home-cluster/platform/substrate/egress-scan/gate/provision/provision.py:336-352` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L338).
+- `projects/home-cluster/platform/substrate/gvisor-fork/assets/stage.py:46-53` — loop condition or iterable `range(1, ATTEMPTS + 1)`, wait `time.sleep(5 * attempt)` (L53).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/legacy-provision.py:150-158` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L152).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/legacy-provision.py:167-190` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L190).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/legacy-provision.py:334-350` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L336).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/provision.py:150-158` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L152).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/provision.py:167-190` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L190).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/provision.py:334-350` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L336).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/v3-provision.py:150-158` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L152).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/v3-provision.py:167-190` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L190).
+- `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/v3-provision.py:334-350` — loop condition or iterable `range(GET_TRIES)`, wait `time.sleep(POLL)` (L336).
+- `projects/home-cluster/platform/substrate/gvisor-fork/conformance/conformance.py:208-223` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L223).
+- `projects/home-cluster/platform/substrate/gvisor-fork/engine-pro/engine_pro_test.py:1009-1014` — loop condition or iterable `range(50)`, wait `time.sleep(0.1)` (L1014).
+- `projects/home-cluster/platform/substrate/gvisor-fork/engine/smoke.py:50-61` — loop condition or iterable `time.monotonic() - start < limit`, wait `time.sleep(0.2)` (L61).
+- `projects/home-cluster/platform/substrate/gvisor-fork/gvisor-assets-job.yaml:67-76` — `for i in $(seq 1 60); do` reaches `sleep 5`.
+- `projects/home-cluster/platform/substrate/gvisor-fork/latency/latency.py:221-235` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L235).
+- `projects/home-cluster/platform/substrate/gvisor-fork/x5/x5.py:181-184` — loop condition or iterable `not ready()`, wait `time.sleep(POLL)` (L184).
+- `projects/home-cluster/platform/substrate/resources/microvm-actor-spike.yaml:66-73` — `for i in $(seq 1 120); do` reaches `sleep 10`.
+- `projects/home-cluster/platform/substrate/resources/microvm-actor-spike/spike.py:139-153` — loop condition or iterable `True`, wait `time.sleep(POLL)` (L153).
+- `projects/home-cluster/platform/substrate/resources/microvm-assets.yaml:64-73` — `for i in $(seq 1 60); do` reaches `sleep 5`.
+- `projects/home-cluster/platform/substrate/resources/microvm-assets/stage.py:57-64` — loop condition or iterable `range(1, ATTEMPTS + 1)`, wait `time.sleep(5 * attempt)` (L64).
+- `projects/home-cluster/platform/substrate/resources/patches/postgres.yaml:23-24` — `until psql -U "${POSTGRES_USER}" -d postgres -Atc 'SELECT 1' >/dev/null 2>&1; do` reaches `sleep 1`.
+- `projects/home-cluster/platform/substrate/resources/snapshot-store.yaml:152-162` — `for i in $(seq 1 60); do` reaches `sleep 2`.
+- `projects/home-cluster/platform/substrate/resources/upstream/postgres.yaml:62-73` — `while true; do` reaches `sleep "${INTERVAL}" &`.
+- `projects/home-cluster/platform/substrate/resources/upstream/postgres.yaml:160-161` — `until psql -U "${POSTGRES_USER}" -d postgres -Atc 'SELECT 1' >/dev/null 2>&1; do` reaches `sleep 1`.
+- `projects/scotland-connector/chart/rate_limit_acceptance_test.py:252-262` — loop condition or iterable `time.monotonic() < deadline`, wait `time.sleep(0.05)` (L260).
+
+## Tests for deadline and retry behavior
+
+These are source assertions and named test cases. Each entry identifies a regression test to run when changing the corresponding boundary.
+
+- `projects/home-cluster/platform/substrate/egress-scan/detect/detect_test.go:106` — `TestCallerCancellationIsNoVerdict`.
+- `projects/home-cluster/platform/substrate/egress-scan/detect/detect_test.go:186` — `TestScanWithinBudgetReplacesTheDeadline`.
+- `projects/home-cluster/platform/substrate/egress-scan/detect/gitleaks/gitleaks_test.go:110` — `TestRegexReaderStopsAfterCancellation`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/gate_test.go:176` — `TestDeadlineHeaderReachesTheRouter`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/gate_test.go:204` — `TestDeadlineDefaultCapAndBadValues`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/gate_test.go:387` — `TestChildCrashMidRequestRetriesOnceAndReplenishes`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/gate_test.go:530` — `TestDeadlineHeaderCannotOverflow`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/gate_test.go:608` — `TestShutdownOrderIsDrainDelayThenListenersThenPoolThenAdmin`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/pool_test.go:287` — `TestShutdownDeletesEveryChild`.
+- `projects/home-cluster/platform/substrate/egress-scan/gate/tls_test.go:296` — `TestRouterDeadlineAndUnreachable`.
+- `projects/home-cluster/platform/substrate/egress-scan/llm_body_test.go:102` — `TestLargeLLMBodyScansUnderARouteDeadline`.
+- `projects/home-cluster/platform/substrate/egress-scan/llm_body_test.go:138` — `TestRouteDeadlineReplacesTheDetectorDeadline`.
+- `projects/home-cluster/platform/substrate/egress-scan/llm_body_test.go:161` — `TestParseRouteDeadlines`.
+- `projects/home-cluster/platform/t3-ate/acp/server_test.go:848` — `TestConcurrentCancelWhilePromptInFlight`.
+- `projects/home-cluster/platform/t3-ate/acp/server_test.go:1308` — `TestHTTPClientOverHTTPURLAndContextCancel`.
+- `projects/home-cluster/platform/t3-ate/acp/server_test.go:1485` — `TestServerServeUnblocksOnContextCancel`.
+- `projects/home-cluster/platform/t3-ate/acp/server_test.go:2237` — `TestCancelRequestBeforeTaskID`.
+- `projects/home-cluster/platform/t3-ate/bridge/service_test.go:625` — `TestRunTurnAutoRevertCrashedSessionAndPlacementWaitRetry`.
+- `projects/home-cluster/platform/t3-ate/bridge/service_test.go:898` — `TestCancelSuspendRevertDeleteActions`.
+- `projects/home-cluster/platform/t3-ate/bridge/service_test.go:1231` — `TestCancelTurnRejectsCrossSessionTaskOwnership`.
+- `projects/home-cluster/platform/t3-ate/bridge/service_test.go:1267` — `TestRunTurnNotAcceptedFailsPromptlyAndDisconnectCancelsRemoteTask`.
+- `projects/home-cluster/platform/t3-ate/syncer/syncer_test.go:578` — `TestRunRetriesConflictingSettlement`.
+
+## Go call sites and direct test references
+
+The middle column gives the expression that establishes the boundary. The last column identifies tests in the package that name the enclosing function or method. A direct reference establishes reachability only. “Unverified” means the boundary still needs a behavioral assertion or a trace through an indirect caller.
+
+| Source | Boundary inside the enclosing function | Direct test references |
+| --- | --- | --- |
+| `projects/home-cluster/platform/argocd/healer/main.go:28` | `package initialization` · `client  = http.Client{Timeout: 45 * time.Second}` | Unverified |
+| `projects/home-cluster/platform/argocd/healer/main.go:412` | `main` · `go func() { log.Fatal(http.ListenAndServe(":9091", nil)) }()` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/detect/detecttest/conformance.go:158` | `Conformance` · `ctx, cancel := context.WithTimeout(context.Background(), full/10)` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/detect/host.go:111` | `ScanWithin` · `callCtx, cancel = context.WithTimeout(ctx, limit)` | `projects/home-cluster/platform/substrate/egress-scan/detect/detect_test.go:194` |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/gate.go:64` | `serveScan` · `ctx, cancel := context.WithTimeout(r.Context(), deadline)` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/gate.go:155` | `scan` · `for attempt := 0; attempt < 2; attempt++ {` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/main.go:59` | `run` · `scan := &http.Server{` | `projects/home-cluster/platform/substrate/egress-scan/gate/pool_test.go:75` |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/main.go:64` | `run` · `admin := &http.Server{` | `projects/home-cluster/platform/substrate/egress-scan/gate/pool_test.go:75` |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/main.go:70` | `run` · `for _, s := range []*http.Server{scan, admin} {` | `projects/home-cluster/platform/substrate/egress-scan/gate/pool_test.go:75` |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/main.go:102` | `shutdownInOrder` · `grace, cancel := context.WithTimeout(context.Background(), cfg.ShutdownGrace)` | `projects/home-cluster/platform/substrate/egress-scan/gate/gate_test.go:628` |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/pool.go:178` | `listOwn` · `cctx, cancel := context.WithTimeout(ctx, p.cfg.APICallTimeout)` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/pool.go:190` | `deleteOne` · `cctx, cancel := context.WithTimeout(ctx, p.cfg.APICallTimeout)` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/pool.go:295` | `replenish` · `ctx, cancel := context.WithTimeout(p.baseCtx, p.cfg.APICallTimeout*2)` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/gate/router.go:111` | `newHTTPRouter` · `client: &http.Client{` | `projects/home-cluster/platform/substrate/egress-scan/gate/tls_test.go:313` |
+| `projects/home-cluster/platform/substrate/egress-scan/main.go:80` | `main` · `metricsServer := &http.Server{` | Unverified |
+| `projects/home-cluster/platform/substrate/egress-scan/scan.go:64` | `Check` · `scanCtx, cancel = context.WithTimeout(ctx, deadline)` | `projects/home-cluster/platform/substrate/egress-scan/labels_test.go:158`, `projects/home-cluster/platform/substrate/egress-scan/llm_body_test.go:110`, `projects/home-cluster/platform/substrate/egress-scan/scan_test.go:113` |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/gate.go:64` | `serveScan` · `ctx, cancel := context.WithTimeout(r.Context(), deadline)` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/gate.go:155` | `scan` · `for attempt := 0; attempt < 2; attempt++ {` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/main.go:74` | `run` · `scan := &http.Server{` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/main.go:79` | `run` · `admin := &http.Server{` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/main.go:85` | `run` · `for _, s := range []*http.Server{scan, admin} {` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/main.go:117` | `shutdownInOrder` · `grace, cancel := context.WithTimeout(context.Background(), cfg.ShutdownGrace)` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/pool.go:178` | `listOwn` · `cctx, cancel := context.WithTimeout(ctx, p.cfg.APICallTimeout)` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/pool.go:190` | `deleteOne` · `cctx, cancel := context.WithTimeout(ctx, p.cfg.APICallTimeout)` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/pool.go:295` | `replenish` · `ctx, cancel := context.WithTimeout(p.baseCtx, p.cfg.APICallTimeout*2)` | Unverified |
+| `projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/router.go:111` | `newHTTPRouter` · `client: &http.Client{` | Unverified |
+| `projects/home-cluster/platform/t3-ate/acp/client.go:149` | `NewHTTPClient` · `controlHTTP: &http.Client{` | `projects/home-cluster/platform/t3-ate/acp/server_test.go:1245` |
+| `projects/home-cluster/platform/t3-ate/acp/client.go:154` | `NewHTTPClient` · `streamHTTP: &http.Client{` | `projects/home-cluster/platform/t3-ate/acp/server_test.go:1245` |
+| `projects/home-cluster/platform/t3-ate/acp/client.go:184` | `execTokenCmd` · `cmdCtx, cancel := context.WithTimeout(ctx, defaultTokenCmdTimeout)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/acp/git.go:42` | `DetectGitContext` · `detectCtx, cancel := context.WithTimeout(ctx, gitDetectTimeout)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/acp/server.go:1068` | `handleSessionCancel` · `cancelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/ate/client.go:254` | `withDefaultTimeout` · `return context.WithTimeout(ctx, d)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/bridge/service.go:832` | `executeTurn` · `cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/bridge/tokenrequest.go:87` | `newKubeHTTPClient` · `return &http.Client{` | Unverified |
+| `projects/home-cluster/platform/t3-ate/bridge/tokenrequest.go:166` | `TokenSource` · `ctx, cancel := context.WithTimeout(context.Background(), defaultTokenRequestTimeout)` | `projects/home-cluster/platform/t3-ate/bridge/tokenrequest_test.go:72` |
+| `projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge/main.go:243` | `run` · `srv: &http.Server{` | Unverified |
+| `projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge/main.go:269` | `run` · `srv: &http.Server{` | Unverified |
+| `projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge/main.go:302` | `run` · `shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge/main.go:352` | `runUnixProbe` · `ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge/main.go:355` | `runUnixProbe` · `client := &http.Client{` | Unverified |
+| `projects/home-cluster/platform/t3-ate/syncer/t3client.go:213` | `NewT3RPCClient` · `httpClient = &http.Client{Timeout: 15 * time.Second}` | `projects/home-cluster/platform/t3-ate/syncer/syncer_test.go:170` |
+| `projects/home-cluster/platform/t3-ate/syncer/t3client.go:517` | `dialRPC` · `dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/syncer/t3client.go:706` | `mintLocalSessionToken` · `cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)` | Unverified |
+| `projects/home-cluster/platform/t3-ate/syncer/t3client.go:750` | `runTokenCommand` · `cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)` | Unverified |
+| `projects/personal-mcp/cmd/personal-mcp/main.go:144` | `run` · `mcpSrv := &http.Server{` | Unverified |
+| `projects/personal-mcp/cmd/personal-mcp/main.go:151` | `run` · `adminSrv := &http.Server{` | Unverified |
+| `projects/personal-mcp/cmd/personal-mcp/main.go:185` | `run` · `shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)` | Unverified |
+| `projects/personal-mcp/ha.go:79` | `httpClient` · `func (r *Reader) httpClient() *http.Client {` | Unverified |
+| `projects/personal-mcp/ha.go:83` | `httpClient` · `return &http.Client{` | Unverified |
+| `projects/personal-mcp/mcp.go:191` | `call` · `ctx, cancel := context.WithTimeout(ctx, 30*time.Second)` | Unverified |
+| `projects/scotland-connector/cmd/connector/main.go:280` | `loadUntilReady` · `for backoff := time.Second; ctx.Err() == nil; backoff = min(2*backoff, 30*time.Second) {` | `projects/scotland-connector/cmd/connector/main_test.go:239` |
+| `projects/scotland-connector/cmd/connector/main.go:281` | `loadUntilReady` · `rctx, cancel := context.WithTimeout(ctx, 30*time.Second)` | `projects/scotland-connector/cmd/connector/main_test.go:239` |
+| `projects/scotland-connector/cmd/connector/main.go:302` | `run` · `a, err := newApp(cfg, log, &http.Client{Timeout: 30 * time.Second})` | Unverified |
+| `projects/scotland-connector/cmd/connector/main.go:310` | `run` · `publicSrv := &http.Server{` | Unverified |
+| `projects/scotland-connector/cmd/connector/main.go:319` | `run` · `adminSrv := &http.Server{Addr: cfg.adminAddr, Handler: a.admin, ReadHeaderTimeout: 5 * time.Second}` | Unverified |
+| `projects/scotland-connector/cmd/connector/main.go:321` | `run` · `for _, srv := range []*http.Server{publicSrv, adminSrv} {` | Unverified |
+| `projects/scotland-connector/cmd/connector/main.go:357` | `run` · `sctx, cancel := context.WithTimeout(context.Background(), cfg.shutdownGrace)` | Unverified |
+| `projects/scotland-connector/cmd/hikes-writer/main.go:40` | `package initialization` · `var client = &http.Client{Timeout: 30 * time.Second}` | Unverified |
+| `projects/scotland-connector/cmd/hikes-writer/roadworks.go:206` | `roadworks` · `hc := &http.Client{Timeout: 5 * time.Minute}` | Unverified |
+| `projects/scotland-connector/cmd/hikes-writer/sepa.go:93` | `fetchLevels` · `for attempt := 0; ; attempt++ {` | Unverified |
+| `projects/scotland-connector/cmd/hikes-writer/sepa.go:174` | `sepa` · `client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}` | Unverified |
+| `projects/scotland-connector/cmd/hikes-writer/transport.go:248` | `publishTransport` · `hc := http.Client{Timeout: 15 * time.Minute}` | Unverified |
+| `projects/scotland-connector/cmd/hikes-writer/ukv.go:493` | `ukv` · `hc := &http.Client{Timeout: 2 * time.Minute}` | Unverified |
+| `projects/scotland-connector/cmd/stars-aurora/main.go:78` | `run` · `ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)` | `projects/scotland-connector/cmd/stars-aurora/main_test.go:28` |
+| `projects/scotland-connector/cmd/stars-aurora/main.go:80` | `run` · `in, err := aurora.Collect(ctx, &http.Client{}, points, time.Now)` | `projects/scotland-connector/cmd/stars-aurora/main_test.go:28` |
+| `projects/scotland-connector/cmd/stars-forecast/main.go:374` | `run` · `return importPlaces(ctx, state, &http.Client{Timeout: 15 * time.Minute}, os.Getenv("OS_OPEN_NAMES_LISTING"))` | `projects/scotland-connector/cmd/stars-forecast/forecast_test.go:120` |
+| `projects/scotland-connector/cmd/stars-forecast/main.go:409` | `run` · `client := &http.Client{Timeout: 30 * time.Second}` | `projects/scotland-connector/cmd/stars-forecast/forecast_test.go:120` |
+| `projects/scotland-connector/cmd/warnings-producer/main.go:63` | `publicationFromEnv` · `}, &http.Client{Timeout: 10 * time.Second})` | `projects/scotland-connector/cmd/warnings-producer/main_test.go:96` |
+| `projects/scotland-connector/cmd/warnings-producer/main.go:118` | `main` · `ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)` | Unverified |
+| `projects/scotland-connector/internal/r2/client.go:63` | `New` · `httpClient = &http.Client{Timeout: 30 * time.Second}` | `projects/scotland-connector/internal/r2/client_test.go:67` |
+| `projects/scotland-connector/internal/store/access.go:53` | `Run` · `rctx, cancel := context.WithTimeout(ctx, s.interval)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/store/aurora.go:55` | `Run` · `c, cancel := context.WithTimeout(ctx, 30*time.Second)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/store/hills.go:45` | `Run` · `rctx, cancel := context.WithTimeout(ctx, s.interval)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/store/roadworks.go:58` | `Run` · `c, cancel := context.WithTimeout(ctx, 30*time.Second)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/store/store.go:229` | `Run` · `rctx, cancel := context.WithTimeout(ctx, s.cfg.Interval)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/store/summits.go:73` | `Run` · `c, cancel := context.WithTimeout(ctx, 30*time.Second)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/store/walks.go:130` | `refreshLogged` · `rctx, cancel := context.WithTimeout(ctx, s.interval)` | Unverified |
+| `projects/scotland-connector/internal/store/warnings.go:72` | `Run` · `c, cancel := context.WithTimeout(ctx, 30*time.Second)` | `projects/scotland-connector/internal/store/store_test.go:231`, `projects/scotland-connector/internal/store/summits_test.go:48` |
+| `projects/scotland-connector/internal/warnings/producer.go:143` | `Collect` · `client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}` | `projects/scotland-connector/internal/warnings/warnings_test.go:257` |
+| `projects/trips/ingest/main.go:334` | `main` · `server := http.Server{Addr: ":8080", Handler: mux, ReadTimeout: 2 * time.Minute, ReadHeaderTimeout: 10 * time.Second}` | Unverified |
