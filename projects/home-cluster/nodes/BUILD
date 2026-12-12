@@ -4,6 +4,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The test needs installer and unit files as runfiles.
 # gazelle:exclude agent_pool_test.py
+# gazelle:exclude anonymous_auth_test.py
 # gazelle:exclude install_t3_ate_socket_test.py
 # gazelle:exclude install_t3_socket_test.py
 # gazelle:exclude node_config_test.py
@@ -170,6 +171,16 @@ py_test(
         "bootstrap-nodes.sh",
         "sync-internal-auth.sh",
     ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
+    name = "anonymous_auth_test",
+    srcs = ["anonymous_auth_test.py"],
+    data = ["k3s-config.yaml"],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
