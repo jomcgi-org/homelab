@@ -647,17 +647,24 @@ func (s *Store) PriorCIFailureOnTree(ctx context.Context, workID, prID int64, tr
 	return repeated, err
 }
 
-// DeliveredCommitFindings checks individual commit/rule keys across rounds on this tree.
-func (s *Store) DeliveredCommitFindings(ctx context.Context, prID int64, tree string, keys []string) (bool, error) {
-	var delivered bool
-	err := s.DB.QueryRowContext(ctx, `SELECT NOT EXISTS (
-		SELECT unnest($3::text[])
-		EXCEPT
-		SELECT unnest(string_to_array(ev.failure_key, '/'))
-		FROM review_event ev JOIN run r ON r.id=ev.round_run_id
-		WHERE ev.pull_request_id=$1 AND r.round_head_tree=$2 AND ev.disposition='acted'
-	)`, prID, tree, pq.Array(keys)).Scan(&delivered)
-	return delivered, err
+// DeliveredCommitKeys returns the replay filter for this PR and tree.
+func (s *Store) DeliveredCommitKeys(ctx context.Context, prID int64, tree string) (map[string]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT k FROM review_event ev JOIN run r ON r.id=ev.round_run_id
+	CROSS JOIN LATERAL unnest(string_to_array(ev.failure_key, '/')) AS keys(k)
+	WHERE ev.pull_request_id=$1 AND r.round_head_tree=$2 AND ev.disposition='acted' AND k LIKE 'commit-%'`, prID, tree)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys[key] = true
+	}
+	return keys, rows.Err()
 }
 
 // StartRound records a review round: a connector run in the work item's

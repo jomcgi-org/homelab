@@ -577,6 +577,38 @@ func TestCompareReturnsResolvedBase(t *testing.T) {
 	}
 }
 
+func TestComparisonCommitsChecksAllPages(t *testing.T) {
+	for _, complete := range []bool{true, false} {
+		t.Run(strconv.FormatBool(complete), func(t *testing.T) {
+			head := fmt.Sprintf("%040x", 101)
+			base := strings.Repeat("a", 40)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var commits []map[string]string
+				switch r.URL.Query().Get("page") {
+				case "1":
+					for i := 1; i <= 100; i++ {
+						commits = append(commits, map[string]string{"sha": fmt.Sprintf("%040x", i)})
+					}
+				case "2":
+					if complete {
+						commits = append(commits, map[string]string{"sha": head})
+					}
+				default:
+					t.Error("unexpected comparison page")
+				}
+				json.NewEncoder(w).Encode(map[string]any{"base_commit": map[string]string{"sha": base}, "total_commits": 101, "commits": commits})
+			}))
+			defer srv.Close()
+			c := &Client{BaseURL: srv.URL, Tokens: fixedTokens{}}
+			var pages []int
+			got, err := c.ComparisonCommits(context.Background(), "org/repo", base, head, func(page int) error { pages = append(pages, page); return nil })
+			if !slices.Equal(pages, []int{1, 2}) || (complete && (err != nil || len(got) != 101 || !got[head])) || (!complete && (err == nil || got != nil)) {
+				t.Fatalf("pages=%v commits=%d err=%v", pages, len(got), err)
+			}
+		})
+	}
+}
+
 func TestCompareCredentialRetry(t *testing.T) {
 	checkCredentialRetry(t, func(c *Client, before func() error) error {
 		_, err := c.CompareWithAttempts(context.Background(), "org/repo", "main", "head", before)

@@ -326,7 +326,7 @@ connector page BuildBuddy's GetLog API; each page is untrusted output. Only
 names that exist at the PR's `baseRefOid` on `main` pass. The prompt quotes
 verified names inside an untrusted evidence block, with at most 20 targets
 and 30 tests, plus up to 20 PR content scan findings: a fixed rule name and
-a path GitHub lists for the PR (HOME-893 never saw them). A merge-queue ejection uses the same path
+a path GitHub lists for the PR (HOME-893 never saw them). On a repeated tree, additional commit-message findings must match a fixed rule and a commit in the complete GitHub comparison of the pinned base and head. A merge-queue ejection uses the same path
 and PR base, never the synthetic commit. Missing base evidence adds only
 `base_read`; GitHub credential refusals use the dispatch retry path.
 `factory_connector_ci_log_reads_total` counts invocation outcomes.

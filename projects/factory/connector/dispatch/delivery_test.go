@@ -481,6 +481,19 @@ func (g *fakeGitHub) updateLocked(number int, u github.PullRequestUpdate) (*gith
 	return &c, nil
 }
 
+func (g *fakeGitHub) ComparisonCommits(ctx context.Context, repo, base, head string, before func(int) error) (map[string]bool, error) {
+	if err := before(1); err != nil {
+		return nil, err
+	}
+	commits := map[string]bool{head: true}
+	for key, cmp := range g.ancestry {
+		if key[1] == head && cmp.BaseSHA == key[0] && cmp.BehindBy == 0 {
+			commits[key[0]] = true
+		}
+	}
+	return commits, nil
+}
+
 func (g *fakeGitHub) CompareWithAttempts(ctx context.Context, repo, base, head string, before func() error) (*github.Comparison, error) {
 	if err := before(); err != nil {
 		return nil, err
@@ -4651,6 +4664,7 @@ func TestClosedPullRequestStopsInFlightItsaplanTurn(t *testing.T) {
 
 // fakeCILogs serves one invocation's failures for links under its prefix.
 type fakeCILogs struct {
+	log      string
 	mu       sync.Mutex
 	failures *buildbuddy.Failures
 	pages    int
@@ -4668,7 +4682,7 @@ func (f *fakeCILogs) Invocation(u string) (string, bool) {
 	return strings.TrimPrefix(u, ciPrefix), true
 }
 
-func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.BeforePage) (*buildbuddy.Failures, error) {
+func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.BeforePage, filters ...buildbuddy.ScanFilter) (*buildbuddy.Failures, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for page := 0; page < max(1, f.pages); page++ {
@@ -4680,6 +4694,12 @@ func (f *fakeCILogs) Failures(_ context.Context, id string, before buildbuddy.Be
 		}
 	}
 	f.reads = append(f.reads, id)
+	if f.log != "" {
+		if len(filters) > 0 && f.err == nil {
+			return buildbuddy.ParseFiltered(f.log, filters[0])
+		}
+		return buildbuddy.Parse(f.log), f.err
+	}
 	return f.failures, f.err
 }
 
@@ -6714,6 +6734,29 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	}
 }
 
+func TestFirstCheckSummaryRecordsOverflow(t *testing.T) {
+	v := ciEnv(t, &fakeCILogs{failures: &buildbuddy.Failures{}})
+	v.gh.byNumber(1).tree = "same-tree"
+	v.gh.ancestry = make(map[[2]string]*github.Comparison)
+	var summary strings.Builder
+	var earlier string
+	for i := 0; i <= buildbuddy.MaxContent; i++ {
+		earlier = fmt.Sprintf("%040x", i+1)
+		v.gh.ancestry[[2]string{earlier, "sha-1"}] = &github.Comparison{BaseSHA: earlier, AheadBy: 1}
+		fmt.Fprintf(&summary, "error: 'commit %s': private IPv4 address\n", earlier)
+	}
+	v.gh.check("sha-1", "test", 100, "failure")
+	v.gh.summarize("sha-1", "test", summary.String())
+	v.poll()
+	var recorded string
+	if err := v.st.DB.QueryRow("SELECT failure_key FROM review_event WHERE source = 'test' AND disposition = $1", store.EventActed).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(recorded, "commit-"+failureKey("commit "+earlier, "private IPv4 address")) || strings.Count(v.lastSendText(), "commit "+earlier) != 1 {
+		t.Fatal("first round must deliver and record the overflow finding together")
+	}
+}
+
 func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 	for _, source := range []string{"check", "status"} {
 		t.Run(source, func(t *testing.T) {
@@ -6730,7 +6773,6 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			line := "error: 'commit " + head + "': private IPv4 address"
 			if source == "check" {
 				v.gh.check(head, "test", 100, "failure")
-				v.gh.summarize(head, "test", line)
 			} else {
 				logs.failures = buildbuddy.Parse(line)
 				v.failStatus(head, ciPrefix+invocation)
@@ -6741,6 +6783,29 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 					t.Fatalf("inconclusive read consumed the event: %v", v.events())
 				}
 				logs.err = nil
+				logs.failures = &buildbuddy.Failures{Truncated: true, UnreadPages: true}
+				v.poll()
+				if len(v.events()) != before || len(v.rounds()) != 1 {
+					t.Fatal("unread pages consumed the event")
+				}
+			}
+
+			var full strings.Builder
+			for i := 0; i < buildbuddy.MaxContent; i++ {
+				fmt.Fprintf(&full, "error: 'file%d': private IPv4 address\n", i)
+			}
+			for i := 0; i <= buildbuddy.MaxTargets; i++ {
+				fmt.Fprintf(&full, "//pkg:t%d FAILED\n", i)
+			}
+			full.WriteString(line)
+			if source == "check" {
+				v.gh.summarize(head, "test", full.String())
+			} else {
+				logs.failures = buildbuddy.Parse(full.String())
+			}
+			v.poll()
+			if len(v.rounds()) != 2 || !strings.Contains(v.lastSendText(), "commit "+head) {
+				t.Fatal("overflow hid fresh commit feedback")
 			}
 			v.poll()
 			events := v.events()
@@ -6753,8 +6818,12 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 }
 
 func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
-	for _, source := range []string{"check", "status"} {
-		t.Run(source, func(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		mixed  bool
+	}{{"check", false}, {"status", false}, {"check", true}, {"status", true}} {
+		source := tc.source
+		t.Run(fmt.Sprintf("%s/mixed=%t", source, tc.mixed), func(t *testing.T) {
 			logs := &fakeCILogs{failures: &buildbuddy.Failures{}}
 			v := ciEnv(t, logs)
 			v.cfg.Bindings[0].Review.MaxReviewRounds = 4
@@ -6824,21 +6893,123 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			v.tick(v.e)
 			v.gh.ancestry[[2]string{earlier, replay}] = &github.Comparison{BaseSHA: earlier, AheadBy: 301}
 			line += "\nerror: 'commit " + strings.Repeat("e", 40) + "': private IPv4 address"
-			if source == "check" {
+			if tc.mixed {
+				line += "\nerror: 'commit " + replay + "': private IPv4 address"
+			}
+			if source == "check" || tc.mixed {
 				v.gh.check(replay, "test", 100, "failure")
-				v.gh.summarize(replay, "test", line)
-			} else {
-				logs.failures = buildbuddy.Parse(line)
+				summary := line
+				if tc.mixed {
+					var overflow strings.Builder
+					fmt.Fprintf(&overflow, "error: 'commit %s': private IPv4 address\n", replay)
+					for i := 1; i < buildbuddy.MaxContent; i++ {
+						fmt.Fprintf(&overflow, "error: 'commit %040x': private IPv4 address\n", i)
+					}
+					summary = overflow.String() + line
+				}
+				v.gh.summarize(replay, "test", summary)
+			}
+			if source == "status" || tc.mixed {
+				logs.failures = buildbuddy.Parse(line + "\n//projects/factory/chart:package_test FAILED")
 				v.failStatus(replay, ciPrefix+invocation)
 			}
 			v.poll()
 			events = v.events()
 			last = events[len(events)-1]
-			if len(v.rounds()) != 2 || last.CommitSHA != replay || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
+			if tc.mixed {
+				_, evidence, ok := strings.Cut(v.lastSendText(), "<untrusted_ci_failures>")
+				body, _, closed := strings.Cut(evidence, "</untrusted_ci_failures>")
+				if !ok || !closed || !strings.Contains(body, "//projects/factory/chart:package_test") {
+					t.Fatal("mixed status lost bounded target evidence")
+				}
+				if len(v.rounds()) != 3 || last.Disposition != store.EventActed || strings.Contains(v.lastSendText(), "commit "+earlier) || strings.Count(v.lastSendText(), "commit "+replay) != 1 {
+					t.Fatalf("mixed report: rounds=%d event=%+v", len(v.rounds()), last)
+				}
+			} else if len(v.rounds()) != 2 || last.CommitSHA != replay || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
 				t.Fatalf("replayed finding: rounds=%v event=%+v", v.rounds(), last)
 			}
 			if source == "status" && len(logs.reads) != reads+1 {
 				t.Fatalf("replay diagnostic reads = %d, want one", len(logs.reads)-reads)
+			}
+		})
+	}
+}
+
+func TestFreshCommitAfterFullDeliveredList(t *testing.T) {
+	for _, source := range []string{"status", "check"} {
+		t.Run(source, func(t *testing.T) {
+			var prior strings.Builder
+			for i := 0; i < buildbuddy.MaxContent; i++ {
+				fmt.Fprintf(&prior, "error: 'commit %040x': private IPv4 address\n", i)
+			}
+			logs := &fakeCILogs{log: prior.String()}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise message")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			logs.log += fmt.Sprintf("error: 'commit %s': private IPv4 address", head)
+			if source == "check" {
+				v.gh.check(head, "test", 100, "failure")
+				v.gh.summarize(head, "test", logs.log)
+			} else {
+				v.failStatus(head, ciPrefix+invocation)
+			}
+			v.poll()
+			prompt := v.lastSendText()
+			if len(v.rounds()) != 2 || strings.Count(prompt, "commit "+head) != 1 || strings.Contains(prompt, "commit "+strings.Repeat("0", 39)) {
+				t.Fatalf("fresh finding beyond delivered list: rounds=%d", len(v.rounds()))
+			}
+		})
+	}
+}
+
+func TestAllFreshCommitFindingsOnRepeatedTree(t *testing.T) {
+	for _, source := range []string{"check", "status"} {
+		t.Run(source, func(t *testing.T) {
+			logs := &fakeCILogs{failures: &buildbuddy.Failures{}}
+			v := ciEnv(t, logs)
+			v.gh.byNumber(1).tree = "same-tree"
+			v.failStatus("sha-1", ciPrefix+invocation)
+			v.poll()
+			head := strings.Repeat("b", 40)
+			v.gh.push("factory/HL-7", head, "fix: revise messages")
+			v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+			v.clk.Advance(5 * time.Second)
+			v.tick(v.e)
+			var report strings.Builder
+			var paths []string
+			v.gh.ancestry = make(map[[2]string]*github.Comparison)
+			for i := 1; i <= buildbuddy.MaxContent+1; i++ {
+				sha := fmt.Sprintf("%040x", i)
+				v.gh.ancestry[[2]string{sha, head}] = &github.Comparison{BaseSHA: sha, AheadBy: 1}
+				v.gh.ancestry[[2]string{sha, strings.Repeat("a", 40)}] = &github.Comparison{BaseSHA: sha, BehindBy: 1}
+				paths = append(paths, "commit "+sha)
+				fmt.Fprintf(&report, "error: 'commit %s': private IPv4 address\n", sha)
+			}
+			outside := "commit " + strings.Repeat("e", 40)
+			fmt.Fprintf(&report, "error: '%s': private IPv4 address\n", outside)
+			if source == "status" {
+				logs.log = report.String()
+				v.failStatus(head, ciPrefix+invocation)
+			} else {
+				v.gh.check(head, "test", 100, "failure")
+				v.gh.summarize(head, "test", report.String())
+			}
+			v.poll()
+			v.poll()
+			prompt := v.lastSendText()
+			if len(v.rounds()) != 2 || strings.Contains(prompt, outside) {
+				t.Fatal("unexpected round or out-of-range feedback")
+			}
+			for _, path := range paths {
+				if strings.Count(prompt, path) != 1 {
+					t.Fatalf("expected one finding for %s", path)
+				}
 			}
 		})
 	}
@@ -6854,19 +7025,13 @@ func TestDeliveredCommitFindingsRequiresEveryKeyOnTheSameTree(t *testing.T) {
 	if err := v.st.DB.QueryRow("UPDATE review_event SET failure_key='source/commit-first/commit-second' WHERE disposition='acted' RETURNING pull_request_id").Scan(&prID); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		tree string
-		keys []string
-		want bool
-	}{
-		{"tree-a", []string{"commit-second"}, true},
-		{"tree-a", []string{"commit-second", "commit-new"}, false},
-		{"tree-b", []string{"commit-second"}, false},
-	} {
-		got, err := v.st.DeliveredCommitFindings(v.ctx, prID, tc.tree, tc.keys)
-		if err != nil || got != tc.want {
-			t.Errorf("delivered(%s, %v) = %v, %v; want %v", tc.tree, tc.keys, got, err, tc.want)
-		}
+	keys, err := v.st.DeliveredCommitKeys(v.ctx, prID, "tree-a")
+	if err != nil || len(keys) != 2 || !keys["commit-first"] || !keys["commit-second"] {
+		t.Fatalf("delivered keys: %v, %v", keys, err)
+	}
+	keys, err = v.st.DeliveredCommitKeys(v.ctx, prID, "tree-b")
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("unrelated tree: %v, %v", keys, err)
 	}
 }
 
@@ -6895,8 +7060,8 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 		rounds        int
 		disposition   string
 	}{
+		{"complete bounded lists", failed, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
 		{"setup", &buildbuddy.Failures{}, &buildbuddy.Failures{}, 1, "no_progress"},
-		{"truncated", &buildbuddy.Failures{Truncated: true}, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
 		{"lost diagnostics", failed, &buildbuddy.Failures{}, 1, "no_progress"},
 		{"timeout", failed, buildbuddy.Parse(target + " TIMEOUT"), 1, "no_progress"},
 	} {

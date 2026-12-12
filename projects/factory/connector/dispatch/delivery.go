@@ -33,6 +33,7 @@ import (
 
 // GitHub is the subset of the GitHub client delivery uses.
 type GitHub interface {
+	ComparisonCommits(context.Context, string, string, string, func(int) error) (map[string]bool, error)
 	CloseStoppedPullRequest(context.Context, string, int, func() error) error
 	IssueComments(context.Context, string, int) ([]github.Comment, bool, error)
 	ListCheckRunsWithJournal(context.Context, string, string, github.CheckRunFilter, bool, func(int) error) ([]github.CheckRun, error)
@@ -1778,6 +1779,7 @@ type candidate struct {
 	split bool
 
 	// ciURL is a CI status's link, used only to find its invocation.
+	summary    string
 	ciURL      string
 	commitScan commitScanResult
 	// goal marks the reviewer's own check holding a goal finding of the
@@ -1896,6 +1898,7 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 			text: fmt.Sprintf("Check %q concluded %s (%s): %s\n\n%s", c.Name, c.Conclusion, c.URL, c.Title,
 				summary),
 			commitScan: scan,
+			summary:    c.Summary,
 			split:      reviewerSplit(p, c),
 			goal:       reviewerGoal(p, c, wi.IssueKey),
 		})
@@ -1957,6 +1960,88 @@ func (e *Engine) previewPassed(ctx context.Context, repo, sha string, prID int64
 	return found, nil
 }
 
+// sameTreeCIDisposition leaves an unreadable repeated failure pending. For a
+// repeated tree only unseen commit findings in the current PR justify a round.
+func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate, rangeSHAs map[string]bool) (string, error) {
+	repeated, err := e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
+	if err != nil || (!repeated && !c.commitScan.incomplete) {
+		return store.EventActed, err
+	}
+	keys, err := e.st.DeliveredCommitKeys(ctx, pr.ID, d.HeadTree)
+	if err != nil {
+		return "", err
+	}
+	filter := buildbuddy.ScanFilter{Scope: fmt.Sprintf("%d/%s/%s/%s", pr.ID, d.HeadTree, d.HeadSHA, d.BaseSHA), Delivered: func(f buildbuddy.ContentFinding) bool { return keys["commit-"+failureKey(f.Path, f.Rule)] }}
+	var rangeErr error
+	filter.OverflowRange = func() (map[string]bool, error) {
+		commits, err := e.gh.ComparisonCommits(ctx, b.repo(), d.BaseSHA, d.HeadSHA, func(page int) error {
+			return e.beginDeliveryRead(ctx, pr, "review", d.HeadSHA, "commit-range", fmt.Sprintf("%s...%s/page/%d", d.BaseSHA, d.HeadSHA, page))
+		})
+		rangeErr = err
+		for sha := range commits {
+			rangeSHAs[sha] = true
+		}
+		return commits, err
+	}
+	if c.commitScan.incomplete && c.summary != "" {
+		previous := c.commitScan.findings
+		parsed, err := buildbuddy.ParseFiltered(c.summary, filter)
+		if err != nil {
+			return "", err
+		}
+		c.commitScan = scanFindings(parsed)
+		c.commitScan.verifiedOnly = true
+		for _, f := range previous {
+			if filter.Delivered(f) {
+				c.commitScan.excluded = append(c.commitScan.excluded, f)
+			}
+		}
+		if len(c.summary) > maxCheckFeedback {
+			for _, f := range c.commitScan.findings {
+				c.text += fmt.Sprintf("\nContent scan: %q contains %q", f.Path, f.Rule)
+			}
+		}
+	}
+	// The first failure still starts a round for ordinary CI evidence. Resolve
+	// summary overflow first so every finding printed has a delivery key.
+	if !repeated {
+		return store.EventActed, nil
+	}
+	if err := e.readCandidateCI(ctx, b, pr, d, c, filter); err != nil {
+		return "", err
+	}
+	if rangeErr != nil {
+		return "", rangeErr
+	}
+	if c.commitScan.unavailable || c.commitScan.incomplete {
+		return "", nil
+	}
+	var fresh []buildbuddy.ContentFinding
+	for _, finding := range c.commitScan.findings {
+		sha := strings.TrimPrefix(finding.Path, "commit ")
+		if _, checked := rangeSHAs[sha]; !checked {
+			rangeSHAs[sha], err = e.commitInRange(ctx, b, pr, d, sha)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !rangeSHAs[sha] {
+			continue
+		}
+		if !filter.Delivered(finding) {
+			fresh = append(fresh, finding)
+		}
+	}
+	if len(fresh) == 0 {
+		return store.EventNoProgress, nil
+	}
+	if len(fresh) != len(c.commitScan.findings) {
+		c.commitScan.excluded = append(c.commitScan.excluded, slices.DeleteFunc(slices.Clone(c.commitScan.findings), func(f buildbuddy.ContentFinding) bool { return slices.Contains(fresh, f) })...)
+	}
+	c.commitScan.findings = fresh
+	return store.EventActed, nil
+}
+
 func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, checks []github.CheckRun, cands []candidate) (bool, error) {
 	p := &b.Review
 	ids := make([]string, 0, len(cands))
@@ -1999,43 +2084,17 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				c.ev.FailureKey = ""
 			}
 			key := [2]string{c.ev.Kind, c.ev.Source}
-			var repeated bool
+			var disposition string
 			if c.ci && !done && !selected[key] && d.HeadTree != "" {
-				repeated, err = e.st.PriorCIFailureOnTree(ctx, wi.ID, pr.ID, d.HeadTree, c.ev.CommitSHA)
+				disposition, err = e.sameTreeCIDisposition(ctx, wi, b, pr, d, c, rangeSHAs)
 				if err != nil {
 					return false, err
 				}
-			}
-			if repeated && c.ciURL != "" {
-				if err := e.readCandidateCI(ctx, b, pr, d, c); err != nil {
-					return false, err
-				}
-				if c.commitScan.unavailable {
-					continue // Leave this node unseen until its log can be read.
+				if disposition == "" {
+					continue // Retry an inconclusive read without recording the node.
 				}
 			}
-			if repeated && len(c.commitScan.findings) > 0 {
-				for _, finding := range c.commitScan.findings {
-					sha := strings.TrimPrefix(finding.Path, "commit ")
-					if _, checked := rangeSHAs[sha]; checked {
-						continue
-					}
-					rangeSHAs[sha], err = e.commitInRange(ctx, b, pr, d, sha)
-					if err != nil {
-						return false, err
-					}
-				}
-				c.commitScan.findings = slices.DeleteFunc(c.commitScan.findings, func(f buildbuddy.ContentFinding) bool {
-					return !rangeSHAs[strings.TrimPrefix(f.Path, "commit ")]
-				})
-				if len(c.commitScan.findings) > 0 {
-					repeated, err = e.st.DeliveredCommitFindings(ctx, pr.ID, d.HeadTree, commitFindingKeys(c.commitScan.findings))
-					if err != nil {
-						return false, err
-					}
-				}
-			}
-			if repeated {
+			if disposition == store.EventNoProgress {
 				noProgress = true
 				c.ev.Disposition = store.EventNoProgress
 			} else if done {
@@ -3035,8 +3094,37 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 	}
 	s.WriteString("\n" + reviewResponse)
 	s.WriteString("\n### Feedback\n")
+	seenFindings := make(map[buildbuddy.ContentFinding]bool)
 	for _, c := range acting {
-		fmt.Fprintf(&s, "\n%s\n", c.text)
+		if !c.ci || (len(c.commitScan.findings) == 0 && len(c.commitScan.excluded) == 0 && !c.commitScan.verifiedOnly) {
+			fmt.Fprintf(&s, "\n%s\n", c.text)
+			continue
+		}
+		// Check summaries contain scanner output, while status logs and
+		// clipped summaries carry the connector's formatted finding lines.
+		formatted := make(map[string]buildbuddy.ContentFinding)
+		for _, f := range c.commitScan.findings {
+			formatted[fmt.Sprintf("Content scan: %q contains %q", f.Path, f.Rule)] = f
+		}
+		for _, f := range c.commitScan.excluded {
+			formatted[fmt.Sprintf("Content scan: %q contains %q", f.Path, f.Rule)] = f
+		}
+		s.WriteByte('\n')
+		for line := range strings.SplitSeq(c.text, "\n") {
+			f, found := formatted[line]
+			if !found && strings.Contains(line, "commit ") {
+				if parsed := scanFindings(buildbuddy.Parse(line)); len(parsed.findings) == 1 {
+					f, found = parsed.findings[0], true
+				}
+			}
+			if found {
+				if seenFindings[f] || slices.Contains(c.commitScan.excluded, f) || (c.commitScan.verifiedOnly && !slices.Contains(c.commitScan.findings, f)) {
+					continue
+				}
+				seenFindings[f] = true
+			}
+			fmt.Fprintln(&s, line)
+		}
 	}
 	writeThreads(&s, d.Threads, p)
 	return s.String()
@@ -3653,7 +3741,7 @@ func (e *Engine) beginDeliveryRead(ctx context.Context, pr *store.PullRequest, k
 // CILogs returns untrusted candidate names. Every page calls before first.
 type CILogs interface {
 	Invocation(statusURL string) (string, bool)
-	Failures(ctx context.Context, invocationID string, before buildbuddy.BeforePage) (*buildbuddy.Failures, error)
+	Failures(ctx context.Context, invocationID string, before buildbuddy.BeforePage, filters ...buildbuddy.ScanFilter) (*buildbuddy.Failures, error)
 }
 
 // CIBase reads immutable source from GitHub, using the connector's existing
@@ -3687,14 +3775,17 @@ func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRe
 }
 
 type commitScanResult struct {
-	unavailable bool
-	findings    []buildbuddy.ContentFinding
+	verifiedOnly bool
+	excluded     []buildbuddy.ContentFinding
+	unavailable  bool
+	incomplete   bool
+	findings     []buildbuddy.ContentFinding
 }
 
 func scanFindings(f *buildbuddy.Failures) commitScanResult {
-	var result commitScanResult
+	result := commitScanResult{unavailable: f.UnreadPages, incomplete: f.CommitScanIncomplete}
 	for _, finding := range f.Content {
-		if scanCommit.MatchString(finding.Path) {
+		if buildbuddy.IsCommitPath(finding.Path) {
 			result.findings = append(result.findings, finding)
 		}
 	}
@@ -3709,11 +3800,11 @@ func commitFindingKeys(findings []buildbuddy.ContentFinding) []string {
 	return keys
 }
 
-func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate) error {
+func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, c *candidate, filters ...buildbuddy.ScanFilter) error {
 	if c.ciURL == "" {
 		return nil
 	}
-	text, diagnostic, tip, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL)
+	text, diagnostic, tip, err := e.ciFailures(ctx, b, pr, d, c.ev.CommitSHA, c.ciURL, filters...)
 	if err != nil {
 		return err
 	}
@@ -3726,7 +3817,7 @@ func (e *Engine) readCandidateCI(ctx context.Context, b *Binding, pr *store.Pull
 	return nil
 }
 
-func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string) (string, string, commitScanResult, error) {
+func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha, statusURL string, filters ...buildbuddy.ScanFilter) (string, string, commitScanResult, error) {
 	if e.cfg.CILogs == nil {
 		return "", "", commitScanResult{}, nil
 	}
@@ -3750,7 +3841,7 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 	}
 	f, err := e.cfg.CILogs.Failures(ctx, id, func(page int) error {
 		return before("ci-log", fmt.Sprintf("%s/page/%d", id, page))
-	})
+	}, filters...)
 	if fenceErr != nil {
 		return "", "", commitScanResult{}, fenceErr
 	}
@@ -3827,9 +3918,6 @@ func (e *Engine) ciFailures(ctx context.Context, b *Binding, pr *store.PullReque
 
 var baseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// scanCommit is how pr_content_scan.py names a commit message.
-var scanCommit = regexp.MustCompile(`^commit [0-9a-f]{40}$`)
-
 // prContent keeps the content scan findings that name a file the PR
 // changes, a commit message or the scan's redacted path. The PR's file list
 // comes from GitHub, so a line a test prints cannot name another path.
@@ -3849,7 +3937,7 @@ func (e *Engine) prContent(ctx context.Context, b *Binding, pr *store.PullReques
 	}
 	var out []buildbuddy.ContentFinding
 	for _, c := range found {
-		if changed[c.Path] || c.Path == "[redacted path]" || scanCommit.MatchString(c.Path) {
+		if changed[c.Path] || c.Path == "[redacted path]" || buildbuddy.IsCommitPath(c.Path) {
 			out = append(out, c)
 		}
 	}
