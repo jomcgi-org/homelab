@@ -124,3 +124,25 @@ func TestRecoveryCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryConfirmationBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, hash, confirmation string
+		valid                        bool
+	}{
+		{"largest ID", "9223372036854775807", strings.Repeat("ab", 32), "true", true},
+		{"overflow", "9223372036854775808", strings.Repeat("ab", 32), "true", false},
+		{"uppercase digest", "1", strings.Repeat("AB", 32), "true", false},
+		{"short digest", "1", strings.Repeat("ab", 31), "true", false},
+		{"explicit denial", "1", strings.Repeat("ab", 32), "false", false},
+		{"invalid boolean", "1", strings.Repeat("ab", 32), "maybe", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"confirm-fenced", tc.id, "--fingerprint", tc.hash, "--action", "retry", "--by", "operator", "--evidence", "checked", "--confirm-all-copies-fenced=" + tc.confirmation}
+			req, err := parseRecoveryArgs(args)
+			if (err == nil) != tc.valid || (tc.valid && req.id != 9223372036854775807) {
+				t.Fatalf("parsed ID %d, error %v", req.id, err)
+			}
+		})
+	}
+}

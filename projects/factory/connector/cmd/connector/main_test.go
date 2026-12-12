@@ -5,8 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/config"
@@ -103,4 +106,73 @@ func TestNotifyOnlyTriageDigestCutover(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartupConfigErrors(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("FACTORY_CONNECTOR_CONFIG", path)
+	if err := run(t.Context(), slog.Default()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("startup with missing config returned %v", err)
+	}
+	for _, tc := range []struct{ name, contents, want string }{
+		{"empty", "", "config: EOF"},
+		{"multiple documents", "{}\n---\n{}\n", "expected a single YAML document"},
+		{"missing coordinator", "{}", "coordinator key and apiKeyFile are required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(t.Context(), slog.Default()); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("startup returned %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigWatcherAcrossMountReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	const original = "coordinator: {key: coordinator, apiKeyFile: /unused}\n"
+	write := func(contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(original)
+	env := map[string]string{
+		"FACTORY_CONNECTOR_CONFIG": path, "FACTORY_CONNECTOR_DATABASE_URL": "unused",
+		"FACTORY_CONNECTOR_ITSAPLAN_URL": "unused", "FACTORY_CONNECTOR_KAGENT_URL": "unused",
+		"FACTORY_CONNECTOR_KAGENT_GRPC": "unused", "FACTORY_CONNECTOR_KAGENT_AUTHORITY": "unused",
+	}
+	cfg, err := config.Load(func(name string) string { return env[name] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var restarts int
+		go cfg.WatchFile(ctx, time.Second, func() { restarts++ })
+		synctest.Wait()
+		check := func(want int) {
+			t.Helper()
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			if restarts != want {
+				t.Fatalf("restart requests = %d, want %d", restarts, want)
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		check(0)
+		write(original)
+		check(0)
+		write(original + "# updated\n")
+		check(1)
+		check(1)
+	})
 }
