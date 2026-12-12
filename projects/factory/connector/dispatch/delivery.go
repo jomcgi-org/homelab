@@ -2035,6 +2035,10 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 					}
 				}
 			}
+			if repeated && c.commitScan.truncated {
+				repeated = false
+				c.text += "\nContent scan findings were omitted. Run the PR content scan across the full commit range."
+			}
 			if repeated {
 				noProgress = true
 				c.ev.Disposition = store.EventNoProgress
@@ -3687,12 +3691,13 @@ func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRe
 }
 
 type commitScanResult struct {
+	truncated   bool
 	unavailable bool
 	findings    []buildbuddy.ContentFinding
 }
 
 func scanFindings(f *buildbuddy.Failures) commitScanResult {
-	var result commitScanResult
+	result := commitScanResult{truncated: f.ContentTruncated}
 	for _, finding := range f.Content {
 		if scanCommit.MatchString(finding.Path) {
 			result.findings = append(result.findings, finding)

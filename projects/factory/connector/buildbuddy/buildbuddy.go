@@ -40,7 +40,8 @@ type Failures struct {
 	Tests          []string
 	// Content holds PR content scan findings. The scan runs before the
 	// build, so its failure names no target or test.
-	Content []ContentFinding
+	Content          []ContentFinding
+	ContentTruncated bool
 	// Truncated is set when the log or the lists hit a bound.
 	Truncated bool
 }
@@ -362,13 +363,14 @@ var (
 )
 
 type parser struct {
-	partial   string
-	outcomes  map[string]string
-	targets   []string
-	tests     []string
-	content   []ContentFinding
-	seen      map[string]bool
-	truncated bool
+	partial          string
+	outcomes         map[string]string
+	targets          []string
+	tests            []string
+	content          []ContentFinding
+	seen             map[string]bool
+	truncated        bool
+	contentTruncated bool
 }
 
 func newParser() *parser { return &parser{seen: map[string]bool{}} }
@@ -434,6 +436,7 @@ func (p *parser) addContent(path, rule string) {
 		return
 	}
 	if len(p.content) >= MaxContent {
+		p.contentTruncated = true
 		p.truncated = true
 		return
 	}
@@ -446,5 +449,5 @@ func (p *parser) done(truncated bool) *Failures {
 		p.line(p.partial)
 		p.partial = ""
 	}
-	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, Truncated: truncated || p.truncated}
+	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, ContentTruncated: p.contentTruncated, Truncated: truncated || p.truncated}
 }

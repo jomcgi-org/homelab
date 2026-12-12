@@ -7234,3 +7234,42 @@ func TestHeldConflictStopsAtRebaseBound(t *testing.T) {
 		t.Fatalf("limit notices = %d, events = %+v", notices, evs)
 	}
 }
+
+func TestTruncatedContentFeedbackOnUnchangedTree(t *testing.T) {
+	var report strings.Builder
+	var files []github.PullRequestFile
+	for i := 0; i < buildbuddy.MaxContent; i++ {
+		path := fmt.Sprintf("file-%d", i)
+		files = append(files, github.PullRequestFile{Path: path})
+		fmt.Fprintf(&report, "error: '%s': private IPv4 address\n", path)
+	}
+	logs := &fakeCILogs{failures: buildbuddy.Parse(report.String())}
+	v := ciEnv(t, logs)
+	v.gh.files = map[int][]github.PullRequestFile{1: files}
+	v.gh.byNumber(1).tree = "same-tree"
+	v.failStatus("sha-1", ciPrefix+invocation)
+	v.poll()
+	if !strings.Contains(v.lastSendText(), "file-19") {
+		t.Fatal("first round did not deliver the retained findings")
+	}
+	head := strings.Repeat("b", 40)
+	v.gh.push("factory/HL-7", head, "fix: revise message")
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	fmt.Fprintf(&report, "error: 'commit %s': private IPv4 address\n", head)
+	logs.failures = buildbuddy.Parse(report.String())
+	v.failStatus(head, ciPrefix+invocation)
+	v.poll()
+	if len(v.rounds()) != 2 || !strings.Contains(v.lastSendText(), "full commit range") {
+		t.Fatal("missing revision feedback for incomplete scan")
+	}
+	v.kg.finish(v.kg.lastTask(), kagent.StateCompleted, "done", nil)
+	v.clk.Advance(5 * time.Second)
+	v.tick(v.e)
+	v.failStatus(head, ciPrefix+invocation)
+	v.poll()
+	if len(v.rounds()) != 2 {
+		t.Fatal("same-head replay created another round")
+	}
+}
