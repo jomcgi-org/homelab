@@ -1,15 +1,19 @@
 # Inference serving stack
 
-## How does a Grimoire request reach the CPU model?
+## Grimoire campaign wiring and intended request path
 
 ```mermaid
 flowchart LR
-    C[EmbeddingClient] -->|POST /v1/embeddings| S[inference-embeddings]
+    C[Campaign play embedder] -->|EMBEDDING_URL unset| E[Skip run]
+    C -.->|if configured for the inference Service| A[EmbeddingClient]
+    A -->|POST /v1/embeddings| S[inference-embeddings]
     S -->|forward TCP 8080| L[llama-server]
     M[GGUF image volume] -->|supply model file| L
 ```
 
-The client posts texts and a model alias, raises on HTTP errors and sorts returned vectors by index. The ClusterIP selects the embeddings pod. The namespace policy permits ingress from Grimoire on TCP 8080 and supplies no egress allowance. The server mounts the model read-only. [Client](../../projects/grimoire/api/grimoire/inference.py#L148-L163), [Service](../../projects/inference/chart/templates/service.yaml#L10-L20), [policy](../../projects/inference/chart/templates/networkpolicy.yaml#L7-L17), [mounts](../../projects/inference/chart/templates/deployment.yaml#L91-L105).
+The campaign chart leaves `EMBEDDING_URL` unset. The client defaults to an empty base URL, so the play embedder skips the run before making a request. The Grimoire architecture names the inference Service on port 8080 as the intended destination once configured. [Campaign values](../../projects/grimoire/campaign/chart/values.yaml#L193-L203), [rendered environment test](../../projects/grimoire/campaign/chart/campaign_chart_test.py#L349-L351), [client default](../../projects/grimoire/api/grimoire/inference.py#L129), [worker guard](../../projects/grimoire/api/grimoire/jobs.py#L275-L279), [intended destination](../../projects/grimoire/ARCHITECTURE.md#L43).
+
+With that base URL configured, the client posts texts and a model alias, raises on HTTP errors and sorts returned vectors by index. The ClusterIP selects the embeddings pod. The namespace policy permits ingress from Grimoire on TCP 8080 and supplies no egress allowance. The server mounts the model read-only. [Client](../../projects/grimoire/api/grimoire/inference.py#L148-L163), [Service](../../projects/inference/chart/templates/service.yaml#L10-L20), [policy](../../projects/inference/chart/templates/networkpolicy.yaml#L7-L17), [mounts](../../projects/inference/chart/templates/deployment.yaml#L91-L105).
 
 ## Placement, startup and recovery
 
