@@ -15,11 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,6 +46,10 @@ type Failures struct {
 	Content []ContentFinding
 	// Truncated is set when the log or the lists hit a bound.
 	Truncated bool
+	// UnreadPages means the client reached its page limit before the end of the log.
+	UnreadPages bool
+	// CommitScanIncomplete means the bounded list omitted commit findings.
+	CommitScanIncomplete bool
 }
 
 // Empty reports no failing target or test.
@@ -77,6 +84,20 @@ var ContentRules = map[string]bool{
 	"secret env var assignment":      true,
 }
 
+// ScanFilter excludes previously delivered commit findings before the content limit.
+type ScanFilter struct {
+	OverflowRange func() (map[string]bool, error)
+	Scope         string
+	Delivered     func(ContentFinding) bool
+}
+
+type logCursor struct {
+	token   string
+	page    int
+	parser  *parser
+	updated time.Time
+}
+
 // Client calls BuildBuddy's GetLog API with a read-only API key.
 type Client struct {
 	// APIURL is the organisation's base URL, for example
@@ -89,6 +110,8 @@ type Client struct {
 	// restart.
 	KeyFile string
 	HTTP    *http.Client
+	mu      sync.Mutex
+	cursors map[[2]string]*logCursor
 }
 
 var invocationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -152,7 +175,7 @@ type getLogResponse struct {
 
 // Failures reads the invocation's build log page by page and parses each
 // page as it arrives; the log itself is never kept.
-func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*Failures, error) {
+func (c *Client) Failures(ctx context.Context, id string, before BeforePage, filters ...ScanFilter) (*Failures, error) {
 	if !invocationID.MatchString(id) {
 		return nil, &Error{Class: "decode", Err: fmt.Errorf("invocation ID %q", id)}
 	}
@@ -178,6 +201,28 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 	if before == nil {
 		return nil, &Error{Class: "error", Err: errors.New("page fence required")}
 	}
+	var filter ScanFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
+	cacheKey := [2]string{id, filter.Scope}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cursors == nil {
+		c.cursors = make(map[[2]string]*logCursor)
+	}
+	cursor := c.cursors[cacheKey]
+	if cursor == nil {
+		cursor = &logCursor{parser: newParser()}
+	}
+	p := cursor.parser
+	p.overflowRange = filter.OverflowRange
+	p.delivered = filter.Delivered
+	defer func() {
+		p.delivered = nil
+		p.overflowRange = nil
+	}()
+	startPage := cursor.page
 	reads := 0
 	var fenceErr error
 	read := func(method string, req any) ([]byte, error) {
@@ -194,7 +239,7 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 		}
 		hr.Header.Set("Content-Type", "application/json")
 		hr.Header.Set("x-buildbuddy-api-key", string(bytes.TrimSpace(key)))
-		if err := before(reads); err != nil {
+		if err := before(startPage + reads); err != nil {
 			fenceErr = err
 			return nil, err
 		}
@@ -215,8 +260,7 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 		}
 		return raw, nil
 	}
-	p := newParser()
-	token := ""
+	token := cursor.token
 	for page := 0; page < MaxPages; page++ {
 		var req getLogRequest
 		req.Selector.InvocationID = id
@@ -232,8 +276,16 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 		// The page is untrusted code output. Only candidate identifiers enter
 		// the parser; neither the page nor its token is evidence for a prompt.
 		p.write(out.Log.Contents)
+		if p.rangeErr != nil {
+			delete(c.cursors, cacheKey)
+			return nil, p.rangeErr
+		}
 		if out.NextPageToken == "" || out.NextPageToken == token {
+			delete(c.cursors, cacheKey)
 			f := p.done(false)
+			if p.rangeErr != nil {
+				return nil, p.rangeErr
+			}
 			if len(f.Targets) > 0 && len(f.Tests) == 0 {
 				addTestResults(id, f, read)
 				if fenceErr != nil {
@@ -243,8 +295,29 @@ func (c *Client) Failures(ctx context.Context, id string, before BeforePage) (*F
 			return f, nil
 		}
 		token = out.NextPageToken
+		cursor.token = token
+		cursor.page++
 	}
-	return p.done(true), nil
+	cursor.updated = time.Now()
+	if len(c.cursors) >= 64 && c.cursors[cacheKey] == nil {
+		var oldest [2]string
+		for key, saved := range c.cursors {
+			if c.cursors[oldest] == nil || saved.updated.Before(c.cursors[oldest].updated) {
+				oldest = key
+			}
+		}
+		delete(c.cursors, oldest)
+	}
+	c.cursors[cacheKey] = cursor
+	// A scanner line can span the batch boundary. Finish only a copy.
+	snapshot := *p
+	snapshot.partial = ""
+	f := snapshot.done(true)
+	f.Content = slices.Clone(f.Content)
+	f.Targets = slices.Clone(f.Targets)
+	f.Tests = slices.Clone(f.Tests)
+	f.TargetOutcomes = maps.Clone(f.TargetOutcomes)
+	return f, nil
 }
 
 // addTestResults retains the target summary if optional artifacts are unavailable.
@@ -340,6 +413,16 @@ func Parse(log string) *Failures {
 	return p.done(false)
 }
 
+// ParseFiltered applies the same replay and overflow checks as paged logs.
+func ParseFiltered(log string, filter ScanFilter) (*Failures, error) {
+	p := newParser()
+	p.delivered = filter.Delivered
+	p.overflowRange = filter.OverflowRange
+	p.write(log)
+	failures := p.done(false)
+	return failures, p.rangeErr
+}
+
 var (
 	ansi = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 	// A Bazel label: //package:name, no external repositories.
@@ -362,13 +445,18 @@ var (
 )
 
 type parser struct {
-	partial   string
-	outcomes  map[string]string
-	targets   []string
-	tests     []string
-	content   []ContentFinding
-	seen      map[string]bool
-	truncated bool
+	overflowRange  func() (map[string]bool, error)
+	verifiedRange  map[string]bool
+	rangeErr       error
+	delivered      func(ContentFinding) bool
+	commitOverflow bool
+	partial        string
+	outcomes       map[string]string
+	targets        []string
+	tests          []string
+	content        []ContentFinding
+	seen           map[string]bool
+	truncated      bool
 }
 
 func newParser() *parser { return &parser{seen: map[string]bool{}} }
@@ -428,13 +516,42 @@ func (p *parser) add(list *[]string, max int, id string) {
 	*list = append(*list, id)
 }
 
+var commitPath = regexp.MustCompile(`^commit [0-9a-f]{40}$`)
+
+func IsCommitPath(path string) bool { return commitPath.MatchString(path) }
+
 func (p *parser) addContent(path, rule string) {
 	key := path + "\x00" + rule
 	if len(path) > maxIDLength || !ContentRules[rule] || p.seen[key] {
 		return
 	}
+	if p.delivered != nil && IsCommitPath(path) && p.delivered(ContentFinding{Path: path, Rule: rule}) {
+		return
+	}
 	if len(p.content) >= MaxContent {
 		p.truncated = true
+		if IsCommitPath(path) {
+			// Reserve the bounded evidence for commit findings on message-only pushes.
+			for i, f := range p.content[:MaxContent] {
+				if !IsCommitPath(f.Path) {
+					delete(p.seen, f.Path+"\x00"+f.Rule)
+					p.content[i] = ContentFinding{Path: path, Rule: rule}
+					p.seen[key] = true
+					return
+				}
+			}
+			if p.overflowRange != nil {
+				if p.verifiedRange == nil && p.rangeErr == nil {
+					p.verifiedRange, p.rangeErr = p.overflowRange()
+				}
+				if p.verifiedRange[strings.TrimPrefix(path, "commit ")] {
+					p.content = append(p.content, ContentFinding{Path: path, Rule: rule})
+					p.seen[key] = true
+				}
+				return
+			}
+			p.commitOverflow = true
+		}
 		return
 	}
 	p.seen[key] = true
@@ -446,5 +563,5 @@ func (p *parser) done(truncated bool) *Failures {
 		p.line(p.partial)
 		p.partial = ""
 	}
-	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, Truncated: truncated || p.truncated}
+	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, UnreadPages: truncated, CommitScanIncomplete: p.commitOverflow, Truncated: truncated || p.truncated}
 }

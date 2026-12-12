@@ -724,6 +724,40 @@ func (c *Client) CompareWithAttempts(ctx context.Context, repo, base, head strin
 	return cmp, nil
 }
 
+// ComparisonCommits lists the commits reachable from head but not base. Both
+// endpoints are pinned by the caller. Verify coverage before using the set.
+func (c *Client) ComparisonCommits(ctx context.Context, repo, base, head string, before func(int) error) (map[string]bool, error) {
+	commits := make(map[string]bool)
+	total := -1
+	for page := 1; ; page++ {
+		var out struct {
+			Base    struct{ SHA string }   `json:"base_commit"`
+			Total   int                    `json:"total_commits"`
+			Commits []struct{ SHA string } `json:"commits"`
+		}
+		path := fmt.Sprintf("%s/compare/%s...%s?per_page=100&page=%d", repoPath(repo), url.PathEscape(base), url.PathEscape(head), page)
+		if err := c.send(ctx, repo, http.MethodGet, path, nil, &out, true, sendPolicy{before: func() error { return before(page) }, retryForbidden: true}); err != nil {
+			return nil, err
+		}
+		if out.Base.SHA != base || len(out.Commits) == 0 || (total >= 0 && total != out.Total) {
+			return nil, errors.New("github: incomplete commit comparison")
+		}
+		total = out.Total
+		for _, cm := range out.Commits {
+			if cm.SHA == "" || cm.SHA == base || commits[cm.SHA] {
+				return nil, errors.New("github: invalid comparison commit")
+			}
+			commits[cm.SHA] = true
+		}
+		if len(commits) == total && commits[head] {
+			return commits, nil
+		}
+		if len(commits) >= total || len(out.Commits) != 100 {
+			return nil, errors.New("github: incomplete comparison page")
+		}
+	}
+}
+
 // CheckRuns lists the latest check run per name on a commit.
 func (c *Client) CheckRuns(ctx context.Context, repo, sha string) ([]CheckRun, error) {
 	return c.ListCheckRuns(ctx, repo, sha, CheckRunFilter{})

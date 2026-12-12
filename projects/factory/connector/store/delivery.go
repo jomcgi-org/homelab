@@ -122,6 +122,18 @@ func (w *Writer) RecordDeliveryRead(ctx context.Context, prID int64, messageID, 
 	})
 }
 
+// RecordFailedCIRead counts failed initial status reads under the writer fence.
+func (w *Writer) RecordFailedCIRead(ctx context.Context, prID int64, messageID, resource string) (int, error) {
+	var attempts int
+	err := w.Tx(ctx, func(tx *sql.Tx) error {
+		if err := recordDeliveryRead(ctx, tx, prID, w.Epoch, messageID, "ci-read-failure", resource); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `SELECT attempts FROM delivery_read WHERE message_id = $1`, messageID).Scan(&attempts)
+	})
+	return attempts, err
+}
+
 func recordDeliveryRead(ctx context.Context, q Querier, prID, epoch int64, messageID, operation, resource string) error {
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO delivery_read (message_id, pull_request_id, operation, resource, writer_epoch)
@@ -647,17 +659,24 @@ func (s *Store) PriorCIFailureOnTree(ctx context.Context, workID, prID int64, tr
 	return repeated, err
 }
 
-// DeliveredCommitFindings checks individual commit/rule keys across rounds on this tree.
-func (s *Store) DeliveredCommitFindings(ctx context.Context, prID int64, tree string, keys []string) (bool, error) {
-	var delivered bool
-	err := s.DB.QueryRowContext(ctx, `SELECT NOT EXISTS (
-		SELECT unnest($3::text[])
-		EXCEPT
-		SELECT unnest(string_to_array(ev.failure_key, '/'))
-		FROM review_event ev JOIN run r ON r.id=ev.round_run_id
-		WHERE ev.pull_request_id=$1 AND r.round_head_tree=$2 AND ev.disposition='acted'
-	)`, prID, tree, pq.Array(keys)).Scan(&delivered)
-	return delivered, err
+// DeliveredCommitKeys returns the replay filter for this PR and tree.
+func (s *Store) DeliveredCommitKeys(ctx context.Context, prID int64, tree string) (map[string]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT k FROM review_event ev JOIN run r ON r.id=ev.round_run_id
+	CROSS JOIN LATERAL unnest(string_to_array(ev.failure_key, '/')) AS keys(k)
+	WHERE ev.pull_request_id=$1 AND r.round_head_tree=$2 AND ev.disposition='acted' AND k LIKE 'commit-%'`, prID, tree)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys[key] = true
+	}
+	return keys, rows.Err()
 }
 
 // StartRound records a review round: a connector run in the work item's
