@@ -28,7 +28,7 @@ def receiver(tmp_path, monkeypatch):
     shutil.copy(Path(__file__).with_name("pre-receive"), hook)
     refs = [tmp_path / name for name in ("binary", "layer")]
     for path in refs:
-        path.write_bytes(os.urandom(65536))
+        path.write_bytes(hashlib.shake_256(path.name.encode()).digest(65536))
     index = tmp_path / "index"
     with index.open("wb") as out:
         subprocess.run([hook, "--index", *refs], check=True, stdout=out)
@@ -131,3 +131,79 @@ def test_push_checks_the_current_upstream_tip(receiver, includes_upstream):
             result.returncode and b"include the current upstream tip" in result.stderr
         )
         assert published == advanced
+
+
+@pytest.mark.parametrize("encoding", ["raw", "hex", "base64", "urlsafe"])
+def test_anchor_across_read_boundary(receiver, encoding):
+    repo, remote, refs, _ = receiver
+    sample = refs[0].read_bytes()[:192]
+    encoded = {
+        "raw": sample,
+        "hex": sample.hex().upper().encode(),
+        "base64": base64.b64encode(sample),
+        "urlsafe": base64.urlsafe_b64encode(sample),
+    }[encoding]
+    if encoding != "raw":
+        encoded = b"\r\n".join(encoded[i : i + 19] for i in range(0, len(encoded), 19))
+    # Split the lookup prefix itself between consecutive reads.
+    (repo / "fixture").write_bytes(b"!" * (65536 - 4) + encoded)
+    git(repo, "add", "fixture")
+    git(repo, "commit", "-m", "boundary")
+    result = git(repo, "push", remote, "HEAD:refs/heads/factory/check", check=False)
+    assert result.returncode and b"push rejected (protected content)" in result.stderr
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_size_boundary_with_unrelated_allowlist_entry(receiver, monkeypatch, extra):
+    repo, remote, _, _ = receiver
+    data = bytes(1048576 + extra)
+    allowlist = repo.parent / "allowlist"
+    allowlist.write_text(hashlib.sha256(b"another blob").hexdigest())
+    monkeypatch.setenv("PUSH_SIZE_ALLOWLIST", str(allowlist))
+    (repo / "fixture").write_bytes(data)
+    git(repo, "add", "fixture")
+    git(repo, "commit", "-m", "size boundary")
+    result = git(repo, "push", remote, "HEAD:refs/heads/factory/check", check=False)
+    if extra:
+        assert (
+            result.returncode and b"push rejected (blob exceeds 1 MiB)" in result.stderr
+        )
+    else:
+        assert result.returncode == 0, result.stderr.decode()
+
+
+@pytest.mark.parametrize("upstream_deleted", [True, False])
+def test_stale_lease_requires_reconciliation(receiver, upstream_deleted):
+    repo, remote, _, upstream = receiver
+    branch = "refs/heads/factory/check"
+    git(repo, "commit", "--allow-empty", "-m", "initial")
+    git(repo, "push", remote, f"HEAD:{branch}")
+    old = git(remote, "rev-parse", branch).stdout
+    git(repo, "commit", "--allow-empty", "-m", "advance")
+    git(repo, "push", upstream, f"{'' if upstream_deleted else 'HEAD'}:{branch}")
+    published = git(upstream, "show-ref", "--verify", "--quiet", branch, check=False)
+    result = git(
+        repo,
+        "push",
+        remote,
+        f"{'HEAD' if upstream_deleted else ''}:{branch}",
+        check=False,
+    )
+    assert (
+        result.returncode
+        and b"reconcile the staging ref with upstream" in result.stderr
+    )
+    assert git(remote, "rev-parse", branch).stdout == old
+    if upstream_deleted:
+        assert published.returncode == 1
+        assert (
+            git(
+                upstream, "show-ref", "--verify", "--quiet", branch, check=False
+            ).returncode
+            == 1
+        )
+    else:
+        assert (
+            git(upstream, "rev-parse", branch).stdout
+            == git(repo, "rev-parse", "HEAD").stdout
+        )
