@@ -61,3 +61,56 @@ func TestSunTimesMatchHikesAndEphem(t *testing.T) {
 		}
 	}
 }
+
+func TestSunTimesUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		month    time.Month
+		lat, lon float64
+	}{
+		{"polar day", time.June, 90, 0},
+		{"polar night", time.December, 90, 0},
+		{"latitude above north pole", time.March, 91, 0},
+		{"latitude below south pole", time.March, -91, 0},
+		{"west of antimeridian", time.March, 57, -181},
+		{"east of antimeridian", time.March, 57, 181},
+		{"missing latitude", time.June, math.NaN(), -3},
+		{"missing longitude", time.June, 57, math.NaN()},
+		{"infinite latitude", time.June, math.Inf(1), -3},
+		{"infinite longitude", time.June, 57, math.Inf(-1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			day := time.Date(2026, tc.month, 21, 0, 0, 0, 0, time.UTC)
+			rise, set, ok := SunTimes(day, tc.lat, tc.lon)
+			if ok || !rise.IsZero() || !set.IsZero() {
+				t.Fatalf("SunTimes returned (%v, %v, %t), want zero times and false", rise, set, ok)
+			}
+		})
+	}
+}
+
+func TestSunTimesLerwickDST(t *testing.T) {
+	// At 00:30 BST these local dates still belong to the preceding UTC day.
+	bst := time.FixedZone("BST", 3600)
+	for _, tc := range []struct {
+		month    time.Month
+		localDay int
+		wantDay  string
+	}{
+		{time.March, 30, "2026-03-29"},
+		{time.October, 25, "2026-10-24"},
+	} {
+		t.Run(tc.wantDay, func(t *testing.T) {
+			local := time.Date(2026, tc.month, tc.localDay, 0, 30, 0, 0, bst)
+			rise, set, ok := SunTimes(local, 60.15, -1.15)
+			if !ok || !rise.Before(set) {
+				t.Fatalf("expected ordered sunrise and sunset, got %v, %v (ok=%t)", rise, set, ok)
+			}
+			for _, event := range []time.Time{rise, set} {
+				if event.Location() != time.UTC || event.Format(time.DateOnly) != tc.wantDay {
+					t.Errorf("event %v, want UTC date %s", event, tc.wantDay)
+				}
+			}
+		})
+	}
+}
