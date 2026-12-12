@@ -1063,3 +1063,79 @@ func TestListActorsPagination(t *testing.T) {
 		t.Errorf("actors[1] = %+v", actors[1])
 	}
 }
+
+func TestListResponseRejectsMalformedTail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tail []byte
+	}{
+		{"partial tag", []byte{0x80}},
+		{"partial varint", []byte{0x18, 0x80}},
+		{"short fixed32", []byte{0x1d, 1, 2, 3}},
+		{"short page token", []byte{0x12, 2, 'x'}},
+		{"malformed nested metadata", []byte{0x0a, 3, 0x0a, 1, 0x80}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := wrapActorResponse(buildActor(actorFixture{name: "first"}))
+			frame = protowire.AppendString(protowire.AppendTag(frame, 2, protowire.BytesType), "next")
+			actors, token, err := decodeListActorsResponse(append(frame, tc.tail...), "space")
+			if err == nil || actors != nil || token != "" {
+				t.Fatalf("malformed response returned actors=%v token=%q err=%v", actors, token, err)
+			}
+		})
+	}
+}
+
+func TestCallerDeadlinePreserved(t *testing.T) {
+	for _, offset := range []time.Duration{-time.Hour, time.Hour} {
+		t.Run(offset.String(), func(t *testing.T) {
+			deadline := time.Now().Add(offset)
+			parent, cancel := context.WithDeadline(context.Background(), deadline)
+			defer cancel()
+			ctx, finish := withDefaultTimeout(parent, defaultCallTimeout)
+			defer finish()
+			if got, ok := ctx.Deadline(); !ok || !got.Equal(deadline) || ctx.Err() != parent.Err() {
+				t.Fatalf("deadline=%v err=%v, want %v and %v", got, ctx.Err(), deadline, parent.Err())
+			}
+			finish()
+			if offset > 0 && parent.Err() != nil {
+				t.Fatalf("RPC cleanup canceled caller: %v", parent.Err())
+			}
+		})
+	}
+}
+
+func TestReconnectAfterInvalidTrustBundle(t *testing.T) {
+	const name = "server.test"
+	ca := newTestCA(t, "root")
+	cert := ca.issueServerCert(t, name)
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}}
+	path := filepath.Join(t.TempDir(), "bundle.pem")
+	verify := newTLSSource(path).tlsConfig(name).VerifyConnection
+	for _, step := range []struct {
+		name    string
+		bundle  []byte
+		wantErr bool
+	}{
+		{"initial handshake", ca.pem, false},
+		{"invalid projection", []byte("invalid"), true},
+		{"missing projection", nil, true},
+		{"restored projection", ca.pem, false},
+	} {
+		if step.bundle == nil {
+			err = os.Remove(path)
+		} else {
+			err = os.WriteFile(path, step.bundle, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verify(state); (err != nil) != step.wantErr {
+			t.Fatalf("%s: verification error=%v, wantErr=%t", step.name, err, step.wantErr)
+		}
+	}
+}
