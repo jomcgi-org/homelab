@@ -1,0 +1,42 @@
+# What Bosun remembers between Discord turns
+
+A Discord user can return to the same channel and see the same messages after Bosun has moved to a new session. What Bosun can recover depends on where it stored the information. The diagram follows the normal server agent. The checks below are proposed experiments. Production frequencies and latencies remain unverified.
+
+```mermaid
+flowchart LR
+  C[Channel or thread] -->|queues message| B[Bridge]
+  B -->|seeds new session with recent lines| H[Hermes session]
+  H -->|replaces channel summary| N[Channel handoff note]
+  N -->|seeds first turn| H
+  H <-->|syncs versioned files| V[Server memory]
+```
+
+## High priority · Verify when compaction fires
+
+The size trigger uses the lower of half the context window and 256,000 prompt tokens. Hermes preserves at least the newest three user messages verbatim. The Harness template renders both limits. The deployment selects Opus for answers, Sonnet for summaries, and a one-hour cache TTL. [Chart defaults](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/chart/values.yaml#L801-L808). [Harness compression fields](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/chart/templates/discord-server-agents.yaml#L299-L315). [Deployment overrides](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/deploy/values.yaml#L1014-L1027).
+
+The TTL comment suggests that Bosun also compacts after an hour idle. The runner description says each API request creates an agent, so its idle timer sees almost no gap. Lowering the size threshold would summarize active channels sooner and rewrite their cached prefixes more often. It would also advance the point at which a channel gets a durable summary. [Idle trigger and cache accounting](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/server-agents.md#L1624-L1640). [Summary persistence](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/server-agents.md#L182-L193).
+
+Keep the size threshold while testing the two triggers independently. Resume identical synthetic sessions just below and above one hour, holding prompt size below the size trigger. Then cross the size trigger without an idle gap. Record summary creation, preserved messages and the next prompt size. Count cache reads only where usage reports them. An adapter timer would need a persisted last-turn time across requests.
+
+## High priority · Make shared memory freshness testable
+
+The notes binding exposes six ordinary file tools. The runner separately syncs the server's MEMORY.md and USER.md before a turn and writes changed files afterward. Store.MemoryWrite locks the key, compares the caller's base version, saves the previous content and replaces the object. A stale writer receives the current content and version. HandoffWrite instead replaces a channel summary without a base version. [Deployment tool list](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/deploy/values.yaml#L1066-L1076). [Version and MemoryWrite](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/notes/notes.go#L516-L597). [HandoffWrite](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/notes/notes.go#L632-L654).
+
+The runner description gives a continuing session two views. Its memory tool sees the refreshed file while its cached prompt retains the older snapshot until a rebuild. On conflict the runner reapplies entry edits and retries up to three times. An oversized merge can omit additions. An outage leaves local edits for a later turn. [Runner sync and recovery contract](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/server-agents.md#L871-L886).
+
+Test two channels editing different entries from one version. Require a conflict, then both entries after retry. Repeat across an outage and an oversized merge. Compare the continuing session's prompt with the tool's read before and after rebuilding. A status indicator for deferred or partial saves could explain missing facts without rebuilding every prompt. It would require the runner to distinguish conflict recovery from a completed save.
+
+## Medium priority · Show the source of a thread handoff
+
+RevisionEpoch combines the agent revision and manual epoch. It caches revision reads for one minute and keeps the previous epoch on a failed refresh. A new session can therefore follow a rollout on a later turn. The runner loads the last compaction note for that server and channel. A session that never compacted leaves the previous note in place. The bridge adds recent messages from the channel, including its own replies, within 20 messages and 8,000 characters. [RevisionEpoch.Epoch](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/epoch.go#L20-L85). [handoffKey and HandoffRead](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/notes/notes.go#L605-L630). [Bridge.sinceLastTurn](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/channel.go#L68-L185). [Seed contract and exclusions](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/server-agents.md#L182-L200).
+
+A new Discord thread also has its own channel ID. The parent name supplies place information. Opening a research thread changes the destination for the research reply when StartThread succeeds. On failure research continues in the original channel. The channel-keyed store gives the child no automatic copy of the parent's summary. [Thread parent lookup](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/places.go#L160-L166). [Bridge.startExplore](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/explore.go#L604-L627). [Handoff size limit](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/notes/notes.go#L44-L46).
+
+Show a source-message link when research moves into a child thread. A link lets a reader recover the request with one click and avoids copying the parent's conversation into the child. Test parent and sibling threads with distinct summaries, then rotate the revision before another compaction. Check the destination, seed bounds and blocked-quote exclusions. Force thread creation to fail and verify the original channel receives the reply.
+
+## Medium priority · Distinguish channel backlog from runner capacity
+
+Bridge.queueTurn allocates a buffered queue and worker per channel ID after rate admission. Bridge.enqueue sends a busy notice when that queue fills. The deployment enables the homelab route across servers and configures concurrency of three. The bridge's per-channel queue and the agent's worker count control different waits. A busy notice identifies a full local queue. It cannot measure how long an admitted turn waits for a runner. [Bridge.queueTurn](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/bridge.go#L314-L330). [Bridge.enqueue](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/bridge.go#L369-L381). [Bridge.worker](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/discord/bridge.go#L500-L521). [Route and worker count](https://github.com/jomcgi-org/homelab/blob/0c802b6ce5fde8920deab1b42f02ebe7c7db38e5/projects/factory/deploy/values.yaml#L1010-L1027).
+
+Measure queue time and runner start time separately before increasing concurrency. Extra workers may reduce waiting across channels and increase simultaneous writes to server memory. Hold one turn open in each of three channels. Submit a fourth channel and a second turn in the first. Check ordering within the first channel, record when the fourth starts, then fill one queue and verify its busy notice. Use synthetic turns below the rate limits so admission does not obscure the result.
