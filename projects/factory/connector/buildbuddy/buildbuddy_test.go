@@ -246,7 +246,7 @@ func TestFailuresBoundsPagesAndBodyAndClassifiesBadJSON(t *testing.T) {
 				t.Fatalf("calls %d", calls)
 			}
 			if tc.class == "" {
-				if err != nil || !got.Truncated {
+				if err != nil || !got.Truncated || !got.UnreadPages || got.CommitScanIncomplete {
 					t.Fatalf("got %+v, %v", got, err)
 				}
 			} else if Class(err) != tc.class {

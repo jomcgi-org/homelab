@@ -6740,6 +6740,11 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 					t.Fatalf("inconclusive read consumed the event: %v", v.events())
 				}
 				logs.err = nil
+				logs.failures = &buildbuddy.Failures{Truncated: true, UnreadPages: true}
+				v.poll()
+				if len(v.events()) != before || len(v.rounds()) != 1 {
+					t.Fatal("unread pages consumed the event")
+				}
 			}
 
 			var full strings.Builder
@@ -6850,7 +6855,16 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			}
 			if source == "check" || tc.mixed {
 				v.gh.check(replay, "test", 100, "failure")
-				v.gh.summarize(replay, "test", line)
+				summary := line
+				if tc.mixed {
+					var overflow strings.Builder
+					fmt.Fprintf(&overflow, "error: 'commit %s': private IPv4 address\n", replay)
+					for i := 1; i < buildbuddy.MaxContent; i++ {
+						fmt.Fprintf(&overflow, "error: 'commit %040x': private IPv4 address\n", i)
+					}
+					summary = overflow.String() + line
+				}
+				v.gh.summarize(replay, "test", summary)
 			}
 			if source == "status" || tc.mixed {
 				logs.failures = buildbuddy.Parse(line + "\n//projects/factory/chart:package_test FAILED")
@@ -6929,7 +6943,7 @@ func TestStatusRetryOnUnchangedTree(t *testing.T) {
 		rounds        int
 		disposition   string
 	}{
-		{"bounded log", failed, &buildbuddy.Failures{Truncated: true, CommitScanIncomplete: true}, 2, "acted"},
+		{"commit list overflow", failed, &buildbuddy.Failures{Truncated: true, CommitScanIncomplete: true}, 2, "acted"},
 		{"complete bounded lists", failed, &buildbuddy.Failures{Truncated: true}, 1, "no_progress"},
 		{"setup", &buildbuddy.Failures{}, &buildbuddy.Failures{}, 1, "no_progress"},
 		{"lost diagnostics", failed, &buildbuddy.Failures{}, 1, "no_progress"},

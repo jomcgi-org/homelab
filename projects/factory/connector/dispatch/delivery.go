@@ -1991,6 +1991,7 @@ func (e *Engine) sameTreeCIDisposition(ctx context.Context, wi *store.WorkItem, 
 		}
 	}
 	if c.commitScan.incomplete {
+		c.commitScan.verifiedOnly = true
 		c.text += "\nThe CI evidence limit may have omitted commit findings. Reproduce the content scan across the PR commit range."
 	} else if len(fresh) == 0 {
 		return store.EventNoProgress, nil
@@ -3056,7 +3057,7 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 	s.WriteString("\n### Feedback\n")
 	seenFindings := make(map[buildbuddy.ContentFinding]bool)
 	for _, c := range acting {
-		if !c.ci || (len(c.commitScan.findings) == 0 && len(c.commitScan.excluded) == 0) {
+		if !c.ci || (len(c.commitScan.findings) == 0 && len(c.commitScan.excluded) == 0 && !c.commitScan.verifiedOnly) {
 			fmt.Fprintf(&s, "\n%s\n", c.text)
 			continue
 		}
@@ -3078,7 +3079,7 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 				}
 			}
 			if found {
-				if seenFindings[f] || slices.Contains(c.commitScan.excluded, f) {
+				if seenFindings[f] || slices.Contains(c.commitScan.excluded, f) || (c.commitScan.verifiedOnly && !slices.Contains(c.commitScan.findings, f)) {
 					continue
 				}
 				seenFindings[f] = true
@@ -3735,14 +3736,15 @@ func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRe
 }
 
 type commitScanResult struct {
-	excluded    []buildbuddy.ContentFinding
-	unavailable bool
-	incomplete  bool
-	findings    []buildbuddy.ContentFinding
+	verifiedOnly bool
+	excluded     []buildbuddy.ContentFinding
+	unavailable  bool
+	incomplete   bool
+	findings     []buildbuddy.ContentFinding
 }
 
 func scanFindings(f *buildbuddy.Failures) commitScanResult {
-	result := commitScanResult{incomplete: f.CommitScanIncomplete}
+	result := commitScanResult{unavailable: f.UnreadPages, incomplete: f.CommitScanIncomplete}
 	for _, finding := range f.Content {
 		if buildbuddy.IsCommitPath(finding.Path) {
 			result.findings = append(result.findings, finding)

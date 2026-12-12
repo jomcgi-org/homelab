@@ -43,7 +43,9 @@ type Failures struct {
 	Content []ContentFinding
 	// Truncated is set when the log or the lists hit a bound.
 	Truncated bool
-	// CommitScanIncomplete means unread log bytes or omitted commit findings may hide a message failure.
+	// UnreadPages means the client reached its page limit before the end of the log.
+	UnreadPages bool
+	// CommitScanIncomplete means the bounded list omitted commit findings.
 	CommitScanIncomplete bool
 }
 
@@ -465,5 +467,5 @@ func (p *parser) done(truncated bool) *Failures {
 		p.line(p.partial)
 		p.partial = ""
 	}
-	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, CommitScanIncomplete: truncated || p.commitOverflow, Truncated: truncated || p.truncated}
+	return &Failures{Targets: p.targets, TargetOutcomes: p.outcomes, Tests: p.tests, Content: p.content, UnreadPages: truncated, CommitScanIncomplete: p.commitOverflow, Truncated: truncated || p.truncated}
 }
