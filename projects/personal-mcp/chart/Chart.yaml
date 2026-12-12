@@ -2,7 +2,7 @@ apiVersion: v2
 name: personal-mcp
 description: Cluster-internal, read-only Home Assistant MCP server for Substrate agents.
 type: application
-version: 0.6.28
+version: 0.7.29
 appVersion: "0.1.0"
 maintainers:
   - name: homelab
