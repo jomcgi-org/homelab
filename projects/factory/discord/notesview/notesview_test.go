@@ -2,6 +2,7 @@ package notesview
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,13 +27,16 @@ const (
 // fakeBucket is a read-only bucket in key order. It records every key a
 // call names, so a test can prove the viewer read no other server.
 type fakeBucket struct {
+	mu      sync.Mutex // protects keys during concurrent reads
 	objects map[string]string
 	keys    []string // every Get key and List prefix
 	page    int      // max keys per list page (0: 1000)
 }
 
 func (b *fakeBucket) Get(_ context.Context, key string) ([]byte, error) {
+	b.mu.Lock()
 	b.keys = append(b.keys, key)
+	b.mu.Unlock()
 	v, ok := b.objects[key]
 	if !ok {
 		return nil, artifacts.ErrNotFound
@@ -41,7 +46,9 @@ func (b *fakeBucket) Get(_ context.Context, key string) ([]byte, error) {
 
 // ListPage pages by key: the token is the last key of the page before.
 func (b *fakeBucket) ListPage(_ context.Context, prefix, from string, limit int) ([]artifacts.Object, string, error) {
+	b.mu.Lock()
 	b.keys = append(b.keys, prefix)
+	b.mu.Unlock()
 	if b.page > 0 {
 		limit = min(limit, b.page)
 	}
@@ -478,5 +485,56 @@ func TestInertCatchesActiveMarkup(t *testing.T) {
 		if inert(homelab, s) == "" {
 			t.Errorf("inert(%q) found nothing", s)
 		}
+	}
+}
+
+func TestListFinalPageBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		pages     int
+		truncated bool
+	}{
+		{"last page exhausted", maxPages, false},
+		{"last page has continuation", maxPages + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := homelab + "/"
+			objects := map[string]string{}
+			for i := range tc.pages {
+				objects[fmt.Sprintf("%s%03d.md", prefix, i)] = ""
+			}
+			v, b := vault(objects)
+			b.page = 1
+			got, truncated, err := v.list(context.Background(), prefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != maxPages || truncated != tc.truncated {
+				t.Fatalf("got %d notes, truncated %v; want %d, %v", len(got), truncated, maxPages, tc.truncated)
+			}
+			for i, obj := range got {
+				if want := fmt.Sprintf("%s%03d.md", prefix, i); obj.Key != want {
+					t.Errorf("page %d key = %q, want %q", i+1, obj.Key, want)
+				}
+			}
+		})
+	}
+}
+
+func TestSnippetFormattingBoundaries(t *testing.T) {
+	full := strings.Repeat("界", snippetRunes)
+	half := strings.Repeat("界", snippetRunes/2)
+	for _, tc := range []struct{ name, body, query, want string }{
+		{"collapse whitespace", "  first\t\nsecond  ", "second", "first second"},
+		{"exact rune limit", full, "absent", full},
+		{"one extra rune", full + "末", "absent", full + "…"},
+		{"match at end", full + "末", "末", "…" + half + "末"},
+		{"match in middle", full + "中" + full, "中", "…" + half + "中" + strings.Repeat("界", snippetRunes-1-snippetRunes/2) + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := snippet(tc.body, strings.ToLower(tc.body), tc.query); got != tc.want {
+				t.Errorf("snippet = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
