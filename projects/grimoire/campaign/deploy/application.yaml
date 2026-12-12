@@ -33,7 +33,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: grimoire-campaign
-    targetRevision: 0.20.21
+    targetRevision: 0.20.23
     helm:
       releaseName: grimoire-campaign
       valuesObject:
