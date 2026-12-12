@@ -363,3 +363,49 @@ func TestScrapeDownWithoutAlertmanager(t *testing.T) {
 		t.Fatalf("12h reminder: err %v, posts %d", err, posts.Load())
 	}
 }
+
+func TestWebhookEmptyAndMalformed(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"empty batch", `{"version":"4","alerts":[]}`, http.StatusNoContent},
+		{"empty body", "", http.StatusBadRequest},
+		{"truncated JSON", `{"version":"4","alerts":[`, http.StatusBadRequest},
+		{"invalid alerts type", `{"version":"4","alerts":"broken"}`, http.StatusBadRequest},
+		{"unsupported version", `{"version":"3","alerts":[]}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &relay{}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body)))
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d", w.Code, tc.status)
+			}
+			if r.success.Load() != 0 || r.failed.Load() != 0 || r.skipped.Load() != 0 {
+				t.Error("empty or invalid batch recorded a delivery")
+			}
+		})
+	}
+}
+
+func TestMissingAnnotations(t *testing.T) {
+	got := message(alert{Labels: map[string]string{"alertname": "PoolDown"}, StartsAt: time.Unix(100, 0)}, false)
+	if got.Title != "🟠 PoolDown" || got.Description != "Started <t:100:R>" || got.URL != "" {
+		t.Fatalf("unexpected fallback embed: %+v", got)
+	}
+}
+
+func TestLongDescriptionWithPoolRunbook(t *testing.T) {
+	const path = "https://factory-runbooks.jomcgi.dev/pool"
+	const suffix = "\n[Runbook](" + path + "?pool=a%2Bb+%26+c)\nStarted <t:100:R>"
+	prefix := strings.Repeat("x", 4096-len(suffix)-1)
+	a := alert{
+		StartsAt:    time.Unix(100, 0),
+		Labels:      map[string]string{"pool": "a+b & c"},
+		Annotations: map[string]string{"description": prefix + "🚨overflow", "runbook": path},
+	}
+	if got := message(a, false).Description; got != prefix+suffix {
+		t.Errorf("description lost its expected truncation boundary or pool link (length %d)", len(got))
+	}
+}
