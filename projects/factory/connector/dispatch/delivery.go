@@ -1877,6 +1877,15 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 		if !named {
 			continue
 		}
+		summary := clip(c.Summary, maxCheckFeedback)
+		scan := scanFindings(buildbuddy.Parse(c.Summary))
+		if summary != c.Summary && len(scan.findings) > 0 {
+			var report strings.Builder
+			for _, finding := range scan.findings {
+				fmt.Fprintf(&report, "Content scan: %q contains %q\n", finding.Path, finding.Rule)
+			}
+			summary = report.String() + summary
+		}
 		cands = append(cands, candidate{
 			ev: store.ReviewEvent{
 				NodeID: c.NodeID, CommitSHA: c.HeadSHA, Author: "app/" + strconv.FormatInt(c.AppID, 10),
@@ -1885,8 +1894,8 @@ func reviewCandidates(wi *store.WorkItem, b *Binding, pr *store.PullRequest, d *
 			ci:      p.ReviewerCheck == nil || c.Name != p.ReviewerCheck.Name,
 			trusted: trusted,
 			text: fmt.Sprintf("Check %q concluded %s (%s): %s\n\n%s", c.Name, c.Conclusion, c.URL, c.Title,
-				clip(c.Summary, maxCheckFeedback)),
-			commitScan: scanFindings(buildbuddy.Parse(c.Summary)),
+				summary),
+			commitScan: scan,
 			split:      reviewerSplit(p, c),
 			goal:       reviewerGoal(p, c, wi.IssueKey),
 		})
@@ -1963,7 +1972,7 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	var record, acting, sameSource []*candidate
 	rebaseRule := "merge_conflict"
 	var rebase, noProgress bool
-	var rangeSHAs map[string]bool
+	rangeSHAs := map[string]bool{d.HeadSHA: true}
 	for i := range cands {
 		c := &cands[i]
 		if seen[c.ev.NodeID] {
@@ -2006,25 +2015,18 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 				}
 			}
 			if repeated && len(c.commitScan.findings) > 0 {
-				if rangeSHAs == nil && slices.ContainsFunc(c.commitScan.findings, func(f buildbuddy.ContentFinding) bool {
-					return f.Path != "commit "+d.HeadSHA
-				}) {
-					if err := e.guard(ctx); err != nil {
-						return false, err
+				for _, finding := range c.commitScan.findings {
+					sha := strings.TrimPrefix(finding.Path, "commit ")
+					if _, checked := rangeSHAs[sha]; checked {
+						continue
 					}
-					commits, err := e.gh.PullRequestCommits(ctx, b.repo(), pr.Number, d.HeadSHA)
-					if err != nil && !errors.Is(err, github.ErrTooMany) {
+					rangeSHAs[sha], err = e.commitInRange(ctx, b, pr, d, sha)
+					if err != nil {
 						return false, err
-					}
-					rangeSHAs = make(map[string]bool, len(commits))
-					if err == nil {
-						for _, commit := range commits {
-							rangeSHAs[commit.SHA] = true
-						}
 					}
 				}
 				c.commitScan.findings = slices.DeleteFunc(c.commitScan.findings, func(f buildbuddy.ContentFinding) bool {
-					return f.Path != "commit "+d.HeadSHA && !rangeSHAs[strings.TrimPrefix(f.Path, "commit ")]
+					return !rangeSHAs[strings.TrimPrefix(f.Path, "commit ")]
 				})
 				if len(c.commitScan.findings) > 0 {
 					repeated, err = e.st.DeliveredCommitFindings(ctx, pr.ID, d.HeadTree, commitFindingKeys(c.commitScan.findings))
@@ -3659,6 +3661,29 @@ type CILogs interface {
 type CIBase interface {
 	Tree(ctx context.Context, repo, ref string) (*github.Tree, error)
 	FileContent(ctx context.Context, repo, path, ref string) ([]byte, error)
+}
+
+// base..head contains precisely the ancestors of head that are not ancestors of base.
+// The comparison counts describe the entire graph even when its commit list is paginated.
+func (e *Engine) commitInRange(ctx context.Context, b *Binding, pr *store.PullRequest, d *github.PullRequestDetail, sha string) (bool, error) {
+	if !baseCommit.MatchString(d.BaseSHA) || sha == d.BaseSHA {
+		return false, nil
+	}
+	for _, endpoint := range []string{d.HeadSHA, d.BaseSHA} {
+		cmp, err := e.gh.CompareWithAttempts(ctx, b.repo(), sha, endpoint, func() error {
+			return e.beginDeliveryRead(ctx, pr, "review", d.HeadSHA, "commit-ancestry", sha+"..."+endpoint)
+		})
+		if errors.Is(err, github.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if cmp.BaseSHA != sha || (cmp.BehindBy == 0) != (endpoint == d.HeadSHA) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 type commitScanResult struct {
