@@ -23,6 +23,8 @@ import re
 import subprocess
 import sys
 
+from markdown_it import MarkdownIt
+
 _DECISIONS_PREFIX = "docs/" + "decisions/"
 
 # A reference to a numbered ADR by full repo path.
@@ -36,66 +38,18 @@ _ADR_REF_RE = re.compile(
 # deletion, so full-path matching alone would miss most of it.
 _REL_MD_LINK_RE = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
 
-# A fenced code block. Links inside one are illustrations, not references:
-# the (since harvested) static-docs-site ADR demonstrated link rewriting with
-# deliberately unresolvable example paths, and flagging those would be wrong.
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-+*]|([0-9]{1,9})[.)])(?: {1,4}(?! )| )")
+# Only block tokens are needed to locate fences in their Markdown containers.
+_MARKDOWN = MarkdownIt("commonmark").disable("inline")
 
 
 def strip_code_fences(text: str) -> str:
-    """Text with fenced code blocks removed, line count preserved for clarity."""
-    out = []
-    fence = ""
-    paragraph = False
-    in_html_comment = False
-    list_indents = [0]
-    for line in text.splitlines():
-        content = line.expandtabs(4)
-        if content.strip():
-            indent = len(content) - len(content.lstrip(" "))
-            while list_indents[-1] > indent:
-                paragraph = False
-                in_html_comment = False
-                list_indents.pop()
-                fence = ""
-        content = content[list_indents[-1] :]
-        if not fence and not in_html_comment:
-            while item := _LIST_ITEM_RE.match(content):
-                # Only an ordered list starting at one can interrupt prose.
-                if paragraph and item[1] and int(item[1]) != 1:
-                    break
-                paragraph = False
-                list_indents.append(list_indents[-1] + item.end())
-                content = content[item.end() :]
-        # A block comment interrupts prose and owns each line through its closer.
-        if in_html_comment or (not fence and re.match(r"^ {0,3}<!--", content)):
-            in_html_comment = "-->" not in content
-            paragraph = False
-            out.append(line)
-            continue
-        match = _FENCE_RE.match(content)
-        if fence:
-            if match and match[1].startswith(fence) and not match[2].strip(" \t"):
-                fence = ""
-            out.append("")
-        elif match and (match[1][0] == "~" or "`" not in match[2]):
-            paragraph = False
-            fence = match[1]
-            out.append("")
-        else:
-            # Blank lines, headings and thematic breaks end a paragraph.
-            block_end = re.fullmatch(
-                r" {0,3}(?:#{1,6}(?: +.*)?|=+ *|-+ *|(?:[-] *){3,}|(?:[*] *){3,}|(?:_ *){3,})",
-                content,
-            )
-            paragraph = bool(
-                content.strip()
-                and not block_end
-                and (paragraph or not content.startswith("    "))
-            )
-            out.append(line)
-    return "\n".join(out)
+    """Blank fenced examples while retaining source lines for diagnostics."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for token in _MARKDOWN.parse(text):
+        if token.type == "fence" and token.map:
+            start, end = token.map
+            lines[start:end] = [""] * (end - start)
+    return "\n".join(lines)
 
 
 # Files whose ADR-shaped strings are illustrative rather than real references.
@@ -277,7 +231,7 @@ def check(repo_root: pathlib.Path) -> list[str]:
 
 
 def main() -> int:
-    violations = check(pathlib.Path.cwd())
+    violations = check(pathlib.Path(os.environ.get("BUILD_WORKSPACE_DIRECTORY", ".")))
     if not violations:
         print("Document references intact")
         return 0
