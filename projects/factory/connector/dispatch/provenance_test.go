@@ -837,6 +837,33 @@ func TestWeightedCoderRunColumns(t *testing.T) {
 	}
 }
 
+func TestCoderArmSystemPromptOverride(t *testing.T) {
+	v := provenanceEnv(t)
+	b := &v.cfg.Bindings[0]
+	const armPrompt = "rendered system guidance\nDefault to the factory-run MCP tools."
+	b.Arms = []provenance.Arm{
+		{Name: "code-runner", Model: "gpt-6.2-astra", ReasoningEffort: "xhigh", Weight: 1, SystemPrompt: armPrompt},
+	}
+	v.kg.servedPrompt = armPrompt
+	v.e.Release()
+	v.e = v.engine("arm-prompt")
+
+	v.its.add(1, "coder", 101, "HL-99", "Fix the issue.")
+	v.tick(v.e)
+
+	sends := v.kg.Sends()
+	if len(sends) != 1 || sends[0].agent.Name != b.KagentAgent+"-code-runner" {
+		t.Fatalf("sends=%+v want single dispatch to %s-code-runner", sends, b.KagentAgent)
+	}
+	var recorded string
+	if err := v.st.DB.QueryRow(`SELECT guidance_system_prompt FROM delivery_attempt WHERE run_id=1`).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != armPrompt {
+		t.Fatalf("guidance_system_prompt=%q want %q", recorded, armPrompt)
+	}
+}
+
 func TestConnectorReplacementWithoutPushedBranchFallsBackToBaseBranch(t *testing.T) {
 	v := provenanceEnv(t)
 	v.cfg.MaxIssues, v.cfg.FinalLookups = 1, 1

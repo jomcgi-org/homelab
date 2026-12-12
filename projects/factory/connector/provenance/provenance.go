@@ -34,6 +34,7 @@ type Arm struct {
 	Model           string `yaml:"model"`
 	ReasoningEffort string `yaml:"reasoningEffort"`
 	Weight          uint32 `yaml:"weight"`
+	SystemPrompt    string `yaml:"systemPrompt,omitempty"`
 }
 
 // SelectArm maps each issue to a stable weighted bucket.

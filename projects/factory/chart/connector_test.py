@@ -668,6 +668,9 @@ def test_deployed_trial_drain() -> None:
             _in(docs, "ModelConfig", binding["kagentNamespace"], model)["spec"]["model"]
             == arm["model"]
         )
+        assert agent["spec"]["template"]["inline"]["systemPrompt"] == arm.get(
+            "systemPrompt", binding["runtime"]["systemPrompt"]
+        )
 
 
 def test_bindings_derive_from_repositories() -> None:

@@ -108,15 +108,25 @@ GitHub tokens the broker mints for that ServiceAccount.
 {{- if $b.arms }}
 {{- $seen := dict }}
 {{- $total := 0 }}
+{{- $renderedArms := list }}
 {{- range $arm := $b.arms }}
 {{- if hasKey $seen $arm.name }}{{- fail "coder arm names must be unique" }}{{- end }}
 {{- $_ := set $seen $arm.name true }}
 {{- $total = add $total $arm.weight }}
+{{- $armOut := deepCopy $arm }}
 {{- if eq $arm.name "control" }}
 {{- $_ := set $binding.runtime "model" $arm.model }}
 {{- $_ := set $binding.runtime "reasoningEffort" $arm.reasoningEffort }}
+{{- else }}
+{{- $armHasFR := not (empty (include "factory.factoryRunForCoder" (dict "root" $ "repo" $r.name "arm" $arm.name))) }}
+{{- $armPrompt := include "factory.bindingPrompt" (dict "root" $ "binding" $r "factoryRun" $armHasFR) }}
+{{- if ne $armPrompt $binding.runtime.systemPrompt }}
+{{- $_ := set $armOut "systemPrompt" $armPrompt }}
 {{- end }}
 {{- end }}
+{{- $renderedArms = append $renderedArms $armOut }}
+{{- end }}
+{{- $_ := set $binding "arms" $renderedArms }}
 {{- if or (not (hasKey $seen "control")) (eq $total 0) }}{{- fail "coder arms require control and a positive total weight" }}{{- end }}
 {{- end }}
 {{- $bindings = append $bindings $binding }}
