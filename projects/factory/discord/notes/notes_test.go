@@ -670,3 +670,90 @@ func TestGlovesOffHasNoMemoryOrHandoff(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendAtNoteLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		initial  string
+		overflow bool
+	}{
+		{"exact limit including separator", strings.Repeat("x", MaxNoteBytes-2), false},
+		{"existing newline at limit", strings.Repeat("x", MaxNoteBytes-2) + "\n", false},
+		{"separator exceeds limit", strings.Repeat("x", MaxNoteBytes-1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			ctx := context.Background()
+			if _, err := s.Write(ctx, guild, "limit.md", tc.initial, false); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.Append(ctx, guild, "limit.md", "y")
+			want := tc.initial
+			if tc.overflow {
+				var pe *ParamError
+				if !errors.As(err, &pe) || pe.Param != "content" {
+					t.Fatalf("append error = %v, want content error", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = strings.TrimSuffix(want, "\n") + "\ny"
+			}
+			got, err := s.Read(ctx, guild, "limit.md")
+			if err != nil || got.Content != want {
+				t.Fatalf("read returned %d bytes, want expected %d-byte content, err = %v", len(got.Content), len(want), err)
+			}
+		})
+	}
+}
+
+func TestLiteralSearch(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	if _, err := s.Write(ctx, guild, "example.md", `a.*b aXXb C:\notes "quoted" 100%_`, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query   string
+		matches int
+	}{
+		{`a.*b`, 1}, {`C:\NOTES`, 1}, {`"quoted"`, 1}, {`%_`, 1}, {`a.+b`, 0},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got, err := s.Search(ctx, guild, tc.query, false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.matches == 0 {
+				if got.Hits == nil || len(got.Hits) != 0 || got.Truncated {
+					t.Fatalf("expected empty results, got %+v", got)
+				}
+				return
+			}
+			if len(got.Hits) != 1 || got.Hits[0].Path != "example.md" || got.Hits[0].Matches != tc.matches {
+				t.Fatalf("unexpected results: %+v", got)
+			}
+		})
+	}
+}
+
+func TestDeleteEmptyNote(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	if _, err := s.Write(ctx, guild, "empty.md", "", false); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := s.Delete(ctx, guild, "empty.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trash, err := s.Read(ctx, guild, deleted.TrashAt)
+	if err != nil || trash.Content != "" {
+		t.Fatalf("trash = %+v, err = %v", trash, err)
+	}
+	list, err := s.List(ctx, guild, "", false, false)
+	if err != nil || list.Notes == nil || len(list.Notes) != 0 || list.Truncated {
+		t.Fatalf("visible notes = %+v, err = %v", list, err)
+	}
+}
