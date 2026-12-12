@@ -128,5 +128,5 @@ var (
 	htmlStart = regexp.MustCompile(`<[A-Za-z/!?]`)
 	// ruleLine is a line of only rule characters: a thematic break or a
 	// setext heading underline.
-	ruleLine = regexp.MustCompile(`(?m)^[ \t]*(?:(?:[-*_][ \t]*){3,}|=+[ \t]*)$`)
+	ruleLine = regexp.MustCompile(`(?m)^[ \t]*(?:(?:[-*_][ \t]*){3,}|(?:-+|=+)[ \t]*)$`)
 )
