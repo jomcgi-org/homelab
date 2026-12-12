@@ -121,6 +121,20 @@ def test_the_default_render_is_empty():
     assert render(f"image.digest={DIGEST}") == []
 
 
+@pytest.mark.parametrize("workload", ["false", "true"])
+def test_legacy_route_switch_requires_migration(workload):
+    result = helm(f"enabled={workload},route.enabled=true,image.digest={DIGEST}")
+    assert result.returncode != 0
+    assert "route.enabled has moved" in result.stderr
+    assert "grimoire.libraryRouteEnabled" in result.stderr
+
+
+@pytest.mark.parametrize("workload", ["false", "true"])
+def test_legacy_route_disabled_preserves_workload_render(workload):
+    values = f"enabled={workload},image.digest={DIGEST}"
+    assert render(values, "route.enabled=false") == render(values)
+
+
 def test_the_deployed_application_targets_the_corpus():
     application = yaml.safe_load(
         (REPO / "projects/grimoire/corpus/deploy/application.yaml").read_text()
