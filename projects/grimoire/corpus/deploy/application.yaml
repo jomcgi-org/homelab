@@ -1,6 +1,6 @@
 # Enable the workload here first. Once the views and read API serve under
 # /library, enable grimoire.libraryRouteEnabled in the edge chart. The route
-# inherits the Gateway sign-in policy.
+# requires operator sign-in and handles its callback under /library.
 #
 # The grimoire Application (projects/grimoire/data) owns the namespace object
 # and its pod security labels, so this one neither creates nor labels it.

@@ -1411,6 +1411,17 @@ def test_staged_grimoire_library_route(docs):
     enabled = {
         (d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(result) if d
     }
+    policy = enabled["SecurityPolicy", "grimoire-corpus"]["spec"]
+    assert policy["targetRefs"] == [
+        {"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": key[1]}
+    ]
+    assert policy["oidc"]["clientID"] == "factory-edge"
+    assert (
+        policy["oidc"]["redirectURL"]
+        == "https://grimoire.jomcgi.dev/library/oauth2/callback"
+    )
+    assert policy["oidc"]["clientSecret"] == {"name": "edge-oidc-client"}
+    assert policy["authorization"]["defaultAction"] == "Deny"
     route = enabled[key]
     assert route["spec"]["parentRefs"] == [
         {"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "edge"}

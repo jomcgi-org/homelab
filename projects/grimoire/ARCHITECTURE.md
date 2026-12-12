@@ -71,7 +71,7 @@ GET /explore/ego
 GET /search
 ```
 
-`projects/grimoire/corpus` holds the service's image and chart. The Application `grimoire-corpus` deploys the chart with the workload disabled. Setting `enabled` renders the pod, its network policy and its 1Password items. Once the corpus views and read API serve under `/library`, the edge chart can enable `grimoire.libraryRouteEnabled`. Its route inherits Gateway sign-in and forwards that prefix to the corpus Service. The campaign app holds the rest of the host. The pod runs as `grimoire-api` with the database login `grimoire_corpus`, which has SELECT only.
+`projects/grimoire/corpus` holds the service's image and chart. The Application `grimoire-corpus` deploys the chart with the workload disabled. Setting `enabled` renders the pod, its network policy and its 1Password items. Once the corpus views and read API serve under `/library`, the edge chart can enable `grimoire.libraryRouteEnabled`. Its route uses operator sign-in with its callback under `/library` and forwards that prefix to the corpus Service. The campaign app holds the rest of the host. The pod runs as `grimoire-api` with the database login `grimoire_corpus`, which has SELECT only.
 
 ### Live campaign and operator API under `/api/grimoire`
 

@@ -41,4 +41,21 @@ spec:
     - group: ""
       kind: Service
       name: grimoire-corpus
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: grimoire-corpus
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-corpus
+  {{- include "edge.operatorAuthorization" (dict "Values" .Values) | nindent 2 }}
+  oidc:
+    {{- $oidc := include "edge.oidc" . | fromYaml }}
+    {{- $_ := set $oidc "redirectURL" (printf "https://%s/library/oauth2/callback" .Values.grimoire.hostname) }}
+    {{- $_ := set $oidc "logoutPath" "/library/oauth2/logout" }}
+    {{- toYaml $oidc | nindent 4 }}
 {{- end }}

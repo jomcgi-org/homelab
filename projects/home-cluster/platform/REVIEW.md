@@ -46,6 +46,9 @@ boundary: a rule below broken on them is critical.
     in `edge_test.py` pins it
     ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096),
     Joe's decision 2026-12-03).
+  - The staged `grimoire-corpus` policy applies the Gateway operator group
+    check to the library route. Its `factory-edge` client uses the strict
+    callback `https://grimoire.jomcgi.dev/library/oauth2/callback`.
   - `grimoire-campaign` on the `grimoire-campaign` route
     (grimoire.jomcgi.dev), the Grimoire friends lane. It signs in through the
     Authentik client `grimoire-friends`, with the exact callback
