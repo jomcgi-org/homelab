@@ -25,7 +25,7 @@ test("parallel MCP calls and limits", async (t) => {
       });
     else if (method === "tools/list")
       reply({
-        tools: ["first", "second", "third"].map((name) => ({
+        tools: ["browser_snapshot", "second", "third"].map((name) => ({
           name,
           inputSchema: { type: "object" },
         })),
@@ -45,12 +45,23 @@ test("parallel MCP calls and limits", async (t) => {
   const endpoints = [
     {
       url: "http://127.0.0.1:" + server.address().port,
-      tools_allowlist: ["first", "second"],
+      tools_allowlist: ["browser_snapshot", "second"],
     },
   ];
   const script =
-    'const results: unknown[] = await Promise.all([codemode.first({}),codemode.second({})]); print(results.map(x=>x.content[0].text).join(" ")); return "hidden";';
-  assert.equal(await run({ endpoints, script }, 5000), "first second\n");
+    'const results: unknown[] = await Promise.all([codemode.browser_snapshot({}),codemode.second({})]); print(results.map(x=>x.content[0].text).join(" ")); return "hidden";';
+  const child = createServer();
+  await new Promise((resolve) => child.listen(0, "127.0.0.1", resolve));
+  t.after(() => child.close());
+  const response = await fetch(
+    "http://127.0.0.1:" + child.address().port + "/run",
+    {
+      method: "POST",
+      body: JSON.stringify({ endpoints, script }),
+    },
+  );
+  assert.equal(await response.text(), "browser_snapshot second\n");
+  assert.equal(response.headers.get("X-Factory-Operations"), "browser");
   assert.equal(
     await run({ endpoints, script: "print(typeof codemode.third);" }),
     "undefined\n",
@@ -58,7 +69,10 @@ test("parallel MCP calls and limits", async (t) => {
   assert.ok(authHeaders.length > 0);
   assert.ok(authHeaders.every((h) => h === "Bearer placeholder"));
   await assert.rejects(
-    run({ endpoints, script: "for(let i=0;i<101;i++) codemode.first({});" }),
+    run({
+      endpoints,
+      script: "for(let i=0;i<101;i++) codemode.browser_snapshot({});",
+    }),
     /100 tool call/,
   );
 });

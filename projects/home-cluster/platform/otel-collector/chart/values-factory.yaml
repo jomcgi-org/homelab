@@ -54,6 +54,7 @@ allowedServices:
   - factory-connector
   - factory-broker
   - factory-reviewer
+  - factory-run
 
 # Budget scenario over 30 days: at 100,000 incoming spans/day, if 5% of
 # spans belong to error or slow traces, keep 150,000 plus about 2,850 from
@@ -68,6 +69,13 @@ sampling:
       string_attribute:
         key: factory.lifecycle
         values: [pr_head_delivery, review_transition]
+    # Retain Bosun run IDs for ordinary and research replies, including fast successes.
+    - name: bosun-runs
+      type: ottl_condition
+      ottl_condition:
+        error_mode: ignore
+        span:
+          - 'resource.attributes["service.name"] == "factory-run" and name == "factory.run" and attributes["caller.atespace"] == "discord-1501965852042330302"'
     - name: errors
       type: status_code
       status_code:

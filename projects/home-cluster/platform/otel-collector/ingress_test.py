@@ -37,5 +37,6 @@ def test_gateway_only_admits_trusted_factory_pods():
         "factory-broker",
         "factory-connector",
         "factory-reviewer",
+        "factory-run",
     }
     assert rule["toPorts"] == [{"ports": [{"port": "4317", "protocol": "TCP"}]}]
