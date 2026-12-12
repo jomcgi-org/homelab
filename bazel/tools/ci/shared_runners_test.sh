@@ -80,6 +80,13 @@ EOF
 cat >"$tmp/bin/bazel" <<'EOF'
 #!/usr/bin/env bash
 set -eu
+if [[ "$1" == query ]]; then
+    chart_tests='//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test'
+    [[ $# == 3 && "$2" == --config=ci && "$3" == "filter('^//projects/factory/.*[.]go$', deps(set($chart_tests)))" ]]
+    echo chart-input-query >>"$LOG"
+    printf '%s\n' "${CHART_GO_INPUT:-}"
+    exit "${QUERY_STATUS:-0}"
+fi
 if [[ "$1" == run && "${3:-}" == //projects/home-cluster/platform/network-policy:consumer_dns_inventory ]]; then
     [[ $# == 5 && "$2" == --config=ci && "$4" == -- && "$5" == "$PWD/projects" ]]
     echo consumer-dns-inventory >>"$LOG"
@@ -173,7 +180,7 @@ run() {
 }
 export GIT_BASE_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=7455 GIT_BRANCH=factory/test PATTERNS=//p:unit_test WRITE_BACK_ONLY=false
 run 0
-expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json\ngit diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
+expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json\nchart-input-query\ngit diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
 PROBE_STATUS=1 run 0
@@ -182,6 +189,11 @@ RECEIPT_CHANGED=1 run 0
 grep -qxF promotion "$LOG"
 RECEIPT_CHANGED=1 PROMOTION_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == promotion ]]
+CHART_GO_INPUT=//projects/factory/broker:main.go run 1
+grep -qF 'Factory Go sources select a chart render test:' "$tmp/out"
+[[ "$(tail -n 1 "$LOG")" == chart-input-query ]]
+QUERY_STATUS=3 run 3
+[[ "$(tail -n 1 "$LOG")" == chart-input-query ]]
 DISPATCH_CHANGED=1 run 0
 for name in TestAdmissionReadDeadlines TestTraversalRefreshesReadDeadlines TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
 	grep -qxF "fixture-head $name: 200/200 passed" "$tmp/out"

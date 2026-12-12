@@ -32,9 +32,7 @@ _IMAGES = {
 
 @pytest.fixture(scope="module")
 def package(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    # Bazel supplies the actual helm_chart package, with build-time image pins.
-    # A standalone run must also supply that artifact, never silently test a
-    # separately constructed approximation of the publishing rule.
+    # Both chart consumers exercise helm_package with distinct fixture image pins.
     archive = Path(os.environ["CHART_PACKAGE"])
     values = tmp_path_factory.mktemp("packaged-values")
     with tarfile.open(archive) as chart:
@@ -140,7 +138,7 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
     for service, key in _IMAGES.items():
         image = published[service][key]
         assert image["repository"] == expected[service][key]["repository"]
-        assert image["tag"]
+        assert image["tag"] == "test"
         assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"])
         for field in ("repository", "tag", "digest"):
             expected[service][key][field] = image[field]
@@ -163,19 +161,12 @@ def test_packaged_render_matches_the_source_with_published_images(
         else ["--set", "observe.repositoryReads.homelab=false"]
     )
     overrides = settings.copy()
-    pinned = settings.copy()
     for service, key in _IMAGES.items():
         image = dict(published[service][key])
-        # An unstamped PR build leaves the tag as the "{STABLE_IMAGE_TAG}"
-        # placeholder, which YAML reads as a mapping and the schema rejects.
-        # Stamped release builds have a string tag, so they need no pin.
-        if not isinstance(image["tag"], str):
-            image["tag"] = "unstamped"
-            pinned += ["--set-json", f"{service}.{key}={json.dumps(image)}"]
         overrides += ["--set-json", f"{service}.{key}={json.dumps(image)}"]
     # Compare all rendered bytes, including ConfigMaps and hooks. Only CI's
     # generated image values may differ from the source render.
-    rendered = _render(archive, values / "values-homelab.yaml", *pinned)
+    rendered = _render(archive, values / "values-homelab.yaml", *settings)
     assert rendered == _render(_CHART, _DEPLOY, *overrides)
     docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
     (coder,) = [

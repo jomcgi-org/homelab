@@ -64,6 +64,28 @@ _first_party_refs() {
     END { print n + 0 }'
 }
 
+# Check the fixed factory values paths even when generation omitted a pin
+# from both artifacts. Preserve the path-to-repository mapping as well.
+_factory_pins() {
+	"$HELM" show values "$@" >"$TMP/factory-values.yaml" || return 1
+	bazel run --config=ci @multitool//tools/yq -- -o=json '.' "$TMP/factory-values.yaml" |
+		python3 -c '
+import json, re, sys
+with open(sys.argv[1]) as source:
+    defaults = json.load(source)
+values = json.load(sys.stdin)
+for path in ("broker.image", "codexTrial.image", "connector.image", "discord.hermesImage",
+             "discordRender.image", "factoryRun.image", "githubReceiver.image", "itsaplan.webImage", "reviewer.image"):
+    service, key = path.split(".")
+    image = values[service][key]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("digest") or ""):
+        sys.exit(f"{path} requires a pinned digest")
+    if image["repository"] != defaults[service][key]["repository"]:
+        sys.exit(f"{path} repository differs from source defaults")
+    print(path, image["repository"], image["digest"])
+' "$TMP/factory-defaults.json"
+}
+
 if [[ ! -s "$IMAGE_RESULTS" ]]; then
 	_fail "-" "-" "same-run image results" "missing" "no image publication evidence"
 fi
@@ -105,6 +127,15 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 	if [[ ! -s "$candidate" ]] || ! _image_pins "$candidate" >"$candidate_pins"; then
 		_fail "$chart_name" "-" "fresh packaged chart" "missing" "expected pin evidence unavailable"
 		continue
+	fi
+	if [[ "$chart_dir" == "projects/factory/chart" ]]; then
+		if ! bazel run --config=ci @multitool//tools/yq -- -o=json '.' "$PWD/$chart_dir/values.yaml" >"$TMP/factory-defaults.json" ||
+			! _factory_pins "$candidate" >"$TMP/factory-candidate" ||
+			! _factory_pins "${CHART_REPOSITORY}/${chart_name}" --version "$version" >"$TMP/factory-final" ||
+			! cmp -s "$TMP/factory-candidate" "$TMP/factory-final"; then
+			_fail "$chart_name" "-" "nine matching factory image pins" "invalid" "per-key pin verification failed"
+			continue
+		fi
 	fi
 	if [[ ! -s "$candidate_pins" ]]; then
 		# No digest-pinned first-party image. That is correct only for a chart
