@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +37,26 @@ func TestRuleFilesFromChangedPaths(t *testing.T) {
 	}
 	if strings.Join(files, ",") != strings.Join(want, ",") || unchecked != 2 {
 		t.Fatalf("files = %v (%d unchecked), want %v and the two unusable paths unchecked", files, unchecked, want)
+	}
+}
+
+func TestSharedIncludeCases(t *testing.T) {
+	data, err := os.ReadFile("include_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Content string
+		Want          []string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		got, _ := effectiveIncludes(tc.Content)
+		if !slices.Equal(got, tc.Want) {
+			t.Errorf("%s: got %q, want %q", tc.Name, got, tc.Want)
+		}
 	}
 }
 
@@ -924,7 +946,7 @@ func FuzzLoadRules(f *testing.F) {
 		// Only the first entries can be direct children. The chain can
 		// contribute at most one additional file per remaining level.
 		allowed := map[string]bool{RulesFile: true}
-		for _, name := range names[:min(len(names), maxIncludesEach)] {
+		for _, name := range names[:min(len(names), includeHeader.Limit)] {
 			if _, valid := lookupPath(name); !valid {
 				continue
 			}
@@ -948,11 +970,11 @@ func FuzzLoadRules(f *testing.F) {
 			if file.Path == RulesFile {
 				listed = names
 			}
-			if n := len(listed) - maxIncludesEach; n > 0 {
+			if n := len(listed) - includeHeader.Limit; n > 0 {
 				if !strings.Contains(notes, fmt.Sprintf("%s: omitted %d include paths", clip(file.Path, 128), n)) {
 					t.Fatalf("missing omitted count for %s", file.Path)
 				}
-				listed = listed[:maxIncludesEach]
+				listed = listed[:includeHeader.Limit]
 			}
 			for _, name := range listed {
 				if !slices.Contains(paths, name) && !strings.Contains(notes, name) && !strings.Contains(notes, fmt.Sprintf("%q", clip(name, 100))) && !strings.Contains(notes, fmt.Sprintf("%q", name)) {
@@ -960,14 +982,14 @@ func FuzzLoadRules(f *testing.F) {
 				}
 			}
 		}
-		if slices.Contains(names[:min(len(names), maxIncludesEach)], RulesFile) && !strings.Contains(notes, "the loop was cut") {
+		if slices.Contains(names[:min(len(names), includeHeader.Limit)], RulesFile) && !strings.Contains(notes, "the loop was cut") {
 			t.Fatal("missing self-include diagnostic")
 		}
 	})
 }
 
 func TestPromptBoundsSkippedIncludeNotes(t *testing.T) {
-	doc := "Includes: " + strings.Repeat("a,", maxIncludesEach) + strings.Repeat("long-skipped-path,", 10000)
+	doc := "Includes: " + strings.Repeat("a,", includeHeader.Limit) + strings.Repeat("long-skipped-path,", 10000)
 	gh := &baseRules{head: "base", files: map[string]string{RulesFile: doc, "a": "rules"}}
 	r, err := LoadRules(context.Background(), gh, testRepo, "main", nil, nil)
 	if err != nil {
