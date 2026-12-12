@@ -121,3 +121,29 @@ func TestShareKeyAllowsOnlyTheCurrentChannel(t *testing.T) {
 		t.Error("a direct message channel accepted")
 	}
 }
+
+func TestLinkEscapesKey(t *testing.T) {
+	s := sharer(t)
+	for _, tc := range []struct{ key, escaped string }{
+		{"dir/a?b#c.txt", "dir/a%3Fb%23c.txt"},
+		{"dir/a%2Fb.txt", "dir/a%252Fb.txt"},
+		{"dir/café notes.txt", "dir/caf%C3%A9%20notes.txt"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			link, _, err := s.Link(tc.key, MinShareTTL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := u.EscapedPath(); got != "/s/"+tc.escaped {
+				t.Errorf("escaped path = %q, want /s/%s", got, tc.escaped)
+			}
+			if got := u.Query().Get("X-Amz-Expires"); got != "60" {
+				t.Errorf("signed lifetime = %q, want 60", got)
+			}
+		})
+	}
+}
