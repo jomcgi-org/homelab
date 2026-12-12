@@ -611,6 +611,17 @@ func applyGoal(r *Report, prior []Finding, project, key string, g *GoalCheck) {
 	applyGoalWith(r, prior, project, key, g, true)
 }
 
+// liveGoal checks the current complete list before a count can withdraw a blocker.
+// The stored inventory can exclude code-only items or come from a prior review.
+func liveGoal(in *IssueContext, g *GoalCheck) *GoalCheck {
+	if g == nil || g.Counted == len(criterionTexts(in, false)) {
+		return g
+	}
+	live := *g
+	live.Counted = 0
+	return &live
+}
+
 // replayGoal applies recorded verdicts. Only live reviews withdraw findings.
 func replayGoal(r *Report, prior []Finding, project, key string, g *GoalCheck) {
 	applyGoalWith(r, prior, project, key, g, false)
@@ -732,7 +743,10 @@ func countedCriteria(g *GoalCheck) bool {
 // style, a nested list, an item after the list ended) or a second list
 // heading makes the list uncountable: 0, which withdraws nothing.
 func issueCriteria(in *IssueContext) int {
-	return len(criterionTexts(in, false))
+	if goalKey(in) == "" || !in.Issue.Trusted {
+		return 0
+	}
+	return criteria.Count(in.Issue.Description)
 }
 
 func criterionTexts(in *IssueContext, ownership bool) []string {
