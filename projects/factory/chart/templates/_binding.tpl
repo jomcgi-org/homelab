@@ -19,6 +19,8 @@
 {{- end }}
 {{- $ctx := . }}
 {{- $toolchain := eq ($r.toolchain | default "") "homelab" }}
+{{- $explorer := and .coder $.Values.coderExplorer.enabled }}
+{{- $readHost := printf "explorer-reads.factory.svc.%s:8080" $.Values.clusterDomain }}
 {{- $guard := and .coder $r.guardedPush }}
 {{- /* The Workers AI item and policy (HOME-926) render for the homelab coding
 binding, and for each binding whose agent lists `workers-ai` in
@@ -239,6 +241,8 @@ spec:
       value: {{ $a.effort | quote }}
     {{- end }}
     {{- if and $ctx.coder $.Values.coderExplorer.enabled }}
+    - name: FACTORY_EXPLORER_READ_HOST
+      value: {{ $readHost | quote }}
     - name: FACTORY_EXPLORER_URL
       value: {{ required "coderExplorer.url is required when enabled" $.Values.coderExplorer.url | quote }}
     {{- end }}
@@ -272,6 +276,17 @@ spec:
       name: {{ $agent }}
     snapshotPolicy:
       location: {{ printf "%s%s/" $.Values.workers.snapshotLocationPrefix $ns | quote }}
+{{- end }}
+{{- if $explorer }}
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: explorer-reads
+  namespace: {{ $ns }}
+spec:
+  destinations:
+    - origin: {{ printf "http://%s" $readHost | quote }}
 {{- end }}
 {{- if has "github-git" $a.egress }}
 ---
@@ -511,8 +526,11 @@ spec:
       {{- end }}
   harnessRef:
     name: {{ include "factory.poolHarness" (dict "pool" $agent "binding" $r "harness" $a.harness) }}
-  {{- if or $a.egress $toolchain $armUseMCPEgress }}
+  {{- if or $a.egress $toolchain $armUseMCPEgress $explorer }}
   egressPolicyRefs:
+    {{- if $explorer }}
+    - name: explorer-reads
+    {{- end }}
     {{- range $a.egress }}
     - name: {{ . }}
     {{- end }}

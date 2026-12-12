@@ -1,0 +1,115 @@
+{{- if .Values.coderExplorer.enabled }}
+{{- $hosts := list "github.com" "api.github.com" "raw.githubusercontent.com" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: explorer-reads
+  namespace: factory
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    events {}
+    http {
+      client_body_temp_path /tmp/client;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      access_log /dev/stdout;
+      server {
+        listen 8080;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header User-Agent factory-explorer;
+        proxy_set_header Content-Length "";
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        {{- range $hosts }}
+        location ^~ /{{ . }}/ {
+          limit_except GET { deny all; }
+          proxy_pass https://{{ . }}/;
+        }
+        {{- end }}
+        location / { return 403; }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: explorer-reads
+  namespace: factory
+spec:
+  selector:
+    matchLabels: {app: explorer-reads}
+  template:
+    metadata:
+      labels: {app: explorer-reads}
+      annotations:
+        checksum/config: {{ $hosts | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: proxy
+          image: docker.io/library/nginx:1.30-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
+          command: [nginx, -g, "daemon off;"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx
+              readOnly: true
+      volumes:
+        - name: config
+          configMap: {name: explorer-reads}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: explorer-reads
+  namespace: factory
+spec:
+  selector: {app: explorer-reads}
+  ports:
+    - port: 8080
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: explorer-reads
+  namespace: factory
+spec:
+  endpointSelector:
+    matchLabels: {app: explorer-reads}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        {{- range $hosts }}
+        - matchName: {{ . }}
+        {{- end }}
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+{{- end }}

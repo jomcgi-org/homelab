@@ -1,4 +1,4 @@
-// The host listener accepts one Pi API operation over a private Unix socket.
+// The host listener enforces explorer egress over a private Unix socket.
 // Inside bubblewrap, the loopback listener forwards requests to that socket.
 package main
 
@@ -14,6 +14,41 @@ import (
 	"time"
 )
 
+func hostHandler(endpoint *url.URL, readHost string, transport http.RoundTripper) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var target url.URL
+		headers := http.Header{}
+		host, path, read := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		switch {
+		case r.URL.IsAbs() || r.Header.Get("Upgrade") != "":
+		case r.Method == http.MethodPost && r.URL.RequestURI() == "/chat/completions":
+			target = *endpoint
+			headers.Set("Content-Type", "application/json")
+			headers.Set("Authorization", "Bearer placeholder")
+		case read && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			(host == "github.com" || host == "api.github.com" || host == "raw.githubusercontent.com"):
+			target = url.URL{Scheme: "http", Host: readHost, Path: "/" + host + "/" + path, RawQuery: r.URL.RawQuery}
+		}
+		if target.Host == "" {
+			log.Printf("refused explorer request method=%q host=%q", r.Method, host)
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		proxy := httputil.ReverseProxy{Transport: transport, Rewrite: func(req *httputil.ProxyRequest) {
+			req.Out.URL = &target
+			req.Out.Host = target.Host
+			req.Out.Header = headers
+			req.Out.Trailer = nil
+			if r.Method != http.MethodPost {
+				req.Out.Body = nil
+				req.Out.ContentLength = 0
+				req.Out.TransferEncoding = nil
+			}
+		}}
+		proxy.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	mode, socket := os.Args[1], os.Args[2]
 	var listener net.Listener
@@ -25,18 +60,7 @@ func main() {
 			log.Fatal("invalid relay endpoint")
 		}
 		endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/chat/completions"
-		proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.URL = endpoint
-			r.Out.Host = endpoint.Host
-			r.Out.Header = http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer placeholder"}}
-		}, Transport: &http.Transport{}}
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.URL.RequestURI() != "/chat/completions" || r.Header.Get("Upgrade") != "" {
-				http.NotFound(w, r)
-				return
-			}
-			proxy.ServeHTTP(w, r)
-		})
+		handler = hostHandler(endpoint, os.Getenv("FACTORY_EXPLORER_READ_HOST"), &http.Transport{})
 		listener, err = net.Listen("unix", socket)
 		if err != nil {
 			log.Fatal(err)
