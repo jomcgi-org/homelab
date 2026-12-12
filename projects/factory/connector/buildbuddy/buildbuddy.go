@@ -450,6 +450,7 @@ type parser struct {
 	rangeErr       error
 	delivered      func(ContentFinding) bool
 	commitOverflow bool
+	fileCount      int
 	partial        string
 	outcomes       map[string]string
 	targets        []string
@@ -528,31 +529,24 @@ func (p *parser) addContent(path, rule string) {
 	if p.delivered != nil && IsCommitPath(path) && p.delivered(ContentFinding{Path: path, Rule: rule}) {
 		return
 	}
-	if len(p.content) >= MaxContent {
-		p.truncated = true
-		if IsCommitPath(path) {
-			// Reserve the bounded evidence for commit findings on message-only pushes.
-			for i, f := range p.content[:MaxContent] {
-				if !IsCommitPath(f.Path) {
-					delete(p.seen, f.Path+"\x00"+f.Rule)
-					p.content[i] = ContentFinding{Path: path, Rule: rule}
-					p.seen[key] = true
-					return
-				}
-			}
-			if p.overflowRange != nil {
-				if p.verifiedRange == nil && p.rangeErr == nil {
-					p.verifiedRange, p.rangeErr = p.overflowRange()
-				}
-				if p.verifiedRange[strings.TrimPrefix(path, "commit ")] {
-					p.content = append(p.content, ContentFinding{Path: path, Rule: rule})
-					p.seen[key] = true
-				}
-				return
-			}
-			p.commitOverflow = true
+	if !IsCommitPath(path) {
+		if p.fileCount >= MaxContent {
+			p.truncated = true
+			return
 		}
-		return
+		p.fileCount++
+	} else if len(p.content) >= MaxContent {
+		p.truncated = true
+		if p.overflowRange == nil {
+			p.commitOverflow = true
+			return
+		}
+		if p.verifiedRange == nil && p.rangeErr == nil {
+			p.verifiedRange, p.rangeErr = p.overflowRange()
+		}
+		if !p.verifiedRange[strings.TrimPrefix(path, "commit ")] {
+			return
+		}
 	}
 	p.seen[key] = true
 	p.content = append(p.content, ContentFinding{Path: path, Rule: rule})

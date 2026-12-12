@@ -401,6 +401,19 @@ func TestResumeImmutableLogAfterDeliveredFindings(t *testing.T) {
 	if err != nil || !first.UnreadPages {
 		t.Fatalf("first batch: %+v, %v", first, err)
 	}
+	other := filter
+	other.Scope = "other-round"
+	otherPages := 0
+	isolated, err := c.Failures(context.Background(), id, func(page int) error {
+		if page != otherPages {
+			t.Fatalf("other scope resumed at page %d", page)
+		}
+		otherPages++
+		return nil
+	}, other)
+	if err != nil || !isolated.UnreadPages || otherPages != MaxPages {
+		t.Fatalf("other scope: %+v, %v", isolated, err)
+	}
 	last, err := c.Failures(context.Background(), id, fence, filter)
 	if err != nil || last.UnreadPages || reads != MaxPages+1 || !reflect.DeepEqual(last.Content, want) {
 		t.Fatalf("second batch: %+v, %v", last, err)

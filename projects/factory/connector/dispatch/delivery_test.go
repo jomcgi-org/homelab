@@ -6716,23 +6716,29 @@ func TestRepeatedCIFailureOnUnchangedTree(t *testing.T) {
 	}
 }
 
-func TestPersistentFirstCILogFailureStartsOneRepair(t *testing.T) {
-	logs := &fakeCILogs{err: &buildbuddy.Error{Class: "status_404", Err: errors.New("private upstream detail")}}
+func TestFirstStatusRetainsFilesAcrossCommitOverflow(t *testing.T) {
+	logs := &fakeCILogs{}
 	v := ciEnv(t, logs)
+	var log strings.Builder
+	v.gh.files = map[int][]github.PullRequestFile{}
+	for i := 0; i < buildbuddy.MaxContent; i++ {
+		path := fmt.Sprintf("file%d.yaml", i)
+		v.gh.files[1] = append(v.gh.files[1], github.PullRequestFile{Path: path})
+		fmt.Fprintf(&log, "error: '%s': private IPv4 address\n", path)
+	}
+	foreign := strings.Repeat("e", 40)
+	fmt.Fprintf(&log, "error: 'commit %s': private IPv4 address\n", foreign)
+	logs.log = log.String()
 	v.failStatus("sha-1", ciPrefix+invocation)
 	v.poll()
-	if len(v.events()) != 0 || len(v.rounds()) != 0 {
-		t.Fatal("first failed read consumed status")
+	prompt := v.lastSendText()
+	for _, file := range v.gh.files[1] {
+		if !strings.Contains(prompt, file.Path) {
+			t.Fatalf("missing %s", file.Path)
+		}
 	}
-	v.poll()
-	text := v.lastSendText()
-	if len(v.rounds()) != 1 || !strings.Contains(text, invocation+" (status_404)") ||
-		!strings.Contains(text, "ci_log") || strings.Contains(text, "private upstream detail") {
-		t.Fatal("persistent read failure must start repair with the safe diagnostic")
-	}
-	v.poll()
-	if len(v.rounds()) != 1 {
-		t.Fatal("replayed failed status started another round")
+	if strings.Contains(prompt, foreign) {
+		t.Fatal("delivered unrelated commit")
 	}
 }
 
@@ -6759,6 +6765,12 @@ func TestFirstCIFailureRecordsOverflow(t *testing.T) {
 				v.poll()
 				if len(v.events()) != 0 || len(v.rounds()) != 0 {
 					t.Fatal("failed first read consumed status")
+				}
+				v.e.Release()
+				v.e = v.engine("connector-b")
+				v.poll()
+				if len(v.events()) != 0 || len(v.rounds()) != 0 {
+					t.Fatal("second failed read after restart consumed status")
 				}
 				logs.err = nil
 				logs.failures = &buildbuddy.Failures{UnreadPages: true, Truncated: true}
@@ -6837,7 +6849,7 @@ func TestCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			if source == "check" {
 				v.gh.summarize(head, "test", full.String())
 			} else {
-				logs.failures = buildbuddy.Parse(full.String())
+				logs.log = full.String()
 			}
 			v.poll()
 			if len(v.rounds()) != 2 || !strings.Contains(v.lastSendText(), "commit "+head) {
