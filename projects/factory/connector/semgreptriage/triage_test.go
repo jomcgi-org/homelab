@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -110,5 +111,33 @@ func TestDeploymentFailsClosed(t *testing.T) {
 	}
 	if _, err := Deployment(context.Background(), answer(200, `{}`), "", ""); err == nil {
 		t.Error("empty key: no error")
+	}
+}
+
+func TestSuppressionConfirmationBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, body        string
+		ids               []int64
+		strict, including bool
+	}{
+		{"empty result", `{"num_triaged":0,"triaged_issues":[]}`, nil, false, false},
+		{"target last among copies", `{"num_triaged":2,"triaged_issues":[43,42]}`, []int64{43, 42}, false, true},
+		{"duplicate target", `{"num_triaged":2,"triaged_issues":[42,42]}`, []int64{42, 42}, false, true},
+		{"matching ID with zero count", `{"num_triaged":0,"triaged_issues":[42]}`, []int64{42}, false, false},
+		{"malformed ID after target", `{"num_triaged":2,"triaged_issues":[42,"43"]}`, nil, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := Client(roundTrip(func(*http.Request) (*http.Response, error) {
+				return reply(http.StatusOK, tc.body), nil
+			}))
+			ids, ok := Ignore(context.Background(), client, "k", "org", "sast", 42, "false_positive", "n")
+			if ok != tc.strict || !slices.Equal(ids, tc.ids) {
+				t.Errorf("Ignore = (%v, %t), want (%v, %t)", ids, ok, tc.ids, tc.strict)
+			}
+			ids, ok = IgnoreIncluding(context.Background(), client, "k", "org", "sast", 42, "false_positive", "n")
+			if ok != tc.including || !slices.Equal(ids, tc.ids) {
+				t.Errorf("IgnoreIncluding = (%v, %t), want (%v, %t)", ids, ok, tc.ids, tc.including)
+			}
+		})
 	}
 }
