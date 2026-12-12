@@ -3054,8 +3054,34 @@ func roundPrompt(logs CILogs, b *Binding, wi *store.WorkItem, pr *store.PullRequ
 	}
 	s.WriteString("\n" + reviewResponse)
 	s.WriteString("\n### Feedback\n")
+	seenFindings := make(map[buildbuddy.ContentFinding]bool)
 	for _, c := range acting {
-		fmt.Fprintf(&s, "\n%s\n", c.text)
+		if !c.ci || len(c.commitScan.findings) == 0 {
+			fmt.Fprintf(&s, "\n%s\n", c.text)
+			continue
+		}
+		// Check summaries contain scanner output, while status logs and
+		// clipped summaries carry the connector's formatted finding lines.
+		formatted := make(map[string]buildbuddy.ContentFinding)
+		for _, f := range c.commitScan.findings {
+			formatted[fmt.Sprintf("Content scan: %q contains %q", f.Path, f.Rule)] = f
+		}
+		s.WriteByte('\n')
+		for line := range strings.SplitSeq(c.text, "\n") {
+			f, found := formatted[line]
+			if !found && strings.Contains(line, "commit ") {
+				if parsed := scanFindings(buildbuddy.Parse(line)); len(parsed.findings) == 1 {
+					f, found = parsed.findings[0], true
+				}
+			}
+			if found {
+				if seenFindings[f] {
+					continue
+				}
+				seenFindings[f] = true
+			}
+			fmt.Fprintln(&s, line)
+		}
 	}
 	writeThreads(&s, d.Threads, p)
 	return s.String()

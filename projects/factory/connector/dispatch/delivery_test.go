@@ -6831,10 +6831,11 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			if tc.mixed {
 				line += "\nerror: 'commit " + replay + "': private IPv4 address"
 			}
-			if source == "check" {
+			if source == "check" || tc.mixed {
 				v.gh.check(replay, "test", 100, "failure")
 				v.gh.summarize(replay, "test", line)
-			} else {
+			}
+			if source == "status" || tc.mixed {
 				logs.failures = buildbuddy.Parse(line)
 				v.failStatus(replay, ciPrefix+invocation)
 			}
@@ -6842,7 +6843,7 @@ func TestEarlierCommitMessageFailureOnUnchangedTree(t *testing.T) {
 			events = v.events()
 			last = events[len(events)-1]
 			if tc.mixed {
-				if len(v.rounds()) != 3 || last.Disposition != store.EventActed || strings.Contains(v.lastSendText(), "commit "+earlier) || !strings.Contains(v.lastSendText(), "commit "+replay) {
+				if len(v.rounds()) != 3 || last.Disposition != store.EventActed || strings.Contains(v.lastSendText(), "commit "+earlier) || strings.Count(v.lastSendText(), "commit "+replay) != 1 {
 					t.Fatalf("mixed report: rounds=%d event=%+v", len(v.rounds()), last)
 				}
 			} else if len(v.rounds()) != 2 || last.CommitSHA != replay || last.Disposition != store.EventNoProgress || last.RoundRunID != 0 {
