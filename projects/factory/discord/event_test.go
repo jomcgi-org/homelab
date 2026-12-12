@@ -149,3 +149,23 @@ func TestAnEventLinkSurvivesALongAnswer(t *testing.T) {
 		t.Errorf("reply starts %q", got[:40])
 	}
 }
+
+func TestParseEventRequiresEndOfInput(t *testing.T) {
+	const spec = `{"name":"Quiz","start":"2026-12-04T19:30:00Z","location":"Hall"}`
+	for _, tc := range []struct {
+		name, suffix string
+		valid        bool
+	}{
+		{"trailing whitespace", "\n\t ", true},
+		{"unmatched closing brace", "}", false},
+		{"unmatched closing bracket", "\n]", false},
+		{"second object", " {}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseEvent(spec + tc.suffix)
+			if (err == nil) != tc.valid {
+				t.Errorf("ParseEvent error = %v, want valid = %t", err, tc.valid)
+			}
+		})
+	}
+}

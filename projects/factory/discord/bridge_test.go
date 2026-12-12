@@ -440,3 +440,27 @@ func TestOperatorSkipsUserAndServerLimits(t *testing.T) {
 func limitReply(text string) bool {
 	return strings.HasPrefix(text, "I've reached my limit for now; try again <t:")
 }
+
+func TestGatewayDispatchRejectsMalformedEvents(t *testing.T) {
+	for _, tc := range []struct {
+		event, data string
+	}{
+		{"READY", `{"session_id":"new","user":[]}`},
+		{"MESSAGE_CREATE", `{"channel_id":"123","author":true}`},
+		{"MESSAGE_REACTION_ADD", `{"message_id":"123","emoji":`},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			g := Gateway{
+				Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+				OnReady:    func(User) { t.Error("ready callback ran") },
+				OnMessage:  func(Message) { t.Error("message callback ran") },
+				OnReaction: func(ReactionAdd) { t.Error("reaction callback ran") },
+			}
+			s := session{id: "previous", resumeURL: "previous-url"}
+			g.dispatch(context.Background(), &s, payload{T: tc.event, D: json.RawMessage(tc.data)})
+			if g.connected.Load() || s.id != "previous" || s.resumeURL != "previous-url" {
+				t.Error("malformed event changed gateway session")
+			}
+		})
+	}
+}
