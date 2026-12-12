@@ -169,21 +169,20 @@ def test_lint_with_preexisting_tools_cache(tmp_path):
     review = project / "REVIEW.md"
     platform = "projects/home-cluster/platform/REVIEW.md"
     repeated = "other/REVIEW.md, , "  # Empty entries do not consume a slot.
-    for content in (
-        f"# Sample\n\nReview these rules.\n{include}\n",
-        f"# Sample\r{include}\n",
-        f"\x1c{include}\n",
-        f"Includes: {repeated * 10}{platform}\n",
-    ):
-        review.write_bytes(content.encode())
-        misplaced = subprocess.run(
+    cases = Path("projects/factory/reviewer/review/testdata/include_headers.json")
+    for case in json.loads(cases.read_text()):
+        review.write_bytes(case["header"].encode())
+        result = subprocess.run(
             [sys.executable, str(checker)], cwd=checkout, capture_output=True, text=True
         )
-        assert misplaced.returncode != 0
-        assert (
-            f"projects/sample/REVIEW.md: missing {include} in header before prose"
-            in misplaced.stdout
-        )
+        if case["loaded"]:
+            assert result.returncode == 0, (case["name"], result.stdout, result.stderr)
+        else:
+            assert result.returncode != 0, case["name"]
+            assert (
+                f"projects/sample/REVIEW.md: missing {include} in header before prose"
+                in result.stdout
+            ), case["name"]
     review.write_text(
         f"# Sample\n\nIncludes: {repeated * 9}{platform}, trailing/REVIEW.md\n"
     )
