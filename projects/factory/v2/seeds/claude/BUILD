@@ -5,9 +5,10 @@ load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # Factory v2 static-config Claude seed image (pinned Claude Code 2.1.329, Go,
-# Python, mandoline). Layers the pure static turn-agent binary, offline static
+# Python, goproxy). Layers the pure static turn-agent binary, offline static
 # settings.json (disabling cloud plugin and remote skill sync), and /workspace
-# + /work directories onto //projects/factory/harness/claude:image.
+# + /work directories directly onto @claude_harness_linux_amd64 (without the
+# private mandoline layer; v2 runs push-guard and Semgrep outside the sandbox).
 # gazelle:ignore
 
 tar(
@@ -22,8 +23,11 @@ tar(
 
 oci_image(
     name = "image",
-    base = "//projects/factory/harness/claude:image",
+    base = "@claude_harness_linux_amd64",
     tars = [
+        "@intsec_toolchain//:python.tar",
+        "@intsec_toolchain//:go.tar",
+        "@intsec_toolchain//:goproxy.tar",
         ":seed_config_layer",
         "//projects/factory/v2/turn-agent:layer",
     ],
@@ -61,10 +65,10 @@ py_test(
     srcs = ["seed_image_test.py"],
     data = [
         ":image",
-        "//projects/factory/harness/claude:image",
+        "@claude_harness_linux_amd64",
     ],
     env = {
-        "BASE_LAYOUT": "$(rootpath //projects/factory/harness/claude:image)",
+        "BASE_LAYOUT": "$(rootpath @claude_harness_linux_amd64)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
     },
     target_compatible_with = [
