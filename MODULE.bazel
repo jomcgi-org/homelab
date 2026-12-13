@@ -368,7 +368,6 @@ go_deps.gazelle_override(
     ],
     path = "go.temporal.io/api",
 )
-
 go_deps.gazelle_override(
     directives = [
         "gazelle:proto disable",
