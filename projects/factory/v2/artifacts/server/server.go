@@ -1,0 +1,945 @@
+// Package server implements the HTTP API for factory-artifacts (standard mode)
+// and factory-artifacts-intsec (intsec mode) from one Go binary.
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	"github.com/jomcgi/homelab/projects/factory/broker/auth"
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/otlp"
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/s3"
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/sse"
+	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/store"
+)
+
+const (
+	ModeStandard   = "standard"
+	ModeIntsec     = "intsec"
+	IntsecAtespace = "factory-intsec"
+
+	DefaultMaxBlobBytes    int64 = 64 << 20
+	MaxUntrackedTarGzBytes int64 = 8 << 20
+	MaxManifestBytes       int64 = 1 << 20
+	MaxEventBytes          int64 = 256 << 10
+	MaxProgressBytes       int64 = 16 << 10
+	MaxReserveBytes        int64 = 256 << 10
+	MaxGrantTTLSeconds     int64 = 24 * 3600
+	DefaultGrantTTLSeconds int64 = 3600
+	DefaultMaxConcurrency        = 1
+	sseKeepaliveInterval         = 15 * time.Second
+	maxRelativePathLen           = 256
+	maxProgressStatusLen         = 512
+)
+
+// Config configures a Server instance.
+type Config struct {
+	Mode                     string
+	Store                    *store.Store
+	Objects                  s3.ObjectStore
+	ActorVerifier            ActorVerifier
+	TokenReviewer            TokenReviewer
+	AllowedInternalSubjects  []string
+	AllowedInternalSPIFFEIDs []string
+	AllowedStreamSubjects    []string
+	AllowedStreamSPIFFEIDs   []string
+	OTLPEndpoint             string
+	OTLPClient               *http.Client
+	Metrics                  *Metrics
+	MetricsHandler           http.Handler
+	MaxBlobBytes             int64
+	Logger                   *slog.Logger
+}
+
+// Server serves both internal control-plane endpoints and actor outbound endpoints.
+type Server struct {
+	mode          string
+	store         *store.Store
+	objects       s3.ObjectStore
+	actorVerifier ActorVerifier
+	internalAuth  *InternalAuth
+	hub           *sse.Hub
+	otlpRelay     *otlp.Relay
+	metrics       *Metrics
+	maxBlobBytes  int64
+	logger        *slog.Logger
+	mux           *http.ServeMux
+}
+
+// New validates cfg and constructs a Server.
+// In intsec mode, any non-empty OTLPEndpoint is rejected as a hard startup error.
+func New(cfg Config) (*Server, error) {
+	if cfg.Mode != ModeStandard && cfg.Mode != ModeIntsec {
+		return nil, fmt.Errorf("invalid mode %q: must be %q or %q", cfg.Mode, ModeStandard, ModeIntsec)
+	}
+	if cfg.Mode == ModeIntsec && strings.TrimSpace(cfg.OTLPEndpoint) != "" {
+		return nil, errors.New("otlp relay is forbidden in intsec mode")
+	}
+	if cfg.Store == nil {
+		return nil, errors.New("store is required")
+	}
+	if cfg.Objects == nil {
+		return nil, errors.New("object store is required")
+	}
+	if cfg.ActorVerifier == nil {
+		return nil, errors.New("actor verifier is required")
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	m := cfg.Metrics
+	if m == nil {
+		m = NewMetrics()
+	}
+	maxBlob := cfg.MaxBlobBytes
+	if maxBlob <= 0 {
+		maxBlob = DefaultMaxBlobBytes
+	}
+
+	var otlpRelay *otlp.Relay
+	if cfg.Mode == ModeStandard && strings.TrimSpace(cfg.OTLPEndpoint) != "" {
+		var err error
+		otlpRelay, err = otlp.NewRelay(cfg.OTLPEndpoint)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.OTLPClient != nil {
+			otlpRelay.Client = cfg.OTLPClient
+		}
+	}
+
+	streamSubjects := append([]string(nil), cfg.AllowedInternalSubjects...)
+	streamSubjects = append(streamSubjects, cfg.AllowedStreamSubjects...)
+	streamSPIFFE := append([]string(nil), cfg.AllowedInternalSPIFFEIDs...)
+	streamSPIFFE = append(streamSPIFFE, cfg.AllowedStreamSPIFFEIDs...)
+
+	s := &Server{
+		mode:          cfg.Mode,
+		store:         cfg.Store,
+		objects:       cfg.Objects,
+		actorVerifier: cfg.ActorVerifier,
+		internalAuth:  &InternalAuth{Reviewer: cfg.TokenReviewer, Logger: logger},
+		hub:           sse.NewHub(512),
+		otlpRelay:     otlpRelay,
+		metrics:       m,
+		maxBlobBytes:  maxBlob,
+		logger:        logger,
+		mux:           http.NewServeMux(),
+	}
+
+	internal := func(h http.HandlerFunc) http.Handler {
+		return s.internalAuth.Require(cfg.AllowedInternalSubjects, cfg.AllowedInternalSPIFFEIDs, h)
+	}
+	streamAuth := func(h http.HandlerFunc) http.Handler {
+		return s.internalAuth.Require(streamSubjects, streamSPIFFE, h)
+	}
+
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	if cfg.MetricsHandler != nil {
+		s.mux.Handle("GET /metrics", cfg.MetricsHandler)
+	}
+
+	// Internal control-plane API.
+	s.mux.Handle("POST /internal/v1/grants/reserve", internal(s.handleReserveGrant))
+	s.mux.Handle("POST /internal/v1/grants/{turn_id}/activate", internal(s.handleActivateGrant))
+	s.mux.Handle("POST /internal/v1/grants/{turn_id}/revoke", internal(s.handleRevokeGrant))
+	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
+	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
+	s.mux.Handle("GET /v1/turns/{turn_id}/stream", streamAuth(s.handleTurnStream))
+
+	// Actor outbound API.
+	s.mux.HandleFunc("GET /v1/assignment", s.handleActorAssignment)
+	s.mux.HandleFunc("GET /v1/inputs/{name...}", s.handleActorGetInput)
+	s.mux.HandleFunc("POST /v1/progress", s.handleActorProgress)
+	s.mux.HandleFunc("POST /v1/events", s.handleActorEvents)
+	s.mux.HandleFunc("PUT /v1/blobs/{name...}", s.handleActorPutBlob)
+	s.mux.HandleFunc("POST /v1/commit", s.handleActorCommit)
+
+	// Allowlisted OTLP relay: strictly standard mode only.
+	if s.mode == ModeStandard && s.otlpRelay != nil {
+		s.mux.HandleFunc("POST /v1/otel/traces", s.handleActorOTLPTraces)
+	}
+
+	return s, nil
+}
+
+// ServeHTTP dispatches requests to the HTTP mux.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) atespaceAllowed(atespace string) bool {
+	if s.mode == ModeIntsec {
+		return atespace == IntsecAtespace
+	}
+	return atespace != "" && atespace != IntsecAtespace
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.DB.PingContext(ctx); err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "database_unavailable")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+// --- Internal Control API ---
+
+type reserveGrantRequest struct {
+	TurnID         string           `json:"turn_id"`
+	WorkflowID     string           `json:"workflow_id"`
+	TurnSeq        int              `json:"turn_seq"`
+	Atespace       string           `json:"atespace"`
+	PoolNamespace  string           `json:"pool_namespace"`
+	PoolName       string           `json:"pool_name"`
+	ActorName      string           `json:"actor_name"`
+	Generation     int64            `json:"generation"`
+	Role           string           `json:"role"`
+	ModelAllowlist []string         `json:"model_allowlist"`
+	TaskPin        string           `json:"task_pin"`
+	InputKeys      []store.InputRef `json:"input_keys"`
+	OutputPrefix   string           `json:"output_prefix"`
+	MaxConcurrency int              `json:"max_concurrency"`
+	MaxSpendMicros int64            `json:"max_spend_micros"`
+	TTLSeconds     int64            `json:"ttl_seconds"`
+}
+
+func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
+	var req reserveGrantRequest
+	if err := decodeStrictJSON(w, r, MaxReserveBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if !s.atespaceAllowed(req.Atespace) {
+		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
+		return
+	}
+	req.OutputPrefix = strings.Trim(req.OutputPrefix, "/")
+	if err := validateRelativePath(req.OutputPrefix); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_output_prefix")
+		return
+	}
+	seenInputs := make(map[string]bool, len(req.InputKeys))
+	for i := range req.InputKeys {
+		req.InputKeys[i].Name = strings.Trim(req.InputKeys[i].Name, "/")
+		req.InputKeys[i].S3Key = strings.TrimLeft(req.InputKeys[i].S3Key, "/")
+		if err := validateRelativePath(req.InputKeys[i].Name); err != nil || req.InputKeys[i].S3Key == "" {
+			writeJSONError(w, http.StatusBadRequest, "invalid_input_keys")
+			return
+		}
+		if seenInputs[req.InputKeys[i].Name] {
+			writeJSONError(w, http.StatusBadRequest, "duplicate_input_name")
+			return
+		}
+		seenInputs[req.InputKeys[i].Name] = true
+	}
+	ttl := req.TTLSeconds
+	if ttl == 0 {
+		ttl = DefaultGrantTTLSeconds
+	}
+	if ttl < 0 || ttl > MaxGrantTTLSeconds {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl")
+		return
+	}
+	if req.MaxConcurrency < 0 || req.MaxSpendMicros < 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid_limits")
+		return
+	}
+	if req.MaxConcurrency == 0 {
+		req.MaxConcurrency = DefaultMaxConcurrency
+	}
+	if req.Generation == 0 {
+		req.Generation = 1
+	}
+
+	grant, created, err := s.store.ReserveGrant(r.Context(), store.ReserveGrantParams{
+		TurnID:         req.TurnID,
+		WorkflowID:     req.WorkflowID,
+		TurnSeq:        req.TurnSeq,
+		Atespace:       req.Atespace,
+		PoolNamespace:  req.PoolNamespace,
+		PoolName:       req.PoolName,
+		ActorName:      req.ActorName,
+		Generation:     req.Generation,
+		Role:           req.Role,
+		ModelAllowlist: req.ModelAllowlist,
+		TaskPin:        req.TaskPin,
+		InputKeys:      req.InputKeys,
+		OutputPrefix:   req.OutputPrefix,
+		MaxConcurrency: req.MaxConcurrency,
+		MaxSpendMicros: req.MaxSpendMicros,
+		ExpiresAt:      time.Now().UTC().Add(time.Duration(ttl) * time.Second),
+	})
+	switch {
+	case errors.Is(err, store.ErrInvalidInput):
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+		return
+	case errors.Is(err, store.ErrConflict):
+		writeJSONError(w, http.StatusConflict, "grant_conflict")
+		return
+	case err != nil:
+		s.logger.Error("reserve grant failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, grant)
+}
+
+type activateGrantRequest struct {
+	ActorUID string `json:"actor_uid"`
+}
+
+func (s *Server) handleActivateGrant(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	var req activateGrantRequest
+	if err := decodeStrictJSON(w, r, 16<<10, &req); err != nil || strings.TrimSpace(req.ActorUID) == "" {
+		writeJSONError(w, http.StatusBadRequest, "actor_uid_required")
+		return
+	}
+	grant, err := s.store.ActivateGrant(r.Context(), turnID, req.ActorUID)
+	switch {
+	case errors.Is(err, store.ErrInvalidInput):
+		writeJSONError(w, http.StatusBadRequest, "actor_uid_required")
+		return
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case errors.Is(err, store.ErrConflict):
+		writeJSONError(w, http.StatusConflict, "grant_conflict")
+		return
+	case err != nil:
+		s.logger.Error("activate grant failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	writeJSON(w, http.StatusOK, grant)
+}
+
+func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	grant, err := s.store.RevokeGrant(r.Context(), turnID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case err != nil:
+		s.logger.Error("revoke grant failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	s.hub.Close(turnID)
+	writeJSON(w, http.StatusOK, grant)
+}
+
+type grantStatusResponse struct {
+	Grant  store.Grant   `json:"grant"`
+	Blobs  []store.Blob  `json:"blobs"`
+	Commit *store.Commit `json:"commit,omitempty"`
+}
+
+func (s *Server) handleGetGrant(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	grant, blobs, commit, err := s.store.GetGrant(r.Context(), turnID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case err != nil:
+		s.logger.Error("get grant failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if !s.atespaceAllowed(grant.Atespace) {
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	}
+	writeJSON(w, http.StatusOK, grantStatusResponse{
+		Grant:  grant,
+		Blobs:  blobs,
+		Commit: commit,
+	})
+}
+
+func (s *Server) handleInternalGetBlob(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	name := r.PathValue("name")
+	if err := validateRelativePath(name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_blob_name")
+		return
+	}
+	blob, err := s.store.GetBlob(r.Context(), turnID, name)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "blob_not_found")
+		return
+	case err != nil:
+		s.logger.Error("get blob metadata failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	data, err := s.objects.Get(r.Context(), blob.S3Key)
+	if errors.Is(err, s3.ErrNotFound) {
+		writeJSONError(w, http.StatusNotFound, "blob_not_found")
+		return
+	}
+	if err != nil {
+		s.logger.Error("s3 get blob failed", "turn_id", turnID, "name", name, "err", err)
+		writeJSONError(w, http.StatusBadGateway, "storage_unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-SHA256", blob.SHA256)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleTurnStream(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	grant, _, _, err := s.store.GetGrant(r.Context(), turnID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case err != nil:
+		s.logger.Error("stream lookup grant failed", "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if !s.atespaceAllowed(grant.Atespace) {
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	}
+
+	var lastID int64
+	if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			lastID = parsed
+		}
+	}
+
+	replay, ch, unsub := s.hub.Subscribe(turnID, lastID)
+	defer unsub()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	_ = rc.Flush()
+
+	writeEvent := func(ev sse.Event) error {
+		body, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.ID, ev.Type, body); err != nil {
+			return err
+		}
+		return rc.Flush()
+	}
+
+	for _, ev := range replay {
+		if err := writeEvent(ev); err != nil {
+			return
+		}
+		if ev.Type == "done" {
+			return
+		}
+	}
+	if ch == nil {
+		return
+	}
+
+	ticker := time.NewTicker(sseKeepaliveInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			_ = rc.Flush()
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if err := writeEvent(ev); err != nil {
+				return
+			}
+			if ev.Type == "done" {
+				return
+			}
+		}
+	}
+}
+
+// --- Actor Outbound API ---
+
+func (s *Server) authenticateActor(w http.ResponseWriter, r *http.Request, allowCommitted bool) (actorjwt.Identity, store.Grant, bool) {
+	raw, ok := auth.BearerToken(r)
+	if !ok {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, actorjwt.ReasonMalformed).Inc()
+		writeJSONError(w, http.StatusUnauthorized, "actor_unauthenticated")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	id, err := s.actorVerifier.Verify(r.Context(), raw)
+	if err != nil {
+		reason := "error"
+		var jwtErr *actorjwt.Error
+		if errors.As(err, &jwtErr) {
+			reason = jwtErr.Reason
+		}
+		s.metrics.ActorRejections.WithLabelValues(s.mode, reason).Inc()
+		writeJSONError(w, http.StatusUnauthorized, "actor_unauthenticated")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	// Fail closed on empty ActorUID regardless of ActorVerifier options.
+	if strings.TrimSpace(id.ActorUID) == "" {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "missing_actor_uid").Inc()
+		writeJSONError(w, http.StatusUnauthorized, "actor_uid_required")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	if !s.atespaceAllowed(id.Atespace) {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "atespace_forbidden").Inc()
+		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+
+	grant, err := s.store.LookupActorGrant(r.Context(), id.Atespace, id.ActorUID, id.ActorName)
+	if errors.Is(err, store.ErrNotFound) {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "grant_not_found").Inc()
+		writeJSONError(w, http.StatusForbidden, "grant_not_found")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	if err != nil {
+		s.logger.Error("lookup actor grant failed", "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "grant_lookup_unavailable")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+
+	if grant.RevokedAt != nil || grant.State == "revoked" {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "grant_revoked").Inc()
+		writeJSONError(w, http.StatusForbidden, "grant_revoked")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	if !grant.ExpiresAt.After(time.Now()) || grant.State == "expired" {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "grant_expired").Inc()
+		writeJSONError(w, http.StatusForbidden, "grant_expired")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	if grant.State == "committed" && allowCommitted {
+		return id, grant, true
+	}
+	if grant.State != "active" {
+		s.metrics.ActorRejections.WithLabelValues(s.mode, "grant_inactive").Inc()
+		writeJSONError(w, http.StatusForbidden, "grant_inactive")
+		return actorjwt.Identity{}, store.Grant{}, false
+	}
+	return id, grant, true
+}
+
+type assignmentInput struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256,omitempty"`
+	Path   string `json:"path"`
+}
+
+type assignmentResponse struct {
+	TurnID         string            `json:"turn_id"`
+	WorkflowID     string            `json:"workflow_id"`
+	TurnSeq        int               `json:"turn_seq"`
+	Atespace       string            `json:"atespace"`
+	ActorName      string            `json:"actor_name"`
+	ActorUID       string            `json:"actor_uid"`
+	Role           string            `json:"role"`
+	ModelAllowlist []string          `json:"model_allowlist"`
+	TaskPin        string            `json:"task_pin"`
+	OutputPrefix   string            `json:"output_prefix"`
+	ExpiresAt      time.Time         `json:"expires_at"`
+	Inputs         []assignmentInput `json:"inputs"`
+}
+
+func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, false)
+	if !ok {
+		return
+	}
+	inputs := make([]assignmentInput, 0, len(grant.InputKeys))
+	for _, in := range grant.InputKeys {
+		inputs = append(inputs, assignmentInput{
+			Name:   in.Name,
+			SHA256: in.SHA256,
+			Path:   "/v1/inputs/" + in.Name,
+		})
+	}
+	writeJSON(w, http.StatusOK, assignmentResponse{
+		TurnID:         grant.TurnID,
+		WorkflowID:     grant.WorkflowID,
+		TurnSeq:        grant.TurnSeq,
+		Atespace:       grant.Atespace,
+		ActorName:      grant.ActorName,
+		ActorUID:       grant.ActorUID,
+		Role:           grant.Role,
+		ModelAllowlist: grant.ModelAllowlist,
+		TaskPin:        grant.TaskPin,
+		OutputPrefix:   grant.OutputPrefix,
+		ExpiresAt:      grant.ExpiresAt,
+		Inputs:         inputs,
+	})
+}
+
+func (s *Server) handleActorGetInput(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, false)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	if err := validateRelativePath(name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_input_name")
+		return
+	}
+	var match *store.InputRef
+	for i := range grant.InputKeys {
+		if grant.InputKeys[i].Name == name {
+			match = &grant.InputKeys[i]
+			break
+		}
+	}
+	if match == nil {
+		writeJSONError(w, http.StatusForbidden, "input_not_allowed")
+		return
+	}
+	data, err := s.objects.Get(r.Context(), match.S3Key)
+	if errors.Is(err, s3.ErrNotFound) {
+		writeJSONError(w, http.StatusNotFound, "input_not_found")
+		return
+	}
+	if err != nil {
+		s.logger.Error("s3 get input failed", "turn_id", grant.TurnID, "name", name, "err", err)
+		writeJSONError(w, http.StatusBadGateway, "storage_unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if match.SHA256 != "" {
+		w.Header().Set("X-Content-SHA256", match.SHA256)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+type progressRequest struct {
+	Status  string `json:"status"`
+	Message string `json:"message,omitempty"`
+	Step    string `json:"step,omitempty"`
+}
+
+func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, false)
+	if !ok {
+		return
+	}
+	var req progressRequest
+	if err := decodeStrictJSON(w, r, MaxProgressBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	status := strings.TrimSpace(req.Status)
+	if status == "" {
+		status = "heartbeat"
+	}
+	if len(status) > maxProgressStatusLen {
+		status = status[:maxProgressStatusLen]
+	}
+	err := s.store.RecordProgress(r.Context(), grant.TurnID, status)
+	if errors.Is(err, store.ErrGrantInactive) {
+		writeJSONError(w, http.StatusForbidden, "grant_inactive")
+		return
+	}
+	if err != nil {
+		s.logger.Error("record progress failed", "turn_id", grant.TurnID, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type eventRequest struct {
+	Type    string          `json:"type"`
+	Seq     int64           `json:"seq,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+func (s *Server) handleActorEvents(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, false)
+	if !ok {
+		return
+	}
+	var req eventRequest
+	if err := decodeStrictJSON(w, r, MaxEventBytes, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if !sse.AllowedEventTypes[req.Type] {
+		writeJSONError(w, http.StatusBadRequest, "invalid_event_type")
+		return
+	}
+	ev := s.hub.Publish(grant.TurnID, req.Type, req.Seq, req.Payload)
+	s.metrics.Events.WithLabelValues(s.mode, req.Type).Inc()
+	writeJSON(w, http.StatusOK, map[string]any{"event_id": ev.ID, "type": ev.Type})
+}
+
+func (s *Server) handleActorPutBlob(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, true)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	if err := validateRelativePath(name); err != nil || name == "manifest.json" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_blob_name")
+		return
+	}
+	wantSHA := strings.TrimSpace(r.Header.Get("X-Content-SHA256"))
+	if !isValidSHA256(wantSHA) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_content_sha256")
+		return
+	}
+	limit := s.maxBlobBytes
+	if name == "untracked.tar.gz" && limit > MaxUntrackedTarGzBytes {
+		limit = MaxUntrackedTarGzBytes
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read_body_failed")
+		return
+	}
+	if int64(len(body)) > limit {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "blob_too_large")
+		return
+	}
+	sum := sha256.Sum256(body)
+	gotSHA := hex.EncodeToString(sum[:])
+	if gotSHA != wantSHA {
+		s.metrics.BlobUploads.WithLabelValues(s.mode, "sha256_mismatch").Inc()
+		writeJSONError(w, http.StatusBadRequest, "sha256_mismatch")
+		return
+	}
+
+	s3Key := strings.TrimRight(grant.OutputPrefix, "/") + "/" + name
+	contentType := r.Header.Get("Content-Type")
+	blob, created, err := s.store.PutBlob(r.Context(), grant.TurnID, name, s3Key, gotSHA, int64(len(body)), func(ctx context.Context) error {
+		return s.objects.Put(ctx, s3Key, body, contentType)
+	})
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		s.metrics.BlobUploads.WithLabelValues(s.mode, "conflict").Inc()
+		writeJSONError(w, http.StatusConflict, "blob_conflict")
+		return
+	case errors.Is(err, store.ErrGrantInactive):
+		s.metrics.BlobUploads.WithLabelValues(s.mode, "inactive").Inc()
+		writeJSONError(w, http.StatusForbidden, "grant_inactive")
+		return
+	case err != nil:
+		s.metrics.BlobUploads.WithLabelValues(s.mode, "error").Inc()
+		s.logger.Error("put blob failed", "turn_id", grant.TurnID, "name", name, "err", err)
+		writeJSONError(w, http.StatusBadGateway, "blob_upload_failed")
+		return
+	}
+	if created {
+		s.metrics.BlobUploads.WithLabelValues(s.mode, "created").Inc()
+		writeJSON(w, http.StatusCreated, blob)
+		return
+	}
+	s.metrics.BlobUploads.WithLabelValues(s.mode, "idempotent").Inc()
+	writeJSON(w, http.StatusOK, blob)
+}
+
+type commitManifest struct {
+	TurnID string                  `json:"turn_id,omitempty"`
+	Blobs  []store.ManifestBlobRef `json:"blobs"`
+}
+
+func (s *Server) handleActorCommit(w http.ResponseWriter, r *http.Request) {
+	_, grant, ok := s.authenticateActor(w, r, true)
+	if !ok {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, MaxManifestBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read_body_failed")
+		return
+	}
+	if int64(len(raw)) > MaxManifestBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "manifest_too_large")
+		return
+	}
+	var manifest commitManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_manifest")
+		return
+	}
+	if manifest.TurnID != "" && manifest.TurnID != grant.TurnID {
+		writeJSONError(w, http.StatusBadRequest, "turn_id_mismatch")
+		return
+	}
+	for _, ref := range manifest.Blobs {
+		if err := validateRelativePath(ref.Name); err != nil || !isValidSHA256(strings.ToLower(ref.SHA256)) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_manifest_blob")
+			return
+		}
+	}
+
+	sum := sha256.Sum256(raw)
+	manifestSHA := hex.EncodeToString(sum[:])
+	manifestKey := strings.TrimRight(grant.OutputPrefix, "/") + "/manifest.json"
+
+	commit, created, err := s.store.CommitTurn(r.Context(), grant.TurnID, manifestSHA, raw, manifest.Blobs, func(ctx context.Context) error {
+		return s.objects.Put(ctx, manifestKey, raw, "application/json")
+	})
+	switch {
+	case errors.Is(err, store.ErrMissingBlob):
+		s.metrics.Commits.WithLabelValues(s.mode, "missing_blob").Inc()
+		writeJSONError(w, http.StatusBadRequest, "missing_blob")
+		return
+	case errors.Is(err, store.ErrConflict):
+		s.metrics.Commits.WithLabelValues(s.mode, "conflict").Inc()
+		writeJSONError(w, http.StatusConflict, "commit_conflict")
+		return
+	case errors.Is(err, store.ErrGrantInactive):
+		s.metrics.Commits.WithLabelValues(s.mode, "inactive").Inc()
+		writeJSONError(w, http.StatusForbidden, "grant_inactive")
+		return
+	case err != nil:
+		s.metrics.Commits.WithLabelValues(s.mode, "error").Inc()
+		s.logger.Error("commit turn failed", "turn_id", grant.TurnID, "err", err)
+		writeJSONError(w, http.StatusBadGateway, "commit_failed")
+		return
+	}
+	if created {
+		s.metrics.Commits.WithLabelValues(s.mode, "committed").Inc()
+	} else {
+		s.metrics.Commits.WithLabelValues(s.mode, "idempotent").Inc()
+	}
+	writeJSON(w, http.StatusOK, commit)
+}
+
+func (s *Server) handleActorOTLPTraces(w http.ResponseWriter, r *http.Request) {
+	if s.mode == ModeIntsec || s.otlpRelay == nil {
+		writeJSONError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	_, grant, ok := s.authenticateActor(w, r, false)
+	if !ok {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, otlp.MaxPayloadBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read_body_failed")
+		return
+	}
+	if int64(len(raw)) > otlp.MaxPayloadBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "payload_too_large")
+		return
+	}
+	count, err := s.otlpRelay.Forward(r.Context(), raw, grant.TurnID, grant.WorkflowID, grant.Role)
+	if err != nil {
+		s.metrics.OTLPSpans.WithLabelValues("error").Inc()
+		writeJSONError(w, http.StatusBadGateway, "otlp_relay_failed")
+		return
+	}
+	if count > 0 {
+		s.metrics.OTLPSpans.WithLabelValues("relayed").Add(float64(count))
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"relayed_spans": count})
+}
+
+// --- Helpers ---
+
+func validateRelativePath(p string) error {
+	if p == "" || len(p) > maxRelativePathLen {
+		return errors.New("invalid path length")
+	}
+	if strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.Contains(p, "\\") || strings.ContainsRune(p, 0) {
+		return errors.New("invalid path characters")
+	}
+	segments := strings.Split(p, "/")
+	for _, seg := range segments {
+		if seg == "" || seg == "." || seg == ".." {
+			return errors.New("invalid path segment")
+		}
+		for i := 0; i < len(seg); i++ {
+			ch := seg[i]
+			valid := ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z') || ('0' <= ch && ch <= '9') ||
+				ch == '.' || ch == '_' || ch == '-'
+			if !valid {
+				return errors.New("invalid character in path")
+			}
+		}
+	}
+	return nil
+}
+
+func isValidSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < 64; i++ {
+		ch := s[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return errors.New("trailing data")
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"factory_error": code})
+}

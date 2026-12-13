@@ -311,3 +311,27 @@ func TestLoadUpstreamOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestV2GrantsConfig(t *testing.T) {
+	cfg, err := Load(write(t, "broker.yaml", "namespace: factory\n"), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.V2Grants.DatabaseURL != "" || cfg.V2Grants.DefaultEstimateMicros != 0 {
+		t.Fatalf("v2Grants defaults = %+v, want empty", cfg.V2Grants)
+	}
+
+	cfg, err = Load(write(t, "broker.yaml", "namespace: factory\nv2Grants:\n  defaultEstimateMicros: 75000\n"), func(k string) string {
+		return map[string]string{"FACTORY_V2_DB_URL": "postgres://factory_broker_accounting@127.0.0.1/factory_v2"}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.V2Grants.DatabaseURL != "postgres://factory_broker_accounting@127.0.0.1/factory_v2" || cfg.V2Grants.DefaultEstimateMicros != 75000 {
+		t.Fatalf("v2Grants loaded = %+v", cfg.V2Grants)
+	}
+
+	if _, err := Load(write(t, "bad.yaml", "namespace: factory\nv2Grants:\n  defaultEstimateMicros: -1\n"), func(string) string { return "" }); err == nil {
+		t.Fatal("Load accepted negative v2Grants.defaultEstimateMicros")
+	}
+}

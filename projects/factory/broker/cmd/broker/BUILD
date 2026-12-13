@@ -15,6 +15,7 @@ go_library(
         "//projects/factory/broker/relay",
         "//projects/factory/broker/toolmetrics",
         "//projects/factory/broker/usage",
+        "//projects/factory/broker/v2grants",
         "//projects/factory/connector/provenance",
         "//projects/factory/mandoline/telemetry",
         "//projects/factory/taskpin",
