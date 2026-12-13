@@ -1,0 +1,342 @@
+{{- /*
+Factory v2 Temporal server (projects/factory/v2/temporal-server): compiled Go
+wrapper around temporal.NewServer with SPIFFE mTLS ClaimMapper and strict
+namespace Authorizer isolating `factory` and `factory-intsec`.
+*/}}
+{{- if and .Values.v2.enabled .Values.v2.temporal.enabled }}
+{{- $ns := .Values.broker.namespace }}
+{{- $t := .Values.v2.temporal }}
+{{- $image := printf "%s:%s" $t.image.repository ($t.image.tag | default "latest") }}
+{{- if $t.image.digest }}
+{{- $image = printf "%s@%s" $t.image.repository $t.image.digest }}
+{{- end }}
+{{- $configYAML := printf `# enable-template
+log:
+  stdout: true
+  level: info
+persistence:
+  numHistoryShards: %d
+  defaultStore: default
+  visibilityStore: visibility
+  datastores:
+    default:
+      sql:
+        pluginName: postgres12
+        databaseName: "{{ default \"temporal\" (env \"TEMPORAL_DB\") }}"
+        connectAddr: "{{ default \"%s-rw.%s.svc\" (env \"POSTGRES_HOST\") }}:{{ default \"%d\" (env \"POSTGRES_PORT\") }}"
+        connectProtocol: tcp
+        user: "{{ default \"temporal\" (env \"POSTGRES_USER\") }}"
+        password: "{{ env \"POSTGRES_PASSWORD\" }}"
+        maxConns: 20
+        maxIdleConns: 10
+        maxConnLifetime: 1h
+        tls:
+          enabled: true
+          enableHostVerification: false
+    visibility:
+      sql:
+        pluginName: postgres12
+        databaseName: "{{ default \"temporal_visibility\" (env \"TEMPORAL_VISIBILITY_DB\") }}"
+        connectAddr: "{{ default \"%s-rw.%s.svc\" (env \"POSTGRES_HOST\") }}:{{ default \"%d\" (env \"POSTGRES_PORT\") }}"
+        connectProtocol: tcp
+        user: "{{ default \"temporal\" (env \"POSTGRES_USER\") }}"
+        password: "{{ env \"POSTGRES_PASSWORD\" }}"
+        maxConns: 10
+        maxIdleConns: 5
+        maxConnLifetime: 1h
+        tls:
+          enabled: true
+          enableHostVerification: false
+global:
+  membership:
+    maxJoinDuration: 30s
+    broadcastAddress: 127.0.0.1
+  tls:
+    refreshInterval: 5m
+    frontend:
+      server:
+        requireClientAuth: true
+        certFile: /run/servicedns.podcert.ate.dev/credential-bundle.pem
+        keyFile: /run/servicedns.podcert.ate.dev/credential-bundle.pem
+        clientCaFiles:
+          - /run/podidentity.podcert.ate.dev/trust-bundle.pem
+  metrics:
+    prometheus:
+      framework: tally
+      timerType: histogram
+      listenAddress: "0.0.0.0:%d"
+services:
+  frontend:
+    rpc:
+      grpcPort: %d
+      membershipPort: 6933
+      bindOnIP: 0.0.0.0
+  internal-frontend:
+    rpc:
+      grpcPort: 7236
+      membershipPort: 6936
+      bindOnIP: 127.0.0.1
+  history:
+    rpc:
+      grpcPort: 7234
+      membershipPort: 6934
+      bindOnIP: 127.0.0.1
+  matching:
+    rpc:
+      grpcPort: 7235
+      membershipPort: 6935
+      bindOnIP: 127.0.0.1
+  worker:
+    rpc:
+      grpcPort: 7239
+      membershipPort: 6939
+      bindOnIP: 127.0.0.1
+clusterMetadata:
+  enableGlobalNamespace: false
+  failoverVersionIncrement: 10
+  masterClusterName: active
+  currentClusterName: active
+  clusterInformation:
+    active:
+      enabled: true
+      initialFailoverVersion: 1
+      rpcName: frontend
+      rpcAddress: "127.0.0.1:%d"
+dcRedirectionPolicy:
+  policy: noop
+archival:
+  history:
+    state: disabled
+  visibility:
+    state: disabled
+namespaceDefaults:
+  archival:
+    history:
+      state: disabled
+    visibility:
+      state: disabled
+dynamicConfigClient:
+  filepath: /etc/temporal/config/dynamicconfig.yaml
+  pollInterval: 60s
+` (int $t.numHistoryShards) $t.dbCluster $t.dbNamespace (int $t.dbPort) $t.dbCluster $t.dbNamespace (int $t.dbPort) (int $t.metricsPort) (int $t.port) (int $t.port) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: temporal-server
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-server-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  config.yaml: |
+    {{- $configYAML | nindent 4 }}
+  dynamicconfig.yaml: |
+    {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-server
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: temporal-server
+  ports:
+    - name: grpc
+      port: {{ $t.port }}
+      targetPort: grpc
+    - name: metrics
+      port: {{ $t.metricsPort }}
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-server
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: temporal-server
+spec:
+  replicas: {{ $t.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: temporal-server
+        app.kubernetes.io/part-of: factory
+      annotations:
+        checksum/config: {{ $configYAML | sha256sum }}
+    spec:
+      priorityClassName: {{ $t.priorityClassName | quote }}
+      serviceAccountName: temporal-server
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "factory.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: schema-setup
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $t.image.pullPolicy | default "IfNotPresent" }}
+          args:
+            - --config-file=/etc/temporal/config/config.yaml
+            - --setup-schema-only
+          envFrom:
+            - secretRef:
+                name: {{ $t.dbSecret | quote }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/temporal/config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: temporal-server
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $t.image.pullPolicy | default "IfNotPresent" }}
+          args:
+            - --config-file=/etc/temporal/config/config.yaml
+            - --services=frontend,internal-frontend,history,matching,worker
+            - {{ printf "--bootstrap-namespaces=%s" (join "," $t.namespaces) | quote }}
+            - {{ printf "--namespace-retention=%s" $t.retention | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ $t.dbSecret | quote }}
+          ports:
+            - name: grpc
+              containerPort: {{ $t.port }}
+            - name: metrics
+              containerPort: {{ $t.metricsPort }}
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml $t.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/temporal/config
+              readOnly: true
+            - name: servicedns
+              mountPath: /run/servicedns.podcert.ate.dev
+              readOnly: true
+            - name: podidentity
+              mountPath: /run/podidentity.podcert.ate.dev
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: temporal-server-config
+        - name: servicedns
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  keyType: ECDSAP384
+                  credentialBundlePath: credential-bundle.pem
+        - name: podidentity
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- if .Values.networkPolicy.cilium }}
+---
+# In: only factory-github-receiver, factory-v2-worker, and t3-ate-bridge on
+# gRPC 7233. Prometheus scrapes 9090 via CiliumClusterwideNetworkPolicy
+# prometheus-scrape-temporal-server.
+# Out: temporal-db PostgreSQL (5432) only; cluster-wide baseline default-deny
+# provides CoreDNS egress on port 53.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: temporal-server
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: temporal-server
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-github-receiver
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-v2-worker
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.t3AteBridge.namespace }}
+            {{- toYaml .Values.networkPolicy.t3AteBridge.matchLabels | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: {{ $t.port | quote }}
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $t.dbNamespace }}
+            cnpg.io/cluster: {{ $t.dbCluster }}
+      toPorts:
+        - ports:
+            - port: {{ $t.dbPort | quote }}
+              protocol: TCP
+{{- end }}
+{{- end }}

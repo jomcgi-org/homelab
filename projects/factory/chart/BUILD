@@ -62,6 +62,11 @@ helm_chart(
         "githubReceiver.image": "//projects/factory/github-receiver/image:image.info",
         "itsaplan.webImage": "//projects/factory/itsaplan-web:image.info",
         "reviewer.image": "//projects/factory/reviewer/image:image.info",
+        "v2.artifacts.image": "//projects/factory/v2/artifacts/image:image.info",
+        "v2.seeds.claudeImage": "//projects/factory/v2/seeds/claude:image.info",
+        "v2.seeds.codexImage": "//projects/factory/v2/seeds/codex:image.info",
+        "v2.temporal.image": "//projects/factory/v2/temporal-server/image:image.info",
+        "v2.worker.image": "//projects/factory/v2/worker/image:image.info",
     },
     # The vendored kagent subcharts are linted by their own repository.
     lint = False,
@@ -631,5 +636,32 @@ py_test(
     deps = [
         ":render_helper",
         "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "v2_test",
+    srcs = ["v2_test.py"],
+    data = [
+        "Chart.lock",
+        "Chart.yaml",
+        "values.schema.json",
+        "values.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob([
+        "charts/**",
+        "crds/**",
+        "files/**",
+        "templates/**",
+    ]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        ":render_helper",
+        "@pip//pytest",
+        "@pip//pyyaml",
     ],
 )

@@ -255,6 +255,12 @@ broker:
   # (projects/factory/broker/config).
   # Optional codex overrides include maxConcurrentRequestsPerActor and allowedModels.
   config: {}
+  # Optional factory_v2 durable grant enforcement and FACT-12 accounting.
+  # Off by default ("Chart before values").
+  v2Grants:
+    enabled: false
+    dbSecret: factory-db-v2-broker-accounting
+    defaultEstimateMicros: 50000
   resources:
     requests:
       cpu: 50m
@@ -2567,3 +2573,188 @@ factoryRun:
 # itsaplan, web UIs, and the factory-reviewer Go controller (author-waiver
 # mode only) intact so unpausing is a single-line change.
 paused: false
+
+# Factory v2 control plane (projects/factory/v2-architecture.md): Temporal
+# server with SPIFFE mTLS ClaimMapper and namespace Authorizer, dual
+# factory-artifacts / factory-artifacts-intsec proxies, and six role-scoped
+# worker Deployments. Off by default ("Chart before values").
+v2:
+  enabled: false
+  temporal:
+    enabled: true
+    # Overwritten at build time by helm_chart(images = ...).
+    image:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/temporal-server
+      tag: latest
+      digest: ""
+      pullPolicy: IfNotPresent
+    replicas: 1
+    port: 7233
+    metricsPort: 9090
+    dbSecret: temporal-db-credentials
+    dbNamespace: temporal-db
+    dbCluster: temporal-db
+    dbPort: 5432
+    numHistoryShards: 4
+    namespaces: [factory, factory-intsec]
+    retention: 168h
+    priorityClassName: factory-platform
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
+  artifacts:
+    enabled: true
+    # Overwritten at build time by helm_chart(images = ...).
+    image:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/artifacts
+      tag: latest
+      digest: ""
+      pullPolicy: IfNotPresent
+    replicas: 1
+    port: 8080
+    metricsPort: 9090
+    dbOwnerSecret: factory-db-v2-owner
+    dbSecret: factory-db-v2-artifacts
+    dbNamespace: factory-db
+    dbCluster: factory-db
+    dbPort: 5432
+    s3Secret: factory-bundles-s3
+    s3Namespace: garage
+    s3Port: 3900
+    actorJwtAudience: factory-artifacts
+    tokenReviewAudience: factory-artifacts
+    otlpEndpoint: ""
+    otlpPort: 4318
+    ownedPools:
+      - poolNamespace: substrate-pilot-systrap
+        pool: pilot-systrap
+    priorityClassName: factory-control
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+  # Dedicated INTSEC artifact proxy (RLS factory-intsec only, factory-intsec-bundles
+  # S3 bucket only, zero OTLP trace relay).
+  artifactsIntsec:
+    enabled: true
+    replicas: 1
+    port: 8080
+    metricsPort: 9090
+    dbSecret: factory-db-v2-intsec
+    s3Secret: factory-intsec-bundles-s3
+    actorJwtAudience: factory-artifacts-intsec
+    tokenReviewAudience: factory-artifacts-intsec
+    ownedPools: []
+    priorityClassName: factory-control
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+  worker:
+    # Overwritten at build time by helm_chart(images = ...).
+    image:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/worker
+      tag: latest
+      digest: ""
+      pullPolicy: IfNotPresent
+  seeds:
+    # Overwritten at build time by helm_chart(images = ...).
+    codexImage:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex
+      tag: latest
+      digest: ""
+    claudeImage:
+      repository: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude
+      tag: latest
+      digest: ""
+  ate:
+    endpoint: dns:///api.ate-system.svc:443
+    serverName: api.ate-system.svc
+    tokenAudience: api.ate-system.svc
+  workers:
+    authorRunner:
+      enabled: true
+      replicas: 1
+      buildId: v2-slice1
+      useBuildIdForVersioning: false
+      metricsPort: 9090
+      censusPools:
+        - atespace: substrate-pilot-systrap
+          poolNamespace: substrate-pilot-systrap
+          pool: pilot-systrap
+          spare: 0
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    reviewerRunner:
+      enabled: true
+      replicas: 1
+      buildId: v2-slice1
+      useBuildIdForVersioning: false
+      metricsPort: 9090
+      censusPools: []
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    intsecRunner:
+      enabled: true
+      replicas: 1
+      buildId: v2-slice1
+      useBuildIdForVersioning: false
+      metricsPort: 9090
+      censusPools: []
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    authorApply:
+      enabled: true
+      replicas: 1
+      buildId: v2-slice1
+      useBuildIdForVersioning: false
+      metricsPort: 9090
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    reviewApply:
+      enabled: true
+      replicas: 1
+      buildId: v2-slice1
+      useBuildIdForVersioning: false
+      metricsPort: 9090
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    intsecApply:
+      enabled: true
+      replicas: 1
+      buildId: v2-slice1
+      useBuildIdForVersioning: false
+      metricsPort: 9090
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi

@@ -55,6 +55,44 @@
         { "required": ["appId"], "not": { "required": ["statusCreator"] } },
         { "required": ["statusCreator"], "not": { "required": ["appId"] } }
       ]
+    },
+    "v2RunnerWorker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "buildId": { "type": "string", "minLength": 1 },
+        "useBuildIdForVersioning": { "type": "boolean" },
+        "metricsPort": { "$ref": "#/definitions/port" },
+        "censusPools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["poolNamespace", "pool"],
+            "properties": {
+              "atespace": { "type": "string", "minLength": 1 },
+              "poolNamespace": { "type": "string", "minLength": 1 },
+              "pool": { "type": "string", "minLength": 1 },
+              "spare": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "resources": { "type": "object" }
+      }
+    },
+    "v2ApplyWorker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "buildId": { "type": "string", "minLength": 1 },
+        "useBuildIdForVersioning": { "type": "boolean" },
+        "metricsPort": { "$ref": "#/definitions/port" },
+        "resources": { "type": "object" }
+      }
     }
   },
   "properties": {
@@ -585,6 +623,16 @@
                 }
               }
             }
+          }
+        },
+        "v2Grants": {
+          "description": "Optional factory_v2 durable grant enforcement and FACT-12 accounting.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "dbSecret": { "type": "string", "minLength": 1 },
+            "defaultEstimateMicros": { "type": "integer", "minimum": 0 }
           }
         },
         "resources": {
@@ -1934,6 +1982,144 @@
     "paused": {
       "description": "Scale all factory and Discord worker pools, connector, discord-bridge, and factory CronJobs to zero/suspended while keeping author-waiver PR checks alive.",
       "type": "boolean"
+    },
+    "v2": {
+      "description": "Factory v2 Temporal server, artifact proxies, and role-scoped workers. Off by default.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "temporal": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "image": { "$ref": "#/properties/broker/properties/image" },
+            "replicas": { "type": "integer", "minimum": 0, "maximum": 3 },
+            "port": { "$ref": "#/definitions/port" },
+            "metricsPort": { "$ref": "#/definitions/port" },
+            "dbSecret": { "type": "string", "minLength": 1 },
+            "dbNamespace": { "type": "string", "minLength": 1 },
+            "dbCluster": { "type": "string", "minLength": 1 },
+            "dbPort": { "$ref": "#/definitions/port" },
+            "numHistoryShards": { "type": "integer", "minimum": 1 },
+            "namespaces": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "retention": {
+              "type": "string",
+              "pattern": "^[0-9]+(ns|us|µs|ms|s|m|h)([0-9]+(ns|us|µs|ms|s|m|h))*$"
+            },
+            "priorityClassName": { "type": "string", "minLength": 1 },
+            "resources": { "type": "object" }
+          }
+        },
+        "artifacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "image": { "$ref": "#/properties/broker/properties/image" },
+            "replicas": { "type": "integer", "minimum": 0, "maximum": 5 },
+            "port": { "$ref": "#/definitions/port" },
+            "metricsPort": { "$ref": "#/definitions/port" },
+            "dbOwnerSecret": { "type": "string", "minLength": 1 },
+            "dbSecret": { "type": "string", "minLength": 1 },
+            "dbNamespace": { "type": "string", "minLength": 1 },
+            "dbCluster": { "type": "string", "minLength": 1 },
+            "dbPort": { "$ref": "#/definitions/port" },
+            "s3Secret": { "type": "string", "minLength": 1 },
+            "s3Namespace": { "type": "string", "minLength": 1 },
+            "s3Port": { "$ref": "#/definitions/port" },
+            "actorJwtAudience": { "type": "string", "minLength": 1 },
+            "tokenReviewAudience": { "type": "string", "minLength": 1 },
+            "otlpEndpoint": { "type": "string" },
+            "otlpPort": { "$ref": "#/definitions/port" },
+            "ownedPools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["poolNamespace", "pool"],
+                "properties": {
+                  "poolNamespace": { "type": "string", "minLength": 1 },
+                  "pool": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "priorityClassName": { "type": "string", "minLength": 1 },
+            "resources": { "type": "object" }
+          }
+        },
+        "artifactsIntsec": {
+          "description": "INTSEC-only artifact proxy: zero OTLP fields permitted.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "replicas": { "type": "integer", "minimum": 0, "maximum": 5 },
+            "port": { "$ref": "#/definitions/port" },
+            "metricsPort": { "$ref": "#/definitions/port" },
+            "dbSecret": { "type": "string", "minLength": 1 },
+            "s3Secret": { "type": "string", "minLength": 1 },
+            "actorJwtAudience": { "type": "string", "minLength": 1 },
+            "tokenReviewAudience": { "type": "string", "minLength": 1 },
+            "ownedPools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["poolNamespace", "pool"],
+                "properties": {
+                  "poolNamespace": { "type": "string", "minLength": 1 },
+                  "pool": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "priorityClassName": { "type": "string", "minLength": 1 },
+            "resources": { "type": "object" }
+          }
+        },
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": { "$ref": "#/properties/broker/properties/image" }
+          }
+        },
+        "seeds": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "codexImage": { "$ref": "#/properties/broker/properties/image" },
+            "claudeImage": { "$ref": "#/properties/broker/properties/image" }
+          }
+        },
+        "ate": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": { "type": "string", "minLength": 1 },
+            "serverName": { "type": "string", "minLength": 1 },
+            "tokenAudience": { "type": "string", "minLength": 1 }
+          }
+        },
+        "workers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "authorRunner": { "$ref": "#/definitions/v2RunnerWorker" },
+            "reviewerRunner": { "$ref": "#/definitions/v2RunnerWorker" },
+            "intsecRunner": { "$ref": "#/definitions/v2RunnerWorker" },
+            "authorApply": { "$ref": "#/definitions/v2ApplyWorker" },
+            "reviewApply": { "$ref": "#/definitions/v2ApplyWorker" },
+            "intsecApply": { "$ref": "#/definitions/v2ApplyWorker" }
+          }
+        }
+      }
     }
   }
 }

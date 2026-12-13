@@ -2,6 +2,64 @@
 
 load("//bazel/tools/oci:providers.bzl", "OciImageInfo")
 
+def _emit_yaml_tree(tree, out_path, cmd_lines):
+    """Iteratively emit deduplicated YAML blocks for nested image paths."""
+
+    # Starlark disallows recursion and while loops; bound iterations generously
+    # (supports arbitrary nesting depths up to hundreds of keys).
+    stack = [(0, key, tree[key]) for key in reversed(sorted(tree.keys()))]
+    for _ in range(4096):
+        if not stack:
+            break
+        depth, key, val = stack.pop()
+        indent = "  " * depth
+        cmd_lines.append(
+            "echo '{indent}{key}:' >> {out}".format(
+                indent = indent,
+                key = key,
+                out = out_path,
+            ),
+        )
+        if type(val) == "dict":
+            for child_key in reversed(sorted(val.keys())):
+                stack.append((depth + 1, child_key, val[child_key]))
+        else:
+            leaf_indent = "  " * (depth + 1)
+
+            # Read repo, primary tag, and content-addressed digest from files at execution time.
+            # The concatenation of a single-quoted literal and a double-quoted
+            # command substitution is standard POSIX shell.
+            cmd_lines.append(
+                "echo '{leaf_indent}repository: '\"$(cat {repo})\" >> {out}".format(
+                    leaf_indent = leaf_indent,
+                    repo = val.repository.path,
+                    out = out_path,
+                ),
+            )
+            cmd_lines.append(
+                "echo '{leaf_indent}tag: '\"$(head -1 {tags})\" >> {out}".format(
+                    leaf_indent = leaf_indent,
+                    tags = val.image_tags.path,
+                    out = out_path,
+                ),
+            )
+
+            # Content-addressed digest (sha256:...) from the image's rules_oci
+            # :{name}.digest target. Charts reference the image as
+            # `repository@digest` so an unchanged image renders an identical
+            # Deployment (no spurious rollout on a chart republish); only a real
+            # content change moves the digest. `tag` above is retained for the
+            # missed-bump guard and any label use, but is not the deployed ref.
+            cmd_lines.append(
+                "echo '{leaf_indent}digest: '\"$(head -1 {digest})\" >> {out}".format(
+                    leaf_indent = leaf_indent,
+                    digest = val.digest.path,
+                    out = out_path,
+                ),
+            )
+    if stack:
+        fail("helm_images_values exceeded maximum YAML tree size (4096 nodes)")
+
 def _helm_images_values_impl(ctx):
     """Generate a Helm values YAML fragment mapping image keys to repository + tag.
 
@@ -12,25 +70,14 @@ def _helm_images_values_impl(ctx):
           repository: <repo>
           tag: <primary_tag>
 
-    Dot-notation in yaml_path is expanded to nested YAML keys, so
-    "sidecar.image" becomes:
-
-        sidecar:
-          image:
-            repository: ...
-            tag: ...
+    Dot-notation in yaml_path is expanded to nested YAML keys and merged into a
+    single tree so sibling keys sharing a prefix (e.g. "v2.temporal.image" and
+    "v2.artifacts.image") never emit duplicate YAML mapping keys.
     """
     output = ctx.actions.declare_file(ctx.label.name + ".yaml")
 
     all_inputs = []
-
-    # Build the shell command incrementally for each image entry.
-    # We initialise the output file to empty, then append one block per image.
-    cmd_lines = [
-        "set -euo pipefail",
-        # Initialise (truncate) the output file
-        "> " + output.path,
-    ]
+    tree = {}
 
     for target, yaml_path in ctx.attr.images.items():
         info = target[OciImageInfo]
@@ -38,57 +85,25 @@ def _helm_images_values_impl(ctx):
         all_inputs.append(info.image_tags)
         all_inputs.append(info.digest)
 
-        # Expand dot-notation into nested YAML keys.
-        # e.g. "image" → ["image"]
-        #      "sidecar.image" → ["sidecar", "image"]
         parts = yaml_path.split(".")
+        cursor = tree
+        for part in parts[:-1]:
+            if part not in cursor:
+                cursor[part] = {}
+            elif type(cursor[part]) != "dict":
+                fail("Conflicting image YAML paths at '{}'".format(yaml_path))
+            cursor = cursor[part]
+        leaf = parts[-1]
+        if leaf in cursor:
+            fail("Duplicate or conflicting image YAML path '{}'".format(yaml_path))
+        cursor[leaf] = info
 
-        # Emit parent keys with increasing indentation.
-        # Single-quoted echo is safe for YAML key names (alphanumeric + dots).
-        for depth, part in enumerate(parts):
-            indent = "  " * depth
-            cmd_lines.append(
-                "echo '{indent}{part}:' >> {out}".format(
-                    indent = indent,
-                    part = part,
-                    out = output.path,
-                ),
-            )
-
-        # The leaf indent is one level deeper than the last key
-        leaf_indent = "  " * len(parts)
-
-        # Read repo and primary tag from files at execution time.
-        # The concatenation of a single-quoted literal and a double-quoted
-        # command substitution is standard POSIX shell.
-        cmd_lines.append(
-            "echo '{leaf_indent}repository: '\"$(cat {repo})\" >> {out}".format(
-                leaf_indent = leaf_indent,
-                repo = info.repository.path,
-                out = output.path,
-            ),
-        )
-        cmd_lines.append(
-            "echo '{leaf_indent}tag: '\"$(head -1 {tags})\" >> {out}".format(
-                leaf_indent = leaf_indent,
-                tags = info.image_tags.path,
-                out = output.path,
-            ),
-        )
-
-        # Content-addressed digest (sha256:...) from the image's rules_oci
-        # :{name}.digest target. Charts reference the image as
-        # `repository@digest` so an unchanged image renders an identical
-        # Deployment (no spurious rollout on a chart republish); only a real
-        # content change moves the digest. `tag` above is retained for the
-        # missed-bump guard and any label use, but is not the deployed ref.
-        cmd_lines.append(
-            "echo '{leaf_indent}digest: '\"$(head -1 {digest})\" >> {out}".format(
-                leaf_indent = leaf_indent,
-                digest = info.digest.path,
-                out = output.path,
-            ),
-        )
+    cmd_lines = [
+        "set -euo pipefail",
+        # Initialise (truncate) the output file
+        "> " + output.path,
+    ]
+    _emit_yaml_tree(tree, output.path, cmd_lines)
 
     ctx.actions.run_shell(
         outputs = [output],

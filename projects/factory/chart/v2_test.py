@@ -1,0 +1,564 @@
+"""Tests for Factory v2 Helm templates, isolation boundaries, and FACT-6/FACT-12 broker wiring."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from projects.factory.chart.render_helper import render
+
+_CHART = Path(__file__).resolve().parent
+_DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
+_HELM = os.environ.get("HELM_BIN", "helm")
+_FORBIDDEN_CLUSTER_SUFFIX = ".svc." + "cluster.local"
+
+_V2_ROLES = (
+    "author-runner",
+    "reviewer-runner",
+    "intsec-runner",
+    "author-apply",
+    "review-apply",
+    "intsec-apply",
+)
+_V2_RUNNERS = {"author-runner", "reviewer-runner", "intsec-runner"}
+_V2_INTSEC_ROLES = {"intsec-runner", "intsec-apply"}
+_V2_NON_INTSEC_ROLES = {
+    "author-runner",
+    "reviewer-runner",
+    "author-apply",
+    "review-apply",
+}
+_V2_NAMES = {
+    "temporal-server",
+    "temporal-server-config",
+    "factory-artifacts",
+    "factory-artifacts-intsec",
+    "factory-artifacts-tokenreview",
+    *_V2_ROLES,
+    *(f"{r}-config" for r in _V2_ROLES),
+}
+
+
+def _render(*overrides: str, use_deploy: bool = True) -> list[dict[str, Any]]:
+    argv = [
+        _HELM,
+        "template",
+        "factory",
+        str(_CHART),
+        "-n",
+        "kagent",
+    ]
+    if use_deploy:
+        argv += ["-f", str(_DEPLOY)]
+    for ov in overrides:
+        argv += ["--set", ov]
+    return render(argv)
+
+
+def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
+    found = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
+    assert len(found) == 1, f"expected 1 {kind}/{name}, found {len(found)}"
+    return found[0]
+
+
+def test_v2_disabled_by_default_renders_zero_v2_objects() -> None:
+    docs = _render()
+    v2_docs = [
+        (d["kind"], d["metadata"]["name"])
+        for d in docs
+        if d["metadata"]["name"] in _V2_NAMES
+    ]
+    assert v2_docs == []
+
+    broker_deploy = _one(docs, "Deployment", "factory-broker")
+    env_names = {
+        e["name"]
+        for e in broker_deploy["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    assert "FACTORY_V2_DB_URL" not in env_names
+
+    broker_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-broker")["data"]["config.yaml"]
+    )
+    assert "v2Grants" not in broker_cfg
+    assert "system:serviceaccount:factory:author-apply" not in broker_cfg[
+        "tokenReview"
+    ].get("connectorSubjects", [])
+    assert "system:serviceaccount:factory:review-apply" not in broker_cfg[
+        "tokenReview"
+    ].get("reviewerSubjects", [])
+
+
+def test_v2_temporal_server_resources_and_policies() -> None:
+    docs = _render("v2.enabled=true")
+
+    sa = _one(docs, "ServiceAccount", "temporal-server")
+    assert sa["metadata"]["namespace"] == "factory"
+    assert sa["automountServiceAccountToken"] is False
+
+    svc = _one(docs, "Service", "temporal-server")
+    assert {(p["name"], p["port"]) for p in svc["spec"]["ports"]} == {
+        ("grpc", 7233),
+        ("metrics", 9090),
+    }
+
+    cm = _one(docs, "ConfigMap", "temporal-server-config")
+    raw_cfg = cm["data"]["config.yaml"]
+    assert raw_cfg.splitlines()[0].strip() == "# enable-template"
+    assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
+    assert "temporal-db-rw.temporal-db.svc" in raw_cfg
+    assert "pluginName: postgres12" in raw_cfg
+    assert "requireClientAuth: true" in raw_cfg
+    assert "/run/servicedns.podcert.ate.dev/credential-bundle.pem" in raw_cfg
+    assert "/run/podidentity.podcert.ate.dev/trust-bundle.pem" in raw_cfg
+    assert "internal-frontend:" in raw_cfg
+    assert 'listenAddress: "0.0.0.0:9090"' in raw_cfg
+
+    deploy = _one(docs, "Deployment", "temporal-server")
+    pod = deploy["spec"]["template"]["spec"]
+    assert pod["priorityClassName"] == "factory-platform"
+    assert pod["serviceAccountName"] == "temporal-server"
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["runAsUser"] == 65532
+
+    (init_c,) = pod["initContainers"]
+    assert init_c["name"] == "schema-setup"
+    assert "--setup-schema-only" in init_c["args"]
+    assert init_c["envFrom"] == [{"secretRef": {"name": "temporal-db-credentials"}}]
+    assert init_c["securityContext"]["readOnlyRootFilesystem"] is True
+    assert init_c["securityContext"]["allowPrivilegeEscalation"] is False
+    assert init_c["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+
+    (main_c,) = pod["containers"]
+    assert "--bootstrap-namespaces=factory,factory-intsec" in main_c["args"]
+    assert "--namespace-retention=168h" in main_c["args"]
+    assert main_c["envFrom"] == [{"secretRef": {"name": "temporal-db-credentials"}}]
+    assert main_c["securityContext"]["readOnlyRootFilesystem"] is True
+    assert main_c["securityContext"]["allowPrivilegeEscalation"] is False
+
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    (sd_src,) = volumes["servicedns"]["projected"]["sources"]
+    assert (
+        sd_src["podCertificate"]["signerName"] == "servicedns.podcert.ate.dev/identity"
+    )
+    assert sd_src["podCertificate"]["keyType"] == "ECDSAP384"
+    (pi_src,) = volumes["podidentity"]["projected"]["sources"]
+    assert (
+        pi_src["clusterTrustBundle"]["signerName"]
+        == "podidentity.podcert.ate.dev/identity"
+    )
+
+    cnp = _one(docs, "CiliumNetworkPolicy", "temporal-server")
+    (ing,) = cnp["spec"]["ingress"]
+    ing_peers = {frozenset(p["matchLabels"].items()) for p in ing["fromEndpoints"]}
+    assert ing_peers == {
+        frozenset(
+            {
+                "k8s:io.kubernetes.pod.namespace": "factory",
+                "app.kubernetes.io/name": "factory-github-receiver",
+            }.items()
+        ),
+        frozenset(
+            {
+                "k8s:io.kubernetes.pod.namespace": "factory",
+                "app.kubernetes.io/name": "factory-v2-worker",
+            }.items()
+        ),
+        frozenset(
+            {
+                "k8s:io.kubernetes.pod.namespace": "t3-ate",
+                "app.kubernetes.io/name": "t3-ate-bridge",
+            }.items()
+        ),
+    }
+    assert ing["toPorts"] == [{"ports": [{"port": "7233", "protocol": "TCP"}]}]
+
+    (egr,) = cnp["spec"]["egress"]
+    assert egr["toEndpoints"] == [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "temporal-db",
+                "cnpg.io/cluster": "temporal-db",
+            }
+        }
+    ]
+    assert egr["toPorts"] == [{"ports": [{"port": "5432", "protocol": "TCP"}]}]
+
+
+def test_v2_artifacts_and_intsec_isolation() -> None:
+    docs = _render(
+        "v2.enabled=true",
+        "v2.artifacts.otlpEndpoint=http://otel-collector.otel-collector.svc:4318/v1/traces",
+    )
+
+    cr = _one(docs, "ClusterRole", "factory-artifacts-tokenreview")
+    assert cr["rules"] == [
+        {
+            "apiGroups": ["authentication.k8s.io"],
+            "resources": ["tokenreviews"],
+            "verbs": ["create"],
+        }
+    ]
+    crb = _one(docs, "ClusterRoleBinding", "factory-artifacts-tokenreview")
+    assert {(s["namespace"], s["name"]) for s in crb["subjects"]} == {
+        ("factory", "factory-artifacts"),
+        ("factory", "factory-artifacts-intsec"),
+    }
+
+    # Standard factory-artifacts checks
+    std_deploy = _one(docs, "Deployment", "factory-artifacts")
+    std_pod = std_deploy["spec"]["template"]["spec"]
+    assert std_pod["serviceAccountName"] == "factory-artifacts"
+    assert std_pod["automountServiceAccountToken"] is True
+    (mig,) = std_pod["initContainers"]
+    assert mig["name"] == "migrate"
+    assert "--migrate" in mig["args"]
+    assert mig["env"] == [
+        {
+            "name": "ARTIFACTS_DATABASE_URL",
+            "valueFrom": {
+                "secretKeyRef": {"name": "factory-db-v2-owner", "key": "DATABASE_URL"}
+            },
+        }
+    ]
+    (std_c,) = std_pod["containers"]
+    assert "--mode=standard" in std_c["args"]
+    assert "--owned-pools=substrate-pilot-systrap/pilot-systrap" in std_c["args"]
+    assert (
+        "--otlp-endpoint=http://otel-collector.otel-collector.svc:4318/v1/traces"
+        in std_c["args"]
+    )
+    assert std_c["env"] == [
+        {
+            "name": "ARTIFACTS_DATABASE_URL",
+            "valueFrom": {
+                "secretKeyRef": {
+                    "name": "factory-db-v2-artifacts",
+                    "key": "DATABASE_URL",
+                }
+            },
+        }
+    ]
+    std_vols = {v["name"]: v for v in std_pod["volumes"]}
+    assert std_vols["s3-creds"]["secret"]["secretName"] == "factory-bundles-s3"
+
+    std_cnp = _one(docs, "CiliumNetworkPolicy", "factory-artifacts")
+    # OTLP egress allowed on standard factory-artifacts when otlpEndpoint is set
+    otlp_egress = [
+        e
+        for e in std_cnp["spec"]["egress"]
+        if any(
+            ep.get("matchLabels", {}).get("k8s:io.kubernetes.pod.namespace")
+            == "otel-collector"
+            for ep in e.get("toEndpoints", [])
+        )
+    ]
+    assert len(otlp_egress) == 1
+    otlp_ports = {p["port"] for tp in otlp_egress[0]["toPorts"] for p in tp["ports"]}
+    assert "4318" in otlp_ports
+
+    # INTSEC factory-artifacts-intsec checks
+    intsec_deploy = _one(docs, "Deployment", "factory-artifacts-intsec")
+    intsec_pod = intsec_deploy["spec"]["template"]["spec"]
+    assert intsec_pod["serviceAccountName"] == "factory-artifacts-intsec"
+    assert "initContainers" not in intsec_pod
+    (intsec_c,) = intsec_pod["containers"]
+    assert "--mode=intsec" in intsec_c["args"]
+    assert all("otlp" not in a.lower() for a in intsec_c["args"])
+    assert all("otel" not in e["name"].lower() for e in intsec_c["env"])
+    assert intsec_c["env"] == [
+        {
+            "name": "ARTIFACTS_DATABASE_URL",
+            "valueFrom": {
+                "secretKeyRef": {"name": "factory-db-v2-intsec", "key": "DATABASE_URL"}
+            },
+        }
+    ]
+    intsec_vols = {v["name"]: v for v in intsec_pod["volumes"]}
+    assert (
+        intsec_vols["s3-creds"]["secret"]["secretName"] == "factory-intsec-bundles-s3"
+    )
+    assert "factory-bundles-s3" not in yaml.safe_dump(intsec_deploy)
+
+    intsec_cnp = _one(docs, "CiliumNetworkPolicy", "factory-artifacts-intsec")
+    assert "otel-collector" not in yaml.safe_dump(intsec_cnp)
+    (intsec_ing,) = intsec_cnp["spec"]["ingress"]
+    assert len(intsec_ing["fromEndpoints"]) == 2
+    worker_ing = [
+        p
+        for p in intsec_ing["fromEndpoints"]
+        if p.get("matchLabels", {}).get("app.kubernetes.io/name") == "factory-v2-worker"
+    ]
+    assert len(worker_ing) == 1
+    assert worker_ing[0]["matchExpressions"] == [
+        {
+            "key": "factory.jomcgi.dev/v2-role",
+            "operator": "In",
+            "values": ["intsec-runner", "intsec-apply"],
+        }
+    ]
+
+
+def test_v2_artifacts_standard_has_no_otlp_egress_when_endpoint_empty() -> None:
+    docs = _render("v2.enabled=true")
+    std_cnp = _one(docs, "CiliumNetworkPolicy", "factory-artifacts")
+    assert "otel-collector" not in yaml.safe_dump(std_cnp)
+
+
+def test_v2_artifacts_intsec_schema_rejects_otlp_endpoint() -> None:
+    res = subprocess.run(
+        [
+            _HELM,
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+            "--set",
+            "v2.enabled=true",
+            "--set",
+            "v2.artifactsIntsec.otlpEndpoint=http://otel-collector.otel-collector.svc:4318",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+
+
+def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
+    docs = _render("v2.enabled=true", "factoryRun.enabled=false")
+
+    # Namespace factory gets ate.dev/api-access=true even with factoryRun disabled
+    factory_ns = _one(docs, "Namespace", "factory")
+    assert factory_ns["metadata"]["labels"]["ate.dev/api-access"] == "true"
+
+    for role in _V2_ROLES:
+        sa = _one(docs, "ServiceAccount", role)
+        assert sa["metadata"]["namespace"] == "factory"
+        assert sa["automountServiceAccountToken"] is False
+
+        deploy = _one(docs, "Deployment", role)
+        labels = deploy["spec"]["template"]["metadata"]["labels"]
+        assert labels["app.kubernetes.io/name"] == "factory-v2-worker"
+        assert labels["factory.jomcgi.dev/v2-role"] == role
+
+        pod = deploy["spec"]["template"]["spec"]
+        assert pod["serviceAccountName"] == role
+        assert pod["automountServiceAccountToken"] is False
+        vols = {v["name"]: v for v in pod["volumes"]}
+        (pi_src,) = vols["podidentity"]["projected"]["sources"]
+        assert (
+            pi_src["podCertificate"]["signerName"]
+            == "podidentity.podcert.ate.dev/identity"
+        )
+        assert pi_src["podCertificate"]["keyType"] == "ECDSAP384"
+        (sd_src,) = vols["servicedns"]["projected"]["sources"]
+        assert (
+            sd_src["clusterTrustBundle"]["signerName"]
+            == "servicedns.podcert.ate.dev/identity"
+        )
+
+        (art_src,) = vols["artifacts-token"]["projected"]["sources"]
+        expected_aud = (
+            "factory-artifacts-intsec"
+            if role in _V2_INTSEC_ROLES
+            else "factory-artifacts"
+        )
+        assert art_src["serviceAccountToken"]["audience"] == expected_aud
+
+        if role in _V2_RUNNERS:
+            (ate_src,) = vols["ate-token"]["projected"]["sources"]
+            assert ate_src["serviceAccountToken"]["audience"] == "api.ate-system.svc"
+        else:
+            assert "ate-token" not in vols
+
+        if role in {"author-apply", "review-apply"}:
+            (brk_src,) = vols["broker-token"]["projected"]["sources"]
+            assert brk_src["serviceAccountToken"]["audience"] == "factory-broker"
+        else:
+            assert "broker-token" not in vols
+
+        cm = _one(docs, "ConfigMap", f"{role}-config")
+        raw_cfg = cm["data"]["config.yaml"]
+        assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
+        cfg = yaml.safe_load(raw_cfg)
+        assert cfg["role"] == role
+        assert cfg["taskQueue"] == role
+        assert cfg["namespace"] == (
+            "factory-intsec" if role in _V2_INTSEC_ROLES else "factory"
+        )
+        assert cfg["temporalAddress"] == "temporal-server.factory.svc:7233"
+        if role == "author-runner":
+            assert cfg["censusTargets"] == [
+                {
+                    "atespace": "substrate-pilot-systrap",
+                    "poolNamespace": "substrate-pilot-systrap",
+                    "pool": "pilot-systrap",
+                    "spare": 0,
+                }
+            ]
+
+        cnp = _one(docs, "CiliumNetworkPolicy", role)
+        egress_apps = {
+            ep["matchLabels"].get("app.kubernetes.io/name")
+            or ep["matchLabels"].get("app")
+            for rule in cnp["spec"]["egress"]
+            for ep in rule.get("toEndpoints", [])
+        }
+        assert "temporal-server" in egress_apps
+        if role in _V2_INTSEC_ROLES:
+            assert "factory-artifacts-intsec" in egress_apps
+            assert "factory-artifacts" not in egress_apps
+        else:
+            assert "factory-artifacts" in egress_apps
+            assert "factory-artifacts-intsec" not in egress_apps
+        if role in _V2_RUNNERS:
+            assert "ate-api-server" in egress_apps
+            assert "factory-broker" not in egress_apps
+        else:
+            assert "ate-api-server" not in egress_apps
+
+
+def test_v2_broker_fact6_and_fact12_plumbing() -> None:
+    docs = _render("v2.enabled=true", "broker.v2Grants.enabled=true")
+
+    broker_deploy = _one(docs, "Deployment", "factory-broker")
+    envs = {
+        e["name"]: e
+        for e in broker_deploy["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    assert envs["FACTORY_V2_DB_URL"] == {
+        "name": "FACTORY_V2_DB_URL",
+        "valueFrom": {
+            "secretKeyRef": {
+                "name": "factory-db-v2-broker-accounting",
+                "key": "DATABASE_URL",
+            }
+        },
+    }
+
+    broker_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-broker")["data"]["config.yaml"]
+    )
+    assert broker_cfg["v2Grants"] == {"defaultEstimateMicros": 50000}
+    assert (
+        "system:serviceaccount:factory:author-apply"
+        in broker_cfg["tokenReview"]["connectorSubjects"]
+    )
+    assert (
+        "system:serviceaccount:factory:review-apply"
+        in broker_cfg["tokenReview"]["reviewerSubjects"]
+    )
+
+    broker_cnp = _one(docs, "CiliumNetworkPolicy", "factory-broker")
+    admin_rule = next(
+        r
+        for r in broker_cnp["spec"]["ingress"]
+        if any(p["port"] == "8081" for tp in r["toPorts"] for p in tp["ports"])
+    )
+    for peer in admin_rule["fromEndpoints"]:
+        assert set(peer) == {"matchLabels"}
+    admin_peers = {
+        frozenset(p["matchLabels"].items()) for p in admin_rule["fromEndpoints"]
+    }
+    for role in ("author-apply", "review-apply"):
+        assert (
+            frozenset(
+                {
+                    "k8s:io.kubernetes.pod.namespace": "factory",
+                    "app.kubernetes.io/name": "factory-v2-worker",
+                    "factory.jomcgi.dev/v2-role": role,
+                }.items()
+            )
+            in admin_peers
+        )
+
+
+def test_broker_v2grants_allows_factory_db_egress_without_connector() -> None:
+    docs = _render(
+        "broker.enabled=true",
+        "broker.v2Grants.enabled=true",
+        use_deploy=False,
+    )
+    broker_cnp = _one(docs, "CiliumNetworkPolicy", "factory-broker")
+    db_egress = [
+        e
+        for e in broker_cnp["spec"]["egress"]
+        if any(
+            ep.get("matchLabels", {}).get("cnpg.io/cluster") == "factory-db"
+            for ep in e.get("toEndpoints", [])
+        )
+    ]
+    assert len(db_egress) == 1
+    assert db_egress[0]["toPorts"] == [{"ports": [{"port": "5432", "protocol": "TCP"}]}]
+
+
+def test_v2_no_full_cluster_domain_suffix_in_any_v2_manifest() -> None:
+    docs = _render("v2.enabled=true", "broker.v2Grants.enabled=true")
+    for doc in docs:
+        if doc["metadata"]["name"] in _V2_NAMES:
+            assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(doc), (
+                f"{doc['kind']}/{doc['metadata']['name']} contains {_FORBIDDEN_CLUSTER_SUFFIX}"
+            )
+
+
+def test_v2_requires_broker_enabled() -> None:
+    res = subprocess.run(
+        [
+            _HELM,
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "--set",
+            "v2.enabled=true",
+            "--set",
+            "broker.enabled=false",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert "v2.enabled requires broker.enabled" in res.stderr
+
+
+def test_v2_digest_pinning() -> None:
+    d_temporal = "sha256:" + "1" * 64
+    d_artifacts = "sha256:" + "2" * 64
+    d_worker = "sha256:" + "3" * 64
+    docs = _render(
+        "v2.enabled=true",
+        f"v2.temporal.image.digest={d_temporal}",
+        f"v2.artifacts.image.digest={d_artifacts}",
+        f"v2.worker.image.digest={d_worker}",
+    )
+    temporal = _one(docs, "Deployment", "temporal-server")["spec"]["template"]["spec"]
+    assert temporal["initContainers"][0]["image"].endswith(f"@{d_temporal}")
+    assert temporal["containers"][0]["image"].endswith(f"@{d_temporal}")
+
+    artifacts = _one(docs, "Deployment", "factory-artifacts")["spec"]["template"][
+        "spec"
+    ]
+    assert artifacts["initContainers"][0]["image"].endswith(f"@{d_artifacts}")
+    assert artifacts["containers"][0]["image"].endswith(f"@{d_artifacts}")
+
+    artifacts_intsec = _one(docs, "Deployment", "factory-artifacts-intsec")["spec"][
+        "template"
+    ]["spec"]
+    assert artifacts_intsec["containers"][0]["image"].endswith(f"@{d_artifacts}")
+
+    for role in _V2_ROLES:
+        w = _one(docs, "Deployment", role)["spec"]["template"]["spec"]
+        assert w["containers"][0]["image"].endswith(f"@{d_worker}")
