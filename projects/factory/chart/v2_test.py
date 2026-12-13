@@ -67,7 +67,11 @@ def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
 
 
 def test_v2_disabled_by_default_renders_zero_v2_objects() -> None:
-    docs = _render()
+    chart_defaults = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert chart_defaults["v2"]["enabled"] is False
+    assert chart_defaults["broker"]["v2Grants"]["enabled"] is False
+
+    docs = _render("v2.enabled=false", "broker.v2Grants.enabled=false")
     v2_docs = [
         (d["kind"], d["metadata"]["name"])
         for d in docs
@@ -307,7 +311,7 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
 
 
 def test_v2_artifacts_standard_has_no_otlp_egress_when_endpoint_empty() -> None:
-    docs = _render("v2.enabled=true")
+    docs = _render("v2.enabled=true", "v2.artifacts.otlpEndpoint=")
     std_cnp = _one(docs, "CiliumNetworkPolicy", "factory-artifacts")
     assert "otel-collector" not in yaml.safe_dump(std_cnp)
 
@@ -401,7 +405,7 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
         if role == "author-runner":
             assert cfg["censusTargets"] == [
                 {
-                    "atespace": "substrate-pilot-systrap",
+                    "atespace": "pilot-systrap",
                     "poolNamespace": "substrate-pilot-systrap",
                     "pool": "pilot-systrap",
                     "spare": 0,

@@ -50,6 +50,9 @@ broker:
   config:
     codex:
       reasoningEffort: xhigh
+  # Durable factory_v2 turn-grant enforcement and FACT-12 accounting.
+  v2Grants:
+    enabled: true
   # Above the chart's 64Mi request and 256Mi limit. The relay holds each
   # request body (up to 32 MiB, sometimes decoded twice) for the whole
   # stream, and 30 coders and 8 reviews keep about 45 streams in flight. One
@@ -1253,6 +1256,21 @@ factoryRun:
     arbiter: true
 
 # The factory chart publishes this file as values-homelab.yaml.
+
+# Factory v2 Slice 1 foundations (projects/factory/v2-architecture.md):
+# Temporal server (SPIFFE mTLS + factory/factory-intsec namespace isolation),
+# factory-artifacts + factory-artifacts-intsec, and the 6 v2 worker roles.
+v2:
+  enabled: true
+  artifacts:
+    otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
+  workers:
+    authorRunner:
+      censusPools:
+        - atespace: pilot-systrap
+          poolNamespace: substrate-pilot-systrap
+          pool: pilot-systrap
+          spare: 0
 
 # Paused on 2026-12-13 per Joe: scales all factory and Discord worker pools,
 # connector, discord-bridge, and factory CronJobs to zero/suspended while
