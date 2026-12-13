@@ -266,7 +266,9 @@ def test_off_is_absent_and_renders_as_without_the_reviewer_templates() -> None:
     broker = _config(docs, "factory-broker")
     assert "githubReview" not in broker
     assert "reviewBindings" not in broker
-    assert "reviewerSubjects" not in broker["tokenReview"]
+    assert broker["tokenReview"]["reviewerSubjects"] == [
+        "system:serviceaccount:factory:review-apply"
+    ]
     with tempfile.TemporaryDirectory() as tmp:
         bare = Path(tmp) / "chart"
         shutil.copytree(_CHART, bare)
@@ -1244,7 +1246,10 @@ def test_only_a_pinned_review_harness_image_is_accepted(override: str) -> None:
 def test_broker_keeps_apps_subjects_and_secret_writes_separate() -> None:
     docs = _render()
     config = _config(docs, "factory-broker")
-    assert config["tokenReview"]["reviewerSubjects"] == [_SUBJECT]
+    assert config["tokenReview"]["reviewerSubjects"] == [
+        _SUBJECT,
+        "system:serviceaccount:factory:review-apply",
+    ]
     assert (
         _SUBJECT
         not in config["tokenReview"]["connectorSubjects"]
@@ -1268,7 +1273,10 @@ def test_broker_keeps_apps_subjects_and_secret_writes_separate() -> None:
     review = _config(docs, "factory-review-broker", "factory-review-broker")
     assert review["tokenReview"] == {
         "audience": "factory-review-broker",
-        "reviewerSubjects": [_SUBJECT],
+        "reviewerSubjects": [
+            _SUBJECT,
+            "system:serviceaccount:factory:review-apply",
+        ],
     }
     assert review["reviewBindings"] == config["reviewBindings"]
     assert "githubReview" not in config and "github" not in review
@@ -1632,7 +1640,8 @@ def test_service_identity_and_endpoints_follow_namespace_and_port_values() -> No
         _in(docs, "ConfigMap", "other-factory", "factory-broker")["data"]["config.yaml"]
     )
     assert broker["tokenReview"]["reviewerSubjects"] == [
-        "system:serviceaccount:other-factory:factory-reviewer"
+        "system:serviceaccount:other-factory:factory-reviewer",
+        "system:serviceaccount:other-factory:review-apply",
     ]
     rules = _in(docs, "CiliumNetworkPolicy", "other-factory", "factory-reviewer")[
         "spec"

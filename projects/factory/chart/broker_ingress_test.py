@@ -101,6 +101,16 @@ def test_broker_ingress(leaderboard):
             "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
         },
         {NS: "factory", NAME: "factory-reviewer", INSTANCE: "factory"},
+        {
+            NS: "factory",
+            NAME: "factory-v2-worker",
+            "factory.jomcgi.dev/v2-role": "author-apply",
+        },
+        {
+            NS: "factory",
+            NAME: "factory-v2-worker",
+            "factory.jomcgi.dev/v2-role": "review-apply",
+        },
     ]
     if leaderboard:
         admin.append({NS: "factory", NAME: "factory-leaderboard"})

@@ -196,7 +196,10 @@ def _broker_subjects(docs: list[dict[str, Any]]) -> list[str]:
 def test_deploy_values_turn_the_connector_on() -> None:
     # The factory cluster's install, with the same bindings as _ENABLE_VALUES.
     docs = _render(enable=False)
-    assert _broker_subjects(docs) == [_SUBJECT]
+    assert _broker_subjects(docs) == [
+        _SUBJECT,
+        "system:serviceaccount:factory:author-apply",
+    ]
     assert _config(docs) == _config(_render())
     deploy_values = yaml.safe_load(_DEPLOY_VALUES.read_text())
     schedules = _config(docs)["plannerSchedules"]
@@ -520,9 +523,13 @@ def test_tokens_are_bound_to_kagent_and_the_broker() -> None:
 
 
 def test_broker_admits_the_connector_subject() -> None:
-    assert _broker_subjects(_render()) == [_SUBJECT]
+    assert _broker_subjects(_render()) == [
+        _SUBJECT,
+        "system:serviceaccount:factory:author-apply",
+    ]
     assert _broker_subjects(_render([f"broker.connectorSubjects={{{_SUBJECT}}}"])) == [
-        _SUBJECT
+        _SUBJECT,
+        "system:serviceaccount:factory:author-apply",
     ]
 
 
@@ -982,7 +989,9 @@ def test_inconsistent_values_fail(override: str, message: str) -> None:
 
 
 def test_broker_is_required() -> None:
-    with pytest.raises(RuntimeError, match=r"needs broker\.enabled|needs broker"):
+    with pytest.raises(
+        RuntimeError, match=r"(needs|requires) broker\.enabled|needs broker"
+    ):
         _render(
             [
                 "broker.enabled=false",

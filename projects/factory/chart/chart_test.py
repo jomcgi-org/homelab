@@ -474,6 +474,7 @@ def test_rbac_is_namespaced() -> None:
     assert set(cluster_scoped) == {
         "kagent-kagent-crds",
         "factory-broker-tokenreview",
+        "factory-artifacts-tokenreview",
         "factory-connector-decide",
         "kagent-kagent-invocation-auth",
         # The controller's secure metrics (deploy values): it reviews a
@@ -482,6 +483,31 @@ def test_rbac_is_namespaced() -> None:
         "kagent-metrics-auth-rolebinding",
         "kagent-metrics-reader",
     }
+    artifacts_tr = _one(docs, "ClusterRoleBinding", "factory-artifacts-tokenreview")
+    assert artifacts_tr["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "factory-artifacts-tokenreview",
+    }
+    assert _one(docs, "ClusterRole", "factory-artifacts-tokenreview")["rules"] == [
+        {
+            "apiGroups": ["authentication.k8s.io"],
+            "resources": ["tokenreviews"],
+            "verbs": ["create"],
+        }
+    ]
+    assert artifacts_tr["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "factory-artifacts",
+            "namespace": "factory",
+        },
+        {
+            "kind": "ServiceAccount",
+            "name": "factory-artifacts-intsec",
+            "namespace": "factory",
+        },
+    ]
     assert _one(docs, "ClusterRole", "kagent-metrics-auth-role")["rules"] == [
         {
             "apiGroups": ["authentication.k8s.io"],
@@ -682,7 +708,7 @@ def test_existing_kagent_renders_only_crds() -> None:
         ("repositories[0].agent=missing", 'agent "missing" is not in agents'),
         ("repositories[0].namespace=kagent", "not a binding namespace"),
         ("kagent.rbac.namespaces={kagent}", "add namespace factory-r-homelab"),
-        ("broker.enabled=false", "needs broker.enabled"),
+        ("broker.enabled=false", r"(needs|requires) broker\.enabled"),
         (
             "kagent.config.runtimeDefaults.cpu=2",
             "must equal kagent.config.runtimeDefaults",
@@ -1088,6 +1114,20 @@ def test_broker_policy() -> None:
                         ns: "edge",
                         "gateway.envoyproxy.io/owning-gateway-name": "edge",
                         "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        ns: "factory",
+                        "app.kubernetes.io/name": "factory-v2-worker",
+                        "factory.jomcgi.dev/v2-role": "author-apply",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        ns: "factory",
+                        "app.kubernetes.io/name": "factory-v2-worker",
+                        "factory.jomcgi.dev/v2-role": "review-apply",
                     }
                 },
             ],

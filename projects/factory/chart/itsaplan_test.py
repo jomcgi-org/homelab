@@ -199,6 +199,7 @@ def test_rebuilt_web_has_pull_credentials(broker_enabled: bool) -> None:
             "discord.operator.enabled=false",
             "connector.enabled=false",
             "reviewer.enabled=false",
+            "v2.enabled=false",
             "repositories=null",
             "pushGuard.enabled=false",
         ]
