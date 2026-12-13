@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,18 +25,21 @@ import (
 	personalmcp "github.com/jomcgi/homelab/projects/personal-mcp"
 )
 
-func TestLoadConfigValidation(t *testing.T) {
-	setValid := func(t *testing.T) {
-		t.Helper()
-		t.Setenv("HOME_ASSISTANT_URL", "http://127.0.0.1:8123")
-		t.Setenv("HOME_ASSISTANT_TOKEN", "test-token")
-		t.Setenv("ACTOR_JWT_ISSUER", "https://idp.example")
-		t.Setenv("ACTOR_JWT_AUDIENCE", "personal-mcp")
-		t.Setenv("ACTOR_JWT_ATESPACES", "factory-discord-agent")
-	}
+func setValidConfig(t *testing.T) {
+	t.Helper()
+	t.Setenv("ADDR", "")
+	t.Setenv("ADMIN_ADDR", "")
+	t.Setenv("ACTOR_JWT_CA_FILE", "")
+	t.Setenv("HOME_ASSISTANT_URL", "http://127.0.0.1:8123")
+	t.Setenv("HOME_ASSISTANT_TOKEN", "test-token")
+	t.Setenv("ACTOR_JWT_ISSUER", "https://idp.example")
+	t.Setenv("ACTOR_JWT_AUDIENCE", "personal-mcp")
+	t.Setenv("ACTOR_JWT_ATESPACES", "factory-discord-agent")
+}
 
+func TestLoadConfigValidation(t *testing.T) {
 	t.Run("valid defaults", func(t *testing.T) {
-		setValid(t)
+		setValidConfig(t)
 		cfg, err := loadConfig()
 		if err != nil {
 			t.Fatalf("loadConfig() err = %v", err)
@@ -47,7 +51,7 @@ func TestLoadConfigValidation(t *testing.T) {
 
 	for _, missing := range []string{"HOME_ASSISTANT_URL", "HOME_ASSISTANT_TOKEN", "ACTOR_JWT_ATESPACES", "ACTOR_JWT_ISSUER", "ACTOR_JWT_AUDIENCE"} {
 		t.Run("missing "+missing, func(t *testing.T) {
-			setValid(t)
+			setValidConfig(t)
 			t.Setenv(missing, "")
 			if _, err := loadConfig(); err == nil {
 				t.Fatalf("expected error when %s is empty", missing)
@@ -56,7 +60,7 @@ func TestLoadConfigValidation(t *testing.T) {
 	}
 
 	t.Run("invalid HOME_ASSISTANT_URL scheme", func(t *testing.T) {
-		setValid(t)
+		setValidConfig(t)
 		t.Setenv("HOME_ASSISTANT_URL", "ftp://example.com")
 		if _, err := loadConfig(); err == nil {
 			t.Fatalf("expected error for non-http scheme")
@@ -189,5 +193,51 @@ func TestActorJWTIntegration(t *testing.T) {
 				t.Errorf("tools/list missing heating_status: %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestLoadConfigBoundaries(t *testing.T) {
+	setValidConfig(t)
+	for _, tc := range []struct{ name, key, value, want string }{
+		{"malformed escape", "HOME_ASSISTANT_URL", "https://example.invalid/%zz", "HOME_ASSISTANT_URL must be an http or https URL"},
+		{"missing host", "HOME_ASSISTANT_URL", "http:///api", "HOME_ASSISTANT_URL must be an http or https URL"},
+		{"blank token", "HOME_ASSISTANT_TOKEN", " \t ", "HOME_ASSISTANT_TOKEN is required"},
+		{"empty allowlist entries", "ACTOR_JWT_ATESPACES", " ,\t,, ", "ACTOR_JWT_ATESPACES is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			if _, err := loadConfig(); err == nil || err.Error() != tc.want {
+				t.Fatalf("loadConfig() error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("spaced overrides", func(t *testing.T) {
+		t.Setenv("ADDR", " :8001 ")
+		t.Setenv("ADMIN_ADDR", "\t:9001 ")
+		t.Setenv("ACTOR_JWT_ATESPACES", ", first, , second ,")
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Addr != ":8001" || cfg.AdminAddr != ":9001" || !slices.Equal(cfg.Atespaces, []string{"first", "second"}) {
+			t.Errorf("unexpected addresses or allowlist: %q, %q, %q", cfg.Addr, cfg.AdminAddr, cfg.Atespaces)
+		}
+	})
+}
+
+func TestRunRejectsInvalidCA(t *testing.T) {
+	setValidConfig(t)
+	// Invalid listen addresses also keep a regression from starting a server.
+	t.Setenv("ADDR", "invalid")
+	t.Setenv("ADMIN_ADDR", "invalid")
+	t.Setenv("ACTOR_JWT_ISSUER", "://invalid")
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	t.Setenv("ACTOR_JWT_CA_FILE", " "+ca+" ")
+	if err := os.WriteFile(ca, []byte("invalid PEM"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil || err.Error() != "actor JWT CA file holds no certificates" {
+		t.Fatalf("run() error = %v, want invalid CA contents", err)
 	}
 }

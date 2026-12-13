@@ -686,3 +686,133 @@ func TestQuotaMetricProviders(t *testing.T) {
 		t.Fatalf("quota readings = %v, want %v", got, want)
 	}
 }
+
+func TestRunConfigErrors(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	for _, tc := range []struct {
+		name, contents, prefix string
+	}{
+		{"missing file", "", "read config:"},
+		{"malformed YAML", "namespace: [", "parse config:"},
+		{"unknown option", "unknownOption: true", "parse config:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "broker.yaml")
+			if tc.contents != "" {
+				if err := os.WriteFile(path, []byte(tc.contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("BROKER_CONFIG", path)
+			if err := run(slog.Default()); err == nil || !strings.HasPrefix(err.Error(), tc.prefix) {
+				t.Fatalf("run returned %v, want %q", err, tc.prefix)
+			}
+		})
+	}
+}
+
+func TestWaitForServersReportsListenerFailure(t *testing.T) {
+	failures := make(chan error, 1)
+	failures <- io.ErrUnexpectedEOF
+	if err := waitForServers(t.Context(), nil, failures); err != io.ErrUnexpectedEOF {
+		t.Fatalf("lost listener error: %v", err)
+	}
+}
+
+func TestWaitForServersDrainsAfterCancellation(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	finish := func() { once.Do(func() { close(release) }) }
+	active := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer active.Close()
+	defer finish()
+	idle := httptest.NewServer(http.NotFoundHandler())
+	defer idle.Close()
+	draining := make(chan struct{})
+	active.Config.RegisterOnShutdown(func() { close(draining) })
+
+	response := make(chan error, 1)
+	go func() {
+		resp, err := active.Client().Get(active.URL)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				err = fmt.Errorf("response status %d", resp.StatusCode)
+			}
+		}
+		response <- err
+	}()
+	deadline, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	select {
+	case <-entered:
+	case <-deadline.Done():
+		t.Fatal("request did not reach handler")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- waitForServers(ctx, []*http.Server{idle.Config, active.Config}, nil)
+	}()
+	select {
+	case <-draining:
+	case <-deadline.Done():
+		t.Fatal("active listener did not start shutdown")
+	}
+	finish()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-deadline.Done():
+		t.Fatal("shutdown did not finish")
+	}
+	if err := <-response; err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := idle.Client().Get(idle.URL); err == nil {
+		resp.Body.Close()
+		t.Fatal("idle listener still accepts requests")
+	}
+}
+
+func TestBuildTaskPinOwnerOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		name, coding, review string
+		wantRoute, wantError bool
+	}{
+		{"both disabled", "", "", false, false},
+		{"coding only", "https://coding.invalid", "", true, false},
+		{"review only", "", "https://review.invalid", true, false},
+		{"ambiguous namespace", "https://coding.invalid", "https://review.invalid", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.ActorJWT.Issuer = "https://issuer.invalid"
+			cfg.TaskPinOwnerURL, cfg.ReviewTaskPinOwnerURL = tc.coding, tc.review
+			cfg.Bindings = []config.Binding{{Namespace: "shared"}}
+			cfg.ReviewBindings = []config.Binding{{Namespace: "shared"}}
+			d, err := build(t.Context(), cfg, fake.NewSimpleClientset(), quota.NewStore(), metrics.New(), slog.Default())
+			if tc.wantError {
+				if d != nil || err == nil || !strings.Contains(err.Error(), "ambiguous task pin owner in shared") {
+					t.Fatalf("expected ambiguous owner error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (d.taskPin != nil) != tc.wantRoute {
+				t.Errorf("task pin handler present = %t, want %t", d.taskPin != nil, tc.wantRoute)
+			}
+		})
+	}
+}

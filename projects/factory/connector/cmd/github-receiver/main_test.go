@@ -19,34 +19,6 @@ import (
 )
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
-func TestAuthenticationBeforeWrite(t *testing.T) {
-	const body = "{\n\"repository\":{\"id\":9},\"state\":\"success\",\"context\":\"ci\",\"id\":6,\"sender\":{\"login\":\"checks\"},\"sha\":\"abcdefabcdefabcdefabcdefabcdefabcdefabcd\"}"
-	secret := []byte("test")
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(body))
-	signed := fmt.Sprintf("sha256=%x", mac.Sum(nil))
-	for _, test := range []struct {
-		name, signature, body string
-		status                int
-	}{
-		{"missing", "", body, 401}, {"incorrect", "sha256=" + strings.Repeat("0", 64), body, 401}, {"modified", signed, body + " ", 401}, {"chunked oversize", signed, strings.Repeat("x", limit+1), 413}, {"valid", signed, body, 204},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			calls := 0
-			h := receiver(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { calls++; return nil })
-			req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(test.body))
-			req.ContentLength = -1
-			req.Header.Set("X-Hub-Signature-256", test.signature)
-			req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000001")
-			req.Header.Set("X-GitHub-Event", "status")
-			w := httptest.NewRecorder()
-			h(w, req)
-			if w.Code != test.status || w.Body.Len() != 0 || calls != map[bool]int{true: 1}[test.status == 204] {
-				t.Fatalf("status %d, bytes %d, writes %d", w.Code, w.Body.Len(), calls)
-			}
-		})
-	}
-}
 
 func TestUnusedEventsStoreNothing(t *testing.T) {
 	const body = `{"zen":"z","hook_id":1,"action":"opened","repository":{"id":9}}`

@@ -31,7 +31,10 @@ go_binary(
 
 go_test(
     name = "discord-bridge_test",
-    srcs = ["backfill_test.go"],
+    srcs = [
+        "backfill_test.go",
+        "main_test.go",
+    ],
     embed = [":discord-bridge_lib"],
     deps = ["//projects/factory/discord"],
 )

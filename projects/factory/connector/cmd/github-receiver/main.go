@@ -338,6 +338,10 @@ func mounted(dir, key string) []byte {
 	return v
 }
 
+func newServer(handler http.Handler) *http.Server {
+	return &http.Server{Addr: ":8080", Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
+}
+
 func main() {
 	secret := mounted("/etc/factory-github-webhook", "webhook-secret")
 	repos := map[int64]bool{}
@@ -351,6 +355,6 @@ func main() {
 	// Saves serialize on one advisory lock, so a few connections serve a
 	// burst. The factory_webhook role allows 18: 3 for each of up to 6 pods.
 	db.SetMaxOpenConns(3)
-	server := http.Server{Addr: ":8080", Handler: receiver(secret, repos, store(db)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
+	server := newServer(receiver(secret, repos, store(db)))
 	log.Fatal(server.ListenAndServe())
 }
