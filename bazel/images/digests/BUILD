@@ -30,6 +30,7 @@ oci_digest_manifest(
         "//projects/factory/reviewer/harness:image.info": "//projects/factory/reviewer/harness:image.push",
         "//projects/factory/reviewer/image:image.info": "//projects/factory/reviewer/image:image.push",
         "//projects/factory/run/image:image.info": "//projects/factory/run/image:image.push",
+        "//projects/factory/v2/artifacts/image:image.info": "//projects/factory/v2/artifacts/image:image.push",
         "//projects/factory/v2/seeds/claude:image.info": "//projects/factory/v2/seeds/claude:image.push",
         "//projects/factory/v2/seeds/codex:image.info": "//projects/factory/v2/seeds/codex:image.push",
         "//projects/factory/v2/temporal-server/image:image.info": "//projects/factory/v2/temporal-server/image:image.push",

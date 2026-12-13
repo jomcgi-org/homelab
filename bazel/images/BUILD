@@ -46,6 +46,7 @@ multirun(
         "//projects/factory/reviewer/harness:image.push",
         "//projects/factory/reviewer/image:image.push",
         "//projects/factory/run/image:image.push",
+        "//projects/factory/v2/artifacts/image:image.push",
         "//projects/factory/v2/seeds/claude:image.push",
         "//projects/factory/v2/seeds/codex:image.push",
         "//projects/factory/v2/temporal-server/image:image.push",
