@@ -1,0 +1,61 @@
+{{- if .Values.grimoire.libraryRouteEnabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grimoire-corpus
+  namespace: {{ .Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  hostnames:
+    - {{ .Values.grimoire.hostname | quote }}
+  rules:
+    # Only the library's prefix reaches the service. The campaign app holds
+    # the rest of the host, its /api/grimoire paths included, so the views
+    # and the read API must serve under this prefix before the switch is on.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /library
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: grimoire-corpus
+          namespace: grimoire
+          port: 8080
+          weight: 1
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-grimoire-corpus
+  namespace: grimoire
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ $.Release.Namespace }}
+  to:
+    - group: ""
+      kind: Service
+      name: grimoire-corpus
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: grimoire-corpus
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: grimoire-corpus
+  {{- include "edge.operatorAuthorization" (dict "Values" .Values) | nindent 2 }}
+  oidc:
+    {{- $oidc := include "edge.oidc" . | fromYaml }}
+    {{- $_ := set $oidc "redirectURL" (printf "https://%s/library/oauth2/callback" .Values.grimoire.hostname) }}
+    {{- $_ := set $oidc "logoutPath" "/library/oauth2/logout" }}
+    {{- toYaml $oidc | nindent 4 }}
+{{- end }}

@@ -75,7 +75,7 @@ routeNamespaces:
   - trips
   - factory-landing
   # Grimoire (projects/grimoire). Its friends lane is routed from edge
-  # (templates/grimoire-route.yaml); the corpus chart's route attaches here.
+  # (templates/grimoire-route.yaml).
   - grimoire
 
 # Host of the permanent route that keeps the OIDC filter on the listener
@@ -183,6 +183,7 @@ githubHooks:
 # of Authentik (projects/home-cluster/platform/authentik/chart/factory-blueprints/grimoire/).
 # Turning enabled off removes the routes; the data stays.
 grimoire:
+  libraryRouteEnabled: false
   enabled: true
   # The app answers at the root of this host (Joe, 2026-12-06, HOME-1841).
   # The public library takes /library here later.

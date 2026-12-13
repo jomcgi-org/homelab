@@ -6,17 +6,6 @@ image:
 # its Service, its network policy and its two 1Password items.
 enabled: false
 
-# The second switch. True also renders the route for the edge Gateway. It
-# needs enabled, and the chart refuses to render the route alone. The edge
-# must also admit the route (projects/grimoire/corpus/deploy/application.yaml).
-#
-# The campaign app holds the root of the host (edge chart grimoire-route.yaml),
-# so the library answers only under pathPrefix (Joe, 2026-12-06, HOME-1841).
-route:
-  enabled: false
-  hostname: grimoire.jomcgi.dev
-  pathPrefix: /library
-
 # The pod runs as this ServiceAccount of projects/grimoire/data/resources.
 # The database and Garage admit that identity and no other API pod.
 serviceAccount: grimoire-api

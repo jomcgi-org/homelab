@@ -30,5 +30,8 @@ filegroup(
 
 exports_files(
     ["application.yaml"],
-    visibility = ["//projects/grimoire/corpus/chart:__pkg__"],
+    visibility = [
+        "//projects/grimoire/corpus/chart:__pkg__",
+        "//projects/home-cluster/platform/edge/chart:__pkg__",
+    ],
 )
