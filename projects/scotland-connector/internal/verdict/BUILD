@@ -9,6 +9,15 @@ go_library(
 
 go_test(
     name = "verdict_test",
-    srcs = ["verdict_test.go"],
+    srcs = [
+        "synthesis_test.go",
+        "verdict_test.go",
+    ],
     embed = [":verdict"],
+    deps = [
+        "//projects/scotland-connector/internal/connector",
+        "//projects/scotland-connector/internal/fixture",
+        "//projects/scotland-connector/internal/stars",
+        "//projects/scotland-connector/internal/walks",
+    ],
 )
