@@ -48,6 +48,8 @@ type Config struct {
 	TaskPinOwnerURL string `json:"taskPinOwnerUrl"`
 	// ReviewTaskPinOwnerURL is the reviewer's private origin for pin reads.
 	ReviewTaskPinOwnerURL string `json:"reviewTaskPinOwnerUrl"`
+	// V2Grants configures optional factory_v2 durable grant enforcement (FACT-12).
+	V2Grants V2Grants `json:"v2Grants,omitempty"`
 
 	Codex       Codex       `json:"codex"`
 	Claude      Claude      `json:"claude"`
@@ -110,6 +112,13 @@ type Claude struct {
 	MaxRequestBytes        int64               `json:"maxRequestBytes"`
 	MaxConcurrentRequests  int                 `json:"maxConcurrentRequests"`
 	StreamIdleTimeout      Duration            `json:"streamIdleTimeout"`
+}
+
+// V2Grants configures optional factory_v2 durable grant lookup and FACT-12
+// call reservation/settlement via factory_broker_accounting.
+type V2Grants struct {
+	DatabaseURL           string `json:"databaseUrl,omitempty"`
+	DefaultEstimateMicros int64  `json:"defaultEstimateMicros,omitempty"`
 }
 
 type ActorJWT struct {
@@ -318,6 +327,7 @@ func Load(path string, getenv func(string) string) (Config, error) {
 		"GITHUB_APP_ID":             &cfg.GitHub.AppID,
 		"GITHUB_INSTALLATION_ID":    &cfg.GitHub.InstallationID,
 		"GITHUB_PRIVATE_KEY_FILE":   &cfg.GitHub.PrivateKeyFile,
+		"FACTORY_V2_DB_URL":         &cfg.V2Grants.DatabaseURL,
 	} {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
 			*target = v
@@ -413,6 +423,9 @@ func (c Config) Validate() error {
 	}
 	if c.Codex.MaxRequestBytes <= 0 || c.Codex.MaxConcurrentRequests <= 0 {
 		errs = append(errs, errors.New("codex.maxRequestBytes and codex.maxConcurrentRequests must be positive"))
+	}
+	if c.V2Grants.DefaultEstimateMicros < 0 {
+		errs = append(errs, errors.New("v2Grants.defaultEstimateMicros must be non-negative"))
 	}
 	if c.Claude.Enabled {
 		if c.Claude.TokenFile == "" {

@@ -47,6 +47,7 @@ type Claude struct {
 	Quota                  *quota.Store
 	Verifier               Verifier
 	TokenUsage             TokenRecorder
+	V2Grants               V2GrantEnforcer
 	APIKeyMode             bool
 	TokenFile              string
 	ModelAllowlist         map[string][]string
@@ -153,7 +154,24 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	if !strings.HasPrefix(r.UserAgent(), "claude-cli/") || r.Header.Get("X-App") != "cli" {
 		return writeError(w, http.StatusForbidden, ErrClaudeClientRequired, "client_denied", nil)
 	}
-	allowed := c.allowedModels(*id)
+	v2Active := c.V2Grants != nil && id.SessionID() == ""
+	var allowed []string
+	if v2Active {
+		if strings.TrimSpace(id.ActorUID) == "" {
+			return writeError(w, http.StatusForbidden, ErrV2GrantDenied, "missing_actor_uid", nil)
+		}
+		v2Grant, found, err := c.V2Grants.LookupGrant(r.Context(), *id)
+		if err != nil {
+			w.Header().Set("Retry-After", "5")
+			return writeError(w, http.StatusServiceUnavailable, ErrV2GrantUnavailable, "v2_grant_unavailable", nil)
+		}
+		if !found {
+			return writeError(w, http.StatusForbidden, ErrV2GrantDenied, "grant_not_found", nil)
+		}
+		allowed = v2Grant.ModelAllowlist
+	} else {
+		allowed = c.allowedModels(*id)
+	}
 	if len(allowed) == 0 {
 		return writeError(w, http.StatusForbidden, ErrClaudeModelDenied, "model_denied", nil)
 	}
@@ -219,6 +237,23 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("gen_ai.request.model", model))
 	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 
+	// FACT-12: atomically reserve concurrency and estimated spend BEFORE
+	// reading provider credentials or dialing Anthropic.
+	var v2Guard *v2CallGuard
+	if v2Active {
+		est := int64(0)
+		if r.URL.Path == "/anthropic/v1/messages" {
+			est = c.V2Grants.EstimateMicros("claude", model, int64(len(body)))
+		}
+		var failure outcome
+		var ok bool
+		v2Guard, failure, ok = newV2CallGuard(r.Context(), w, c.V2Grants, c.Logger, *id, "claude", model, est)
+		if !ok {
+			return failure
+		}
+		defer func() { v2Guard.settle(r.Context()) }()
+	}
+
 	token, err := os.ReadFile(c.TokenFile)
 	credential := strings.TrimSpace(string(token))
 	if err != nil || credential == "" || strings.ContainsAny(credential, " \t\r\n") {
@@ -227,6 +262,22 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	var observer *tokenObserver
 	if r.URL.Path == "/anthropic/v1/messages" {
 		observer = c.observeTokens(r.Context(), *id, model)
+		if v2Guard != nil {
+			if observer == nil {
+				observer = &tokenObserver{claude: true, claudeModel: model, traceOnly: true}
+			}
+			prevOnUsage := observer.onUsage
+			observer.onUsage = func(u TokenUsage) {
+				uCopy := u
+				v2Guard.observedUsage = &uCopy
+				if prevOnUsage != nil {
+					prevOnUsage(u)
+				}
+			}
+		}
+	}
+	if v2Guard != nil {
+		v2Guard.dispatched = true
 	}
 	resp, err := c.forward(r, body, credential)
 	if err != nil {
@@ -239,9 +290,15 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	if resp.StatusCode == http.StatusUnauthorized {
 		// A setup-token has no broker refresh flow. Never retry or expose the
 		// upstream error body; the operator replaces the 1Password token.
+		if v2Guard != nil {
+			v2Guard.cleanZero = true
+		}
 		return writeError(w, http.StatusUnauthorized, ErrClaudeLoginRequired, "login_required", nil)
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusTooManyRequests {
+		if v2Guard != nil {
+			v2Guard.cleanZero = true
+		}
 		status := resp.StatusCode
 		if status < 400 {
 			status = http.StatusBadGateway
@@ -258,7 +315,13 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		observer = nil
+		if v2Guard != nil {
+			v2Guard.cleanZero = true
+		}
 	} else if r.URL.Path == "/anthropic/v1/messages/count_tokens" {
+		if v2Guard != nil {
+			v2Guard.cleanZero = true
+		}
 		if span := trace.SpanFromContext(r.Context()); span.IsRecording() {
 			observer = &tokenObserver{claude: true, claudeSpan: span, claudeModel: model, traceOnly: true}
 		}

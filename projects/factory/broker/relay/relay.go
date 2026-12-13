@@ -74,6 +74,7 @@ type Relay struct {
 	Verifier   Verifier
 	Tokens     TokenSource
 	TokenUsage TokenRecorder
+	V2Grants   V2GrantEnforcer
 	// Upstream is the Codex backend prefix, such as
 	// https://chatgpt.com/backend-api/codex.
 	Upstream        string
@@ -310,10 +311,12 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	// Presence only, never the value: shows whether the backend can keep
 	// this call on the thread's cache shard.
 	span.SetAttributes(attribute.Bool("codex.request.session_id_header", r.Header.Get("Session-Id") != "" || r.Header.Get("Session_id") != ""))
+	v2Active := rl.V2Grants != nil && identity.SessionID() == ""
 	restrictModels := len(rl.AllowedModels) > 0
-	if rt.method == http.MethodPost && (restrictModels || span.IsRecording()) {
+	var requestModel string
+	if rt.method == http.MethodPost && (restrictModels || v2Active || span.IsRecording()) {
 		decoded, err := modelBody(body, strings.Join(r.Header.Values("Content-Encoding"), ","), rl.maxRequestBytes())
-		if restrictModels && (errors.Is(err, errDecodedTooLarge) || errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded)) {
+		if (restrictModels || v2Active) && (errors.Is(err, errDecodedTooLarge) || errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.Is(err, zstd.ErrDecoderSizeExceeded)) {
 			return writeError(w, http.StatusRequestEntityTooLarge, ErrRequestTooLarge, "bad_request", nil)
 		}
 		var fields map[string]json.RawMessage
@@ -323,6 +326,10 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 		if restrictModels && !allowed {
 			return writeError(w, http.StatusBadRequest, "model_not_allowed", "model_not_allowed", nil)
 		}
+		if v2Active && !valid {
+			return writeError(w, http.StatusBadRequest, "bad_request", "bad_request", nil)
+		}
+		requestModel = model
 		span.SetAttributes(attribute.String("gen_ai.request.model", rl.traceModel(valid, allowed, model)))
 	}
 	if rt.suffix == "responses" {
@@ -343,6 +350,34 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	// on that, since an expired deadline would cancel r.Context().
 	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 
+	// FACT-12: enforce durable v2 grant lookup and atomic call reservation
+	// BEFORE acquiring provider credentials or dialing upstream.
+	var v2Guard *v2CallGuard
+	if v2Active {
+		if rt.method == http.MethodPost {
+			est := rl.V2Grants.EstimateMicros("codex", requestModel, int64(len(body)))
+			var failure outcome
+			var ok bool
+			v2Guard, failure, ok = newV2CallGuard(r.Context(), w, rl.V2Grants, rl.Logger, identity, "codex", requestModel, est)
+			if !ok {
+				return failure
+			}
+			defer func() { v2Guard.settle(r.Context()) }()
+		} else {
+			if strings.TrimSpace(identity.ActorUID) == "" {
+				return writeError(w, http.StatusForbidden, ErrV2GrantDenied, "missing_actor_uid", nil)
+			}
+			_, found, err := rl.V2Grants.LookupGrant(r.Context(), identity)
+			if err != nil {
+				w.Header().Set("Retry-After", "5")
+				return writeError(w, http.StatusServiceUnavailable, ErrV2GrantUnavailable, "v2_grant_unavailable", nil)
+			}
+			if !found {
+				return writeError(w, http.StatusForbidden, ErrV2GrantDenied, "grant_not_found", nil)
+			}
+		}
+	}
+
 	tok, failure, ok := rl.token(w, r.Context())
 	if !ok {
 		return failure
@@ -350,6 +385,22 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	var observer *tokenObserver
 	if rt.suffix == "responses" || rt.suffix == "responses/compact" {
 		observer = rl.observeTokens(r.Context(), identity)
+		if v2Guard != nil {
+			if observer == nil {
+				observer = &tokenObserver{traceOnly: true}
+			}
+			prevOnUsage := observer.onUsage
+			observer.onUsage = func(u TokenUsage) {
+				uCopy := u
+				v2Guard.observedUsage = &uCopy
+				if prevOnUsage != nil {
+					prevOnUsage(u)
+				}
+			}
+		}
+	}
+	if v2Guard != nil {
+		v2Guard.dispatched = true
 	}
 	resp, err := rl.forward(r.Context(), r, rt, body, tok)
 	if err != nil {
@@ -366,8 +417,14 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 		retry, err := rl.Tokens.RefreshRejected(r.Context(), tok.AccessToken)
 		switch {
 		case errors.Is(err, grant.ErrLoginRequired):
+			if v2Guard != nil {
+				v2Guard.cleanZero = true
+			}
 			return writeError(w, http.StatusUnauthorized, ErrLoginRequired, "login_required", nil)
 		case err != nil:
+			if v2Guard != nil {
+				v2Guard.cleanZero = true
+			}
 			w.Header().Set("Retry-After", "60")
 			return writeError(w, http.StatusServiceUnavailable, ErrGrantUnavailable, "grant_unavailable", nil)
 		}
@@ -381,6 +438,9 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			drain(resp)
 			if err := r.Context().Err(); err != nil {
 				return rl.upstreamFailure(w, r, err)
+			}
+			if v2Guard != nil {
+				v2Guard.cleanZero = true
 			}
 			span := trace.SpanFromContext(r.Context())
 			span.AddEvent("upstream refreshed token rejected")
@@ -405,6 +465,9 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			return rl.upstreamFailure(w, r, r.Context().Err())
 		}
 		if isUsageLimit(obs, errBody) {
+			if v2Guard != nil {
+				v2Guard.cleanZero = true
+			}
 			return writeQuota(w, latestReset(obs))
 		}
 		if err != nil {
@@ -414,6 +477,9 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		observer = nil
+		if v2Guard != nil {
+			v2Guard.cleanZero = true
+		}
 	}
 	return rl.stream(w, resp, observer)
 }

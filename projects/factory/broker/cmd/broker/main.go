@@ -30,6 +30,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/broker/relay"
 	"github.com/jomcgi/homelab/projects/factory/broker/toolmetrics"
 	"github.com/jomcgi/homelab/projects/factory/broker/usage"
+	"github.com/jomcgi/homelab/projects/factory/broker/v2grants"
 	"github.com/jomcgi/homelab/projects/factory/connector/provenance"
 	"github.com/jomcgi/homelab/projects/factory/mandoline/telemetry"
 	"github.com/jomcgi/homelab/projects/factory/taskpin"
@@ -129,6 +130,24 @@ func run(logger *slog.Logger) error {
 			if d.claude != nil {
 				d.claude.TokenUsage = d.runStore
 			}
+		}
+		if dsn := cfg.V2Grants.DatabaseURL; dsn != "" {
+			v2DB, err := sql.Open("postgres", dsn)
+			if err != nil {
+				return errors.New("open v2 grants database")
+			}
+			defer v2DB.Close()
+			v2DB.SetMaxOpenConns(8)
+			v2DB.SetMaxIdleConns(2)
+			v2Store := &v2grants.Store{
+				DB:                    v2DB,
+				DefaultEstimateMicros: cfg.V2Grants.DefaultEstimateMicros,
+			}
+			d.relay.V2Grants = v2Store
+			if d.claude != nil {
+				d.claude.V2Grants = v2Store
+			}
+			d.taskPin = v2grants.TaskPinHandler(d.verifier, v2Store, d.taskPin)
 		}
 		go d.adminVerifier.Run(ctx)
 		go d.verifier.Run(ctx)
