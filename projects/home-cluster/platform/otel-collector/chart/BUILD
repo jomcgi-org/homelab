@@ -52,9 +52,39 @@ py_test(
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "FACTORY_CHART": "$(rootpath //projects/factory/chart:collector_test_chart)",
+        "FACTORY_CHART_FIXTURE": "1",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
         "OTELCOL_BIN": "$(rootpath @multitool//tools/otelcol-contrib)",
     },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+# Exercises the worker-log boundary against the real factory :chart.package
+# archive. Tagged manual so PR affected-targets queries stay decoupled from
+# factory image builds; executed in merge-queue and pre-publish main CI.
+py_test(
+    name = "release_collector_optin_test",
+    srcs = ["collector_optin_test.py"],
+    args = ["$(rootpath collector_optin_test.py)"],
+    data = [
+        "Chart.yaml",
+        "values.yaml",
+        "values-factory.yaml",
+        "//projects/factory/chart:collector_release_chart",
+        "//projects/factory/deploy:deploy_values",
+        "@multitool//tools/helm",
+        "@multitool//tools/otelcol-contrib",
+    ] + glob(["templates/**/*"]),
+    env = {
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "FACTORY_CHART": "$(rootpath //projects/factory/chart:collector_release_chart)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "OTELCOL_BIN": "$(rootpath @multitool//tools/otelcol-contrib)",
+    },
+    tags = ["manual"],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

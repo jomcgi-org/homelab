@@ -218,7 +218,11 @@ sh_test(
 sh_test(
     name = "verify_published_images_test",
     srcs = ["verify-published-images_test.sh"],
-    data = [":verify-published-images.sh"],
+    args = ["$(rootpath @multitool//tools/yq)"],
+    data = [
+        ":verify-published-images.sh",
+        "@multitool//tools/yq",
+    ],
 )
 
 # keep: Gazelle's bzl extension mis-resolves @rules_shell//shell:sh_test.bzl
