@@ -18,6 +18,9 @@ metadata:
     {{- include "factory.keep" . | nindent 4 }}
 spec:
   schedule: "17 * * * *"
+  {{- if .Values.paused }}
+  suspend: true
+  {{- end }}
   startingDeadlineSeconds: 3600
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 0

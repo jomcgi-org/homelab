@@ -28,6 +28,9 @@ metadata:
   namespace: {{ $.Values.itsaplan.namespace }}
 spec:
   schedule: {{ index $cfg $mode | quote }}
+  {{- if $.Values.paused }}
+  suspend: true
+  {{- end }}
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:

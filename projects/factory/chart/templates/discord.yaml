@@ -88,7 +88,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: {{ $a.concurrency }}
+  replicas: {{ ternary 0 $a.concurrency (not (empty .Values.paused)) }}
   workerImage: {{ .Values.workers.image | quote }}
   sandboxClasses:
     - name: gvisor
@@ -343,7 +343,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
     app.kubernetes.io/name: factory-discord-bridge
 spec:
-  replicas: 1
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
   # One gateway connection at a time: the old pod closes its gateway on
   # SIGTERM and drains its turns before the new pod connects. The new pod's
   # catch-up answers the tags sent in between.

@@ -86,6 +86,8 @@ def _helm_args(
         "kagent",
         "-f",
         str(_DEPLOY),
+        "--set",
+        "paused=false",
         # The Discord bot is chart_test.py's; these renders leave it out.
         "--set",
         "discord.agent.enabled=false",
@@ -571,7 +573,7 @@ def test_tokens_and_config_paths_match_the_pod() -> None:
     assert config["metricsAddr"] == ":9090"
     assert config["appId"] == 5758326
     assert config["checkName"] == "factory review"
-    assert config["concurrency"] == 20
+    assert config["concurrency"] == 12
     assert config["bindings"] == [
         {
             "name": "homelab",
@@ -912,7 +914,7 @@ def test_review_binding_gets_isolated_agent_and_egress_credentials() -> None:
         "GIT_CONFIG_VALUE_0"
     ] == "Authorization: Basic factory-placeholder"
     worker = _in(docs, "WorkerPool", _REVIEW_NS, "homelab-reviewer")["spec"]
-    assert worker["replicas"] == 22
+    assert worker["replicas"] == 14
     assert worker["sandboxClasses"] == [
         {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
     ]

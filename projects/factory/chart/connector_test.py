@@ -67,6 +67,8 @@ def _helm_args(chart: Path, args: list[str]) -> list[str]:
         "kagent",
         "--values",
         str(_DEPLOY_VALUES),
+        "--set",
+        "paused=false",
         *args,
     ]
     return argv
@@ -609,7 +611,7 @@ def test_itsaplan_keys_come_from_the_bootstrap_secrets() -> None:
         {
             "key": "task-agent",
             "apiKeyFile": "/var/run/secrets/factory-itsaplan/task-agent",
-            "concurrency": 60,
+            "concurrency": 30,
         },
         # Retired (HOME-898): claims nothing, keeps its key for held runs.
         {

@@ -1930,6 +1930,10 @@
         "workersAiPrompt": { "type": "string", "minLength": 1 },
         "browserPrompt": { "type": "string", "minLength": 1 }
       }
+    },
+    "paused": {
+      "description": "Scale all factory and Discord worker pools, connector, discord-bridge, and factory CronJobs to zero/suspended while keeping author-waiver PR checks alive.",
+      "type": "boolean"
     }
   }
 }

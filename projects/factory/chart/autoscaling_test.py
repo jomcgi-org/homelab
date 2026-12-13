@@ -33,6 +33,7 @@ def _without_autoscaling() -> Path:
     deploy values enable. The one test of the deploy values themselves renders
     them as they are."""
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
+    values.pop("paused", None)
     # Scale-to-zero scenarios use the chart's single control arm.
     binding = values["connector"]["bindings"]["homelab"]
     binding.pop("arms", None)
@@ -61,6 +62,8 @@ def _render(
         "--values",
         str(_BASE_VALUES if defaults else _DEPLOY_VALUES),
     ]
+    if not defaults and not any(s.startswith("paused=") for s in sets or []):
+        argv += ["--set", "paused=false"]
     for s in sets or []:
         argv += ["--set", s]
     return render_chart(argv)
@@ -419,7 +422,7 @@ def test_deploy_values_keep_a_coder_ready_for_arm_sends():
     assert set(hpas) == {_CODER[1], _REVIEW[1]}
     hpa = hpas[_CODER[1]]
     assert hpa["spec"]["minReplicas"] == 1
-    assert hpa["spec"]["maxReplicas"] == 62
+    assert hpa["spec"]["maxReplicas"] == 32
     assert _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"] == 16
     assert _reaper_pools(docs) == (
         f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
@@ -433,15 +436,15 @@ def test_deploy_values_keep_a_coder_ready_for_arm_sends():
 
 
 def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
-    # The reviewer pool holds its concurrency (20) at least and never more than
-    # its 22 workers. Only it is "unbound": the connector
+    # The reviewer pool holds its concurrency (12) at least and never more than
+    # its 14 workers. Only it is "unbound": the connector
     # publishes the coder pool's pending series, and a second 0 from the reaper
     # would hide a failed connector read.
     docs = _render(defaults=False)
     hpa = _one(docs, "HorizontalPodAutoscaler", *_REVIEW)["spec"]
     pool = _one(docs, "WorkerPool", *_REVIEW)
-    assert hpa["minReplicas"] == 20
-    assert hpa["maxReplicas"] == 22 == pool["spec"]["replicas"]
+    assert hpa["minReplicas"] == 12
+    assert hpa["maxReplicas"] == 14 == pool["spec"]["replicas"]
     assert _reaper_unbound(docs) == f"{_REVIEW[0]}/{_REVIEW[1]}"
     # The reaper may patch pods (the deletion cost) in the review namespace.
     assert _reaper_verbs(docs, _REVIEW[0]) == [
@@ -491,6 +494,8 @@ def _render_with_trial(sets: list[str]) -> subprocess.CompletedProcess:
         str(_DEPLOY_VALUES),
         "--values",
         str(_CHART / "files" / "coder-trial-values.yaml"),
+        "--set",
+        "paused=false",
     ]
     for s in sets:
         argv += ["--set", s]
@@ -601,6 +606,8 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
         "kagent",
         "-f",
         str(_DEPLOY_VALUES),
+        "--set",
+        "paused=false",
     ]
     original = original_pool_yaml(command)
     assert ("Harness", "codex") in original
@@ -699,5 +706,55 @@ def test_active_pool_cannot_drain_itself(tmp_path):
                 str(_DEPLOY_VALUES),
                 "-f",
                 str(overlay),
+                "--set",
+                "paused=false",
             ]
         )
+
+
+def test_paused_deploy_values_scale_all_workers_and_loops_to_zero():
+    docs = render_chart(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "factory",
+            str(_CHART),
+            "--namespace",
+            "kagent",
+            "--values",
+            str(_DEPLOY_VALUES),
+        ]
+    )
+    pools = [d for d in docs if d.get("kind") == "WorkerPool"]
+    assert len(pools) >= 12
+    assert all(p["spec"]["replicas"] == 0 for p in pools)
+    for pool in (_CODER, _REVIEW):
+        hpa = _one(docs, "HorizontalPodAutoscaler", *pool)["spec"]
+        assert hpa["minReplicas"] == 0
+        assert hpa["maxReplicas"] == 1
+        assert hpa["behavior"]["scaleDown"]["stabilizationWindowSeconds"] == 0
+    assert _reaper_pools(docs) == (
+        f"{_CODER[0]}/{_CODER[1]}=0,{_REVIEW[0]}/{_REVIEW[1]}=0"
+    )
+    assert _reaper_unbound(docs) == (
+        f"{_CODER[0]}/{_CODER[1]},{_REVIEW[0]}/{_REVIEW[1]}"
+    )
+    assert (
+        _one(docs, "Deployment", "factory", "factory-connector")["spec"]["replicas"]
+        == 0
+    )
+    assert (
+        _one(docs, "Deployment", "factory-discord", "discord-bridge")["spec"][
+            "replicas"
+        ]
+        == 0
+    )
+    assert (
+        _one(docs, "Deployment", "factory", "factory-reviewer")["spec"]["replicas"] == 1
+    )
+    rev_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory", "factory-reviewer")["data"]["config.yaml"]
+    )
+    assert rev_cfg["paused"] is True
+    cronjobs = [d for d in docs if d.get("kind") == "CronJob"]
+    assert cronjobs and all(cj["spec"].get("suspend") is True for cj in cronjobs)

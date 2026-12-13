@@ -11,6 +11,9 @@ serves (projects/home-cluster/platform/prometheus-adapter).
 {{- define "factory.workerAutoscaling" -}}
 {{- $a := .agent -}}
 {{- $as := $a.autoscaling | default dict -}}
+{{- if and (eq (toString $as.enabled) "true") .root.Values.paused -}}
+{{- dict "enabled" true "spare" 0 "minReplicas" 0 "maxReplicas" 1 "stabilizationSeconds" 0 "periodSeconds" 15 "scaleDownPods" 64 | toJson -}}
+{{- else -}}
 {{- $spare := 2 -}}
 {{- if hasKey $as "spare" }}{{ $spare = int $as.spare }}{{ end -}}
 {{- $min := 0 -}}
@@ -40,6 +43,7 @@ serves (projects/home-cluster/platform/prometheus-adapter).
 {{- end -}}
 {{- dict "enabled" (ternary true false (eq (toString $as.enabled) "true")) "spare" $spare "minReplicas" $min "maxReplicas" $max "stabilizationSeconds" $stabilization "periodSeconds" $period | toJson -}}
 {{- end -}}
+{{- end -}}
 
 {{/*
 The HorizontalPodAutoscaler of one WorkerPool, or nothing. It emits a leading
@@ -49,7 +53,7 @@ off pool renders byte for byte as before.
 {{- define "factory.workerPoolAutoscaler" -}}
 {{- $s := include "factory.workerAutoscaling" (dict "agent" .agent "key" .key "root" .root) | fromJson -}}
 {{- /* A non-control arm stores its sends under the Agent homelab-codex-<arm>, so the capacity row, the pending series and the send wait name a pool the HPA does not scale. At zero, such a send has no wake signal and no hold. */ -}}
-{{- if and $s.enabled (eq (int $s.minReplicas) 0) .binding -}}
+{{- if and $s.enabled (eq (int $s.minReplicas) 0) .binding (not .root.Values.paused) -}}
 {{- $binding := .binding -}}
 {{- $pool := .pool -}}
 {{- range $arm := (index (.root.Values.connector.bindings | default dict) .binding | default dict).arms -}}
@@ -256,7 +260,7 @@ spec:
       stabilizationWindowSeconds: {{ $s.stabilizationSeconds }}
       policies:
         - type: Pods
-          value: 1
+          value: {{ $s.scaleDownPods | default 1 }}
           periodSeconds: {{ $s.periodSeconds }}
 {{- end -}}
 {{- end -}}
@@ -273,7 +277,7 @@ reaper also publishes its pending demand, at 0.
 {{- range $r := .Values.repositories -}}
 {{- $coder := include "factory.workerAutoscaling" (dict "agent" (index $.Values.agents $r.agent) "key" $r.agent "root" $) | fromJson -}}
 {{- if $coder.enabled -}}
-{{- $out = append $out (dict "namespace" $r.namespace "name" (include "factory.bindingAgentName" $r) "spare" $coder.spare "unbound" false) -}}
+{{- $out = append $out (dict "namespace" $r.namespace "name" (include "factory.bindingAgentName" $r) "spare" $coder.spare "unbound" (ternary true false (not (empty $.Values.paused)))) -}}
 {{- range $pool := $r.drainPools -}}
 {{- $out = append $out (dict "namespace" $r.namespace "name" $pool "spare" $coder.spare "unbound" true) -}}
 {{- end -}}

@@ -92,7 +92,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: {{ $v.worker.replicas | default 1 | int }}
+  replicas: {{ ternary 0 ($v.worker.replicas | default 1 | int) (not (empty $.Values.paused)) }}
   workerImage: {{ $.Values.workers.image | quote }}
   sandboxClasses:
     - name: gvisor

@@ -68,6 +68,8 @@ def _helm(*sets: str, planner: bool = True, schedules: bool = True) -> list[dict
         "kagent",
         "-f",
         str(_DEPLOY),
+        "--set",
+        "paused=false",
         # Start from the chart's default Codex fixture and turn Claude on where
         # needed.
         "--set",
