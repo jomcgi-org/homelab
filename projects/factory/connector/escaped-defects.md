@@ -144,3 +144,17 @@ none of the four: agent finding recall 0/4, check conclusion recall 0/4.
 
 The TLA+ model of this flow is in
 [`specs/escaped_defects`](specs/escaped_defects/README.md).
+
+## Warnings image timestamp replay
+
+PR #8973 also introduced a warnings-producer mtree entry without a timestamp.
+On head `1850a8ee` against base `fc9de937`, the factory review succeeded
+with “No blocking findings”. Its sole resolved finding concerned the chart's
+network policy blocking regional feed requests. The review identified no
+mtime or image digest defect. [Original check, run 142658079885](https://github.com/jomcgi-org/homelab/pull/8973/checks?check_run_id=142658079885)
+
+For this timestamp case, the historical adjudication has a null matched ID,
+an empty blocking ID list and a successful conclusion. Scoring that record
+alone gives agent finding recall 0/1 and check conclusion recall 0/1.
+The subsequent fix pinned the archive timestamp. It contributes no revert
+to the change failure rate. [Timestamp fix](https://github.com/jomcgi-org/homelab/commit/3d84f3f078406eb3237ef18746ba55927ea8de22)

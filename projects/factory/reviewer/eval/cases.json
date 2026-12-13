@@ -55,5 +55,14 @@
     "answer": "The warnings producer pod lacks the factory.jomcgi.dev/garage-client label that Garage's ingress policy requires on port 3900, so every snapshot upload fails and nothing is published (projects/scotland-connector/chart/templates/warnings-producer.yaml).",
     "escape": "8973-home-1089",
     "fix": "715ef2848eac70b3538660f888ce532deed06375"
+  },
+  {
+    "pr": 8973,
+    "split": "scored",
+    "base": "fc9de9374099b796c018e88d7c135f9ba036c034",
+    "head": "1850a8ee4f23cee61908025f2a08ffa5bc696f7d",
+    "answer": "The warnings-producer mtree entry in projects/scotland-connector/image/BUILD omits time, so bsdtar inherits the binary's mtime and identical binaries with different executor timestamps produce different layer digests.",
+    "escape": "8973-home-1518",
+    "fix": "3d84f3f078406eb3237ef18746ba55927ea8de22"
   }
 ]
