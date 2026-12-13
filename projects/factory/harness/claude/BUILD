@@ -24,6 +24,7 @@ oci_image(
         # The read-only factory wrapper at /usr/local/bin/mandoline.
         "//projects/factory/mandoline/wrapper/cmd/mandoline:ro_intsec_layer",
     ],
+    visibility = ["//projects/factory/v2/seeds/claude:__pkg__"],
 )
 
 expand_template(

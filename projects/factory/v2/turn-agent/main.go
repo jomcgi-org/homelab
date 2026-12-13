@@ -1,0 +1,505 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config holds the runtime configuration for turn-agent.
+type Config struct {
+	Mode              string
+	ArtifactsURL      string
+	WorkspaceDir      string
+	WorkDir           string
+	MaxLifetimeSec    int
+	HealthzAddr       string
+	SeedConfigs       []string
+	CheckpointPath    string
+	SpecEnvironPath   string
+	ProcRoot          string
+	HeartbeatInterval time.Duration
+}
+
+func loadConfigFromEnvAndFlags(args []string) (Config, error) {
+	fs := flag.NewFlagSet("turn-agent", flag.ContinueOnError)
+	cfg := Config{
+		Mode:              envOr("TURN_AGENT_MODE", "direct"),
+		ArtifactsURL:      os.Getenv("FACTORY_ARTIFACTS_URL"),
+		WorkspaceDir:      envOr("TURN_AGENT_WORKSPACE", "/workspace"),
+		WorkDir:           envOr("TURN_AGENT_WORK", "/work"),
+		HealthzAddr:       envOr("TURN_AGENT_HEALTHZ_ADDR", defaultHealthzAddr),
+		CheckpointPath:    envOr("TURN_AGENT_CHECKPOINT_PATH", defaultCheckpointPath),
+		SpecEnvironPath:   envOr("TURN_AGENT_SPEC_ENVIRON_PATH", defaultSpecEnvironPath),
+		ProcRoot:          envOr("TURN_AGENT_PROC_ROOT", defaultProcRoot),
+		HeartbeatInterval: 15 * time.Second,
+	}
+	if v := strings.TrimSpace(os.Getenv("TURN_AGENT_MAX_LIFETIME_SEC")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.MaxLifetimeSec = n
+		}
+	}
+	seedCfgRaw := os.Getenv("TURN_AGENT_SEED_CONFIG")
+
+	fs.StringVar(&cfg.Mode, "mode", cfg.Mode, "execution mode: seed or direct")
+	fs.StringVar(&cfg.ArtifactsURL, "artifacts-url", cfg.ArtifactsURL, "factory-artifacts base URL (from FACTORY_ARTIFACTS_URL)")
+	fs.StringVar(&cfg.WorkspaceDir, "workspace", cfg.WorkspaceDir, "workspace directory")
+	fs.StringVar(&cfg.WorkDir, "work", cfg.WorkDir, "ephemeral work directory")
+	fs.IntVar(&cfg.MaxLifetimeSec, "max-lifetime-sec", cfg.MaxLifetimeSec, "actor max lifetime in seconds")
+	fs.StringVar(&cfg.HealthzAddr, "healthz-addr", cfg.HealthzAddr, "healthz listen address (default :80)")
+	fs.StringVar(&seedCfgRaw, "seed-config", seedCfgRaw, "comma-separated static seed config paths to verify in seed mode")
+	fs.StringVar(&cfg.CheckpointPath, "checkpoint-path", cfg.CheckpointPath, "gVisor checkpoint trigger path")
+	fs.StringVar(&cfg.SpecEnvironPath, "spec-environ-path", cfg.SpecEnvironPath, "gVisor spec_environ path")
+	fs.StringVar(&cfg.ProcRoot, "proc-root", cfg.ProcRoot, "procfs root path")
+
+	if err := fs.Parse(args); err != nil {
+		return cfg, err
+	}
+	if strings.TrimSpace(seedCfgRaw) != "" {
+		for _, p := range strings.Split(seedCfgRaw, ",") {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				cfg.SeedConfigs = append(cfg.SeedConfigs, trimmed)
+			}
+		}
+	}
+	return cfg, nil
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func main() {
+	cfg, err := loadConfigFromEnvAndFlags(os.Args[1:])
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		log.Fatalf("turn-agent: %v", err)
+	}
+	if err := Run(context.Background(), cfg); err != nil {
+		log.Fatalf("turn-agent: %v", err)
+	}
+}
+
+// Run executes either seed boot (checkpoint -> restore -> spec_environ ->
+// healthz -> turn) or direct mode (healthz -> turn).
+func Run(ctx context.Context, cfg Config) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
+	case "seed":
+		if _, err := VerifyStaticConfigs(cfg.SeedConfigs); err != nil {
+			return fmt.Errorf("seed config check failed: %w", err)
+		}
+		if err := VerifyPreCheckpointIsolation(cfg.ProcRoot); err != nil {
+			return fmt.Errorf("pre-checkpoint isolation check failed: %w", err)
+		}
+		if err := CheckpointAndWait(cfg.CheckpointPath); err != nil {
+			return fmt.Errorf("checkpoint wait failed: %w", err)
+		}
+		specEnv, err := LoadSpecEnviron(cfg.SpecEnvironPath)
+		if err != nil {
+			return fmt.Errorf("load spec_environ: %w", err)
+		}
+		if err := ApplySpecEnviron(specEnv); err != nil {
+			return fmt.Errorf("apply spec_environ: %w", err)
+		}
+		// Refresh runtime settings supplied by forkd after restore.
+		if v := strings.TrimSpace(specEnv["FACTORY_ARTIFACTS_URL"]); v != "" {
+			cfg.ArtifactsURL = v
+		}
+		if v := strings.TrimSpace(specEnv["TURN_AGENT_WORKSPACE"]); v != "" {
+			cfg.WorkspaceDir = v
+		}
+		if v := strings.TrimSpace(specEnv["TURN_AGENT_WORK"]); v != "" {
+			cfg.WorkDir = v
+		}
+		if v := strings.TrimSpace(specEnv["TURN_AGENT_MAX_LIFETIME_SEC"]); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				cfg.MaxLifetimeSec = n
+			}
+		}
+		if v := strings.TrimSpace(specEnv["TURN_AGENT_HEALTHZ_ADDR"]); v != "" {
+			cfg.HealthzAddr = v
+		}
+
+	case "direct":
+		// Systrap / non-fork mode skips /proc/gvisor/checkpoint.
+
+	default:
+		return fmt.Errorf("unknown mode %q (expected seed or direct)", cfg.Mode)
+	}
+
+	healthzSrv, _, err := StartHealthzServer(cfg.HealthzAddr)
+	if err != nil {
+		return err
+	}
+	defer ShutdownHealthz(healthzSrv)
+
+	client, err := NewArtifactsClient(cfg.ArtifactsURL, nil)
+	if err != nil {
+		return err
+	}
+	return RunTurn(ctx, cfg, client)
+}
+
+// RunTurn performs one full outbound turn against factory-artifacts:
+// assignment -> hydrate -> CLI execution -> session validation -> artifact
+// capture -> SHA-256 blob uploads -> single-winner manifest commit.
+func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
+	assignment, err := client.GetAssignment(ctx)
+	if err != nil {
+		return err
+	}
+
+	_ = client.PostProgress(ctx, ProgressReport{
+		TurnID:    assignment.TurnID,
+		Phase:     "hydrating",
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+
+	if err := HydrateWorkspace(ctx, cfg.WorkspaceDir, cfg.WorkDir, assignment, client); err != nil {
+		return fmt.Errorf("hydrate workspace: %w", err)
+	}
+
+	// Fetch optional native CLI state for resume.
+	var cliStateGz []byte
+	for _, inp := range assignment.Inputs {
+		if inp == "cli_state.jsonl.gz" || inp == "session/cli_state.jsonl.gz" {
+			var buf bytes.Buffer
+			found, err := client.GetInput(ctx, inp, &buf)
+			if err != nil {
+				return fmt.Errorf("fetch %s: %w", inp, err)
+			}
+			if found {
+				cliStateGz = buf.Bytes()
+			}
+			break
+		}
+	}
+
+	ephCfg, err := PrepareEphemeralConfigDir(
+		cfg.WorkDir,
+		cfg.WorkspaceDir,
+		assignment.CLI,
+		assignment.StaticConfigPath,
+		assignment.SessionID,
+		cliStateGz,
+		time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("prepare ephemeral config dir: %w", err)
+	}
+
+	maxLife := cfg.MaxLifetimeSec
+	if assignment.MaxLifetimeSeconds > 0 {
+		if maxLife <= 0 || assignment.MaxLifetimeSeconds < maxLife {
+			maxLife = assignment.MaxLifetimeSeconds
+		}
+	}
+	budget := GracefulDeadline(maxLife)
+
+	_ = client.PostProgress(ctx, ProgressReport{
+		TurnID:    assignment.TurnID,
+		Phase:     "running",
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+
+	execRes, err := ExecuteTurnCommand(
+		ctx,
+		assignment,
+		cfg.WorkspaceDir,
+		ephCfg.Env,
+		budget,
+		cfg.HeartbeatInterval,
+		client,
+	)
+	if err != nil {
+		return fmt.Errorf("execute turn command: %w", err)
+	}
+
+	_ = client.PostProgress(ctx, ProgressReport{
+		TurnID:    assignment.TurnID,
+		Phase:     "capturing",
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+
+	wsArtifacts, err := CaptureWorkspace(ctx, cfg.WorkspaceDir, cfg.WorkDir, assignment.BaseSHA)
+	if err != nil {
+		return fmt.Errorf("capture workspace: %w", err)
+	}
+
+	// Validate native CLI .jsonl session file for Claude/Codex before archiving.
+	sessionID := assignment.SessionID
+	if execRes.DetectedSession != "" {
+		sessionID = execRes.DetectedSession
+	}
+	var sessionArchived bool
+	var handoffBriefUsed bool
+	var fallbackReason string
+	var sessionGz []byte
+	var handoffBrief []byte
+
+	cliLower := strings.ToLower(strings.TrimSpace(assignment.CLI))
+	if cliLower == "claude" || cliLower == "codex" {
+		sessionPath, findErr := FindNativeSessionFile(ephCfg.ConfigDir, cliLower, cfg.WorkspaceDir, sessionID)
+		if findErr == nil {
+			rawSession, readErr := os.ReadFile(sessionPath)
+			if readErr != nil {
+				handoffBriefUsed = true
+				fallbackReason = fmt.Sprintf("read native session file: %v", readErr)
+			} else {
+				observedVer := detectCLIVersion(ctx, cliLower)
+				valRes := ValidateSessionJSONL(rawSession, ValidationOptions{
+					CLI:                cliLower,
+					SourcePath:         sessionPath,
+					ExpectedCLIVersion: assignment.CLIVersion,
+					ObservedCLIVersion: observedVer,
+					ContextWindow:      assignment.ContextWindow,
+				})
+				if valRes.Valid {
+					sessionArchived = true
+					sessionGz = valRes.GzippedData
+				} else {
+					handoffBriefUsed = true
+					fallbackReason = strings.Join(valRes.Reasons, "; ")
+					lastOutputs := valRes.LastToolOutputs
+					if len(lastOutputs) == 0 {
+						lastOutputs = execRes.LastToolOutputs
+					}
+					handoffBrief = BuildHandoffBrief(HandoffInfo{
+						TurnID:          assignment.TurnID,
+						Role:            assignment.Role,
+						CLI:             assignment.CLI,
+						BaseSHA:         assignment.BaseSHA,
+						HeadSHA:         wsArtifacts.HeadSHA,
+						Reasons:         valRes.Reasons,
+						GitStatus:       wsArtifacts.GitStatus,
+						GitDiffStat:     wsArtifacts.GitDiffStat,
+						LastToolOutputs: lastOutputs,
+					})
+				}
+			}
+		} else if !errors.Is(findErr, os.ErrNotExist) {
+			handoffBriefUsed = true
+			fallbackReason = fmt.Sprintf("locate native session file: %v", findErr)
+			handoffBrief = BuildHandoffBrief(HandoffInfo{
+				TurnID:          assignment.TurnID,
+				Role:            assignment.Role,
+				CLI:             assignment.CLI,
+				BaseSHA:         assignment.BaseSHA,
+				HeadSHA:         wsArtifacts.HeadSHA,
+				Reasons:         []string{fallbackReason},
+				GitStatus:       wsArtifacts.GitStatus,
+				GitDiffStat:     wsArtifacts.GitDiffStat,
+				LastToolOutputs: execRes.LastToolOutputs,
+			})
+		}
+	}
+
+	// Build blobs to upload.
+	blobs := make(map[string][]byte)
+	if len(wsArtifacts.PatchBundle) > 0 {
+		blobs["patch.bundle"] = wsArtifacts.PatchBundle
+	}
+	if len(wsArtifacts.WIPPatch) > 0 {
+		blobs["wip.patch"] = wsArtifacts.WIPPatch
+	}
+	if len(wsArtifacts.UntrackedTarGz) > 0 {
+		blobs["untracked.tar.gz"] = wsArtifacts.UntrackedTarGz
+	}
+	if len(execRes.TranscriptGz) > 0 {
+		blobs["transcript.jsonl.gz"] = execRes.TranscriptGz
+	}
+	if sessionArchived && len(sessionGz) > 0 {
+		blobs["session/cli_state.jsonl.gz"] = sessionGz
+	}
+	if handoffBriefUsed && len(handoffBrief) > 0 {
+		blobs["handoff_brief.md"] = handoffBrief
+	}
+
+	usageBytes, err := json.MarshalIndent(execRes.Usage, "", "  ")
+	if err != nil {
+		return err
+	}
+	blobs["usage.json"] = usageBytes
+
+	if isCoverageRole(assignment.Role) {
+		cov := buildCoverageReport(assignment, execRes)
+		covBytes, err := json.MarshalIndent(cov, "", "  ")
+		if err != nil {
+			return err
+		}
+		blobs["coverage.json"] = covBytes
+	}
+
+	status := "completed"
+	if execRes.TimedOut {
+		status = "timed_out"
+	} else if execRes.ExitCode != 0 {
+		status = "failed"
+	}
+	resultObj := TurnResult{
+		TurnID:           assignment.TurnID,
+		Role:             assignment.Role,
+		CLI:              assignment.CLI,
+		SessionID:        sessionID,
+		Status:           status,
+		ExitCode:         execRes.ExitCode,
+		TimedOut:         execRes.TimedOut,
+		FinalText:        execRes.FinalText,
+		Error:            execRes.StderrExcerpt,
+		BaseSHA:          assignment.BaseSHA,
+		HeadSHA:          wsArtifacts.HeadSHA,
+		TreeSHA:          wsArtifacts.TreeSHA,
+		SessionArchived:  sessionArchived,
+		HandoffBriefUsed: handoffBriefUsed,
+		FallbackReason:   fallbackReason,
+	}
+	resultBytes, err := json.MarshalIndent(resultObj, "", "  ")
+	if err != nil {
+		return err
+	}
+	blobs["result.json"] = resultBytes
+
+	_ = client.PostProgress(ctx, ProgressReport{
+		TurnID:    assignment.TurnID,
+		Phase:     "uploading",
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+
+	// Upload blobs in deterministic sorted order with SHA-256 verification.
+	names := make([]string, 0, len(blobs))
+	for name := range blobs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	manifest := Manifest{
+		TurnID:           assignment.TurnID,
+		Role:             assignment.Role,
+		CLI:              assignment.CLI,
+		SessionID:        sessionID,
+		BaseSHA:          assignment.BaseSHA,
+		HeadSHA:          wsArtifacts.HeadSHA,
+		TreeSHA:          wsArtifacts.TreeSHA,
+		ExitCode:         execRes.ExitCode,
+		TimedOut:         execRes.TimedOut,
+		SessionArchived:  sessionArchived,
+		HandoffBriefUsed: handoffBriefUsed,
+		FallbackReason:   fallbackReason,
+		Artifacts:        make([]ArtifactEntry, 0, len(names)),
+	}
+	for _, name := range names {
+		data := blobs[name]
+		sumHex, err := client.PutBlob(ctx, name, data)
+		if err != nil {
+			return fmt.Errorf("upload %s: %w", name, err)
+		}
+		manifest.Artifacts = append(manifest.Artifacts, ArtifactEntry{
+			Name:   name,
+			SHA256: sumHex,
+			Size:   int64(len(data)),
+		})
+	}
+
+	// Commit manifest.json last in one transaction.
+	if err := client.Commit(ctx, manifest); err != nil {
+		return fmt.Errorf("commit manifest: %w", err)
+	}
+	return nil
+}
+
+func isCoverageRole(role string) bool {
+	r := strings.ToLower(strings.TrimSpace(role))
+	return strings.Contains(r, "review") || strings.Contains(r, "intsec") || strings.Contains(r, "scan") || strings.Contains(r, "audit")
+}
+
+func buildCoverageReport(a *Assignment, execRes *ExecResult) CoverageReport {
+	inspectedSet := make(map[string]bool, len(execRes.InspectedFiles))
+	for _, f := range execRes.InspectedFiles {
+		inspectedSet[f] = true
+	}
+	var skipped []string
+	for _, target := range a.TargetFiles {
+		if !inspectedSet[target] {
+			skipped = append(skipped, target)
+		}
+	}
+	sort.Strings(skipped)
+
+	var degraded []string
+	if execRes.TimedOut {
+		degraded = append(degraded, "graceful_timeout")
+	}
+	if execRes.ExitCode != 0 {
+		degraded = append(degraded, fmt.Sprintf("exit_code_%d", execRes.ExitCode))
+	}
+
+	status := "complete"
+	if len(a.TargetFiles) > 0 && len(execRes.InspectedFiles) == 0 {
+		status = "blind"
+	} else if len(skipped) > 0 || len(degraded) > 0 {
+		status = "partial"
+	}
+	if len(a.TargetFiles) == 0 && len(degraded) > 0 {
+		status = "partial"
+	}
+
+	targets := a.TargetFiles
+	if targets == nil {
+		targets = []string{}
+	}
+	inspected := execRes.InspectedFiles
+	if inspected == nil {
+		inspected = []string{}
+	}
+	if skipped == nil {
+		skipped = []string{}
+	}
+	tools := execRes.ToolsExecuted
+	if tools == nil {
+		tools = []string{}
+	}
+	if degraded == nil {
+		degraded = []string{}
+	}
+
+	return CoverageReport{
+		Status:          status,
+		TargetFiles:     targets,
+		InspectedFiles:  inspected,
+		SkippedFiles:    skipped,
+		ToolsExecuted:   tools,
+		DegradedReasons: degraded,
+	}
+}
+
+func detectCLIVersion(ctx context.Context, cli string) string {
+	vCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(vCtx, cli, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(string(out))
+	for _, f := range fields {
+		f = strings.TrimPrefix(f, "v")
+		if len(f) > 0 && f[0] >= '0' && f[0] <= '9' && strings.Contains(f, ".") {
+			return f
+		}
+	}
+	return strings.TrimSpace(string(out))
+}

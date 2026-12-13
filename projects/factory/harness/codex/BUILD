@@ -88,7 +88,10 @@ oci_image(
         "//projects/factory/mandoline/cmd/factory-mandoline:diff_layer",
         "//projects/factory/mandoline/wrapper/cmd/mandoline:rw_layer",
     ],
-    visibility = ["//projects/factory/reviewer/harness:__pkg__"],
+    visibility = [
+        "//projects/factory/reviewer/harness:__pkg__",
+        "//projects/factory/v2/seeds/codex:__pkg__",
+    ],
 )
 
 expand_template(
@@ -98,7 +101,10 @@ expand_template(
         "{STABLE_IMAGE_TAG}": "{{STABLE_IMAGE_TAG}}",
     },
     template = ["{STABLE_IMAGE_TAG}"],
-    visibility = ["//projects/factory/reviewer/harness:__pkg__"],
+    visibility = [
+        "//projects/factory/reviewer/harness:__pkg__",
+        "//projects/factory/v2/seeds/codex:__pkg__",
+    ],
 )
 
 # The package owner verified this destination was absent and approved its
