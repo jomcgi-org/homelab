@@ -167,6 +167,10 @@ func run(logger *slog.Logger) error {
 			errc <- server.ListenAndServe()
 		}()
 	}
+	return waitForServers(ctx, servers, errc)
+}
+
+func waitForServers(ctx context.Context, servers []*http.Server, errc <-chan error) error {
 	select {
 	case err := <-errc:
 		return err

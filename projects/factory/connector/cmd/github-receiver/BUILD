@@ -19,7 +19,10 @@ go_binary(
 
 go_test(
     name = "github-receiver_test",
-    srcs = ["main_test.go"],
+    srcs = [
+        "main_test.go",
+        "server_test.go",
+    ],
     data = ["@postgres_test//:postgres"],
     embed = [":github-receiver_lib"],
     deps = [

@@ -240,3 +240,74 @@ func TestAdminJWTConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadMintInterval(t *testing.T) {
+	for _, field := range []string{"github", "githubReview"} {
+		for _, tc := range []struct {
+			name, value string
+			want        time.Duration
+			wantErr     string
+		}{
+			{"default", "", 30 * time.Minute, ""},
+			{"smallest positive", "1ns", time.Nanosecond, ""},
+			{"upper limit", "50m", 50 * time.Minute, ""},
+			{"over limit", "50m1ns", 0, field + ".mintInterval"},
+			{"zero", "0s", 0, field + ".mintInterval"},
+			{"missing unit", "'30'", 0, "missing unit"},
+			{"numeric", "30", 0, "duration must be a string"},
+		} {
+			t.Run(field+"/"+tc.name, func(t *testing.T) {
+				body := "namespace: factory\n"
+				if tc.value != "" {
+					body += field + ": {mintInterval: " + tc.value + "}\n"
+				}
+				cfg, err := Load(write(t, "broker.yaml", body), func(string) string { return "" })
+				if tc.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+						t.Fatalf("Load error = %v, want %q", err, tc.wantErr)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := cfg.GitHub.MintInterval.Duration
+				if field == "githubReview" {
+					got = cfg.GitHubReview.MintInterval.Duration
+				}
+				if got != tc.want {
+					t.Errorf("mint interval = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadUpstreamOverride(t *testing.T) {
+	const origin = "https://upstream.example"
+	path := write(t, "broker.yaml", "namespace: factory\ncodex: {upstreamUrl: "+origin+"}\n")
+	for _, tc := range []struct{ name, env, want string }{
+		{"blank preserves file", " \t ", origin},
+		{"trimmed override", " https://override.example ", "https://override.example"},
+		{"insecure override", "http://override.example", ""},
+		{"missing host", "https:///api", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(path, func(k string) string {
+				if k == "BROKER_CODEX_UPSTREAM_URL" {
+					return tc.env
+				}
+				return ""
+			})
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), tc.env) {
+					t.Fatalf("Load error = %v, want invalid URL %q", err, tc.env)
+				}
+				return
+			}
+			if err != nil || cfg.Codex.UpstreamURL != tc.want {
+				t.Errorf("upstream = %q, %v; want %q", cfg.Codex.UpstreamURL, err, tc.want)
+			}
+		})
+	}
+}
