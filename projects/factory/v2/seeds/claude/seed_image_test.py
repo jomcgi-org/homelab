@@ -35,15 +35,15 @@ def _added(index: int) -> Path:
     return _blob(layout, _layers(layout)[len(base) + index])
 
 
-def test_seed_keeps_claude_harness_base_and_adds_two_layers() -> None:
+def test_seed_keeps_claude_harness_base_and_adds_five_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    assert len(image) == len(base) + 2
+    assert len(image) == len(base) + 5
 
 
 def test_seed_config_layer_contains_static_settings_and_work_dirs() -> None:
-    with tarfile.open(_added(0)) as layer:
+    with tarfile.open(_added(3)) as layer:
         members = {m.name.removeprefix("./"): m for m in layer.getmembers()}
         assert "etc/factory-v2/claude/settings.json" in members
         assert "workspace" in members and members["workspace"].isdir()
@@ -59,7 +59,7 @@ def test_seed_config_layer_contains_static_settings_and_work_dirs() -> None:
 
 
 def test_turn_agent_layer_contains_runnable_static_binary() -> None:
-    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(1)) as layer:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(4)) as layer:
         member = next(
             m
             for m in layer.getmembers()

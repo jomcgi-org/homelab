@@ -40,6 +40,7 @@ genrule(
         "build_layer.py",
         "@factory_patchelf//:bin/patchelf",
     ],
+    visibility = ["//projects/factory/v2/seeds/codex:__pkg__"],
 )
 
 exports_files(
@@ -60,6 +61,7 @@ tar(
         "./etc/codex/config.toml type=file mode=0444 content=$(execpath config.toml) uid=0 gid=0 time=1672560000",
         "./etc/codex/models.json type=file mode=0444 content=$(execpath @factory_codex_catalog//file) uid=0 gid=0 time=1672560000",
     ],
+    visibility = ["//projects/factory/v2/seeds/codex:__pkg__"],
 )
 
 tar(
@@ -74,7 +76,10 @@ tar(
         "./usr/local/bin/model-server type=file mode=0755 content=$(execpath model-server) uid=0 gid=0 time=1672560000",
         "./usr/local/bin/factory-model type=file mode=0755 content=$(execpath factory-model) uid=0 gid=0 time=1672560000",
     ],
-    visibility = ["//projects/factory/harness/model:__pkg__"],
+    visibility = [
+        "//projects/factory/harness/model:__pkg__",
+        "//projects/factory/v2/seeds/codex:__pkg__",
+    ],
 )
 
 oci_image(

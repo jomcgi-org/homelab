@@ -4,8 +4,10 @@ load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # Factory v2 static-config Codex seed image (pinned Codex 0.169.1).
-# Layers the pure static turn-agent binary, offline static config.toml,
-# and /workspace + /work mount directories onto //projects/factory/harness/codex:image.
+# Layers the Codex catalog, factory-model, explorer tools, pure static
+# turn-agent binary, offline static config.toml, and /workspace + /work
+# directories directly onto @codex_harness_linux_amd64 (without the private
+# mandoline layer; v2 runs push-guard and Semgrep outside the sandbox).
 # gazelle:ignore
 
 tar(
@@ -20,8 +22,11 @@ tar(
 
 oci_image(
     name = "image",
-    base = "//projects/factory/harness/codex:image",
+    base = "@codex_harness_linux_amd64",
     tars = [
+        "//projects/factory/harness/codex:catalog_layer",
+        "//projects/factory/harness/codex:model_layer",
+        "//projects/factory/harness/codex:explorer_layer",
         ":seed_config_layer",
         "//projects/factory/v2/turn-agent:layer",
     ],
@@ -50,10 +55,10 @@ py_test(
     srcs = ["seed_image_test.py"],
     data = [
         ":image",
-        "//projects/factory/harness/codex:image",
+        "@codex_harness_linux_amd64",
     ],
     env = {
-        "BASE_LAYOUT": "$(rootpath //projects/factory/harness/codex:image)",
+        "BASE_LAYOUT": "$(rootpath @codex_harness_linux_amd64)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
     },
     target_compatible_with = [

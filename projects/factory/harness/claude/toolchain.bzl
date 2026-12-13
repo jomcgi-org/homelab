@@ -73,7 +73,10 @@ def _impl(rctx):
         rctx.delete(path)
     rctx.file("BUILD.bazel", """exports_files(
     ["go.tar", "python.tar", "goproxy.tar"],
-    visibility = ["@@//projects/factory/harness/claude:__pkg__"],
+    visibility = [
+        "@@//projects/factory/harness/claude:__pkg__",
+        "@@//projects/factory/v2/seeds/claude:__pkg__",
+    ],
 )
 """)
 
