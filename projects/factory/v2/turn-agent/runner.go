@@ -1,0 +1,580 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// ExecResult summarizes one CLI or command execution.
+type ExecResult struct {
+	ExitCode         int
+	TimedOut         bool
+	Duration         time.Duration
+	TranscriptGz     []byte
+	Usage            UsageSummary
+	FinalText        string
+	DetectedSession  string
+	InspectedFiles   []string
+	ToolsExecuted    []string
+	LastToolOutputs  []string
+	StderrExcerpt    string
+	GracefulShutdown bool
+}
+
+// GracefulDeadline computes the CLI execution budget leaving 90s for
+// checkpoint validation, artifact capture, and blob upload. When
+// maxLifetimeSeconds <= 120s, it clamps sensibly so short test/spike turns
+// still have useful execution headroom plus clean upload time.
+func GracefulDeadline(maxLifetimeSeconds int) time.Duration {
+	if maxLifetimeSeconds <= 0 {
+		return 210 * time.Second // 300s default - 90s margin
+	}
+	if maxLifetimeSeconds > 120 {
+		return time.Duration(maxLifetimeSeconds-90) * time.Second
+	}
+	if maxLifetimeSeconds <= 5 {
+		if maxLifetimeSeconds <= 2 {
+			return 1 * time.Second
+		}
+		return time.Duration(maxLifetimeSeconds-2) * time.Second
+	}
+	margin := maxLifetimeSeconds / 4
+	if margin < 15 {
+		margin = 15
+	}
+	budget := maxLifetimeSeconds - margin
+	if budget < 10 {
+		budget = 10
+		if budget >= maxLifetimeSeconds {
+			budget = maxLifetimeSeconds - 2
+		}
+	}
+	return time.Duration(budget) * time.Second
+}
+
+// BuildCLICommand constructs the argv for the configured CLI ("claude",
+// "codex", or "command").
+func BuildCLICommand(a *Assignment) (string, []string, error) {
+	switch strings.ToLower(strings.TrimSpace(a.CLI)) {
+	case "claude":
+		args := []string{
+			"-p", a.Prompt,
+			"--output-format", "stream-json",
+			"--verbose",
+		}
+		if a.Resume && a.SessionID != "" {
+			args = append(args, "--resume", a.SessionID)
+		}
+		if a.Model != "" {
+			args = append(args, "--model", a.Model)
+		}
+		if a.MaxTurns > 0 {
+			args = append(args, "--max-turns", fmt.Sprintf("%d", a.MaxTurns))
+		}
+		return "claude", args, nil
+
+	case "codex":
+		var args []string
+		if a.Resume && a.SessionID != "" {
+			args = []string{"exec", "resume", a.SessionID, a.Prompt, "--json"}
+		} else {
+			args = []string{"exec", a.Prompt, "--json"}
+		}
+		if a.Model != "" {
+			args = append(args, "--model", a.Model)
+		}
+		return "codex", args, nil
+
+	case "command":
+		if len(a.Command) == 0 || strings.TrimSpace(a.Command[0]) == "" {
+			return "", nil, errors.New("cli=command requires non-empty command argv")
+		}
+		return a.Command[0], a.Command[1:], nil
+
+	default:
+		return "", nil, fmt.Errorf("unsupported cli %q (expected claude, codex, or command)", a.CLI)
+	}
+}
+
+// ExecuteTurnCommand runs the configured CLI/command in workspaceDir, tees
+// stdout to gzipped transcript.jsonl.gz, posts incremental stream events
+// non-blockingly to POST /v1/events, and emits periodic POST /v1/progress
+// heartbeats until the process exits or hits the graceful deadline.
+func ExecuteTurnCommand(
+	ctx context.Context,
+	assignment *Assignment,
+	workspaceDir string,
+	extraEnv []string,
+	budget time.Duration,
+	heartbeatInterval time.Duration,
+	client *ArtifactsClient,
+) (*ExecResult, error) {
+	bin, args, err := BuildCLICommand(assignment)
+	if err != nil {
+		return nil, err
+	}
+	if heartbeatInterval <= 0 {
+		heartbeatInterval = 15 * time.Second
+	}
+
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = workspaceDir
+	cmd.Env = mergeEnv(os.Environ(), extraEnv, assignment.Env)
+
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("stdout pipe: %w", err)
+	}
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &limitedWriter{w: &stderrBuf, limit: 64 * 1024}
+
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start %s: %w", bin, err)
+	}
+
+	// Best-effort non-blocking stream event dispatcher.
+	var seq atomic.Int64
+	eventCh := make(chan StreamEvent, 128)
+	var eventWG sync.WaitGroup
+	if client != nil {
+		eventWG.Add(1)
+		go func() {
+			defer eventWG.Done()
+			for evt := range eventCh {
+				evCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = client.PostEvent(evCtx, evt)
+				cancel()
+			}
+		}()
+	}
+	emitEvent := func(evt StreamEvent) {
+		if client == nil {
+			return
+		}
+		evt.TurnID = assignment.TurnID
+		evt.Seq = seq.Add(1)
+		if evt.Timestamp == "" {
+			evt.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+		select {
+		case eventCh <- evt:
+		default:
+			// Drop incremental interactive event rather than blocking CLI stdout.
+		}
+	}
+
+	// Periodic progress heartbeat while the CLI runs.
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	var hbWG sync.WaitGroup
+	if client != nil {
+		hbWG.Add(1)
+		go func() {
+			defer hbWG.Done()
+			ticker := time.NewTicker(heartbeatInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-hbCtx.Done():
+					return
+				case <-ticker.C:
+					pCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					_ = client.PostProgress(pCtx, ProgressReport{
+						TurnID:    assignment.TurnID,
+						Phase:     "running",
+						Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+					})
+					cancel()
+				}
+			}
+		}()
+	}
+
+	// Graceful deadline watchdog: SIGTERM first, then SIGKILL after 10s grace.
+	var timedOut atomic.Bool
+	doneCh := make(chan struct{})
+	var watchdogWG sync.WaitGroup
+	watchdogWG.Add(1)
+	go func() {
+		defer watchdogWG.Done()
+		timer := time.NewTimer(budget)
+		defer timer.Stop()
+		select {
+		case <-doneCh:
+			return
+		case <-ctx.Done():
+		case <-timer.C:
+			timedOut.Store(true)
+		}
+		if cmd.Process != nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			grace := time.NewTimer(10 * time.Second)
+			defer grace.Stop()
+			select {
+			case <-doneCh:
+				return
+			case <-grace.C:
+				_ = cmd.Process.Kill()
+			}
+		}
+	}()
+
+	// Tee stdout to gzipped transcript and parse stream events.
+	var transcriptBuf bytes.Buffer
+	gw := gzip.NewWriter(&transcriptBuf)
+	acc := newStreamAccumulator(assignment)
+
+	scanner := bufio.NewScanner(stdoutPipe)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		_, _ = gw.Write(line)
+		_, _ = gw.Write([]byte("\n"))
+		for _, evt := range acc.ConsumeLine(line) {
+			emitEvent(evt)
+		}
+	}
+	_ = gw.Close()
+
+	waitErr := cmd.Wait()
+	close(doneCh)
+	watchdogWG.Wait()
+	hbCancel()
+	hbWG.Wait()
+
+	exitCode := 0
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = 1
+		}
+	}
+
+	duration := time.Since(start)
+	acc.usage.DurationMS = duration.Milliseconds()
+	emitEvent(StreamEvent{
+		Type: "done",
+		Payload: map[string]any{
+			"exit_code":   exitCode,
+			"timed_out":   timedOut.Load(),
+			"duration_ms": duration.Milliseconds(),
+		},
+	})
+	close(eventCh)
+	eventWG.Wait()
+
+	return &ExecResult{
+		ExitCode:         exitCode,
+		TimedOut:         timedOut.Load(),
+		Duration:         duration,
+		TranscriptGz:     transcriptBuf.Bytes(),
+		Usage:            acc.usage,
+		FinalText:        acc.finalText,
+		DetectedSession:  acc.sessionID,
+		InspectedFiles:   acc.SortedInspectedFiles(),
+		ToolsExecuted:    acc.SortedToolsExecuted(),
+		LastToolOutputs:  acc.LastToolOutputs(),
+		StderrExcerpt:    strings.TrimSpace(stderrBuf.String()),
+		GracefulShutdown: timedOut.Load(),
+	}, nil
+}
+
+type streamAccumulator struct {
+	usage          UsageSummary
+	finalText      string
+	sessionID      string
+	inspectedFiles map[string]struct{}
+	toolsExecuted  map[string]struct{}
+	toolOutputs    []string
+}
+
+func newStreamAccumulator(a *Assignment) *streamAccumulator {
+	return &streamAccumulator{
+		usage: UsageSummary{
+			CLI:           a.CLI,
+			Model:         a.Model,
+			ContextWindow: a.ContextWindow,
+		},
+		inspectedFiles: make(map[string]struct{}),
+		toolsExecuted:  make(map[string]struct{}),
+	}
+}
+
+func (s *streamAccumulator) ConsumeLine(raw []byte) []StreamEvent {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		// Non-JSON stdout (e.g. cli=command): emit as text.
+		text := string(trimmed)
+		s.finalText = text
+		return []StreamEvent{{Type: "text", Text: text}}
+	}
+
+	if sid, ok := obj["session_id"].(string); ok && sid != "" {
+		s.sessionID = sid
+	}
+	if tid, ok := obj["thread_id"].(string); ok && tid != "" && s.sessionID == "" {
+		s.sessionID = tid
+	}
+
+	var events []StreamEvent
+	typ, _ := obj["type"].(string)
+
+	switch typ {
+	case "assistant":
+		s.usage.Turns++
+		if msg, ok := obj["message"].(map[string]any); ok {
+			if usageMap, ok := msg["usage"].(map[string]any); ok {
+				s.recordUsage(usageMap)
+				events = append(events, StreamEvent{Type: "usage", Payload: usageMap})
+			}
+			if blocks, ok := msg["content"].([]any); ok {
+				for _, rawBlock := range blocks {
+					m, ok := rawBlock.(map[string]any)
+					if !ok {
+						continue
+					}
+					events = append(events, s.consumeContentBlock(m)...)
+				}
+			}
+		}
+
+	case "user":
+		if msg, ok := obj["message"].(map[string]any); ok {
+			if blocks, ok := msg["content"].([]any); ok {
+				for _, rawBlock := range blocks {
+					m, ok := rawBlock.(map[string]any)
+					if !ok {
+						continue
+					}
+					events = append(events, s.consumeContentBlock(m)...)
+				}
+			}
+		}
+
+	case "result":
+		if text, ok := obj["result"].(string); ok && text != "" {
+			s.finalText = text
+			events = append(events, StreamEvent{Type: "text", Text: text})
+		}
+		if cost, ok := asFloat(obj["total_cost_usd"]); ok && cost > 0 {
+			s.usage.CostUSD = cost
+		}
+		if usageMap, ok := obj["usage"].(map[string]any); ok {
+			s.recordUsage(usageMap)
+			events = append(events, StreamEvent{Type: "usage", Payload: usageMap})
+		}
+
+	// Codex --json event shapes (item.started / item.completed / turn.completed).
+	case "item.started", "item.completed":
+		if item, ok := obj["item"].(map[string]any); ok {
+			iType, _ := item["type"].(string)
+			switch iType {
+			case "agent_message":
+				if text, ok := item["text"].(string); ok && text != "" {
+					s.finalText = text
+					events = append(events, StreamEvent{Type: "text", Text: text})
+				}
+			case "reasoning":
+				if text, ok := item["text"].(string); ok && text != "" {
+					events = append(events, StreamEvent{Type: "thought", Text: text})
+				}
+			case "command_execution", "mcp_tool_call", "function_call":
+				id, _ := item["id"].(string)
+				name, _ := item["name"].(string)
+				if name == "" {
+					name = iType
+				}
+				s.toolsExecuted[name] = struct{}{}
+				if typ == "item.started" {
+					events = append(events, StreamEvent{Type: "tool_call", ToolID: id, ToolName: name})
+				} else {
+					out, _ := item["aggregated_output"].(string)
+					if out != "" {
+						s.recordToolOutput(summarizeToolOutput(id, out))
+					}
+					events = append(events, StreamEvent{Type: "tool_result", ToolID: id, ToolName: name, Text: truncateUTF8(out, 512)})
+				}
+			}
+		}
+
+	case "turn.completed":
+		s.usage.Turns++
+		if usageMap, ok := obj["usage"].(map[string]any); ok {
+			s.recordUsage(usageMap)
+			events = append(events, StreamEvent{Type: "usage", Payload: usageMap})
+		}
+
+	default:
+		events = append(events, s.consumeContentBlock(obj)...)
+	}
+
+	return events
+}
+
+func (s *streamAccumulator) consumeContentBlock(m map[string]any) []StreamEvent {
+	bType, _ := m["type"].(string)
+	switch bType {
+	case "text":
+		if text, ok := m["text"].(string); ok && text != "" {
+			s.finalText = text
+			return []StreamEvent{{Type: "text", Text: text}}
+		}
+	case "thinking", "thought":
+		text, _ := m["thinking"].(string)
+		if text == "" {
+			text, _ = m["text"].(string)
+		}
+		if text != "" {
+			return []StreamEvent{{Type: "thought", Text: text}}
+		}
+	case "tool_use", "function_call":
+		id, _ := m["id"].(string)
+		if id == "" {
+			id, _ = m["call_id"].(string)
+		}
+		name, _ := m["name"].(string)
+		if name != "" {
+			s.toolsExecuted[name] = struct{}{}
+		}
+		if input, ok := m["input"].(map[string]any); ok {
+			for _, key := range []string{"file_path", "path"} {
+				if p, ok := input[key].(string); ok && p != "" {
+					s.inspectedFiles[p] = struct{}{}
+				}
+			}
+		}
+		return []StreamEvent{{Type: "tool_call", ToolID: id, ToolName: name}}
+	case "tool_result", "function_call_output":
+		id, _ := m["tool_use_id"].(string)
+		if id == "" {
+			id, _ = m["call_id"].(string)
+		}
+		summary := summarizeToolOutput(id, m["content"])
+		if m["content"] == nil && m["output"] != nil {
+			summary = summarizeToolOutput(id, m["output"])
+		}
+		s.recordToolOutput(summary)
+		return []StreamEvent{{Type: "tool_result", ToolID: id, Text: summary}}
+	}
+	return nil
+}
+
+func (s *streamAccumulator) recordUsage(u map[string]any) {
+	if v, ok := asInt(u["input_tokens"]); ok {
+		s.usage.InputTokens += int64(v)
+	}
+	if v, ok := asInt(u["output_tokens"]); ok {
+		s.usage.OutputTokens += int64(v)
+	}
+	if v, ok := asInt(u["cache_read_input_tokens"]); ok {
+		s.usage.CacheReadInputTokens += int64(v)
+	}
+	if v, ok := asInt(u["cached_input_tokens"]); ok {
+		s.usage.CacheReadInputTokens += int64(v)
+	}
+	if v, ok := asInt(u["cache_creation_input_tokens"]); ok {
+		s.usage.CacheCreationInputTokens += int64(v)
+	}
+	if util, ok := utilizationFromUsageMap(u, s.usage.ContextWindow); ok && util > s.usage.ContextUtilization {
+		s.usage.ContextUtilization = util
+	}
+}
+
+func (s *streamAccumulator) recordToolOutput(summary string) {
+	s.toolOutputs = append(s.toolOutputs, summary)
+	if len(s.toolOutputs) > 10 {
+		s.toolOutputs = s.toolOutputs[len(s.toolOutputs)-10:]
+	}
+}
+
+func (s *streamAccumulator) SortedInspectedFiles() []string {
+	out := make([]string, 0, len(s.inspectedFiles))
+	for f := range s.inspectedFiles {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *streamAccumulator) SortedToolsExecuted() []string {
+	out := make([]string, 0, len(s.toolsExecuted))
+	for t := range s.toolsExecuted {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *streamAccumulator) LastToolOutputs() []string {
+	return append([]string(nil), s.toolOutputs...)
+}
+
+func mergeEnv(base []string, extra []string, overrides map[string]string) []string {
+	m := make(map[string]string, len(base)+len(extra)+len(overrides))
+	for _, entry := range base {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			m[k] = v
+		}
+	}
+	for _, entry := range extra {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			m[k] = v
+		}
+	}
+	for k, v := range overrides {
+		m[k] = v
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+m[k])
+	}
+	return out
+}
+
+type limitedWriter struct {
+	w       io.Writer
+	limit   int
+	written int
+}
+
+func (lw *limitedWriter) Write(p []byte) (int, error) {
+	origLen := len(p)
+	if lw.written >= lw.limit {
+		return origLen, nil
+	}
+	rem := lw.limit - lw.written
+	if len(p) > rem {
+		p = p[:rem]
+	}
+	n, err := lw.w.Write(p)
+	lw.written += n
+	if err != nil {
+		return n, err
+	}
+	return origLen, nil
+}

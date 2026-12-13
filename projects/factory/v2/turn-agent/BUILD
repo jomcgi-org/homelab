@@ -1,0 +1,47 @@
+load("@aspect_bazel_lib//lib:tar.bzl", "tar")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+# Pure static Linux Go binary shared across both Alpine/Wolfi Codex and
+# Debian/glibc Claude v2 seed images.
+# gazelle:ignore
+
+go_library(
+    name = "turn-agent_lib",
+    srcs = [
+        "client.go",
+        "main.go",
+        "runner.go",
+        "seed.go",
+        "session.go",
+        "types.go",
+        "validator.go",
+        "workspace.go",
+    ],
+    importpath = "github.com/jomcgi/homelab/projects/factory/v2/turn-agent",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "turn-agent",
+    embed = [":turn-agent_lib"],
+    pure = "on",
+    visibility = ["//projects/factory/v2/seeds:__subpackages__"],
+)
+
+go_test(
+    name = "turn-agent_test",
+    srcs = [
+        "turn_agent_test.go",
+        "validator_test.go",
+    ],
+    embed = [":turn-agent_lib"],
+)
+
+tar(
+    name = "layer",
+    srcs = [":turn-agent"],
+    mtree = [
+        "./usr/local/bin/turn-agent type=file mode=0755 content=$(execpath :turn-agent) uid=0 gid=0 time=1672560000",
+    ],
+    visibility = ["//projects/factory/v2/seeds:__subpackages__"],
+)

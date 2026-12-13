@@ -1,0 +1,10 @@
+# Static seed configuration for Factory v2 Codex actors (pinned Codex 0.169.1).
+# Disables telemetry, update checks, and remote response sync so seeds boot
+# offline with zero credentials and fresh ephemeral CODEX_HOME turns avoid
+# prefix drift.
+model_catalog_json = "/etc/codex/models.json"
+disable_response_storage = true
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false

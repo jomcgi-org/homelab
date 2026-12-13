@@ -1,0 +1,713 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestParseSpecEnviron(t *testing.T) {
+	raw := []byte("FACTORY_ARTIFACTS_URL=http://artifacts.local:8080\x00ATE_ACTOR_UID=uid-123\x00COMPLEX=a=b=c\x00\x00INVALID_NO_EQ\x00=emptykey\x00")
+	got := ParseSpecEnviron(raw)
+	if got["FACTORY_ARTIFACTS_URL"] != "http://artifacts.local:8080" {
+		t.Fatalf("unexpected url: %q", got["FACTORY_ARTIFACTS_URL"])
+	}
+	if got["ATE_ACTOR_UID"] != "uid-123" {
+		t.Fatalf("unexpected uid: %q", got["ATE_ACTOR_UID"])
+	}
+	if got["COMPLEX"] != "a=b=c" {
+		t.Fatalf("expected value containing '=' preserved, got %q", got["COMPLEX"])
+	}
+	if len(got) != 3 {
+		t.Fatalf("expected 3 parsed entries, got %v", got)
+	}
+
+	tmp := filepath.Join(t.TempDir(), "spec_environ")
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadSpecEnviron(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded["ATE_ACTOR_UID"] != "uid-123" {
+		t.Fatalf("LoadSpecEnviron mismatch: %v", loaded)
+	}
+}
+
+func TestVerifyPreCheckpointIsolation(t *testing.T) {
+	makeProc := func(fds []string, tcpContent string) string {
+		root := t.TempDir()
+		fdDir := filepath.Join(root, "self", "fd")
+		netDir := filepath.Join(root, "net")
+		if err := os.MkdirAll(fdDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(netDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, fd := range fds {
+			if err := os.WriteFile(filepath.Join(fdDir, fd), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		header := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+		for _, tbl := range []string{"tcp", "tcp6", "udp", "udp6"} {
+			content := header
+			if tbl == "tcp" && tcpContent != "" {
+				content += tcpContent
+			}
+			if err := os.WriteFile(filepath.Join(netDir, tbl), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
+	}
+
+	cleanProc := makeProc([]string{"0", "1", "2", "3"}, "")
+	if err := VerifyPreCheckpointIsolation(cleanProc); err != nil {
+		t.Fatalf("expected clean procfs to pass, got: %v", err)
+	}
+
+	extraFDProc := makeProc([]string{"0", "1", "2", "3", "7"}, "")
+	if err := VerifyPreCheckpointIsolation(extraFDProc); err == nil {
+		t.Fatalf("expected extra FD 7 to fail pre-checkpoint isolation")
+	}
+
+	openTCPProc := makeProc([]string{"0", "1", "2"}, "   0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345\n")
+	if err := VerifyPreCheckpointIsolation(openTCPProc); err == nil {
+		t.Fatalf("expected active TCP socket to fail pre-checkpoint isolation")
+	}
+}
+
+func TestCheckpointRWProtocol(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	errCh := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 8)
+		n, err := server.Read(buf)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		if string(buf[:n]) != "1" {
+			errCh <- errors.New("expected trigger '1'")
+			return
+		}
+		_, err = server.Write([]byte("restore\n"))
+		errCh <- err
+	}()
+
+	if err := checkpointRW(client, "test-checkpoint"); err != nil {
+		t.Fatalf("checkpointRW failed: %v", err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("mock gvisor side failed: %v", err)
+	}
+}
+
+func TestHealthzServer(t *testing.T) {
+	srv, ln, err := StartHealthzServer("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ShutdownHealthz(srv)
+
+	resp, err := http.Get("http://" + ln.Addr().String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
+	}
+}
+
+func TestGracefulDeadline(t *testing.T) {
+	cases := []struct {
+		maxLife int
+		want    time.Duration
+	}{
+		{0, 210 * time.Second},
+		{3600, 3510 * time.Second},
+		{300, 210 * time.Second},
+		{120, 90 * time.Second},
+		{60, 45 * time.Second},
+		{30, 15 * time.Second},
+		{15, 10 * time.Second},
+		{5, 3 * time.Second},
+	}
+	for _, tc := range cases {
+		if got := GracefulDeadline(tc.maxLife); got != tc.want {
+			t.Errorf("GracefulDeadline(%d) = %v, want %v", tc.maxLife, got, tc.want)
+		}
+	}
+}
+
+func TestUntrackedTarGz_PathTraversalAndSizeCap(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "ok.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Symlink escaping workspace.
+	if err := os.Symlink(outsideFile, filepath.Join(ws, "escape-abs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../etc/passwd", filepath.Join(ws, "escape-rel")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject traversal & absolute paths.
+	for _, bad := range []string{"../outside.txt", "/etc/passwd", "a/../../b", "escape-abs", "escape-rel"} {
+		if _, err := CreateValidatedUntrackedTarGz(ws, []string{bad}, MaxUntrackedTarGzBytes); err == nil {
+			t.Fatalf("expected error for bad path %q", bad)
+		}
+	}
+
+	// Reject archive exceeding size cap.
+	if err := os.WriteFile(filepath.Join(ws, "big.bin"), bytes.Repeat([]byte("0123456789abcdef"), 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateValidatedUntrackedTarGz(ws, []string{"big.bin"}, 128); err == nil {
+		t.Fatalf("expected size cap error")
+	}
+
+	// Reject path traversal on extraction of an untrusted tar.gz.
+	var malicious bytes.Buffer
+	gw := gzip.NewWriter(&malicious)
+	tw := tar.NewWriter(gw)
+	_ = tw.WriteHeader(&tar.Header{Name: "../pwn.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3})
+	_, _ = tw.Write([]byte("bad"))
+	_ = tw.Close()
+	_ = gw.Close()
+	if err := ExtractValidatedTarGz(t.TempDir(), malicious.Bytes(), MaxUntrackedTarGzBytes); err == nil {
+		t.Fatalf("expected ExtractValidatedTarGz to reject ../pwn.txt")
+	}
+}
+
+func createBaseGitBundle(t *testing.T) (bundleBytes []byte, baseSHA string) {
+	t.Helper()
+	ctx := context.Background()
+	repo := t.TempDir()
+	if _, err := runGit(ctx, repo, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, repo, "config", "user.name", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, repo, "config", "user.email", "test@local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, repo, "add", "README.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, repo, "commit", "--quiet", "-m", "initial commit"); err != nil {
+		t.Fatal(err)
+	}
+	shaOut, err := runGit(ctx, repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSHA = strings.TrimSpace(shaOut)
+	bundlePath := filepath.Join(t.TempDir(), "base.bundle")
+	if _, err := runGit(ctx, repo, "bundle", "create", bundlePath, "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	bundleBytes, err = os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bundleBytes, baseSHA
+}
+
+type mockArtifactsServer struct {
+	mu           sync.Mutex
+	assignment   Assignment
+	inputs       map[string][]byte
+	blobs        map[string][]byte
+	blobSHA256   map[string]string
+	events       []StreamEvent
+	progress     []ProgressReport
+	committed    *Manifest
+	commitOrder  []string
+	failBlobOnce atomic.Bool
+	conflictBlob string
+}
+
+func newMockArtifactsServer(a Assignment, inputs map[string][]byte) (*mockArtifactsServer, *httptest.Server) {
+	m := &mockArtifactsServer{
+		assignment: a,
+		inputs:     inputs,
+		blobs:      make(map[string][]byte),
+		blobSHA256: make(map[string]string),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assignment":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(m.assignment)
+
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/inputs/"):
+			name := strings.TrimPrefix(r.URL.Path, "/v1/inputs/")
+			m.mu.Lock()
+			data, ok := m.inputs[name]
+			m.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/events":
+			var evt StreamEvent
+			if err := json.NewDecoder(r.Body).Decode(&evt); err == nil {
+				m.mu.Lock()
+				m.events = append(m.events, evt)
+				m.mu.Unlock()
+			}
+			w.WriteHeader(http.StatusAccepted)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/progress":
+			var rep ProgressReport
+			if err := json.NewDecoder(r.Body).Decode(&rep); err == nil {
+				m.mu.Lock()
+				m.progress = append(m.progress, rep)
+				m.mu.Unlock()
+			}
+			w.WriteHeader(http.StatusAccepted)
+
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
+			name := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
+			if m.conflictBlob == name {
+				http.Error(w, "already exists with different digest", http.StatusConflict)
+				return
+			}
+			if m.failBlobOnce.CompareAndSwap(true, false) {
+				http.Error(w, "transient error", http.StatusServiceUnavailable)
+				return
+			}
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			gotHeader := r.Header.Get("X-Content-SHA256")
+			sum := sha256.Sum256(data)
+			wantHex := hex.EncodeToString(sum[:])
+			if gotHeader != wantHex {
+				http.Error(w, "sha256 mismatch", http.StatusBadRequest)
+				return
+			}
+			m.mu.Lock()
+			m.blobs[name] = data
+			m.blobSHA256[name] = gotHeader
+			m.commitOrder = append(m.commitOrder, "blob:"+name)
+			m.mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/commit":
+			var manifest Manifest
+			if err := json.NewDecoder(r.Body).Decode(&manifest); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			m.mu.Lock()
+			m.committed = &manifest
+			m.commitOrder = append(m.commitOrder, "commit")
+			m.mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	return m, srv
+}
+
+func installFakeClaudeCLI(t *testing.T, script string) string {
+	t.Helper()
+	binDir := t.TempDir()
+	claudePath := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(claudePath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return claudePath
+}
+
+func TestEndToEndTurn_CleanSessionAndArtifacts(t *testing.T) {
+	baseBundle, baseSHA := createBaseGitBundle(t)
+
+	// Fake Claude CLI that makes a commit, edits a tracked file (WIP), adds an
+	// untracked file, writes a valid native .jsonl session AND forbidden decoy
+	// SQLite/credential files, and streams Claude stream-json events to stdout.
+	installFakeClaudeCLI(t, `#!/bin/sh
+set -eu
+if [ "${1:-}" = "--version" ]; then
+  echo "2.1.329 (Claude Code)"
+  exit 0
+fi
+# 1. Create a committed change.
+printf 'committed line\n' >> README.md
+git add README.md
+git commit --quiet -m "feat: add line"
+# 2. Leave an uncommitted tracked change (wip.patch).
+printf 'wip line\n' >> README.md
+# 3. Leave an untracked file (untracked.tar.gz).
+printf 'new untracked file\n' > notes.txt
+# 4. Write native Claude session JSONL plus forbidden SQLite/credential decoys.
+slug=$(pwd | tr '/' '-')
+proj="$CLAUDE_CONFIG_DIR/projects/$slug"
+mkdir -p "$proj"
+cat > "$proj/sess-e2e.jsonl" <<'EOF'
+{"type":"user","version":"2.1.329","message":{"role":"user","content":"update README"}}
+{"type":"assistant","version":"2.1.329","message":{"role":"assistant","usage":{"input_tokens":1000,"cache_read_input_tokens":2000,"context_window":200000},"content":[{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"README.md"}}]}}
+{"type":"user","version":"2.1.329","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"updated README.md"}]}}
+{"type":"assistant","version":"2.1.329","message":{"role":"assistant","usage":{"input_tokens":1100,"cache_read_input_tokens":2200,"context_window":200000},"content":[{"type":"text","text":"Updated README."}]}}
+EOF
+printf 'sqlite-bytes' > "$CLAUDE_CONFIG_DIR/state_5.sqlite"
+printf '{"token":"never-archive"}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+# 5. Emit stream-json events to stdout.
+echo '{"type":"assistant","session_id":"sess-e2e","message":{"role":"assistant","usage":{"input_tokens":1000,"output_tokens":50,"cache_read_input_tokens":2000},"content":[{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"README.md"}}]}}'
+echo '{"type":"user","session_id":"sess-e2e","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"updated README.md"}]}}'
+echo '{"type":"result","session_id":"sess-e2e","result":"Updated README.","total_cost_usd":0.02}'
+`)
+
+	staticSettings := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(staticSettings, []byte(`{"autoUpdates":false}`), 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	mock, srv := newMockArtifactsServer(Assignment{
+		TurnID:             "turn-e2e-1",
+		Role:               "reviewer",
+		CLI:                "claude",
+		CLIVersion:         "2.1.329",
+		Model:              "claude-sonnet-4-6",
+		Prompt:             "review README.md",
+		BaseSHA:            baseSHA,
+		SessionID:          "sess-e2e",
+		Interactive:        true,
+		MaxLifetimeSeconds: 180,
+		Inputs:             []string{"base.bundle"},
+		StaticConfigPath:   staticSettings,
+		TargetFiles:        []string{"README.md"},
+	}, map[string][]byte{
+		"base.bundle": baseBundle,
+	})
+	defer srv.Close()
+	// Exercise transient 503 retry on first blob upload.
+	mock.failBlobOnce.Store(true)
+
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.retryBase = 10 * time.Millisecond
+
+	cfg := Config{
+		Mode:              "direct",
+		ArtifactsURL:      srv.URL,
+		WorkspaceDir:      filepath.Join(t.TempDir(), "workspace"),
+		WorkDir:           filepath.Join(t.TempDir(), "work"),
+		MaxLifetimeSec:    180,
+		HeartbeatInterval: 50 * time.Millisecond,
+	}
+	if err := RunTurn(context.Background(), cfg, client); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+
+	if mock.committed == nil {
+		t.Fatalf("expected manifest.json commit")
+	}
+	if mock.commitOrder[len(mock.commitOrder)-1] != "commit" {
+		t.Fatalf("expected commit to be last call, got order %v", mock.commitOrder)
+	}
+	if !mock.committed.SessionArchived || mock.committed.HandoffBriefUsed {
+		t.Fatalf("expected session_archived=true and handoff_brief_used=false, got %+v", mock.committed)
+	}
+	for _, wantBlob := range []string{
+		"patch.bundle",
+		"wip.patch",
+		"untracked.tar.gz",
+		"usage.json",
+		"coverage.json",
+		"result.json",
+		"transcript.jsonl.gz",
+		"session/cli_state.jsonl.gz",
+	} {
+		if _, ok := mock.blobs[wantBlob]; !ok {
+			t.Fatalf("missing uploaded blob %q (uploaded: %v)", wantBlob, mock.commitOrder)
+		}
+	}
+	// Verify zero SQLite or credential blobs were uploaded.
+	for name := range mock.blobs {
+		if IsForbiddenSessionFile(name) {
+			t.Fatalf("forbidden blob %q was uploaded", name)
+		}
+	}
+	// Verify patch.bundle is a valid git bundle that applies cleanly over base.bundle.
+	verifyDir := t.TempDir()
+	basePath := filepath.Join(verifyDir, "base.bundle")
+	patchPath := filepath.Join(verifyDir, "patch.bundle")
+	_ = os.WriteFile(basePath, baseBundle, 0o600)
+	_ = os.WriteFile(patchPath, mock.blobs["patch.bundle"], 0o600)
+	verifyRepo := filepath.Join(verifyDir, "repo")
+	_ = os.MkdirAll(verifyRepo, 0o755)
+	if err := initWorkspaceFromBundle(context.Background(), verifyRepo, basePath, baseSHA); err != nil {
+		t.Fatalf("init verify repo: %v", err)
+	}
+	if err := applyPatchBundle(context.Background(), verifyRepo, patchPath); err != nil {
+		t.Fatalf("apply uploaded patch.bundle: %v", err)
+	}
+	if !strings.Contains(string(mock.blobs["wip.patch"]), "wip line") {
+		t.Fatalf("expected wip.patch to contain 'wip line', got %q", string(mock.blobs["wip.patch"]))
+	}
+
+	// Verify coverage.json marks README.md inspected (status complete).
+	var cov CoverageReport
+	if err := json.Unmarshal(mock.blobs["coverage.json"], &cov); err != nil {
+		t.Fatal(err)
+	}
+	if cov.Status != "complete" || len(cov.InspectedFiles) != 1 || cov.InspectedFiles[0] != "README.md" {
+		t.Fatalf("unexpected coverage report: %+v", cov)
+	}
+
+	// Verify stream events included tool_call, tool_result, text, usage, and done.
+	seenTypes := make(map[string]bool)
+	for _, ev := range mock.events {
+		seenTypes[ev.Type] = true
+	}
+	for _, wantType := range []string{"tool_call", "tool_result", "text", "usage", "done"} {
+		if !seenTypes[wantType] {
+			t.Fatalf("missing stream event type %q (seen: %v)", wantType, seenTypes)
+		}
+	}
+	if len(mock.progress) == 0 {
+		t.Fatalf("expected progress reports")
+	}
+}
+
+func TestEndToEndTurn_MidToolCallFallsBackToHandoffBrief(t *testing.T) {
+	baseBundle, baseSHA := createBaseGitBundle(t)
+
+	// Fake Claude CLI interrupted mid-tool-call (open tool_use without tool_result)
+	// while still having a commit and WIP diff to preserve.
+	installFakeClaudeCLI(t, `#!/bin/sh
+set -eu
+if [ "${1:-}" = "--version" ]; then
+  echo "2.1.329"
+  exit 0
+fi
+printf 'partial commit\n' >> README.md
+git add README.md
+git commit --quiet -m "wip: partial progress"
+printf 'uncommitted change\n' >> README.md
+slug=$(pwd | tr '/' '-')
+proj="$CLAUDE_CONFIG_DIR/projects/$slug"
+mkdir -p "$proj"
+cat > "$proj/sess-open.jsonl" <<'EOF'
+{"type":"assistant","version":"2.1.329","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_done","name":"Read","input":{"file_path":"README.md"}}]}}
+{"type":"user","version":"2.1.329","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_done","content":"read ok"}]}}
+{"type":"assistant","version":"2.1.329","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_interrupted","name":"Bash","input":{"command":"long-cmd"}}]}}
+EOF
+echo '{"type":"assistant","session_id":"sess-open","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_interrupted","name":"Bash"}]}}'
+`)
+
+	mock, srv := newMockArtifactsServer(Assignment{
+		TurnID:             "turn-fallback-1",
+		Role:               "coder",
+		CLI:                "claude",
+		CLIVersion:         "2.1.329",
+		Prompt:             "implement change",
+		BaseSHA:            baseSHA,
+		SessionID:          "sess-open",
+		MaxLifetimeSeconds: 180,
+		Inputs:             []string{"base.bundle"},
+	}, map[string][]byte{
+		"base.bundle": baseBundle,
+	})
+	defer srv.Close()
+
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Mode:           "direct",
+		ArtifactsURL:   srv.URL,
+		WorkspaceDir:   filepath.Join(t.TempDir(), "workspace"),
+		WorkDir:        filepath.Join(t.TempDir(), "work"),
+		MaxLifetimeSec: 180,
+	}
+	if err := RunTurn(context.Background(), cfg, client); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+
+	if mock.committed == nil {
+		t.Fatalf("expected commit")
+	}
+	if mock.committed.SessionArchived {
+		t.Fatalf("expected session_archived=false when tail has open tool_use")
+	}
+	if !mock.committed.HandoffBriefUsed {
+		t.Fatalf("expected handoff_brief_used=true")
+	}
+	if _, exists := mock.blobs["session/cli_state.jsonl.gz"]; exists {
+		t.Fatalf("corrupt/open session/cli_state.jsonl.gz must not be uploaded")
+	}
+	brief, ok := mock.blobs["handoff_brief.md"]
+	if !ok || len(brief) == 0 || len(brief) > MaxHandoffBriefBytes {
+		t.Fatalf("expected valid handoff_brief.md <= 32 KiB, got ok=%v len=%d", ok, len(brief))
+	}
+	if !strings.Contains(string(brief), "toolu_interrupted") {
+		t.Fatalf("expected handoff_brief.md to explain unmatched tool call, got:\n%s", string(brief))
+	}
+	// patch.bundle and wip.patch MUST still be preserved!
+	if _, ok := mock.blobs["patch.bundle"]; !ok {
+		t.Fatalf("expected patch.bundle to be preserved on fallback")
+	}
+	if _, ok := mock.blobs["wip.patch"]; !ok {
+		t.Fatalf("expected wip.patch to be preserved on fallback")
+	}
+}
+
+func TestPutBlob_ConflictIsFatal(t *testing.T) {
+	mock, srv := newMockArtifactsServer(Assignment{TurnID: "turn-conflict"}, nil)
+	defer srv.Close()
+	mock.conflictBlob = "result.json"
+
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.retryBase = 1 * time.Millisecond
+
+	_, err = client.PutBlob(context.Background(), "result.json", []byte(`{"ok":true}`))
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on HTTP 409, got: %v", err)
+	}
+}
+
+func TestPrepareEphemeralConfigDir_ClaudeAndCodex(t *testing.T) {
+	now := time.Date(2026, 12, 13, 18, 30, 0, 0, time.UTC)
+	sampleLine := []byte(`{"type":"user","text":"hello"}` + "\n")
+	gz, err := gzipBytesDeterministic(sampleLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Claude restore.
+	claudeStatic := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(claudeStatic, []byte(`{"autoUpdates":false}`), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	cCfg, err := PrepareEphemeralConfigDir(t.TempDir(), "/workspace", "claude", claudeStatic, "sess-123", gz, now)
+	if err != nil {
+		t.Fatalf("PrepareEphemeralConfigDir(claude): %v", err)
+	}
+	wantClaudePath := filepath.Join(cCfg.ConfigDir, "projects", "-workspace", "sess-123.jsonl")
+	if cCfg.RestoredSessionPath != wantClaudePath {
+		t.Fatalf("claude session path = %q, want %q", cCfg.RestoredSessionPath, wantClaudePath)
+	}
+	if _, err := os.Stat(filepath.Join(cCfg.ConfigDir, "settings.json")); err != nil {
+		t.Fatalf("expected static settings.json copied: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cCfg.ConfigDir, ".credentials.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected zero credentials in ephemeral claude dir")
+	}
+
+	// Codex restore.
+	codexStatic := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(codexStatic, []byte("disable_response_storage = true\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	xCfg, err := PrepareEphemeralConfigDir(t.TempDir(), "/workspace", "codex", codexStatic, "thread-456", gz, now)
+	if err != nil {
+		t.Fatalf("PrepareEphemeralConfigDir(codex): %v", err)
+	}
+	wantCodexPath := filepath.Join(xCfg.ConfigDir, "sessions", "2026", "12", "13", "rollout-2026-12-13T18-30-00-thread-456.jsonl")
+	if xCfg.RestoredSessionPath != wantCodexPath {
+		t.Fatalf("codex session path = %q, want %q", xCfg.RestoredSessionPath, wantCodexPath)
+	}
+	if _, err := os.Stat(filepath.Join(xCfg.ConfigDir, "config.toml")); err != nil {
+		t.Fatalf("expected static config.toml copied: %v", err)
+	}
+	for _, forbidden := range []string{"state_5.sqlite", "auth.json"} {
+		if _, err := os.Stat(filepath.Join(xCfg.ConfigDir, forbidden)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %q absent from ephemeral codex dir", forbidden)
+		}
+	}
+}
+
+func TestEndToEndTurn_CommandModeProbe(t *testing.T) {
+	mock, srv := newMockArtifactsServer(Assignment{
+		TurnID:             "turn-probe-1",
+		Role:               "spike",
+		CLI:                "command",
+		Command:            []string{"/bin/sh", "-c", "echo probe-ok"},
+		MaxLifetimeSeconds: 60,
+	}, nil)
+	defer srv.Close()
+
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Mode:           "direct",
+		ArtifactsURL:   srv.URL,
+		WorkspaceDir:   filepath.Join(t.TempDir(), "workspace"),
+		WorkDir:        filepath.Join(t.TempDir(), "work"),
+		MaxLifetimeSec: 60,
+	}
+	if err := RunTurn(context.Background(), cfg, client); err != nil {
+		t.Fatalf("RunTurn(command) failed: %v", err)
+	}
+
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	if mock.committed == nil || mock.committed.ExitCode != 0 {
+		t.Fatalf("expected exit_code=0 commit, got %+v", mock.committed)
+	}
+	var res TurnResult
+	if err := json.Unmarshal(mock.blobs["result.json"], &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.FinalText != "probe-ok" || res.Status != "completed" {
+		t.Fatalf("unexpected command result: %+v", res)
+	}
+}
