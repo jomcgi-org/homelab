@@ -1,0 +1,104 @@
+diff --git a/schema/embed.go b/schema/embed.go
+index e994689..7717730 100644
+--- a/schema/embed.go
++++ b/schema/embed.go
+@@ -4,17 +4,57 @@ import (
+ 	"embed"
+ 	"io/fs"
+ 	"path/filepath"
++	"strings"
+ 
+ 	"go.temporal.io/server/common/log"
+ 	"go.temporal.io/server/common/log/tag"
++	pg12 "go.temporal.io/server/schema/postgresql/v12"
+ )
+ 
+ //go:embed *
+ var assets embed.FS
+ 
+ // Assets returns a file system with the contents of the schema directory
++const pg12Prefix = "postgresql/v12"
++
++type pg12OverlayFS struct {
++	base fs.FS
++	pg12 fs.FS
++}
++
++func (o pg12OverlayFS) subPG12(name string) (string, bool) {
++	if name == pg12Prefix {
++		return ".", true
++	}
++	if rest, ok := strings.CutPrefix(name, pg12Prefix+"/"); ok {
++		return rest, true
++	}
++	return "", false
++}
++
++func (o pg12OverlayFS) Open(name string) (fs.File, error) {
++	if sub, ok := o.subPG12(name); ok {
++		return o.pg12.Open(sub)
++	}
++	return o.base.Open(name)
++}
++
++func (o pg12OverlayFS) ReadDir(name string) ([]fs.DirEntry, error) {
++	if sub, ok := o.subPG12(name); ok {
++		return fs.ReadDir(o.pg12, sub)
++	}
++	return fs.ReadDir(o.base, name)
++}
++
++func (o pg12OverlayFS) ReadFile(name string) ([]byte, error) {
++	if sub, ok := o.subPG12(name); ok {
++		return fs.ReadFile(o.pg12, sub)
++	}
++	return fs.ReadFile(o.base, name)
++}
++
+ func Assets() fs.FS {
+-	return assets
++	return pg12OverlayFS{base: assets, pg12: pg12.Assets}
+ }
+ 
+ // PathsByDir returns a list of paths to directories within the schema subdirectory that have versioned schemas in them
+diff --git a/schema/postgresql/v12/embed.go b/schema/postgresql/v12/embed.go
+new file mode 100644
+index 0000000..e34e854
+--- /dev/null
++++ b/schema/postgresql/v12/embed.go
+@@ -0,0 +1,6 @@
++package v12
++
++import "embed"
++
++//go:embed temporal visibility
++var Assets embed.FS
+diff --git a/schema/BUILD.bazel b/schema/BUILD.bazel
+--- a/schema/BUILD.bazel
++++ b/schema/BUILD.bazel
+@@ -43,6 +43,7 @@
+     importpath = "go.temporal.io/server/schema",
+     visibility = ["//visibility:public"],
+     deps = [
+         "//common/log",
+         "//common/log/tag",
++        "//schema/postgresql/v12:postgresql",
+     ],
+diff --git a/schema/postgresql/v12/BUILD.bazel b/schema/postgresql/v12/BUILD.bazel
+--- a/schema/postgresql/v12/BUILD.bazel
++++ b/schema/postgresql/v12/BUILD.bazel
+@@ -3,6 +3,13 @@
+ go_library(
+     name = "postgresql",
+-    srcs = ["version.go"],
++    srcs = [
++        "embed.go",
++        "version.go",
++    ],
++    embedsrcs = glob([
++        "temporal/**",
++        "visibility/**",
++    ]),
+     importpath = "go.temporal.io/server/schema/postgresql/v12",
+     visibility = ["//visibility:public"],
+ )

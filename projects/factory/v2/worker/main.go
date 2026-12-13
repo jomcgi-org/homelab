@@ -1,0 +1,411 @@
+// Command worker runs the Factory v2 Temporal worker for any of the six roles
+// (author-runner, reviewer-runner, intsec-runner, author-apply, review-apply,
+// intsec-apply), enforcing the 16 KiB payload guard, Worker Versioning BuildIDs,
+// and the 15-second ateapi.ListActors HPA actor census on runner roles.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
+	"go.temporal.io/sdk/worker"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/census"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/versioning"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
+)
+
+func main() {
+	var (
+		configPath              = flag.String("config", envOr("FACTORY_V2_CONFIG", ""), "Path to worker YAML config file")
+		roleFlag                = flag.String("role", envOr("FACTORY_V2_ROLE", ""), "Worker role (author-runner|reviewer-runner|intsec-runner|author-apply|review-apply|intsec-apply)")
+		namespaceFlag           = flag.String("namespace", envOr("FACTORY_V2_TEMPORAL_NAMESPACE", ""), "Temporal namespace override")
+		taskQueueFlag           = flag.String("task-queue", envOr("FACTORY_V2_TASK_QUEUE", ""), "Temporal task queue override")
+		buildIDFlag             = flag.String("build-id", envOr("FACTORY_V2_BUILD_ID", ""), "Temporal Worker Versioning BuildID")
+		useBuildIDFlag          = flag.Bool("use-build-id-versioning", envBool("FACTORY_V2_USE_BUILD_ID_VERSIONING"), "Enable BuildID worker versioning")
+		temporalAddrFlag        = flag.String("temporal-address", envOr("FACTORY_V2_TEMPORAL_ADDRESS", ""), "Temporal frontend host:port")
+		temporalServerNameFlag  = flag.String("temporal-server-name", envOr("FACTORY_V2_TEMPORAL_SERVER_NAME", ""), "Temporal TLS server name")
+		temporalCertFlag        = flag.String("temporal-tls-cert", envOr("FACTORY_V2_TEMPORAL_TLS_CERT", ""), "Temporal mTLS client certificate PEM")
+		temporalKeyFlag         = flag.String("temporal-tls-key", envOr("FACTORY_V2_TEMPORAL_TLS_KEY", ""), "Temporal mTLS client key PEM (defaults to cert path for bundle)")
+		temporalCAFlag          = flag.String("temporal-tls-ca", envOr("FACTORY_V2_TEMPORAL_TLS_CA", ""), "Temporal TLS CA bundle PEM")
+		artifactsURLFlag        = flag.String("artifacts-url", envOr("FACTORY_V2_ARTIFACTS_URL", ""), "factory-artifacts HTTP(S) base URL")
+		artifactsTokenFlag      = flag.String("artifacts-token-file", envOr("FACTORY_V2_ARTIFACTS_TOKEN_FILE", ""), "Projected SA JWT path for factory-artifacts")
+		ateEndpointFlag         = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
+		ateServerNameFlag       = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
+		ateCAFlag               = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
+		ateTokenFlag            = flag.String("ate-token-file", envOr("FACTORY_V2_ATE_TOKEN_FILE", ""), "Projected SA JWT path for ate-api-server")
+		metricsAddrFlag         = flag.String("metrics-addr", envOr("FACTORY_V2_METRICS_ADDR", ""), "HTTP listen address for /metrics, /healthz, /readyz")
+	)
+	flag.Parse()
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	cfg, err := roles.LoadConfig(*configPath)
+	if err != nil {
+		logger.Error("load worker config failed", "err", err)
+		os.Exit(1)
+	}
+	applyOverrides(&cfg, overrideValues{
+		role:               *roleFlag,
+		namespace:          *namespaceFlag,
+		taskQueue:          *taskQueueFlag,
+		buildID:            *buildIDFlag,
+		useBuildID:         *useBuildIDFlag,
+		temporalAddr:       *temporalAddrFlag,
+		temporalServerName: *temporalServerNameFlag,
+		temporalCert:       *temporalCertFlag,
+		temporalKey:        *temporalKeyFlag,
+		temporalCA:         *temporalCAFlag,
+		artifactsURL:       *artifactsURLFlag,
+		artifactsToken:     *artifactsTokenFlag,
+		ateEndpoint:        *ateEndpointFlag,
+		ateServerName:      *ateServerNameFlag,
+		ateCA:              *ateCAFlag,
+		ateToken:           *ateTokenFlag,
+		metricsAddr:        *metricsAddrFlag,
+	})
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		logger.Error("invalid worker config", "err", err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	reg := prometheus.NewRegistry()
+	var ateClient ateapi.ControlClient
+	var ateConn *grpc.ClientConn
+	if cfg.ATEEndpoint != "" {
+		ateConn, err = dialATE(cfg)
+		if err != nil {
+			logger.Error("dial ate-api-server failed", "err", err)
+			os.Exit(1)
+		}
+		defer ateConn.Close()
+		ateClient = ateapi.NewControlClient(ateConn)
+	}
+
+	if cfg.Role.IsRunner() && len(cfg.CensusTargets) > 0 {
+		if ateClient == nil {
+			logger.Error("runner role with censusTargets requires ateEndpoint")
+			os.Exit(1)
+		}
+		targets := make([]census.Target, 0, len(cfg.CensusTargets))
+		for _, t := range cfg.CensusTargets {
+			targets = append(targets, census.Target{
+				Atespace:      t.Atespace,
+				PoolNamespace: t.PoolNamespace,
+				Pool:          t.Pool,
+				Spare:         t.Spare,
+			})
+		}
+		exp := census.NewExporter(
+			ateClient,
+			targets,
+			census.WithInterval(cfg.CensusInterval),
+			census.WithMaxAge(cfg.CensusMaxAge),
+			census.WithLogger(logger),
+		)
+		reg.MustRegister(exp)
+		go exp.Run(ctx)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	httpSrv := &http.Server{
+		Addr:              cfg.MetricsAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("metrics server failed", "err", err)
+		}
+	}()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdownCtx)
+	}()
+
+	guardedDC := payloadguard.NewGuardedDataConverter(nil)
+	guardInterceptor := payloadguard.NewInterceptor(guardedDC)
+
+	clientOpts := client.Options{
+		HostPort:      cfg.TemporalAddress,
+		Namespace:     cfg.Namespace,
+		DataConverter: guardedDC,
+		Interceptors:  []interceptor.ClientInterceptor{guardInterceptor},
+	}
+	if cfg.TemporalTLSCert != "" || cfg.TemporalTLSCA != "" {
+		tlsCfg, err := buildTemporalTLS(cfg)
+		if err != nil {
+			logger.Error("configure Temporal TLS failed", "err", err)
+			os.Exit(1)
+		}
+		clientOpts.ConnectionOptions = client.ConnectionOptions{TLS: tlsCfg}
+	}
+
+	temporalClient, err := client.Dial(clientOpts)
+	if err != nil {
+		logger.Error("dial Temporal failed", "err", err)
+		os.Exit(1)
+	}
+	defer temporalClient.Close()
+
+	workerOpts := worker.Options{
+		Interceptors: []interceptor.WorkerInterceptor{guardInterceptor},
+	}
+	if err := versioning.Apply(&workerOpts, versioning.Options{
+		BuildID:                 cfg.BuildID,
+		UseBuildIDForVersioning: cfg.UseBuildIDForVersioning,
+	}); err != nil {
+		logger.Error("configure worker versioning failed", "err", err)
+		os.Exit(1)
+	}
+
+	w := worker.New(temporalClient, cfg.TaskQueue, workerOpts)
+	registerRoleHandlers(w, cfg, ateClient)
+
+	logger.Info("starting factory v2 worker",
+		"role", string(cfg.Role),
+		"namespace", cfg.Namespace,
+		"task_queue", cfg.TaskQueue,
+		"build_id", workerOpts.BuildID,
+		"build_id_versioning", workerOpts.UseBuildIDForVersioning,
+	)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- w.Run(worker.InterruptCh())
+	}()
+
+	select {
+	case <-ctx.Done():
+		w.Stop()
+	case err := <-errCh:
+		if err != nil {
+			logger.Error("temporal worker exited with error", "err", err)
+			os.Exit(1)
+		}
+	}
+}
+
+func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient) {
+	runnerActs := &activities.RunnerActivities{
+		ATEClient:          ateClient,
+		ArtifactsURL:       cfg.ArtifactsURL,
+		ArtifactsTokenFile: cfg.ArtifactsTokenFile,
+	}
+
+	switch cfg.Role {
+	case roles.RoleAuthorRunner:
+		w.RegisterWorkflow(workflows.WorkItemWorkflow)
+		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
+		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
+		w.RegisterActivity(runnerActs)
+	case roles.RoleReviewerRunner:
+		w.RegisterWorkflow(workflows.PRReviewWorkflow)
+		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
+		w.RegisterActivity(runnerActs)
+	case roles.RoleIntsecRunner:
+		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
+		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
+		w.RegisterActivity(runnerActs)
+	case roles.RoleAuthorApply, roles.RoleReviewApply, roles.RoleIntsecApply:
+		// Slice 1 apply workers poll their role task queues; Slice 2-4 register apply activities.
+		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
+	}
+}
+
+func buildTemporalTLS(cfg roles.Config) (*tls.Config, error) {
+	keyPath := cfg.TemporalTLSKey
+	if keyPath == "" {
+		keyPath = cfg.TemporalTLSCert
+	}
+	var rootCAs *x509.CertPool
+	if cfg.TemporalTLSCA != "" {
+		raw, err := os.ReadFile(cfg.TemporalTLSCA)
+		if err != nil {
+			return nil, fmt.Errorf("read Temporal CA %q: %w", cfg.TemporalTLSCA, err)
+		}
+		rootCAs = x509.NewCertPool()
+		if !rootCAs.AppendCertsFromPEM(raw) {
+			return nil, fmt.Errorf("parse Temporal CA %q", cfg.TemporalTLSCA)
+		}
+	}
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ServerName: cfg.TemporalServerName,
+		RootCAs:    rootCAs,
+	}
+	if cfg.TemporalTLSCert != "" {
+		// Validate cert is readable on startup and reload dynamically on rotation.
+		if _, err := tls.LoadX509KeyPair(cfg.TemporalTLSCert, keyPath); err != nil {
+			return nil, fmt.Errorf("load Temporal client cert: %w", err)
+		}
+		certPath := cfg.TemporalTLSCert
+		tlsCfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+			if err != nil {
+				return nil, err
+			}
+			return &cert, nil
+		}
+	}
+	return tlsCfg, nil
+}
+
+type bearerTokenFile struct{ path string }
+
+func (b bearerTokenFile) GetRequestMetadata(_ context.Context, _ ...string) (map[string]string, error) {
+	if b.path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(b.path)
+	if err != nil {
+		return nil, fmt.Errorf("read bearer token %q: %w", b.path, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return nil, errors.New("bearer token file is empty")
+	}
+	return map[string]string{"authorization": "Bearer " + token}, nil
+}
+
+func (b bearerTokenFile) RequireTransportSecurity() bool { return true }
+
+func dialATE(cfg roles.Config) (*grpc.ClientConn, error) {
+	if cfg.ATECAFile == "" {
+		return nil, errors.New("ateCaFile is required when ateEndpoint is set")
+	}
+	raw, err := os.ReadFile(cfg.ATECAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read ATE CA %q: %w", cfg.ATECAFile, err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(raw) {
+		return nil, fmt.Errorf("parse ATE CA %q", cfg.ATECAFile)
+	}
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ServerName: cfg.ATEServerName,
+		RootCAs:    pool,
+	}
+	opts := []grpc.DialOption{
+		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
+	}
+	if cfg.ATETokenFile != "" {
+		opts = append(opts, grpc.WithPerRPCCredentials(bearerTokenFile{path: cfg.ATETokenFile}))
+	}
+	return grpc.NewClient(cfg.ATEEndpoint, opts...)
+}
+
+type overrideValues struct {
+	role               string
+	namespace          string
+	taskQueue          string
+	buildID            string
+	useBuildID         bool
+	temporalAddr       string
+	temporalServerName string
+	temporalCert       string
+	temporalKey        string
+	temporalCA         string
+	artifactsURL       string
+	artifactsToken     string
+	ateEndpoint        string
+	ateServerName      string
+	ateCA              string
+	ateToken           string
+	metricsAddr        string
+}
+
+func applyOverrides(cfg *roles.Config, o overrideValues) {
+	if o.role != "" {
+		cfg.Role = roles.Role(o.role)
+	}
+	if o.namespace != "" {
+		cfg.Namespace = o.namespace
+	}
+	if o.taskQueue != "" {
+		cfg.TaskQueue = o.taskQueue
+	}
+	if o.buildID != "" {
+		cfg.BuildID = o.buildID
+	}
+	if o.useBuildID {
+		cfg.UseBuildIDForVersioning = true
+	}
+	if o.temporalAddr != "" {
+		cfg.TemporalAddress = o.temporalAddr
+	}
+	if o.temporalServerName != "" {
+		cfg.TemporalServerName = o.temporalServerName
+	}
+	if o.temporalCert != "" {
+		cfg.TemporalTLSCert = o.temporalCert
+	}
+	if o.temporalKey != "" {
+		cfg.TemporalTLSKey = o.temporalKey
+	}
+	if o.temporalCA != "" {
+		cfg.TemporalTLSCA = o.temporalCA
+	}
+	if o.artifactsURL != "" {
+		cfg.ArtifactsURL = o.artifactsURL
+	}
+	if o.artifactsToken != "" {
+		cfg.ArtifactsTokenFile = o.artifactsToken
+	}
+	if o.ateEndpoint != "" {
+		cfg.ATEEndpoint = o.ateEndpoint
+	}
+	if o.ateServerName != "" {
+		cfg.ATEServerName = o.ateServerName
+	}
+	if o.ateCA != "" {
+		cfg.ATECAFile = o.ateCA
+	}
+	if o.ateToken != "" {
+		cfg.ATETokenFile = o.ateToken
+	}
+	if o.metricsAddr != "" {
+		cfg.MetricsAddr = o.metricsAddr
+	}
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envBool(key string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	return v == "1" || v == "true" || v == "yes"
+}

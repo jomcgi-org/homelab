@@ -32,6 +32,8 @@ oci_digest_manifest(
         "//projects/factory/run/image:image.info": "//projects/factory/run/image:image.push",
         "//projects/factory/v2/seeds/claude:image.info": "//projects/factory/v2/seeds/claude:image.push",
         "//projects/factory/v2/seeds/codex:image.info": "//projects/factory/v2/seeds/codex:image.push",
+        "//projects/factory/v2/temporal-server/image:image.info": "//projects/factory/v2/temporal-server/image:image.push",
+        "//projects/factory/v2/worker/image:image.info": "//projects/factory/v2/worker/image:image.push",
         "//projects/grimoire/campaign:image.info": "//projects/grimoire/campaign:image.push",
         "//projects/grimoire/corpus:image.info": "//projects/grimoire/corpus:image.push",
         "//projects/hikes:image.info": "//projects/hikes:image.push",
