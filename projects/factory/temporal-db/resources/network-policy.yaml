@@ -1,0 +1,84 @@
+# The temporal-db namespace's allowlist under the cluster-wide default-deny
+# (projects/home-cluster/platform/network-policy/). Only temporal-server in
+# factory may connect to port 5432.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    # Before the Cluster (wave 0), whose instances need the API server.
+    argocd.argoproj.io/sync-wave: "-3"
+  name: temporal-db
+  namespace: temporal-db
+spec:
+  # The instances and the operator's initdb and join Jobs.
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: temporal-db
+  ingress:
+    - fromEndpoints:
+        # Temporal server in factory only.
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: temporal-server
+        # Replication and pg_basebackup between instances.
+        - matchLabels:
+            cnpg.io/cluster: temporal-db
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # The instance manager: the operator, and peers checking each other's
+    # status during failover.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cnpg-system
+            app.kubernetes.io/name: cloudnative-pg
+        - matchLabels:
+            cnpg.io/cluster: temporal-db
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: temporal-db
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+    # WAL archives and base backups.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: garage
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: "3900"
+              protocol: TCP
+---
+# The setup Jobs contact the API for Secrets and the backup ObjectStore.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: temporal-db-setup
+  namespace: temporal-db
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: temporal-db-setup
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP

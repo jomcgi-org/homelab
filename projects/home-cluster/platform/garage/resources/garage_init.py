@@ -55,9 +55,12 @@ CAPACITY = 50 * 10**9  # bytes per node; used for balancing, not enforced
 BUCKETS = [
     "factory-itsaplan",
     "factory-evidence",
+    "factory-bundles",
+    "factory-intsec-bundles",
     "ate-snapshots",
     "kagent-pg-backups",
     "factory-db-backups",
+    "temporal-db-backups",
     "authentik-pg-backups",
     "bosun-artifacts",
     "bosun-libs",
@@ -70,9 +73,12 @@ BUCKETS = [
 GRANTS = [
     ("factory-itsaplan", "factory", "factory-itsaplan-s3"),
     ("factory-evidence", "factory", "factory-evidence-s3"),
+    ("factory-bundles", "factory", "factory-bundles-s3"),
+    ("factory-intsec-bundles", "factory", "factory-intsec-bundles-s3"),
     ("kagent-pg-backups", "kagent-pg", "kagent-pg-s3"),
     ("factory-db-backups", "factory-db", "factory-db-s3"),
     ("factory-db-backups", "factory-db-drill", "factory-db-recovery-s3", "read"),
+    ("temporal-db-backups", "temporal-db", "temporal-db-s3"),
     ("authentik-pg-backups", "authentik", "authentik-pg-s3"),
     ("ate-snapshots", "ate-system", "ate-snapshots-s3"),
     # Bosun's artifacts (projects/factory/discord/artifacts): only the MCP

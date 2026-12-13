@@ -1,0 +1,35 @@
+{
+  "apiVersion": "barmancloud.cnpg.io/v1",
+  "kind": "ObjectStore",
+  "metadata": {
+    "name": "temporal-db-backups",
+    "namespace": "temporal-db"
+  },
+  "spec": {
+    "retentionPolicy": "3d",
+    "configuration": {
+      "endpointURL": "http://garage.garage.svc:3900",
+      "s3Credentials": {
+        "accessKeyId": {
+          "name": "temporal-db-s3",
+          "key": "AWS_ACCESS_KEY_ID"
+        },
+        "secretAccessKey": {
+          "name": "temporal-db-s3",
+          "key": "AWS_SECRET_ACCESS_KEY"
+        },
+        "region": {
+          "name": "temporal-db-s3",
+          "key": "AWS_REGION"
+        }
+      },
+      "wal": {
+        "compression": "gzip"
+      },
+      "data": {
+        "compression": "gzip",
+        "additionalCommandArgs": ["--min-chunk-size=64MB"]
+      }
+    }
+  }
+}

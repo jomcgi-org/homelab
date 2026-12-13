@@ -48,6 +48,7 @@ flowchart LR
 | GitHub | Owns PRs, checks and the merge queue | External service | Hosted | Branches and PRs | GitHub App installations |
 | Hindsight | Stores reusable coding lessons | `../hindsight/` | Image 1.2.1, embeddings `mongodb/voyage-4-large`, decision model `typesafe/jev-1.14` | Recalled and retained text | Database and model credentials |
 | db | The factory's CNPG Cluster (itsaplan, later the connector) and its Secrets | `db/` | CNPG operator | Database clients in the factory namespaces | Generated database logins |
+| temporal-db | Dedicated PostgreSQL 16 CNPG Cluster for Temporal (Factory v2) and its credentials Secret in `factory` | `temporal-db/` | CNPG operator | `temporal-server` queries | Generated database login and Garage backup key |
 | kagent-postgres | kagent's CNPG Cluster and the Secrets the factory chart reads | `kagent-postgres/` | CNPG operator | kagent controller queries | Generated database logins |
 | buckets | The factory namespace's Garage bucket keys | `buckets/` | Garage | None | Garage bucket keys |
 | discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |

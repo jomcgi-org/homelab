@@ -1,0 +1,104 @@
+# Dedicated PostgreSQL 16 cluster for Temporal (Factory v2).
+# Isolates Temporal history and visibility WAL churn and schema-migration
+# version requirements from factory-db (PostgreSQL 18.4).
+#
+# Runs in its own namespace, temporal-db, so the backup key and login-source
+# Secret stay out of factory; only temporal-db-credentials is written there.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: temporal-db
+  namespace: temporal-db
+  annotations:
+    # After temporal-db-init (wave -1, setup.yaml).
+    argocd.argoproj.io/sync-wave: "0"
+    # Neither a prune nor deleting the Application removes the database; the
+    # operator deletes its PVCs with the Cluster.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  priorityClassName: factory-platform
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-system-trixie@sha256:9fad9f69b1ddcefe53ad6f300159891b1c90e8d7b1cf56c5ad338c7cb9d98294
+  primaryUpdateStrategy: unsupervised
+  smartShutdownTimeout: 15
+  enableSuperuserAccess: false
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  storage:
+    size: 5Gi
+    storageClass: local-path
+  resources:
+    requests:
+      cpu: 50m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  postgresql:
+    parameters:
+      wal_compression: zstd
+      checkpoint_timeout: 15min
+  bootstrap:
+    initdb:
+      database: temporal
+      owner: temporal
+      secret:
+        name: temporal-db-login
+  managed:
+    roles:
+      - name: temporal
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: -1
+        passwordSecret:
+          name: temporal-db-login
+  plugins:
+    # CNPG's mutating webhook defaults enabled to true on plugins list entries;
+    # declare it so Argo CD stays Synced.
+    - name: barman-cloud.cloudnative-pg.io
+      enabled: true
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: temporal-db-backups
+        serverName: temporal-db-v1
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: temporal-db-visibility
+  namespace: temporal-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  cluster:
+    name: temporal-db
+  name: temporal_visibility
+  owner: temporal
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: temporal-db-daily
+  namespace: temporal-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # Half an hour after factory-db's daily backup.
+  schedule: "0 15 3 * * *"
+  immediate: true
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  cluster:
+    name: temporal-db
