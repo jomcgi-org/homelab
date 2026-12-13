@@ -1,10 +1,12 @@
-// A minimal subset of the Agent Substrate control API, for factory-run.
+// A minimal subset of the Agent Substrate control API, for factory-run and
+// Factory v2 runners.
 //
-// Source: github.com/jomcgi-org/substrate, branch fork/seed-slice1 (HOME-925),
+// Source: github.com/jomcgi-org/substrate, commit
+// 92de8c14ecc2e47159cc8943a36573553b95a6cf (branch fork/seed-slice1, HOME-925),
 // file api/ateapi/v1/ateapi.proto (Apache License 2.0, The Agent Substrate
-// Authors). This file keeps only the messages that factory-run reads or writes,
-// and drops every other field. The package, service and method names and the
-// field numbers match the source, so the wire format is identical.
+// Authors). This file keeps only the messages that factory callers read or
+// write, and drops every other field. The package, service and method names and
+// the field numbers match the source, so the wire format is identical.
 //
 // Regenerate the Go code with ./generate.sh. Never edit the *.pb.go files.
 
@@ -22,6 +24,10 @@ service Control {
   rpc ResumeActor(ResumeActorRequest) returns (ResumeActorResponse) {}
   rpc DeleteActor(DeleteActorRequest) returns (Actor) {}
   rpc ListActors(ListActorsRequest) returns (ListActorsResponse) {}
+  rpc GetActorEgressPolicy(GetActorEgressPolicyRequest) returns (EgressPolicy) {}
+  rpc CreateActorEgressPolicy(CreateActorEgressPolicyRequest) returns (EgressPolicy) {}
+  rpc UpdateActorEgressPolicy(UpdateActorEgressPolicyRequest) returns (EgressPolicy) {}
+  rpc DeleteActorEgressPolicy(DeleteActorEgressPolicyRequest) returns (EgressPolicy) {}
 }
 
 message ObjectRef {
@@ -117,4 +123,76 @@ message ListActorsRequest {
 message ListActorsResponse {
   repeated Actor actors = 1;
   string next_page_token = 2;
+}
+
+message EgressPolicy {
+  ResourceMetadata metadata = 1;
+  repeated EgressRule rules = 2;
+}
+
+message EgressRule {
+  HttpRule http = 1;
+  HttpsRule https = 2;
+  TlsPassthroughRule tls_passthrough = 3;
+}
+
+message HttpRule {
+  repeated string hostnames = 1;
+  Ports ports = 2;
+  HttpRuleEffects effects = 3;
+}
+
+message HttpsRule {
+  repeated string hostnames = 1;
+  Ports ports = 2;
+  HttpRuleEffects effects = 3;
+}
+
+message TlsPassthroughRule {
+  repeated string hostnames = 1;
+  Ports ports = 2;
+}
+
+message Ports {
+  AllPorts all = 1;
+  repeated int32 numbers = 2;
+}
+
+message AllPorts {}
+
+message HttpRuleEffects {
+  repeated CredentialHeader replace_headers = 1;
+}
+
+message CredentialHeader {
+  string header = 1;
+  string prefix = 2;
+  string credential_uri = 3;
+  ActorJwtSource actor_jwt = 4;
+}
+
+message ActorJwtSource {
+  repeated string audiences = 1;
+  int64 expiration_seconds = 2;
+}
+
+message GetActorEgressPolicyRequest {
+  ObjectRef actor = 1;
+  string name = 2;
+}
+
+message CreateActorEgressPolicyRequest {
+  ObjectRef actor = 1;
+  EgressPolicy egress_policy = 2;
+}
+
+message UpdateActorEgressPolicyRequest {
+  ObjectRef actor = 1;
+  EgressPolicy egress_policy = 2;
+}
+
+message DeleteActorEgressPolicyRequest {
+  ObjectRef actor = 1;
+  string name = 2;
+  DeleteOptions options = 3;
 }

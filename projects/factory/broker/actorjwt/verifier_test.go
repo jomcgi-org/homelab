@@ -405,3 +405,68 @@ func TestVerifyBoundaries(t *testing.T) {
 		t.Fatalf("after rotation: %d JWKS requests, want 2", fetches)
 	}
 }
+
+func TestRequireActorUID(t *testing.T) {
+	idp := fakes.NewIdP(t)
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	key := fakes.NewECSigner(t, "k1")
+	idp.Publish(key)
+	ctx := context.Background()
+
+	strict, err := New(Options{
+		Issuer:          idp.URL,
+		Audience:        audience,
+		HTTPClient:      idp.Client(),
+		Now:             c.Now,
+		RequireActorUID: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := newVerifier(t, idp, c)
+
+	withUID := func(uid *string) string {
+		claims := claimsAt(idp, c.Now())
+		actor := claims["actor.ate.dev"].(map[string]string)
+		if uid == nil {
+			delete(actor, "actorUID")
+		} else {
+			actor["actorUID"] = *uid
+		}
+		return key.Sign(t, claims)
+	}
+
+	empty := ""
+	nonEmpty := "uid-fork-child-1"
+	missingToken := withUID(nil)
+	emptyToken := withUID(&empty)
+	validToken := withUID(&nonEmpty)
+
+	// Legacy default (RequireActorUID: false) accepts missing or empty actorUID.
+	for name, tok := range map[string]string{"missing": missingToken, "empty": emptyToken} {
+		id, err := legacy.Verify(ctx, tok)
+		if err != nil {
+			t.Fatalf("legacy Verify(%s): %v", name, err)
+		}
+		if id.ActorUID != "" {
+			t.Fatalf("legacy Verify(%s) ActorUID = %q, want empty", name, id.ActorUID)
+		}
+	}
+
+	// Strict mode (RequireActorUID: true) rejects missing or empty actorUID with ReasonActorUID.
+	for name, tok := range map[string]string{"missing": missingToken, "empty": emptyToken} {
+		id, err := strict.Verify(ctx, tok)
+		if reason(err) != ReasonActorUID || id != (Identity{}) {
+			t.Fatalf("strict Verify(%s) = (%+v, %v), want reason %q", name, id, err, ReasonActorUID)
+		}
+	}
+
+	// Non-empty actorUID succeeds in strict mode and preserves the UID.
+	id, err := strict.Verify(ctx, validToken)
+	if err != nil {
+		t.Fatalf("strict Verify(valid): %v", err)
+	}
+	if id.ActorUID != nonEmpty || id.Atespace != "factory-homelab" || id.ActorName != "session-1" {
+		t.Fatalf("strict Verify(valid) identity = %+v", id)
+	}
+}

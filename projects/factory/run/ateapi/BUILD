@@ -4,7 +4,7 @@
 # ateapi.proto into proto rules.
 # gazelle:proto disable
 
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "ateapi",
@@ -15,7 +15,7 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/run/ateapi",
     # keep
     visibility = [
-        "//projects/factory/run:__subpackages__",
+        "//projects/factory:__subpackages__",
     ],
     deps = [
         "@org_golang_google_grpc//:grpc",
@@ -24,6 +24,16 @@ go_library(
         "@org_golang_google_protobuf//reflect/protoreflect",
         "@org_golang_google_protobuf//runtime/protoimpl",
         "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+go_test(
+    name = "ateapi_test",
+    srcs = ["ateapi_test.go"],
+    embed = [":ateapi"],
+    deps = [
+        "@org_golang_google_protobuf//encoding/protowire",
+        "@org_golang_google_protobuf//proto",
     ],
 )
 

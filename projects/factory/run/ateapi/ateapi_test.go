@@ -1,0 +1,166 @@
+package ateapi
+
+import (
+	"testing"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestCreateActorEgressPolicyWireFormat(t *testing.T) {
+	req := &CreateActorEgressPolicyRequest{
+		Actor: &ObjectRef{
+			Atespace: "factory-r-homelab",
+			Name:     "turn-abc-0",
+		},
+		EgressPolicy: &EgressPolicy{
+			Metadata: &ResourceMetadata{
+				Atespace: "factory-r-homelab",
+				Name:     "default",
+			},
+			Rules: []*EgressRule{
+				{
+					Http: &HttpRule{
+						Hostnames: []string{
+							"factory-artifacts.factory.svc",
+							"factory-broker.factory.svc",
+						},
+						Ports: &Ports{Numbers: []int32{8080}},
+						Effects: &HttpRuleEffects{
+							ReplaceHeaders: []*CredentialHeader{
+								{
+									Header: "Authorization",
+									Prefix: "Bearer ",
+									ActorJwt: &ActorJwtSource{
+										Audiences:         []string{"factory-artifacts"},
+										ExpirationSeconds: 900,
+									},
+								},
+							},
+						},
+					},
+				},
+				{
+					Https: &HttpsRule{
+						Hostnames: []string{"api.example.com"},
+						Ports:     &Ports{Numbers: []int32{443}},
+						Effects: &HttpRuleEffects{
+							ReplaceHeaders: []*CredentialHeader{
+								{
+									Header:        "Authorization",
+									Prefix:        "Bearer ",
+									CredentialUri: "ate-secret://k8s/default/api-token",
+								},
+							},
+						},
+					},
+				},
+				{
+					TlsPassthrough: &TlsPassthroughRule{
+						Hostnames: []string{"factory-run.factory.svc"},
+						Ports:     &Ports{All: &AllPorts{}},
+					},
+				},
+			},
+		},
+	}
+
+	raw, err := proto.Marshal(req)
+	if err != nil {
+		t.Fatalf("Marshal(CreateActorEgressPolicyRequest): %v", err)
+	}
+
+	var decoded CreateActorEgressPolicyRequest
+	if err := proto.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("Unmarshal(CreateActorEgressPolicyRequest): %v", err)
+	}
+	if !proto.Equal(req, &decoded) {
+		t.Fatalf("round-trip mismatch:\ngot:  %v\nwant: %v", &decoded, req)
+	}
+
+	// Verify top-level wire field numbers match upstream substrate ateapi.proto:
+	// field 1 = actor (bytes), field 2 = egress_policy (bytes).
+	seen := map[protowire.Number]protowire.Type{}
+	for b := raw; len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			t.Fatalf("ConsumeTag error: %v", protowire.ParseError(n))
+		}
+		b = b[n:]
+		m := protowire.ConsumeFieldValue(num, typ, b)
+		if m < 0 {
+			t.Fatalf("ConsumeFieldValue error: %v", protowire.ParseError(m))
+		}
+		seen[num] = typ
+		b = b[m:]
+	}
+	if seen[1] != protowire.BytesType || seen[2] != protowire.BytesType || len(seen) != 2 {
+		t.Fatalf("unexpected top-level wire fields: %v", seen)
+	}
+}
+
+func TestEgressPolicyCRUDRequestsAndMethodNames(t *testing.T) {
+	if got, want := Control_GetActorEgressPolicy_FullMethodName, "/substrate.ateapi.v1.Control/GetActorEgressPolicy"; got != want {
+		t.Fatalf("GetActorEgressPolicy method = %q, want %q", got, want)
+	}
+	if got, want := Control_CreateActorEgressPolicy_FullMethodName, "/substrate.ateapi.v1.Control/CreateActorEgressPolicy"; got != want {
+		t.Fatalf("CreateActorEgressPolicy method = %q, want %q", got, want)
+	}
+	if got, want := Control_UpdateActorEgressPolicy_FullMethodName, "/substrate.ateapi.v1.Control/UpdateActorEgressPolicy"; got != want {
+		t.Fatalf("UpdateActorEgressPolicy method = %q, want %q", got, want)
+	}
+	if got, want := Control_DeleteActorEgressPolicy_FullMethodName, "/substrate.ateapi.v1.Control/DeleteActorEgressPolicy"; got != want {
+		t.Fatalf("DeleteActorEgressPolicy method = %q, want %q", got, want)
+	}
+
+	delReq := &DeleteActorEgressPolicyRequest{
+		Actor:   &ObjectRef{Atespace: "factory-r-homelab", Name: "turn-abc-0"},
+		Name:    "default",
+		Options: &DeleteOptions{Version: 3, Uid: "egress-uid-1"},
+	}
+	raw, err := proto.Marshal(delReq)
+	if err != nil {
+		t.Fatalf("Marshal(DeleteActorEgressPolicyRequest): %v", err)
+	}
+	var delDecoded DeleteActorEgressPolicyRequest
+	if err := proto.Unmarshal(raw, &delDecoded); err != nil {
+		t.Fatalf("Unmarshal(DeleteActorEgressPolicyRequest): %v", err)
+	}
+	if !proto.Equal(delReq, &delDecoded) {
+		t.Fatalf("DeleteActorEgressPolicyRequest mismatch:\ngot:  %v\nwant: %v", &delDecoded, delReq)
+	}
+
+	updReq := &UpdateActorEgressPolicyRequest{
+		Actor: &ObjectRef{Atespace: "factory-r-homelab", Name: "turn-abc-0"},
+		EgressPolicy: &EgressPolicy{
+			Metadata: &ResourceMetadata{Atespace: "factory-r-homelab", Name: "default", Uid: "egress-uid-1", Version: 1},
+		},
+	}
+	updRaw, err := proto.Marshal(updReq)
+	if err != nil {
+		t.Fatalf("Marshal(UpdateActorEgressPolicyRequest): %v", err)
+	}
+	var updDecoded UpdateActorEgressPolicyRequest
+	if err := proto.Unmarshal(updRaw, &updDecoded); err != nil {
+		t.Fatalf("Unmarshal(UpdateActorEgressPolicyRequest): %v", err)
+	}
+	if !proto.Equal(updReq, &updDecoded) {
+		t.Fatalf("UpdateActorEgressPolicyRequest mismatch:\ngot:  %v\nwant: %v", &updDecoded, updReq)
+	}
+
+	getReq := &GetActorEgressPolicyRequest{
+		Actor: &ObjectRef{Atespace: "factory-r-homelab", Name: "turn-abc-0"},
+		Name:  "default",
+	}
+	getRaw, err := proto.Marshal(getReq)
+	if err != nil {
+		t.Fatalf("Marshal(GetActorEgressPolicyRequest): %v", err)
+	}
+	var getDecoded GetActorEgressPolicyRequest
+	if err := proto.Unmarshal(getRaw, &getDecoded); err != nil {
+		t.Fatalf("Unmarshal(GetActorEgressPolicyRequest): %v", err)
+	}
+	if !proto.Equal(getReq, &getDecoded) {
+		t.Fatalf("GetActorEgressPolicyRequest mismatch:\ngot:  %v\nwant: %v", &getDecoded, getReq)
+	}
+}

@@ -64,6 +64,7 @@ const (
 	ReasonNotYetValid     = "not_yet_valid"
 	ReasonSubject         = "subject"
 	ReasonAtespace        = "atespace"
+	ReasonActorUID        = "actor_uid"
 	ReasonKeysUnavailable = "keys_unavailable"
 )
 
@@ -92,7 +93,10 @@ type Options struct {
 	// kid may trigger, so invalid tokens cannot overload the issuer.
 	MinRefetch       time.Duration
 	AllowedAtespaces []string
-	Logger           *slog.Logger
+	// RequireActorUID rejects tokens whose actor.ate.dev.actorUID claim is
+	// empty (used by v2 callers). Default false preserves v1 compatibility.
+	RequireActorUID bool
+	Logger          *slog.Logger
 	// Now overrides the clock (tests).
 	Now func() time.Time
 }
@@ -325,6 +329,9 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (Identity, error) {
 	}
 	if len(v.allowed) != 0 && !v.allowed[c.Actor.Atespace] {
 		return Identity{}, reject(ReasonAtespace)
+	}
+	if v.opts.RequireActorUID && c.Actor.ActorUID == "" {
+		return Identity{}, reject(ReasonActorUID)
 	}
 	return Identity{Subject: c.Subject, Atespace: c.Actor.Atespace, ActorName: c.Actor.ActorName, ActorUID: c.Actor.ActorUID}, nil
 }
