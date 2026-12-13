@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -103,7 +104,7 @@ func decodeStrict(spec string, v any) error {
 	if err := d.Decode(v); err != nil {
 		return err
 	}
-	if d.More() {
+	if err := d.Decode(new(json.RawMessage)); err != io.EOF {
 		return errAction
 	}
 	return nil
