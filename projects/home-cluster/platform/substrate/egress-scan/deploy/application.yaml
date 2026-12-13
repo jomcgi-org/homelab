@@ -55,6 +55,12 @@ spec:
       namespace: ate-system
       name: ate-snapshots-rf1-s3
       jsonPointers: [/data]
+    # The pilot-systrap HorizontalPodAutoscaler owns its WorkerPool replicas.
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-pilot-systrap
+      name: pilot-systrap
+      jsonPointers: [/spec/replicas]
   syncPolicy:
     automated:
       prune: true
@@ -64,6 +70,8 @@ spec:
       - ServerSideApply=true
       # The SandboxConfig is applied with the CRD that defines it.
       - SkipDryRunOnMissingResource=true
+      # Without this a sync still applies the ignored fields above.
+      - RespectIgnoreDifferences=true
     retry:
       limit: -1
       refresh: true
