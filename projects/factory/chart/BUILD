@@ -76,6 +76,13 @@ helm_chart(
 # sources would add this directory's tests to that pytest run.
 alias(
     name = "collector_test_chart",
+    testonly = True,
+    actual = "//projects/factory/tests/chart_package:test_package",
+    visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
+)
+
+alias(
+    name = "collector_release_chart",
     actual = ":chart.package",
     visibility = ["//projects/home-cluster/platform/otel-collector/chart:__pkg__"],
 )
@@ -103,6 +110,37 @@ py_test(
     data = [
         "testdata/activation.rendered.txt",
         ":chart",
+        "//:README.md",
+        "//projects/factory/deploy:application.yaml",
+        "//projects/factory/deploy:deploy_values",
+        "//projects/factory/tests/chart_package:test_package",
+        "@multitool//tools/helm",
+    ],
+    env = {
+        "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
+        "CHART_PACKAGE": "$(rootpath //projects/factory/tests/chart_package:test_package)",
+        "CHART_PACKAGE_FIXTURE": "1",
+        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "ROOT_README": "$(rootpath //:README.md)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+# Exercises the same packaged-values and render assertions against the real
+# :chart.package archive (with built image digests). Tagged manual so PR
+# affected-targets queries never pull factory image builds; executed explicitly
+# in merge-queue and pre-publish main CI (buildbuddy.yaml).
+py_test(
+    name = "release_package_test",
+    srcs = ["package_test.py"],
+    args = ["$(rootpath package_test.py)"],
+    data = [
+        "testdata/activation.rendered.txt",
+        ":chart",
         ":chart.package",
         "//:README.md",
         "//projects/factory/deploy:application.yaml",
@@ -116,6 +154,7 @@ py_test(
         "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
+    tags = ["manual"],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

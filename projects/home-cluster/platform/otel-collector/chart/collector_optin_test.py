@@ -621,10 +621,10 @@ PLATFORM_WORKER_NAMESPACES = {
 
 
 def _unstamped_tag_pins(chart: Path) -> list[str]:
-    """A PR build does not stamp chart.package, so each image tag stays the
-    "{STABLE_IMAGE_TAG}" placeholder. YAML reads that as a mapping and the
-    chart schema rejects it. Pin each such tag to a string. A stamped package
-    and the chart sources have string tags and get no pin."""
+    """An unstamped release build leaves image tags as "{STABLE_IMAGE_TAG}",
+    which YAML reads as a mapping and the chart schema rejects. Pin each such
+    tag to a string. Fixture and stamped packages have string tags and get no
+    pin."""
     if not chart.is_file():
         return []
     with tarfile.open(chart) as archive:
@@ -650,6 +650,13 @@ def _unstamped_tag_pins(chart: Path) -> list[str]:
 def test_factory_worker_log_boundary():
     factory = _chart_dir().parents[3] / "factory"
     chart = Path(os.environ.get("FACTORY_CHART", factory / "chart"))
+    if os.environ.get("FACTORY_CHART_FIXTURE") == "1":
+        with tarfile.open(chart) as archive:
+            member = archive.extractfile("factory/values.yaml")
+            assert member is not None
+            image = yaml.safe_load(member.read())["broker"]["image"]
+            assert image["tag"] == "test"
+            assert image["digest"] == f"sha256:{1:064x}"
     manifests = subprocess.check_output(
         [
             os.environ.get("HELM_BIN", "helm"),

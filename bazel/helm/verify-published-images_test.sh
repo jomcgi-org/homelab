@@ -20,6 +20,8 @@ if [[ -z "$SCRIPT" ]]; then
 fi
 SCRIPT="$(cd "$(dirname "$SCRIPT")" && pwd)/$(basename "$SCRIPT")"
 
+YQ=$(realpath "${1:-$(command -v yq)}")
+export YQ
 TMP="${TEST_TMPDIR:-$(mktemp -d)}"
 FAILURES=0
 RUN="source-commit-123"
@@ -104,6 +106,56 @@ run_case() {
 }
 
 echo "verify-published-images.sh"
+
+# Run the factory branch with nine independent repository identities.
+setup factory
+cd "$CASE_DIR"
+mkdir -p projects/factory/chart bazel-bin/projects/factory/chart bin
+printf 'name: factory\n' >projects/factory/chart/Chart.yaml
+echo '//projects/factory/chart:chart.push' >chart-targets
+echo 'projects/factory/chart 1.2.3' >records/factory
+cat >bin/bazel <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ "${*:1:4}" == 'run --config=ci @multitool//tools/yq --' ]]
+shift 4
+exec "$YQ" "$@"
+EOF
+chmod +x bin/bazel
+factory_archive=bazel-bin/projects/factory/chart/chart.package.tgz
+for path in broker.image codexTrial.image connector.image discord.hermesImage discordRender.image factoryRun.image githubReceiver.image itsaplan.webImage reviewer.image; do
+	service=${path%.*}
+	repo="ghcr.io/jomcgi/homelab/$service"
+	printf '%s:\n  %s:\n    repository: %s\n    digest: %s\n' "$service" "${path#*.}" "$repo" "$INDEX_DIGEST" >>"$factory_archive"
+	printf '%s\tpushed\t//projects/%s:image.push\t%s\t%s\n' "$RUN" "$service" "$repo" "$INDEX_DIGEST" >>results
+done
+cp "$factory_archive" projects/factory/chart/values.yaml
+cp "$factory_archive" final.values
+if out=$(PATH="$PWD/bin:$PATH" run_case); then pass "complete factory pins"; else fail "complete factory pins" "$out"; fi
+# Only the candidate broker digest changes. The published chart still
+# agrees with the same-run registry result at every key.
+sed "/^broker:/,/^codexTrial:/s/$INDEX_DIGEST/$STALE_DIGEST/" final.values >"$factory_archive"
+if out=$(PATH="$PWD/bin:$PATH" run_case); then
+	fail "factory candidate digest mismatch" "accepted a different candidate broker digest"
+elif [[ "$out" == *"per-key pin verification failed"* ]]; then
+	pass "factory candidate digest mismatch"
+else
+	fail "factory candidate digest mismatch diagnostics" "$out"
+fi
+for defect in missing swapped; do
+	case "$defect" in
+	missing) sed '/^broker:/,/^codexTrial:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
+	swapped) sed 's@homelab/broker$@homelab/connector@' projects/factory/chart/values.yaml ;;
+	esac >"$factory_archive"
+	cp "$factory_archive" final.values
+	if out=$(PATH="$PWD/bin:$PATH" run_case); then
+		fail "factory $defect pin" "matching invalid artifacts passed"
+	elif [[ "$out" == *"broker.image"* && "$out" == *"per-key pin verification failed"* ]]; then
+		pass "factory $defect pin"
+	else
+		fail "factory $defect pin diagnostics" "$out"
+	fi
+done
 
 # The candidate archive defines membership only. Its desired digest deliberately
 # differs from both the pushed tag result and final artifact, proving the test
