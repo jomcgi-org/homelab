@@ -140,6 +140,40 @@ LOGINS = [
         "factory-discord",
         "discord-sql-1579434484175208529-db",
     ),
+    # Factory v2 (v2-architecture.md): owner and non-owner RLS logins.
+    (
+        "factory-db-v2-owner-login",
+        "factory_v2",
+        "factory",
+        "factory-db-v2-owner",
+    ),
+    (
+        "factory-db-v2-artifacts-login",
+        "factory_v2_artifacts",
+        "factory",
+        "factory-db-v2-artifacts",
+    ),
+    (
+        "factory-db-v2-intsec-login",
+        "factory_v2_intsec",
+        "factory",
+        "factory-db-v2-intsec",
+    ),
+    (
+        "factory-db-v2-worker-login",
+        "factory_v2_worker",
+        "factory",
+        "factory-db-v2-worker",
+    ),
+]
+EXTRA_CONNECTIONS = [
+    (
+        "factory-db-broker-accounting-login",
+        "factory_broker_accounting",
+        "factory_v2",
+        "factory",
+        "factory-db-v2-broker-accounting",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -160,6 +194,9 @@ DATABASES = {
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
     "factory_discord_sql_1512814732392927463": "factory_discord_archive",
     "factory_discord_sql_1579434484175208529": "factory_discord_archive",
+    "factory_v2_artifacts": "factory_v2",
+    "factory_v2_intsec": "factory_v2",
+    "factory_v2_worker": "factory_v2",
 }
 REVIEWER_LOGIN = ("factory-db", "factory-db-reviewer-login")
 REVIEWER_CONNECTION = ("factory", "factory-reviewer-db")
@@ -311,13 +348,19 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
         assert passwords[name] == old_passwords.get(name, "c" * 48)
     for _, _, namespace, target in LOGINS[existing_count:]:
         assert "DATABASE_URL" not in api.secrets[(namespace, target)]["data"]
+    for _, _, _, namespace, target in EXTRA_CONNECTIONS:
+        assert "DATABASE_URL" not in api.secrets[(namespace, target)]["data"]
 
     api.writes.clear()
     script.main("connections")
     assert set(api.writes) == {
         (namespace, target) for _, _, namespace, target in LOGINS[existing_count:]
-    }
-    for name, login, namespace, target in LOGINS:
+    } | {(namespace, target) for _, _, _, namespace, target in EXTRA_CONNECTIONS}
+    expected_connections = [
+        (name, login, DATABASES.get(login, login), namespace, target)
+        for name, login, namespace, target in LOGINS
+    ] + list(EXTRA_CONNECTIONS)
+    for name, login, database, namespace, target in expected_connections:
         data = api.secrets[(namespace, target)]["data"]
         assert set(data) == {"DATABASE_URL"}
         url = urlsplit(base64.b64decode(data["DATABASE_URL"]).decode())
@@ -326,7 +369,7 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
         assert url.password == passwords[name]
         assert url.hostname == "factory-db-rw.factory-db.svc"
         assert url.port == 5432
-        assert url.path == f"/{DATABASES.get(login, login)}"
+        assert url.path == f"/{database}"
         assert parse_qs(url.query) == {"sslmode": ["require"]}
 
     snapshot = copy.deepcopy(api.secrets)
@@ -464,8 +507,49 @@ def test_factory_sql_logins_hold_no_role_and_skip_two_databases():
         ):
             assert role[capability] is False
         assert DATABASES[login] == "factory_connector"
-        for database in ("factory_discord_archive", "itsaplan"):
+        for database in ("factory_discord_archive", "itsaplan", "factory_v2"):
             assert f"host {database} {login} all reject" in hba
+
+
+def test_factory_v2_database_and_rls_roles():
+    """Factory v2 database owner and non-owner RLS logins stay least-privilege."""
+    documents = read("resources/cluster.yaml")
+    cluster = next(doc for doc in documents if doc["kind"] == "Cluster")
+    roles = {role["name"]: role for role in cluster["spec"]["managed"]["roles"]}
+    databases = {
+        doc["spec"]["name"]: doc for doc in documents if doc["kind"] == "Database"
+    }
+
+    assert databases["factory_v2"]["spec"]["owner"] == "factory_v2"
+    assert databases["factory_v2"]["spec"]["databaseReclaimPolicy"] == "retain"
+    for login, limit in (
+        ("factory_v2", 8),
+        ("factory_v2_artifacts", 16),
+        ("factory_v2_intsec", 8),
+        ("factory_v2_worker", 16),
+    ):
+        role = roles[login]
+        assert role["ensure"] == "present"
+        assert role["login"] is True
+        assert role["inherit"] is False
+        assert role["connectionLimit"] == limit
+        assert not role.get("inRoles")
+        for capability in (
+            "superuser",
+            "createdb",
+            "createrole",
+            "replication",
+            "bypassrls",
+        ):
+            assert role[capability] is False
+
+    for non_owner in ("factory_v2_artifacts", "factory_v2_intsec", "factory_v2_worker"):
+        assert non_owner not in databases
+
+    hba = cluster["spec"]["postgresql"]["pg_hba"]
+    assert not any(
+        "factory_v2" in line and "factory_broker_accounting" in line for line in hba
+    )
 
 
 @pytest.mark.parametrize(
@@ -474,6 +558,16 @@ def test_factory_sql_logins_hold_no_role_and_skip_two_databases():
         ("factory", "factory-reviewer", "5432", True),
         ("factory", "factory-connector", "5432", True),
         ("factory", "factory-broker", "5432", True),
+        ("factory", "factory-github-receiver", "5432", True),
+        ("factory", "factory-artifacts", "5432", True),
+        ("factory", "factory-artifacts-intsec", "5432", True),
+        ("factory", "factory-v2-worker", "5432", True),
+        ("other", "factory-artifacts", "5432", False),
+        ("other", "factory-artifacts-intsec", "5432", False),
+        ("other", "factory-v2-worker", "5432", False),
+        ("factory", "factory-artifacts", "8000", False),
+        ("factory", "factory-artifacts-intsec", "8000", False),
+        ("factory", "factory-v2-worker", "8000", False),
         ("other", "factory-broker", "5432", False),
         ("factory", "factory-broker", "8000", False),
         ("hindsight", "hindsight", "5432", True),

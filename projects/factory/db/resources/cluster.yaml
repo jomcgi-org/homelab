@@ -58,6 +58,9 @@ spec:
       - host itsaplan bosun_gloves_reader all reject
       - host factory_discord_archive factory_reader all reject
       - host itsaplan factory_reader all reject
+      - host factory_v2 bosun_reader all reject
+      - host factory_v2 bosun_gloves_reader all reject
+      - host factory_v2 factory_reader all reject
   bootstrap:
     initdb:
       database: itsaplan
@@ -106,7 +109,7 @@ spec:
         connectionLimit: -1
         passwordSecret:
           name: factory-db-discord-hindsight-login
-      # Accounting functions only; no ownership or membership in connector.
+      # Accounting functions only; no ownership or membership in connector or v2.
       - name: factory_broker_accounting
         ensure: present
         login: true
@@ -116,7 +119,7 @@ spec:
         createrole: false
         replication: false
         bypassrls: false
-        connectionLimit: 8
+        connectionLimit: 16
         passwordSecret:
           name: factory-db-broker-accounting-login
       - name: factory_storyboard
@@ -389,6 +392,57 @@ spec:
         inRoles: [factory_discord_sql]
         passwordSecret:
           name: factory-db-discord-sql-1579434484175208529-login
+      # Factory v2 durable grants, admission, and projections (v2-architecture.md):
+      # factory_v2 owns the database and runs schema migrations; the three
+      # non-owner logins enforce Row-Level Security on factory_v2.turn_grant.
+      - name: factory_v2
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 8
+        passwordSecret:
+          name: factory-db-v2-owner-login
+      - name: factory_v2_artifacts
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 16
+        passwordSecret:
+          name: factory-db-v2-artifacts-login
+      - name: factory_v2_intsec
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 8
+        passwordSecret:
+          name: factory-db-v2-intsec-login
+      - name: factory_v2_worker
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 16
+        passwordSecret:
+          name: factory-db-v2-worker-login
   plugins:
     # CNPG's mutating webhook defaults enabled to true on plugins list entries;
     # declare it so Argo CD stays Synced.
@@ -539,5 +593,25 @@ spec:
     name: factory-db
   name: factory_discord_archive
   owner: factory_discord_archive
+  ensure: present
+  databaseReclaimPolicy: retain
+---
+# Factory v2 database (v2-architecture.md): durable grants, shared review
+# admission, and projections. factory_v2 owns the schema; factory_v2_artifacts,
+# factory_v2_intsec, factory_v2_worker, and factory_broker_accounting connect
+# with non-owner least-privilege roles.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: factory-db-v2
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  cluster:
+    name: factory-db
+  name: factory_v2
+  owner: factory_v2
   ensure: present
   databaseReclaimPolicy: retain
