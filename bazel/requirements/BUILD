@@ -1,4 +1,5 @@
 load("@rules_uv//uv:pip.bzl", "pip_compile")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
     ["all.txt"],
@@ -25,4 +26,15 @@ pip_compile(
     requirements_txt = "all.txt",
     tags = ["no-remote"],  # Requires internet access, skip on remote executors
     universal = True,  # Generate cross-platform lock file (macOS + Linux)
+)
+
+py_test(
+    name = "pillow_floor_test",
+    srcs = ["pillow_floor_test.py"],
+    data = [
+        "all.txt",
+        "runtime.txt",
+        "//:pyproject.toml",
+    ],
+    deps = ["@pip//packaging"],
 )
