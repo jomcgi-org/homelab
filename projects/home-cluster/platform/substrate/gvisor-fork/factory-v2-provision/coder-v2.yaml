@@ -10,13 +10,13 @@
 # into the seed's EROFS rootfs at /etc/substrate/ca/egress-mitm.crt.
 metadata:
   atespace: factory-r-homelab
-  name: coder-v2
+  name: coder-v2-r2
 workerSelector:
   matchLabels:
     workload: coder-v2
 containers:
   - name: coder
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.13.22.15.15-f28092507@sha256:6b65ea26a98aa7fbb5033bad666bd75e0eb0b9d3e533b0e6a588fd6bb76566f4 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.13.23.37.26-81963a39a@sha256:77b370164236e8827115520d4e7b5399da8cff96b424129e41e8f4ccc5209b87 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=seed

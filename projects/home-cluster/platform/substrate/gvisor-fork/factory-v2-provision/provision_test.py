@@ -26,19 +26,19 @@ _HERE = Path(__file__).resolve().parent
 _GVISOR_FORK = _HERE.parent
 _CODEX_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
-    "2026.12.13.22.15.15-f28092507"
-    "@sha256:6b65ea26a98aa7fbb5033bad666bd75e0eb0b9d3e533b0e6a588fd6bb76566f4"
+    "2026.12.13.23.37.26-81963a39a"
+    "@sha256:77b370164236e8827115520d4e7b5399da8cff96b424129e41e8f4ccc5209b87"
 )
 _CLAUDE_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
-    "2026.12.13.22.15.15-f28092507"
-    "@sha256:ce56a9023f2cb43e250813e7ae6e088cf91290cb2b841f941066c8f63058179b"
+    "2026.12.13.23.37.26-81963a39a"
+    "@sha256:2739d4ed5c9682db6203f5803bcf74ffd4ce0478f576b518eaf187100e48caa5"
 )
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-1"
+_PROVISION_JOB = "factory-v2-fork-provision-2"
 _TEMPLATE_NAMES = ("coder-v2", "coder-v2-claude", "reviewer-v2", "pilot-systrap-v2")
 _FORK_TEMPLATE_NAMES = ("coder-v2", "coder-v2-claude", "reviewer-v2")
 _TRUST_BUNDLE_VOLUME = {
@@ -112,7 +112,7 @@ def test_template_yaml_and_json_match_and_pin_published_v2_seed(
     yaml_doc = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
     json_doc = json.loads((_HERE / f"{filename}.json").read_text())
     assert yaml_doc == json_doc
-    assert yaml_doc["metadata"] == {"atespace": atespace, "name": filename}
+    assert yaml_doc["metadata"] == {"atespace": atespace, "name": f"{filename}-r2"}
     assert yaml_doc["workerSelector"] == {"matchLabels": {"workload": workload}}
     (container,) = yaml_doc["containers"]
     assert container["image"] == image
@@ -322,7 +322,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
     loaded = mod.load_and_validate_templates(_HERE)
     assert len(loaded) == 4
 
-    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2")
+    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r2")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
     for old, new in (
         ("egress: FORK_EGRESS_GATEWAY", "egress: FORK_EGRESS_NONE"),
@@ -333,7 +333,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
         assert old in coder_text
         assert mod.template_checks(coder_spec, coder_text.replace(old, new, 1))
 
-    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2")
+    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2-r2")
     systrap_text = (_HERE / "pilot-systrap-v2.yaml").read_text()
     assert mod.template_checks(
         systrap_spec, systrap_text + "\nforkConfig:\n  mode: FORK_MODE_SEED_AND_FORK\n"
@@ -627,6 +627,12 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
             ] = tmpl
             return subprocess.CompletedProcess(cmd, 0, "created", "")
 
+        if cmd[:2] == ["delete", "actor-template"] and "-a" in cmd:
+            name = cmd[2]
+            ns = cmd[cmd.index("-a") + 1]
+            state["templates"].pop((ns, name), None)
+            return subprocess.CompletedProcess(cmd, 0, "deleted", "")
+
         if cmd[:2] == ["get", "actor"] and "-a" in cmd:
             actor_name = cmd[2]
             ns = cmd[cmd.index("-a") + 1]
@@ -653,8 +659,12 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     mod.ate = fake_ate
     mod.apply(_HERE, tmp_path)
 
-    # Zero delete calls ever issued.
-    assert not any(c[0] == "delete" for c in calls)
+    # Only retired r1 templates may ever be deleted; v1 templates are untouched.
+    assert all(
+        (c[c.index("-a") + 1], c[2]) in mod.RETIRED_TEMPLATES
+        for c in calls
+        if c[0] == "delete"
+    )
     # All 4 atespaces exist, including newly created pilot-systrap.
     assert state["atespaces"] == {
         "factory-r-homelab",
@@ -678,9 +688,9 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         assert (spec.atespace, spec.name) in state["templates"]
     # All 3 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.
     assert set(state["seed_polls"]) == {
-        ("factory-r-homelab", "seed-coder-v2"),
-        ("factory-r-homelab", "seed-coder-v2-claude"),
-        ("factory-r-homelab-review", "seed-reviewer-v2"),
+        ("factory-r-homelab", "seed-coder-v2-r2"),
+        ("factory-r-homelab", "seed-coder-v2-claude-r2"),
+        ("factory-r-homelab-review", "seed-reviewer-v2-r2"),
     }
     assert all(count == 2 for count in state["seed_polls"].values())
 
@@ -690,17 +700,17 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     assert not any(c[0] in ("create", "update", "delete") for c in calls)
 
     # Stored fork template drift fails closed.
-    state["templates"][("factory-r-homelab", "coder-v2")]["containers"][0]["image"] = (
-        "ghcr.io/other@sha256:" + "1" * 64
-    )
+    state["templates"][("factory-r-homelab", "coder-v2-r2")]["containers"][0][
+        "image"
+    ] = "ghcr.io/other@sha256:" + "1" * 64
     with pytest.raises(mod.Failed, match="differs at"):
         mod.apply(_HERE, tmp_path)
 
-    # Restore coder-v2; adding forkConfig to pilot-systrap-v2 also fails closed.
-    state["templates"][("factory-r-homelab", "coder-v2")]["containers"][0]["image"] = (
-        _CODEX_SEED_IMAGE
-    )
-    state["templates"][("pilot-systrap", "pilot-systrap-v2")]["forkConfig"] = {
+    # Restore coder-v2-r2; adding forkConfig to pilot-systrap-v2-r2 also fails closed.
+    state["templates"][("factory-r-homelab", "coder-v2-r2")]["containers"][0][
+        "image"
+    ] = _CODEX_SEED_IMAGE
+    state["templates"][("pilot-systrap", "pilot-systrap-v2-r2")]["forkConfig"] = {
         "mode": "FORK_MODE_SEED_AND_FORK"
     }
     with pytest.raises(mod.Failed, match=r"\.forkConfig"):
