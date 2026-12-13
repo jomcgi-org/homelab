@@ -112,3 +112,31 @@ func TestAuthorApprovedUngatedPassRechecksActivity(t *testing.T) {
 		t.Fatalf("unexpected verdict after activity read failed: %s, %s", c.Conclusion, c.Title)
 	}
 }
+
+func TestPausedAllowsAuthorApprovedAndSkipsModelReview(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Paused = true
+	h.cfg.Bindings[0].AuthorApproved = true
+	own := authoredPR()
+	bot := authoredPR()
+	bot.Number = 8
+	bot.HeadSHA = shaB
+	bot.Author = "jomcgi-factory[bot]"
+	h.gh.addPR(own)
+	h.gh.addPR(bot)
+	h.gh.setStatus(shaA, "pr-checks", "success", ciCreator)
+	h.gh.setStatus(shaB, "pr-checks", "success", ciCreator)
+
+	e, ctx, _ := h.start()
+	e.Tick(ctx)
+	eventually(t, "the author pass while paused", func() bool {
+		c := h.gh.check(shaA)
+		return c != nil && c.Title == authorApprovedTitle && c.Conclusion == ConclusionSuccess
+	})
+	if c := h.gh.check(shaB); c != nil {
+		t.Fatalf("paused reviewer created a check run for a non-author PR: %+v", c)
+	}
+	if len(h.k.sent()) != 0 {
+		t.Fatalf("paused reviewer sent a model message: %d", len(h.k.sent()))
+	}
+}

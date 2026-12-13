@@ -2561,3 +2561,9 @@ factoryRun:
     collated summary. For research, start from a public search page, extract
     candidate links, and use decide to select relevant results before opening
     them in separate tabs. Extract facts for each source before printing.
+
+# Pause all autonomous factory loops, worker pools (including Discord agent
+# workers), and CronJobs to zero replicas while keeping databases, Secrets,
+# itsaplan, web UIs, and the factory-reviewer Go controller (author-waiver
+# mode only) intact so unpausing is a single-line change.
+paused: false

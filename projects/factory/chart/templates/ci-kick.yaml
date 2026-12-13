@@ -42,6 +42,9 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
 spec:
   schedule: {{ .Values.ciKick.schedule | quote }}
+  {{- if .Values.paused }}
+  suspend: true
+  {{- end }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3

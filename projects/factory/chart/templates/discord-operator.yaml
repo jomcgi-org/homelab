@@ -50,7 +50,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: {{ $o.concurrency }}
+  replicas: {{ ternary 0 $o.concurrency (not (empty .Values.paused)) }}
   workerImage: {{ .Values.workers.image | quote }}
   sandboxClasses:
     - name: gvisor

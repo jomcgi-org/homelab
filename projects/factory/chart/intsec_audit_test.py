@@ -47,6 +47,8 @@ def _helm_args(
         "kagent",
         "-f",
         str(_DEPLOY),
+        "--set",
+        "paused=false",
     ]
     # These tests cover the audit alone; intsec_triage_test.py covers the triage.
     args += ["--set", "intsecTriage.enabled=false"]

@@ -320,6 +320,8 @@ type Config struct {
 	// PauseOnQuotaWarning pauses dispatch while the broker reports a
 	// provider quota warning.
 	PauseOnQuotaWarning bool
+	// Paused skips all model reviews while still honoring authorApproved waivers.
+	Paused bool
 	// GoalAudit persists private goal replies before their sessions are deleted.
 	// Without it a goal check is unavailable.
 	GoalAudit GoalAudit
@@ -1780,6 +1782,9 @@ func (e *Engine) startCleanupProbe(ctx context.Context, id int64, req cleanupReq
 // slot is taken; a head already under review starts nothing either.
 func (e *Engine) begin(ctx context.Context, b *Binding, pr github.PullRequest, run *github.CheckRun) (full, quotaHeld, incomplete bool) {
 	if e.authorApproved(ctx, b, pr, run) {
+		return false, false, false
+	}
+	if e.cfg.Paused {
 		return false, false, false
 	}
 	if b.ReviewAfterChecks && (run == nil || (run.Status == "completed" && run.Conclusion == ConclusionCancelled)) {

@@ -79,6 +79,8 @@ def _render(
         # tests below turn on.
         argv += [
             "--set",
+            "paused=false",
+            "--set",
             "reviewer.enabled=false",
             "--set",
             "discord.agent.enabled=false",
@@ -3460,6 +3462,8 @@ def _render_explorer(extra: list[str] | None = None) -> list[dict[str, Any]]:
         "kagent",
         "--values",
         str(_DEPLOY_VALUES),
+        "--set",
+        "paused=false",
     ]
     for override in _EXPLORER + (extra or []):
         if override.startswith("string:"):
@@ -4207,6 +4211,8 @@ def _render_deploy(extra: list[str] | None = None) -> list[dict[str, Any]]:
         "kagent",
         "--values",
         str(_DEPLOY_VALUES),
+        "--set",
+        "paused=false",
     ]
     for override in extra or []:
         if override.startswith("json:"):

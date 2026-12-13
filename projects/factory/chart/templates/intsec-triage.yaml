@@ -69,7 +69,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: 1
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
   workerImage: {{ .Values.workers.image | quote }}
   sandboxClasses:
     - name: gvisor
@@ -242,6 +242,9 @@ metadata:
     argocd.argoproj.io/sync-wave: "3"
 spec:
   schedule: {{ $t.schedule | quote }}
+  {{- if .Values.paused }}
+  suspend: true
+  {{- end }}
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1

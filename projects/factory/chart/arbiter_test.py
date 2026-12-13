@@ -59,6 +59,8 @@ def _helm_args(
         "kagent",
         "-f",
         str(_DEPLOY),
+        "--set",
+        "paused=false",
     ]
     # These tests cover the Arbiter alone; fable_test.py renders both, and
     # the deploy values' fable schedule and its planner Agent entry.

@@ -71,6 +71,8 @@ type Config struct {
 	// PauseOnQuotaWarning pauses dispatch while the broker reports a
 	// provider quota warning (e.g. Anthropic allowed_warning for shed atespaces).
 	PauseOnQuotaWarning bool `yaml:"pauseOnQuotaWarning"`
+	// Paused skips all model reviews while still honoring authorApproved waivers.
+	Paused bool `yaml:"paused"`
 	// Concurrency bounds the reviews in flight across all bindings.
 	Concurrency int       `yaml:"concurrency"`
 	Intervals   Intervals `yaml:"intervals"`

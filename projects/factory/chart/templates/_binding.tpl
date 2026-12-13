@@ -188,7 +188,7 @@ metadata:
     {{- end }}
     argocd.argoproj.io/sync-wave: "2"
 spec:
-  replicas: {{ $a.concurrency }}
+  replicas: {{ ternary 0 $a.concurrency (not (empty $.Values.paused)) }}
   workerImage: {{ $.Values.workers.image | quote }}
   sandboxClasses:
     - name: gvisor

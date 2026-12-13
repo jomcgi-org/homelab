@@ -24,6 +24,9 @@ metadata:
   namespace: {{ .Values.broker.namespace }}
 spec:
   schedule: "17 5 * * *"
+  {{- if .Values.paused }}
+  suspend: true
+  {{- end }}
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:

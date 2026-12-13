@@ -308,7 +308,7 @@ spec:
   # that cannot start leaves the old writer running (HOME-1748). The ready
   # standby waits for the lock, which the old pod releases when it stops.
   # Migrations therefore run while the old code is live: keep them additive.
-  replicas: 1
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
   strategy:
     type: RollingUpdate
     rollingUpdate:

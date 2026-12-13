@@ -46,6 +46,9 @@ metadata:
   namespace: {{ $ns }}
 spec:
   schedule: "*/15 * * * *"
+  {{- if .Values.paused }}
+  suspend: true
+  {{- end }}
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:

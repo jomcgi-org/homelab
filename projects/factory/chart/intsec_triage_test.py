@@ -39,6 +39,8 @@ def _helm_args(*sets: str, triage: bool = True, audit: bool = True) -> list[str]
         "kagent",
         "-f",
         str(_DEPLOY),
+        "--set",
+        "paused=false",
         # The deploy values turn the Workers AI route on (HOME-1458); these
         # tests start from the chart's default. --set-json, so a test's
         # --set replaces it.
