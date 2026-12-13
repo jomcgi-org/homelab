@@ -90,7 +90,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 TEMPLATES: tuple[TemplateSpec, ...] = (
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2",
+        name="coder-v2-r2",
         workload="coder-v2",
         filename="coder-v2",
         fork=True,
@@ -102,7 +102,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-claude",
+        name="coder-v2-claude-r2",
         workload="coder-v2",
         filename="coder-v2-claude",
         fork=True,
@@ -114,7 +114,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2",
+        name="reviewer-v2-r2",
         workload="reviewer-v2",
         filename="reviewer-v2",
         fork=True,
@@ -126,7 +126,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="pilot-systrap",
-        name="pilot-systrap-v2",
+        name="pilot-systrap-v2-r2",
         workload="pilot-systrap",
         filename="pilot-systrap-v2",
         fork=False,
@@ -136,6 +136,16 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         expected_max_lifetime=None,
         expected_probe_timeout=30,
     ),
+)
+
+# Superseded unseeded v2 templates replaced blue/green by -r2; retired before
+# creating -r2 so their crash-looping seeds stop consuming pilot worker slots.
+# Never names any v1 template.
+RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
+    ("factory-r-homelab", "coder-v2"),
+    ("factory-r-homelab", "coder-v2-claude"),
+    ("factory-r-homelab-review", "reviewer-v2"),
+    ("pilot-systrap", "pilot-systrap-v2"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;
@@ -600,6 +610,16 @@ def apply(config_dir: Path, workdir: Path) -> None:
                 result=f"{verb}d",
                 atespace=atespace,
                 editor=editor,
+            )
+
+    for retired_ns, retired_name in RETIRED_TEMPLATES:
+        if template_json(retired_ns, retired_name) is not None:
+            ate_ok("delete", "actor-template", retired_name, "-a", retired_ns)
+            log(
+                step="retire_template",
+                result="deleted",
+                atespace=retired_ns,
+                template=retired_name,
             )
 
     template_uids: list[tuple[TemplateSpec, str]] = []
