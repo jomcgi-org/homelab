@@ -57,6 +57,16 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-reviewer
+        # Factory v2 artifacts services and workers (factory_v2 database).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-artifacts
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-artifacts-intsec
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-v2-worker
         # Hindsight's memory store (projects/hindsight).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: hindsight

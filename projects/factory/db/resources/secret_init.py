@@ -169,6 +169,42 @@ LOGINS = [
         "factory-discord",
         "discord-sql-1579434484175208529-db",
     ),
+    # Factory v2 (v2-architecture.md): owner and non-owner RLS logins.
+    (
+        "factory-db-v2-owner-login",
+        "factory_v2",
+        "factory",
+        "factory-db-v2-owner",
+    ),
+    (
+        "factory-db-v2-artifacts-login",
+        "factory_v2_artifacts",
+        "factory",
+        "factory-db-v2-artifacts",
+    ),
+    (
+        "factory-db-v2-intsec-login",
+        "factory_v2_intsec",
+        "factory",
+        "factory-db-v2-intsec",
+    ),
+    (
+        "factory-db-v2-worker-login",
+        "factory_v2_worker",
+        "factory",
+        "factory-db-v2-worker",
+    ),
+]
+# Additional connection strings that reuse an existing login Secret against
+# another database: (login Secret, login role, database, client namespace, target Secret).
+EXTRA_CONNECTIONS = [
+    (
+        "factory-db-broker-accounting-login",
+        "factory_broker_accounting",
+        "factory_v2",
+        "factory",
+        "factory-db-v2-broker-accounting",
+    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
@@ -189,6 +225,9 @@ DATABASES = {
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
     "factory_discord_sql_1512814732392927463": "factory_discord_archive",
     "factory_discord_sql_1579434484175208529": "factory_discord_archive",
+    "factory_v2_artifacts": "factory_v2",
+    "factory_v2_intsec": "factory_v2",
+    "factory_v2_worker": "factory_v2",
 }
 
 
@@ -299,9 +338,12 @@ def ensure_store(bucket):
 
 
 def write_connections(passwords):
-    for name, login, namespace, target in LOGINS:
+    targets = [
+        (name, login, DATABASES.get(login, login), namespace, target)
+        for name, login, namespace, target in LOGINS
+    ] + list(EXTRA_CONNECTIONS)
+    for name, login, database, namespace, target in targets:
         password = passwords[name]
-        database = DATABASES.get(login, login)
         url = f"postgres://{login}:{password}@{HOST}:5432/{database}?sslmode=require"
         want = {"DATABASE_URL": b64(url)}
         current = get_eventually(target, namespace)
