@@ -22,9 +22,7 @@ def tla_drift_test(
       name: test name.
       manifest: tla-manifest.toml beside the spec.
       lock: tla-manifest.lock.json, written by `drift.py lock`.
-      srcs: the anchored files, and the other source files of their
-        directories. drift.py reads 1-hop callees from those. A callee whose
-        file is not listed reads as changed.
+      srcs: exactly the source files named by the manifest.
       observe: True prints the drift and passes
         (docs/agents/evolution.md, "Start a new gate in observe mode").
         False fails on drift. A manifest or a lock that cannot be read fails
@@ -38,6 +36,8 @@ def tla_drift_test(
         "--lock=$(rootpath %s)" % lock,
         "$(rootpath %s)" % manifest,
     ]
+    args.append("--anchored-files")
+    args += ["$(rootpath %s)" % src for src in srcs]
     sh_test(
         name = name,
         size = "small",

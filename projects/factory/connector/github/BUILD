@@ -1,13 +1,9 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
-# The package sources, for the spec drift check: a tla-manifest.toml anchors
-# symbols here, and //bazel/tla:drift.py reads their callees.
-filegroup(
-    name = "tla_anchored_srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
+exports_files(
+    [
+        "client.go",
+    ],
     visibility = ["//projects/factory/reviewer/specs:__pkg__"],
 )
 

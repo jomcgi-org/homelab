@@ -45,13 +45,9 @@ go_test(
     ],
 )
 
-# The package sources, for the spec drift check: ../specs/tla-manifest.toml
-# anchors symbols here, and //bazel/tla:drift.py reads their callees.
-filegroup(
-    name = "tla_anchored_srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
+exports_files(
+    [
+        "a2a.go",
+    ],
     visibility = ["//projects/factory/connector/specs:__pkg__"],
 )

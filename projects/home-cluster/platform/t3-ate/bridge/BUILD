@@ -35,12 +35,9 @@ go_test(
     ],
 )
 
-# Anchored package sources for //projects/home-cluster/platform/t3-ate/specs.
-filegroup(
-    name = "tla_anchored_srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
+exports_files(
+    [
+        "service.go",
+    ],
     visibility = ["//projects/home-cluster/platform/t3-ate/specs:__pkg__"],
 )
