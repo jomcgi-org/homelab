@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
@@ -707,4 +709,87 @@ func TestThreadLifecycleModelReplay(t *testing.T) {
 		}
 		r.checkInvariants("CancelDuringCreate")
 	})
+}
+
+func TestRetryPromptAfterCreateError(t *testing.T) {
+	var rejectOnce sync.Once
+	r := newThreadReplay(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodPost && req.URL.Path == "/v1/threads" {
+				reject := false
+				rejectOnce.Do(func() { reject = true })
+				if reject {
+					http.Error(w, "session store unavailable", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
+	params := map[string]any{"sessionId": r.sessionID, "prompt": []map[string]any{{"type": "text", "text": "hello"}}}
+	resp, _ := r.call("session/prompt", params)
+	rpcErr, _ := resp["error"].(map[string]any)
+	message, _ := rpcErr["message"].(string)
+	if rpcErr["code"] != float64(acp.ErrCodeServerError) || !strings.Contains(message, "session store unavailable") {
+		t.Fatalf("create failure response = %v", resp)
+	}
+	if sess := r.store.latestSession(); sess != nil {
+		t.Fatalf("session created on rejected request: %v", sess.ID)
+	}
+	resp, _ = r.call("session/prompt", params)
+	result, _ := resp["result"].(map[string]any)
+	if result["stopReason"] != protocol.StopEndTurn {
+		t.Fatalf("retry response = %v, want completed turn", resp)
+	}
+	r.bound = true
+	r.checkInvariants("retry create")
+}
+
+func TestServeInputTermination(t *testing.T) {
+	readErr := errors.New("input disconnected")
+	const request = `{"jsonrpc":"2.0","id":7,"method":"initialize"}`
+	for _, tc := range []struct {
+		name      string
+		input     string
+		terminal  error
+		wantReply bool
+	}{
+		{"idle EOF", "", io.EOF, false},
+		{"whitespace then failure", " \n\t", readErr, false},
+		{"final request at EOF", request, io.EOF, true},
+		{"final request with read error", request, readErr, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := acp.NewHTTPClient(acp.ClientConfig{SocketPath: filepath.Join(t.TempDir(), "unused.sock")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			in := io.MultiReader(strings.NewReader(tc.input), iotest.ErrReader(tc.terminal))
+			srv, err := acp.NewServer(acp.ServerConfig{Bridge: client, In: in, Out: &out})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = srv.Serve(context.Background())
+			if tc.terminal == io.EOF && err != nil || tc.terminal != io.EOF && !errors.Is(err, tc.terminal) {
+				t.Fatalf("Serve returned %v for terminal read %v", err, tc.terminal)
+			}
+			if !tc.wantReply {
+				if out.Len() != 0 {
+					t.Fatalf("unexpected output %q", out.String())
+				}
+				return
+			}
+			var reply struct {
+				ID     int
+				Result acp.InitializeResult
+			}
+			if err := json.Unmarshal([]byte(out.String()), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.ID != 7 || reply.Result.ProtocolVersion != acp.ProtocolVersion {
+				t.Fatalf("unexpected final reply %s", out.String())
+			}
+		})
+	}
 }

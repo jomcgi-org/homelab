@@ -1,7 +1,9 @@
 package betterleaks
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,5 +211,63 @@ func TestAuthorizationRulesReportAndOthersBlock(t *testing.T) {
 	both = byName["plain-github"].Text + "\n" + byName["bearer-40"].Text
 	if v := h.Scan(context.Background(), detect.Input{Bytes: []byte(both)}); !v.Deny {
 		t.Errorf("a block finding after a report finding must deny: %s", v)
+	}
+}
+
+func TestBinaryInput(t *testing.T) {
+	d := build(t)
+	padding := bytes.Repeat([]byte{0, 0xff}, 128<<10)
+	for _, tc := range []struct {
+		name      string
+		body      []byte
+		wantBlock bool
+	}{
+		{"nil", nil, false},
+		{"empty", []byte{}, false},
+		{"binary padding", padding, false},
+		{"token after binary padding", append(bytes.Clone(padding), []byte("\ntoken="+fakeToken())...), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found, err := d.Detect(context.Background(), detect.Input{Bytes: tc.body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantBlock {
+				if len(found) != 1 || found[0].Class != detect.ClassBlock {
+					t.Fatalf("want a blocking finding, got %v", found)
+				}
+			} else if len(found) != 0 {
+				t.Fatalf("want clean input, got %v", found)
+			}
+		})
+	}
+}
+
+func TestBearerEntropyAndLengthBoundaries(t *testing.T) {
+	d := build(t)
+	const alphabet = "abcdefghijklmnopqrst"
+	for _, tc := range []struct {
+		name       string
+		value      string
+		wantReport bool
+	}{
+		{"one byte short", alphabet[:19], false},
+		{"minimum length", alphabet, true},
+		{"entropy exactly three", strings.Repeat("abcdefgh", 3), false},
+		{"entropy above three", strings.Repeat("abcdefgh", 3) + "i", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found, err := d.Detect(context.Background(), detect.Input{Bytes: []byte("Authorization: Bearer " + tc.value)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantReport {
+				if len(found) != 1 || found[0].RuleID != "egress-authorization-bearer" || found[0].Class != detect.ClassReport {
+					t.Fatalf("want one bearer report, got %v", found)
+				}
+			} else if len(found) != 0 {
+				t.Fatalf("want no finding, got %v", found)
+			}
+		})
 	}
 }
