@@ -717,6 +717,51 @@ def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
     ]
 
 
+def test_pilot_v2_kvm_pools_fit_their_provisioned_seeds_and_active_child() -> None:
+    docs = _docs()
+    provision = _HERE / "factory-v2-provision"
+    coder_pool = _one(docs, "WorkerPool", "coder-v2", "substrate-coder-v2")
+    coder_templates = [
+        json.loads((provision / name).read_text())
+        for name in ("coder-v2.json", "coder-v2-claude.json")
+    ]
+    coder_limits = coder_pool["spec"]["template"]["resources"]["limits"]
+    coder_seeds_mem = sum(
+        t["forkConfig"]["seedResources"]["limits"]["memoryBytes"]
+        for t in coder_templates
+    )
+    coder_child_mem = max(
+        t["resources"]["limits"]["memoryBytes"] for t in coder_templates
+    )
+    assert (
+        coder_seeds_mem + coder_child_mem + 16 * 1024**2
+        <= int(coder_limits["memory"].removesuffix("Gi")) * 1024**3
+    )
+    coder_seeds_cpu = sum(
+        t["forkConfig"]["seedResources"]["limits"]["cpuMillicores"]
+        for t in coder_templates
+    )
+    coder_child_cpu = max(
+        t["resources"]["limits"]["cpuMillicores"] for t in coder_templates
+    )
+    assert coder_seeds_cpu + coder_child_cpu <= int(coder_limits["cpu"]) * 1000
+
+    reviewer_pool = _one(docs, "WorkerPool", "reviewer-v2", "substrate-reviewer-v2")
+    reviewer_tmpl = json.loads((provision / "reviewer-v2.json").read_text())
+    rev_limits = reviewer_pool["spec"]["template"]["resources"]["limits"]
+    assert (
+        reviewer_tmpl["forkConfig"]["seedResources"]["limits"]["memoryBytes"]
+        + reviewer_tmpl["resources"]["limits"]["memoryBytes"]
+        + 16 * 1024**2
+        <= int(rev_limits["memory"].removesuffix("Gi")) * 1024**3
+    )
+    assert (
+        reviewer_tmpl["forkConfig"]["seedResources"]["limits"]["cpuMillicores"]
+        + reviewer_tmpl["resources"]["limits"]["cpuMillicores"]
+        <= int(rev_limits["cpu"]) * 1000
+    )
+
+
 def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
     docs = _docs()
     ns = "substrate-pilot-systrap"

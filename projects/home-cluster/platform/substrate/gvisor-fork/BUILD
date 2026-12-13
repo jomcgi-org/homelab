@@ -11,8 +11,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude xgates
 
 exports_files([
+    "coder-v2-pool.yaml",
     "conformance-job.yaml",
     "conformance/conformance.py",
+    "pilot-systrap-pool.yaml",
+    "reviewer-v2-pool.yaml",
 ])
 
 # The files ../resources renders through its "../gvisor-fork" resource.
@@ -25,6 +28,7 @@ filegroup(
         "x5/*",
     ]) + [
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:kustomize_inputs",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision:kustomize_inputs",
     ],
     visibility = [
         "//projects/home-cluster/platform/image-audit:__pkg__",
@@ -44,6 +48,7 @@ py_test(
     ]) + [
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:template.yaml.in",
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:kustomize_inputs",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision:kustomize_inputs",
         "@multitool//tools/kustomize",
     ],
     env = {

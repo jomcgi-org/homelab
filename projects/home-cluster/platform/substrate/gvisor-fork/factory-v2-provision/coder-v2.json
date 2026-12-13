@@ -1,0 +1,93 @@
+{
+  "metadata": {
+    "atespace": "factory-r-homelab",
+    "name": "coder-v2"
+  },
+  "workerSelector": {
+    "matchLabels": {
+      "workload": "coder-v2"
+    }
+  },
+  "containers": [
+    {
+      "name": "coder",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.13.22.15.15-f28092507@sha256:6b65ea26a98aa7fbb5033bad666bd75e0eb0b9d3e533b0e6a588fd6bb76566f4",
+      "command": ["/usr/local/bin/turn-agent", "--mode=seed"],
+      "env": [
+        {
+          "name": "ATE_FORK_ROOT_OVERLAY_BYTES",
+          "value": "8589934592"
+        },
+        {
+          "name": "TURN_AGENT_WORKSPACE",
+          "value": "/workspace"
+        },
+        {
+          "name": "TURN_AGENT_WORK",
+          "value": "/work"
+        },
+        {
+          "name": "TURN_AGENT_CLI",
+          "value": "codex"
+        },
+        {
+          "name": "NODE_EXTRA_CA_CERTS",
+          "value": "/etc/substrate/ca/egress-mitm.crt"
+        }
+      ],
+      "volumeMounts": [
+        {
+          "name": "egress-mitm-ca",
+          "mountPath": "/etc/substrate/ca"
+        }
+      ],
+      "wakeupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 80
+        },
+        "timeoutSeconds": 20
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "egress-mitm-ca",
+      "systemInfo": {
+        "dataSources": [
+          {
+            "trustBundle": {
+              "names": ["egress-mitm.ate.dev"],
+              "path": "egress-mitm.crt"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "resources": {
+    "limits": {
+      "cpuMillicores": 2000,
+      "memoryBytes": 4294967296
+    }
+  },
+  "snapshotConfig": {
+    "goldenSnapshotConfig": {
+      "mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"
+    }
+  },
+  "forkConfig": {
+    "mode": "FORK_MODE_SEED_AND_FORK",
+    "seedResources": {
+      "limits": {
+        "cpuMillicores": 1000,
+        "memoryBytes": 1073741824
+      }
+    },
+    "singleUse": true,
+    "maxLifetimeSeconds": 1800,
+    "pidsLimit": 2048,
+    "logBytesLimit": 67108864,
+    "egress": "FORK_EGRESS_GATEWAY"
+  }
+}

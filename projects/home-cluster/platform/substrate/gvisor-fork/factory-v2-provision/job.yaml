@@ -1,0 +1,116 @@
+# Provisioning of Factory v2 Agent Substrate atespaces, AccessPolicies, and
+# ActorTemplates (projects/factory/v2-architecture.md, Slice 1):
+#   1. Ensure atespaces exist (idempotent; never clobbers v1 objects):
+#      factory-r-homelab, factory-r-homelab-review, factory-intsec, pilot-systrap
+#   2. Ensure AccessPolicies grant editor to the role-scoped v2 runners
+#      (preserving all existing bindings and members):
+#      author-runner, reviewer-runner, intsec-runner
+#   3. Create distinct v2 ActorTemplates with distinct workerSelector labels:
+#      - factory-r-homelab/coder-v2 (Codex 0.169.1 KVM fork)
+#      - factory-r-homelab/coder-v2-claude (Claude 2.1.329 KVM fork)
+#      - factory-r-homelab-review/reviewer-v2 (Codex 0.169.1 KVM fork)
+#      - pilot-systrap/pilot-systrap-v2 (scale-to-zero Systrap direct-ATE)
+#   4. Wait for coder-v2, coder-v2-claude, and reviewer-v2 seeds to report
+#      RUNNING on WorkerPool/coder-v2 and WorkerPool/reviewer-v2 (skips
+#      pilot-systrap because it scales to zero).
+#
+# Runs once as ate-system/ate-client (global owner in values/substrate.yaml).
+# A Job's pod template is immutable: editing provision.py or any template
+# changes the generated ConfigMap hash and requires bumping the run suffix
+# (-1 -> -2) in the same change.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: factory-v2-fork-provision-1
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # The run's result is in its log. A failed run must not leave the substrate
+    # Application Degraded, or ArgoCDAppStuck fires on it (HOME-950).
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  suspend: false
+  backoffLimit: 0
+  # Worker waits (900 s), three seed waits (600 s each), and calls between them.
+  activeDeadlineSeconds: 2400
+  template:
+    metadata:
+      labels:
+        app: factory-v2-fork-provision
+    spec:
+      serviceAccountName: ate-client
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 30
+      # The in-cluster Kubernetes config kubectl-ate needs for the
+      # ClusterTrustBundles. The ate API takes the audience token below.
+      automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: ghcr-imagepull-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provision
+          image: python:3.14.10-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+          command: [python3, -I, /config/provision.py]
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 64Mi
+            limits:
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: cli
+              mountPath: /cli
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: config
+          configMap:
+            name: factory-v2-fork-provision
+        # The fork build of kubectl-ate at fork commit 005fcb5ff18b.
+        - name: cli
+          image:
+            reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028
+            pullPolicy: IfNotPresent
+        # The ate API's JWT provider accepts this audience (api-server-config.yaml).
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  expirationSeconds: 3600
+                  path: token

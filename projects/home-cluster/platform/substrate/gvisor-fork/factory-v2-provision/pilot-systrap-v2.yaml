@@ -1,0 +1,50 @@
+# pilot-systrap-v2.json is this template as JSON, the copy provision.py
+# compares a stored template to (the container cannot parse YAML). Edit both:
+# provision_test.py fails if they differ.
+# ActorTemplate (protojson ateapi.ActorTemplate) for the Factory v2
+# scale-to-zero Systrap direct-ATE pilot (projects/factory/v2-architecture.md,
+# Slice 1). No forkConfig: standard Systrap actor on WorkerPool/pilot-systrap.
+metadata:
+  atespace: pilot-systrap
+  name: pilot-systrap-v2
+workerSelector:
+  matchLabels:
+    workload: pilot-systrap
+containers:
+  - name: pilot
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.13.22.15.15-f28092507@sha256:6b65ea26a98aa7fbb5033bad666bd75e0eb0b9d3e533b0e6a588fd6bb76566f4 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    command:
+      - /usr/local/bin/turn-agent
+      - --mode=direct
+    env:
+      - name: TURN_AGENT_WORKSPACE
+        value: /workspace
+      - name: TURN_AGENT_WORK
+        value: /work
+      - name: TURN_AGENT_CLI
+        value: codex
+      - name: NODE_EXTRA_CA_CERTS
+        value: /etc/substrate/ca/egress-mitm.crt
+    volumeMounts:
+      - name: egress-mitm-ca
+        mountPath: /etc/substrate/ca
+    wakeupProbe:
+      httpGet:
+        path: /healthz
+        port: 80
+      timeoutSeconds: 30
+volumes:
+  - name: egress-mitm-ca
+    systemInfo:
+      dataSources:
+        - trustBundle:
+            names:
+              - egress-mitm.ate.dev
+            path: egress-mitm.crt
+resources:
+  limits:
+    cpuMillicores: 2000
+    memoryBytes: 2147483648
+snapshotConfig:
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED

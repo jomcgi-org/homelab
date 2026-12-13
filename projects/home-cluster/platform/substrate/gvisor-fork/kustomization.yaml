@@ -24,6 +24,8 @@ resources:
   - x5
   # Serving code-runner atespace, Workers AI secret and provisioning Job (HOME-922, HOME-925, HOME-927).
   - code-runner/provision
+  # Factory v2 atespaces, AccessPolicies, and ActorTemplates (v2-architecture.md, Slice 1).
+  - factory-v2-provision
 
 configMapGenerator:
   # The fork build pins and the script that stages them (gvisor-assets-job.yaml).
