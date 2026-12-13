@@ -6,3 +6,4 @@ grpcio
 protobuf
 httpx~=0.28.1
 pytest-asyncio
+markdown-it-py==4.0.0
