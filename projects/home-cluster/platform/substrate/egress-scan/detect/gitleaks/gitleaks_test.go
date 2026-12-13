@@ -120,3 +120,110 @@ func TestRegexReaderStopsAfterCancellation(t *testing.T) {
 		t.Fatal("regex kept reading input after cancellation")
 	}
 }
+
+func TestDetectorSuppressionBoundaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.toml")
+	const rules = `[[rules]]
+id = 'marker'
+regex = 'M:(ok|hit)'
+secretGroup = 1
+[[rules.allowlists]]
+regexTarget = 'secret'
+regexes = ['^ok$']
+`
+	if err := os.WriteFile(path, []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := adapter{m: mustMatcher(t, path)}
+	for _, tc := range []struct {
+		name, text string
+		block      bool
+		err        error
+	}{
+		{name: "empty"},
+		{name: "allowlisted capture at end", text: "M:ok"},
+		{name: "match across entire input", text: "M:hit", block: true},
+		{name: "resume after multibyte prefix", text: "éM:ok界M:hit", block: true},
+		{name: "last available match", text: strings.Repeat("M:ok", maxSuppressedMatches-1) + "M:hit", block: true},
+		{name: "budget exhausted", text: strings.Repeat("M:ok", maxSuppressedMatches) + "M:hit", err: detect.ErrBudget},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := d.Detect(context.Background(), detect.Input{Bytes: []byte(tc.text)})
+			if err != tc.err {
+				t.Fatalf("error = %v, want %v", err, tc.err)
+			}
+			if !tc.block {
+				if len(got) != 0 {
+					t.Fatalf("got %d findings, want none", len(got))
+				}
+				return
+			}
+			if len(got) != 1 {
+				t.Fatalf("got %d findings, want one", len(got))
+			}
+			f := got[0]
+			if f.RuleID != "marker" || f.Class != detect.ClassBlock || f.Start != detect.NoOffset || f.End != detect.NoOffset {
+				t.Fatalf("unexpected block finding: %+v", f)
+			}
+		})
+	}
+}
+
+func TestAllowlistConditions(t *testing.T) {
+	for _, condition := range []string{"AND", "OR"} {
+		t.Run(condition, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rules.toml")
+			rules := `[[rules]]
+id = 'marker'
+regex = 'MARK:([a-z]+)'
+secretGroup = 1
+[[rules.allowlists]]
+condition = '` + condition + `'
+regexTarget = 'line'
+regexes = ['approved']
+stopwords = ['sample']
+`
+			if err := os.WriteFile(path, []byte(rules), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			d := mustMatcher(t, path)
+			for _, tc := range []struct {
+				name, text string
+				allowed    bool
+			}{
+				{"both", "approved MARK:sample", true},
+				{"regex only", "approved MARK:other", condition == "OR"},
+				{"stopword only", "MARK:sample", condition == "OR"},
+				{"outside target", "approved\nsample MARK:other", false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					got, err := d.find(context.Background(), tc.text)
+					want := "marker"
+					if tc.allowed {
+						want = ""
+					}
+					if got != want || err != nil {
+						t.Fatalf("find = (%q, %v), want (%q, nil)", got, err, want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestMalformedOperatorRules(t *testing.T) {
+	for _, tc := range []struct{ name, config string }{
+		{"invalid TOML", "[[rules"},
+		{"invalid rules type", "rules = 7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rules.toml")
+			if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := newMatcher(path); err == nil {
+				t.Fatal("accepted malformed operator rules")
+			}
+		})
+	}
+}

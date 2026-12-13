@@ -35,15 +35,32 @@ func TestHealerOperation(t *testing.T) {
 	spec := obj{"project": "default", "source": obj{"targetRevision": "HEAD"}}
 	old := obj{"metadata": obj{"resourceVersion": "43"}, "spec": spec, "status": obj{"sync": obj{"revision": "abc"}}}
 	for _, tc := range []struct {
-		name, version  string
-		prune, allowed bool
-	}{{"ordinary", "43", false, true}, {"stale", "42", false, false}, {"prune", "43", true, false}} {
+		name, version string
+		fields        obj
+		retry         obj
+		allowed       bool
+	}{
+		{"ordinary", "43", nil, nil, true},
+		{"stale", "42", nil, nil, false},
+		{"prune", "43", obj{"prune": true}, nil, false},
+		{"empty resource selection", "43", obj{"resources": []any{}}, nil, false},
+		{"empty manifest override", "43", obj{"manifests": []any{}}, nil, false},
+		{"revision mismatch", "43", obj{"revision": "def"}, nil, false},
+		{"allowed options", "43", obj{"syncOptions": []any{"CreateNamespace=true", "RespectIgnoreDifferences=true"}}, nil, true},
+		{"mixed options", "43", obj{"syncOptions": []any{"CreateNamespace=true", "Force=true"}}, nil, false},
+		{"zero retries", "43", nil, obj{"limit": 0}, true},
+		{"one retry", "43", nil, obj{"limit": 1}, false},
+		{"unlimited retries", "43", nil, obj{"limit": -1}, false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sync := obj{"source": spec["source"], "revision": "abc", "syncStrategy": obj{"apply": obj{}}}
-			if tc.prune {
-				sync["prune"] = true
+			for k, v := range tc.fields {
+				sync[k] = v
 			}
 			op := obj{"initiatedBy": obj{"username": "sync-healer:apiKey"}, "sync": sync, "info": []any{obj{"name": "healer-resource-version", "value": tc.version}}}
+			if tc.retry != nil {
+				op["retry"] = tc.retry
+			}
 			vars := obj{"request": obj{"namespace": "argocd", "name": "grafana"}, "oldObject": old, "object": obj{"spec": spec, "operation": op}}
 			eval := func(r rule) bool {
 				ast, issues := env.Compile(strings.TrimSpace(r.Expression))

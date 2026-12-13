@@ -52,8 +52,14 @@ py_test(
 
 go_test(
     name = "chart_test",
-    srcs = ["admission_test.go"],
-    data = ["templates/healer-admission.yaml"],
+    srcs = [
+        "admission_test.go",
+        "credentials_test.go",
+    ],
+    data = [
+        "templates/ghcr-repo-creds.yaml",
+        "templates/healer-admission.yaml",
+    ],
     deps = [
         "@com_github_google_cel_go//cel:go_default_library",
         "@in_gopkg_yaml_v3//:yaml_v3",
