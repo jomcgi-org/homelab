@@ -51,6 +51,16 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
             {{- include "factory.reviewerSelector" . | nindent 12 }}
         {{- end }}
+        {{- if .Values.v2.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: author-apply
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: review-apply
+        {{- end }}
       toPorts:
         - ports:
             - port: {{ $b.adminPort | quote }}
@@ -84,6 +94,17 @@ spec:
             - port: {{ $.Values.connector.database.port | quote }}
               protocol: TCP
     {{- end }}
+    {{- end }}
+    {{- if and ($b.v2Grants | default dict).enabled (not (and .Values.connector.enabled .Values.connector.database.endpoints)) }}
+    # Factory v2 durable grants and FACT-12 accounting in factory-db.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.v2.artifacts.dbNamespace }}
+            cnpg.io/cluster: {{ .Values.v2.artifacts.dbCluster }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.v2.artifacts.dbPort | quote }}
+              protocol: TCP
     {{- end }}
     # TokenReview, and the grant, quota and github-git objects.
     - toEntities: [kube-apiserver]

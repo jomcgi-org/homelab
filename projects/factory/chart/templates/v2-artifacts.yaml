@@ -1,0 +1,542 @@
+{{- /*
+Factory v2 artifact proxies (projects/factory/v2/artifacts):
+- factory-artifacts (--mode=standard): non-INTSEC RLS DB login, factory-bundles
+  Garage bucket, live SSE fan-out, HPA pending-demand exporter, optional OTLP relay,
+  and a --migrate initContainer using factory-db-v2-owner.
+- factory-artifacts-intsec (--mode=intsec): INTSEC-only RLS DB login,
+  factory-intsec-bundles Garage bucket only, zero OTLP relay, zero HOME bucket
+  access, no migration initContainer.
+*/}}
+{{- if and .Values.v2.enabled (or .Values.v2.artifacts.enabled .Values.v2.artifactsIntsec.enabled) }}
+{{- $ns := .Values.broker.namespace }}
+{{- $sub := .Values.substrate.namespace }}
+{{- $a := .Values.v2.artifacts }}
+{{- $ai := .Values.v2.artifactsIntsec }}
+{{- $image := printf "%s:%s" $a.image.repository ($a.image.tag | default "latest") }}
+{{- if $a.image.digest }}
+{{- $image = printf "%s@%s" $a.image.repository $a.image.digest }}
+{{- end }}
+{{- $trustDomain := .Values.clusterDomain }}
+# Minimal TokenReview RBAC for factory-artifacts and factory-artifacts-intsec
+# (matching factory-broker-tokenreview in templates/broker.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: factory-artifacts-tokenreview
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: factory-artifacts-tokenreview
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: factory-artifacts-tokenreview
+subjects:
+  {{- if $a.enabled }}
+  - kind: ServiceAccount
+    name: factory-artifacts
+    namespace: {{ $ns }}
+  {{- end }}
+  {{- if $ai.enabled }}
+  - kind: ServiceAccount
+    name: factory-artifacts-intsec
+    namespace: {{ $ns }}
+  {{- end }}
+{{- if $a.enabled }}
+{{- $ownedPools := list }}
+{{- range $a.ownedPools }}
+{{- $ownedPools = append $ownedPools (printf "%s/%s" .poolNamespace .pool) }}
+{{- end }}
+{{- $stdInternalSubjects := list
+  (printf "system:serviceaccount:%s:author-runner" $ns)
+  (printf "system:serviceaccount:%s:reviewer-runner" $ns)
+  (printf "system:serviceaccount:%s:author-apply" $ns)
+  (printf "system:serviceaccount:%s:review-apply" $ns)
+}}
+{{- $stdInternalSPIFFE := list
+  (printf "spiffe://%s/ns/%s/sa/author-runner" $trustDomain $ns)
+  (printf "spiffe://%s/ns/%s/sa/reviewer-runner" $trustDomain $ns)
+  (printf "spiffe://%s/ns/%s/sa/author-apply" $trustDomain $ns)
+  (printf "spiffe://%s/ns/%s/sa/review-apply" $trustDomain $ns)
+}}
+{{- $stdStreamSubjects := list
+  (printf "system:serviceaccount:%s:t3-ate-bridge" .Values.networkPolicy.t3AteBridge.namespace)
+  (printf "system:serviceaccount:%s:factory-discord-bridge" .Values.discord.bridge.namespace)
+}}
+{{- $stdStreamSPIFFE := list
+  (printf "spiffe://%s/ns/%s/sa/t3-ate-bridge" $trustDomain .Values.networkPolicy.t3AteBridge.namespace)
+}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: factory-artifacts
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+# Required for in-cluster Kubernetes TokenReview calls (PLAT-9).
+automountServiceAccountToken: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: factory-artifacts
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: factory-artifacts
+  ports:
+    - name: http
+      port: {{ $a.port }}
+      targetPort: http
+    - name: metrics
+      port: {{ $a.metricsPort }}
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: factory-artifacts
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: factory-artifacts
+spec:
+  replicas: {{ $a.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: factory-artifacts
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: factory-artifacts
+        app.kubernetes.io/part-of: factory
+    spec:
+      priorityClassName: {{ $a.priorityClassName | quote }}
+      serviceAccountName: factory-artifacts
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- include "factory.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: migrate
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $a.image.pullPolicy | default "IfNotPresent" }}
+          command: [/usr/local/bin/factory-artifacts]
+          args:
+            - --migrate
+          env:
+            - name: ARTIFACTS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $a.dbOwnerSecret | quote }}
+                  key: DATABASE_URL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: artifacts
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $a.image.pullPolicy | default "IfNotPresent" }}
+          command: [/usr/local/bin/factory-artifacts]
+          args:
+            - --mode=standard
+            - {{ printf "--listen=:%d" (int $a.port) | quote }}
+            - --s3-creds-dir=/etc/factory-artifacts/s3
+            - {{ printf "--actor-jwt-issuer=%s" .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+            - {{ printf "--actor-jwt-audience=%s" $a.actorJwtAudience | quote }}
+            - --actor-jwt-ca-file=/run/substrate-servicedns/trust-bundle.pem
+            - {{ printf "--token-review-audience=%s" $a.tokenReviewAudience | quote }}
+            - {{ printf "--allowed-internal-subjects=%s" (join "," $stdInternalSubjects) | quote }}
+            - {{ printf "--allowed-internal-spiffe-ids=%s" (join "," $stdInternalSPIFFE) | quote }}
+            - {{ printf "--allowed-stream-subjects=%s" (join "," $stdStreamSubjects) | quote }}
+            - {{ printf "--allowed-stream-spiffe-ids=%s" (join "," $stdStreamSPIFFE) | quote }}
+            {{- if $ownedPools }}
+            - {{ printf "--owned-pools=%s" (join "," $ownedPools) | quote }}
+            {{- end }}
+            {{- if $a.otlpEndpoint }}
+            - {{ printf "--otlp-endpoint=%s" $a.otlpEndpoint | quote }}
+            {{- end }}
+          env:
+            - name: ARTIFACTS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $a.dbSecret | quote }}
+                  key: DATABASE_URL
+          ports:
+            - name: http
+              containerPort: {{ $a.port }}
+            - name: metrics
+              containerPort: {{ $a.metricsPort }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml $a.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: s3-creds
+              mountPath: /etc/factory-artifacts/s3
+              readOnly: true
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+      volumes:
+        - name: s3-creds
+          secret:
+            secretName: {{ $a.s3Secret | quote }}
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+{{- if .Values.networkPolicy.cilium }}
+---
+# In: Substrate atenet-egress, non-INTSEC v2 workers, t3-ate-bridge, and
+# factory-discord-bridge on port 8080. Prometheus scrapes 9090 via
+# CiliumClusterwideNetworkPolicy prometheus-scrape-factory-artifacts.
+# Out: factory-db (5432), garage (3900), ate-idp-server (8443), kube-apiserver
+# (6443 for TokenReview), and otel-collector ONLY when otlpEndpoint is set.
+# Cluster-wide baseline default-deny provides CoreDNS egress on port 53.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-artifacts
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-artifacts
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $sub }}
+            app: atenet-egress
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-v2-worker
+          matchExpressions:
+            - key: factory.jomcgi.dev/v2-role
+              operator: In
+              values:
+                - author-runner
+                - reviewer-runner
+                - author-apply
+                - review-apply
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.t3AteBridge.namespace }}
+            {{- toYaml .Values.networkPolicy.t3AteBridge.matchLabels | nindent 12 }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: {{ $a.port | quote }}
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $a.dbNamespace }}
+            cnpg.io/cluster: {{ $a.dbCluster }}
+      toPorts:
+        - ports:
+            - port: {{ $a.dbPort | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $a.s3Namespace }}
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: {{ $a.s3Port | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $sub }}
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    {{- if $a.otlpEndpoint }}
+    {{- $otlpPorts := list (printf "%d" (int .Values.networkPolicy.otlp.port)) (printf "%d" (int $a.otlpPort)) | uniq }}
+    - toEndpoints:
+        {{- if .Values.networkPolicy.otlp.endpoints }}
+        {{- toYaml .Values.networkPolicy.otlp.endpoints | nindent 8 }}
+        {{- else }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: otel-collector
+            app.kubernetes.io/name: otel-collector
+        {{- end }}
+      toPorts:
+        - ports:
+            {{- range $otlpPorts }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- if $ai.enabled }}
+{{- $intsecOwnedPools := list }}
+{{- range $ai.ownedPools }}
+{{- $intsecOwnedPools = append $intsecOwnedPools (printf "%s/%s" .poolNamespace .pool) }}
+{{- end }}
+{{- $intsecInternalSubjects := list
+  (printf "system:serviceaccount:%s:intsec-runner" $ns)
+  (printf "system:serviceaccount:%s:intsec-apply" $ns)
+}}
+{{- $intsecInternalSPIFFE := list
+  (printf "spiffe://%s/ns/%s/sa/intsec-runner" $trustDomain $ns)
+  (printf "spiffe://%s/ns/%s/sa/intsec-apply" $trustDomain $ns)
+}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: factory-artifacts-intsec
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+# Required for in-cluster Kubernetes TokenReview calls (PLAT-9).
+automountServiceAccountToken: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: factory-artifacts-intsec
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: factory-artifacts-intsec
+  ports:
+    - name: http
+      port: {{ $ai.port }}
+      targetPort: http
+    - name: metrics
+      port: {{ $ai.metricsPort }}
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: factory-artifacts-intsec
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    app.kubernetes.io/name: factory-artifacts-intsec
+spec:
+  replicas: {{ $ai.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: factory-artifacts-intsec
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: factory-artifacts-intsec
+        app.kubernetes.io/part-of: factory
+    spec:
+      priorityClassName: {{ $ai.priorityClassName | quote }}
+      serviceAccountName: factory-artifacts-intsec
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- include "factory.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: artifacts
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $a.image.pullPolicy | default "IfNotPresent" }}
+          command: [/usr/local/bin/factory-artifacts]
+          args:
+            - --mode=intsec
+            - {{ printf "--listen=:%d" (int $ai.port) | quote }}
+            - --s3-creds-dir=/etc/factory-artifacts/s3
+            - {{ printf "--actor-jwt-issuer=%s" .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+            - {{ printf "--actor-jwt-audience=%s" $ai.actorJwtAudience | quote }}
+            - --actor-jwt-ca-file=/run/substrate-servicedns/trust-bundle.pem
+            - {{ printf "--token-review-audience=%s" $ai.tokenReviewAudience | quote }}
+            - {{ printf "--allowed-internal-subjects=%s" (join "," $intsecInternalSubjects) | quote }}
+            - {{ printf "--allowed-internal-spiffe-ids=%s" (join "," $intsecInternalSPIFFE) | quote }}
+            {{- if $intsecOwnedPools }}
+            - {{ printf "--owned-pools=%s" (join "," $intsecOwnedPools) | quote }}
+            {{- end }}
+          env:
+            - name: ARTIFACTS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ai.dbSecret | quote }}
+                  key: DATABASE_URL
+          ports:
+            - name: http
+              containerPort: {{ $ai.port }}
+            - name: metrics
+              containerPort: {{ $ai.metricsPort }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml $ai.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: s3-creds
+              mountPath: /etc/factory-artifacts/s3
+              readOnly: true
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+      volumes:
+        - name: s3-creds
+          secret:
+            secretName: {{ $ai.s3Secret | quote }}
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+{{- if .Values.networkPolicy.cilium }}
+---
+# In: ONLY Substrate atenet-egress and INTSEC v2 workers (intsec-runner,
+# intsec-apply) on port 8080. Prometheus scrapes 9090 via
+# CiliumClusterwideNetworkPolicy prometheus-scrape-factory-artifacts-intsec.
+# Out: factory-db (5432), garage (3900), ate-idp-server (8443), kube-apiserver
+# (6443 for TokenReview). ZERO OTLP egress.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: factory-artifacts-intsec
+  namespace: {{ $ns }}
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-artifacts-intsec
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $sub }}
+            app: atenet-egress
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-v2-worker
+          matchExpressions:
+            - key: factory.jomcgi.dev/v2-role
+              operator: In
+              values:
+                - intsec-runner
+                - intsec-apply
+      toPorts:
+        - ports:
+            - port: {{ $ai.port | quote }}
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $a.dbNamespace }}
+            cnpg.io/cluster: {{ $a.dbCluster }}
+      toPorts:
+        - ports:
+            - port: {{ $a.dbPort | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $a.s3Namespace }}
+            app.kubernetes.io/name: garage
+      toPorts:
+        - ports:
+            - port: {{ $a.s3Port | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $sub }}
+            app: ate-idp-server
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+{{- end }}
+{{- end }}
+{{- end }}

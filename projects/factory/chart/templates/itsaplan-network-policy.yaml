@@ -76,6 +76,16 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
             {{- include "factory.reviewerSelector" . | nindent 12 }}
         {{- end }}
+        {{- if .Values.v2.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: author-apply
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: intsec-apply
+        {{- end }}
       toPorts:
         - ports:
             - port: "3000"

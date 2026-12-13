@@ -59,6 +59,9 @@ gets no planner binding.
 {{- if .Values.connector.enabled }}
 {{- $connectorSubjects = append $connectorSubjects (include "factory.connectorSubject" .) | uniq }}
 {{- end }}
+{{- if .Values.v2.enabled }}
+{{- $connectorSubjects = append $connectorSubjects (printf "system:serviceaccount:%s:author-apply" $ns) | uniq }}
+{{- end }}
 {{- /* The operators' ServiceAccount logs in and refreshes the grant. */}}
 {{- $adminSubjects := $b.adminSubjects }}
 {{- if $b.operatorServiceAccount }}
@@ -87,10 +90,20 @@ gets no planner binding.
   "installationIdFile" "/etc/factory-github-app/installation-id"
   "privateKeyFile" "/etc/factory-github-app/private-key") }}
 {{- end }}
+{{- $reviewerSubjects := list }}
 {{- if .Values.reviewer.enabled }}
 {{- $_ := set $config "reviewTaskPinOwnerUrl" (printf "http://%s-task-pin.%s.svc.%s:8086" (include "factory.reviewerName" .) $ns .Values.clusterDomain) }}
 {{- $_ := set $config "reviewBindings" $reviewBindings }}
-{{- $_ := set $config.tokenReview "reviewerSubjects" (list (include "factory.reviewerSubject" .)) }}
+{{- $reviewerSubjects = append $reviewerSubjects (include "factory.reviewerSubject" .) | uniq }}
+{{- end }}
+{{- if .Values.v2.enabled }}
+{{- $reviewerSubjects = append $reviewerSubjects (printf "system:serviceaccount:%s:review-apply" $ns) | uniq }}
+{{- end }}
+{{- if $reviewerSubjects }}
+{{- $_ := set $config.tokenReview "reviewerSubjects" $reviewerSubjects }}
+{{- end }}
+{{- if ($b.v2Grants | default dict).enabled }}
+{{- $_ := set $config "v2Grants" (dict "defaultEstimateMicros" (int64 $b.v2Grants.defaultEstimateMicros)) }}
 {{- end }}
 {{- $config = mustMergeOverwrite $config (omit (deepCopy $b.config) "githubReview") }}
 {{- if $b.claude.enabled }}
@@ -118,9 +131,9 @@ metadata:
   name: {{ $ns }}
   labels:
     {{- include "factory.labels" . | nindent 4 }}
-    {{- if .Values.factoryRun.enabled }}
-    # factory-run dials ate-api-server (443) to create/resume/delete code-runner
-    # fork children; upstream ate-system NetworkPolicy requires this label.
+    {{- if or .Values.factoryRun.enabled .Values.v2.enabled }}
+    # factory-run and v2 runners dial ate-api-server (443) to create/resume/delete
+    # actors; upstream ate-system NetworkPolicy requires this label.
     ate.dev/api-access: "true"
     {{- end }}
   annotations:
@@ -412,6 +425,13 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ required "broker.accounting.secretName is required" $b.accounting.secretName }}
+                  key: DATABASE_URL
+            {{- end }}
+            {{- if ($b.v2Grants | default dict).enabled }}
+            - name: FACTORY_V2_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "broker.v2Grants.dbSecret is required" $b.v2Grants.dbSecret }}
                   key: DATABASE_URL
             {{- end }}
           ports:

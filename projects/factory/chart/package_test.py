@@ -17,17 +17,29 @@ _APPLICATION = Path(
     os.environ.get("APPLICATION", _CHART.parent / "deploy/application.yaml")
 )
 _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.yaml"))
-_IMAGES = {
-    "broker": "image",
-    "codexTrial": "image",
-    "connector": "image",
-    "discord": "hermesImage",
-    "discordRender": "image",
-    "factoryRun": "image",
-    "githubReceiver": "image",
-    "itsaplan": "webImage",
-    "reviewer": "image",
-}
+_IMAGES = (
+    "broker.image",
+    "codexTrial.image",
+    "connector.image",
+    "discord.hermesImage",
+    "discordRender.image",
+    "factoryRun.image",
+    "githubReceiver.image",
+    "itsaplan.webImage",
+    "reviewer.image",
+    "v2.artifacts.image",
+    "v2.seeds.claudeImage",
+    "v2.seeds.codexImage",
+    "v2.temporal.image",
+    "v2.worker.image",
+)
+
+
+def _lookup_path(mapping: dict, path: str) -> dict:
+    cur = mapping
+    for part in path.split("."):
+        cur = cur[part]
+    return cur
 
 
 @pytest.fixture(scope="module")
@@ -135,19 +147,21 @@ def test_homelab_values_are_packaged_without_becoming_defaults(
     assert (values / "values-homelab.yaml").read_bytes() == _DEPLOY.read_bytes()
     expected = yaml.safe_load((_CHART / "values.yaml").read_text())
     published = yaml.safe_load((values / "values.yaml").read_text())
-    for service, key in _IMAGES.items():
-        image = published[service][key]
-        assert image["repository"] == expected[service][key]["repository"]
+    for path in _IMAGES:
+        image = _lookup_path(published, path)
+        exp_image = _lookup_path(expected, path)
+        assert image["repository"] == exp_image["repository"]
         if os.environ.get("CHART_PACKAGE_FIXTURE") == "1":
             assert image["tag"] == "test"
         else:
             assert image["tag"]
         assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"])
         for field in ("repository", "tag", "digest"):
-            expected[service][key][field] = image[field]
+            exp_image[field] = image[field]
     # The only changes to reusable defaults are the image pins from CI.
     assert published == expected
     assert published["factoryRun"]["enabled"] is False
+    assert published["v2"]["enabled"] is False
 
 
 @pytest.mark.parametrize("enable_repository_reads", [False, True])
@@ -165,15 +179,15 @@ def test_packaged_render_matches_the_source_with_published_images(
     )
     overrides = settings.copy()
     pinned = settings.copy()
-    for service, key in _IMAGES.items():
-        image = dict(published[service][key])
+    for path in _IMAGES:
+        image = dict(_lookup_path(published, path))
         # An unstamped release build leaves the tag as the "{STABLE_IMAGE_TAG}"
         # placeholder, which YAML reads as a mapping and the schema rejects.
         # Fixture and stamped release builds have string tags and need no pin.
         if not isinstance(image["tag"], str):
             image["tag"] = "unstamped"
-            pinned += ["--set-json", f"{service}.{key}={json.dumps(image)}"]
-        overrides += ["--set-json", f"{service}.{key}={json.dumps(image)}"]
+            pinned += ["--set-json", f"{path}={json.dumps(image)}"]
+        overrides += ["--set-json", f"{path}={json.dumps(image)}"]
     # Compare all rendered bytes, including ConfigMaps and hooks. Only CI's
     # generated image values may differ from the source render.
     rendered = _render(archive, values / "values-homelab.yaml", *pinned)
@@ -209,7 +223,7 @@ def test_packaged_render_matches_the_source_with_published_images(
         # connector image (HOME-597); the reviewer's runs in its own pod
         # (HOME-1411).
         if service == "connector":
-            owner = published["connector"][_IMAGES["connector"]]
+            owner = _lookup_path(published, "connector.image")
             assert containers.pop("runbook-owner") == (
                 f"{owner['repository']}@{owner['digest']}"
             )
@@ -219,7 +233,8 @@ def test_packaged_render_matches_the_source_with_published_images(
             harness = containers.pop("model-verifier", None)
             assert harness is None or "/harness/model@sha256:" in harness
         (name,) = containers
-        image = published[service][_IMAGES[service]]
+        image_key = "webImage" if service == "itsaplan" else "image"
+        image = _lookup_path(published, f"{service}.{image_key}")
         assert containers[name] == f"{image['repository']}@{image['digest']}"
         if service == "itsaplan":
             assert deployment["spec"]["template"]["spec"]["imagePullSecrets"] == [
@@ -232,7 +247,7 @@ def test_packaged_render_matches_the_source_with_published_images(
         if doc["kind"] == "Deployment"
         and doc["metadata"]["name"] == "factory-reviewer-runbook"
     ]
-    owner = published["connector"][_IMAGES["connector"]]
+    owner = _lookup_path(published, "connector.image")
     assert [c["image"] for c in runbook["spec"]["template"]["spec"]["containers"]] == [
         f"{owner['repository']}@{owner['digest']}"
     ]

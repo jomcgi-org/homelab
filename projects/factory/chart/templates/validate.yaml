@@ -19,9 +19,12 @@ instead of silently rendering nothing.
 {{- fail "configure the Claude relay through broker.claude, not broker.config.claude" }}
 {{- end }}
 {{- with .Values.broker.operatorServiceAccount }}
-{{- if or (has . (list "default" (include "factory.brokerName" $) (include "factory.connectorName" $) (include "factory.reviewerName" $))) (hasPrefix "factory-itsaplan" .) }}
+{{- if or (has . (list "default" (include "factory.brokerName" $) (include "factory.connectorName" $) (include "factory.reviewerName" $) "temporal-server" "factory-artifacts" "factory-artifacts-intsec" "author-runner" "reviewer-runner" "intsec-runner" "author-apply" "review-apply" "intsec-apply")) (hasPrefix "factory-itsaplan" .) }}
 {{- fail (printf "broker.operatorServiceAccount %s is a ServiceAccount the chart's Pods use; name a separate one" .) }}
 {{- end }}
+{{- end }}
+{{- if and .Values.v2.enabled (not .Values.broker.enabled) }}
+{{- fail "v2.enabled requires broker.enabled: v2 workloads run in broker.namespace" }}
 {{- end }}
 {{- $runtime := .Values.kagent.config.runtimeDefaults }}
 {{- $watched := .Values.kagent.rbac.namespaces }}
