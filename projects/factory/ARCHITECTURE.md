@@ -1466,6 +1466,7 @@ state remain in factory-db for inspection.
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
 | Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
 | Give `reviewer.arbiter` an effect after Joe sets the notice, veto window and overturn threshold (`connector.holdArbiter` is live in enforce mode). | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | `reviewer.arbiter` observe; `connector.holdArbiter` live enforce |
+| Replace `kagent` and custom reconcilers with Temporal, direct Agent Substrate actors, native CLI session resume, and keyed `itsaplan` upserts. | [v2-architecture.md](v2-architecture.md) | designed |
 
 ### Discord operator session
 
