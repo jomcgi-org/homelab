@@ -179,3 +179,65 @@ func TestMoonDurationWording(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestMoonWeightedScoreBoundary(t *testing.T) {
+	now := time.Date(2026, 1, 10, 18, 0, 0, 0, time.UTC)
+	site := &Site{ForecastFetchedAt: now}
+	ds := &Dataset{HourlyUntil: now.Add(48 * time.Hour)}
+	for _, tc := range []struct {
+		name       string
+		lit, score float64
+		want       verdict.Verdict
+	}{
+		{"new moon", 0, 5, verdict.Go},
+		{"above threshold", 0.4375, 3.25, verdict.Go},
+		{"at threshold", 0.5, 3, verdict.Go},
+		{"below threshold", 0.5625, 2.75, verdict.Marginal},
+		{"full moon", 1, 1, verdict.Marginal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// One hour with the moon down and four with the moon up.
+			n := NightWindow{ClearDark: 5, ClearTwilight: 5, MoonlessDark: 1, MoonLit: tc.lit}
+			if got := DarkScore(&n); got != tc.score {
+				t.Errorf("DarkScore = %v, want %v", got, tc.score)
+			}
+			if got := ds.AssessNight(site, &n, NightDay(now), now, nil).Verdict; got != tc.want {
+				t.Errorf("verdict = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClearWindowBounds(t *testing.T) {
+	start := time.Date(2026, 6, 21, 22, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		dark       []bool
+		first, end int
+	}{
+		{"empty", nil, 0, 0},
+		{"twilight across midnight", []bool{false, false, false, false}, 0, 4},
+		{"dark bracketed by twilight", []bool{false, true, true, false}, 1, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := NightWindow{ClearTwilight: len(tc.dark)}
+			for i, dark := range tc.dark {
+				n.Hours = append(n.Hours, Hour{Unix: start.Add(time.Duration(i) * time.Hour).Unix(), Dark: dark})
+				if dark {
+					n.ClearDark++
+				}
+			}
+			from, hasFrom := n.ClearFrom()
+			until, hasUntil := n.ClearUntil()
+			if len(tc.dark) == 0 {
+				if hasFrom || hasUntil || !from.IsZero() || !until.IsZero() {
+					t.Errorf("empty bounds = (%v, %t), (%v, %t)", from, hasFrom, until, hasUntil)
+				}
+				return
+			}
+			if !hasFrom || !hasUntil || !from.Equal(start.Add(time.Duration(tc.first)*time.Hour)) || !until.Equal(start.Add(time.Duration(tc.end)*time.Hour)) {
+				t.Errorf("clear bounds = (%v, %t), (%v, %t), want hours [%d, %d)", from, hasFrom, until, hasUntil, tc.first, tc.end)
+			}
+		})
+	}
+}

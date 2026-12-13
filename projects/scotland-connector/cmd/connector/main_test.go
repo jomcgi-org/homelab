@@ -590,3 +590,67 @@ func TestOptionalSnapshotBuckets(t *testing.T) {
 		t.Fatalf("paths %v, want %v", paths, want)
 	}
 }
+
+func TestLoadConfigBoundaries(t *testing.T) {
+	for _, key := range strings.Fields("ROADWORKS_ENABLED WARNINGS_ENABLED HILLS_ENABLED UKV_CONSUMER_ENABLED REFRESH_INTERVAL SHUTDOWN_GRACE STARS_FORECAST_BUCKET STARS_FORECAST_MANIFEST_KEY HIKES_MANIFEST_BUCKET HIKES_MANIFEST_KEY") {
+		t.Setenv(key, "")
+	}
+	t.Setenv("R2_ENDPOINT", "https://storage.invalid")
+	for _, tc := range []struct {
+		key, value   string
+		wantInterval time.Duration
+	}{
+		{"REFRESH_INTERVAL", " 5s ", 5 * time.Second},
+		{"REFRESH_INTERVAL", "4999999999ns", 0},
+		{"REFRESH_INTERVAL", "5", 0},
+		{"REFRESH_INTERVAL", "  ", time.Minute},
+		{"SHUTDOWN_GRACE", "1minute", 0},
+		{"STARS_FORECAST_BUCKET", "forecast", 0},
+		{"HIKES_MANIFEST_BUCKET", "hikes", 0},
+		{"R2_ENDPOINT", " \t ", 0},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			cfg, err := loadConfig()
+			if tc.wantInterval == 0 {
+				if err == nil || !strings.Contains(err.Error(), tc.key) {
+					t.Fatalf("expected error naming %s, got %v", tc.key, err)
+				}
+				return
+			}
+			if err != nil || cfg.refreshInterval != tc.wantInterval {
+				t.Fatalf("refresh interval = %v, err = %v, want %v", cfg.refreshInterval, err, tc.wantInterval)
+			}
+		})
+	}
+}
+
+func TestColdAppListenerBoundaries(t *testing.T) {
+	cfg := config{r2Endpoint: "https://storage.invalid", refreshInterval: time.Minute}
+	cfg.r2Creds.AccessKeyID = "fixture"
+	cfg.r2Creds.SecretAccessKey = "fixture"
+	a, err := newApp(cfg, slog.Default(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		handler      http.Handler
+		method, path string
+		want         int
+	}{
+		{a.admin, "GET", "/healthz", http.StatusOK},
+		{a.admin, "POST", "/readyz", http.StatusMethodNotAllowed},
+		{a.admin, "GET", "/v1/method", http.StatusNotFound},
+		{a.public, "GET", "/healthz", http.StatusNotFound},
+		{a.public, "GET", "/readyz", http.StatusNotFound},
+		{a.public, "POST", "/mcp/", http.StatusNotFound},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			tc.handler.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
+			}
+		})
+	}
+}
