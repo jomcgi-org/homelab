@@ -31,6 +31,7 @@ resources:
   - ../../factory/kagent-postgres # kagent's CNPG Cluster and the Secrets the factory chart reads
   - ../../factory/buckets # The factory namespace's Garage bucket keys
   - ../../factory/db # The factory's CNPG Cluster (itsaplan, later the connector) and its Secrets in factory
+  - ../../factory/temporal-db # Dedicated PostgreSQL 16 CNPG Cluster for Temporal (Factory v2) and its Secrets in factory
   - ../../hindsight # Agents' shared long-term memory (HOME-130); database in factory-db
   - ../../hindsight-discord # Discord memory on its dedicated OpenRouter key (HOME-163)
   - ../../factory/deploy # The software factory: kagent (projects/factory/)

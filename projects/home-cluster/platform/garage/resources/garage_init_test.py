@@ -1331,3 +1331,48 @@ def test_guides_describe_primary_garage_quorum(guide):
     assert "write quorum 1" not in text.lower()
     assert "reads need one replica and writes need both" in text
     assert "writes to partitions on that node must wait" in text
+
+
+# invariant: PLAT-8
+def test_factory_v2_buckets_are_static_private_grants():
+    import json
+
+    import yaml
+
+    here = Path(__file__).parent
+    owners = json.loads((here / "bucket-owners.json").read_text())
+    expected = [
+        ("factory-bundles", "factory", "factory-bundles-s3"),
+        ("factory-intsec-bundles", "factory", "factory-intsec-bundles-s3"),
+        ("temporal-db-backups", "temporal-db", "temporal-db-s3"),
+    ]
+    for bucket, namespace, secret in expected:
+        assert bucket in INIT.BUCKETS
+        assert (bucket, namespace, secret) in INIT.GRANTS
+        assert bucket not in INIT.WEBSITES
+        # Static platform buckets allow no dynamic ConfigMap claims.
+        assert owners[bucket] == {}
+
+    policy = next(
+        doc
+        for doc in yaml.safe_load_all((here / "network-policy.yaml").read_text())
+        if doc["metadata"]["name"] == "garage"
+    )
+    s3_rule = next(
+        rule
+        for rule in policy["spec"]["ingress"]
+        if rule["toPorts"] == [{"ports": [{"port": "3900", "protocol": "TCP"}]}]
+    )
+    endpoints = [e.get("matchLabels", {}) for e in s3_rule["fromEndpoints"]]
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "temporal-db",
+        "cnpg.io/cluster": "temporal-db",
+    } in endpoints
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "factory",
+        "app.kubernetes.io/name": "factory-artifacts",
+    } in endpoints
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "factory",
+        "app.kubernetes.io/name": "factory-artifacts-intsec",
+    } in endpoints
