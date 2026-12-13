@@ -120,7 +120,7 @@ func TestPausedAllowsAuthorApprovedAndSkipsModelReview(t *testing.T) {
 	own := authoredPR()
 	bot := authoredPR()
 	bot.Number = 8
-	bot.HeadSHA = shaB
+	bot.Head = shaB
 	bot.Author = "jomcgi-factory[bot]"
 	h.gh.addPR(own)
 	h.gh.addPR(bot)
