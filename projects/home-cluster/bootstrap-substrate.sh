@@ -39,10 +39,10 @@ export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/factory.yaml}"
 # it as a ko image; the binary is /ko-app/kubectl-ate in the image's last
 # layer. Keep FORK_COMMIT in step with FORK_COMMIT in
 # projects/home-cluster/platform/substrate/render-upstream.sh.
-FORK_COMMIT="8aafbf76824720abb3de915653df15b35ea620ce"
+FORK_COMMIT="005fcb5ff18bf49edb0ac7d47f7de67f37050180"
 KUBECTL_ATE_IMAGE="jomcgi-org/homelab/substrate-fork/kubectl-ate"
-KUBECTL_ATE_DIGEST="sha256:cd2154730b74d0fa77d2d69639d3c6e5cf0d074e55a0503131db7c24c5989830"
-KUBECTL_ATE_SHA256="560819fb3a4da1b59f897ac229c1b952433624fc85386d1bfca55cdcff7c71df"
+KUBECTL_ATE_DIGEST="sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
+KUBECTL_ATE_SHA256="90a633d79bbefd060a3f5e636661a7d3798a7e2f0fee2a062eb56e8946ca3428"
 # The image is linux/amd64 only.
 platform="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
 if [[ "${platform}" != "linux-x86_64" ]]; then

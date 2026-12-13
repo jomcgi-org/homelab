@@ -28,7 +28,8 @@ _ASSETS = json.loads((_HERE / "assets" / "assets.json").read_text())
 _STAGE = _HERE / "assets" / "stage.py"
 _GVISOR_DEFAULT_ANNOTATION = "sandboxconfig.ate.dev/is-class-default"
 _SHA256 = "[0-9a-f]{64}"
-_FORK_COMMIT = "0250f9acf"
+_FORK_COMMIT = "0e87d4519"
+_V1_TAR_SHA256 = "e4372aa444b22a8569d4fd94166da5cc282060e3ea8db9ec7a9833cbc104687c"
 
 
 def _kustomize(path: Path) -> list[dict]:
@@ -70,9 +71,9 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
     assert config["spec"]["sandboxClass"] == "gvisor"
     # gvisor-default keeps the annotation: existing pools still resolve it.
     assert _GVISOR_DEFAULT_ANNOTATION not in config["metadata"].get("annotations", {})
-    assert config["spec"]["defaultVersion"] == "v1"
-    (version,) = config["spec"]["versions"]
-    assert version["name"] == "v1"
+    assert config["spec"]["defaultVersion"] == "v2"
+    v1, version = config["spec"]["versions"]
+    assert version["name"] == "v2"
     assert version["state"] == "Enabled"
     assert list(version["assets"]) == ["amd64"]
     # The admission policy wants exactly the "gvisor" release tarball asset.
@@ -84,6 +85,14 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
         f"s3://{_ASSETS['bucket']}/{_ASSETS['prefix']}/{_ASSETS['arch']}/"
         f"{pinned['sha256']}{pinned['suffix']}"
     )
+    # Keep v1 enabled so running seeds stay intact across the bump.
+    assert v1["name"] == "v1"
+    assert v1["state"] == "Enabled"
+    assert list(v1["assets"]) == ["amd64"]
+    assert list(v1["assets"]["amd64"]) == ["gvisor"]
+    v1_asset = v1["assets"]["amd64"]["gvisor"]
+    assert v1_asset["sha256"] == _V1_TAR_SHA256
+    assert v1_asset["url"] == asset["url"].replace(pinned["sha256"], _V1_TAR_SHA256)
     # atelet reads the archive format from the suffix, and refuses to serve
     # the snapshot prefix as an asset.
     assert asset["url"].endswith(".tar")
@@ -662,6 +671,98 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
     assert seeds + 7 * (child + 16 * 1024**2) <= pool_bytes
     account = _one(docs, "ServiceAccount", "fork-worker", ns)
     assert account["automountServiceAccountToken"] is False
+
+
+@pytest.mark.parametrize(
+    ("name", "namespace", "requests", "limits"),
+    [
+        (
+            "coder-v2",
+            "substrate-coder-v2",
+            {"cpu": "200m", "memory": "1Gi"},
+            {"cpu": "6", "memory": "10Gi"},
+        ),
+        (
+            "reviewer-v2",
+            "substrate-reviewer-v2",
+            {"cpu": "100m", "memory": "640Mi"},
+            {"cpu": "4", "memory": "6Gi"},
+        ),
+    ],
+)
+def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
+    name: str, namespace: str, requests: dict, limits: dict
+) -> None:
+    docs = _docs()
+    ns = _one(docs, "Namespace", namespace)
+    assert ns["metadata"]["labels"] == {
+        "factory.jomcgi.dev/substrate-workers": "true",
+        "pod-security.kubernetes.io/enforce": "privileged",
+    }
+    pool = _one(docs, "WorkerPool", name, namespace)
+    assert pool["metadata"]["labels"] == {"workload": name}
+    assert pool["spec"]["replicas"] == 1
+    assert pool["spec"]["workerImage"] == _pool()["spec"]["workerImage"]
+    assert pool["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "platform": "kvm", "configRef": {"name": "gvisor-fork"}}
+    ]
+    template = pool["spec"]["template"]
+    assert template["serviceAccountName"] == "fork-worker"
+    assert template["resources"] == {"requests": requests, "limits": limits}
+    account = _one(docs, "ServiceAccount", "fork-worker", namespace)
+    assert account["automountServiceAccountToken"] is False
+    policy = _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace)["spec"]
+    assert policy["endpointSelector"]["matchExpressions"] == [
+        {"key": "ate.dev/worker-pool", "operator": "Exists"}
+    ]
+
+
+def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
+    docs = _docs()
+    ns = "substrate-pilot-systrap"
+    namespace = _one(docs, "Namespace", ns)
+    assert namespace["metadata"]["labels"] == {
+        "factory.jomcgi.dev/substrate-workers": "true",
+        "pod-security.kubernetes.io/enforce": "privileged",
+    }
+    pool = _one(docs, "WorkerPool", "pilot-systrap", ns)
+    assert pool["metadata"]["labels"] == {"workload": "pilot-systrap"}
+    assert pool["spec"]["replicas"] == 0
+    assert pool["spec"]["workerImage"].startswith(
+        "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
+    )
+    assert pool["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
+    ]
+    assert pool["spec"]["template"]["serviceAccountName"] == "systrap-worker"
+    account = _one(docs, "ServiceAccount", "systrap-worker", ns)
+    assert account["automountServiceAccountToken"] is False
+    hpa = _one(docs, "HorizontalPodAutoscaler", "pilot-systrap", ns)
+    assert hpa["apiVersion"] == "autoscaling/v2"
+    spec = hpa["spec"]
+    assert spec["scaleTargetRef"] == {
+        "apiVersion": "ate.dev/v1",
+        "kind": "WorkerPool",
+        "name": "pilot-systrap",
+    }
+    assert spec["minReplicas"] == 0
+    assert spec["maxReplicas"] == 1
+    (metric,) = spec["metrics"]
+    assert metric == {
+        "type": "External",
+        "external": {
+            "metric": {
+                "name": "factory_worker_pool_workers_wanted",
+                "selector": {
+                    "matchLabels": {
+                        "pool_namespace": ns,
+                        "pool": "pilot-systrap",
+                    }
+                },
+            },
+            "target": {"type": "AverageValue", "averageValue": "1"},
+        },
+    }
 
 
 def test_conformance_job_grants_nothing_new() -> None:
@@ -1252,8 +1353,8 @@ def test_staged_images_name_the_published_fork_digests() -> None:
         + "kubectl-ate:fork-c7f37a993862@sha256:"
         + "7e9c7b9d285a5c3bfd897da797acf88521c526ed478af618d5d8958c3241e7a6",
         "worker": _FORK_IMAGES
-        + "ateworker-gvisor:fork-92de8c14ecc2@sha256:"
-        + "58a36bb6f9de760abf1f6e392a0564de8d96088a7aa580c52507dcd558697431",
+        + "ateworker-gvisor:fork-005fcb5ff18b@sha256:"
+        + "6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb",
     }
 
 

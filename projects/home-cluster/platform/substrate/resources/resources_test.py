@@ -102,6 +102,9 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
         "microvm-spike",
         "gvisor-fork",
         "code-runner",
+        "coder-v2",
+        "reviewer-v2",
+        "pilot-systrap",
     }
     for pool in pools:
         assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
@@ -1107,6 +1110,9 @@ def test_spike_script_logs_a_long_golden_error_in_full(
 
 _FORK_NS = "substrate-gvisor-fork"
 _CODE_RUNNER_NS = "substrate-code-runner"
+_CODER_V2_NS = "substrate-coder-v2"
+_REVIEWER_V2_NS = "substrate-reviewer-v2"
+_PILOT_SYSTRAP_NS = "substrate-pilot-systrap"
 _CODE_RUNNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
     "gvisor-fork/code-runner"
@@ -1131,6 +1137,19 @@ _FORK_OBJECTS = {
     ("Namespace", None, _CODE_RUNNER_NS),
     ("ServiceAccount", _CODE_RUNNER_NS, "fork-worker"),
     ("WorkerPool", _CODE_RUNNER_NS, "code-runner"),
+    ("CiliumNetworkPolicy", _CODER_V2_NS, "substrate-workers"),
+    ("Namespace", None, _CODER_V2_NS),
+    ("ServiceAccount", _CODER_V2_NS, "fork-worker"),
+    ("WorkerPool", _CODER_V2_NS, "coder-v2"),
+    ("CiliumNetworkPolicy", _REVIEWER_V2_NS, "substrate-workers"),
+    ("Namespace", None, _REVIEWER_V2_NS),
+    ("ServiceAccount", _REVIEWER_V2_NS, "fork-worker"),
+    ("WorkerPool", _REVIEWER_V2_NS, "reviewer-v2"),
+    ("CiliumNetworkPolicy", _PILOT_SYSTRAP_NS, "substrate-workers"),
+    ("HorizontalPodAutoscaler", _PILOT_SYSTRAP_NS, "pilot-systrap"),
+    ("Namespace", None, _PILOT_SYSTRAP_NS),
+    ("ServiceAccount", _PILOT_SYSTRAP_NS, "systrap-worker"),
+    ("WorkerPool", _PILOT_SYSTRAP_NS, "pilot-systrap"),
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
     ("Job", "ate-system", "code-runner-provision-1"),
@@ -1353,7 +1372,7 @@ def test_fork_seed_gate_is_on() -> None:
         if d["kind"] == "WorkerPool"
         and any(c.get("platform") == "kvm" for c in d["spec"]["sandboxClasses"])
     )
-    assert kvm_pools == ["code-runner", "gvisor-fork"]
+    assert kvm_pools == ["code-runner", "coder-v2", "gvisor-fork", "reviewer-v2"]
     # ForkSeed is nowhere else: no other container argument or variable of a
     # rendered workload names it.
     for doc in _docs():
@@ -1395,15 +1414,17 @@ _KVM_ONLY_GATE_BUILDS = {
     "fork-56e886ae2967",
     "fork-c75f96feaba2",
     "fork-92de8c14ecc2",
+    "fork-005fcb5ff18b",
 }
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-92de8c14ecc2"
-# The build the completed conformance Job ran with.
+_FORK_TAG = "fork-005fcb5ff18b"
+# The builds completed Jobs ran with (a Job's pod template is immutable).
 _CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
+_CODE_RUNNER_CLI_TAG = "fork-92de8c14ecc2"
 _FORK_DIGESTS = {
-    "ateapi": "396acb3db01945d47441c856c2946c11e4cdad73e39f8cc36a0f47005130adbf",
-    "atecontroller": "2a7f355265d2c4be25d523836ce0064801103ec8e5570eda007cd39e33783c44",
-    "atelet": "37ce313bef2fe4a5397e24d8d4a48913edefeb97de2013a9a584de51d3977367",
+    "ateapi": "b08d0744bcaf70f8fb507ef6d4f7ca67c356e1234c00c7b42c9da5208b0da662",
+    "atecontroller": "30b55e4d2a2f3f08a108ac9f7d2056d4dfbdc564fca47441d50a648367886621",
+    "atelet": "463c1d31c6b78ee7c720164a0779c787be5ef2d0c6be82151db38754ca31530f",
 }
 
 
@@ -1454,32 +1475,41 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
             "atelet/atelet",
         )
     }
-    for pool_name in ("gvisor-fork", "code-runner"):
+    for pool_name in ("gvisor-fork", "code-runner", "coder-v2", "reviewer-v2"):
         refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
             "workerImage"
         ]
-    provision_job = _one(docs, "Job", "code-runner-provision-5")
-    (provision_cli,) = [
-        v["image"]["reference"]
-        for v in provision_job["spec"]["template"]["spec"]["volumes"]
-        if v["name"] == "cli"
-    ]
-    refs["code-runner-provision/cli"] = provision_cli
     tags = {key: ref.split("@")[0].rsplit(":", 1)[1] for key, ref in refs.items()}
     assert set(tags.values()) == {_FORK_TAG}, tags
-    # The conformance Job ran once and is complete. A Job's pod template cannot
-    # change, so its CLI keeps the build it ran with.
-    job = _one(docs, "Job", "gvisor-fork-conformance-7")
-    (cli,) = [
-        v["image"]["reference"]
-        for v in job["spec"]["template"]["spec"]["volumes"]
-        if v["name"] == "cli"
-    ]
-    assert cli.split("@")[0].rsplit(":", 1)[1] == _CONFORMANCE_CLI_TAG, cli
-    refs["conformance/cli"] = cli
+    # Completed Jobs ran once and cannot change their pod template, so their
+    # CLIs keep the builds they ran with.
+    for job_name, cli_tag in (
+        ("gvisor-fork-conformance-7", _CONFORMANCE_CLI_TAG),
+        ("code-runner-provision-5", _CODE_RUNNER_CLI_TAG),
+    ):
+        job = _one(docs, "Job", job_name)
+        (cli,) = [
+            v["image"]["reference"]
+            for v in job["spec"]["template"]["spec"]["volumes"]
+            if v["name"] == "cli"
+        ]
+        assert cli.split("@")[0].rsplit(":", 1)[1] == cli_tag, cli
+        refs[f"{job_name}/cli"] = cli
     for key, ref in refs.items():
         assert ref.startswith(_FORK_IMAGES), key
         assert re.search(r"@sha256:[0-9a-f]{64}$", ref), key
+
+
+def test_pilot_systrap_replicas_are_ignored_by_argocd() -> None:
+    app = yaml.safe_load(Path(os.environ["SCANNER_APPLICATION"]).read_text())
+    assert {
+        "group": "ate.dev",
+        "kind": "WorkerPool",
+        "namespace": _PILOT_SYSTRAP_NS,
+        "name": "pilot-systrap",
+        "jsonPointers": ["/spec/replicas"],
+    } in app["spec"]["ignoreDifferences"]
+    assert "RespectIgnoreDifferences=true" in app["spec"]["syncPolicy"]["syncOptions"]
 
 
 def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:

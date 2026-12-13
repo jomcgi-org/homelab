@@ -1,0 +1,95 @@
+# invariant: PLAT-6
+# Pilot v2 KVM gVisor worker pool for factory reviewer actors
+# (v2-architecture.md, "Worker pool split: KVM forks vs scale-to-zero Systrap").
+# Dedicated namespace keeps each trust class on its own worker process and seed.
+#
+# Sized for 1 warm seed + 1 active review child against limits of 4 CPU and 6Gi,
+# with conservative scheduling requests (100m CPU, 640Mi memory).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-reviewer-v2
+  labels:
+    factory.jomcgi.dev/substrate-workers: "true"
+    # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fork-worker
+  namespace: substrate-reviewer-v2
+automountServiceAccountToken: false
+---
+# The same allowlist every binding namespace has: actor traffic arrives only
+# from the router and leaves only through the egress gateway.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: substrate-reviewer-v2
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: reviewer-v2
+  namespace: substrate-reviewer-v2
+  labels:
+    workload: reviewer-v2
+spec:
+  replicas: 1
+  # The fork build of ateworker-gvisor, published by
+  # .github/workflows/substrate-fork-images.yml at fork commit 005fcb5ff18b.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-005fcb5ff18b@sha256:6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb
+  sandboxClasses:
+    - name: gvisor
+      platform: kvm
+      configRef:
+        name: gvisor-fork
+  template:
+    # Restart handle (same convention as kvm-pool.yaml; keys under ate.dev are
+    # reserved). Changing the value replaces the worker pod to clear its
+    # atespace pin.
+    annotations:
+      factory.jomcgi.dev/worker-restart: "2026-12-13 initial pilot v2 reviewer KVM pool"
+    serviceAccountName: fork-worker
+    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
+    resources:
+      limits:
+        cpu: "4"
+        memory: 6Gi
+      requests:
+        cpu: 100m
+        memory: 640Mi

@@ -1,12 +1,13 @@
 # The gVisor sandbox class built from the jomcgi-org/gvisor fork, for fork
-# slice 1 (jomcgi-org/gvisor branch fork/seed-slice1, head 0250f9acf, CI run
-# 45119532914). Its tarball holds runsc and gvisor-bin/ with the forkd helper
+# slice 1 (jomcgi-org/gvisor branch fork/seed-slice1: v1 head 0250f9acf, v2
+# head 0e87d4519). Its tarball holds runsc and gvisor-bin/ with the forkd helper
 # beside runsc, as atelet extracts it. It is public build output of the fork;
 # it holds no engine, rule or secret.
 #
 # This is not the class default: gvisor-default keeps that annotation, so every
 # existing WorkerPool resolves gvisor-default as before. Only a pool that names
-# configRef gvisor-fork (kvm-pool.yaml) uses this one.
+# configRef gvisor-fork (kvm-pool.yaml, code-runner-pool.yaml, coder-v2-pool.yaml,
+# reviewer-v2-pool.yaml) uses this one.
 #
 # atelet fetches the tarball through its objectstore plugin from rustfs, at a
 # digest-keyed path outside /atespaces/. gvisor-assets-job.yaml stages it there
@@ -23,7 +24,7 @@ metadata:
   name: gvisor-fork
 spec:
   sandboxClass: gvisor
-  defaultVersion: v1
+  defaultVersion: v2
   versions:
     - name: v1
       state: Enabled
@@ -32,3 +33,10 @@ spec:
           gvisor:
             url: "s3://ate-snapshots/gvisor-fork-assets/amd64/e4372aa444b22a8569d4fd94166da5cc282060e3ea8db9ec7a9833cbc104687c.tar"
             sha256: "e4372aa444b22a8569d4fd94166da5cc282060e3ea8db9ec7a9833cbc104687c"
+    - name: v2
+      state: Enabled
+      assets:
+        amd64:
+          gvisor:
+            url: "s3://ate-snapshots/gvisor-fork-assets/amd64/291648a46185a1b4eb14150f571f70a9acd412f6b01e6e6b25b0f7d792f19218.tar"
+            sha256: "291648a46185a1b4eb14150f571f70a9acd412f6b01e6e6b25b0f7d792f19218"

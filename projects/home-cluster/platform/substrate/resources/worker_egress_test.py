@@ -35,6 +35,9 @@ def check_gateway(policy, expressions):
         "microvm-spike.yaml",
         "../gvisor-fork/kvm-pool.yaml",
         "../gvisor-fork/code-runner-pool.yaml",
+        "../gvisor-fork/coder-v2-pool.yaml",
+        "../gvisor-fork/reviewer-v2-pool.yaml",
+        "../gvisor-fork/pilot-systrap-pool.yaml",
     ],
 )
 def test_pool_egress(path):
