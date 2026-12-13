@@ -1544,6 +1544,26 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
     } in egress
 
 
+def test_atenet_egress_allows_factory_artifacts_endpoints() -> None:
+    # Factory v2 turn-agent reaches factory-artifacts and factory-artifacts-intsec
+    # on plain HTTP port 8080 via atenet-egress with the injected Actor JWT (FACT-5).
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    for app_name in ("factory-artifacts", "factory-artifacts-intsec"):
+        target = {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "factory",
+                "app.kubernetes.io/name": app_name,
+            }
+        }
+        matching = [rule for rule in egress if target in rule.get("toEndpoints", [])]
+        assert matching == [
+            {
+                "toEndpoints": [target],
+                "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+            }
+        ], app_name
+
+
 def test_workerpool_crd_has_the_fork_platform_field() -> None:
     crd = _one(
         _docs(),

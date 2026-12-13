@@ -498,3 +498,67 @@ def test_prometheus_healer_poll_and_scrape_paths():
             and rule.get("toPorts") == [{"ports": [{"port": port, "protocol": "TCP"}]}]
             for rule in policy["spec"][direction]
         ), direction
+
+
+def test_factory_v2_scrape_paths():
+    base = Path(__file__).resolve().parent.parent / "resources"
+    jobs = {
+        job["job_name"]: job
+        for job in yaml.safe_load((base / "prometheus.yml").read_text())[
+            "scrape_configs"
+        ]
+    }
+    netpol = next(
+        p
+        for p in yaml.safe_load_all((base / "network-policy.yaml").read_text())
+        if p["metadata"]["name"] == "prometheus"
+    )
+    ingress_policies = {
+        p["metadata"]["name"]: p
+        for p in yaml.safe_load_all((base / "scrape-ingress.yaml").read_text())
+        if p
+    }
+    namespace_label = "k8s:io.kubernetes.pod.namespace"
+    prometheus_peer = {
+        "matchLabels": {
+            namespace_label: "prometheus",
+            "app.kubernetes.io/name": "prometheus",
+        }
+    }
+    port_9090 = [{"ports": [{"port": "9090", "protocol": "TCP"}]}]
+    expected = [
+        ("factory-artifacts", "10s"),
+        ("factory-artifacts-intsec", "10s"),
+        ("factory-v2-worker", "10s"),
+        ("temporal-server", None),
+    ]
+    for name, interval in expected:
+        job = jobs[name]
+        assert job.get("scrape_interval") == interval, name
+        (discovery,) = job["kubernetes_sd_configs"]
+        assert discovery["role"] == "pod"
+        assert discovery["namespaces"]["names"] == ["factory"]
+        assert discovery["selectors"] == [
+            {"role": "pod", "label": f"app.kubernetes.io/name={name}"}
+        ]
+        assert {
+            "source_labels": ["__meta_kubernetes_pod_container_port_number"],
+            "regex": "9090",
+            "action": "keep",
+        } in job["relabel_configs"]
+        target_selector = {
+            "matchLabels": {
+                namespace_label: "factory",
+                "app.kubernetes.io/name": name,
+            }
+        }
+        assert any(
+            target_selector in rule.get("toEndpoints", [])
+            and rule.get("toPorts") == port_9090
+            for rule in netpol["spec"]["egress"]
+        ), name
+        ingress = ingress_policies[f"prometheus-scrape-{name}"]
+        assert ingress["spec"]["endpointSelector"] == target_selector
+        assert ingress["spec"]["ingress"] == [
+            {"fromEndpoints": [prometheus_peer], "toPorts": port_9090}
+        ]

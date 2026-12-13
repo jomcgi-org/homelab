@@ -299,6 +299,25 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # Factory v2 turn-agent artifact proxies (plain HTTP on port 8080, matching
+    # factory-broker and factory-run), with the actor JWT the gateway injects
+    # (FACT-5; projects/factory/v2-architecture.md).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-artifacts
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-artifacts-intsec
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grafana
