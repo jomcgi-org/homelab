@@ -649,3 +649,31 @@ func TestAGlovesOffAnswerAlwaysMarksJoesMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestModeCommandReplyRouting(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		author      string
+		messageType int
+		referenced  *Referenced
+		want        modeCommand
+	}{
+		{"operator replying to bot", joe, 19, &Referenced{Author: User{ID: bot}}, modeCommand{Kind: cmdOn}},
+		{"other author replying to bot", "other", 19, &Referenced{Author: User{ID: bot}}, modeCommand{}},
+		{"operator replying to someone else", joe, 19, &Referenced{Author: User{ID: "other"}}, modeCommand{}},
+		{"missing reply preview", joe, 19, nil, modeCommand{}},
+		{"ordinary message with reply preview", joe, 0, &Referenced{Author: User{ID: bot}}, modeCommand{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _, _ := newBridge(nil)
+			b.Config.Operator.UserID = joe
+			m := Message{
+				GuildID: guild, ChannelID: channel, Author: User{ID: tc.author},
+				Type: tc.messageType, Referenced: tc.referenced, Content: "gloves on",
+			}
+			if got := b.modeCommand(m); got != tc.want {
+				t.Errorf("modeCommand = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
