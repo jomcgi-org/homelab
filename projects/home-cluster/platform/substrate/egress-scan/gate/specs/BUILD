@@ -1,8 +1,10 @@
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The Go package that tla-manifest.toml anchors.
-_ANCHORED_SRCS = ["//projects/home-cluster/platform/substrate/egress-scan/gate:tla_anchored_srcs"]
+_ANCHORED_SRCS = [
+    "//projects/home-cluster/platform/substrate/egress-scan/gate:config.go",
+    "//projects/home-cluster/platform/substrate/egress-scan/gate:pool.go",
+]
 
 # invariant: HOME-1457-1
 # TLC and everystate checks of the engine gate's orphan sweep (README.md).

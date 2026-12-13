@@ -1,8 +1,9 @@
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The Go package that tla-manifest.toml anchors.
-_ANCHORED_SRCS = ["//projects/factory/connector/internal/reaper:tla_anchored_srcs"]
+_ANCHORED_SRCS = [
+    "//projects/factory/connector/internal/reaper:lease.go",
+]
 
 # invariant: HOME-1457-2
 # TLC and everystate checks of the worker reaper's lease (README.md). Each

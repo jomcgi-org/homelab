@@ -1,10 +1,10 @@
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The Go packages that tla-manifest.toml anchors.
 _ANCHORED_SRCS = [
-    "//projects/home-cluster/platform/t3-ate/acp:tla_anchored_srcs",
-    "//projects/home-cluster/platform/t3-ate/bridge:tla_anchored_srcs",
+    "//projects/home-cluster/platform/t3-ate/acp:commands.go",
+    "//projects/home-cluster/platform/t3-ate/acp:server.go",
+    "//projects/home-cluster/platform/t3-ate/bridge:service.go",
 ]
 
 # TLC and everystate checks of the t3-ate thread/session/turn lifecycle (README.md).

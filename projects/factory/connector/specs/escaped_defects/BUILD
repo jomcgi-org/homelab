@@ -1,11 +1,11 @@
 load("//bazel/tla:drift.bzl", "tla_drift_test")
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
-# The code that tla-manifest.toml anchors.
 _ANCHORED_SRCS = [
-    "//projects/factory/connector/dispatch:tla_anchored_srcs",
-    "//projects/factory/connector/store:tla_anchored_srcs",
-    "//projects/factory/reviewer/eval:tla_anchored_srcs",
+    "//projects/factory/connector/dispatch:escapes.go",
+    "//projects/factory/connector/dispatch:planner_runs.go",
+    "//projects/factory/connector/store:escapes.go",
+    "//projects/factory/reviewer/eval:score.py",
 ]
 
 # invariant: HOME-1520-1
