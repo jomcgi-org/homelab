@@ -1,0 +1,322 @@
+# Bazel Starlark audit
+
+Source review at `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The inventory follows rule definitions, repository evaluation, generated targets and test-only extensions. A load or registration demonstrates a source dependency. It does not establish reachability in every configured build (for example, `MODULE.bazel:869` registers a development fixture).
+
+## Findings and remediation
+
+1. **P1 — Verify archive bytes across independent executions.** Staging followed by plain tar leaves directory timestamps, ownership and member order dependent on the executor. The fixture checks extracted bytes and mode, which can pass with different archive headers. Build each archive twice in separate output bases with remote and disk cache reads disabled, vary time and umask, and require equal SHA-256 plus preserved executable modes and links. Normalize metadata and pin the archiver where the comparison fails. See `bazel/tools/http/multiarch_http_file.bzl:58-89`, `bazel/tools/http/test/archive_mode_test.sh:4-8`, `bazel/tools/image/multitool_tar.bzl:73-82`, `bazel/tools/image/node_tar.bzl:33-48`, `bazel/tools/js/node_modules_tar.bzl:79-96`.
+2. **P1 — Bind each download to a checksum.** The multiarch repository accepts optional URL and checksum strings independently, while its fixture supplies a matching pair. Add analysis or fetch fixtures for each architecture. Require a configured URL with a missing checksum to fail before fetching, a mismatched checksum to fail validation and a valid single-architecture pair to succeed. See `bazel/tools/http/multiarch_http_file.bzl:125-180` and `bazel/tools/http/test/fixture.bzl:5-14`.
+3. **P2 — Make chart packaging depend only on declared files.** The macro globs sources, but the action copies a directory and selects its result with a wildcard. A sibling archive or an undeclared chart file visible to a local executor can affect packaging. Stage only declared inputs and write into a private output directory. Compare package membership in sandboxed and standalone builds with an unrelated file and a sibling archive present. See `bazel/helm/chart.bzl:61-69` and `bazel/helm/push.bzl:58-81`.
+4. **P2 — Test the intended visibility boundary.** Restricting a chart filegroup does not restrict its separately exported YAML. Image push and metadata also have separate policies. Enumerate reverse dependencies of the source exports, render outputs, push targets and info labels before narrowing any grants. Verify that a required consumer still analyzes and an unauthorized fixture package fails for each restricted target. See `bazel/helm/chart.bzl:34-43`, `bazel/helm/chart.bzl:70-77`, `bazel/helm/admissibility.bzl:11-34` and `bazel/tools/oci/go_image.bzl:105-125`.
+5. **P3 — Remove unused analysis-test observations.** The private aspect computes srcs, sorted src_files, args and cmd. Its only assertion reads data. Remove the four fields or add assertions tied to intended contracts. Verify that the existing analysis test passes, then remove its expected manifest dependency in a disposable checkout and require analysis to fail. See `bazel/helm/generation_contract_test.bzl:3-35` and `bazel/helm/BUILD:124-126`.
+
+## Rule and macro inventory
+
+- Helm and values are explicit inputs. The local genrule defaults to public and the manual tag affects wildcard selection. `bazel/helm/admissibility.bzl:11-35` Load or registration at `bazel/helm/defs.bzl:3`.
+- The content-rule filegroup restricts its consumer package. The optional manifest genrule has a separate public boundary and executes locally. `bazel/helm/app.bzl:63-133` Load or registration at `bazel/helm/defs.bzl:4`.
+- Chart and values source exports omit visibility. The chart filegroup forwards caller visibility and the push target restricts callers separately. `bazel/helm/chart.bzl:34-77` Load or registration at `bazel/helm/defs.bzl:5`.
+- Six aliases preserve the public load API. A search for direct loads of the implementation alone undercounts consumers. `bazel/helm/defs.bzl:10-15` Load or registration at `projects/capacity-forecast/chart/BUILD:1`.
+- The aspect collects five fields. Only data reaches the assertion on the Argo CD render label. `bazel/helm/generation_contract_test.bzl:8-37` Load or registration at `bazel/helm/BUILD:13`.
+- The shell action declares the collected provider files. Its YAML includes both a digest and a primary tag, so a tag change can change the overlay. `bazel/helm/images.bzl:62-118` Load or registration at `bazel/helm/chart.bzl:3`.
+- Overlay and optional values join the action inputs. Recursive directory copying and wildcard archive discovery make the result sensitive to the files visible during execution. `bazel/helm/push.bzl:58-209` Load or registration at `bazel/helm/chart.bzl:4`.
+- The lint test declares templates, values and vendored charts through globs. Its data closure must evolve when the lint script begins reading new file types. `bazel/helm/test.bzl:103-124` Load or registration at `bazel/helm/app.bzl:3`.
+- Both checkers receive model files as runfiles. The wall-time bound makes equivalent inputs insufficient to guarantee identical outcomes near timeout. `bazel/tla/defs.bzl:45-84` Load or registration at `bazel/tla/lint.bzl:23`.
+- The drift check expands to a shell test. Its effective input boundary is the test data assembled by the macro. `bazel/tla/drift.bzl:41-49` Load or registration at `bazel/tla/BUILD:12`.
+- The suite composes TLC cases with spec lint. Counting direct TLC calls misses tests generated through this entry point. `bazel/tla/lint.bzl:104-122` Load or registration at `bazel/tla/packs/selftest/BUILD:1`.
+- Each of the three downloads supplies a checksum. The generated Java export is public within the external repository. `bazel/tla/repositories.bzl:47-77` Load or registration at `MODULE.bazel:866`.
+- Download paths pass architecture-specific checksums through. Optional string attributes allow callers to omit a checksum even when they specify its URL. `bazel/tools/http/multiarch_http_file.bzl:131-229` Load or registration at `MODULE.bazel:98`.
+- A local archive and checksum exercise extraction through a development module extension. `bazel/tools/http/test/fixture.bzl:5-14` Load or registration at `MODULE.bazel:869`.
+- Platform-specific tool inputs feed shell staging and tar. The genrule propagates visibility to each generated target. `bazel/tools/image/multitool_tar.bzl:73-83` Load or registration at `bazel/tools/image/BUILD:10`.
+- Each platform gets a separate binary archive. The staging tree includes fresh directories whose timestamps tar can record. `bazel/tools/image/node_tar.bzl:33-49` Load or registration at `bazel/tools/image/BUILD:11`.
+- The macro delegates layer generation to py_image_layer and passes platform and visibility. The upstream rule controls archive serialization. `bazel/tools/image/python_tar.bzl:48-60` Load or registration at `bazel/tools/image/BUILD:12`.
+- The forwarding rule exposes the exec-configured dependency's files. It creates no repackaging action. `bazel/tools/js/exec_filegroup.bzl:10-17` Load or registration at `projects/factory-landing/BUILD:4`.
+- Fresh staging directories and ordinary tar leave archive metadata uncontrolled. The underlying rule requires JsInfo and the macro forwards visibility. `bazel/tools/js/node_modules_tar.bzl:96-136`
+- Manifest and layer digest checks precede export. The generated BUILD takes visibility from the caller and repository evaluation uses host utilities. `bazel/tools/mandoline/private_layer.bzl:74-104` Load or registration at `MODULE.bazel:574`.
+- Stamped tags flow to publication and metadata. The public info target has broader access than the default push target. `bazel/tools/oci/apko_image.bzl:17-276` Load or registration at `projects/factory-landing/BUILD:5`.
+- Template expansion creates the executable. Registry side effects occur when the generated program runs. `bazel/tools/oci/apko_push.bzl:58-121` Load or registration at `bazel/tools/oci/apko_image.bzl:8`.
+- Sorting by push label fixes row order. Tags are declared inputs alongside digests, so stability depends on all three provider files. `bazel/tools/oci/digest_manifest.bzl:39-86` Load or registration at `bazel/images/digests/BUILD:5`.
+- Stamped tags feed push and info. The push target accepts caller visibility while info is explicitly public. `bazel/tools/oci/go_image.bzl:94-126` Load or registration at `projects/hikes/BUILD:1`.
+- Analysis declares a launcher. Runtime selection and temporary archive creation occur inside the generated script. `bazel/tools/oci/oci_run.bzl:15-112` Load or registration at `bazel/tools/oci/apko_image.bzl:9`.
+- The repository string becomes a declared file. Consumers receive tag and digest file identities through the provider. `bazel/tools/oci/providers.bzl:14-57` Load or registration at `bazel/helm/images.bzl:3`.
+- Stamp substitution creates the tag file. Push visibility and public metadata visibility are set independently. `bazel/tools/oci/py3_image.bzl:115-156` Load or registration at `projects/capacity-forecast/BUILD:5`.
+- Module registration selects the Linux amd64 image index explicitly. Consumers can use the generated repository without directly loading its implementation. `bazel/tools/postgres/extensions.bzl:10-16` Load or registration at `MODULE.bazel:694`.
+- Host utilities discover and copy runtime libraries. Sorting the closure stabilizes traversal output but cannot establish host-independent extraction. `bazel/tools/postgres/oci_postgres.bzl:281-446` Load or registration at `bazel/tools/postgres/extensions.bzl:8`.
+- Implicit main requires exactly one source in a list. Explicit main and forwarded kwargs preserve the upstream entry point. `bazel/tools/py_binary/defs.bzl:7-12` Load or registration at `BUILD:137`.
+- The wrapper copies deps before adding pytest and forwards kwargs. Invocation adds the runner without mutating a caller-owned list. `bazel/tools/pytest/defs.bzl:7-16` Load or registration at `BUILD:139`.
+
+## What the tests establish
+
+- **Repository extraction.** HTTP-1 traces from the selected member symlink to the explicit chmod in both archive actions. The test executes the raw binary and compares it with the extracted 0755 copy. The fixture supplies amd64 only, leaving arm64 behavior inferred from the parallel implementation. See `bazel/tools/http/INVARIANTS.yaml:2-7`, `bazel/tools/http/multiarch_http_file.bzl:64-68`, `bazel/tools/http/multiarch_http_file.bzl:83-87`, `bazel/tools/http/multiarch_http_file.bzl:126-153`, `bazel/tools/http/test/fixture.bzl:5-14` and `bazel/tools/http/test/archive_mode_test.sh:4-8`.
+- **Image and publication boundaries.** The image test inspects executable formats per architecture. The private layer smoke test checks the delivered binary version and help output. Neither assertion compares independently produced archives. Registry writes are observable in the launcher template, while Helm push tests use stub operations. See `bazel/tools/image/tools_image_test.py:88-110`, `bazel/tools/mandoline/mandoline_test.sh:3-10`, `bazel/tools/oci/apko_push.sh.tpl:95-114` and `bazel/helm/push_test.sh:93-106`.
+- **Rendering and model checks.** Render tests cover nested working directories and argument boundaries. Drift tests check that regenerating a fixture lock preserves bytes. The TLC harness rejects a truncated run even with a successful process exit. These checks exercise different properties from reproducibility of a packaged chart. See `bazel/helm/render_test.sh:94-98`, `bazel/tla/drift_test.py:56-64`, `bazel/tla/tlc_test.sh:92-98` and `bazel/helm/push.bzl:66-81`.
+- **Potentially unused public API.** A search of tracked BUILD and Starlark files found the node_modules_tar definition and library export, with its load example in documentation. External consumers are unverified. Before retirement, query reverse load edges and downstream clients, then analyze the workspace with the export removed. See `bazel/tools/js/node_modules_tar.bzl:115-136`, `bazel/tools/js/BUILD:5-15` and `bazel/tools/js/README.md:49`.
+- **Adjacent invariant manifests.** The CI regression comparison, document bundle checker and Python requirements regeneration each have a separate mechanism and test. Their contracts cover case attribution, documentation structure and lock synchronization respectively. They supply no archive digest or negative target-visibility assertion. See `bazel/tools/ci/INVARIANTS.yaml:2-7`, `bazel/tools/ci/regression_probe.py:475`, `bazel/tools/ci/regression_probe_test.py:295`, `bazel/tools/format/document_bundles/INVARIANTS.yaml:2-7`, `bazel/tools/format/document_bundles/check_bundles.py:182`, `bazel/tools/format/document_bundles/check_bundles_test.py:249`, `bazel/tools/python/INVARIANTS.yaml:2-7`, `bazel/tools/format/update-python-requirements.sh:16` and `bazel/tools/python/BUILD:24`.
+
+## Supporting evidence
+
+The index identifies package declarations, scripts, generated-input specifications and fixture assertions beneath the audited tree. A test declaration or fixture identifies the behavior available to exercise. Cross-executor byte equality and negative visibility analysis remain unverified by the mode-and-content check at `bazel/tools/http/test/archive_mode_test.sh:4-8`.
+
+- `bazel/ARCHITECTURE.md:1-282`
+- `bazel/helm/BUILD:1-266`
+- `bazel/helm/README.md:1-258`
+- `bazel/helm/chart-admissibility-completeness-test.sh:1-101`
+- `bazel/helm/chart-admissibility-completeness_test.sh:1-128`
+- `bazel/helm/chart-admissibility-test.sh:1-130`
+- `bazel/helm/chart-version.sh:1-362`
+- `bazel/helm/chart-version_test.sh:1-509`
+- `bazel/helm/check-missed-bump.sh:1-113`
+- `bazel/helm/check-missed-bump_test.sh:1-154`
+- `bazel/helm/ci-diff-manifests.sh:1-469`
+- `bazel/helm/ci-diff-manifests_test.sh:1-139`
+- `bazel/helm/content_rules/BUILD:1-88`
+- `bazel/helm/content_rules/apps_scope_test.py:1-62`
+- `bazel/helm/content_rules/content_rules.py:1-457`
+- `bazel/helm/content_rules/content_rules_test.py:1-561`
+- `bazel/helm/content_rules/coverage_test.py:1-79`
+- `bazel/helm/crd-schemas.py:1-109`
+- `bazel/helm/gazelle/BUILD:1-39`
+- `bazel/helm/gazelle/config.go:1-66`
+- `bazel/helm/gazelle/config_test.go:1-205`
+- `bazel/helm/gazelle/generate.go:1-224`
+- `bazel/helm/gazelle/generate_layout_test.go:1-201`
+- `bazel/helm/gazelle/generate_test.go:1-325`
+- `bazel/helm/gazelle/language.go:1-139`
+- `bazel/helm/gazelle/language_test.go:1-214`
+- `bazel/helm/helm-template-test.sh:1-60`
+- `bazel/helm/lint-inputs_test.sh:1-373`
+- `bazel/helm/lint.sh:1-129`
+- `bazel/helm/lint_test.sh:1-248`
+- `bazel/helm/mirror-chart.py:1-333`
+- `bazel/helm/mirror-cilium-images.sh:1-43`
+- `bazel/helm/mirror_chart_test.py:1-271`
+- `bazel/helm/publication-receipt.sh:1-35`
+- `bazel/helm/push.sh.tpl:1-372`
+- `bazel/helm/push_test.sh:1-404`
+- `bazel/helm/render-applications.py:1-222`
+- `bazel/helm/render-manifests.sh:1-81`
+- `bazel/helm/render.sh:1-209`
+- `bazel/helm/render_test.sh:1-157`
+- `bazel/helm/schema-version-test.sh:1-10`
+- `bazel/helm/testdata/bad-secretkeyref/BUILD:1-13`
+- `bazel/helm/testdata/bad-secretkeyref/Chart.yaml:1-5`
+- `bazel/helm/testdata/bad-secretkeyref/templates/deployment.yaml:1-22`
+- `bazel/helm/testlib.sh:1-25`
+- `bazel/helm/verify-published-images.sh:1-178`
+- `bazel/helm/verify-published-images_test.sh:1-315`
+- `bazel/helm/write-back-versions.sh:1-249`
+- `bazel/helm/write-back-versions_test.sh:1-306`
+- `bazel/images/BUILD:1-112`
+- `bazel/images/README.md:1-77`
+- `bazel/images/digests/BUILD:1-50`
+- `bazel/images/generate-push-all.sh:1-186`
+- `bazel/images/push/BUILD:1-49`
+- `bazel/images/push/private_harness_package.py:1-128`
+- `bazel/images/push/private_harness_package_test.py:1-75`
+- `bazel/images/push/push-changed.sh:1-396`
+- `bazel/images/push/push-changed_test.sh:1-615`
+- `bazel/images/validate-generate-scripts.sh:1-157`
+- `bazel/patches/@astryxdesign__charts@0.7.17-canary.g12f81bd.patch:1-57`
+- `bazel/patches/@astryxdesign__core@0.7.17-canary.g12f81bd.patch:1-46`
+- `bazel/patches/go_native_netcdf_chunk_layout.patch:1-21`
+- `bazel/patches/happy-dom@21.0.4.patch:1-26`
+- `bazel/patches/rollup.patch:1-28`
+- `bazel/patches/rules_apko_no_range.patch:1-184`
+- `bazel/remote.bazelrc:1-56`
+- `bazel/requirements/BUILD:1-28`
+- `bazel/requirements/README.md:1-43`
+- `bazel/requirements/all.in:1-5`
+- `bazel/requirements/all.txt:1-1163`
+- `bazel/requirements/overrides.txt:1-12`
+- `bazel/requirements/runtime.txt:1-898`
+- `bazel/requirements/test.in:1-8`
+- `bazel/tla/BUILD:1-150`
+- `bazel/tla/drift.py:1-952`
+- `bazel/tla/drift_test.py:1-588`
+- `bazel/tla/everystate.sh:1-48`
+- `bazel/tla/lint_spec.py:1-793`
+- `bazel/tla/lint_spec_test.py:1-490`
+- `bazel/tla/lint_spec_test.sh:1-5`
+- `bazel/tla/manifest.py:1-107`
+- `bazel/tla/packs/BUILD:1-16`
+- `bazel/tla/packs/GitHubPR.tla:1-185`
+- `bazel/tla/packs/GoSqlAdvisoryLock.tla:1-130`
+- `bazel/tla/packs/K8sController.tla:1-151`
+- `bazel/tla/packs/PostgresTx.tla:1-161`
+- `bazel/tla/packs/README.md:1-220`
+- `bazel/tla/packs/SubstratePool.tla:1-113`
+- `bazel/tla/packs/selftest/BUILD:1-97`
+- `bazel/tla/packs/selftest/GitHubPR.cfg:1-12`
+- `bazel/tla/packs/selftest/GitHubPRSelfTest.tla:1-15`
+- `bazel/tla/packs/selftest/GitHubPR_bug_approval_binds_latest.cfg:1-9`
+- `bazel/tla/packs/selftest/GitHubPR_bug_check_binds_latest.cfg:1-9`
+- `bazel/tla/packs/selftest/GitHubPR_bug_push_clears_hold.cfg:1-9`
+- `bazel/tla/packs/selftest/GitHubPR_bug_stale_queue_entry.cfg:1-9`
+- `bazel/tla/packs/selftest/GitHubPR_witness.cfg:1-8`
+- `bazel/tla/packs/selftest/GoSqlAdvisoryLock.cfg:1-16`
+- `bazel/tla/packs/selftest/GoSqlAdvisoryLockSelfTest.tla:1-20`
+- `bazel/tla/packs/selftest/GoSqlAdvisoryLock_bug_bare_close.cfg:1-12`
+- `bazel/tla/packs/selftest/GoSqlAdvisoryLock_bug_bare_close_stacked.cfg:1-12`
+- `bazel/tla/packs/selftest/GoSqlAdvisoryLock_bug_bare_close_unacquirable.cfg:1-12`
+- `bazel/tla/packs/selftest/GoSqlAdvisoryLock_witness.cfg:1-11`
+- `bazel/tla/packs/selftest/K8sController.cfg:1-12`
+- `bazel/tla/packs/selftest/K8sControllerSelfTest.tla:1-18`
+- `bazel/tla/packs/selftest/K8sController_bug_alias_already_exists.cfg:1-11`
+- `bazel/tla/packs/selftest/K8sController_bug_delete_without_uid.cfg:1-11`
+- `bazel/tla/packs/selftest/K8sController_bug_partial_status.cfg:1-11`
+- `bazel/tla/packs/selftest/K8sController_witness.cfg:1-10`
+- `bazel/tla/packs/selftest/PostgresTx.cfg:1-14`
+- `bazel/tla/packs/selftest/PostgresTxSelfTest.tla:1-19`
+- `bazel/tla/packs/selftest/PostgresTx_bug_fresh_key_retry.cfg:1-11`
+- `bazel/tla/packs/selftest/PostgresTx_bug_rpc_before_commit.cfg:1-11`
+- `bazel/tla/packs/selftest/PostgresTx_bug_split_commit.cfg:1-11`
+- `bazel/tla/packs/selftest/PostgresTx_witness.cfg:1-10`
+- `bazel/tla/packs/selftest/SubstratePool.cfg:1-11`
+- `bazel/tla/packs/selftest/SubstratePoolSelfTest.tla:1-18`
+- `bazel/tla/packs/selftest/SubstratePool_bug_prune_without_grace.cfg:1-10`
+- `bazel/tla/packs/selftest/SubstratePool_bug_prune_without_grace_capacity.cfg:1-10`
+- `bazel/tla/packs/selftest/SubstratePool_bug_short_grace.cfg:1-10`
+- `bazel/tla/packs/selftest/SubstratePool_witness.cfg:1-9`
+- `bazel/tla/testdata/anchors/tool.py:1-10`
+- `bazel/tla/testdata/anchors/view.ts:1-8`
+- `bazel/tla/testdata/anchors/worker.go:1-13`
+- `bazel/tla/testdata/jobs.cfg:1-7`
+- `bazel/tla/testdata/jobs.tla:1-44`
+- `bazel/tla/testdata/jobs_bug.cfg:1-7`
+- `bazel/tla/testdata/jobs_tautological.tla:1-42`
+- `bazel/tla/testdata/jobs_terminal.tla:1-42`
+- `bazel/tla/testdata/jobs_witness.cfg:1-7`
+- `bazel/tla/testdata/tla-manifest.lock.json:1-65`
+- `bazel/tla/testdata/tla-manifest.toml:1-37`
+- `bazel/tla/tlc.sh:1-182`
+- `bazel/tla/tlc_test.sh:1-129`
+- `bazel/tools/BUILD:1-16`
+- `bazel/tools/README.md:1-22`
+- `bazel/tools/bazel-cache-gc.sh:1-75`
+- `bazel/tools/buildbuddy/BUILD:1-22`
+- `bazel/tools/buildbuddy/bb_usage.py:1-697`
+- `bazel/tools/buildbuddy/bb_usage_test.py:1-359`
+- `bazel/tools/buildbuddy/snapshots/2026-07-28.json:1-927`
+- `bazel/tools/buildbuddy/snapshots/2026-08-09.json:1-1301`
+- `bazel/tools/buildbuddy/snapshots/README.md:1-9`
+- `bazel/tools/ci/BUILD:1-191`
+- `bazel/tools/ci/INVARIANTS.yaml:1-7`
+- `bazel/tools/ci/affected-targets.sh:1-466`
+- `bazel/tools/ci/affected_targets_test.sh:1-613`
+- `bazel/tools/ci/chart_version_guard.py:1-170`
+- `bazel/tools/ci/chart_version_guard_test.py:1-177`
+- `bazel/tools/ci/check-application-drift.sh:1-208`
+- `bazel/tools/ci/check_state_machines.py:1-66`
+- `bazel/tools/ci/check_state_machines_test.py:1-60`
+- `bazel/tools/ci/ci:1-519`
+- `bazel/tools/ci/ci_test.sh:1-1161`
+- `bazel/tools/ci/complete_validation_test.py:1-160`
+- `bazel/tools/ci/dashboard_metrics.py:1-126`
+- `bazel/tools/ci/factory-node-controls.sh:1-21`
+- `bazel/tools/ci/local-affected-test.sh:1-51`
+- `bazel/tools/ci/local_affected_test_test.sh:1-150`
+- `bazel/tools/ci/merge-preview.sh:1-34`
+- `bazel/tools/ci/merge_preview_test.sh:1-47`
+- `bazel/tools/ci/oci_push_layout.py:1-76`
+- `bazel/tools/ci/oci_push_layout_test.py:1-90`
+- `bazel/tools/ci/pr_content_scan.py:1-222`
+- `bazel/tools/ci/pr_content_scan_test.py:1-343`
+- `bazel/tools/ci/ratchets.sh:1-17`
+- `bazel/tools/ci/registry-login.sh:1-36`
+- `bazel/tools/ci/registry_login_test.sh:1-111`
+- `bazel/tools/ci/regression_probe.py:1-560`
+- `bazel/tools/ci/regression_probe_test.py:1-300`
+- `bazel/tools/ci/report_dispatch_shards.py:1-60`
+- `bazel/tools/ci/runner-resources.env:1-5`
+- `bazel/tools/ci/shared_runners_test.sh:1-276`
+- `bazel/tools/ci/shellcheck_test.sh:1-13`
+- `bazel/tools/ci/source_ratchet.py:1-632`
+- `bazel/tools/ci/source_ratchet_test.py:1-369`
+- `bazel/tools/ci/test_source_reachability.py:1-232`
+- `bazel/tools/ci/test_source_reachability_test.py:1-182`
+- `bazel/tools/cluster/BUILD:1-15`
+- `bazel/tools/cluster/scripts/argocd-api.sh:1-149`
+- `bazel/tools/downloader.cfg:1-2`
+- `bazel/tools/format/BUILD:1-100`
+- `bazel/tools/format/check-migration-ordering.sh:1-112`
+- `bazel/tools/format/check-migration-ordering_test.sh:1-59`
+- `bazel/tools/format/check_stpa_freshness.py:1-177`
+- `bazel/tools/format/doc_links/BUILD:1-25`
+- `bazel/tools/format/doc_links/check_doc_links.py:1-291`
+- `bazel/tools/format/doc_links/check_doc_links_test.py:1-203`
+- `bazel/tools/format/document_bundles/BUILD:1-35`
+- `bazel/tools/format/document_bundles/INVARIANTS.yaml:1-7`
+- `bazel/tools/format/document_bundles/check_bundles.py:1-310`
+- `bazel/tools/format/document_bundles/check_bundles_test.py:1-260`
+- `bazel/tools/format/document_bundles/exemptions.txt:1-20`
+- `bazel/tools/format/fix-apko-checksum.sh:1-73`
+- `bazel/tools/format/format-code_test.sh:1-52`
+- `bazel/tools/format/format-svelte.sh:1-54`
+- `bazel/tools/format/helm_deps/BUILD:1-25`
+- `bazel/tools/format/helm_deps/check_helm_deps.py:1-274`
+- `bazel/tools/format/helm_deps/check_helm_deps_test.py:1-253`
+- `bazel/tools/format/invariants/BUILD:1-35`
+- `bazel/tools/format/invariants/check_invariants.py:1-380`
+- `bazel/tools/format/invariants/check_invariants_test.py:1-475`
+- `bazel/tools/format/prettier.config.cjs:1-18`
+- `bazel/tools/format/readme_structure/BUILD:1-25`
+- `bazel/tools/format/readme_structure/check_readme_structure.py:1-156`
+- `bazel/tools/format/readme_structure/check_readme_structure_test.py:1-82`
+- `bazel/tools/format/run-generators.sh:1-42`
+- `bazel/tools/format/sync-helm-deps.sh:1-45`
+- `bazel/tools/format/update-apko-locks.sh:1-101`
+- `bazel/tools/format/update-atlas-sum.sh:1-20`
+- `bazel/tools/format/update-python-requirements-if-needed.sh:1-16`
+- `bazel/tools/format/update-python-requirements.sh:1-19`
+- `bazel/tools/format/validate-atlas-sum.sh:1-11`
+- `bazel/tools/git/BUILD:1-3`
+- `bazel/tools/git/check-commit-msg-ascii.sh:1-208`
+- `bazel/tools/git/check-stale-pr.sh:1-95`
+- `bazel/tools/git/post-rewrite-format.sh:1-31`
+- `bazel/tools/git/pre-push-ci-test.sh:1-34`
+- `bazel/tools/git/protect-main.sh:1-8`
+- `bazel/tools/hooks/BUILD:1-53`
+- `bazel/tools/hooks/block-kubectl-mutate.sh:1-20`
+- `bazel/tools/hooks/block-kubectl-mutate_test.sh:1-136`
+- `bazel/tools/hooks/check-adr-architecture-sync.sh:1-57`
+- `bazel/tools/hooks/check-adr-architecture-sync_test.sh:1-132`
+- `bazel/tools/hooks/check-ci-pipe-mask.sh:1-75`
+- `bazel/tools/hooks/check-ci-pipe-mask_test.sh:1-191`
+- `bazel/tools/hooks/check-constant-change-test-grep.sh:1-80`
+- `bazel/tools/hooks/check-constant-change-test-grep_test.sh:1-130`
+- `bazel/tools/hooks/check-em-dash.sh:1-55`
+- `bazel/tools/hooks/prefer-bb-remote.sh:1-54`
+- `bazel/tools/hooks/prefer-bb-remote_test.sh:1-115`
+- `bazel/tools/hooks/pretooluse-write-edit.sh:1-42`
+- `bazel/tools/hooks/testlib.sh:1-146`
+- `bazel/tools/hooks/validate-hooks-executable.sh:1-75`
+- `bazel/tools/hooks/validate-hooks-executable_test.sh:1-191`
+- `bazel/tools/http/BUILD:1-23`
+- `bazel/tools/http/INVARIANTS.yaml:1-7`
+- `bazel/tools/http/test/BUILD:1-24`
+- `bazel/tools/http/test/archive_mode_test.sh:1-8`
+- `bazel/tools/image/BUILD:1-311`
+- `bazel/tools/image/README.md:1-181`
+- `bazel/tools/image/python_deps.py:1-3`
+- `bazel/tools/image/python_deps_test.py:1-12`
+- `bazel/tools/image/tools_image_test.py:1-183`
+- `bazel/tools/js/BUILD:1-21`
+- `bazel/tools/js/README.md:1-82`
+- `bazel/tools/lint/BUILD:1-11`
+- `bazel/tools/mandoline/BUILD:1-54`
+- `bazel/tools/mandoline/mandoline_test.sh:1-10`
+- `bazel/tools/oci/BUILD:1-80`
+- `bazel/tools/oci/README.md:1-260`
+- `bazel/tools/oci/apko_push.sh.tpl:1-117`
+- `bazel/tools/oci/verify-apko-lock.sh:1-27`
+- `bazel/tools/oci/verify-py3-image.sh:1-63`
+- `bazel/tools/platforms/BUILD:1-28`
+- `bazel/tools/postgres/BUILD:1-18`
+- `bazel/tools/preset.bazelrc:1-210`
+- `bazel/tools/py_binary/BUILD:1-28`
+- `bazel/tools/py_binary/fixture.py:1-2`
+- `bazel/tools/pytest/BUILD:1-8`
+- `bazel/tools/python/BUILD:1-37`
+- `bazel/tools/python/INVARIANTS.yaml:1-7`
+- `bazel/tools/python/gazelle_python.yaml:1-77`
+- `bazel/tools/tools.lock.json:1-580`
+- `bazel/tools/workspace_status.sh:1-49`
