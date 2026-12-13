@@ -2,6 +2,7 @@
 // Narrow, authenticated extension to the pinned itsaplan v1.13.0 API. Use the
 // upstream services so activity, status history, notifications, schedules and
 // webhook outboxes retain the same behavior as its ordinary routes.
+import { createHash } from "node:crypto";
 import { Elysia, t } from "elysia";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, agentRun, aiAgent, issue, label, projectColumn } from "@repo/db";
@@ -64,9 +65,210 @@ await db.transaction(async (tx) => {
     work_id text not null, child_id integer not null references issue(id),
     primary key(parent_id,work_id)
   )`);
+  await tx.execute(sql`
+    create table if not exists factory_idempotent_upsert (
+      project_id integer not null,
+      resource_kind text not null,
+      logical_key text not null,
+      authenticated_actor text not null,
+      normalized_request_digest text not null,
+      result_id integer not null,
+      revision integer not null default 1,
+      decision_state text,
+      updated_at timestamptz not null default now(),
+      primary key (project_id, resource_kind, logical_key)
+    )
+  `);
 });
 
 const conflict = (message: string) => new HttpError(409, message);
+
+type IdempotentUpsertRow = {
+  authenticatedActor: string;
+  normalizedRequestDigest: string;
+  resultId: number;
+  revision: number;
+  decisionState: string | null;
+};
+
+type StoredProposalDecision = {
+  decision: string;
+  choice: string | null;
+  digest: string;
+  idempotencyKey: string | null;
+  actor: string;
+  commentId: number;
+  baseRevision: number;
+  revision: number;
+};
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+}
+
+function requestDigest(normalized: unknown): string {
+  return createHash("sha256").update(canonicalJson(normalized)).digest("hex");
+}
+
+function sortedUniqueNumbers(values?: number[]): number[] | null {
+  if (values === undefined) return null;
+  return Array.from(new Set(values)).sort((a, b) => a - b);
+}
+
+async function acquireUpsertLock(
+  projectId: number,
+  resourceKind: string,
+  logicalKey: string,
+) {
+  const lockKey = JSON.stringify([
+    "factory_idempotent_upsert",
+    projectId,
+    resourceKind,
+    logicalKey,
+  ]);
+  await db.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
+  );
+}
+
+async function selectUpsertRow(
+  projectId: number,
+  resourceKind: string,
+  logicalKey: string,
+): Promise<IdempotentUpsertRow | undefined> {
+  const rows = await db.execute<IdempotentUpsertRow>(sql`
+    select
+      authenticated_actor as "authenticatedActor",
+      normalized_request_digest as "normalizedRequestDigest",
+      result_id as "resultId",
+      revision,
+      decision_state as "decisionState"
+    from factory_idempotent_upsert
+    where project_id = ${projectId}
+      and resource_kind = ${resourceKind}
+      and logical_key = ${logicalKey}
+    for update
+  `);
+  return rows[0];
+}
+
+async function upsertIdempotent(params: {
+  projectId: number;
+  resourceKind: string;
+  logicalKey: string;
+  authenticatedActor: string;
+  normalizedRequest: unknown;
+  expectedRevision?: number;
+  create: () => Promise<{
+    resultId: number;
+    revision?: number;
+    decisionState?: string | null;
+  }>;
+}): Promise<{
+  id: number;
+  revision: number;
+  created: boolean;
+  decisionState: string | null;
+}> {
+  const digest = requestDigest(params.normalizedRequest);
+  return factoryTransaction(async () => {
+    await acquireUpsertLock(
+      params.projectId,
+      params.resourceKind,
+      params.logicalKey,
+    );
+    const existing = await selectUpsertRow(
+      params.projectId,
+      params.resourceKind,
+      params.logicalKey,
+    );
+    if (existing) {
+      if (
+        params.expectedRevision !== undefined &&
+        existing.revision !== params.expectedRevision
+      ) {
+        throw conflict(
+          `Revision mismatch: expected ${params.expectedRevision}, current ${existing.revision}`,
+        );
+      }
+      if (existing.normalizedRequestDigest !== digest) {
+        throw conflict(
+          `Idempotency key ${params.logicalKey} already bound to a different request payload`,
+        );
+      }
+      return {
+        id: existing.resultId,
+        revision: existing.revision,
+        created: false,
+        decisionState: existing.decisionState,
+      };
+    }
+    if (
+      params.expectedRevision !== undefined &&
+      params.expectedRevision !== 0
+    ) {
+      throw conflict(
+        `Revision mismatch: expected ${params.expectedRevision}, current 0`,
+      );
+    }
+    const created = await params.create();
+    const revision = created.revision ?? 1;
+    const decisionState = created.decisionState ?? null;
+    await db.execute(sql`
+      insert into factory_idempotent_upsert (
+        project_id,
+        resource_kind,
+        logical_key,
+        authenticated_actor,
+        normalized_request_digest,
+        result_id,
+        revision,
+        decision_state
+      )
+      values (
+        ${params.projectId},
+        ${params.resourceKind},
+        ${params.logicalKey},
+        ${params.authenticatedActor},
+        ${digest},
+        ${created.resultId},
+        ${revision},
+        ${decisionState}
+      )
+    `);
+    return {
+      id: created.resultId,
+      revision,
+      created: true,
+      decisionState,
+    };
+  });
+}
+
+async function resolveDefaultBacklogColumn(
+  projectId: number,
+  requested?: number,
+): Promise<number> {
+  if (requested !== undefined) return requested;
+  const rows = await db.execute<{ id: number }>(sql`
+    select id from project_column
+    where project_id = ${projectId} and state_type = 'backlog'
+    order by position, id
+    limit 1
+  `);
+  if (!rows[0]) throw conflict("Project has no backlog column");
+  return rows[0].id;
+}
 // INTSEC sync finding keys. A GitHub advisory ID uses its own alphabet only.
 const SEMGREP_FINDING =
   "^((sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+" +
@@ -659,6 +861,516 @@ export const factoryRoutes = new Elysia({ name: "factory-deferred" })
         description: t.Optional(t.String()),
         columnId: t.Optional(t.Integer()),
         restore: t.Optional(t.Boolean()),
+      }),
+    },
+  )
+  .put(
+    "/projects/:projectKey/factory-human-gates/:gateKey",
+    async ({ project, params, body, user, set }) => {
+      const actor = user!.id;
+      if (body.adoptIssueId !== undefined) {
+        await assertPermission(project.id, user, "work_items", "read");
+      } else if (!body.title) {
+        throw new HttpError(
+          400,
+          "title is required when adoptIssueId is not provided",
+        );
+      }
+      const labelIds = sortedUniqueNumbers(body.labelIds);
+      const normalizedRequest = {
+        adoptIssueId: body.adoptIssueId ?? null,
+        title: body.title ?? null,
+        description: body.description ?? "",
+        columnId: body.columnId ?? null,
+        priority: body.priority ?? null,
+        assigneeUserId: body.assigneeUserId ?? null,
+        delegateUserId: body.delegateUserId ?? null,
+        parentId: body.parentId ?? null,
+        labelIds,
+      };
+      const result = await upsertIdempotent({
+        projectId: project.id,
+        resourceKind: "human_gate",
+        logicalKey: params.gateKey,
+        authenticatedActor: actor,
+        normalizedRequest,
+        expectedRevision: body.expectedRevision,
+        create: async () => {
+          if (body.adoptIssueId !== undefined) {
+            await api.lockIssue(body.adoptIssueId);
+            const target = await getIssue(body.adoptIssueId);
+            if (!target || target.projectId !== project.id) {
+              throw new HttpError(404, "Adopted issue not found in project");
+            }
+            const claimed = await db.execute<{ logicalKey: string }>(sql`
+              select logical_key as "logicalKey"
+              from factory_idempotent_upsert
+              where project_id = ${project.id}
+                and resource_kind = 'human_gate'
+                and result_id = ${body.adoptIssueId}
+              limit 1
+            `);
+            if (claimed.length) {
+              throw conflict(
+                `Issue ${body.adoptIssueId} is already adopted by another human gate`,
+              );
+            }
+            return { resultId: target.id };
+          }
+          const columnId = await resolveDefaultBacklogColumn(
+            project.id,
+            body.columnId,
+          );
+          const created = await createIssue(
+            project,
+            {
+              title: body.title!,
+              description: body.description ?? "",
+              columnId,
+              ...(body.priority !== undefined && { priority: body.priority }),
+              ...(body.assigneeUserId !== undefined && {
+                assigneeUserId: body.assigneeUserId,
+              }),
+              ...(body.delegateUserId !== undefined && {
+                delegateUserId: body.delegateUserId,
+              }),
+              ...(body.parentId !== undefined && { parentId: body.parentId }),
+              ...(labelIds !== null && { labelIds }),
+            },
+            actor,
+          );
+          return { resultId: created.id };
+        },
+      });
+      set.status = result.created ? 201 : 200;
+      return {
+        id: result.id,
+        gateKey: params.gateKey,
+        revision: result.revision,
+        created: result.created,
+        adopted: body.adoptIssueId !== undefined,
+      };
+    },
+    {
+      permission: ["work_items", "create"],
+      params: t.Object({
+        projectKey: t.String({ minLength: 1 }),
+        gateKey: t.String({ minLength: 1, maxLength: 512 }),
+      }),
+      body: t.Object({
+        title: t.Optional(t.String({ minLength: 1, maxLength: 500 })),
+        description: t.Optional(t.String({ maxLength: ISSUE_TEXT_LIMIT })),
+        columnId: t.Optional(t.Integer({ minimum: 1 })),
+        priority: t.Optional(t.Nullable(t.String({ maxLength: 32 }))),
+        assigneeUserId: t.Optional(t.Nullable(t.String({ minLength: 1 }))),
+        delegateUserId: t.Optional(t.Nullable(t.String({ minLength: 1 }))),
+        parentId: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
+        labelIds: t.Optional(t.Array(t.Integer({ minimum: 1 }))),
+        adoptIssueId: t.Optional(t.Integer({ minimum: 1 })),
+        expectedRevision: t.Optional(t.Integer({ minimum: 0 })),
+      }),
+    },
+  )
+  .put(
+    "/issues/:issueId/factory-run-receipts/:receiptKey",
+    async ({ params, body, user, projectId, set }) => {
+      const actor = user!.id;
+      if (
+        body.body === undefined &&
+        body.runId === undefined &&
+        body.turnId === undefined &&
+        body.status === undefined &&
+        body.summary === undefined
+      ) {
+        throw new HttpError(
+          400,
+          "Receipt body or structured fields are required",
+        );
+      }
+      let commentBody: string;
+      if (body.body !== undefined) {
+        commentBody = body.body;
+      } else {
+        const lines = [`Factory run receipt: \`${params.receiptKey}\``];
+        if (body.status !== undefined) lines.push(`Status: ${body.status}`);
+        if (body.runId !== undefined) lines.push(`Run: \`${body.runId}\``);
+        if (body.turnId !== undefined) lines.push(`Turn: \`${body.turnId}\``);
+        if (body.summary !== undefined && body.summary.length > 0) {
+          lines.push("", body.summary);
+        }
+        if (
+          body.metadata !== undefined &&
+          Object.keys(body.metadata).length > 0
+        ) {
+          lines.push("", "```json", canonicalJson(body.metadata), "```");
+        }
+        commentBody = lines.join("\n");
+        if (commentBody.length > ISSUE_TEXT_LIMIT) {
+          throw new HttpError(400, "Receipt comment exceeds text limit");
+        }
+      }
+      const normalizedRequest = {
+        issueId: params.issueId,
+        body: body.body ?? null,
+        runId: body.runId ?? null,
+        turnId: body.turnId ?? null,
+        status: body.status ?? null,
+        summary: body.summary ?? null,
+        metadata: body.metadata ?? null,
+      };
+      const result = await upsertIdempotent({
+        projectId,
+        resourceKind: "run_receipt",
+        logicalKey: `${params.issueId}:${params.receiptKey}`,
+        authenticatedActor: actor,
+        normalizedRequest,
+        expectedRevision: body.expectedRevision,
+        create: async () => {
+          if ((await getIssueProjectId(params.issueId)) !== projectId) {
+            throw new HttpError(404, "Issue not found");
+          }
+          const comment = await createComment({
+            issueId: params.issueId,
+            actorUserId: actor,
+            body: commentBody,
+          });
+          return { resultId: comment.id };
+        },
+      });
+      set.status = result.created ? 201 : 200;
+      return {
+        id: result.id,
+        issueId: params.issueId,
+        receiptKey: params.receiptKey,
+        revision: result.revision,
+        created: result.created,
+      };
+    },
+    {
+      workItem: "edit",
+      params: t.Object({
+        issueId: t.Numeric({ minimum: 1 }),
+        receiptKey: t.String({ minLength: 1, maxLength: 512 }),
+      }),
+      body: t.Object({
+        body: t.Optional(
+          t.String({ minLength: 1, maxLength: ISSUE_TEXT_LIMIT }),
+        ),
+        runId: t.Optional(t.String({ minLength: 1, maxLength: 256 })),
+        turnId: t.Optional(t.String({ minLength: 1, maxLength: 256 })),
+        status: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
+        summary: t.Optional(t.String({ maxLength: ISSUE_TEXT_LIMIT })),
+        metadata: t.Optional(t.Record(t.String(), t.Unknown())),
+        expectedRevision: t.Optional(t.Integer({ minimum: 0 })),
+      }),
+    },
+  )
+  .put(
+    "/projects/:projectKey/factory-proposals/:proposalKey",
+    async ({ project, params, body, user, set }) => {
+      const actor = user!.id;
+      const labelIds = sortedUniqueNumbers(body.labelIds);
+      let description = body.description ?? "";
+      if (body.choices && body.choices.length > 0) {
+        const renderedChoices =
+          "## Choices\n" +
+          body.choices.map((c, idx) => `${idx + 1}. ${c}`).join("\n");
+        description =
+          description.length > 0
+            ? `${description}\n\n${renderedChoices}`
+            : renderedChoices;
+        if (description.length > ISSUE_TEXT_LIMIT) {
+          throw new HttpError(400, "Proposal description exceeds text limit");
+        }
+      }
+      const normalizedRequest = {
+        title: body.title,
+        description: body.description ?? "",
+        choices: body.choices ?? null,
+        columnId: body.columnId ?? null,
+        priority: body.priority ?? null,
+        assigneeUserId: body.assigneeUserId ?? null,
+        delegateUserId: body.delegateUserId ?? null,
+        parentId: body.parentId ?? null,
+        labelIds,
+      };
+      const result = await upsertIdempotent({
+        projectId: project.id,
+        resourceKind: "proposal",
+        logicalKey: params.proposalKey,
+        authenticatedActor: actor,
+        normalizedRequest,
+        expectedRevision: body.expectedRevision,
+        create: async () => {
+          const columnId = await resolveDefaultBacklogColumn(
+            project.id,
+            body.columnId,
+          );
+          const created = await createIssue(
+            project,
+            {
+              title: body.title,
+              description,
+              columnId,
+              ...(body.priority !== undefined && { priority: body.priority }),
+              ...(body.assigneeUserId !== undefined && {
+                assigneeUserId: body.assigneeUserId,
+              }),
+              ...(body.delegateUserId !== undefined && {
+                delegateUserId: body.delegateUserId,
+              }),
+              ...(body.parentId !== undefined && { parentId: body.parentId }),
+              ...(labelIds !== null && { labelIds }),
+            },
+            actor,
+          );
+          return { resultId: created.id };
+        },
+      });
+      set.status = result.created ? 201 : 200;
+      const decision = result.decisionState
+        ? (JSON.parse(result.decisionState) as StoredProposalDecision)
+        : null;
+      return {
+        id: result.id,
+        proposalKey: params.proposalKey,
+        revision: result.revision,
+        created: result.created,
+        decided: decision !== null,
+        ...(decision !== null && {
+          decision: decision.decision,
+          choice: decision.choice,
+        }),
+      };
+    },
+    {
+      permission: ["work_items", "create"],
+      params: t.Object({
+        projectKey: t.String({ minLength: 1 }),
+        proposalKey: t.String({ minLength: 1, maxLength: 512 }),
+      }),
+      body: t.Object({
+        title: t.String({ minLength: 1, maxLength: 500 }),
+        description: t.Optional(t.String({ maxLength: ISSUE_TEXT_LIMIT })),
+        choices: t.Optional(
+          t.Array(t.String({ minLength: 1, maxLength: 500 }), {
+            minItems: 1,
+            maxLength: 20,
+          }),
+        ),
+        columnId: t.Optional(t.Integer({ minimum: 1 })),
+        priority: t.Optional(t.Nullable(t.String({ maxLength: 32 }))),
+        assigneeUserId: t.Optional(t.Nullable(t.String({ minLength: 1 }))),
+        delegateUserId: t.Optional(t.Nullable(t.String({ minLength: 1 }))),
+        parentId: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
+        labelIds: t.Optional(t.Array(t.Integer({ minimum: 1 }))),
+        expectedRevision: t.Optional(t.Integer({ minimum: 0 })),
+      }),
+    },
+  )
+  .post(
+    "/projects/:projectKey/factory-proposals/:proposalKey/decide",
+    async ({ project, params, body, user, set }) => {
+      await assertPermission(project.id, user, "work_items", "read");
+      const actor = user!.id;
+      const decisionDigest = requestDigest({
+        decision: body.decision,
+        choice: body.choice ?? null,
+        comment: body.comment ?? null,
+        columnId: body.columnId ?? null,
+        assigneeUserId:
+          body.assigneeUserId === undefined ? "__unset__" : body.assigneeUserId,
+        delegateUserId:
+          body.delegateUserId === undefined ? "__unset__" : body.delegateUserId,
+      });
+      const headerLine =
+        body.choice !== undefined
+          ? `Decision: ${body.decision} (${body.choice})`
+          : `Decision: ${body.decision}`;
+      const commentBody =
+        body.comment !== undefined && body.comment.length > 0
+          ? `${headerLine}\n\n${body.comment}`
+          : headerLine;
+      if (commentBody.length > ISSUE_TEXT_LIMIT) {
+        throw new HttpError(400, "Decision comment exceeds text limit");
+      }
+
+      const outcome = await factoryTransaction(async () => {
+        await acquireUpsertLock(project.id, "proposal", params.proposalKey);
+        const proposal = await selectUpsertRow(
+          project.id,
+          "proposal",
+          params.proposalKey,
+        );
+        if (!proposal) {
+          throw new HttpError(404, "Proposal not found");
+        }
+        if ((await getIssueProjectId(proposal.resultId)) !== project.id) {
+          throw new HttpError(404, "Proposal issue not found");
+        }
+        if (proposal.decisionState !== null) {
+          const prev = JSON.parse(
+            proposal.decisionState,
+          ) as StoredProposalDecision;
+          const sameKey =
+            body.idempotencyKey === undefined
+              ? prev.idempotencyKey === null
+              : prev.idempotencyKey === body.idempotencyKey;
+          const validRevision =
+            body.expectedRevision === undefined ||
+            body.expectedRevision === prev.baseRevision ||
+            body.expectedRevision === prev.revision;
+          if (!validRevision) {
+            throw conflict(
+              `Revision mismatch: expected ${body.expectedRevision}, current ${prev.revision}`,
+            );
+          }
+          if (
+            prev.digest !== decisionDigest ||
+            !sameKey ||
+            prev.actor !== actor
+          ) {
+            throw conflict(
+              `Proposal ${params.proposalKey} already decided with a conflicting decision`,
+            );
+          }
+          return {
+            id: proposal.resultId,
+            commentId: prev.commentId,
+            proposalKey: params.proposalKey,
+            decision: prev.decision,
+            choice: prev.choice,
+            revision: prev.revision,
+            decided: true,
+            created: false,
+          };
+        }
+        if (
+          body.expectedRevision !== undefined &&
+          body.expectedRevision !== proposal.revision
+        ) {
+          throw conflict(
+            `Revision mismatch: expected ${body.expectedRevision}, current ${proposal.revision}`,
+          );
+        }
+
+        const comment = await createComment({
+          issueId: proposal.resultId,
+          actorUserId: actor,
+          body: commentBody,
+        });
+        const patch = {
+          ...(body.columnId !== undefined && { columnId: body.columnId }),
+          ...(body.assigneeUserId !== undefined && {
+            assigneeUserId: body.assigneeUserId,
+          }),
+          ...(body.delegateUserId !== undefined && {
+            delegateUserId: body.delegateUserId,
+          }),
+        };
+        if (Object.keys(patch).length > 0) {
+          await updateIssue(proposal.resultId, patch, actor);
+        }
+        const nextRevision = proposal.revision + 1;
+        const stored: StoredProposalDecision = {
+          decision: body.decision,
+          choice: body.choice ?? null,
+          digest: decisionDigest,
+          idempotencyKey: body.idempotencyKey ?? null,
+          actor,
+          commentId: comment.id,
+          baseRevision: proposal.revision,
+          revision: nextRevision,
+        };
+        await db.execute(sql`
+          update factory_idempotent_upsert
+          set revision = ${nextRevision},
+              decision_state = ${JSON.stringify(stored)},
+              updated_at = now()
+          where project_id = ${project.id}
+            and resource_kind = 'proposal'
+            and logical_key = ${params.proposalKey}
+        `);
+        return {
+          id: proposal.resultId,
+          commentId: comment.id,
+          proposalKey: params.proposalKey,
+          decision: stored.decision,
+          choice: stored.choice,
+          revision: nextRevision,
+          decided: true,
+          created: true,
+        };
+      });
+      set.status = 200;
+      return outcome;
+    },
+    {
+      permission: ["work_items", "edit"],
+      params: t.Object({
+        projectKey: t.String({ minLength: 1 }),
+        proposalKey: t.String({ minLength: 1, maxLength: 512 }),
+      }),
+      body: t.Object({
+        decision: t.String({ minLength: 1, maxLength: 128 }),
+        choice: t.Optional(t.String({ minLength: 1, maxLength: 500 })),
+        comment: t.Optional(t.String({ maxLength: ISSUE_TEXT_LIMIT })),
+        columnId: t.Optional(t.Integer({ minimum: 1 })),
+        assigneeUserId: t.Optional(t.Nullable(t.String({ minLength: 1 }))),
+        delegateUserId: t.Optional(t.Nullable(t.String({ minLength: 1 }))),
+        expectedRevision: t.Optional(t.Integer({ minimum: 1 })),
+        idempotencyKey: t.Optional(t.String({ minLength: 1, maxLength: 512 })),
+      }),
+    },
+  )
+  .put(
+    "/issues/:issueId/factory-comments/:idempotencyKey",
+    async ({ params, body, user, projectId, set }) => {
+      const actor = user!.id;
+      const normalizedRequest = {
+        issueId: params.issueId,
+        body: body.body,
+        replyToId: body.replyToId ?? null,
+      };
+      const result = await upsertIdempotent({
+        projectId,
+        resourceKind: "comment",
+        logicalKey: `${params.issueId}:${params.idempotencyKey}`,
+        authenticatedActor: actor,
+        normalizedRequest,
+        expectedRevision: body.expectedRevision,
+        create: async () => {
+          if ((await getIssueProjectId(params.issueId)) !== projectId) {
+            throw new HttpError(404, "Issue not found");
+          }
+          const comment = await createComment({
+            issueId: params.issueId,
+            actorUserId: actor,
+            body: body.body,
+            replyToId: body.replyToId,
+          });
+          return { resultId: comment.id };
+        },
+      });
+      set.status = result.created ? 201 : 200;
+      return {
+        id: result.id,
+        issueId: params.issueId,
+        idempotencyKey: params.idempotencyKey,
+        revision: result.revision,
+        created: result.created,
+      };
+    },
+    {
+      workItem: "edit",
+      params: t.Object({
+        issueId: t.Numeric({ minimum: 1 }),
+        idempotencyKey: t.String({ minLength: 1, maxLength: 512 }),
+      }),
+      body: t.Object({
+        body: t.String({ minLength: 1, maxLength: ISSUE_TEXT_LIMIT }),
+        replyToId: t.Optional(t.Nullable(t.Integer({ minimum: 1 }))),
+        expectedRevision: t.Optional(t.Integer({ minimum: 0 })),
       }),
     },
   );

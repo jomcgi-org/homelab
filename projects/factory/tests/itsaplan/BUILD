@@ -16,6 +16,7 @@ py_test(
         "rated-outcomes-fixture.sql",
         "reader.test.ts",
         "token-usage.test.ts",
+        "upserts.test.ts",
         "//projects/factory/chart:deferred_adapter",
         "//projects/factory/chart:files/leaderboard.sql",
         "//projects/factory/connector/itsaplan:delivered_usage_report",
