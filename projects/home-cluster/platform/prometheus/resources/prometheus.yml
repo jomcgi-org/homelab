@@ -466,6 +466,102 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
 
+  # Factory v2 artifact proxies: HPA pending demand (source="pending") and
+  # turn/grant metrics for non-INTSEC and INTSEC pools.
+  - job_name: factory-artifacts
+    scrape_interval: 10s
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [factory]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=factory-artifacts
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_number]
+        regex: "9090"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+
+  - job_name: factory-artifacts-intsec
+    scrape_interval: 10s
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [factory]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=factory-artifacts-intsec
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_number]
+        regex: "9090"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+
+  # Factory v2 runner and apply workers: HPA live-actor/spare census
+  # (source="actors", factory_worker_pool_spare) and workflow metrics.
+  - job_name: factory-v2-worker
+    scrape_interval: 10s
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [factory]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=factory-v2-worker
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_number]
+        regex: "9090"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+
+  # Factory v2 Temporal server metrics listener.
+  - job_name: temporal-server
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [factory]
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=temporal-server
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_number]
+        regex: "9090"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+
   # The Discord bridge's health port: its history backfill
   # (factory_discord_backfill_*, HOME-836).
   - job_name: factory-discord-bridge

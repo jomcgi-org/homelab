@@ -225,3 +225,48 @@ def test_two_pools_in_one_namespace_never_count_each_other():
     series.update(pool_series(POOL, "0 0 0", "1 1 1", "2 2 2"))
     _expect(series, 3)
     _expect(series, 8, new)
+
+
+def test_factory_v2_pools_scale_with_artifacts_and_worker_series():
+    # Factory v2 splits pending demand (factory-artifacts / factory-artifacts-intsec)
+    # from live-actor and spare census (factory-v2-worker) across scrape jobs.
+    # Verify the existing PromQL handles both non-INTSEC and INTSEC v2 pools
+    # alongside v1 pools without interference.
+    planner_v2 = {"pool_namespace": "factory-r-homelab-planner", "pool": "planner-v2"}
+    intsec_v2 = {"pool_namespace": "factory-intsec", "pool": "intsec-v2"}
+
+    def v2_series(pool, pending_job, actors, pending, spare):
+        labels = ",".join(f'{k}="{v}"' for k, v in pool.items())
+        return {
+            f'factory_worker_pool_demand{{job="factory-v2-worker",{labels},source="actors"}}': actors,
+            f'factory_worker_pool_demand{{job="{pending_job}",{labels},source="pending"}}': pending,
+            f'factory_worker_pool_spare{{job="factory-v2-worker",{labels}}}': spare,
+        }
+
+    series = {
+        # Coexisting v1 pool.
+        demand("actors").replace("{", '{job="factory-reaper",'): "2 2 2",
+        demand("pending").replace("{", '{job="factory-connector",'): "1 1 1",
+        SPARE.replace("{", '{job="factory-reaper",'): "1 1 1",
+        # Non-INTSEC v2 pool waking from 0 on pending grant.
+        **v2_series(planner_v2, "factory-artifacts", "0 0 0", "0 0 1", "1 1 1"),
+        # INTSEC v2 pool idle at 0.
+        **v2_series(intsec_v2, "factory-artifacts-intsec", "0 0 0", "0 0 0", "1 1 1"),
+    }
+    _expect(series, 4, POOL)
+    _expect(series, 2, planner_v2)
+    _expect(series, 0, intsec_v2)
+
+    # INTSEC pending demand wakes only the INTSEC pool.
+    series.update(
+        v2_series(intsec_v2, "factory-artifacts-intsec", "1 1 1", "2 2 2", "1 1 1")
+    )
+    _expect(series, 4, intsec_v2)
+    _expect(series, 2, planner_v2)
+
+    # If factory-artifacts-intsec stops reporting, INTSEC holds (no value).
+    stale_intsec = {
+        k: v for k, v in series.items() if 'job="factory-artifacts-intsec"' not in k
+    }
+    _expect(stale_intsec, None, intsec_v2)
+    _expect(stale_intsec, 2, planner_v2)
