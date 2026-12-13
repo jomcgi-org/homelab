@@ -94,6 +94,39 @@ func TestVerifyPreCheckpointIsolation(t *testing.T) {
 	if err := VerifyPreCheckpointIsolation(openTCPProc); err == nil {
 		t.Fatalf("expected active TCP socket to fail pre-checkpoint isolation")
 	}
+
+	// Go runtime internal FDs (eventpoll, eventfd, cgroup cpu.max) must be allowed,
+	// while any socket or arbitrary open file FD > 3 must still fail.
+	runtimeFDProc := makeProc([]string{"0", "1", "2"}, "")
+	for fd, target := range map[string]string{
+		"5": "anon_inode:[eventpoll]",
+		"6": "anon_inode:[eventfd]",
+		"7": "/sys/fs/cgroup/kubepods/cpu.max",
+		"8": "/dev/null",
+	} {
+		if err := os.Symlink(target, filepath.Join(runtimeFDProc, "self", "fd", fd)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := VerifyPreCheckpointIsolation(runtimeFDProc); err != nil {
+		t.Fatalf("expected Go runtime internal FDs to pass, got: %v", err)
+	}
+
+	socketFDProc := makeProc([]string{"0", "1", "2"}, "")
+	if err := os.Symlink("socket:[99999]", filepath.Join(socketFDProc, "self", "fd", "3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPreCheckpointIsolation(socketFDProc); err == nil {
+		t.Fatalf("expected socket FD 3 to fail pre-checkpoint isolation")
+	}
+
+	strayFileProc := makeProc([]string{"0", "1", "2"}, "")
+	if err := os.Symlink("/etc/factory-v2/secret", filepath.Join(strayFileProc, "self", "fd", "9")); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPreCheckpointIsolation(strayFileProc); err == nil {
+		t.Fatalf("expected stray regular file FD 9 to fail pre-checkpoint isolation")
+	}
 }
 
 func TestCheckpointRWProtocol(t *testing.T) {

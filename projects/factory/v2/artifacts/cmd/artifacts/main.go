@@ -45,6 +45,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 	fs := flag.NewFlagSet("factory-artifacts", flag.ContinueOnError)
 	mode := fs.String("mode", envOr(getenv, "ARTIFACTS_MODE", server.ModeStandard), "instance mode: standard or intsec")
 	listenAddr := fs.String("listen", envOr(getenv, "ARTIFACTS_LISTEN_ADDR", ":8080"), "HTTP listen address")
+	metricsListenAddr := fs.String("metrics-listen", envOr(getenv, "ARTIFACTS_METRICS_LISTEN_ADDR", ":9090"), "dedicated Prometheus metrics HTTP listen address (empty to disable)")
 	databaseURL := fs.String("database-url", envOr(getenv, "ARTIFACTS_DATABASE_URL", ""), "PostgreSQL DSN")
 	migrateOnly := fs.Bool("migrate", false, "apply embedded factory_v2 migrations and exit")
 	migrateOnStart := fs.Bool("migrate-on-start", false, "apply embedded factory_v2 migrations before serving")
@@ -172,6 +173,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 	m := server.NewMetrics()
 	m.Register(reg, st, ownedPools, logger)
 
+	metricsHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 	srv, err := server.New(server.Config{
 		Mode:                     *mode,
 		Store:                    st,
@@ -184,7 +186,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		AllowedStreamSPIFFEIDs:   splitCSV(*allowedStreamSPIFFE),
 		OTLPEndpoint:             *otlpEndpoint,
 		Metrics:                  m,
-		MetricsHandler:           promhttp.HandlerFor(reg, promhttp.HandlerOpts{}),
+		MetricsHandler:           metricsHandler,
 		Logger:                   logger,
 	})
 	if err != nil {
@@ -196,6 +198,22 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
+	}
+
+	var metricsServer *http.Server
+	if addr := strings.TrimSpace(*metricsListenAddr); addr != "" && addr != strings.TrimSpace(*listenAddr) {
+		metricsMux := http.NewServeMux()
+		metricsMux.Handle("/metrics", metricsHandler)
+		metricsMux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok\n"))
+		})
+		metricsServer = &http.Server{
+			Addr:              addr,
+			Handler:           metricsMux,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+		}
 	}
 
 	if *tlsCertFile != "" || *tlsKeyFile != "" {
@@ -218,7 +236,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		httpServer.TLSConfig = tlsCfg
 	}
 
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
 	go func() {
 		logger.Info("factory-artifacts listening", "addr", *listenAddr, "mode", *mode)
 		if httpServer.TLSConfig != nil {
@@ -227,6 +245,12 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 			errc <- httpServer.ListenAndServe()
 		}
 	}()
+	if metricsServer != nil {
+		go func() {
+			logger.Info("factory-artifacts metrics listening", "addr", metricsServer.Addr, "mode", *mode)
+			errc <- metricsServer.ListenAndServe()
+		}()
+	}
 
 	select {
 	case err := <-errc:
@@ -239,6 +263,9 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 
 	shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
+	if metricsServer != nil {
+		_ = metricsServer.Shutdown(shutdownCtx)
+	}
 	if err := httpServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

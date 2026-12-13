@@ -89,8 +89,10 @@ func checkReadableFile(path string) error {
 // VerifyPreCheckpointIsolation enforces the seed boot invariants from
 // projects/factory/v2-architecture.md and docs/forks.md before writing to
 // /proc/gvisor/checkpoint:
-//  1. /proc/self/fd holds only FDs 0..3 (plus any explicitly allowed FDs such
-//     as the directory handle used for scanning).
+//  1. /proc/self/fd holds only FDs 0..3, any explicitly allowed FDs (such as
+//     the directory handle used for scanning), and Go runtime internal kernel
+//     FDs (eventpoll, eventfd, signalfd, timerfd, cgroup cpu.max, /dev/null),
+//     with zero open sockets or stray regular files.
 //  2. /proc/net/{tcp,tcp6,udp,udp6} contain zero open sockets (AF_UNIX-only).
 func VerifyPreCheckpointIsolation(procRoot string, extraAllowedFDs ...int) error {
 	if procRoot == "" {
@@ -106,6 +108,18 @@ func VerifyPreCheckpointIsolation(procRoot string, extraAllowedFDs ...int) error
 		}
 	}
 	return nil
+}
+
+func isAllowedRuntimeFDTarget(target string) bool {
+	switch target {
+	case "anon_inode:[eventpoll]",
+		"anon_inode:[eventfd]",
+		"anon_inode:[signalfd]",
+		"anon_inode:[timerfd]",
+		"/dev/null":
+		return true
+	}
+	return strings.HasPrefix(target, "/sys/fs/cgroup/")
 }
 
 func verifyOpenFDs(fdDir string, extraAllowedFDs ...int) error {
@@ -131,19 +145,40 @@ func verifyOpenFDs(fdDir string, extraAllowedFDs ...int) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", fdDir, err)
 	}
-	var bad []int
+	type badFD struct {
+		fd     int
+		target string
+	}
+	var bad []badFD
 	for _, name := range names {
 		fd, err := strconv.Atoi(name)
 		if err != nil {
 			continue
 		}
-		if !allowed[fd] {
-			bad = append(bad, fd)
+		target, linkErr := os.Readlink(filepath.Join(fdDir, name))
+		if linkErr == nil && strings.HasPrefix(target, "socket:[") {
+			bad = append(bad, badFD{fd: fd, target: target})
+			continue
 		}
+		if allowed[fd] {
+			continue
+		}
+		if linkErr == nil && isAllowedRuntimeFDTarget(target) {
+			continue
+		}
+		bad = append(bad, badFD{fd: fd, target: target})
 	}
 	if len(bad) > 0 {
-		sort.Ints(bad)
-		return fmt.Errorf("unexpected open file descriptors before checkpoint: %v (only 0..3 allowed)", bad)
+		sort.Slice(bad, func(i, j int) bool { return bad[i].fd < bad[j].fd })
+		desc := make([]string, 0, len(bad))
+		for _, b := range bad {
+			if b.target != "" {
+				desc = append(desc, fmt.Sprintf("%d->%s", b.fd, b.target))
+			} else {
+				desc = append(desc, strconv.Itoa(b.fd))
+			}
+		}
+		return fmt.Errorf("unexpected open file descriptors before checkpoint: [%s]", strings.Join(desc, ", "))
 	}
 	return nil
 }
