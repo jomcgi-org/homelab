@@ -268,7 +268,7 @@ func TestAuditIssueIncludesLongIDList(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		ids = append(ids, fmt.Sprintf("00000000-0000-4000-8000-%012x", i))
 	}
-	raw, err := json.Marshal(map[string][]string{"binding:TEST": ids, "binding:OTHER": {"ffffffff-0000-4000-8000-000000000000"}})
+	raw, err := json.Marshal(map[string][]string{"binding:TEST": ids, "none": {"ffffffff-0000-4000-8000-000000000000"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestAuditIssueIncludesLongIDList(t *testing.T) {
 		t.Fatal(err, dropped)
 	}
 	description, fits := proposals[0].Description("Review memories.")
-	if !fits || strings.Contains(description, "binding:OTHER") {
+	if !fits || strings.Contains(description, "ffffffff-") {
 		t.Fatal("incorrect archive issue")
 	}
 	for _, id := range ids {
