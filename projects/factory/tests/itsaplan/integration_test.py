@@ -73,6 +73,10 @@ def test_upstream_factory_contracts(tmp_path):
         Path(__file__).with_name("reader.test.ts"),
         upstream / "apps/api/src/reader.test.ts",
     )
+    shutil.copyfile(
+        Path(__file__).with_name("upserts.test.ts"),
+        upstream / "apps/api/src/factory-upserts.test.ts",
+    )
     reader_home = tmp_path / "codex"
     reader_home.mkdir()
     connector = Path(__file__).resolve().parents[2] / "connector"
@@ -315,6 +319,7 @@ def test_upstream_factory_contracts(tmp_path):
                     "test",
                     "src/factory-deferred.test.ts",
                     "src/factory-token-usage.test.ts",
+                    "src/factory-upserts.test.ts",
                     "src/reader.test.ts",
                 ],
                 cwd=upstream / "apps/api",
