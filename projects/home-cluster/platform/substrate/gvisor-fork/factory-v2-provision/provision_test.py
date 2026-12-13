@@ -1,0 +1,707 @@
+"""Validate Factory v2 Agent Substrate provisioning (Slice 1):
+- all four v2 ActorTemplates match their JSON copies and pin published v2 seed digests
+- the three KVM fork templates satisfy fork-005fcb5ff18b validation rules
+- pilot-systrap-v2 is a non-fork Systrap template
+- pool capacity fits every provisioned seed plus one active child
+- provision.py is idempotent, preserves coexisting v1 objects, waits for KVM
+  seeds to report ACTOR_STATE_RUNNING, and skips seed waits on pilot-systrap
+- the Job and CiliumNetworkPolicies are locked down
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+_HERE = Path(__file__).resolve().parent
+_GVISOR_FORK = _HERE.parent
+_CODEX_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
+    "2026.12.13.22.15.15-f28092507"
+    "@sha256:6b65ea26a98aa7fbb5033bad666bd75e0eb0b9d3e533b0e6a588fd6bb76566f4"
+)
+_CLAUDE_SEED_IMAGE = (
+    "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
+    "2026.12.13.22.15.15-f28092507"
+    "@sha256:ce56a9023f2cb43e250813e7ae6e088cf91290cb2b841f941066c8f63058179b"
+)
+_CLI_IMAGE = (
+    "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
+    "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
+)
+_PROVISION_JOB = "factory-v2-fork-provision-1"
+_TEMPLATE_NAMES = ("coder-v2", "coder-v2-claude", "reviewer-v2", "pilot-systrap-v2")
+_FORK_TEMPLATE_NAMES = ("coder-v2", "coder-v2-claude", "reviewer-v2")
+_TRUST_BUNDLE_VOLUME = {
+    "name": "egress-mitm-ca",
+    "systemInfo": {
+        "dataSources": [
+            {
+                "trustBundle": {
+                    "names": ["egress-mitm.ate.dev"],
+                    "path": "egress-mitm.crt",
+                }
+            }
+        ]
+    },
+}
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location(
+        "factory_v2_provision", _HERE / "provision.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    mod.POLL = 0
+    return mod
+
+
+def _docs() -> list[dict]:
+    out = subprocess.run(
+        [os.environ["KUSTOMIZE_BIN"], "build", str(_HERE)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def _one(kind: str, name: str) -> dict:
+    (found,) = [
+        d for d in _docs() if d["kind"] == kind and d["metadata"]["name"] == name
+    ]
+    return found
+
+
+def _pool(filename: str, pool_name: str) -> dict:
+    docs = [d for d in yaml.safe_load_all((_GVISOR_FORK / filename).read_text()) if d]
+    (pool,) = [
+        d
+        for d in docs
+        if d["kind"] == "WorkerPool" and d["metadata"]["name"] == pool_name
+    ]
+    return pool
+
+
+# --- template parity & specification ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("filename", "atespace", "workload", "image"),
+    [
+        ("coder-v2", "factory-r-homelab", "coder-v2", _CODEX_SEED_IMAGE),
+        ("coder-v2-claude", "factory-r-homelab", "coder-v2", _CLAUDE_SEED_IMAGE),
+        ("reviewer-v2", "factory-r-homelab-review", "reviewer-v2", _CODEX_SEED_IMAGE),
+        ("pilot-systrap-v2", "pilot-systrap", "pilot-systrap", _CODEX_SEED_IMAGE),
+    ],
+)
+def test_template_yaml_and_json_match_and_pin_published_v2_seed(
+    filename: str, atespace: str, workload: str, image: str
+) -> None:
+    yaml_doc = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
+    json_doc = json.loads((_HERE / f"{filename}.json").read_text())
+    assert yaml_doc == json_doc
+    assert yaml_doc["metadata"] == {"atespace": atespace, "name": filename}
+    assert yaml_doc["workerSelector"] == {"matchLabels": {"workload": workload}}
+    (container,) = yaml_doc["containers"]
+    assert container["image"] == image
+    assert container["volumeMounts"] == [
+        {"name": "egress-mitm-ca", "mountPath": "/etc/substrate/ca"}
+    ]
+    assert yaml_doc["volumes"] == [_TRUST_BUNDLE_VOLUME]
+    assert yaml_doc["snapshotConfig"] == {
+        "goldenSnapshotConfig": {"mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"}
+    }
+
+
+def test_coder_v2_templates_match_slice_1_spec() -> None:
+    for filename, cli in (("coder-v2", "codex"), ("coder-v2-claude", "claude")):
+        t = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
+        (c,) = t["containers"]
+        assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=seed"]
+        assert c["wakeupProbe"] == {
+            "httpGet": {"path": "/healthz", "port": 80},
+            "timeoutSeconds": 20,
+        }
+        env = {e["name"]: e["value"] for e in c["env"]}
+        assert env == {
+            "ATE_FORK_ROOT_OVERLAY_BYTES": "8589934592",
+            "TURN_AGENT_WORKSPACE": "/workspace",
+            "TURN_AGENT_WORK": "/work",
+            "TURN_AGENT_CLI": cli,
+            "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
+        }
+        assert t["resources"]["limits"] == {
+            "cpuMillicores": 2000,
+            "memoryBytes": 4 * (1 << 30),
+        }
+        assert t["forkConfig"] == {
+            "mode": "FORK_MODE_SEED_AND_FORK",
+            "seedResources": {
+                "limits": {"cpuMillicores": 1000, "memoryBytes": 1 << 30}
+            },
+            "singleUse": True,
+            "maxLifetimeSeconds": 1800,
+            "pidsLimit": 2048,
+            "logBytesLimit": 64 * (1 << 20),
+            "egress": "FORK_EGRESS_GATEWAY",
+        }
+
+
+def test_reviewer_v2_template_matches_slice_1_spec() -> None:
+    t = yaml.safe_load((_HERE / "reviewer-v2.yaml").read_text())
+    (c,) = t["containers"]
+    assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=seed"]
+    assert c["wakeupProbe"] == {
+        "httpGet": {"path": "/healthz", "port": 80},
+        "timeoutSeconds": 20,
+    }
+    env = {e["name"]: e["value"] for e in c["env"]}
+    assert env == {
+        "ATE_FORK_ROOT_OVERLAY_BYTES": "4294967296",
+        "TURN_AGENT_WORKSPACE": "/workspace",
+        "TURN_AGENT_WORK": "/work",
+        "TURN_AGENT_CLI": "codex",
+        "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
+    }
+    assert t["resources"]["limits"] == {
+        "cpuMillicores": 2000,
+        "memoryBytes": 3 * (1 << 30),
+    }
+    assert t["forkConfig"] == {
+        "mode": "FORK_MODE_SEED_AND_FORK",
+        "seedResources": {"limits": {"cpuMillicores": 1000, "memoryBytes": 1 << 30}},
+        "singleUse": True,
+        "maxLifetimeSeconds": 1200,
+        "pidsLimit": 1024,
+        "logBytesLimit": 32 * (1 << 20),
+        "egress": "FORK_EGRESS_GATEWAY",
+    }
+
+
+def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:
+    t = yaml.safe_load((_HERE / "pilot-systrap-v2.yaml").read_text())
+    assert "forkConfig" not in t
+    (c,) = t["containers"]
+    assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
+    assert c["wakeupProbe"] == {
+        "httpGet": {"path": "/healthz", "port": 80},
+        "timeoutSeconds": 30,
+    }
+    env = {e["name"]: e["value"] for e in c["env"]}
+    assert env == {
+        "TURN_AGENT_WORKSPACE": "/workspace",
+        "TURN_AGENT_WORK": "/work",
+        "TURN_AGENT_CLI": "codex",
+        "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
+    }
+    assert "ATE_FORK_ROOT_OVERLAY_BYTES" not in env
+    assert t["resources"]["limits"] == {
+        "cpuMillicores": 2000,
+        "memoryBytes": 2 * (1 << 30),
+    }
+
+
+# --- fork validation rules --------------------------------------------------
+
+_SECRET_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+_SHORT_NAME = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+
+
+def fork_rule_violations(t: dict) -> list[str]:
+    """Every rule fork-005fcb5ff18b's apivalidation/fork.go enforces on a fork
+    template (including Gap A read-only systemInfo trustBundle volumes)."""
+    bad = []
+    fork = t.get("forkConfig")
+    if not fork:
+        return ["no forkConfig"]
+    if fork.get("mode") != "FORK_MODE_SEED_AND_FORK":
+        bad.append("forkConfig.mode must be FORK_MODE_SEED_AND_FORK")
+    seed = (fork.get("seedResources") or {}).get("limits") or {}
+    if not seed.get("cpuMillicores") or not seed.get("memoryBytes"):
+        bad.append("forkConfig.seedResources.limits needs cpu and memory")
+    if fork.get("singleUse") is not True:
+        bad.append("forkConfig.singleUse must be true")
+    if not 1 <= fork.get("maxLifetimeSeconds", 0) <= 3600:
+        bad.append("forkConfig.maxLifetimeSeconds must be 1 to 3600")
+    if not 32 <= fork.get("pidsLimit", 0) <= 4096:
+        bad.append("forkConfig.pidsLimit must be 32 to 4096")
+    if not 1024 <= int(fork.get("logBytesLimit", 0)) <= 1 << 30:
+        bad.append("forkConfig.logBytesLimit must be 1024 to 1 GiB")
+    if fork.get("egress") != "FORK_EGRESS_GATEWAY":
+        bad.append("forkConfig.egress must be FORK_EGRESS_GATEWAY")
+    containers = t.get("containers") or []
+    if len(containers) != 1:
+        bad.append("exactly one container")
+    volume_names = {v.get("name") for v in t.get("volumes") or []}
+    for c in containers:
+        if not _SHORT_NAME.match(c.get("name", "")):
+            bad.append("container name is not a short name")
+        if not re.search(r"@sha256:[0-9a-f]{64}$", c.get("image", "")):
+            bad.append("container image must be pinned by digest")
+        if not (c.get("wakeupProbe") or {}).get("httpGet"):
+            bad.append("a wakeup probe with httpGet")
+        if not 1 <= (c.get("wakeupProbe") or {}).get("timeoutSeconds", 0) <= 3600:
+            bad.append("wakeupProbe.timeoutSeconds must be 1 to 3600")
+        if ((c.get("securityContext") or {}).get("capabilities") or {}).get("add"):
+            bad.append("no capabilities to add")
+        for env in c.get("env") or []:
+            if any(m in env.get("name", "").upper() for m in _SECRET_MARKERS):
+                bad.append(f"env {env['name']} is named like a secret")
+        for mount in c.get("volumeMounts") or []:
+            if mount.get("name") not in volume_names:
+                bad.append(f"mount {mount.get('name')} names no volume")
+    for vol in t.get("volumes") or []:
+        si = vol.get("systemInfo")
+        if not si:
+            bad.append("only systemInfo volumes are allowed")
+            continue
+        for ds in si.get("dataSources") or []:
+            if not ds.get("trustBundle") or ds.get("actorMetadata"):
+                bad.append("only trustBundle systemInfo dataSources are allowed")
+    golden = ((t.get("snapshotConfig") or {}).get("goldenSnapshotConfig") or {}).get(
+        "mode"
+    )
+    if golden != "GOLDEN_SNAPSHOT_MODE_DISABLED":
+        bad.append("golden snapshots must be disabled")
+    limits = (t.get("resources") or {}).get("limits") or {}
+    if not limits.get("cpuMillicores") or not limits.get("memoryBytes"):
+        bad.append("resources.limits needs cpu and memory")
+    return bad
+
+
+@pytest.mark.parametrize("filename", _FORK_TEMPLATE_NAMES)
+def test_fork_templates_satisfy_every_fork_validation_rule(filename: str) -> None:
+    assert (
+        fork_rule_violations(yaml.safe_load((_HERE / f"{filename}.yaml").read_text()))
+        == []
+    )
+
+
+def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
+    good = yaml.safe_load((_HERE / "coder-v2.yaml").read_text())
+
+    def mutated(edit) -> dict:
+        t = copy.deepcopy(good)
+        edit(t)
+        return t
+
+    edits = {
+        "durableDir volume": lambda t: t["volumes"].append(
+            {"name": "scratch", "durableDir": {}}
+        ),
+        "actorMetadata source": lambda t: t["volumes"][0]["systemInfo"][
+            "dataSources"
+        ].append({"actorMetadata": {"items": [{"field": "NAME", "path": "name"}]}}),
+        "secret-named env": lambda t: t["containers"][0]["env"].append(
+            {"name": "API_TOKEN", "value": "x"}
+        ),
+        "golden snapshots on": lambda t: t["snapshotConfig"][
+            "goldenSnapshotConfig"
+        ].update(mode="GOLDEN_SNAPSHOT_MODE_ENABLED"),
+        "egress none": lambda t: t["forkConfig"].update(egress="FORK_EGRESS_NONE"),
+        "lifetime too high": lambda t: t["forkConfig"].update(maxLifetimeSeconds=3601),
+    }
+    for name, edit in edits.items():
+        assert fork_rule_violations(mutated(edit)), name
+
+
+def test_template_checks_pass_and_catch_edits() -> None:
+    mod = _load()
+    loaded = mod.load_and_validate_templates(_HERE)
+    assert len(loaded) == 4
+
+    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2")
+    coder_text = (_HERE / "coder-v2.yaml").read_text()
+    for old, new in (
+        ("egress: FORK_EGRESS_GATEWAY", "egress: FORK_EGRESS_NONE"),
+        ("- egress-mitm.ate.dev", "- other.ate.dev"),
+        ("    workload: coder-v2", "    workload: gvisor-fork"),
+        ("value: codex", "value: claude"),
+    ):
+        assert old in coder_text
+        assert mod.template_checks(coder_spec, coder_text.replace(old, new, 1))
+
+    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2")
+    systrap_text = (_HERE / "pilot-systrap-v2.yaml").read_text()
+    assert mod.template_checks(
+        systrap_spec, systrap_text + "\nforkConfig:\n  mode: FORK_MODE_SEED_AND_FORK\n"
+    )
+
+
+# --- pool capacity & selector parity ----------------------------------------
+
+
+def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
+    coder_pool = _pool("coder-v2-pool.yaml", "coder-v2")
+    reviewer_pool = _pool("reviewer-v2-pool.yaml", "reviewer-v2")
+    pilot_pool = _pool("pilot-systrap-pool.yaml", "pilot-systrap")
+
+    coder_templates = [
+        json.loads((_HERE / f"{name}.json").read_text())
+        for name in ("coder-v2", "coder-v2-claude")
+    ]
+    for tmpl in coder_templates:
+        assert tmpl["workerSelector"]["matchLabels"] == coder_pool["metadata"]["labels"]
+    coder_seeds_mem = sum(
+        t["forkConfig"]["seedResources"]["limits"]["memoryBytes"]
+        for t in coder_templates
+    )
+    coder_seeds_cpu = sum(
+        t["forkConfig"]["seedResources"]["limits"]["cpuMillicores"]
+        for t in coder_templates
+    )
+    coder_child_mem = max(
+        t["resources"]["limits"]["memoryBytes"] for t in coder_templates
+    )
+    coder_child_cpu = max(
+        t["resources"]["limits"]["cpuMillicores"] for t in coder_templates
+    )
+    coder_limits = coder_pool["spec"]["template"]["resources"]["limits"]
+    assert coder_seeds_mem + coder_child_mem + (16 << 20) <= (
+        int(coder_limits["memory"].removesuffix("Gi")) * (1 << 30)
+    )
+    assert coder_seeds_cpu + coder_child_cpu <= int(coder_limits["cpu"]) * 1000
+
+    reviewer_tmpl = json.loads((_HERE / "reviewer-v2.json").read_text())
+    assert (
+        reviewer_tmpl["workerSelector"]["matchLabels"]
+        == reviewer_pool["metadata"]["labels"]
+    )
+    rev_limits = reviewer_pool["spec"]["template"]["resources"]["limits"]
+    assert reviewer_tmpl["forkConfig"]["seedResources"]["limits"][
+        "memoryBytes"
+    ] + reviewer_tmpl["resources"]["limits"]["memoryBytes"] + (16 << 20) <= int(
+        rev_limits["memory"].removesuffix("Gi")
+    ) * (1 << 30)
+    assert (
+        reviewer_tmpl["forkConfig"]["seedResources"]["limits"]["cpuMillicores"]
+        + reviewer_tmpl["resources"]["limits"]["cpuMillicores"]
+        <= int(rev_limits["cpu"]) * 1000
+    )
+
+    pilot_tmpl = json.loads((_HERE / "pilot-systrap-v2.json").read_text())
+    assert (
+        pilot_tmpl["workerSelector"]["matchLabels"] == pilot_pool["metadata"]["labels"]
+    )
+    pilot_limits = pilot_pool["spec"]["template"]["resources"]["limits"]
+    assert pilot_tmpl["resources"]["limits"]["memoryBytes"] <= (
+        int(pilot_limits["memory"].removesuffix("Gi")) * (1 << 30)
+    )
+    assert pilot_tmpl["resources"]["limits"]["cpuMillicores"] <= (
+        int(pilot_limits["cpu"]) * 1000
+    )
+
+
+# --- Job & NetworkPolicy ----------------------------------------------------
+
+
+def test_job_is_locked_down_and_uses_fork_005fcb5ff18b_cli() -> None:
+    job = _one("Job", _PROVISION_JOB)
+    assert job["metadata"]["namespace"] == "ate-system"
+    annotations = job["metadata"]["annotations"]
+    assert annotations["argocd.argoproj.io/sync-wave"] == "5"
+    assert annotations["argocd.argoproj.io/ignore-healthcheck"] == "true"
+    assert job["spec"]["suspend"] is False
+    assert job["spec"]["backoffLimit"] == 0
+    assert job["spec"]["activeDeadlineSeconds"] <= 3600
+    pod = job["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "ate-client"
+    assert pod["restartPolicy"] == "Never"
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+    (container,) = pod["containers"]
+    assert "@sha256:" in container["image"]
+    sc = container["securityContext"]
+    assert sc["allowPrivilegeEscalation"] is False
+    assert sc["readOnlyRootFilesystem"] is True
+    assert sc["capabilities"] == {"drop": ["ALL"]}
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert volumes["cli"]["image"]["reference"] == _CLI_IMAGE
+    (token_src,) = volumes["ate-token"]["projected"]["sources"]
+    assert token_src["serviceAccountToken"]["audience"] == "api.ate-system.svc"
+    config = _one("ConfigMap", volumes["config"]["configMap"]["name"])
+    expected_keys = {"provision.py"} | {
+        f"{name}.{ext}" for name in _TEMPLATE_NAMES for ext in ("yaml", "json")
+    }
+    assert set(config["data"]) == expected_keys
+    for name, content in config["data"].items():
+        assert content == (_HERE / name).read_text()
+
+
+def test_network_policies_restrict_job_to_kube_6443_and_ate_api_443() -> None:
+    egress = _one("CiliumNetworkPolicy", "factory-v2-fork-provision")["spec"]
+    assert egress["endpointSelector"]["matchLabels"] == {
+        "app": "factory-v2-fork-provision"
+    }
+    assert "ingress" not in egress
+    kube, api = egress["egress"]
+    assert kube == {
+        "toEntities": ["kube-apiserver"],
+        "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+    }
+    assert api == {
+        "toEndpoints": [{"matchLabels": {"app": "ate-api-server"}}],
+        "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+    }
+    ingress = _one("CiliumNetworkPolicy", "ate-api-server-factory-v2-fork-provision")[
+        "spec"
+    ]
+    assert ingress["endpointSelector"]["matchLabels"] == {"app": "ate-api-server"}
+    assert ingress["ingress"] == [
+        {
+            "fromEndpoints": [{"matchLabels": {"app": "factory-v2-fork-provision"}}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+# --- provision.py behavior --------------------------------------------------
+
+
+def test_atespaces_and_editors_match_slice_1_contract() -> None:
+    mod = _load()
+    assert mod.ATESPACES == (
+        ("factory-r-homelab", "user:system:serviceaccount:factory:author-runner"),
+        (
+            "factory-r-homelab-review",
+            "user:system:serviceaccount:factory:reviewer-runner",
+        ),
+        ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
+        ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
+    )
+    assert mod.KVM_POOLS == ("coder-v2", "reviewer-v2")
+
+
+def test_policy_with_editor_is_idempotent_and_preserves_v1_members() -> None:
+    mod = _load()
+    author = "user:system:serviceaccount:factory:author-runner"
+    v1_member = "user:system:serviceaccount:kagent:kagent-controller"
+
+    manifest, changed = mod.policy_with_editor(None, author)
+    assert changed is True
+    assert manifest == {"bindings": [{"role": "editor", "members": [author]}]}
+
+    existing = {
+        "metadata": {"uid": "u1", "version": "7"},
+        "bindings": [
+            {"role": "viewer", "members": ["user:observer"]},
+            {"role": "editor", "members": [v1_member]},
+        ],
+    }
+    merged, changed2 = mod.policy_with_editor(existing, author)
+    assert changed2 is True
+    assert merged["metadata"] == {"uid": "u1", "version": "7"}
+    assert merged["bindings"] == [
+        {"role": "viewer", "members": ["user:observer"]},
+        {"role": "editor", "members": [v1_member, author]},
+    ]
+
+    merged_again, changed3 = mod.policy_with_editor(merged, author)
+    assert changed3 is False
+    assert merged_again == merged
+
+
+def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
+    tmp_path: Path,
+) -> None:
+    mod = _load()
+    v1_member = "user:system:serviceaccount:kagent:kagent-controller"
+    v1_template = {
+        "metadata": {
+            "atespace": "factory-r-homelab",
+            "name": "coder-v1",
+            "uid": "u-v1",
+        },
+        "containers": [{"name": "v1", "image": "example/v1@sha256:" + "a" * 64}],
+    }
+    state: dict = {
+        # Pre-existing v1 atespaces, policies, and v1 template must stay intact.
+        "atespaces": {
+            "factory-r-homelab",
+            "factory-r-homelab-review",
+            "factory-intsec",
+        },
+        "policies": {
+            "factory-r-homelab": {
+                "metadata": {"uid": "pol-coder", "version": "2"},
+                "bindings": [{"role": "editor", "members": [v1_member]}],
+            },
+        },
+        "templates": {
+            ("factory-r-homelab", "coder-v1"): v1_template,
+        },
+        "seed_polls": {},
+        "next_uid": 1,
+    }
+    calls: list[tuple[str, ...]] = []
+
+    def fake_ate(*args: str) -> subprocess.CompletedProcess:
+        calls.append(args)
+        cmd = list(args)
+        if cmd[:4] == ["get", "workers", "--sandbox-class", "gvisor"]:
+            # pilot-systrap has ZERO workers (scale-to-zero).
+            workers = []
+            for pool in ("coder-v2", "reviewer-v2"):
+                seeds = []
+                for (ns, name), tmpl in state["templates"].items():
+                    if (
+                        tmpl.get("forkConfig")
+                        and (
+                            (tmpl.get("workerSelector") or {}).get("matchLabels") or {}
+                        ).get("workload")
+                        == pool
+                    ):
+                        seeds.append(
+                            {
+                                "seedActor": {"atespace": ns, "name": f"seed-{name}"},
+                                "templateUid": tmpl["metadata"]["uid"],
+                            }
+                        )
+                workers.append(
+                    {
+                        "workerPool": pool,
+                        "status": {"state": "WORKER_STATE_ACTIVE", "seeds": seeds},
+                    }
+                )
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps({"workers": workers}), ""
+            )
+
+        if cmd[:2] == ["get", "atespace"]:
+            ns = cmd[2]
+            if ns not in state["atespaces"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "not found")
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps({"metadata": {"name": ns}}), ""
+            )
+        if cmd[:2] == ["create", "atespace"]:
+            state["atespaces"].add(cmd[2])
+            return subprocess.CompletedProcess(cmd, 0, "created", "")
+
+        if cmd[:3] == ["get", "access-policy", "-a"]:
+            ns = cmd[3]
+            pol = state["policies"].get(ns)
+            if not pol:
+                return subprocess.CompletedProcess(cmd, 0, "", "has no access policy")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(pol), "")
+        if cmd[:3] in (
+            ["create", "access-policy", "-a"],
+            ["update", "access-policy", "-a"],
+        ):
+            ns = cmd[3]
+            body = json.loads(Path(cmd[cmd.index("-f") + 1]).read_text())
+            version = str(int((body.get("metadata") or {}).get("version", "0")) + 1)
+            body["metadata"] = {
+                "uid": (body.get("metadata") or {}).get("uid", f"pol-{ns}"),
+                "version": version,
+            }
+            state["policies"][ns] = body
+            return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+        if cmd[:2] == ["get", "actor-template"] and "-a" in cmd:
+            name = cmd[2]
+            ns = cmd[cmd.index("-a") + 1]
+            tmpl = state["templates"].get((ns, name))
+            if not tmpl:
+                return subprocess.CompletedProcess(cmd, 1, "", "not found")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(tmpl), "")
+        if cmd[:3] == ["create", "actor-template", "-f"]:
+            tmpl = yaml.safe_load(Path(cmd[3]).read_text())
+            uid = f"tmpl-uid-{state['next_uid']}"
+            state["next_uid"] += 1
+            tmpl["metadata"]["uid"] = uid
+            state["templates"][
+                (tmpl["metadata"]["atespace"], tmpl["metadata"]["name"])
+            ] = tmpl
+            return subprocess.CompletedProcess(cmd, 0, "created", "")
+
+        if cmd[:2] == ["get", "actor"] and "-a" in cmd:
+            actor_name = cmd[2]
+            ns = cmd[cmd.index("-a") + 1]
+            # First poll reports STARTING; second poll reports RUNNING.
+            count = state["seed_polls"].get((ns, actor_name), 0) + 1
+            state["seed_polls"][(ns, actor_name)] = count
+            actor_state = (
+                "ACTOR_STATE_STARTING" if count == 1 else "ACTOR_STATE_RUNNING"
+            )
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                json.dumps(
+                    {
+                        "metadata": {"atespace": ns, "name": actor_name},
+                        "status": {"state": actor_state},
+                    }
+                ),
+                "",
+            )
+
+        raise AssertionError(f"unexpected kubectl-ate call: {cmd}")
+
+    mod.ate = fake_ate
+    mod.apply(_HERE, tmp_path)
+
+    # Zero delete calls ever issued.
+    assert not any(c[0] == "delete" for c in calls)
+    # All 4 atespaces exist, including newly created pilot-systrap.
+    assert state["atespaces"] == {
+        "factory-r-homelab",
+        "factory-r-homelab-review",
+        "factory-intsec",
+        "pilot-systrap",
+    }
+    # Existing v1 editor member and v1 template were preserved.
+    assert state["policies"]["factory-r-homelab"]["bindings"] == [
+        {
+            "role": "editor",
+            "members": [
+                v1_member,
+                "user:system:serviceaccount:factory:author-runner",
+            ],
+        }
+    ]
+    assert state["templates"][("factory-r-homelab", "coder-v1")] == v1_template
+    # All 4 v2 templates were created.
+    for spec in mod.TEMPLATES:
+        assert (spec.atespace, spec.name) in state["templates"]
+    # All 3 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.
+    assert set(state["seed_polls"]) == {
+        ("factory-r-homelab", "seed-coder-v2"),
+        ("factory-r-homelab", "seed-coder-v2-claude"),
+        ("factory-r-homelab-review", "seed-reviewer-v2"),
+    }
+    assert all(count == 2 for count in state["seed_polls"].values())
+
+    # Second run is a complete no-op (no create, update, or delete calls).
+    calls.clear()
+    mod.apply(_HERE, tmp_path)
+    assert not any(c[0] in ("create", "update", "delete") for c in calls)
+
+    # Stored fork template drift fails closed.
+    state["templates"][("factory-r-homelab", "coder-v2")]["containers"][0]["image"] = (
+        "ghcr.io/other@sha256:" + "1" * 64
+    )
+    with pytest.raises(mod.Failed, match="differs at"):
+        mod.apply(_HERE, tmp_path)
+
+    # Restore coder-v2; adding forkConfig to pilot-systrap-v2 also fails closed.
+    state["templates"][("factory-r-homelab", "coder-v2")]["containers"][0]["image"] = (
+        _CODEX_SEED_IMAGE
+    )
+    state["templates"][("pilot-systrap", "pilot-systrap-v2")]["forkConfig"] = {
+        "mode": "FORK_MODE_SEED_AND_FORK"
+    }
+    with pytest.raises(mod.Failed, match=r"\.forkConfig"):
+        mod.apply(_HERE, tmp_path)
