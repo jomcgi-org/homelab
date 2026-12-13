@@ -341,3 +341,67 @@ def test_home_assistant_manifest_allows_only_private_ipv4(tmp_path, monkeypatch)
     output = run_scan()
     assert output.returncode == 1
     assert "private IPv4 address" in output.stdout
+
+
+def test_sandboxconfig_gvisor_fork_allows_only_s3_uri(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "test@example.org")
+    (tmp_path / "base").write_text("base\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("commit", "--allow-empty", "-m", "edit")
+    folder = tmp_path / "projects/home-cluster/platform/substrate/gvisor-fork"
+    folder.mkdir(parents=True)
+    manifest = folder / "sandboxconfig-gvisor-fork.yaml"
+    s3_line = (
+        '            url: "'
+        + "s3"
+        + "://"
+        + 'ate-snapshots/gvisor-fork-assets/amd64/fixture.tar"\n'
+    )
+
+    def scan_with(path, text):
+        path.write_text(text)
+        git("add", ".")
+        git("commit", "--amend", "-m", "edit")
+        output = run_scan()
+        return output.returncode, output.stdout + output.stderr
+
+    # (a) sandboxconfig-gvisor-fork.yaml may add an S3 bucket URI.
+    status, text = scan_with(manifest, s3_line)
+    assert status == 0, text
+    # (b) The same line fails in every other file, a sibling included.
+    for other in (
+        folder / "README.md",
+        folder / "sandboxconfig-gvisor-fork.yml",
+        tmp_path / "sandboxconfig-gvisor-fork.yaml",
+    ):
+        other.parent.mkdir(parents=True, exist_ok=True)
+        status, text = scan_with(other, s3_line)
+        assert status == 1, other
+        assert "S3 bucket URI" in text
+        git("rm", "-q", str(other))
+    # (c) Every other rule still fails in sandboxconfig-gvisor-fork.yaml.
+    for marker, label in (
+        ("op" + "://vault/item", "1Password op:" + "// reference"),
+        ("192." + "168.1.10", "private IPv4 address"),
+        ("node" + "-1", "cluster node name"),
+        ("app.ns.svc" + ".cluster.local", "in-cluster service hostname"),
+    ):
+        status, text = scan_with(manifest, s3_line + "    " + marker + "\n")
+        assert status == 1, label
+        assert f"sandboxconfig-gvisor-fork.yaml': {label}" in text
+        assert "S3 bucket URI" not in text
+    # The allowance never covers commit messages.
+    manifest.write_text(s3_line)
+    git("add", ".")
+    git("commit", "--amend", "-m", s3_line.strip())
+    output = run_scan()
+    assert output.returncode == 1
+    assert "S3 bucket URI" in output.stdout

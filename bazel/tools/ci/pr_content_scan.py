@@ -108,12 +108,19 @@ VENDORED_RENDERS = {
 # that file may add private IPv4 addresses. Every other rule still applies
 # there, and every other file still fails on them. Joe's decision (HOME-2024):
 # https://factory-plan.jomcgi.dev/factory/issue/HOME-2024#comment-32347
+# The gVisor fork SandboxConfig pins its staged asset tarball in the cluster
+# snapshot store by S3 bucket URI, so that file may add S3 bucket URIs when
+# bumping SandboxConfig versions. Every other rule still applies there, and
+# every other file still fails on them.
 ALLOWED_LABELS = {
     "projects/home-cluster/platform/onepassword/admission.yaml": frozenset(
         {"1Password vault item path"}
     ),
     "projects/home-assistant/resources/home-assistant.yaml": frozenset(
         {"private IPv4 address"}
+    ),
+    "projects/home-cluster/platform/substrate/gvisor-fork/sandboxconfig-gvisor-fork.yaml": frozenset(
+        {"S3 bucket URI"}
     ),
 }
 
