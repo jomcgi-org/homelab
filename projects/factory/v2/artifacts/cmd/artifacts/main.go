@@ -135,6 +135,7 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		Audience:         *actorJWTAudience,
 		CAFile:           *actorJWTCAFile,
 		AllowedAtespaces: allowedAtespaces,
+		RequireActorUID:  true,
 		Logger:           logger,
 	})
 	if err != nil {
