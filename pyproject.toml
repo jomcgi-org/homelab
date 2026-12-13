@@ -16,7 +16,8 @@ dependencies = [
     "boto3>=1.34",
     "fastapi>=0.138.0",
     "pgvector>=0.3",
-    "pillow>=12",
+    # invariant: ROOT-6
+    "pillow>=13.0.0",
     "sqlmodel~=0.0.22",
     "jsonschema>=4",
     "packaging>=24",
