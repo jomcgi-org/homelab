@@ -1,0 +1,81 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-12-13T21:00:00Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "PRReviewWorkflow"
+        },
+        "taskQueue": {
+          "name": "author-runner",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJvd25lciI6ImpvbWNnaS1vcmciLCJyZXBvIjoiaG9tZWxhYiIsInByX251bWJlciI6OTAwMSwiaGVhZF9zaGEiOiIwMTIzNDU2Nzg5YWJjZGVmIiwicmV2aWV3X3JvdW5kcyI6MH0="
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "3600s",
+        "workflowRunTimeout": "3600s",
+        "workflowTaskTimeout": "10s"
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-12-13T21:00:00Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "author-runner",
+          "kind": "TASK_QUEUE_KIND_NORMAL"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-12-13T21:00:00Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "factory-v2-golden-worker"
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-12-13T21:00:00Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "startedEventId": "3",
+        "identity": "factory-v2-golden-worker"
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-12-13T21:00:00Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
+      "workflowExecutionCompletedEventAttributes": {
+        "result": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJvd25lciI6ImpvbWNnaS1vcmciLCJyZXBvIjoiaG9tZWxhYiIsInByX251bWJlciI6OTAwMSwiaGVhZF9zaGEiOiIwMTIzNDU2Nzg5YWJjZGVmIiwicmV2aWV3X3JvdW5kcyI6MSwic3RhdHVzIjoicmV2aWV3ZWQifQ=="
+            }
+          ]
+        },
+        "workflowTaskCompletedEventId": "4"
+      }
+    }
+  ]
+}

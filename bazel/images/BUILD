@@ -48,6 +48,8 @@ multirun(
         "//projects/factory/run/image:image.push",
         "//projects/factory/v2/seeds/claude:image.push",
         "//projects/factory/v2/seeds/codex:image.push",
+        "//projects/factory/v2/temporal-server/image:image.push",
+        "//projects/factory/v2/worker/image:image.push",
         "//projects/grimoire/campaign/chart:chart.push",
         "//projects/grimoire/campaign:image.push",
         "//projects/grimoire/corpus/chart:chart.push",
