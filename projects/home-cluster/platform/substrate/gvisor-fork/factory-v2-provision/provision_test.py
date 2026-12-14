@@ -26,19 +26,19 @@ _HERE = Path(__file__).resolve().parent
 _GVISOR_FORK = _HERE.parent
 _CODEX_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:"
-    "2026.12.13.23.37.26-81963a39a"
-    "@sha256:77b370164236e8827115520d4e7b5399da8cff96b424129e41e8f4ccc5209b87"
+    "2026.12.14.01.19.39-561b3c464"
+    "@sha256:193d0a4ae45d35a8f399a4ae25c34c4ffdbed706e51f20b343992e697d539d6f"
 )
 _CLAUDE_SEED_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:"
-    "2026.12.13.23.37.26-81963a39a"
-    "@sha256:2739d4ed5c9682db6203f5803bcf74ffd4ce0478f576b518eaf187100e48caa5"
+    "2026.12.14.01.19.39-561b3c464"
+    "@sha256:231b8ae3a6ae57ebe14b5c7cbfa76e7fde82a78c75194fa2fbd36da0ac5bdc7e"
 )
 _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-2"
+_PROVISION_JOB = "factory-v2-fork-provision-3"
 _TEMPLATE_NAMES = ("coder-v2", "coder-v2-claude", "reviewer-v2", "pilot-systrap-v2")
 _FORK_TEMPLATE_NAMES = ("coder-v2", "coder-v2-claude", "reviewer-v2")
 _TRUST_BUNDLE_VOLUME = {
@@ -112,7 +112,7 @@ def test_template_yaml_and_json_match_and_pin_published_v2_seed(
     yaml_doc = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
     json_doc = json.loads((_HERE / f"{filename}.json").read_text())
     assert yaml_doc == json_doc
-    assert yaml_doc["metadata"] == {"atespace": atespace, "name": f"{filename}-r2"}
+    assert yaml_doc["metadata"] == {"atespace": atespace, "name": f"{filename}-r3"}
     assert yaml_doc["workerSelector"] == {"matchLabels": {"workload": workload}}
     (container,) = yaml_doc["containers"]
     assert container["image"] == image
@@ -135,13 +135,23 @@ def test_coder_v2_templates_match_slice_1_spec() -> None:
             "timeoutSeconds": 20,
         }
         env = {e["name"]: e["value"] for e in c["env"]}
-        assert env == {
+        expected_env = {
             "ATE_FORK_ROOT_OVERLAY_BYTES": "8589934592",
             "TURN_AGENT_WORKSPACE": "/workspace",
             "TURN_AGENT_WORK": "/work",
             "TURN_AGENT_CLI": cli,
+            "FACTORY_ARTIFACTS_URL": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080",
             "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
         }
+        if cli == "codex":
+            expected_env["OPENAI_BASE_URL"] = (
+                "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1"
+            )
+        else:
+            expected_env["ANTHROPIC_BASE_URL"] = (
+                "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic"
+            )
+        assert env == expected_env
         assert t["resources"]["limits"] == {
             "cpuMillicores": 2000,
             "memoryBytes": 4 * (1 << 30),
@@ -173,6 +183,8 @@ def test_reviewer_v2_template_matches_slice_1_spec() -> None:
         "TURN_AGENT_WORKSPACE": "/workspace",
         "TURN_AGENT_WORK": "/work",
         "TURN_AGENT_CLI": "codex",
+        "FACTORY_ARTIFACTS_URL": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080",
+        "OPENAI_BASE_URL": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1",
         "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
     }
     assert t["resources"]["limits"] == {
@@ -204,6 +216,8 @@ def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:
         "TURN_AGENT_WORKSPACE": "/workspace",
         "TURN_AGENT_WORK": "/work",
         "TURN_AGENT_CLI": "codex",
+        "FACTORY_ARTIFACTS_URL": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080",
+        "OPENAI_BASE_URL": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1",
         "NODE_EXTRA_CA_CERTS": "/etc/substrate/ca/egress-mitm.crt",
     }
     assert "ATE_FORK_ROOT_OVERLAY_BYTES" not in env
@@ -322,7 +336,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
     loaded = mod.load_and_validate_templates(_HERE)
     assert len(loaded) == 4
 
-    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r2")
+    coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r3")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
     for old, new in (
         ("egress: FORK_EGRESS_GATEWAY", "egress: FORK_EGRESS_NONE"),
@@ -333,7 +347,7 @@ def test_template_checks_pass_and_catch_edits() -> None:
         assert old in coder_text
         assert mod.template_checks(coder_spec, coder_text.replace(old, new, 1))
 
-    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2-r2")
+    systrap_spec = next(s for s in mod.TEMPLATES if s.name == "pilot-systrap-v2-r3")
     systrap_text = (_HERE / "pilot-systrap-v2.yaml").read_text()
     assert mod.template_checks(
         systrap_spec, systrap_text + "\nforkConfig:\n  mode: FORK_MODE_SEED_AND_FORK\n"
@@ -683,14 +697,17 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         }
     ]
     assert state["templates"][("factory-r-homelab", "coder-v1")] == v1_template
-    # All 4 v2 templates were created.
+    # All 4 v2 templates were created with CLUSTER_DOMAIN expanded.
     for spec in mod.TEMPLATES:
-        assert (spec.atespace, spec.name) in state["templates"]
+        created = state["templates"][(spec.atespace, spec.name)]
+        env_vals = {e["name"]: e["value"] for e in created["containers"][0]["env"]}
+        assert "${CLUSTER_DOMAIN}" not in env_vals["FACTORY_ARTIFACTS_URL"]
+        assert env_vals["FACTORY_ARTIFACTS_URL"].endswith(f".{mod.CLUSTER_DOMAIN}:8080")
     # All 3 KVM fork seeds were polled until ACTOR_STATE_RUNNING; pilot-systrap was NOT.
     assert set(state["seed_polls"]) == {
-        ("factory-r-homelab", "seed-coder-v2-r2"),
-        ("factory-r-homelab", "seed-coder-v2-claude-r2"),
-        ("factory-r-homelab-review", "seed-reviewer-v2-r2"),
+        ("factory-r-homelab", "seed-coder-v2-r3"),
+        ("factory-r-homelab", "seed-coder-v2-claude-r3"),
+        ("factory-r-homelab-review", "seed-reviewer-v2-r3"),
     }
     assert all(count == 2 for count in state["seed_polls"].values())
 
@@ -700,17 +717,17 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     assert not any(c[0] in ("create", "update", "delete") for c in calls)
 
     # Stored fork template drift fails closed.
-    state["templates"][("factory-r-homelab", "coder-v2-r2")]["containers"][0][
+    state["templates"][("factory-r-homelab", "coder-v2-r3")]["containers"][0][
         "image"
     ] = "ghcr.io/other@sha256:" + "1" * 64
     with pytest.raises(mod.Failed, match="differs at"):
         mod.apply(_HERE, tmp_path)
 
-    # Restore coder-v2-r2; adding forkConfig to pilot-systrap-v2-r2 also fails closed.
-    state["templates"][("factory-r-homelab", "coder-v2-r2")]["containers"][0][
+    # Restore coder-v2-r3; adding forkConfig to pilot-systrap-v2-r3 also fails closed.
+    state["templates"][("factory-r-homelab", "coder-v2-r3")]["containers"][0][
         "image"
     ] = _CODEX_SEED_IMAGE
-    state["templates"][("pilot-systrap", "pilot-systrap-v2-r2")]["forkConfig"] = {
+    state["templates"][("pilot-systrap", "pilot-systrap-v2-r3")]["forkConfig"] = {
         "mode": "FORK_MODE_SEED_AND_FORK"
     }
     with pytest.raises(mod.Failed, match=r"\.forkConfig"):

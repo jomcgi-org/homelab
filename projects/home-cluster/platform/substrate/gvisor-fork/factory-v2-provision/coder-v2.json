@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab",
-    "name": "coder-v2-r2"
+    "name": "coder-v2-r3"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "coder",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.13.23.37.26-81963a39a@sha256:77b370164236e8827115520d4e7b5399da8cff96b424129e41e8f4ccc5209b87",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.14.01.19.39-561b3c464@sha256:193d0a4ae45d35a8f399a4ae25c34c4ffdbed706e51f20b343992e697d539d6f",
       "command": ["/usr/local/bin/turn-agent", "--mode=seed"],
       "env": [
         {
@@ -29,6 +29,14 @@
         {
           "name": "TURN_AGENT_CLI",
           "value": "codex"
+        },
+        {
+          "name": "FACTORY_ARTIFACTS_URL",
+          "value": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080"
+        },
+        {
+          "name": "OPENAI_BASE_URL",
+          "value": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/v1"
         },
         {
           "name": "NODE_EXTRA_CA_CERTS",
