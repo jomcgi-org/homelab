@@ -57,22 +57,27 @@ type (
 		Head                     string `json:"head_sha"`
 		Status, Conclusion, Name string
 		App                      struct{ ID int64 }
-		Updated                  time.Time `json:"updated_at"`
-		Completed                time.Time `json:"completed_at"`
-		Started                  time.Time `json:"started_at"`
+		PullRequests             []struct{ Number int64 } `json:"pull_requests"`
+		Updated                  time.Time                `json:"updated_at"`
+		Completed                time.Time                `json:"completed_at"`
+		Started                  time.Time                `json:"started_at"`
 	}
 	payload struct {
-		Repository struct{ ID int64 }
-		PR         pr `json:"pull_request"`
-		Review     struct {
+		Repository struct {
+			ID       int64
+			FullName string `json:"full_name"`
+		}
+		PR     pr `json:"pull_request"`
+		Review struct {
 			ID        int64
 			State     string
 			Commit    string    `json:"commit_id"`
 			Submitted time.Time `json:"submitted_at"`
 			User      struct{ Login string }
 		}
-		Run                 check `json:"check_run"`
-		Suite               check `json:"check_suite"`
+		Run                 check                    `json:"check_run"`
+		Suite               check                    `json:"check_suite"`
+		PullRequests        []struct{ Number int64 } `json:"pull_requests"`
 		ID                  int64
 		SHA, Context, State string
 		// A status event has no creator field; its sender is the status creator.
@@ -187,6 +192,10 @@ const source = 0
 type saveFunc func(context.Context, int64, string, int64, string, fact) error
 
 func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFunc {
+	return receiverWithBridge(secret, repos, save, nil)
+}
+
+func receiverWithBridge(secret []byte, repos map[int64]bool, save saveFunc, bridge *temporalBridge) http.HandlerFunc {
 	// Bound aggregate memory as well as the bytes read from each request.
 	held := semaphore.NewWeighted(budget)
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +261,13 @@ func receiver(secret []byte, repos map[int64]bool, save saveFunc) http.HandlerFu
 		if save(ctx, source, id, p.Repository.ID, kind, f) != nil {
 			w.WriteHeader(503)
 			return
+		}
+		if bridge != nil {
+			sigCtx, sigCancel := context.WithTimeout(context.WithoutCancel(r.Context()), temporalSignalTimeout)
+			if err := bridge.notify(sigCtx, kind, id, p); err != nil {
+				log.Printf("temporal bridge signal failed: event=%s delivery=%s err=%v", kind, id, err)
+			}
+			sigCancel()
 		}
 		w.WriteHeader(204)
 	}
@@ -355,6 +371,13 @@ func main() {
 	// Saves serialize on one advisory lock, so a few connections serve a
 	// burst. The factory_webhook role allows 18: 3 for each of up to 6 pods.
 	db.SetMaxOpenConns(3)
-	server := newServer(receiver(secret, repos, store(db)))
+	bridge, err := newTemporalBridgeFromEnv()
+	if err != nil {
+		log.Fatalf("temporal bridge configuration failed: %v", err)
+	}
+	if bridge != nil {
+		defer bridge.Close()
+	}
+	server := newServer(receiverWithBridge(secret, repos, store(db), bridge))
 	log.Fatal(server.ListenAndServe())
 }
