@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "worker_lib",
@@ -28,4 +28,14 @@ go_binary(
     name = "worker",
     embed = [":worker_lib"],
     visibility = ["//projects/factory/v2/worker:__subpackages__"],
+)
+
+go_test(
+    name = "worker_test",
+    srcs = ["main_test.go"],
+    embed = [":worker_lib"],
+    deps = [
+        "//projects/factory/v2/worker/review",
+        "//projects/factory/v2/worker/roles",
+    ],
 )

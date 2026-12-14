@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 )
 
 const (
@@ -26,7 +28,7 @@ const (
 )
 
 // ReviewApplyActivities implements the privileged review-apply Temporal
-// activities (PrepareReview and VerifyAndPublishReview).
+// activities (PrepareReview, StageReviewInputs, and VerifyAndPublishReview).
 //
 // In shadow mode (DefaultShadowMode == true OR input.ShadowMode == true),
 // ReviewApplyActivities strictly guarantees ZERO writes to GitHub or trackers.
@@ -38,6 +40,11 @@ type ReviewApplyActivities struct {
 	Policy            GatePolicy
 	CheckName         string
 	DefaultShadowMode bool
+	ReviewerAtespace  string
+	ReviewerTemplate  string
+	ReviewerPool      string
+	ReviewerModel     string
+	ReviewerCLI       string
 	RulesFiles        []string
 	SystemPrompt      string
 	Now               func() time.Time
@@ -66,8 +73,9 @@ func (a *ReviewApplyActivities) rulesFilePaths() []string {
 
 // PrepareReview rereads authoritative GitHub PR state, computes FACT-9 base
 // rules & invariant digests, evaluates FACT-11 gates & authorApproved waiver,
-// checks candidate_review_v1 reuse preconditions, and stages PR-independent
-// prompt.md into factory-artifacts when a review turn is needed.
+// resolves configured reviewer runtime defaults, and checks candidate_review_v1
+// reuse preconditions. Prompt staging occurs separately in StageReviewInputs
+// after ReserveGrant creates the turn grant row.
 func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareReviewInput) (PrepareReviewResult, error) {
 	if a.GitHubReader == nil {
 		return PrepareReviewResult{}, errors.New("prepare review: GitHubReader not configured")
@@ -76,6 +84,12 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		return PrepareReviewResult{}, errors.New("prepare review: owner, repo, and pr_number are required")
 	}
 
+	resolvedAtespace := firstNonEmpty(in.ReviewerAtespace, a.ReviewerAtespace)
+	resolvedTemplate := firstNonEmpty(in.ReviewerTemplate, a.ReviewerTemplate)
+	resolvedPool := firstNonEmpty(in.PoolKey, a.ReviewerPool)
+	resolvedModel := firstNonEmpty(in.ReviewerModel, a.ReviewerModel)
+	resolvedCLI := firstNonEmpty(in.ReviewerCLI, a.ReviewerCLI)
+
 	repoKey := in.Owner + "/" + in.Repo
 	pr, err := a.GitHubReader.GetPullRequest(ctx, in.Owner, in.Repo, in.PRNumber)
 	if err != nil {
@@ -83,18 +97,23 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	res := PrepareReviewResult{
-		Owner:     in.Owner,
-		Repo:      in.Repo,
-		PRNumber:  in.PRNumber,
-		HeadSHA:   pr.HeadSHA,
-		BaseRef:   pr.BaseRef,
-		BaseSHA:   pr.BaseSHA,
-		HeadRef:   pr.HeadRef,
-		HeadRepo:  pr.HeadRepo,
-		Author:    pr.Author,
-		AuthorApp: pr.AuthorApp,
-		Draft:     pr.Draft,
-		Closed:    pr.Closed(),
+		Owner:            in.Owner,
+		Repo:             in.Repo,
+		PRNumber:         in.PRNumber,
+		HeadSHA:          pr.HeadSHA,
+		BaseRef:          pr.BaseRef,
+		BaseSHA:          pr.BaseSHA,
+		HeadRef:          pr.HeadRef,
+		HeadRepo:         pr.HeadRepo,
+		Author:           pr.Author,
+		AuthorApp:        pr.AuthorApp,
+		Draft:            pr.Draft,
+		Closed:           pr.Closed(),
+		ReviewerAtespace: resolvedAtespace,
+		ReviewerTemplate: resolvedTemplate,
+		ReviewerPool:     resolvedPool,
+		ReviewerModel:    resolvedModel,
+		ReviewerCLI:      resolvedCLI,
 	}
 
 	if pr.Closed() {
@@ -154,7 +173,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	// Read authoritative base-branch rules & merge-base invariant files (FACT-9).
-	rulesMap, rulesExcerpts := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	rulesMap, _ := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
 	res.RulesDigest = ComputeDigest(rulesMap)
 
 	invBaseMap, weakened := a.evaluateInvariants(ctx, in.Owner, in.Repo, mergeBase, pr.HeadSHA, files)
@@ -231,7 +250,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	if promptRev == "" {
 		promptRev = defaultPromptRevision
 	}
-	model := strings.TrimSpace(in.ReviewerModel)
+	model := resolvedModel
 	if model == "" {
 		model = "default"
 	}
@@ -307,31 +326,79 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 		}
 	}
 
-	// Full review turn needed: build PR-independent prompt.md (omitting PR number, URL, pull ref)
-	// and stage it to factory-artifacts so raw prompt never enters Temporal history.
-	if a.Artifacts != nil && strings.TrimSpace(in.TurnID) != "" {
-		promptText := BuildReviewPrompt(PromptInput{
-			Repository:      repoKey,
-			BaseRef:         pr.BaseRef,
-			HeadSHA:         pr.HeadSHA,
-			MergeBase:       mergeBase,
-			Title:           pr.Title,
-			Body:            pr.Body,
-			RulesDigest:     res.RulesDigest,
-			RulesExcerpts:   rulesExcerpts,
-			ChangedFiles:    files,
-			TrustedComments: trusted,
-		})
-		ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(promptText), "text/markdown; charset=utf-8")
-		if err != nil {
-			return PrepareReviewResult{}, fmt.Errorf("stage prompt.md: %w", err)
-		}
-		res.StagedInputs = append(res.StagedInputs, ref)
-		res.PromptInputName = "prompt.md"
-	}
-
 	res.Action = ActionReview
 	return res, nil
+}
+
+// StageReviewInputs rereads authoritative PR metadata, base-branch rules, and
+// trusted comments, renders the PR-independent prompt.md (omitting PR number,
+// URL, and pull ref), and stages it into factory-artifacts for an already-reserved
+// turn grant.
+func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageReviewInputsInput) (StageReviewInputsResult, error) {
+	if a.GitHubReader == nil {
+		return StageReviewInputsResult{}, errors.New("stage review inputs: GitHubReader not configured")
+	}
+	if a.Artifacts == nil {
+		return StageReviewInputsResult{}, errors.New("stage review inputs: Artifacts store not configured")
+	}
+	if strings.TrimSpace(in.Owner) == "" || strings.TrimSpace(in.Repo) == "" || in.PRNumber <= 0 || strings.TrimSpace(in.TurnID) == "" {
+		return StageReviewInputsResult{}, errors.New("stage review inputs: owner, repo, pr_number, and turn_id are required")
+	}
+
+	repoKey := in.Owner + "/" + in.Repo
+	pr, err := a.GitHubReader.GetPullRequest(ctx, in.Owner, in.Repo, in.PRNumber)
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("reread PR %s#%d: %w", repoKey, in.PRNumber, err)
+	}
+	if pr.Closed() || pr.Draft {
+		return StageReviewInputsResult{HeadSHA: pr.HeadSHA, Superseded: true}, nil
+	}
+	if expected := strings.TrimSpace(in.ExpectedHeadSHA); expected != "" && pr.HeadSHA != expected {
+		return StageReviewInputsResult{HeadSHA: pr.HeadSHA, Superseded: true}, nil
+	}
+
+	files, err := a.GitHubReader.ListPullRequestFiles(ctx, in.Owner, in.Repo, in.PRNumber)
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("list PR files: %w", err)
+	}
+	comments, err := a.GitHubReader.ListPullRequestComments(ctx, in.Owner, in.Repo, in.PRNumber)
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("list PR comments: %w", err)
+	}
+	cmp, err := a.GitHubReader.CompareCommits(ctx, in.Owner, in.Repo, pr.BaseRef, pr.HeadSHA)
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("compare base..head: %w", err)
+	}
+	mergeBase := cmp.MergeBase
+	if mergeBase == "" {
+		mergeBase = pr.BaseSHA
+	}
+
+	rulesMap, rulesExcerpts := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	rulesDigest := ComputeDigest(rulesMap)
+	trusted := filterTrustedComments(a.Policy, comments)
+
+	promptText := BuildReviewPrompt(PromptInput{
+		Repository:      repoKey,
+		BaseRef:         pr.BaseRef,
+		HeadSHA:         pr.HeadSHA,
+		MergeBase:       mergeBase,
+		Title:           pr.Title,
+		Body:            pr.Body,
+		RulesDigest:     rulesDigest,
+		RulesExcerpts:   rulesExcerpts,
+		ChangedFiles:    files,
+		TrustedComments: trusted,
+	})
+	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(promptText), "text/markdown; charset=utf-8")
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("stage prompt.md: %w", err)
+	}
+	return StageReviewInputsResult{
+		HeadSHA:         pr.HeadSHA,
+		StagedInputs:    []activities.InputRef{ref},
+		PromptInputName: "prompt.md",
+	}, nil
 }
 
 // VerifyAndPublishReview rereads authoritative GitHub head_sha (FACT-11 exact-head
@@ -815,4 +882,13 @@ func shortSHA(sha string) string {
 		return sha[:12]
 	}
 	return sha
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

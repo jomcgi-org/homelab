@@ -124,11 +124,16 @@ func (s *BrokerTokenSource) Token(ctx context.Context, repository string) (strin
 }
 
 // HTTPGitHubClient implements both GitHubReader and GitHubWriter using a
-// scoped TokenSource (factory-review-broker).
+// scoped TokenSource (factory-review-broker). When CommentProxyURL is set,
+// UpsertReviewComment routes PR conversation comment lookup, creation, and
+// updates through factory-review-broker's CommentProxy (/github/reviewer-comments)
+// so the comment write token never leaves the broker (HOME-294-1).
 type HTTPGitHubClient struct {
-	BaseURL    string
-	Tokens     TokenSource
-	HTTPClient *http.Client
+	BaseURL                string
+	Tokens                 TokenSource
+	CommentProxyURL        string
+	CommentProxyBearerFile string
+	HTTPClient             *http.Client
 }
 
 func (c *HTTPGitHubClient) baseURL() string {
@@ -602,7 +607,12 @@ func (c *HTTPGitHubClient) CreateCheckRun(ctx context.Context, owner, repo strin
 }
 
 // UpsertReviewComment posts or updates the review summary comment on a PR.
+// When CommentProxyURL is configured, it uses factory-review-broker's CommentProxy
+// (/github/reviewer-comments, HOME-294-1); otherwise it falls back to direct GitHub REST calls.
 func (c *HTTPGitHubClient) UpsertReviewComment(ctx context.Context, owner, repo string, prNumber int, req CommentWrite) (int64, error) {
+	if strings.TrimSpace(c.CommentProxyURL) != "" {
+		return c.upsertReviewCommentViaProxy(ctx, owner, repo, prNumber, req)
+	}
 	if req.Marker != "" {
 		comments, err := c.ListPullRequestComments(ctx, owner, repo, prNumber)
 		if err == nil {
@@ -625,6 +635,116 @@ func (c *HTTPGitHubClient) UpsertReviewComment(ctx context.Context, owner, repo 
 	}
 	p := fmt.Sprintf("/repos/%s/%s/issues/%d/comments", url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	if err := c.do(ctx, owner, repo, http.MethodPost, p, map[string]string{"body": req.Body}, &created); err != nil {
+		return 0, err
+	}
+	return created.ID, nil
+}
+
+func (c *HTTPGitHubClient) doCommentProxy(ctx context.Context, method, query string, reqBody any, respOut any) error {
+	endpoint := strings.TrimRight(strings.TrimSpace(c.CommentProxyURL), "/")
+	if endpoint == "" {
+		return errors.New("comment proxy URL not configured")
+	}
+	var bodyReader io.Reader
+	if reqBody != nil {
+		b, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		bodyReader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint+query, bodyReader)
+	if err != nil {
+		return err
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if strings.TrimSpace(c.CommentProxyBearerFile) != "" {
+		raw, err := os.ReadFile(c.CommentProxyBearerFile)
+		if err != nil {
+			return fmt.Errorf("read comment proxy bearer token: %w", err)
+		}
+		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("comment proxy %s: HTTP %d: %s", method, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if respOut != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, respOut); err != nil {
+			return fmt.Errorf("decode comment proxy %s response: %w", method, err)
+		}
+	}
+	return nil
+}
+
+func (c *HTTPGitHubClient) upsertReviewCommentViaProxy(ctx context.Context, owner, repo string, prNumber int, req CommentWrite) (int64, error) {
+	repoKey := owner + "/" + repo
+	if prefix := strings.TrimSpace(req.Marker); prefix != "" {
+		q := url.Values{
+			"repository": {repoKey},
+			"number":     {strconv.Itoa(prNumber)},
+			"prefix":     {prefix},
+		}
+		var found struct {
+			Comment *struct {
+				ID     int64  `json:"id"`
+				Author string `json:"author"`
+				Body   string `json:"body"`
+			} `json:"comment"`
+			Complete *bool `json:"complete"`
+		}
+		if err := c.doCommentProxy(ctx, http.MethodGet, "?"+q.Encode(), nil, &found); err != nil {
+			return 0, err
+		}
+		if found.Comment != nil && found.Comment.ID > 0 {
+			var updated struct {
+				ID int64 `json:"id"`
+			}
+			payload := struct {
+				Repository string `json:"repository"`
+				ID         int64  `json:"id"`
+				Body       string `json:"body"`
+			}{
+				Repository: repoKey,
+				ID:         found.Comment.ID,
+				Body:       req.Body,
+			}
+			if err := c.doCommentProxy(ctx, http.MethodPatch, "", payload, &updated); err != nil {
+				return 0, err
+			}
+			return updated.ID, nil
+		}
+		if found.Complete != nil && !*found.Complete {
+			return 0, fmt.Errorf("comment proxy lookup for %s#%d incomplete; refusing to create duplicate comment", repoKey, prNumber)
+		}
+	}
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	payload := struct {
+		Repository string `json:"repository"`
+		Number     int    `json:"number"`
+		Body       string `json:"body"`
+	}{
+		Repository: repoKey,
+		Number:     prNumber,
+		Body:       req.Body,
+	}
+	if err := c.doCommentProxy(ctx, http.MethodPost, "", payload, &created); err != nil {
 		return 0, err
 	}
 	return created.ID, nil

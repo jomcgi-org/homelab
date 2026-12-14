@@ -86,6 +86,7 @@ reviewerTemplate: reviewer-v2
 reviewerAtespace: factory-r-homelab
 reviewerPool: reviewer-v2
 reviewerModel: gpt-5.4
+reviewerCli: codex
 semgrepApiKeyFile: /var/run/secrets/semgrep/api-key
 semgrepCheckName: Semgrep
 semgrepAppId: 12345
@@ -118,5 +119,8 @@ requiredChecks:
 	}
 	if cfg.SemgrepAppID != 12345 || len(cfg.HumanApprovers) != 1 || len(cfg.RequiredChecks) != 1 {
 		t.Fatalf("review policy fields not parsed: %+v", cfg)
+	}
+	if cfg.ReviewerCLI != "codex" || cfg.ReviewerModel != "gpt-5.4" || cfg.ReviewerTemplate != "reviewer-v2" || cfg.ReviewerAtespace != "factory-r-homelab" || cfg.ReviewerPool != "reviewer-v2" {
+		t.Fatalf("reviewer runtime fields not parsed: %+v", cfg)
 	}
 }

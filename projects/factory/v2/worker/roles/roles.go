@@ -128,6 +128,7 @@ type Config struct {
 	ReviewerAtespace      string   `yaml:"reviewerAtespace"`
 	ReviewerPool          string   `yaml:"reviewerPool"`
 	ReviewerModel         string   `yaml:"reviewerModel"`
+	ReviewerCLI           string   `yaml:"reviewerCli"`
 	SemgrepAPIKeyFile     string   `yaml:"semgrepApiKeyFile"`
 	SemgrepCheckName      string   `yaml:"semgrepCheckName"`
 	SemgrepAppID          int64    `yaml:"semgrepAppId"`
