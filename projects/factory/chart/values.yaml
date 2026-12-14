@@ -2678,6 +2678,28 @@ v2:
     endpoint: dns:///api.ate-system.svc:443
     serverName: api.ate-system.svc
     tokenAudience: api.ate-system.svc
+  # Slice 2 review-apply settings. Shadow mode stays on by default so v2 runs
+  # alongside v1 without publishing GitHub checks or comments until cutover.
+  review:
+    shadowMode: true
+    checkName: "factory review"
+    atespace: "factory-r-homelab-review"
+    actorTemplate: "reviewer-v2-r5"
+    pool: "reviewer-v2"
+    cli: "codex"
+    model: ""
+    githubApiBaseUrl: "https://api.github.com"
+    modelChecks: false
+    modelVerifierImage: ""
+    modelVerifierPort: 8085
+    semgrepCheckName: "semgrep-cloud-platform/scan"
+    semgrepAppId: 0
+    authorApproved: true
+    humanApprovers: ["jomcgi"]
+    humanGatePaths: []
+    humanGateLabels: ["human", "needs-human", "hold"]
+    trustedCommenters: ["jomcgi"]
+    requiredChecks: ["pr-checks"]
   workers:
     authorRunner:
       enabled: true

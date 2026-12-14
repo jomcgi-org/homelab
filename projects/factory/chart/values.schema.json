@@ -2107,6 +2107,50 @@
             "tokenAudience": { "type": "string", "minLength": 1 }
           }
         },
+        "review": {
+          "description": "Factory v2 Slice 2 review-apply configuration (shadow mode by default).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "shadowMode": { "type": "boolean" },
+            "checkName": { "type": "string", "minLength": 1 },
+            "atespace": { "type": "string", "minLength": 1 },
+            "actorTemplate": { "type": "string", "minLength": 1 },
+            "pool": { "type": "string", "minLength": 1 },
+            "cli": { "enum": ["codex", "claude"] },
+            "model": { "type": "string" },
+            "githubApiBaseUrl": { "type": "string", "pattern": "^https?://" },
+            "modelChecks": { "type": "boolean" },
+            "modelVerifierImage": {
+              "type": "string",
+              "pattern": "^(|[^\\s@]+@sha256:[0-9a-f]{64})$"
+            },
+            "modelVerifierPort": { "$ref": "#/definitions/port" },
+            "semgrepCheckName": { "type": "string" },
+            "semgrepAppId": { "type": "integer", "minimum": 0 },
+            "authorApproved": { "type": "boolean" },
+            "humanApprovers": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "humanGatePaths": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "humanGateLabels": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "trustedCommenters": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "requiredChecks": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "workers": {
           "type": "object",
           "additionalProperties": false,

@@ -1,5 +1,5 @@
 {{- /* invariant: HOME-294-1 */ -}}
-{{- if and .Values.broker.enabled .Values.reviewer.enabled }}
+{{- if and .Values.broker.enabled (or .Values.reviewer.enabled .Values.v2.enabled) }}
 {{- $b := .Values.broker }}
 {{- $ns := "factory-review-broker" }}
 {{- $name := "factory-review-broker" }}
@@ -18,7 +18,10 @@
 {{- $_ := set $config.githubReview "commentContentsWrite" true }}
 {{- end }}
 {{- $_ := set $config "reviewBindings" $reviewBindings }}
-{{- $reviewSubjects := list (include "factory.reviewerSubject" .) }}
+{{- $reviewSubjects := list }}
+{{- if .Values.reviewer.enabled }}
+{{- $reviewSubjects = append $reviewSubjects (include "factory.reviewerSubject" .) }}
+{{- end }}
 {{- if .Values.v2.enabled }}
 {{- $reviewSubjects = append $reviewSubjects (printf "system:serviceaccount:%s:review-apply" $b.namespace) | uniq }}
 {{- end }}
@@ -192,9 +195,11 @@ spec:
       {{- include "factory.reviewBrokerSelector" . | nindent 6 }}
   ingress:
     - fromEndpoints:
+        {{- if .Values.reviewer.enabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
             {{- include "factory.reviewerSelector" . | nindent 12 }}
+        {{- end }}
         {{- if .Values.v2.enabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}

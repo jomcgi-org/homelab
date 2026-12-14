@@ -398,6 +398,14 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
         else:
             assert "broker-token" not in vols
 
+        if role == "review-apply":
+            (rb_src,) = vols["review-broker-token"]["projected"]["sources"]
+            assert rb_src["serviceAccountToken"]["audience"] == "factory-review-broker"
+            assert rb_src["serviceAccountToken"]["expirationSeconds"] == 3600
+            assert rb_src["serviceAccountToken"]["path"] == "token"
+        else:
+            assert "review-broker-token" not in vols
+
         cm = _one(docs, "ConfigMap", f"{role}-config")
         raw_cfg = cm["data"]["config.yaml"]
         cfg = yaml.safe_load(raw_cfg)
@@ -643,3 +651,310 @@ def test_v2_digest_pinning() -> None:
     for role in _V2_ROLES:
         w = _one(docs, "Deployment", role)["spec"]["template"]["spec"]
         assert w["containers"][0]["image"].endswith(f"@{d_worker}")
+
+
+def test_v2_github_receiver_temporal_bridge() -> None:
+    base = (
+        "githubReceiver.enabled=true",
+        "githubReceiver.webhookItem=example",
+        "githubReceiver.repositoryIds[0]=123",
+    )
+
+    off_docs = _render("v2.enabled=false", *base)
+    assert not any(
+        d["kind"] == "ServiceAccount"
+        and d["metadata"]["name"] == "factory-github-receiver"
+        for d in off_docs
+    )
+    off_pod = _one(off_docs, "Deployment", "factory-github-receiver")["spec"][
+        "template"
+    ]["spec"]
+    assert "serviceAccountName" not in off_pod
+    assert off_pod["automountServiceAccountToken"] is False
+    off_envs = {e["name"] for e in off_pod["containers"][0]["env"]}
+    assert not any(n.startswith("TEMPORAL_") for n in off_envs)
+    assert {v["name"] for v in off_pod["volumes"]} == {"webhook"}
+    assert [m["mountPath"] for m in off_pod["containers"][0]["volumeMounts"]] == [
+        "/etc/factory-github-webhook"
+    ]
+    off_cnp = _one(off_docs, "CiliumNetworkPolicy", "factory-github-receiver")
+    assert len(off_cnp["spec"]["egress"]) == 1
+
+    on_docs = _render("v2.enabled=true", *base)
+    sa = _one(on_docs, "ServiceAccount", "factory-github-receiver")
+    assert sa["metadata"]["namespace"] == "factory"
+    assert sa["automountServiceAccountToken"] is False
+
+    on_deploy = _one(on_docs, "Deployment", "factory-github-receiver")
+    assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(on_deploy)
+    on_pod = on_deploy["spec"]["template"]["spec"]
+    assert on_pod["serviceAccountName"] == "factory-github-receiver"
+    assert on_pod["automountServiceAccountToken"] is False
+
+    vols = {v["name"]: v for v in on_pod["volumes"]}
+    (pi_src,) = vols["podidentity"]["projected"]["sources"]
+    assert (
+        pi_src["podCertificate"]["signerName"] == "podidentity.podcert.ate.dev/identity"
+    )
+    assert pi_src["podCertificate"]["keyType"] == "ECDSAP384"
+    assert pi_src["podCertificate"]["credentialBundlePath"] == "credential-bundle.pem"
+    (sd_src,) = vols["servicedns"]["projected"]["sources"]
+    assert (
+        sd_src["clusterTrustBundle"]["signerName"]
+        == "servicedns.podcert.ate.dev/identity"
+    )
+    assert sd_src["clusterTrustBundle"]["path"] == "trust-bundle.pem"
+
+    mounts = {
+        m["name"]: m["mountPath"] for m in on_pod["containers"][0]["volumeMounts"]
+    }
+    assert mounts["podidentity"] == "/run/podidentity.podcert.ate.dev"
+    assert mounts["servicedns"] == "/run/servicedns.podcert.ate.dev"
+
+    envs = {e["name"]: e.get("value") for e in on_pod["containers"][0]["env"]}
+    assert envs["TEMPORAL_ADDRESS"] == "temporal-server.factory.svc:7233"
+    assert envs["TEMPORAL_NAMESPACE"] == "factory"
+    assert envs["TEMPORAL_SERVER_NAME"] == "temporal-server.factory.svc"
+    assert (
+        envs["TEMPORAL_TLS_CERT"]
+        == "/run/podidentity.podcert.ate.dev/credential-bundle.pem"
+    )
+    assert envs["TEMPORAL_TLS_CA"] == "/run/servicedns.podcert.ate.dev/trust-bundle.pem"
+    assert envs["TEMPORAL_REVIEW_TASK_QUEUE"] == "reviewer-runner"
+
+    on_cnp = _one(on_docs, "CiliumNetworkPolicy", "factory-github-receiver")
+    temporal_egress = [
+        r
+        for r in on_cnp["spec"]["egress"]
+        if any(
+            ep.get("matchLabels", {}).get("app.kubernetes.io/name") == "temporal-server"
+            for ep in r.get("toEndpoints", [])
+        )
+    ]
+    assert temporal_egress == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "temporal-server",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "7233", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_v2_review_apply_shadow_config_and_egress() -> None:
+    docs = _render("v2.enabled=true")
+    cm = _one(docs, "ConfigMap", "review-apply-config")
+    raw_cfg = cm["data"]["config.yaml"]
+    assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
+    cfg = yaml.safe_load(raw_cfg)
+
+    assert (
+        cfg["reviewBrokerUrl"]
+        == "http://factory-review-broker.factory-review-broker.svc:8081"
+    )
+    assert cfg["reviewBrokerTokenFile"] == "/var/run/review-broker/token"
+    assert cfg["brokerUrl"] == "http://factory-broker.factory.svc:8081"
+    assert cfg["brokerTokenFile"] == "/var/run/broker/token"
+    assert cfg["githubApiBaseUrl"] == "https://api.github.com"
+    assert cfg["reviewShadowMode"] is True
+    assert cfg["reviewCheckName"] == "factory review"
+    assert cfg["reviewerTemplate"] == "reviewer-v2-r5"
+    assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
+    assert cfg["reviewerPool"] == "reviewer-v2"
+    assert cfg["reviewerModel"] == ""
+    assert cfg["reviewerCli"] == "codex"
+    assert cfg["semgrepCheckName"] == "semgrep-cloud-platform/scan"
+    assert cfg["semgrepAppId"] == 0
+    assert cfg["authorApproved"] is True
+    assert cfg["humanApprovers"] == ["jomcgi"]
+    assert cfg["humanGatePaths"] == []
+    assert cfg["humanGateLabels"] == ["human", "needs-human", "hold"]
+    assert cfg["trustedCommenters"] == ["jomcgi"]
+    assert cfg["requiredChecks"] == ["pr-checks"]
+    assert "modelVerifierUrl" not in cfg
+
+    deploy = _one(docs, "Deployment", "review-apply")
+    pod = deploy["spec"]["template"]["spec"]
+    assert [c["name"] for c in pod["containers"]] == ["worker"]
+    mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts["review-broker-token"] == {
+        "name": "review-broker-token",
+        "mountPath": "/var/run/review-broker",
+        "readOnly": True,
+    }
+    vols = {v["name"]: v for v in pod["volumes"]}
+    assert "model-work" not in vols
+    assert vols["review-broker-token"] == {
+        "name": "review-broker-token",
+        "projected": {
+            "sources": [
+                {
+                    "serviceAccountToken": {
+                        "audience": "factory-review-broker",
+                        "expirationSeconds": 3600,
+                        "path": "token",
+                    }
+                }
+            ]
+        },
+    }
+
+    cnp = _one(docs, "CiliumNetworkPolicy", "review-apply")
+    fqdn_rules = [r for r in cnp["spec"]["egress"] if "toFQDNs" in r]
+    assert fqdn_rules == [
+        {
+            "toFQDNs": [{"matchName": "api.github.com"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+
+    semgrep_docs = _render("v2.enabled=true", "v2.review.semgrepAppId=12345")
+    semgrep_cfg = yaml.safe_load(
+        _one(semgrep_docs, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    )
+    assert semgrep_cfg["semgrepAppId"] == 12345
+    semgrep_cnp = _one(semgrep_docs, "CiliumNetworkPolicy", "review-apply")
+    semgrep_fqdn_rules = [r for r in semgrep_cnp["spec"]["egress"] if "toFQDNs" in r]
+    assert semgrep_fqdn_rules == [
+        {
+            "toFQDNs": [
+                {"matchName": "api.github.com"},
+                {"matchName": "semgrep.dev"},
+            ],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_v2_review_apply_model_verifier_sidecar() -> None:
+    digest = "sha256:" + "a" * 64
+    image = f"ghcr.io/jomcgi/homelab/projects/factory/harness/model@{digest}"
+    docs = _render(
+        "v2.enabled=true",
+        "v2.review.modelChecks=true",
+        f"v2.review.modelVerifierImage={image}",
+    )
+
+    cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    )
+    assert cfg["modelVerifierUrl"] == "http://127.0.0.1:8085"
+
+    pod = _one(docs, "Deployment", "review-apply")["spec"]["template"]["spec"]
+    containers = {c["name"]: c for c in pod["containers"]}
+    assert set(containers) == {"worker", "model-verifier"}
+    mv = containers["model-verifier"]
+    assert mv["image"] == image
+    assert mv["command"] == ["/usr/local/bin/model-server"]
+    assert mv["args"] == ["8085"]
+    assert mv["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    assert mv["volumeMounts"] == [{"name": "model-work", "mountPath": "/tmp"}]
+    vols = {v["name"]: v for v in pod["volumes"]}
+    assert vols["model-work"] == {
+        "name": "model-work",
+        "emptyDir": {"sizeLimit": "64Mi"},
+    }
+
+    # Falls back to reviewer.modelVerifierImage when v2.review.modelVerifierImage is empty.
+    fallback_docs = _render(
+        "v2.enabled=true",
+        "v2.review.modelChecks=true",
+        "v2.review.modelVerifierImage=",
+        f"reviewer.modelVerifierImage={image}",
+    )
+    fallback_pod = _one(fallback_docs, "Deployment", "review-apply")["spec"][
+        "template"
+    ]["spec"]
+    fallback_mv = {c["name"]: c for c in fallback_pod["containers"]}["model-verifier"]
+    assert fallback_mv["image"] == image
+
+    # Fails closed when modelChecks is true and no verifier image is configured.
+    res = subprocess.run(
+        [
+            _HELM,
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "kagent",
+            "-f",
+            str(_DEPLOY),
+            "--set",
+            "v2.enabled=true",
+            "--set",
+            "v2.review.modelChecks=true",
+            "--set",
+            "v2.review.modelVerifierImage=",
+            "--set",
+            "reviewer.modelVerifierImage=",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert "v2.review.modelChecks requires" in res.stderr
+
+
+def test_v2_review_broker_survives_v1_reviewer_disabled() -> None:
+    common_off = (
+        "reviewer.enabled=false",
+        "planner.enabled=false",
+        "factoryRun.enabled=false",
+    )
+
+    on_docs = _render("v2.enabled=true", *common_off)
+    assert _one(on_docs, "Namespace", "factory-review-broker")
+    assert _one(on_docs, "Deployment", "factory-review-broker")
+    rb_cfg = yaml.safe_load(
+        _one(on_docs, "ConfigMap", "factory-review-broker")["data"]["config.yaml"]
+    )
+    assert rb_cfg["tokenReview"]["audience"] == "factory-review-broker"
+    assert rb_cfg["tokenReview"]["reviewerSubjects"] == [
+        "system:serviceaccount:factory:review-apply"
+    ]
+
+    rb_cnp = _one(on_docs, "CiliumNetworkPolicy", "factory-review-broker")
+    assert rb_cnp["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-v2-worker",
+                        "factory.jomcgi.dev/v2-role": "review-apply",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}],
+        }
+    ]
+
+    tr_crb = _one(on_docs, "ClusterRoleBinding", "factory-broker-tokenreview")
+    assert {
+        "kind": "ServiceAccount",
+        "name": "factory-review-broker",
+        "namespace": "factory-review-broker",
+    } in tr_crb["subjects"]
+
+    ra_cnp = _one(on_docs, "CiliumNetworkPolicy", "review-apply")
+    assert any(
+        ep.get("matchLabels", {}).get("k8s:io.kubernetes.pod.namespace")
+        == "factory-review-broker"
+        for r in ra_cnp["spec"]["egress"]
+        for ep in r.get("toEndpoints", [])
+    )
+
+    off_docs = _render("v2.enabled=false", *common_off)
+    assert not any(d["metadata"]["name"] == "factory-review-broker" for d in off_docs)
+    off_tr_crb = _one(off_docs, "ClusterRoleBinding", "factory-broker-tokenreview")
+    assert all(s["name"] != "factory-review-broker" for s in off_tr_crb["subjects"])

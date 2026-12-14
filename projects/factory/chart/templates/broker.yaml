@@ -282,7 +282,7 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name }}
     namespace: {{ $ns }}
-{{- if .Values.reviewer.enabled }}
+{{- if or .Values.reviewer.enabled .Values.v2.enabled }}
   - kind: ServiceAccount
     name: factory-review-broker
     namespace: factory-review-broker

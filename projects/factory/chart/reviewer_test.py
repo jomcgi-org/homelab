@@ -259,9 +259,14 @@ def test_off_is_absent_and_renders_as_without_the_reviewer_templates() -> None:
     )
     rendered = _helm(enable=False)
     docs = [d for d in yaml.safe_load_all(rendered) if d]
-    assert not any(
-        "review" in d["metadata"]["name"] for d in docs if d["kind"] == "Namespace"
-    )
+    review_namespaces = {
+        d["metadata"]["name"]
+        for d in docs
+        if d["kind"] == "Namespace" and "review" in d["metadata"]["name"]
+    }
+    # Deploy values enable Factory v2, which keeps factory-review-broker alive
+    # for review-apply even when v1 reviewer.enabled is false.
+    assert review_namespaces == {"factory-review-broker"}
     assert not any(d["metadata"]["name"] == "factory-reviewer" for d in docs)
     broker = _config(docs, "factory-broker")
     assert "githubReview" not in broker
