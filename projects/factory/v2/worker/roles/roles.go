@@ -113,6 +113,30 @@ type Config struct {
 	CensusInterval time.Duration        `yaml:"censusInterval"`
 	CensusMaxAge   time.Duration        `yaml:"censusMaxAge"`
 	CensusTargets  []CensusTargetConfig `yaml:"censusTargets"`
+
+	// Optional Slice 2 review-apply and reviewer-runner configuration.
+	// All service endpoints must be supplied explicitly (no hardcoded cluster DNS).
+	ReviewBrokerURL       string   `yaml:"reviewBrokerUrl"`
+	ReviewBrokerTokenFile string   `yaml:"reviewBrokerTokenFile"`
+	BrokerURL             string   `yaml:"brokerUrl"`
+	BrokerTokenFile       string   `yaml:"brokerTokenFile"`
+	GitHubAPIBaseURL      string   `yaml:"githubApiBaseUrl"`
+	ModelVerifierURL      string   `yaml:"modelVerifierUrl"`
+	ReviewShadowMode      bool     `yaml:"reviewShadowMode"`
+	ReviewCheckName       string   `yaml:"reviewCheckName"`
+	ReviewerTemplate      string   `yaml:"reviewerTemplate"`
+	ReviewerAtespace      string   `yaml:"reviewerAtespace"`
+	ReviewerPool          string   `yaml:"reviewerPool"`
+	ReviewerModel         string   `yaml:"reviewerModel"`
+	SemgrepAPIKeyFile     string   `yaml:"semgrepApiKeyFile"`
+	SemgrepCheckName      string   `yaml:"semgrepCheckName"`
+	SemgrepAppID          int64    `yaml:"semgrepAppId"`
+	HumanApprovers        []string `yaml:"humanApprovers"`
+	HumanGatePaths        []string `yaml:"humanGatePaths"`
+	HumanGateLabels       []string `yaml:"humanGateLabels"`
+	TrustedCommenters     []string `yaml:"trustedCommenters"`
+	RequiredChecks        []string `yaml:"requiredChecks"`
+	AuthorApproved        bool     `yaml:"authorApproved"`
 }
 
 // LoadConfig reads an optional YAML file and applies defaults for role-derived fields.

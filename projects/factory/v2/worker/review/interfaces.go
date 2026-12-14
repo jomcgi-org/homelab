@@ -1,0 +1,54 @@
+package review
+
+import (
+	"context"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+)
+
+// TokenSource mints short-lived GitHub installation tokens for a repository
+// (owner/repo) via factory-review-broker (HOME-294-1).
+type TokenSource interface {
+	Token(ctx context.Context, repository string) (string, error)
+}
+
+// GitHubReader performs strictly read-only GitHub queries used in both shadow
+// and active publisher modes.
+type GitHubReader interface {
+	GetPullRequest(ctx context.Context, owner, repo string, prNumber int) (*PullRequest, error)
+	ListPullRequestFiles(ctx context.Context, owner, repo string, prNumber int) ([]PullRequestFile, error)
+	ListPullRequestComments(ctx context.Context, owner, repo string, prNumber int) ([]Comment, error)
+	ListPullRequestReviews(ctx context.Context, owner, repo string, prNumber int) ([]PullRequestReview, error)
+	ListPullRequestCommits(ctx context.Context, owner, repo string, prNumber int, headSHA string) ([]Commit, error)
+	ListCheckRuns(ctx context.Context, owner, repo, headSHA string) ([]CheckRun, error)
+	CompareCommits(ctx context.Context, owner, repo, base, head string) (*CommitComparison, error)
+	GetCommitTree(ctx context.Context, owner, repo, sha string) (string, error)
+	GetFileContent(ctx context.Context, owner, repo, filePath, ref string) ([]byte, error)
+	ListHeadRefActivity(ctx context.Context, owner, repo, headRef string) ([]RefActivity, error)
+	ListOpenPRsForHead(ctx context.Context, owner, repo, headSHA string) ([]int, error)
+}
+
+// GitHubWriter performs authoritative GitHub check-run and review-comment writes.
+// In shadow mode (ShadowMode == true), ReviewApplyActivities guarantees zero calls
+// to any method on GitHubWriter.
+type GitHubWriter interface {
+	CreateCheckRun(ctx context.Context, owner, repo string, req CheckRunWrite) (*CheckRun, error)
+	UpsertReviewComment(ctx context.Context, owner, repo string, prNumber int, req CommentWrite) (int64, error)
+}
+
+// ArtifactsStore accesses factory-artifacts internal storage endpoints for
+// turn input staging, committed blob reading, candidate_review_v1 caching,
+// and shadow-diff persistence.
+type ArtifactsStore interface {
+	PutInput(ctx context.Context, turnID, name string, data []byte, contentType string) (activities.InputRef, error)
+	GetBlob(ctx context.Context, turnID, name string) ([]byte, error)
+	FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error)
+	SaveCandidate(ctx context.Context, cand CandidateReview) error
+	RecordShadowDiff(ctx context.Context, rec ShadowDiffRecord) (string, error)
+}
+
+// ModelVerifier calls the loopback model-verifier sidecar to corroborate
+// TLA+ / Everystate model-check runs independently of the sandboxed agent.
+type ModelVerifier interface {
+	Verify(ctx context.Context, req ModelVerifyRequest) (*ModelVerifyReceipt, error)
+}

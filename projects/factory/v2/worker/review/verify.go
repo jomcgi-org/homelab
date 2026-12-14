@@ -1,0 +1,503 @@
+// invariant: FACT-10
+package review
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	maxModelVerifyResponseBytes = 64 * 1024
+	defaultModelVerifyTimeout   = 2 * time.Minute
+)
+
+// VerifiedTurnBundle holds the cryptographically and scope-verified artifacts
+// from a committed review turn (FACT-10).
+type VerifiedTurnBundle struct {
+	Manifest TurnManifest
+	Result   TurnResult
+	Coverage CoverageReport
+	Report   ReviewReport
+}
+
+// VerifyTurnBundle implements FACT-10 fail-closed verification of a committed
+// review turn bundle:
+//  1. Fetches manifest.json and verifies its SHA-256 matches expectedManifestSHA256.
+//  2. Confirms turn_id matches, exit_code == 0, and !timed_out.
+//  3. Fetches and verifies SHA-256 + exact byte size of every artifact listed in manifest.json,
+//     requiring both result.json and coverage.json.
+//  4. Verifies coverage.json has status == "complete", zero skipped_files, zero degraded_reasons,
+//     and covers every expected target file (ignoring any child-reported closure_eligible: true).
+//  5. Parses the structured ReviewReport JSON from result.json, stripping any agent-supplied
+//     service-only Kind overrides.
+func VerifyTurnBundle(
+	ctx context.Context,
+	store ArtifactsStore,
+	turnID string,
+	expectedManifestSHA256 string,
+	expectedTargetFiles []string,
+) (*VerifiedTurnBundle, error) {
+	if store == nil {
+		return nil, errors.New("verify turn bundle: artifacts store not configured")
+	}
+	if strings.TrimSpace(turnID) == "" {
+		return nil, errors.New("verify turn bundle: turn_id is required")
+	}
+
+	manifestRaw, err := store.GetBlob(ctx, turnID, "manifest.json")
+	if err != nil {
+		return nil, fmt.Errorf("fetch manifest.json: %w", err)
+	}
+	actualManifestSHA := sha256Hex(manifestRaw)
+	if want := strings.TrimSpace(expectedManifestSHA256); want != "" && !strings.EqualFold(actualManifestSHA, want) {
+		return nil, fmt.Errorf("manifest.json sha256 mismatch: got %s, want %s", actualManifestSHA, want)
+	}
+
+	var manifest TurnManifest
+	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+		return nil, fmt.Errorf("parse manifest.json: %w", err)
+	}
+	if manifest.TurnID != turnID {
+		return nil, fmt.Errorf("manifest turn_id %q does not match expected %q", manifest.TurnID, turnID)
+	}
+	if manifest.TimedOut {
+		return nil, errors.New("review turn timed out before clean completion")
+	}
+	if manifest.ExitCode != 0 {
+		return nil, fmt.Errorf("review turn exited with non-zero code %d", manifest.ExitCode)
+	}
+	if len(manifest.Artifacts) == 0 {
+		return nil, errors.New("manifest lists no artifacts")
+	}
+
+	blobs := make(map[string][]byte, len(manifest.Artifacts))
+	seen := make(map[string]bool, len(manifest.Artifacts))
+	for _, entry := range manifest.Artifacts {
+		name := strings.TrimSpace(entry.Name)
+		if name == "" {
+			return nil, errors.New("manifest contains artifact with empty name")
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("manifest lists duplicate artifact %q", name)
+		}
+		seen[name] = true
+		if strings.TrimSpace(entry.SHA256) == "" {
+			return nil, fmt.Errorf("manifest artifact %q is missing sha256", name)
+		}
+		data, err := store.GetBlob(ctx, turnID, name)
+		if err != nil {
+			return nil, fmt.Errorf("fetch artifact %q: %w", name, err)
+		}
+		if entry.Size >= 0 && int64(len(data)) != entry.Size {
+			return nil, fmt.Errorf("artifact %q size mismatch: got %d, want %d", name, len(data), entry.Size)
+		}
+		gotSHA := sha256Hex(data)
+		if !strings.EqualFold(gotSHA, strings.TrimSpace(entry.SHA256)) {
+			return nil, fmt.Errorf("artifact %q sha256 mismatch: got %s, want %s", name, gotSHA, entry.SHA256)
+		}
+		blobs[name] = data
+	}
+
+	covRaw, ok := blobs["coverage.json"]
+	if !ok {
+		return nil, errors.New("manifest is missing required coverage.json")
+	}
+	resRaw, ok := blobs["result.json"]
+	if !ok {
+		return nil, errors.New("manifest is missing required result.json")
+	}
+
+	var coverage CoverageReport
+	if err := json.Unmarshal(covRaw, &coverage); err != nil {
+		return nil, fmt.Errorf("parse coverage.json: %w", err)
+	}
+	if err := ValidateCoverage(coverage, expectedTargetFiles); err != nil {
+		return nil, err
+	}
+
+	var turnRes TurnResult
+	if err := json.Unmarshal(resRaw, &turnRes); err != nil {
+		return nil, fmt.Errorf("parse result.json: %w", err)
+	}
+	if turnRes.TurnID != "" && turnRes.TurnID != turnID {
+		return nil, fmt.Errorf("result.json turn_id %q does not match expected %q", turnRes.TurnID, turnID)
+	}
+	if turnRes.ExitCode != 0 || turnRes.TimedOut {
+		return nil, fmt.Errorf("result.json indicates failed turn (exit=%d timed_out=%v)", turnRes.ExitCode, turnRes.TimedOut)
+	}
+
+	report, err := ParseReviewReport(turnRes.FinalText)
+	if err != nil {
+		return nil, fmt.Errorf("parse review report from result.json: %w", err)
+	}
+
+	return &VerifiedTurnBundle{
+		Manifest: manifest,
+		Result:   turnRes,
+		Coverage: coverage,
+		Report:   report,
+	}, nil
+}
+
+// ValidateCoverage enforces FACT-10 scope completeness. Child-reported
+// closure_eligible: true carries zero authority and is ignored.
+func ValidateCoverage(cov CoverageReport, expectedTargetFiles []string) error {
+	if strings.ToLower(strings.TrimSpace(cov.Status)) != "complete" {
+		return fmt.Errorf("coverage status is %q, require complete", cov.Status)
+	}
+	if len(cov.SkippedFiles) > 0 {
+		return fmt.Errorf("coverage skipped %d file(s): %s", len(cov.SkippedFiles), strings.Join(cov.SkippedFiles, ", "))
+	}
+	if len(cov.DegradedReasons) > 0 {
+		return fmt.Errorf("coverage degraded: %s", strings.Join(cov.DegradedReasons, "; "))
+	}
+	inspected := make(map[string]bool, len(cov.InspectedFiles))
+	for _, f := range cov.InspectedFiles {
+		if c := cleanRepoPath(f); c != "" {
+			inspected[c] = true
+		}
+	}
+	for _, target := range expectedTargetFiles {
+		c := cleanRepoPath(target)
+		if c == "" {
+			continue
+		}
+		if !inspected[c] {
+			return fmt.Errorf("coverage missing expected target file %q", c)
+		}
+	}
+	for _, target := range cov.TargetFiles {
+		c := cleanRepoPath(target)
+		if c == "" {
+			continue
+		}
+		if !inspected[c] {
+			return fmt.Errorf("coverage target file %q was not inspected", c)
+		}
+	}
+	return nil
+}
+
+var fencedJSONRe = regexp.MustCompile("(?s)```(?:json)?\\s*(\\{.*?\\})\\s*```")
+
+// ParseReviewReport extracts and validates the reviewer agent's JSON findings
+// report from raw final text (either raw JSON or fenced markdown block).
+// Agent-supplied service-only fields (Kind) are cleared so an agent cannot forge
+// service holds or bypass findings policy.
+func ParseReviewReport(text string) (ReviewReport, error) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ReviewReport{}, errors.New("empty review output")
+	}
+	candidate := trimmed
+	if !strings.HasPrefix(candidate, "{") {
+		matches := fencedJSONRe.FindAllStringSubmatch(trimmed, -1)
+		if len(matches) > 0 {
+			candidate = matches[len(matches)-1][1]
+		}
+	}
+	var report ReviewReport
+	if err := json.Unmarshal([]byte(candidate), &report); err != nil {
+		return ReviewReport{}, fmt.Errorf("decode review JSON: %w", err)
+	}
+	for i := range report.Findings {
+		f := &report.Findings[i]
+		f.ID = strings.TrimSpace(f.ID)
+		f.Severity = strings.ToLower(strings.TrimSpace(f.Severity))
+		if f.ID == "" {
+			return ReviewReport{}, fmt.Errorf("finding[%d] missing id", i)
+		}
+		switch f.Severity {
+		case SeverityCritical, SeverityHigh, SeverityMedium, SeverityLow:
+		default:
+			return ReviewReport{}, fmt.Errorf("finding %q has invalid severity %q", f.ID, f.Severity)
+		}
+		// Agents cannot declare service-owned Kind values.
+		f.Kind = KindDefect
+		f.Verdict = ""
+		f.Advisory = false
+	}
+	return report, nil
+}
+
+// --- Loopback model-verifier Sidecar Client ---------------------------------
+
+// HTTPModelVerifier calls the loopback model-verifier sidecar endpoint.
+type HTTPModelVerifier struct {
+	Endpoint   string
+	HTTPClient *http.Client
+}
+
+// Verify posts req to the model-verifier sidecar, retrying HTTP 503 busy replies
+// briefly until ctx expires, and enforces strict receipt matching (head, mode,
+// config, input, violation-trace consistency).
+func (v *HTTPModelVerifier) Verify(ctx context.Context, req ModelVerifyRequest) (*ModelVerifyReceipt, error) {
+	endpoint := strings.TrimSpace(v.Endpoint)
+	if endpoint == "" {
+		return nil, errors.New("model-verifier endpoint not configured")
+	}
+	if strings.TrimSpace(req.Head) == "" || strings.TrimSpace(req.Mode) == "" || strings.TrimSpace(req.Config) == "" {
+		return nil, errors.New("model-verifier request requires head, mode, and config")
+	}
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	hc := v.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: defaultModelVerifyTimeout}
+	}
+
+	for attempt := 0; attempt < 5; attempt++ {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := hc.Do(httpReq)
+		if err != nil {
+			return nil, fmt.Errorf("model-verifier unavailable: %w", err)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxModelVerifyResponseBytes+1))
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+				continue
+			}
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("read model-verifier response: %w", readErr)
+		}
+		if len(raw) > maxModelVerifyResponseBytes {
+			return nil, errors.New("model-verifier receipt exceeds 64 KiB limit")
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("model-verifier HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var receipt ModelVerifyReceipt
+		if err := json.Unmarshal(raw, &receipt); err != nil {
+			return nil, fmt.Errorf("decode model-verifier receipt: %w", err)
+		}
+		if err := ValidateModelReceipt(req, receipt); err != nil {
+			return nil, err
+		}
+		return &receipt, nil
+	}
+	return nil, errors.New("model-verifier remained busy after retries")
+}
+
+// ValidateModelReceipt checks that a sidecar receipt matches the requested run
+// and satisfies violation/trace consistency.
+func ValidateModelReceipt(req ModelVerifyRequest, receipt ModelVerifyReceipt) error {
+	if receipt.Head != req.Head || receipt.Mode != req.Mode || receipt.Config != req.Config || receipt.Input != req.Input {
+		return errors.New("model-verifier receipt does not match requested run")
+	}
+	if (receipt.Status == "violation") != (strings.TrimSpace(receipt.Trace) != "") {
+		return errors.New("model-verifier receipt violation/trace mismatch")
+	}
+	switch receipt.Status {
+	case "ok", "pass", "passed", "violation":
+		return nil
+	default:
+		return fmt.Errorf("model-verifier receipt has non-passing status %q", receipt.Status)
+	}
+}
+
+// --- Authoritative Verdict Computation --------------------------------------
+
+// VerdictInput collects all independently verified inputs for ComputeVerdict.
+type VerdictInput struct {
+	Findings              []Finding
+	Gate                  GateEvalResult
+	Semgrep               SemgrepStatus
+	ModelVerifierFailed   bool
+	ModelVerifierReason   string
+	ModelViolations       []ModelVerifyReceipt
+	RequiredChecksGreen   bool
+	PendingRequiredChecks []string
+	MergeGroupActive      bool
+	MergeGroupHeadMatch   bool
+	AuthorApproved        bool
+	AuthorApprovedReason  string
+}
+
+// VerdictResult is the authoritative review verdict computed by review-apply.
+type VerdictResult struct {
+	Verdict          string
+	Conclusion       string
+	BlockingFindings []Finding
+	HumanGatePending bool
+	Summary          string
+	Title            string
+}
+
+// ComputeVerdict combines code-review findings, Semgrep evidence (HOME-121-1),
+// model-verifier receipts, FACT-11 human gates & Joe exact-head approval,
+// required CI checks, and merge-group state into the final authoritative verdict.
+func ComputeVerdict(in VerdictInput) VerdictResult {
+	if in.AuthorApproved && !in.Gate.ReviewRequired && !in.Semgrep.Configured {
+		return VerdictResult{
+			Verdict:    VerdictAuthorApproved,
+			Conclusion: ConclusionSuccess,
+			Title:      AuthorApprovedNote,
+			Summary:    in.AuthorApprovedReason,
+		}
+	}
+
+	var blocking []Finding
+	var codeBlocking int
+	for _, f := range in.Findings {
+		if f.IsBlocking() {
+			blocking = append(blocking, f)
+			codeBlocking++
+		}
+	}
+
+	if in.Semgrep.Configured && !in.Semgrep.Verified {
+		blocking = append(blocking, Finding{
+			ID:       SemgrepFindingID,
+			Severity: SeverityMedium,
+			Kind:     KindHold,
+			Title:    "Semgrep evidence unverified",
+			Detail:   in.Semgrep.UnavailableReason,
+		})
+	}
+
+	if in.ModelVerifierFailed {
+		blocking = append(blocking, Finding{
+			ID:       ModelFindingPrefix + "verifier-failed",
+			Severity: SeverityHigh,
+			Kind:     KindHold,
+			Title:    "Independent model verification incomplete",
+			Detail:   in.ModelVerifierReason,
+		})
+	}
+	for _, mv := range in.ModelViolations {
+		blocking = append(blocking, Finding{
+			ID:       ModelFindingPrefix + mv.Config + ":" + mv.Invariant,
+			Severity: SeverityHigh,
+			Kind:     KindDefect,
+			Title:    fmt.Sprintf("Model invariant %s violated (%s)", mv.Invariant, mv.Config),
+			Detail:   mv.Trace,
+		})
+		codeBlocking++
+	}
+
+	if in.MergeGroupActive && !in.MergeGroupHeadMatch {
+		blocking = append(blocking, Finding{
+			ID:       "merge-group:head-mismatch",
+			Severity: SeverityHigh,
+			Kind:     KindHold,
+			Title:    "Merge-group head does not match reviewed commit",
+			Detail:   "The merge group is validating a different head commit.",
+		})
+	}
+
+	humanGatePending := in.Gate.Needed && !in.Gate.Cleared
+	if humanGatePending {
+		blocking = append(blocking, Finding{
+			ID:       HumanGateFindingID,
+			Severity: SeverityHigh,
+			Kind:     KindHold,
+			Title:    "Needs an approving review on this exact head",
+			Detail:   strings.Join(in.Gate.HoldReasons, "; "),
+		})
+	}
+
+	// Sort blocking findings deterministically by severity then ID.
+	slices.SortFunc(blocking, func(a, b Finding) int {
+		if sa, sb := severityRank(a.Severity), severityRank(b.Severity); sa != sb {
+			return sa - sb
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+
+	switch {
+	case codeBlocking > 0 || (len(blocking) > 0 && !humanGatePending):
+		return VerdictResult{
+			Verdict:          VerdictChangesRequested,
+			Conclusion:       ConclusionFailure,
+			BlockingFindings: blocking,
+			HumanGatePending: humanGatePending,
+			Title:            fmt.Sprintf("%d blocking finding(s)", len(blocking)),
+			Summary:          formatBlockingSummary(blocking),
+		}
+	case humanGatePending:
+		return VerdictResult{
+			Verdict:          VerdictWaitingHumanGate,
+			Conclusion:       ConclusionFailure,
+			BlockingFindings: blocking,
+			HumanGatePending: true,
+			Title:            "Waiting for human approval on this exact head",
+			Summary:          strings.Join(in.Gate.HoldReasons, "; "),
+		}
+	case !in.RequiredChecksGreen:
+		return VerdictResult{
+			Verdict:          VerdictWaitingCI,
+			Conclusion:       ConclusionFailure,
+			BlockingFindings: blocking,
+			HumanGatePending: false,
+			Title:            "Waiting for required checks",
+			Summary:          "Pending required checks: " + strings.Join(in.PendingRequiredChecks, ", "),
+		}
+	default:
+		title := "No blocking findings"
+		summary := "All review checks, gates, and required CI checks passed on this exact head."
+		if in.Gate.Needed && in.Gate.JoeExactHeadApproved {
+			title = "Human gate cleared by " + in.Gate.Approver
+			summary = fmt.Sprintf("%s approved this exact head, clearing the human gate.", in.Gate.Approver)
+		} else if in.Gate.Needed && in.Gate.ClearedByAuthorship {
+			title = "Human gate cleared by authorship"
+			summary = in.AuthorApprovedReason
+		}
+		return VerdictResult{
+			Verdict:    VerdictApproved,
+			Conclusion: ConclusionSuccess,
+			Title:      title,
+			Summary:    summary,
+		}
+	}
+}
+
+func severityRank(s string) int {
+	switch s {
+	case SeverityCritical:
+		return 0
+	case SeverityHigh:
+		return 1
+	case SeverityMedium:
+		return 2
+	case SeverityLow:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func formatBlockingSummary(blocking []Finding) string {
+	lines := make([]string, 0, len(blocking))
+	for _, f := range blocking {
+		lines = append(lines, fmt.Sprintf("- [%s] `%s`: %s", f.Severity, f.ID, f.Title))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
