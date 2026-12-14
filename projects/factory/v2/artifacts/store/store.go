@@ -3,11 +3,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -28,36 +30,38 @@ type InputRef struct {
 	Name   string `json:"name"`
 	S3Key  string `json:"s3_key"`
 	SHA256 string `json:"sha256,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
 
 // Grant mirrors factory_v2.turn_grant.
 type Grant struct {
-	TurnID              string     `json:"turn_id"`
-	WorkflowID          string     `json:"workflow_id"`
-	TurnSeq             int        `json:"turn_seq"`
-	Atespace            string     `json:"atespace"`
-	PoolNamespace       string     `json:"pool_namespace"`
-	PoolName            string     `json:"pool_name"`
-	ActorName           string     `json:"actor_name"`
-	ActorUID            string     `json:"actor_uid"`
-	Generation          int64      `json:"generation"`
-	State               string     `json:"state"`
-	Role                string     `json:"role"`
-	ModelAllowlist      []string   `json:"model_allowlist"`
-	TaskPin             string     `json:"task_pin"`
-	InputKeys           []InputRef `json:"input_keys"`
-	OutputPrefix        string     `json:"output_prefix"`
-	MaxConcurrency      int        `json:"max_concurrency"`
-	ActiveCalls         int        `json:"active_calls"`
-	MaxSpendMicros      int64      `json:"max_spend_micros"`
-	ReservedSpendMicros int64      `json:"reserved_spend_micros"`
-	SettledSpendMicros  int64      `json:"settled_spend_micros"`
-	CreatedAt           time.Time  `json:"created_at"`
-	ActivatedAt         *time.Time `json:"activated_at,omitempty"`
-	ExpiresAt           time.Time  `json:"expires_at"`
-	RevokedAt           *time.Time `json:"revoked_at,omitempty"`
-	LastProgressAt      *time.Time `json:"last_progress_at,omitempty"`
-	LastProgressStatus  string     `json:"last_progress_status,omitempty"`
+	TurnID              string          `json:"turn_id"`
+	WorkflowID          string          `json:"workflow_id"`
+	TurnSeq             int             `json:"turn_seq"`
+	Atespace            string          `json:"atespace"`
+	PoolNamespace       string          `json:"pool_namespace"`
+	PoolName            string          `json:"pool_name"`
+	ActorName           string          `json:"actor_name"`
+	ActorUID            string          `json:"actor_uid"`
+	Generation          int64           `json:"generation"`
+	State               string          `json:"state"`
+	Role                string          `json:"role"`
+	ModelAllowlist      []string        `json:"model_allowlist"`
+	TaskPin             string          `json:"task_pin"`
+	InputKeys           []InputRef      `json:"input_keys"`
+	Assignment          json.RawMessage `json:"assignment,omitempty"`
+	OutputPrefix        string          `json:"output_prefix"`
+	MaxConcurrency      int             `json:"max_concurrency"`
+	ActiveCalls         int             `json:"active_calls"`
+	MaxSpendMicros      int64           `json:"max_spend_micros"`
+	ReservedSpendMicros int64           `json:"reserved_spend_micros"`
+	SettledSpendMicros  int64           `json:"settled_spend_micros"`
+	CreatedAt           time.Time       `json:"created_at"`
+	ActivatedAt         *time.Time      `json:"activated_at,omitempty"`
+	ExpiresAt           time.Time       `json:"expires_at"`
+	RevokedAt           *time.Time      `json:"revoked_at,omitempty"`
+	LastProgressAt      *time.Time      `json:"last_progress_at,omitempty"`
+	LastProgressStatus  string          `json:"last_progress_status,omitempty"`
 }
 
 // ReserveGrantParams describes a new turn grant reservation.
@@ -74,6 +78,7 @@ type ReserveGrantParams struct {
 	ModelAllowlist []string
 	TaskPin        string
 	InputKeys      []InputRef
+	Assignment     json.RawMessage
 	OutputPrefix   string
 	MaxConcurrency int
 	MaxSpendMicros int64
@@ -119,7 +124,7 @@ type Store struct {
 const grantColumns = `
 	turn_id, workflow_id, turn_seq, atespace, pool_namespace, pool_name,
 	actor_name, actor_uid, generation, state, role, model_allowlist, task_pin,
-	input_keys, output_prefix, max_concurrency, active_calls,
+	input_keys, assignment, output_prefix, max_concurrency, active_calls,
 	max_spend_micros, reserved_spend_micros, settled_spend_micros,
 	created_at, activated_at, expires_at, revoked_at,
 	last_progress_at, last_progress_status`
@@ -130,12 +135,12 @@ type rowScanner interface {
 
 func scanGrant(r rowScanner) (Grant, error) {
 	var g Grant
-	var inputJSON []byte
+	var inputJSON, assignmentJSON []byte
 	var activatedAt, revokedAt, lastProgressAt sql.NullTime
 	err := r.Scan(
 		&g.TurnID, &g.WorkflowID, &g.TurnSeq, &g.Atespace, &g.PoolNamespace, &g.PoolName,
 		&g.ActorName, &g.ActorUID, &g.Generation, &g.State, &g.Role, pq.Array(&g.ModelAllowlist), &g.TaskPin,
-		&inputJSON, &g.OutputPrefix, &g.MaxConcurrency, &g.ActiveCalls,
+		&inputJSON, &assignmentJSON, &g.OutputPrefix, &g.MaxConcurrency, &g.ActiveCalls,
 		&g.MaxSpendMicros, &g.ReservedSpendMicros, &g.SettledSpendMicros,
 		&g.CreatedAt, &activatedAt, &g.ExpiresAt, &revokedAt,
 		&lastProgressAt, &g.LastProgressStatus,
@@ -153,6 +158,11 @@ func scanGrant(r rowScanner) (Grant, error) {
 	}
 	if g.InputKeys == nil {
 		g.InputKeys = []InputRef{}
+	}
+	if len(bytes.TrimSpace(assignmentJSON)) > 0 {
+		g.Assignment = append(json.RawMessage(nil), assignmentJSON...)
+	} else {
+		g.Assignment = json.RawMessage(`{}`)
 	}
 	if activatedAt.Valid {
 		t := activatedAt.Time
@@ -186,6 +196,16 @@ func (s *Store) ReserveGrant(ctx context.Context, p ReserveGrantParams) (Grant, 
 	if p.InputKeys == nil {
 		p.InputKeys = []InputRef{}
 	}
+	assignmentRaw := bytes.TrimSpace(p.Assignment)
+	if len(assignmentRaw) == 0 || bytes.Equal(assignmentRaw, []byte("null")) {
+		assignmentRaw = []byte(`{}`)
+	}
+	var assignmentObj map[string]any
+	if err := json.Unmarshal(assignmentRaw, &assignmentObj); err != nil || assignmentObj == nil {
+		return Grant{}, false, ErrInvalidInput
+	}
+	p.Assignment = assignmentRaw
+
 	inputJSON, err := json.Marshal(p.InputKeys)
 	if err != nil {
 		return Grant{}, false, fmt.Errorf("marshal input_keys: %w", err)
@@ -216,15 +236,15 @@ func (s *Store) ReserveGrant(ctx context.Context, p ReserveGrantParams) (Grant, 
 		INSERT INTO factory_v2.turn_grant (
 			turn_id, workflow_id, turn_seq, atespace, pool_namespace, pool_name,
 			actor_name, generation, state, role, model_allowlist, task_pin,
-			input_keys, output_prefix, max_concurrency, max_spend_micros, expires_at
+			input_keys, assignment, output_prefix, max_concurrency, max_spend_micros, expires_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, 'reserved', $9, $10, $11,
-			$12::jsonb, $13, $14, $15, $16
+			$12::jsonb, $13::jsonb, $14, $15, $16, $17
 		) RETURNING `+grantColumns,
 		p.TurnID, p.WorkflowID, p.TurnSeq, p.Atespace, p.PoolNamespace, p.PoolName,
 		p.ActorName, p.Generation, p.Role, pq.Array(p.ModelAllowlist), p.TaskPin,
-		string(inputJSON), p.OutputPrefix, p.MaxConcurrency, p.MaxSpendMicros, p.ExpiresAt.UTC(),
+		string(inputJSON), string(p.Assignment), p.OutputPrefix, p.MaxConcurrency, p.MaxSpendMicros, p.ExpiresAt.UTC(),
 	))
 	if err != nil {
 		var pgErr *pq.Error
@@ -257,11 +277,111 @@ func sameReservation(g Grant, p ReserveGrantParams) bool {
 	if !slices.Equal(g.ModelAllowlist, p.ModelAllowlist) {
 		return false
 	}
-	return slices.Equal(g.InputKeys, p.InputKeys)
+	if !slices.Equal(g.InputKeys, p.InputKeys) {
+		return false
+	}
+	return jsonEqual(g.Assignment, p.Assignment)
+}
+
+func jsonEqual(a, b json.RawMessage) bool {
+	var va, vb any
+	if err := json.Unmarshal(a, &va); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(b, &vb); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
+}
+
+// AddInputKey uploads a staged input object and appends ref to a reserved
+// grant's input_keys list. Identical retries (same name, s3_key, sha256) return
+// (grant, false, nil) without re-uploading; conflicting digests or non-reserved
+// grants return ErrConflict.
+func (s *Store) AddInputKey(ctx context.Context, turnID string, ref InputRef, upload func(context.Context) error) (Grant, bool, error) {
+	if turnID == "" || ref.Name == "" || ref.S3Key == "" {
+		return Grant{}, false, ErrInvalidInput
+	}
+	g, err := scanGrant(s.DB.QueryRowContext(ctx,
+		`SELECT `+grantColumns+` FROM factory_v2.turn_grant WHERE turn_id = $1`, turnID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Grant{}, false, ErrNotFound
+	}
+	if err != nil {
+		return Grant{}, false, err
+	}
+	for _, existing := range g.InputKeys {
+		if existing.Name == ref.Name {
+			if existing.S3Key == ref.S3Key && existing.SHA256 == ref.SHA256 {
+				return g, false, nil
+			}
+			return Grant{}, false, ErrConflict
+		}
+	}
+	if g.State != "reserved" || g.RevokedAt != nil || !g.ExpiresAt.After(time.Now()) {
+		return Grant{}, false, ErrConflict
+	}
+
+	if err := upload(ctx); err != nil {
+		return Grant{}, false, err
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Grant{}, false, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	locked, err := scanGrant(tx.QueryRowContext(ctx,
+		`SELECT `+grantColumns+` FROM factory_v2.turn_grant WHERE turn_id = $1 FOR UPDATE`, turnID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Grant{}, false, ErrNotFound
+	}
+	if err != nil {
+		return Grant{}, false, err
+	}
+	for _, existing := range locked.InputKeys {
+		if existing.Name == ref.Name {
+			if existing.S3Key == ref.S3Key && existing.SHA256 == ref.SHA256 {
+				if err := tx.Commit(); err != nil {
+					return Grant{}, false, err
+				}
+				return locked, false, nil
+			}
+			return Grant{}, false, ErrConflict
+		}
+	}
+	if locked.State != "reserved" || locked.RevokedAt != nil || !locked.ExpiresAt.After(time.Now()) {
+		return Grant{}, false, ErrConflict
+	}
+
+	nextInputs := append(append([]InputRef(nil), locked.InputKeys...), ref)
+	encoded, err := json.Marshal(nextInputs)
+	if err != nil {
+		return Grant{}, false, fmt.Errorf("marshal input_keys: %w", err)
+	}
+	updated, err := scanGrant(tx.QueryRowContext(ctx, `
+		UPDATE factory_v2.turn_grant
+		SET input_keys = $2::jsonb
+		WHERE turn_id = $1
+		RETURNING `+grantColumns, turnID, string(encoded)))
+	if err != nil {
+		return Grant{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Grant{}, false, err
+	}
+	return updated, true, nil
 }
 
 // ActivateGrant records a non-empty actor_uid and transitions reserved -> active.
 func (s *Store) ActivateGrant(ctx context.Context, turnID, actorUID string) (Grant, error) {
+	return s.ActivateGrantWithActor(ctx, turnID, actorUID, "")
+}
+
+// ActivateGrantWithActor records a non-empty actor_uid and transitions reserved -> active.
+// If actorName is non-empty, it must match the reserved grant's actor_name.
+func (s *Store) ActivateGrantWithActor(ctx context.Context, turnID, actorUID, actorName string) (Grant, error) {
 	if turnID == "" || strings.TrimSpace(actorUID) == "" {
 		return Grant{}, ErrInvalidInput
 	}
@@ -278,6 +398,9 @@ func (s *Store) ActivateGrant(ctx context.Context, turnID, actorUID string) (Gra
 	}
 	if err != nil {
 		return Grant{}, err
+	}
+	if actorName != "" && g.ActorName != actorName {
+		return Grant{}, ErrConflict
 	}
 	if g.State == "active" && g.ActorUID == actorUID && g.RevokedAt == nil {
 		if err := tx.Commit(); err != nil {

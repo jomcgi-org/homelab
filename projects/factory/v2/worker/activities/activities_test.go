@@ -3,16 +3,20 @@ package activities_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -21,8 +25,12 @@ import (
 
 type fakeATE struct {
 	ateapi.UnimplementedControlServer
-	previewSeen atomic.Int32
-	deletedUID  string
+	mu                sync.Mutex
+	previewSeen       atomic.Int32
+	deletedUID        string
+	egressPolicies    []*ateapi.CreateActorEgressPolicyRequest
+	egressAlreadyOnce atomic.Bool
+	actorState        ateapi.ActorState
 }
 
 func (f *fakeATE) checkPreview(ctx context.Context) {
@@ -47,6 +55,17 @@ func (f *fakeATE) CreateActor(ctx context.Context, req *ateapi.CreateActorReques
 	}, nil
 }
 
+func (f *fakeATE) CreateActorEgressPolicy(ctx context.Context, req *ateapi.CreateActorEgressPolicyRequest) (*ateapi.EgressPolicy, error) {
+	f.checkPreview(ctx)
+	if f.egressAlreadyOnce.CompareAndSwap(true, false) {
+		return nil, status.Error(codes.AlreadyExists, "already exists")
+	}
+	f.mu.Lock()
+	f.egressPolicies = append(f.egressPolicies, req)
+	f.mu.Unlock()
+	return req.GetEgressPolicy(), nil
+}
+
 func (f *fakeATE) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
 	f.checkPreview(ctx)
 	return &ateapi.ResumeActorResponse{
@@ -60,18 +79,27 @@ func (f *fakeATE) ResumeActor(ctx context.Context, req *ateapi.ResumeActorReques
 
 func (f *fakeATE) GetActor(ctx context.Context, req *ateapi.GetActorRequest) (*ateapi.Actor, error) {
 	f.checkPreview(ctx)
+	f.mu.Lock()
+	st := f.actorState
+	f.mu.Unlock()
+	if st == ateapi.ActorState_ACTOR_STATE_UNSPECIFIED {
+		st = ateapi.ActorState_ACTOR_STATE_RUNNING
+	}
 	return &ateapi.Actor{
 		Metadata: &ateapi.ResourceMetadata{
 			Atespace: req.GetActor().GetAtespace(),
 			Name:     req.GetActor().GetName(),
 			Uid:      "actor-uid-reconciled",
 		},
+		Status: &ateapi.ActorStatus{State: st},
 	}, nil
 }
 
 func (f *fakeATE) DeleteActor(ctx context.Context, req *ateapi.DeleteActorRequest) (*ateapi.Actor, error) {
 	f.checkPreview(ctx)
+	f.mu.Lock()
 	f.deletedUID = req.GetOptions().GetUid()
+	f.mu.Unlock()
 	return &ateapi.Actor{}, nil
 }
 
@@ -94,24 +122,61 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 
 	var commitPolls atomic.Int32
 	var forceConflict atomic.Bool
+	var sawActivateActorName string
+	var sawPutInputBody string
 	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if forceConflict.Load() {
 			http.Error(w, "manifest digest conflict", http.StatusConflict)
 			return
 		}
-		switch r.URL.Path {
-		case "/v1/grants/reserve":
-			_ = json.NewEncoder(w).Encode(activities.ReserveGrantResult{GrantID: "grant-1"})
-		case "/v1/grants/activate", "/v1/grants/revoke":
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/reserve":
+			var req map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"turn_id":    req["turn_id"],
+				"actor_name": req["actor_name"],
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/internal/v1/grants/turn-pilot-1/inputs/repo.bundle":
+			b, _ := io.ReadAll(r.Body)
+			sawPutInputBody = string(b)
+			_ = json.NewEncoder(w).Encode(activities.InputRef{
+				Name:   "repo.bundle",
+				S3Key:  "inputs/turn-pilot-1/repo.bundle",
+				SHA256: r.Header.Get("X-Content-SHA256"),
+				Path:   "/v1/inputs/repo.bundle",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/turn-pilot-1/activate":
+			var req struct {
+				ActorUID  string `json:"actor_uid"`
+				ActorName string `json:"actor_name"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ActorUID == "" {
+				http.Error(w, "bad activate", http.StatusBadRequest)
+				return
+			}
+			sawActivateActorName = req.ActorName
 			w.WriteHeader(http.StatusOK)
-		case "/v1/turns/turn-pilot-1/commit":
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/turn-pilot-1/revoke":
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/internal/v1/grants/turn-pilot-1":
 			n := commitPolls.Add(1)
-			_ = json.NewEncoder(w).Encode(activities.AwaitTurnCommitResult{
-				TurnID:         "turn-pilot-1",
-				Committed:      n >= 2,
-				ManifestKey:    "v2/runs/abc/0001-turn-pilot-1/manifest.json",
-				ManifestSHA256: "sha256-deadbeef",
-				Outcome:        "succeeded",
+			state := "active"
+			if n >= 2 {
+				state = "committed"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"grant": map[string]any{
+					"turn_id": "turn-pilot-1",
+					"state":   state,
+				},
+				"committed":       n >= 2,
+				"manifest_key":    "v2/runs/abc/0001-turn-pilot-1/manifest.json",
+				"manifest_sha256": "sha256-deadbeef",
+				"outcome":         "succeeded",
 			})
 		default:
 			http.NotFound(w, r)
@@ -120,9 +185,12 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 	t.Cleanup(artSrv.Close)
 
 	acts := &activities.RunnerActivities{
-		ATEClient:    ateapi.NewControlClient(conn),
-		ArtifactsURL: artSrv.URL,
-		HTTPClient:   artSrv.Client(),
+		ATEClient:          ateapi.NewControlClient(conn),
+		ArtifactsURL:       artSrv.URL,
+		ArtifactsActorHost: "factory-artifacts.factory.example.test",
+		ArtifactsAudience:  "factory-artifacts",
+		BrokerActorHost:    "factory-broker.factory.example.test",
+		HTTPClient:         artSrv.Client(),
 	}
 	ctx := context.Background()
 
@@ -137,9 +205,22 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 		Atespace:      "factory-r-homelab",
 		ActorTemplate: "coder-v2",
 		ActorName:     actorName,
+		Assignment: &activities.TurnAssignment{
+			CLI:     "command",
+			Command: []string{"echo", "ok"},
+		},
 	})
-	if err != nil || reserved.GrantID != "grant-1" {
+	if err != nil || reserved.GrantID != "turn-pilot-1" {
 		t.Fatalf("ReserveGrant = (%+v, %v)", reserved, err)
+	}
+
+	staged, err := acts.PutInput(ctx, activities.PutInputInput{
+		TurnID: "turn-pilot-1",
+		Name:   "repo.bundle",
+		Data:   []byte("bundle-bytes"),
+	})
+	if err != nil || staged.Name != "repo.bundle" || sawPutInputBody != "bundle-bytes" {
+		t.Fatalf("PutInput = (%+v, %v) body=%q", staged, err, sawPutInputBody)
 	}
 
 	created, err := acts.CreateActor(ctx, activities.CreateActorInput{
@@ -151,6 +232,45 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 		t.Fatalf("CreateActor = (%+v, %v)", created, err)
 	}
 
+	// CreateActorEgressPolicy creates both artifacts and broker rules, and treats AlreadyExists idempotently.
+	if err := acts.CreateActorEgressPolicy(ctx, activities.CreateActorEgressPolicyInput{
+		Atespace:  "factory-r-homelab",
+		ActorName: actorName,
+	}); err != nil {
+		t.Fatalf("CreateActorEgressPolicy: %v", err)
+	}
+	ateSrv.egressAlreadyOnce.Store(true)
+	if err := acts.CreateActorEgressPolicy(ctx, activities.CreateActorEgressPolicyInput{
+		Atespace:  "factory-r-homelab",
+		ActorName: actorName,
+	}); err != nil {
+		t.Fatalf("CreateActorEgressPolicy AlreadyExists retry: %v", err)
+	}
+	if len(ateSrv.egressPolicies) != 1 {
+		t.Fatalf("expected 1 stored egress policy, got %d", len(ateSrv.egressPolicies))
+	}
+	rules := ateSrv.egressPolicies[0].GetEgressPolicy().GetRules()
+	if len(rules) != 2 {
+		t.Fatalf("expected 2 egress rules (artifacts + broker), got %d", len(rules))
+	}
+	if got := rules[0].GetHttp().GetHostnames(); len(got) != 1 || got[0] != "factory-artifacts.factory.example.test" {
+		t.Fatalf("artifacts egress hostnames = %v", got)
+	}
+	if got := rules[0].GetHttp().GetEffects().GetReplaceHeaders(); len(got) != 1 ||
+		got[0].GetHeader() != "Authorization" || got[0].GetPrefix() != "Bearer " ||
+		got[0].GetActorJwt().GetAudiences()[0] != "factory-artifacts" {
+		t.Fatalf("unexpected artifacts replace_headers: %+v", got)
+	}
+	if got := rules[1].GetHttp().GetHostnames(); len(got) != 1 || got[0] != "factory-broker.factory.example.test" {
+		t.Fatalf("broker egress hostnames = %v", got)
+	}
+	if got := rules[1].GetHttp().GetEffects().GetReplaceHeaders(); len(got) != 2 ||
+		got[0].GetHeader() != "Authorization" || got[0].GetPrefix() != "Bearer " ||
+		got[1].GetHeader() != "x-api-key" || got[1].GetPrefix() != "" ||
+		got[1].GetActorJwt().GetAudiences()[0] != "factory-broker" {
+		t.Fatalf("unexpected broker replace_headers: %+v", got)
+	}
+
 	if err := acts.ActivateGrant(ctx, activities.ActivateGrantInput{
 		GrantID:   reserved.GrantID,
 		Atespace:  "factory-r-homelab",
@@ -158,6 +278,9 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 		ActorUID:  created.ActorUID,
 	}); err != nil {
 		t.Fatalf("ActivateGrant: %v", err)
+	}
+	if sawActivateActorName != actorName {
+		t.Fatalf("ActivateGrant actor_name = %q, want %q", sawActivateActorName, actorName)
 	}
 
 	resumed, err := acts.ResumeActor(ctx, activities.ResumeActorInput{
@@ -170,9 +293,11 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 
 	commit, err := acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{
 		TurnID:       "turn-pilot-1",
+		Atespace:     "factory-r-homelab",
+		ActorName:    actorName,
 		PollInterval: 5 * time.Millisecond,
 	})
-	if err != nil || !commit.Committed || commit.ManifestSHA256 != "sha256-deadbeef" {
+	if err != nil || !commit.Committed || commit.ManifestSHA256 != "sha256-deadbeef" || commit.Outcome != "succeeded" {
 		t.Fatalf("AwaitTurnCommit = (%+v, %v)", commit, err)
 	}
 
@@ -189,7 +314,7 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 	if ateSrv.deletedUID != "actor-uid-reconciled" {
 		t.Fatalf("expected DeleteActor to reconcile UID via GetActor, got %q", ateSrv.deletedUID)
 	}
-	if ateSrv.previewSeen.Load() < 4 {
+	if ateSrv.previewSeen.Load() < 6 {
 		t.Fatalf("expected ate-preview-allowed header on every ATE RPC, saw %d", ateSrv.previewSeen.Load())
 	}
 

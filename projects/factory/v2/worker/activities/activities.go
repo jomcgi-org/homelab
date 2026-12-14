@@ -42,21 +42,70 @@ func DeterministicActorName(turnID string, generation int) string {
 	return fmt.Sprintf("turn-%s-g%d", hex.EncodeToString(sum[:8]), generation)
 }
 
+// InputRef names one staged input artifact readable by the actor via /v1/inputs/{name}.
+type InputRef struct {
+	Name   string `json:"name"`
+	S3Key  string `json:"s3_key"`
+	SHA256 string `json:"sha256,omitempty"`
+	Path   string `json:"path,omitempty"`
+}
+
+// TurnAssignment holds the actor execution parameters persisted on the grant
+// and returned to turn-agent via GET /v1/assignment.
+type TurnAssignment struct {
+	CLI                string            `json:"cli,omitempty"`
+	CLIVersion         string            `json:"cli_version,omitempty"`
+	Model              string            `json:"model,omitempty"`
+	Prompt             string            `json:"prompt,omitempty"`
+	Command            []string          `json:"command,omitempty"`
+	BaseSHA            string            `json:"base_sha,omitempty"`
+	SessionID          string            `json:"session_id,omitempty"`
+	Resume             bool              `json:"resume,omitempty"`
+	Interactive        bool              `json:"interactive,omitempty"`
+	MaxLifetimeSeconds int               `json:"max_lifetime_seconds,omitempty"`
+	MaxTurns           int               `json:"max_turns,omitempty"`
+	ContextWindow      int               `json:"context_window,omitempty"`
+	StaticConfigPath   string            `json:"static_config_path,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	TargetFiles        []string          `json:"target_files,omitempty"`
+}
+
 // ReserveGrantInput requests a turn grant reservation on factory-artifacts.
 type ReserveGrantInput struct {
-	TurnID        string `json:"turn_id"`
-	Generation    int    `json:"generation"`
-	Atespace      string `json:"atespace"`
-	ActorTemplate string `json:"actor_template"`
-	ActorName     string `json:"actor_name"`
-	Pool          string `json:"pool"`
-	InputManifest string `json:"input_manifest"`
+	TurnID           string          `json:"turn_id"`
+	WorkflowID       string          `json:"workflow_id,omitempty"`
+	TurnSeq          int             `json:"turn_seq,omitempty"`
+	Generation       int             `json:"generation"`
+	Atespace         string          `json:"atespace"`
+	ActorTemplate    string          `json:"actor_template"`
+	ActorName        string          `json:"actor_name"`
+	Pool             string          `json:"pool"`
+	PoolNamespace    string          `json:"pool_namespace,omitempty"`
+	PoolName         string          `json:"pool_name,omitempty"`
+	Role             string          `json:"role,omitempty"`
+	ModelAllowlist   []string        `json:"model_allowlist,omitempty"`
+	TaskPin          string          `json:"task_pin,omitempty"`
+	InputManifest    string          `json:"input_manifest"`
+	InputKeys        []InputRef      `json:"input_keys,omitempty"`
+	OutputPrefix     string          `json:"output_prefix,omitempty"`
+	MaxConcurrency   int             `json:"max_concurrency,omitempty"`
+	BudgetMicros     int64           `json:"budget_micros,omitempty"`
+	ExpiresInSeconds int64           `json:"expires_in_seconds,omitempty"`
+	Assignment       *TurnAssignment `json:"assignment,omitempty"`
 }
 
 // ReserveGrantResult is the compact receipt returned by factory-artifacts.
 type ReserveGrantResult struct {
 	GrantID   string `json:"grant_id"`
 	ActorName string `json:"actor_name"`
+}
+
+// PutInputInput stages one input artifact on factory-artifacts before grant activation.
+type PutInputInput struct {
+	TurnID      string `json:"turn_id"`
+	Name        string `json:"name"`
+	Data        []byte `json:"data"`
+	ContentType string `json:"content_type,omitempty"`
 }
 
 // CreateActorInput creates a direct-ATE actor in Substrate.
@@ -72,8 +121,16 @@ type CreateActorResult struct {
 	ActorUID  string `json:"actor_uid"`
 }
 
+// CreateActorEgressPolicyInput attaches actor-scoped HTTP egress rules with
+// Actor JWT header injection for factory-artifacts and factory-broker.
+type CreateActorEgressPolicyInput struct {
+	Atespace  string `json:"atespace"`
+	ActorName string `json:"actor_name"`
+}
+
 // ActivateGrantInput binds an active Substrate actor UID to a reserved grant.
 type ActivateGrantInput struct {
+	TurnID    string `json:"turn_id,omitempty"`
 	GrantID   string `json:"grant_id"`
 	Atespace  string `json:"atespace"`
 	ActorName string `json:"actor_name"`
@@ -95,6 +152,8 @@ type ResumeActorResult struct {
 // AwaitTurnCommitInput polls factory-artifacts for a committed turn manifest.
 type AwaitTurnCommitInput struct {
 	TurnID       string        `json:"turn_id"`
+	Atespace     string        `json:"atespace,omitempty"`
+	ActorName    string        `json:"actor_name,omitempty"`
 	PollInterval time.Duration `json:"poll_interval,omitempty"`
 }
 
@@ -109,6 +168,7 @@ type AwaitTurnCommitResult struct {
 
 // RevokeGrantInput revokes an active turn grant after commit or failure.
 type RevokeGrantInput struct {
+	TurnID  string `json:"turn_id,omitempty"`
 	GrantID string `json:"grant_id"`
 	Reason  string `json:"reason"`
 }
@@ -139,25 +199,154 @@ type RunnerActivities struct {
 	ATEClient          ateapi.ControlClient
 	ArtifactsURL       string
 	ArtifactsTokenFile string
+	ArtifactsActorHost string
+	ArtifactsAudience  string
+	BrokerActorHost    string
 	HTTPClient         *http.Client
 }
 
-// ReserveGrant calls POST /v1/grants/reserve on factory-artifacts.
+type reserveGrantWireRequest struct {
+	TurnID           string          `json:"turn_id"`
+	WorkflowID       string          `json:"workflow_id"`
+	TurnSeq          int             `json:"turn_seq"`
+	Atespace         string          `json:"atespace"`
+	PoolNamespace    string          `json:"pool_namespace"`
+	PoolName         string          `json:"pool_name"`
+	ActorName        string          `json:"actor_name"`
+	Generation       int64           `json:"generation"`
+	Role             string          `json:"role"`
+	ModelAllowlist   []string        `json:"model_allowlist,omitempty"`
+	TaskPin          string          `json:"task_pin,omitempty"`
+	InputKeys        []InputRef      `json:"input_keys,omitempty"`
+	Assignment       *TurnAssignment `json:"assignment,omitempty"`
+	OutputPrefix     string          `json:"output_prefix"`
+	MaxConcurrency   int             `json:"max_concurrency,omitempty"`
+	BudgetMicros     int64           `json:"budget_micros,omitempty"`
+	ExpiresInSeconds int64           `json:"expires_in_seconds,omitempty"`
+}
+
+// ReserveGrant calls POST /internal/v1/grants/reserve on factory-artifacts.
 func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInput) (ReserveGrantResult, error) {
 	if strings.TrimSpace(in.TurnID) == "" || strings.TrimSpace(in.Atespace) == "" {
 		return ReserveGrantResult{}, errors.New("reserve grant: turn_id and atespace are required")
 	}
-	if strings.TrimSpace(in.ActorName) == "" {
-		in.ActorName = DeterministicActorName(in.TurnID, in.Generation)
+	gen := in.Generation
+	if gen <= 0 {
+		gen = 1
 	}
-	var res ReserveGrantResult
-	if err := a.postArtifactsJSON(ctx, "/v1/grants/reserve", in, &res); err != nil {
+	actorName := strings.TrimSpace(in.ActorName)
+	if actorName == "" {
+		actorName = DeterministicActorName(in.TurnID, gen)
+	}
+	workflowID := strings.TrimSpace(in.WorkflowID)
+	if workflowID == "" {
+		workflowID = in.TurnID
+	}
+	turnSeq := in.TurnSeq
+	if turnSeq <= 0 {
+		turnSeq = 1
+	}
+	poolNamespace := strings.TrimSpace(in.PoolNamespace)
+	if poolNamespace == "" {
+		poolNamespace = in.Atespace
+	}
+	poolName := strings.TrimSpace(in.PoolName)
+	if poolName == "" {
+		poolName = strings.TrimSpace(in.Pool)
+	}
+	if poolName == "" {
+		poolName = strings.TrimSpace(in.ActorTemplate)
+	}
+	if poolName == "" {
+		poolName = "default"
+	}
+	role := strings.TrimSpace(in.Role)
+	if role == "" {
+		role = "coder"
+	}
+	outputPrefix := strings.Trim(strings.TrimSpace(in.OutputPrefix), "/")
+	if outputPrefix == "" {
+		outputPrefix = "turns/" + strings.Trim(in.TurnID, "/")
+	}
+
+	wireReq := reserveGrantWireRequest{
+		TurnID:           in.TurnID,
+		WorkflowID:       workflowID,
+		TurnSeq:          turnSeq,
+		Atespace:         in.Atespace,
+		PoolNamespace:    poolNamespace,
+		PoolName:         poolName,
+		ActorName:        actorName,
+		Generation:       int64(gen),
+		Role:             role,
+		ModelAllowlist:   in.ModelAllowlist,
+		TaskPin:          in.TaskPin,
+		InputKeys:        in.InputKeys,
+		Assignment:       in.Assignment,
+		OutputPrefix:     outputPrefix,
+		MaxConcurrency:   in.MaxConcurrency,
+		BudgetMicros:     in.BudgetMicros,
+		ExpiresInSeconds: in.ExpiresInSeconds,
+	}
+
+	var wireResp struct {
+		TurnID    string `json:"turn_id"`
+		GrantID   string `json:"grant_id"`
+		ActorName string `json:"actor_name"`
+	}
+	if err := a.postArtifactsJSON(ctx, "/internal/v1/grants/reserve", wireReq, &wireResp); err != nil {
 		return ReserveGrantResult{}, err
 	}
-	if res.ActorName == "" {
-		res.ActorName = in.ActorName
+	grantID := strings.TrimSpace(wireResp.TurnID)
+	if grantID == "" {
+		grantID = strings.TrimSpace(wireResp.GrantID)
 	}
-	return res, nil
+	if grantID == "" {
+		grantID = in.TurnID
+	}
+	respActor := strings.TrimSpace(wireResp.ActorName)
+	if respActor == "" {
+		respActor = actorName
+	}
+	return ReserveGrantResult{
+		GrantID:   grantID,
+		ActorName: respActor,
+	}, nil
+}
+
+// PutInput stages an input blob on factory-artifacts via
+// PUT /internal/v1/grants/{turn_id}/inputs/{name} before activating the turn.
+func (a *RunnerActivities) PutInput(ctx context.Context, in PutInputInput) (InputRef, error) {
+	if strings.TrimSpace(in.TurnID) == "" || strings.TrimSpace(in.Name) == "" {
+		return InputRef{}, errors.New("put input: turn_id and name are required")
+	}
+	base := strings.TrimRight(strings.TrimSpace(a.ArtifactsURL), "/")
+	if base == "" {
+		return InputRef{}, errors.New("factory-artifacts URL not configured")
+	}
+	path := "/internal/v1/grants/" + url.PathEscape(in.TurnID) + "/inputs/" + escapePathSegments(in.Name)
+	sum := sha256.Sum256(in.Data)
+	sumHex := hex.EncodeToString(sum[:])
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, base+path, bytes.NewReader(in.Data))
+	if err != nil {
+		return InputRef{}, err
+	}
+	ct := strings.TrimSpace(in.ContentType)
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("X-Content-SHA256", sumHex)
+	req.ContentLength = int64(len(in.Data))
+	if err := a.attachBearer(req); err != nil {
+		return InputRef{}, err
+	}
+	var out InputRef
+	if err := a.doArtifactsJSON(req, &out); err != nil {
+		return InputRef{}, err
+	}
+	return out, nil
 }
 
 // CreateActor calls ateapi.ControlClient.CreateActor with ate-preview-allowed: true.
@@ -191,12 +380,118 @@ func (a *RunnerActivities) CreateActor(ctx context.Context, in CreateActorInput)
 	}, nil
 }
 
-// ActivateGrant binds (atespace, actor_uid, actor_name) on factory-artifacts.
-func (a *RunnerActivities) ActivateGrant(ctx context.Context, in ActivateGrantInput) error {
-	if strings.TrimSpace(in.GrantID) == "" || strings.TrimSpace(in.ActorUID) == "" {
-		return errors.New("activate grant: grant_id and actor_uid are required")
+// CreateActorEgressPolicy creates the actor's Substrate EgressPolicy so
+// atenet-egress permits outbound HTTP calls to factory-artifacts (and
+// factory-broker when configured) and injects audience-scoped Actor JWTs.
+func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in CreateActorEgressPolicyInput) error {
+	if a.ATEClient == nil {
+		return errors.New("create actor egress policy: ateapi client not configured")
 	}
-	return a.postArtifactsJSON(ctx, "/v1/grants/activate", in, nil)
+	if strings.TrimSpace(in.Atespace) == "" || strings.TrimSpace(in.ActorName) == "" {
+		return errors.New("create actor egress policy: atespace and actor_name are required")
+	}
+	artifactsHost := strings.TrimSpace(a.ArtifactsActorHost)
+	if artifactsHost == "" {
+		return errors.New("create actor egress policy: artifactsActorHost is not configured")
+	}
+	artifactsAud := strings.TrimSpace(a.ArtifactsAudience)
+	if artifactsAud == "" {
+		if in.Atespace == "factory-intsec" {
+			artifactsAud = "factory-artifacts-intsec"
+		} else {
+			artifactsAud = "factory-artifacts"
+		}
+	}
+
+	rules := []*ateapi.EgressRule{
+		{
+			Http: &ateapi.HttpRule{
+				Hostnames: []string{artifactsHost},
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "Authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences: []string{artifactsAud},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if brokerHost := strings.TrimSpace(a.BrokerActorHost); brokerHost != "" {
+		rules = append(rules, &ateapi.EgressRule{
+			Http: &ateapi.HttpRule{
+				Hostnames: []string{brokerHost},
+				Ports:     &ateapi.Ports{Numbers: []int32{80, 8080}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "Authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences: []string{"factory-broker"},
+							},
+						},
+						{
+							Header: "x-api-key",
+							Prefix: "",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences: []string{"factory-broker"},
+							},
+						},
+					},
+				},
+			},
+		})
+	}
+
+	outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")
+	_, err := a.ATEClient.CreateActorEgressPolicy(outCtx, &ateapi.CreateActorEgressPolicyRequest{
+		Actor: &ateapi.ObjectRef{
+			Atespace: in.Atespace,
+			Name:     in.ActorName,
+		},
+		EgressPolicy: &ateapi.EgressPolicy{
+			Metadata: &ateapi.ResourceMetadata{
+				Atespace: in.Atespace,
+				Name:     "turn-egress",
+			},
+			Rules: rules,
+		},
+	})
+	if status.Code(err) == codes.AlreadyExists {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create actor egress policy %s/%s: %w", in.Atespace, in.ActorName, err)
+	}
+	return nil
+}
+
+// ActivateGrant binds (actor_uid, actor_name) on factory-artifacts via
+// POST /internal/v1/grants/{turn_id}/activate.
+func (a *RunnerActivities) ActivateGrant(ctx context.Context, in ActivateGrantInput) error {
+	turnID := strings.TrimSpace(in.TurnID)
+	if turnID == "" {
+		turnID = strings.TrimSpace(in.GrantID)
+	}
+	if turnID == "" || strings.TrimSpace(in.ActorUID) == "" {
+		return errors.New("activate grant: grant_id/turn_id and actor_uid are required")
+	}
+	path := "/internal/v1/grants/" + url.PathEscape(turnID) + "/activate"
+	body := struct {
+		ActorUID  string `json:"actor_uid"`
+		ActorName string `json:"actor_name,omitempty"`
+	}{
+		ActorUID:  in.ActorUID,
+		ActorName: in.ActorName,
+	}
+	return a.postArtifactsJSON(ctx, path, body, nil)
 }
 
 // ResumeActor resumes or starts the Substrate actor (with ate-preview-allowed: true).
@@ -220,7 +515,20 @@ func (a *RunnerActivities) ResumeActor(ctx context.Context, in ResumeActorInput)
 	}, nil
 }
 
-// AwaitTurnCommit polls factory-artifacts until the turn's single-winner manifest commits.
+type grantStatusWireResponse struct {
+	Grant struct {
+		TurnID string `json:"turn_id"`
+		State  string `json:"state"`
+	} `json:"grant"`
+	Committed      bool   `json:"committed"`
+	ManifestKey    string `json:"manifest_key"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+	Outcome        string `json:"outcome"`
+}
+
+// AwaitTurnCommit polls GET /internal/v1/grants/{turn_id} on factory-artifacts
+// until the turn's single-winner manifest commits, the grant terminates, or the
+// actor crashes without committing.
 func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnCommitInput) (AwaitTurnCommitResult, error) {
 	if strings.TrimSpace(in.TurnID) == "" {
 		return AwaitTurnCommitResult{}, errors.New("await turn commit: turn_id is required")
@@ -229,21 +537,57 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 	if pollEvery <= 0 {
 		pollEvery = defaultCommitPollInterval
 	}
-	path := "/v1/turns/" + url.PathEscape(in.TurnID) + "/commit"
+	path := "/internal/v1/grants/" + url.PathEscape(in.TurnID)
 	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
 
-	for {
-		var res AwaitTurnCommitResult
-		err := a.getArtifactsJSON(ctx, path, &res)
-		if err == nil && res.Committed {
-			if res.TurnID == "" {
-				res.TurnID = in.TurnID
+	checkGrant := func() (AwaitTurnCommitResult, bool, error) {
+		var statusResp grantStatusWireResponse
+		if err := a.getArtifactsJSON(ctx, path, &statusResp); err != nil {
+			return AwaitTurnCommitResult{}, false, err
+		}
+		if statusResp.Committed || statusResp.Grant.State == "committed" {
+			turnID := statusResp.Grant.TurnID
+			if turnID == "" {
+				turnID = in.TurnID
 			}
+			return AwaitTurnCommitResult{
+				TurnID:         turnID,
+				Committed:      true,
+				ManifestKey:    statusResp.ManifestKey,
+				ManifestSHA256: statusResp.ManifestSHA256,
+				Outcome:        statusResp.Outcome,
+			}, true, nil
+		}
+		if statusResp.Grant.State == "revoked" || statusResp.Grant.State == "expired" {
+			return AwaitTurnCommitResult{}, false, fmt.Errorf("turn %s grant %s before commit", in.TurnID, statusResp.Grant.State)
+		}
+		return AwaitTurnCommitResult{}, false, nil
+	}
+
+	for {
+		res, done, err := checkGrant()
+		if done {
 			return res, nil
 		}
-		if err != nil && conflict.IsConflict(err) {
+		if err != nil && (conflict.IsConflict(err) || strings.Contains(err.Error(), "grant revoked") || strings.Contains(err.Error(), "grant expired")) {
 			return AwaitTurnCommitResult{}, err
+		}
+		if a.ATEClient != nil && strings.TrimSpace(in.Atespace) != "" && strings.TrimSpace(in.ActorName) != "" {
+			outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")
+			actor, actorErr := a.ATEClient.GetActor(outCtx, &ateapi.GetActorRequest{
+				Actor: &ateapi.ObjectRef{
+					Atespace: in.Atespace,
+					Name:     in.ActorName,
+				},
+			})
+			if actorErr == nil && actor.GetStatus().GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED {
+				// Re-check grant once in case commit raced container exit.
+				if finalRes, finalDone, _ := checkGrant(); finalDone {
+					return finalRes, nil
+				}
+				return AwaitTurnCommitResult{}, fmt.Errorf("actor %s/%s crashed before committing turn %s", in.Atespace, in.ActorName, in.TurnID)
+			}
 		}
 		if activity.IsActivity(ctx) {
 			activity.RecordHeartbeat(ctx, in.TurnID)
@@ -256,12 +600,18 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 	}
 }
 
-// RevokeGrant revokes a turn grant on factory-artifacts.
+// RevokeGrant revokes a turn grant on factory-artifacts via
+// POST /internal/v1/grants/{turn_id}/revoke.
 func (a *RunnerActivities) RevokeGrant(ctx context.Context, in RevokeGrantInput) error {
-	if strings.TrimSpace(in.GrantID) == "" {
+	turnID := strings.TrimSpace(in.TurnID)
+	if turnID == "" {
+		turnID = strings.TrimSpace(in.GrantID)
+	}
+	if turnID == "" {
 		return nil
 	}
-	return a.postArtifactsJSON(ctx, "/v1/grants/revoke", in, nil)
+	path := "/internal/v1/grants/" + url.PathEscape(turnID) + "/revoke"
+	return a.postArtifactsJSON(ctx, path, map[string]string{"reason": in.Reason}, nil)
 }
 
 // DeleteActor reconciles the actor UID via GetActor if omitted and deletes the actor
@@ -394,4 +744,12 @@ func (a *RunnerActivities) doArtifactsJSON(req *http.Request, respOut any) error
 		}
 	}
 	return nil
+}
+
+func escapePathSegments(cleanRel string) string {
+	parts := strings.Split(strings.Trim(cleanRel, "/"), "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }

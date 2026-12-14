@@ -31,6 +31,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $artifactsSvc := ternary "factory-artifacts-intsec" "factory-artifacts" $spec.isIntsec }}
 {{- $artifactsPort := ternary (int $ai.port) (int $a.port) $spec.isIntsec }}
 {{- $artifactsAud := ternary $ai.tokenReviewAudience $a.tokenReviewAudience $spec.isIntsec }}
+{{- $artifactsActorAud := ternary $ai.actorJwtAudience $a.actorJwtAudience $spec.isIntsec }}
 {{- $workerCfg := dict
   "role" $role
   "namespace" $spec.temporalNs
@@ -47,6 +48,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
   "metricsAddr" (printf ":%d" (int $cfg.metricsPort))
 }}
 {{- if $spec.isRunner }}
+{{- $_ := set $workerCfg "artifactsActorHost" (printf "%s.%s.svc.%s" $artifactsSvc $ns $.Values.clusterDomain) }}
+{{- $_ := set $workerCfg "artifactsAudience" $artifactsActorAud }}
+{{- $_ := set $workerCfg "brokerActorHost" (printf "%s.%s.svc.%s" (include "factory.brokerName" $) $ns $.Values.clusterDomain) }}
 {{- $_ := set $workerCfg "ateEndpoint" $ate.endpoint }}
 {{- $_ := set $workerCfg "ateServerName" $ate.serverName }}
 {{- $_ := set $workerCfg "ateCaFile" "/run/servicedns.podcert.ate.dev/trust-bundle.pem" }}

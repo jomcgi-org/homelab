@@ -323,9 +323,28 @@ type PilotTurnInput struct {
 	Atespace      string `json:"atespace"`
 	ActorTemplate string `json:"actor_template"`
 	Pool          string `json:"pool"`
+	PoolNamespace string `json:"pool_namespace,omitempty"`
+	PoolName      string `json:"pool_name,omitempty"`
 	InputManifest string `json:"input_manifest"`
 	// MaxTurnSeconds bounds AwaitTurnCommit (defaults to 600s when <= 0; capped at 3600s).
 	MaxTurnSeconds int `json:"max_turn_seconds,omitempty"`
+
+	// Optional grant & actor assignment parameters persisted on turn_grant.
+	Role               string            `json:"role,omitempty"`
+	ModelAllowlist     []string          `json:"model_allowlist,omitempty"`
+	CLI                string            `json:"cli,omitempty"`
+	CLIVersion         string            `json:"cli_version,omitempty"`
+	Prompt             string            `json:"prompt,omitempty"`
+	Model              string            `json:"model,omitempty"`
+	Command            []string          `json:"command,omitempty"`
+	BaseSHA            string            `json:"base_sha,omitempty"`
+	SessionID          string            `json:"session_id,omitempty"`
+	Resume             bool              `json:"resume,omitempty"`
+	MaxLifetimeSeconds int               `json:"max_lifetime_seconds,omitempty"`
+	ContextWindow      int               `json:"context_window,omitempty"`
+	StaticConfigPath   string            `json:"static_config_path,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	TargetFiles        []string          `json:"target_files,omitempty"`
 }
 
 // PilotTurnResult is the compact committed receipt of a Slice 1 pilot turn.
@@ -339,9 +358,34 @@ type PilotTurnResult struct {
 	Outcome        string `json:"outcome"`
 }
 
+func pilotTurnAssignment(in PilotTurnInput) *activities.TurnAssignment {
+	if in.CLI == "" && in.CLIVersion == "" && in.Prompt == "" && in.Model == "" &&
+		len(in.Command) == 0 && in.BaseSHA == "" && in.SessionID == "" && !in.Resume &&
+		in.MaxLifetimeSeconds == 0 && in.ContextWindow == 0 && in.StaticConfigPath == "" &&
+		len(in.Env) == 0 && len(in.TargetFiles) == 0 {
+		return nil
+	}
+	return &activities.TurnAssignment{
+		CLI:                in.CLI,
+		CLIVersion:         in.CLIVersion,
+		Model:              in.Model,
+		Prompt:             in.Prompt,
+		Command:            in.Command,
+		BaseSHA:            in.BaseSHA,
+		SessionID:          in.SessionID,
+		Resume:             in.Resume,
+		MaxLifetimeSeconds: in.MaxLifetimeSeconds,
+		ContextWindow:      in.ContextWindow,
+		StaticConfigPath:   in.StaticConfigPath,
+		Env:                in.Env,
+		TargetFiles:        in.TargetFiles,
+	}
+}
+
 // PilotTurnWorkflow runs one complete outbound turn protocol cycle:
-// ReserveGrant -> CreateActor -> ActivateGrant -> ResumeActor (with 90s Systrap placement window)
-// -> AwaitTurnCommit, with disconnected cleanup (RevokeGrant + DeleteActor).
+// ReserveGrant -> CreateActor -> CreateActorEgressPolicy -> ActivateGrant ->
+// ResumeActor (with 90s Systrap placement window) -> AwaitTurnCommit, with
+// disconnected cleanup (RevokeGrant + DeleteActor).
 func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnResult, retErr error) {
 	actorName := activities.DeterministicActorName(in.TurnID, in.Generation)
 	var acts *activities.RunnerActivities
@@ -357,15 +401,26 @@ func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnRe
 	}
 	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
 
+	var workflowID string
+	if info := workflow.GetInfo(ctx); info != nil {
+		workflowID = info.WorkflowExecution.ID
+	}
+
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, activities.ReserveGrantInput{
-		TurnID:        in.TurnID,
-		Generation:    in.Generation,
-		Atespace:      in.Atespace,
-		ActorTemplate: in.ActorTemplate,
-		ActorName:     actorName,
-		Pool:          in.Pool,
-		InputManifest: in.InputManifest,
+		TurnID:         in.TurnID,
+		WorkflowID:     workflowID,
+		Generation:     in.Generation,
+		Atespace:       in.Atespace,
+		ActorTemplate:  in.ActorTemplate,
+		ActorName:      actorName,
+		Pool:           in.Pool,
+		PoolNamespace:  in.PoolNamespace,
+		PoolName:       in.PoolName,
+		Role:           in.Role,
+		ModelAllowlist: in.ModelAllowlist,
+		InputManifest:  in.InputManifest,
+		Assignment:     pilotTurnAssignment(in),
 	}).Get(ctx, &reserved); err != nil {
 		return PilotTurnResult{}, err
 	}
@@ -410,6 +465,17 @@ func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnRe
 		return PilotTurnResult{}, err
 	}
 
+	// Version-gated so pre-egress-policy golden histories replay deterministically
+	// while all new runs attach the actor's Substrate EgressPolicy before ResumeActor.
+	if workflow.GetVersion(ctx, "actor-egress-policy", workflow.DefaultVersion, 1) >= 1 {
+		if err := workflow.ExecuteActivity(shortCtx, acts.CreateActorEgressPolicy, activities.CreateActorEgressPolicyInput{
+			Atespace:  in.Atespace,
+			ActorName: reserved.ActorName,
+		}).Get(ctx, nil); err != nil {
+			return PilotTurnResult{}, err
+		}
+	}
+
 	// Bounded 90-second placement window for scale-to-zero Systrap pools.
 	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		ScheduleToCloseTimeout: SystrapPlacementWindow,
@@ -444,7 +510,9 @@ func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnRe
 	})
 	var committed activities.AwaitTurnCommitResult
 	if err := workflow.ExecuteActivity(commitCtx, acts.AwaitTurnCommit, activities.AwaitTurnCommitInput{
-		TurnID: in.TurnID,
+		TurnID:    in.TurnID,
+		Atespace:  in.Atespace,
+		ActorName: reserved.ActorName,
 	}).Get(ctx, &committed); err != nil {
 		return PilotTurnResult{}, err
 	}

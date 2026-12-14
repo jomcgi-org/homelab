@@ -4,7 +4,7 @@ go_library(
     name = "activities",
     srcs = ["activities.go"],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/worker/activities",
-    visibility = ["//projects/factory/v2/worker:__subpackages__"],
+    visibility = ["//projects/factory/v2:__subpackages__"],
     deps = [
         "//projects/factory/run/ateapi",
         "//projects/factory/v2/worker/conflict",
@@ -23,7 +23,9 @@ go_test(
         "//projects/factory/run/ateapi",
         "//projects/factory/v2/worker/conflict",
         "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials/insecure",
         "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
     ],
 )

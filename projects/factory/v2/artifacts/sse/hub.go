@@ -28,6 +28,9 @@ type Event struct {
 	TurnID    string          `json:"turn_id"`
 	Type      string          `json:"type"`
 	Seq       int64           `json:"seq,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	ToolName  string          `json:"tool_name,omitempty"`
+	ToolID    string          `json:"tool_id,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	Timestamp time.Time       `json:"timestamp"`
 }
@@ -64,22 +67,35 @@ func NewHub(maxHistory int) *Hub {
 // Publish records an event for turnID and delivers it to all current subscribers.
 // Publishing a "done" event also marks the stream closed after delivery.
 func (h *Hub) Publish(turnID, eventType string, seq int64, payload json.RawMessage) Event {
+	return h.PublishEvent(Event{
+		TurnID:  turnID,
+		Type:    eventType,
+		Seq:     seq,
+		Payload: payload,
+	})
+}
+
+// PublishEvent records a rich turn event (preserving text, tool metadata,
+// payload, and optional client timestamp) and delivers it to all current
+// subscribers. Publishing a "done" event also marks the stream closed.
+func (h *Hub) PublishEvent(ev Event) Event {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	ts := h.turns[turnID]
+	ts := h.turns[ev.TurnID]
 	if ts == nil {
 		ts = &turnStream{subs: make(map[*subscriber]struct{})}
-		h.turns[turnID] = ts
+		h.turns[ev.TurnID] = ts
 	}
 	ts.nextID++
-	ev := Event{
-		ID:        ts.nextID,
-		TurnID:    turnID,
-		Type:      eventType,
-		Seq:       seq,
-		Payload:   append(json.RawMessage(nil), payload...),
-		Timestamp: time.Now().UTC(),
+	ev.ID = ts.nextID
+	if len(ev.Payload) > 0 {
+		ev.Payload = append(json.RawMessage(nil), ev.Payload...)
+	}
+	if ev.Timestamp.IsZero() {
+		ev.Timestamp = time.Now().UTC()
+	} else {
+		ev.Timestamp = ev.Timestamp.UTC()
 	}
 	ts.history = append(ts.history, ev)
 	if len(ts.history) > h.maxHistory {
@@ -100,7 +116,7 @@ func (h *Hub) Publish(turnID, eventType string, seq int64, payload json.RawMessa
 			}
 		}
 	}
-	if eventType == "done" {
+	if ev.Type == "done" {
 		ts.closed = true
 		for sub := range ts.subs {
 			close(sub.ch)

@@ -67,8 +67,15 @@ func GracefulDeadline(maxLifetimeSeconds int) time.Duration {
 }
 
 // BuildCLICommand constructs the argv for the configured CLI ("claude",
-// "codex", or "command").
+// "codex", or "command"). An explicit non-empty a.Command slice always runs
+// directly so custom turns and verification probes work cleanly.
 func BuildCLICommand(a *Assignment) (string, []string, error) {
+	if len(a.Command) > 0 {
+		if strings.TrimSpace(a.Command[0]) == "" {
+			return "", nil, errors.New("command requires non-empty command[0]")
+		}
+		return a.Command[0], a.Command[1:], nil
+	}
 	switch strings.ToLower(strings.TrimSpace(a.CLI)) {
 	case "claude":
 		args := []string{
@@ -543,6 +550,12 @@ func mergeEnv(base []string, extra []string, overrides map[string]string) []stri
 	}
 	for k, v := range overrides {
 		m[k] = v
+	}
+	if strings.TrimSpace(m["OPENAI_BASE_URL"]) != "" && strings.TrimSpace(m["OPENAI_API_KEY"]) == "" {
+		m["OPENAI_API_KEY"] = "broker-injected"
+	}
+	if strings.TrimSpace(m["ANTHROPIC_BASE_URL"]) != "" && strings.TrimSpace(m["ANTHROPIC_API_KEY"]) == "" {
+		m["ANTHROPIC_API_KEY"] = "broker-injected"
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
