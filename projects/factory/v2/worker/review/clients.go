@@ -858,7 +858,74 @@ func (s *HTTPArtifactsStore) GetBlob(ctx context.Context, turnID, name string) (
 	return data, nil
 }
 
-// FetchCandidate queries GET /internal/v1/review/candidates/{basis_hash}.
+type reviewCandidateWire struct {
+	BasisHash        string    `json:"basis_hash"`
+	RepoKey          string    `json:"repo_key"`
+	AuthorApp        string    `json:"author_app"`
+	Branch           string    `json:"branch"`
+	CommitSHA        string    `json:"commit_sha"`
+	TreeSHA          string    `json:"tree_sha"`
+	MergeBase        string    `json:"merge_base"`
+	RulesDigest      string    `json:"rules_digest"`
+	TurnID           string    `json:"turn_id"`
+	FindingsBlobKey  string    `json:"findings_blob_key"`
+	FindingsSHA256   string    `json:"findings_sha256"`
+	CoverageComplete bool      `json:"coverage_complete"`
+	UnresolvedHold   bool      `json:"unresolved_hold"`
+	CreatedAt        time.Time `json:"created_at,omitempty"`
+}
+
+type putReviewCandidateWire struct {
+	BasisHash        string `json:"basis_hash,omitempty"`
+	RepoKey          string `json:"repo_key"`
+	AuthorApp        string `json:"author_app"`
+	Branch           string `json:"branch"`
+	CommitSHA        string `json:"commit_sha"`
+	TreeSHA          string `json:"tree_sha"`
+	MergeBase        string `json:"merge_base"`
+	RulesDigest      string `json:"rules_digest"`
+	TurnID           string `json:"turn_id"`
+	FindingsBlobKey  string `json:"findings_blob_key"`
+	FindingsSHA256   string `json:"findings_sha256"`
+	CoverageComplete bool   `json:"coverage_complete"`
+	UnresolvedHold   bool   `json:"unresolved_hold"`
+}
+
+type recordShadowDiffWire struct {
+	RepoKey         string          `json:"repo_key"`
+	PRNumber        int             `json:"pr_number"`
+	HeadSHA         string          `json:"head_sha"`
+	V2Verdict       string          `json:"v2_verdict"`
+	V2RoundClass    string          `json:"v2_round_class"`
+	V2FindingsCount int             `json:"v2_findings_count"`
+	V2BlockingCount int             `json:"v2_blocking_count"`
+	V2GatesJSON     json.RawMessage `json:"v2_gates_json,omitempty"`
+	V2MergeGroup    bool            `json:"v2_merge_group"`
+	V1Verdict       string          `json:"v1_verdict,omitempty"`
+	V1FindingsCount int             `json:"v1_findings_count,omitempty"`
+	V1GatesJSON     json.RawMessage `json:"v1_gates_json,omitempty"`
+	ParityOK        bool            `json:"parity_ok"`
+	DiffSummary     string          `json:"diff_summary,omitempty"`
+}
+
+func packCandidateDigests(rulesDigest, invariantDigest string) string {
+	r := strings.TrimSpace(rulesDigest)
+	inv := strings.TrimSpace(invariantDigest)
+	if inv == "" {
+		return r
+	}
+	return r + "|" + inv
+}
+
+func unpackCandidateDigests(packed string) (string, string) {
+	if r, inv, ok := strings.Cut(packed, "|"); ok {
+		return strings.TrimSpace(r), strings.TrimSpace(inv)
+	}
+	return strings.TrimSpace(packed), ""
+}
+
+// FetchCandidate queries GET /internal/v1/review/candidates/{basis_hash} and
+// verifies + hydrates the findings from the referenced committed turn blob.
 func (s *HTTPArtifactsStore) FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error) {
 	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
 	if base == "" {
@@ -887,11 +954,58 @@ func (s *HTTPArtifactsStore) FetchCandidate(ctx context.Context, basisHash strin
 	if statusErr := conflict.WrapHTTPStatus(resp.StatusCode, "factory-artifacts", strings.TrimSpace(string(body))); statusErr != nil {
 		return nil, false, statusErr
 	}
-	var cand CandidateReview
-	if err := json.Unmarshal(body, &cand); err != nil {
+	var wire reviewCandidateWire
+	if err := json.Unmarshal(body, &wire); err != nil {
 		return nil, false, fmt.Errorf("decode candidate review: %w", err)
 	}
-	return &cand, true, nil
+	rulesDigest, invariantDigest := unpackCandidateDigests(wire.RulesDigest)
+	cand := &CandidateReview{
+		CandidateID:      wire.TurnID,
+		BasisHash:        wire.BasisHash,
+		Repository:       wire.RepoKey,
+		AuthorApp:        wire.AuthorApp,
+		Branch:           wire.Branch,
+		CommitSHA:        wire.CommitSHA,
+		TreeSHA:          wire.TreeSHA,
+		MergeBase:        wire.MergeBase,
+		RulesDigest:      rulesDigest,
+		InvariantDigest:  invariantDigest,
+		CoverageStatus:   "incomplete",
+		CoverageComplete: wire.CoverageComplete,
+		UnresolvedHold:   wire.UnresolvedHold,
+		FindingsBlobKey:  wire.FindingsBlobKey,
+		FindingsSHA256:   wire.FindingsSHA256,
+		CreatedAt:        wire.CreatedAt,
+	}
+	if wire.CoverageComplete {
+		cand.CoverageStatus = "complete"
+	}
+	if strings.TrimSpace(wire.TurnID) != "" && strings.TrimSpace(wire.FindingsBlobKey) != "" {
+		rawBlob, err := s.GetBlob(ctx, wire.TurnID, wire.FindingsBlobKey)
+		if err != nil {
+			return nil, false, fmt.Errorf("fetch candidate findings blob %s/%s: %w", wire.TurnID, wire.FindingsBlobKey, err)
+		}
+		if want := strings.TrimSpace(wire.FindingsSHA256); want != "" {
+			if got := sha256Hex(rawBlob); !strings.EqualFold(got, want) {
+				return nil, false, fmt.Errorf("candidate findings blob sha256 mismatch: got %s, want %s", got, want)
+			}
+		}
+		var turnRes TurnResult
+		if err := json.Unmarshal(rawBlob, &turnRes); err == nil && strings.TrimSpace(turnRes.FinalText) != "" {
+			report, parseErr := ParseReviewReport(turnRes.FinalText)
+			if parseErr != nil {
+				return nil, false, fmt.Errorf("parse candidate findings report: %w", parseErr)
+			}
+			cand.Findings = report.Findings
+		} else {
+			report, parseErr := ParseReviewReport(string(rawBlob))
+			if parseErr != nil {
+				return nil, false, fmt.Errorf("parse candidate findings blob: %w", parseErr)
+			}
+			cand.Findings = report.Findings
+		}
+	}
+	return cand, true, nil
 }
 
 // SaveCandidate persists a candidate_review_v1 record via PUT /internal/v1/review/candidates/{basis_hash}.
@@ -900,7 +1014,31 @@ func (s *HTTPArtifactsStore) SaveCandidate(ctx context.Context, cand CandidateRe
 	if base == "" {
 		return errors.New("factory-artifacts URL not configured")
 	}
-	raw, err := json.Marshal(cand)
+	blobKey := strings.TrimSpace(cand.FindingsBlobKey)
+	if blobKey == "" {
+		blobKey = "result.json"
+	}
+	blobSHA := strings.TrimSpace(cand.FindingsSHA256)
+	if blobSHA == "" {
+		rawFindings, _ := json.Marshal(ReviewReport{Findings: cand.Findings})
+		blobSHA = sha256Hex(rawFindings)
+	}
+	wire := putReviewCandidateWire{
+		BasisHash:        cand.BasisHash,
+		RepoKey:          cand.Repository,
+		AuthorApp:        cand.AuthorApp,
+		Branch:           cand.Branch,
+		CommitSHA:        cand.CommitSHA,
+		TreeSHA:          cand.TreeSHA,
+		MergeBase:        cand.MergeBase,
+		RulesDigest:      packCandidateDigests(cand.RulesDigest, cand.InvariantDigest),
+		TurnID:           cand.CandidateID,
+		FindingsBlobKey:  blobKey,
+		FindingsSHA256:   blobSHA,
+		CoverageComplete: cand.CoverageComplete,
+		UnresolvedHold:   cand.UnresolvedHold,
+	}
+	raw, err := json.Marshal(wire)
 	if err != nil {
 		return err
 	}
@@ -928,7 +1066,43 @@ func (s *HTTPArtifactsStore) RecordShadowDiff(ctx context.Context, rec ShadowDif
 	if base == "" {
 		return "", errors.New("factory-artifacts URL not configured")
 	}
-	raw, err := json.Marshal(rec)
+	roundClass := "initial"
+	if len(rec.RoundBlockers) > 0 {
+		roundClass = "later"
+	}
+	v2Gates := json.RawMessage(`[]`)
+	if rec.V2HumanGate {
+		v2Gates = json.RawMessage(`["human_gate"]`)
+	}
+	v1Gates := json.RawMessage(`[]`)
+	if rec.V1HumanGate {
+		v1Gates = json.RawMessage(`["human_gate"]`)
+	}
+	summary := "match"
+	if len(rec.Differences) > 0 {
+		parts := make([]string, 0, len(rec.Differences))
+		for _, d := range rec.Differences {
+			parts = append(parts, fmt.Sprintf("%s:v1=%s,v2=%s", d.Field, d.V1Value, d.V2Value))
+		}
+		summary = strings.Join(parts, "; ")
+	}
+	wire := recordShadowDiffWire{
+		RepoKey:         rec.Repository,
+		PRNumber:        rec.PRNumber,
+		HeadSHA:         rec.HeadSHA,
+		V2Verdict:       rec.V2Verdict,
+		V2RoundClass:    roundClass,
+		V2FindingsCount: rec.V2BlockingCount,
+		V2BlockingCount: rec.V2BlockingCount,
+		V2GatesJSON:     v2Gates,
+		V2MergeGroup:    rec.MergeGroupActive,
+		V1Verdict:       rec.V1Verdict,
+		V1FindingsCount: rec.V1BlockingCount,
+		V1GatesJSON:     v1Gates,
+		ParityOK:        rec.ParityMatch,
+		DiffSummary:     summary,
+	}
+	raw, err := json.Marshal(wire)
 	if err != nil {
 		return "", err
 	}
@@ -953,15 +1127,22 @@ func (s *HTTPArtifactsStore) RecordShadowDiff(ctx context.Context, rec ShadowDif
 		return "", statusErr
 	}
 	var out struct {
-		DiffID string `json:"diff_id"`
-		ID     string `json:"id"`
+		DiffID json.RawMessage `json:"diff_id"`
+		ID     json.RawMessage `json:"id"`
 	}
 	_ = json.Unmarshal(body, &out)
-	if out.DiffID != "" {
-		return out.DiffID, nil
-	}
-	if out.ID != "" {
-		return out.ID, nil
+	for _, rawID := range []json.RawMessage{out.DiffID, out.ID} {
+		if len(rawID) == 0 {
+			continue
+		}
+		var strID string
+		if err := json.Unmarshal(rawID, &strID); err == nil && strID != "" {
+			return strID, nil
+		}
+		var numID int64
+		if err := json.Unmarshal(rawID, &numID); err == nil && numID > 0 {
+			return strconv.FormatInt(numID, 10), nil
+		}
 	}
 	return strconv.FormatInt(rec.RecordedAt.UnixNano(), 10), nil
 }

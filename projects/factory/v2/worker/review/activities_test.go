@@ -2,6 +2,8 @@ package review_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -815,5 +817,159 @@ func TestVerifyAndPublishReviewActiveIdempotentSkipsDuplicateWrites(t *testing.T
 	}
 	if res.PublishedCommentID != 88002 {
 		t.Fatalf("PublishedCommentID = %d, want 88002", res.PublishedCommentID)
+	}
+}
+
+func TestHTTPArtifactsStoreReviewWireContract(t *testing.T) {
+	resultBlob := `{"turn_id":"turn-cand-1","role":"reviewer","cli":"claude","status":"succeeded","exit_code":0,"final_text":"{\"findings\":[{\"id\":\"a.go:bug\",\"severity\":\"high\",\"path\":\"a.go\",\"line\":10,\"title\":\"nil deref\"}]}"}`
+	var storedCand map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/review/shadow-diffs":
+			var req struct {
+				RepoKey         string          `json:"repo_key"`
+				PRNumber        int             `json:"pr_number"`
+				HeadSHA         string          `json:"head_sha"`
+				V2Verdict       string          `json:"v2_verdict"`
+				V2RoundClass    string          `json:"v2_round_class"`
+				V2FindingsCount int             `json:"v2_findings_count"`
+				V2BlockingCount int             `json:"v2_blocking_count"`
+				V2GatesJSON     json.RawMessage `json:"v2_gates_json,omitempty"`
+				V2MergeGroup    bool            `json:"v2_merge_group"`
+				V1Verdict       string          `json:"v1_verdict,omitempty"`
+				V1FindingsCount int             `json:"v1_findings_count,omitempty"`
+				V1GatesJSON     json.RawMessage `json:"v1_gates_json,omitempty"`
+				ParityOK        bool            `json:"parity_ok"`
+				DiffSummary     string          `json:"diff_summary,omitempty"`
+			}
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil {
+				http.Error(w, "strict shadow diff decode failed: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			if req.RepoKey != "jomcgi-org/homelab" || req.PRNumber != 10281 || req.V2RoundClass == "" || !req.ParityOK {
+				http.Error(w, "unexpected shadow diff payload", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"diff_id": 42})
+
+		case r.Method == http.MethodPut && r.URL.Path == "/internal/v1/review/candidates/basis-abc":
+			var req struct {
+				BasisHash        string `json:"basis_hash,omitempty"`
+				RepoKey          string `json:"repo_key"`
+				AuthorApp        string `json:"author_app"`
+				Branch           string `json:"branch"`
+				CommitSHA        string `json:"commit_sha"`
+				TreeSHA          string `json:"tree_sha"`
+				MergeBase        string `json:"merge_base"`
+				RulesDigest      string `json:"rules_digest"`
+				TurnID           string `json:"turn_id"`
+				FindingsBlobKey  string `json:"findings_blob_key"`
+				FindingsSHA256   string `json:"findings_sha256"`
+				CoverageComplete bool   `json:"coverage_complete"`
+				UnresolvedHold   bool   `json:"unresolved_hold"`
+			}
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil {
+				http.Error(w, "strict candidate decode failed: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			storedCand = map[string]any{
+				"basis_hash":        req.BasisHash,
+				"repo_key":          req.RepoKey,
+				"author_app":        req.AuthorApp,
+				"branch":            req.Branch,
+				"commit_sha":        req.CommitSHA,
+				"tree_sha":          req.TreeSHA,
+				"merge_base":        req.MergeBase,
+				"rules_digest":      req.RulesDigest,
+				"turn_id":           req.TurnID,
+				"findings_blob_key": req.FindingsBlobKey,
+				"findings_sha256":   req.FindingsSHA256,
+				"coverage_complete": req.CoverageComplete,
+				"unresolved_hold":   req.UnresolvedHold,
+			}
+			_ = json.NewEncoder(w).Encode(storedCand)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/internal/v1/review/candidates/basis-abc":
+			_ = json.NewEncoder(w).Encode(storedCand)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/internal/v1/turns/turn-cand-1/blobs/result.json":
+			_, _ = w.Write([]byte(resultBlob))
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	store := &review.HTTPArtifactsStore{
+		BaseURL:    srv.URL,
+		HTTPClient: srv.Client(),
+	}
+
+	diffID, err := store.RecordShadowDiff(context.Background(), review.ShadowDiffRecord{
+		Repository:   "jomcgi-org/homelab",
+		PRNumber:     10281,
+		HeadSHA:      "8f4f948371260000000000000000000000000000",
+		V1Verdict:    review.VerdictAuthorApproved,
+		V2Verdict:    review.VerdictAuthorApproved,
+		V1Conclusion: review.ConclusionSuccess,
+		V2Conclusion: review.ConclusionSuccess,
+		ParityMatch:  true,
+		RecordedAt:   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("RecordShadowDiff: %v", err)
+	}
+	if diffID != "42" {
+		t.Fatalf("diffID = %q, want 42", diffID)
+	}
+
+	// Verify SaveCandidate + FetchCandidate strict wire contract & ValidateCandidateReuse round-trip.
+	sum := sha256.Sum256([]byte(resultBlob))
+	blobSHA := hex.EncodeToString(sum[:])
+	if err := store.SaveCandidate(context.Background(), review.CandidateReview{
+		CandidateID:      "turn-cand-1",
+		BasisHash:        "basis-abc",
+		Repository:       "jomcgi-org/homelab",
+		AuthorApp:        "jomcgi-factory[bot]",
+		Branch:           "factory/home-1",
+		CommitSHA:        "aaaa1111",
+		TreeSHA:          "bbbb2222",
+		MergeBase:        "cccc3333",
+		RulesDigest:      "rules-1",
+		InvariantDigest:  "inv-1",
+		CoverageStatus:   "complete",
+		CoverageComplete: true,
+		FindingsBlobKey:  "result.json",
+		FindingsSHA256:   blobSHA,
+	}); err != nil {
+		t.Fatalf("SaveCandidate: %v", err)
+	}
+	fetched, found, err := store.FetchCandidate(context.Background(), "basis-abc")
+	if err != nil || !found {
+		t.Fatalf("FetchCandidate: found=%v err=%v", found, err)
+	}
+	ok, reason := review.ValidateCandidateReuse(fetched, review.ReuseExpectation{
+		BasisHash:       "basis-abc",
+		Repository:      "jomcgi-org/homelab",
+		AuthorApp:       "jomcgi-factory[bot]",
+		Branch:          "factory/home-1",
+		CommitSHA:       "aaaa1111",
+		TreeSHA:         "bbbb2222",
+		MergeBase:       "cccc3333",
+		RulesDigest:     "rules-1",
+		InvariantDigest: "inv-1",
+	})
+	if !ok {
+		t.Fatalf("ValidateCandidateReuse failed: %s", reason)
+	}
+	if len(fetched.Findings) != 1 || fetched.Findings[0].ID != "a.go:bug" {
+		t.Fatalf("unexpected fetched findings: %+v", fetched.Findings)
 	}
 }

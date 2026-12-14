@@ -476,6 +476,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	var modelRuns []ModelRun
 	var coverageComplete bool
 	var candidateSaved bool
+	var findingsBlobKey string
+	var findingsSHA256 string
 
 	switch {
 	case in.AuthorApproved:
@@ -520,6 +522,13 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		findings = append(findings, bundle.Report.Findings...)
 		modelRuns = bundle.Report.ModelRuns
 		coverageComplete = true
+		for _, entry := range bundle.Manifest.Artifacts {
+			if strings.TrimSpace(entry.Name) == "result.json" {
+				findingsBlobKey = "result.json"
+				findingsSHA256 = strings.TrimSpace(entry.SHA256)
+				break
+			}
+		}
 	}
 
 	// Run model-verifier sidecar checks when configured and model runs exist.
@@ -649,6 +658,8 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			CoverageStatus:   "complete",
 			CoverageComplete: true,
 			UnresolvedHold:   hasHold,
+			FindingsBlobKey:  findingsBlobKey,
+			FindingsSHA256:   findingsSHA256,
 			Findings:         findings,
 			CreatedAt:        a.now(),
 		})
