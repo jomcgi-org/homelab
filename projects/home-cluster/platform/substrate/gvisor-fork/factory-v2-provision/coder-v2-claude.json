@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab",
-    "name": "coder-v2-claude-r2"
+    "name": "coder-v2-claude-r3"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "coder",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.13.23.37.26-81963a39a@sha256:2739d4ed5c9682db6203f5803bcf74ffd4ce0478f576b518eaf187100e48caa5",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.14.01.19.39-561b3c464@sha256:231b8ae3a6ae57ebe14b5c7cbfa76e7fde82a78c75194fa2fbd36da0ac5bdc7e",
       "command": ["/usr/local/bin/turn-agent", "--mode=seed"],
       "env": [
         {
@@ -29,6 +29,14 @@
         {
           "name": "TURN_AGENT_CLI",
           "value": "claude"
+        },
+        {
+          "name": "FACTORY_ARTIFACTS_URL",
+          "value": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080"
+        },
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "value": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic"
         },
         {
           "name": "NODE_EXTRA_CA_CERTS",

@@ -21,7 +21,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: factory-v2-fork-provision-2
+  name: factory-v2-fork-provision-3
   namespace: ate-system
   annotations:
     argocd.argoproj.io/sync-wave: "5"
@@ -64,6 +64,8 @@ spec:
               value: "1"
             - name: HOME
               value: /tmp
+            - name: CLUSTER_DOMAIN
+              value: cluster.local
           resources:
             requests:
               cpu: 50m

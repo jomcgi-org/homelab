@@ -59,6 +59,7 @@ WORKER_WAIT = float(os.environ.get("WORKER_WAIT_SECONDS", "900"))
 SEED_WAIT = float(os.environ.get("SEED_WAIT_SECONDS", "600"))
 POLL = float(os.environ.get("POLL_SECONDS", "3"))
 CALL_TIMEOUT = float(os.environ.get("CALL_TIMEOUT_SECONDS", "300"))
+CLUSTER_DOMAIN = os.environ.get("CLUSTER_DOMAIN", "cluster.local")
 IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\b")
 _SECRET_MARKERS = ("TOKEN", "KEY", "SECRET", "PASSWORD")
 
@@ -90,7 +91,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 TEMPLATES: tuple[TemplateSpec, ...] = (
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-r2",
+        name="coder-v2-r3",
         workload="coder-v2",
         filename="coder-v2",
         fork=True,
@@ -102,7 +103,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-claude-r2",
+        name="coder-v2-claude-r3",
         workload="coder-v2",
         filename="coder-v2-claude",
         fork=True,
@@ -114,7 +115,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-r2",
+        name="reviewer-v2-r3",
         workload="reviewer-v2",
         filename="reviewer-v2",
         fork=True,
@@ -126,7 +127,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="pilot-systrap",
-        name="pilot-systrap-v2-r2",
+        name="pilot-systrap-v2-r3",
         workload="pilot-systrap",
         filename="pilot-systrap-v2",
         fork=False,
@@ -138,14 +139,17 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
 )
 
-# Superseded unseeded v2 templates replaced blue/green by -r2; retired before
-# creating -r2 so their crash-looping seeds stop consuming pilot worker slots.
-# Never names any v1 template.
+# Superseded v2 templates replaced blue/green by -r3; retired before creating
+# -r3 so old seeds stop consuming pilot worker slots. Never names any v1 template.
 RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab", "coder-v2"),
     ("factory-r-homelab", "coder-v2-claude"),
     ("factory-r-homelab-review", "reviewer-v2"),
     ("pilot-systrap", "pilot-systrap-v2"),
+    ("factory-r-homelab", "coder-v2-r2"),
+    ("factory-r-homelab", "coder-v2-claude-r2"),
+    ("factory-r-homelab-review", "reviewer-v2-r2"),
+    ("pilot-systrap", "pilot-systrap-v2-r2"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;
@@ -320,6 +324,10 @@ def template_checks(spec: TemplateSpec, text: str) -> list[str]:
         (
             rf"(?m)^\s+value: {re.escape(spec.expected_cli)}$",
             f"TURN_AGENT_CLI value is not {spec.expected_cli}",
+        ),
+        (
+            r"(?m)^\s+- name: FACTORY_ARTIFACTS_URL$",
+            "FACTORY_ARTIFACTS_URL env is missing",
         ),
         (
             r"(?m)^\s+- name: NODE_EXTRA_CA_CERTS$",
@@ -551,23 +559,28 @@ def seed_state(pool: str, atespace: str) -> list[str]:
     ]
 
 
+def render_template_text(text: str) -> str:
+    """Expand ${CLUSTER_DOMAIN} to the configured cluster DNS suffix."""
+    return text.replace("${CLUSTER_DOMAIN}", CLUSTER_DOMAIN)
+
+
 def load_and_validate_templates(
     config_dir: Path,
-) -> list[tuple[TemplateSpec, Path, dict]]:
-    loaded: list[tuple[TemplateSpec, Path, dict]] = []
+) -> list[tuple[TemplateSpec, str, dict]]:
+    loaded: list[tuple[TemplateSpec, str, dict]] = []
     problems: list[str] = []
     for spec in TEMPLATES:
         yaml_path = config_dir / f"{spec.filename}.yaml"
         json_path = config_dir / f"{spec.filename}.json"
-        text = read_file(yaml_path)
-        desired = parse_json(read_file(json_path), json_path.name)
+        text = render_template_text(read_file(yaml_path))
+        desired = parse_json(render_template_text(read_file(json_path)), json_path.name)
         if not isinstance(desired, dict) or not isinstance(
             desired.get("metadata"), dict
         ):
             raise Failed(f"{json_path.name}: no metadata")
         problems.extend(template_checks(spec, text))
         problems.extend(template_json_problems(spec, text, desired))
-        loaded.append((spec, yaml_path, desired))
+        loaded.append((spec, text, desired))
     if problems:
         for p in problems:
             log(event="error", message=repr(p))
@@ -623,10 +636,12 @@ def apply(config_dir: Path, workdir: Path) -> None:
             )
 
     template_uids: list[tuple[TemplateSpec, str]] = []
-    for spec, yaml_path, desired in loaded:
+    for spec, yaml_text, desired in loaded:
         existing = template_json(spec.atespace, spec.name)
         if existing is None:
-            ate_ok("create", "actor-template", "-f", str(yaml_path))
+            rendered_path = workdir / f"{spec.filename}.yaml"
+            rendered_path.write_text(yaml_text)
+            ate_ok("create", "actor-template", "-f", str(rendered_path))
             log(
                 step="template",
                 result="created",
