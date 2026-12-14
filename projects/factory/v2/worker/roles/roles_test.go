@@ -3,6 +3,7 @@ package roles_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
@@ -123,4 +124,99 @@ requiredChecks:
 	if cfg.ReviewerCLI != "codex" || cfg.ReviewerModel != "gpt-5.4" || cfg.ReviewerTemplate != "reviewer-v2" || cfg.ReviewerAtespace != "factory-r-homelab" || cfg.ReviewerPool != "reviewer-v2" {
 		t.Fatalf("reviewer runtime fields not parsed: %+v", cfg)
 	}
+	if !slices.Equal(cfg.HumanGatePaths, []string{"AGENTS.md", "**/INVARIANTS.yaml"}) {
+		t.Fatalf("explicit HumanGatePaths overwritten: %v", cfg.HumanGatePaths)
+	}
+	if !slices.Equal(cfg.HumanGateLabels, []string{"human"}) {
+		t.Fatalf("explicit HumanGateLabels overwritten: %v", cfg.HumanGateLabels)
+	}
+}
+
+func TestReviewApplyHumanGateDefaults(t *testing.T) {
+	t.Run("populates default paths and labels when empty", func(t *testing.T) {
+		cfg := roles.Config{
+			Role:            roles.RoleReviewApply,
+			TemporalAddress: "127.0.0.1:7233",
+		}
+		if err := cfg.NormalizeAndValidate(); err != nil {
+			t.Fatalf("NormalizeAndValidate: %v", err)
+		}
+
+		wantPaths := []string{
+			"AGENTS.md",
+			"REVIEW.md",
+			"**/REVIEW.md",
+			".github/CODEOWNERS",
+			"projects/factory/broker/config/**",
+			"projects/factory/chart/gate/**",
+			"projects/factory/v2/worker/review/policy.go",
+			"projects/factory/v2/worker/review/verify.go",
+			"projects/factory/v2/worker/review/activities.go",
+			"projects/factory/v2/worker/roles/**",
+		}
+		for _, p := range wantPaths {
+			if !slices.Contains(cfg.HumanGatePaths, p) {
+				t.Errorf("default HumanGatePaths missing %q", p)
+			}
+		}
+		if !slices.Equal(cfg.HumanGatePaths, roles.DefaultHumanGatePaths) {
+			t.Fatalf("HumanGatePaths = %v, want %v", cfg.HumanGatePaths, roles.DefaultHumanGatePaths)
+		}
+		if !slices.Equal(cfg.HumanGateLabels, []string{"human", "needs-human"}) {
+			t.Fatalf("HumanGateLabels = %v, want [human needs-human]", cfg.HumanGateLabels)
+		}
+
+		// Verify fresh copies are returned so caller mutations do not affect package defaults.
+		origPath0 := roles.DefaultHumanGatePaths[0]
+		origLabel0 := roles.DefaultHumanGateLabels[0]
+		cfg.HumanGatePaths[0] = "mutated"
+		cfg.HumanGateLabels[0] = "mutated"
+		if roles.DefaultHumanGatePaths[0] != origPath0 {
+			t.Fatalf("mutating cfg.HumanGatePaths mutated DefaultHumanGatePaths")
+		}
+		if roles.DefaultHumanGateLabels[0] != origLabel0 {
+			t.Fatalf("mutating cfg.HumanGateLabels mutated DefaultHumanGateLabels")
+		}
+	})
+
+	t.Run("preserves non-empty explicit paths and labels verbatim", func(t *testing.T) {
+		wantPaths := []string{"custom/path.go", "other/**"}
+		wantLabels := []string{"custom-hold"}
+		cfg := roles.Config{
+			Role:            roles.RoleReviewApply,
+			TemporalAddress: "127.0.0.1:7233",
+			HumanGatePaths:  slices.Clone(wantPaths),
+			HumanGateLabels: slices.Clone(wantLabels),
+		}
+		if err := cfg.NormalizeAndValidate(); err != nil {
+			t.Fatalf("NormalizeAndValidate: %v", err)
+		}
+		if !slices.Equal(cfg.HumanGatePaths, wantPaths) {
+			t.Fatalf("HumanGatePaths = %v, want %v", cfg.HumanGatePaths, wantPaths)
+		}
+		if !slices.Equal(cfg.HumanGateLabels, wantLabels) {
+			t.Fatalf("HumanGateLabels = %v, want %v", cfg.HumanGateLabels, wantLabels)
+		}
+	})
+
+	t.Run("non-review-apply roles do not populate human gate defaults", func(t *testing.T) {
+		for _, r := range roles.AllRoles() {
+			if r == roles.RoleReviewApply {
+				continue
+			}
+			cfg := roles.Config{
+				Role:            r,
+				TemporalAddress: "127.0.0.1:7233",
+			}
+			if err := cfg.NormalizeAndValidate(); err != nil {
+				t.Fatalf("NormalizeAndValidate(%s): %v", r, err)
+			}
+			if len(cfg.HumanGatePaths) != 0 {
+				t.Errorf("role %s unexpectedly populated HumanGatePaths: %v", r, cfg.HumanGatePaths)
+			}
+			if len(cfg.HumanGateLabels) != 0 {
+				t.Errorf("role %s unexpectedly populated HumanGateLabels: %v", r, cfg.HumanGateLabels)
+			}
+		}
+	})
 }
