@@ -373,6 +373,8 @@ type CandidateReview struct {
 	CoverageStatus   string    `json:"coverage_status"`
 	CoverageComplete bool      `json:"coverage_complete"`
 	UnresolvedHold   bool      `json:"unresolved_hold"`
+	FindingsBlobKey  string    `json:"findings_blob_key,omitempty"`
+	FindingsSHA256   string    `json:"findings_sha256,omitempty"`
 	Findings         []Finding `json:"findings,omitempty"`
 	CreatedAt        time.Time `json:"created_at,omitempty"`
 }
