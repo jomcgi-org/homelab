@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"go.temporal.io/server/common/api"
 	"go.temporal.io/server/common/authorization"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"gopkg.in/yaml.v3"
 )
 
@@ -260,13 +262,19 @@ func NewAuthorizer(policy Policy) (*Authorizer, error) {
 
 // Authorize decides whether caller may execute target.
 // Health check APIs (gRPC Health/Check and GetSystemInfo) are permitted without opening
-// user or workflow RPCs. Every other RPC requires a valid SPIFFE Subject bound to the
-// target namespace (or explicit system admin membership).
-func (a *Authorizer) Authorize(_ context.Context, caller *authorization.Claims, target *authorization.CallTarget) (authorization.Result, error) {
+// user or workflow RPCs. Loopback-only internal-frontend RPCs (where Temporal decorates
+// ClaimMapper with NoopClaimMapper returning Subject=="" and System==RoleAdmin over a
+// plaintext loopback socket) are permitted for Temporal's own system workers. Every other
+// RPC requires a valid SPIFFE Subject bound to the target namespace (or explicit system
+// admin membership).
+func (a *Authorizer) Authorize(ctx context.Context, caller *authorization.Claims, target *authorization.CallTarget) (authorization.Result, error) {
 	if target == nil {
 		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "missing call target"}, nil
 	}
 	if authorization.IsHealthCheckAPI(target.APIName) {
+		return authorization.Result{Decision: authorization.DecisionAllow}, nil
+	}
+	if isInternalFrontendCall(ctx, caller) {
 		return authorization.Result{Decision: authorization.DecisionAllow}, nil
 	}
 	if caller == nil || caller.Subject == "" {
@@ -306,6 +314,22 @@ func (a *Authorizer) Authorize(_ context.Context, caller *authorization.Claims, 
 	default:
 		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "unknown API scope"}, nil
 	}
+}
+
+func isInternalFrontendCall(ctx context.Context, caller *authorization.Claims) bool {
+	if caller == nil || caller.Subject != "" || caller.System < authorization.RoleAdmin {
+		return false
+	}
+	p, ok := peer.FromContext(ctx)
+	if !ok || p == nil || p.AuthInfo != nil || p.Addr == nil {
+		return false
+	}
+	host, _, err := net.SplitHostPort(p.Addr.String())
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func requiredRoleForAccess(access api.Access) authorization.Role {

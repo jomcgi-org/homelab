@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/temporal-server/auth"
@@ -507,5 +508,51 @@ func (p *testPKI) authInfoForURIs(t *testing.T, uris []string) *authorization.Au
 				VerifiedChains: [][]*x509.Certificate{{cert.Leaf, p.caCert}},
 			},
 		},
+	}
+}
+
+func TestInternalFrontendLoopbackAuthorization(t *testing.T) {
+	az, err := auth.NewAuthorizer(auth.DefaultPolicy())
+	if err != nil {
+		t.Fatalf("NewAuthorizer: %v", err)
+	}
+	target := &authorization.CallTarget{
+		APIName:   "/temporal.api.workflowservice.v1.WorkflowService/StartWorkflowExecution",
+		Namespace: "temporal-system",
+	}
+	internalClaims := &authorization.Claims{System: authorization.RoleAdmin}
+
+	// Plaintext loopback internal-frontend call (NoopClaimMapper) is allowed.
+	loopbackCtx := peer.NewContext(context.Background(), &peer.Peer{
+		Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 54321},
+	})
+	res, err := az.Authorize(loopbackCtx, internalClaims, target)
+	if err != nil || res.Decision != authorization.DecisionAllow {
+		t.Fatalf("expected ALLOW for loopback internal-frontend, got decision=%v err=%v reason=%q", res.Decision, err, res.Reason)
+	}
+
+	// Missing peer context fails closed.
+	res, err = az.Authorize(context.Background(), internalClaims, target)
+	if err != nil || res.Decision != authorization.DecisionDeny {
+		t.Fatalf("expected DENY without peer context, got decision=%v err=%v", res.Decision, err)
+	}
+
+	// Non-loopback peer fails closed.
+	remoteCtx := peer.NewContext(context.Background(), &peer.Peer{
+		Addr: &net.TCPAddr{IP: net.IPv4(10, 42, 0, 99), Port: 54321},
+	})
+	res, err = az.Authorize(remoteCtx, internalClaims, target)
+	if err != nil || res.Decision != authorization.DecisionDeny {
+		t.Fatalf("expected DENY for remote peer, got decision=%v err=%v", res.Decision, err)
+	}
+
+	// TLS peer (frontend) with empty subject fails closed even from loopback.
+	tlsLoopbackCtx := peer.NewContext(context.Background(), &peer.Peer{
+		Addr:     &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 54321},
+		AuthInfo: credentials.TLSInfo{},
+	})
+	res, err = az.Authorize(tlsLoopbackCtx, internalClaims, target)
+	if err != nil || res.Decision != authorization.DecisionDeny {
+		t.Fatalf("expected DENY for TLS peer without SPIFFE subject, got decision=%v err=%v", res.Decision, err)
 	}
 }

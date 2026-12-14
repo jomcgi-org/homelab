@@ -10,6 +10,7 @@ go_library(
         "@io_temporal_go_server//common/api",
         "@io_temporal_go_server//common/authorization",
         "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//peer",
     ],
 )
 
@@ -28,6 +29,7 @@ go_test(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//credentials",
         "@org_golang_google_grpc//health/grpc_health_v1",
+        "@org_golang_google_grpc//peer",
         "@org_golang_google_grpc//status",
     ],
 )
