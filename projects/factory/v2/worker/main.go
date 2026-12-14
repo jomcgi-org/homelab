@@ -51,6 +51,9 @@ func main() {
 		temporalCAFlag         = flag.String("temporal-tls-ca", envOr("FACTORY_V2_TEMPORAL_TLS_CA", ""), "Temporal TLS CA bundle PEM")
 		artifactsURLFlag       = flag.String("artifacts-url", envOr("FACTORY_V2_ARTIFACTS_URL", ""), "factory-artifacts HTTP(S) base URL")
 		artifactsTokenFlag     = flag.String("artifacts-token-file", envOr("FACTORY_V2_ARTIFACTS_TOKEN_FILE", ""), "Projected SA JWT path for factory-artifacts")
+		artifactsActorHostFlag = flag.String("artifacts-actor-host", envOr("FACTORY_V2_ARTIFACTS_ACTOR_HOST", ""), "Actor-facing FQDN for factory-artifacts egress policy")
+		artifactsAudienceFlag  = flag.String("artifacts-audience", envOr("FACTORY_V2_ARTIFACTS_AUDIENCE", ""), "Actor JWT audience for factory-artifacts egress policy")
+		brokerActorHostFlag    = flag.String("broker-actor-host", envOr("FACTORY_V2_BROKER_ACTOR_HOST", ""), "Actor-facing FQDN for factory-broker egress policy")
 		ateEndpointFlag        = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
 		ateServerNameFlag      = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
 		ateCAFlag              = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
@@ -79,6 +82,9 @@ func main() {
 		temporalCA:         *temporalCAFlag,
 		artifactsURL:       *artifactsURLFlag,
 		artifactsToken:     *artifactsTokenFlag,
+		artifactsActorHost: *artifactsActorHostFlag,
+		artifactsAudience:  *artifactsAudienceFlag,
+		brokerActorHost:    *brokerActorHostFlag,
 		ateEndpoint:        *ateEndpointFlag,
 		ateServerName:      *ateServerNameFlag,
 		ateCA:              *ateCAFlag,
@@ -219,6 +225,9 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 		ATEClient:          ateClient,
 		ArtifactsURL:       cfg.ArtifactsURL,
 		ArtifactsTokenFile: cfg.ArtifactsTokenFile,
+		ArtifactsActorHost: cfg.ArtifactsActorHost,
+		ArtifactsAudience:  cfg.ArtifactsAudience,
+		BrokerActorHost:    cfg.BrokerActorHost,
 	}
 
 	switch cfg.Role {
@@ -337,6 +346,9 @@ type overrideValues struct {
 	temporalCA         string
 	artifactsURL       string
 	artifactsToken     string
+	artifactsActorHost string
+	artifactsAudience  string
+	brokerActorHost    string
 	ateEndpoint        string
 	ateServerName      string
 	ateCA              string
@@ -380,6 +392,15 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.artifactsToken != "" {
 		cfg.ArtifactsTokenFile = o.artifactsToken
+	}
+	if o.artifactsActorHost != "" {
+		cfg.ArtifactsActorHost = o.artifactsActorHost
+	}
+	if o.artifactsAudience != "" {
+		cfg.ArtifactsAudience = o.artifactsAudience
+	}
+	if o.brokerActorHost != "" {
+		cfg.BrokerActorHost = o.brokerActorHost
 	}
 	if o.ateEndpoint != "" {
 		cfg.ATEEndpoint = o.ateEndpoint

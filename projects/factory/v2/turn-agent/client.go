@@ -19,6 +19,11 @@ import (
 // which is always fatal and non-retryable.
 var ErrConflict = errors.New("artifact conflict (HTTP 409)")
 
+// actorJWTPlaceholder is sent on every outbound factory-artifacts request so
+// Substrate's atenet-egress replaces Authorization via replace_headers with a
+// minted Actor JWT (turn-agent holds zero real credentials).
+const actorJWTPlaceholder = "Bearer actor-jwt"
+
 // ArtifactsClient communicates outbound with factory-artifacts (or
 // factory-artifacts-intsec) through atenet-egress. It holds zero credentials:
 // the egress gateway injects the Actor JWT automatically.
@@ -54,7 +59,12 @@ func NewArtifactsClient(baseURL string, httpClient *http.Client) (*ArtifactsClie
 func (c *ArtifactsClient) GetAssignment(ctx context.Context) (*Assignment, error) {
 	var body []byte
 	err := c.doWithRetry(ctx, func() (*http.Request, error) {
-		return http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/assignment", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/assignment", nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", actorJWTPlaceholder)
+		return req, nil
 	}, func(resp *http.Response) error {
 		var readErr error
 		body, readErr = io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
@@ -83,7 +93,12 @@ func (c *ArtifactsClient) GetInput(ctx context.Context, name string, dst io.Writ
 
 	var found bool
 	err = c.doWithRetry(ctx, func() (*http.Request, error) {
-		return http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", actorJWTPlaceholder)
+		return req, nil
 	}, func(resp *http.Response) error {
 		if resp.StatusCode == http.StatusNotFound {
 			found = false
@@ -109,6 +124,7 @@ func (c *ArtifactsClient) PostEvent(ctx context.Context, evt StreamEvent) error 
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Authorization", actorJWTPlaceholder)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -132,6 +148,7 @@ func (c *ArtifactsClient) PostProgress(ctx context.Context, report ProgressRepor
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Authorization", actorJWTPlaceholder)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -162,6 +179,7 @@ func (c *ArtifactsClient) PutBlob(ctx context.Context, name string, data []byte)
 			return nil, err
 		}
 		req.ContentLength = int64(len(data))
+		req.Header.Set("Authorization", actorJWTPlaceholder)
 		req.Header.Set("X-Content-SHA256", sumHex)
 		req.Header.Set("Content-Type", "application/octet-stream")
 		return req, nil
@@ -190,6 +208,7 @@ func (c *ArtifactsClient) Commit(ctx context.Context, manifest Manifest) error {
 			return nil, err
 		}
 		req.ContentLength = int64(len(payload))
+		req.Header.Set("Authorization", actorJWTPlaceholder)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Content-SHA256", sumHex)
 		return req, nil

@@ -100,6 +100,9 @@ type Config struct {
 
 	ArtifactsURL       string `yaml:"artifactsUrl"`
 	ArtifactsTokenFile string `yaml:"artifactsTokenFile"`
+	ArtifactsActorHost string `yaml:"artifactsActorHost"`
+	ArtifactsAudience  string `yaml:"artifactsAudience"`
+	BrokerActorHost    string `yaml:"brokerActorHost"`
 
 	ATEEndpoint   string `yaml:"ateEndpoint"`
 	ATEServerName string `yaml:"ateServerName"`

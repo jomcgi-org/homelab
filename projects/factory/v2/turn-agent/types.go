@@ -1,28 +1,75 @@
 package main
 
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// StringOrNamedInputList unmarshals turn input lists encoded either as plain
+// strings (["base.bundle"]) or as structured objects
+// ([{"name":"base.bundle","sha256":"...","path":"/v1/inputs/base.bundle"}]).
+type StringOrNamedInputList []string
+
+// UnmarshalJSON parses either []string or []{name, sha256, path}.
+func (l *StringOrNamedInputList) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*l = nil
+		return nil
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	out := make([]string, 0, len(raw))
+	for i, elem := range raw {
+		var s string
+		if err := json.Unmarshal(elem, &s); err == nil {
+			if strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+			continue
+		}
+		var obj struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(elem, &obj); err != nil {
+			return fmt.Errorf("inputs[%d]: expected string or object with name: %w", i, err)
+		}
+		if strings.TrimSpace(obj.Name) == "" {
+			return fmt.Errorf("inputs[%d]: object missing non-empty name", i)
+		}
+		out = append(out, obj.Name)
+	}
+	*l = out
+	return nil
+}
+
 // Assignment describes a single turn fetched from GET /v1/assignment on
 // factory-artifacts or factory-artifacts-intsec.
 type Assignment struct {
-	TurnID             string            `json:"turn_id"`
-	WorkflowHash       string            `json:"workflow_hash,omitempty"`
-	TurnSeq            int               `json:"turn_seq,omitempty"`
-	Role               string            `json:"role"`
-	CLI                string            `json:"cli"`
-	CLIVersion         string            `json:"cli_version,omitempty"`
-	Model              string            `json:"model,omitempty"`
-	Prompt             string            `json:"prompt,omitempty"`
-	BaseSHA            string            `json:"base_sha,omitempty"`
-	SessionID          string            `json:"session_id,omitempty"`
-	Resume             bool              `json:"resume,omitempty"`
-	Interactive        bool              `json:"interactive,omitempty"`
-	MaxLifetimeSeconds int               `json:"max_lifetime_seconds,omitempty"`
-	MaxTurns           int               `json:"max_turns,omitempty"`
-	ContextWindow      int               `json:"context_window,omitempty"`
-	Inputs             []string          `json:"inputs,omitempty"`
-	Command            []string          `json:"command,omitempty"`
-	Env                map[string]string `json:"env,omitempty"`
-	StaticConfigPath   string            `json:"static_config_path,omitempty"`
-	TargetFiles        []string          `json:"target_files,omitempty"`
+	TurnID             string                 `json:"turn_id"`
+	WorkflowHash       string                 `json:"workflow_hash,omitempty"`
+	TurnSeq            int                    `json:"turn_seq,omitempty"`
+	Role               string                 `json:"role"`
+	CLI                string                 `json:"cli"`
+	CLIVersion         string                 `json:"cli_version,omitempty"`
+	Model              string                 `json:"model,omitempty"`
+	Prompt             string                 `json:"prompt,omitempty"`
+	BaseSHA            string                 `json:"base_sha,omitempty"`
+	SessionID          string                 `json:"session_id,omitempty"`
+	Resume             bool                   `json:"resume,omitempty"`
+	Interactive        bool                   `json:"interactive,omitempty"`
+	MaxLifetimeSeconds int                    `json:"max_lifetime_seconds,omitempty"`
+	MaxTurns           int                    `json:"max_turns,omitempty"`
+	ContextWindow      int                    `json:"context_window,omitempty"`
+	Inputs             StringOrNamedInputList `json:"inputs,omitempty"`
+	Command            []string               `json:"command,omitempty"`
+	Env                map[string]string      `json:"env,omitempty"`
+	StaticConfigPath   string                 `json:"static_config_path,omitempty"`
+	TargetFiles        []string               `json:"target_files,omitempty"`
 }
 
 // StreamEvent is posted incrementally to POST /v1/events for live SSE fan-out.

@@ -96,6 +96,7 @@ def test_v2_disabled_by_default_renders_zero_v2_objects() -> None:
     assert "system:serviceaccount:factory:review-apply" not in broker_cfg[
         "tokenReview"
     ].get("reviewerSubjects", [])
+    assert "pilot-systrap" not in broker_cfg["actorJwt"]["allowedAtespaces"]
 
 
 def test_v2_temporal_server_resources_and_policies() -> None:
@@ -399,7 +400,6 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
 
         cm = _one(docs, "ConfigMap", f"{role}-config")
         raw_cfg = cm["data"]["config.yaml"]
-        assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
         cfg = yaml.safe_load(raw_cfg)
         assert cfg["role"] == role
         assert cfg["taskQueue"] == role
@@ -407,6 +407,30 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
             "factory-intsec" if role in _V2_INTSEC_ROLES else "factory"
         )
         assert cfg["temporalAddress"] == "temporal-server.factory.svc:7233"
+        assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["temporalAddress"]
+        assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["temporalServerName"]
+        assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["artifactsUrl"]
+        if role in _V2_RUNNERS:
+            expected_artifacts_svc = (
+                "factory-artifacts-intsec"
+                if role in _V2_INTSEC_ROLES
+                else "factory-artifacts"
+            )
+            assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["ateEndpoint"]
+            assert _FORBIDDEN_CLUSTER_SUFFIX not in cfg["ateServerName"]
+            assert (
+                cfg["artifactsActorHost"]
+                == f"{expected_artifacts_svc}.factory{_FORBIDDEN_CLUSTER_SUFFIX}"
+            )
+            assert cfg["artifactsAudience"] == expected_artifacts_svc
+            assert (
+                cfg["brokerActorHost"]
+                == f"factory-broker.factory{_FORBIDDEN_CLUSTER_SUFFIX}"
+            )
+        else:
+            assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
+            assert "artifactsActorHost" not in cfg
+            assert "brokerActorHost" not in cfg
         if role == "author-runner":
             assert cfg["censusTargets"] == [
                 {
@@ -468,6 +492,7 @@ def test_v2_broker_fact6_and_fact12_plumbing() -> None:
         "system:serviceaccount:factory:review-apply"
         in broker_cfg["tokenReview"]["reviewerSubjects"]
     )
+    assert "pilot-systrap" in broker_cfg["actorJwt"]["allowedAtespaces"]
 
     broker_cnp = _one(docs, "CiliumNetworkPolicy", "factory-broker")
     admin_rule = next(
@@ -514,11 +539,58 @@ def test_broker_v2grants_allows_factory_db_egress_without_connector() -> None:
 
 def test_v2_no_full_cluster_domain_suffix_in_any_v2_manifest() -> None:
     docs = _render("v2.enabled=true", "broker.v2Grants.enabled=true")
+    runner_configmaps = {f"{r}-config" for r in _V2_RUNNERS}
     for doc in docs:
-        if doc["metadata"]["name"] in _V2_NAMES:
-            assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(doc), (
-                f"{doc['kind']}/{doc['metadata']['name']} contains {_FORBIDDEN_CLUSTER_SUFFIX}"
+        name = doc["metadata"]["name"]
+        if name not in _V2_NAMES:
+            continue
+        if doc["kind"] == "ConfigMap" and name in runner_configmaps:
+            cfg = yaml.safe_load(doc["data"]["config.yaml"])
+            # Pod-to-pod URLs MUST stay short .svc names without clusterDomain.
+            for key in (
+                "temporalAddress",
+                "temporalServerName",
+                "artifactsUrl",
+                "ateEndpoint",
+                "ateServerName",
+                "otlpEndpoint",
+            ):
+                if key in cfg:
+                    assert _FORBIDDEN_CLUSTER_SUFFIX not in str(cfg[key]), (
+                        f"{name} pod-to-pod field {key}={cfg[key]!r} must not include {_FORBIDDEN_CLUSTER_SUFFIX}"
+                    )
+            # Substrate actor-facing egress hosts MUST be FQDN with clusterDomain.
+            assert cfg["artifactsActorHost"].endswith(_FORBIDDEN_CLUSTER_SUFFIX)
+            assert (
+                cfg["brokerActorHost"]
+                == f"factory-broker.factory{_FORBIDDEN_CLUSTER_SUFFIX}"
             )
+            # No other field in runner config.yaml may contain the suffix.
+            scrubbed = {
+                k: v
+                for k, v in cfg.items()
+                if k not in {"artifactsActorHost", "brokerActorHost"}
+            }
+            assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(scrubbed), (
+                f"{name} contains {_FORBIDDEN_CLUSTER_SUFFIX} outside actor egress hosts"
+            )
+            continue
+        assert _FORBIDDEN_CLUSTER_SUFFIX not in yaml.safe_dump(doc), (
+            f"{doc['kind']}/{name} contains {_FORBIDDEN_CLUSTER_SUFFIX}"
+        )
+
+    # Verify actor egress hosts honor custom clusterDomain (never hardcoded).
+    custom_docs = _render("v2.enabled=true", "clusterDomain=homelab.local")
+    author_cfg = yaml.safe_load(
+        _one(custom_docs, "ConfigMap", "author-runner-config")["data"]["config.yaml"]
+    )
+    assert (
+        author_cfg["artifactsActorHost"]
+        == "factory-artifacts.factory.svc.homelab.local"
+    )
+    assert author_cfg["brokerActorHost"] == "factory-broker.factory.svc.homelab.local"
+    assert author_cfg["artifactsUrl"] == "http://factory-artifacts.factory.svc:8080"
+    assert author_cfg["temporalAddress"] == "temporal-server.factory.svc:7233"
 
 
 def test_v2_requires_broker_enabled() -> None:

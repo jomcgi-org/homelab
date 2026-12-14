@@ -744,3 +744,131 @@ func TestEndToEndTurn_CommandModeProbe(t *testing.T) {
 		t.Fatalf("unexpected command result: %+v", res)
 	}
 }
+
+func TestAssignmentInputsUnmarshalBothShapes(t *testing.T) {
+	var a1 Assignment
+	if err := json.Unmarshal([]byte(`{"turn_id":"t1","inputs":["repo.bundle","cli_state.jsonl.gz"]}`), &a1); err != nil {
+		t.Fatalf("unmarshal string list: %v", err)
+	}
+	if len(a1.Inputs) != 2 || a1.Inputs[0] != "repo.bundle" || a1.Inputs[1] != "cli_state.jsonl.gz" {
+		t.Fatalf("got string inputs = %v", a1.Inputs)
+	}
+
+	var a2 Assignment
+	if err := json.Unmarshal([]byte(`{
+		"turn_id":"t2",
+		"inputs":[
+			{"name":"repo.bundle","sha256":"abc123","path":"/v1/inputs/repo.bundle"},
+			{"name":"cli_state.jsonl.gz","sha256":"def456","path":"/v1/inputs/cli_state.jsonl.gz"}
+		]
+	}`), &a2); err != nil {
+		t.Fatalf("unmarshal object list: %v", err)
+	}
+	if len(a2.Inputs) != 2 || a2.Inputs[0] != "repo.bundle" || a2.Inputs[1] != "cli_state.jsonl.gz" {
+		t.Fatalf("got object inputs = %v", a2.Inputs)
+	}
+}
+
+func TestArtifactsClientSendsPlaceholderActorJWT(t *testing.T) {
+	var mu sync.Mutex
+	seenPaths := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seenPaths[r.Method+" "+r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/assignment":
+			_, _ = w.Write([]byte(`{"turn_id":"t-auth","role":"coder","cli":"command","command":["echo","ok"]}`))
+		case "/v1/inputs/base.bundle":
+			_, _ = w.Write([]byte("bundle"))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := c.GetAssignment(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := c.GetInput(ctx, "base.bundle", &buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PostProgress(ctx, ProgressReport{TurnID: "t-auth", Phase: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PostEvent(ctx, StreamEvent{TurnID: "t-auth", Type: "text", Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutBlob(ctx, "result.json", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Commit(ctx, Manifest{TurnID: "t-auth"}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, key := range []string{
+		"GET /v1/assignment",
+		"GET /v1/inputs/base.bundle",
+		"POST /v1/progress",
+		"POST /v1/events",
+		"PUT /v1/blobs/result.json",
+		"POST /v1/commit",
+	} {
+		if got := seenPaths[key]; got != "Bearer actor-jwt" {
+			t.Errorf("%s Authorization = %q, want %q", key, got, "Bearer actor-jwt")
+		}
+	}
+}
+
+func TestBuildCLICommandExplicitCommandOverrideAndBrokerEnvInjection(t *testing.T) {
+	bin, args, err := BuildCLICommand(&Assignment{
+		CLI:     "codex",
+		Command: []string{"/bin/sh", "-c", "echo custom"},
+	})
+	if err != nil || bin != "/bin/sh" || len(args) != 2 || args[1] != "echo custom" {
+		t.Fatalf("BuildCLICommand override = (%q, %v, %v)", bin, args, err)
+	}
+
+	env := mergeEnv(
+		[]string{"OPENAI_BASE_URL=http://broker/v1", "ANTHROPIC_BASE_URL=http://broker/anthropic"},
+		nil,
+		nil,
+	)
+	kv := make(map[string]string, len(env))
+	for _, e := range env {
+		if k, v, ok := strings.Cut(e, "="); ok {
+			kv[k] = v
+		}
+	}
+	if kv["OPENAI_API_KEY"] != "broker-injected" {
+		t.Errorf("unexpected openai key value %q, want broker-injected", kv["OPENAI_API_KEY"])
+	}
+	if kv["ANTHROPIC_API_KEY"] != "broker-injected" {
+		t.Errorf("unexpected anthropic key value %q, want broker-injected", kv["ANTHROPIC_API_KEY"])
+	}
+
+	// Existing explicit keys must not be overwritten; unset base URLs must not inject keys.
+	env2 := mergeEnv([]string{"OPENAI_BASE_URL=http://broker/v1"}, nil, map[string]string{
+		"OPENAI_API_KEY": "explicit-placeholder",
+	})
+	kv2 := make(map[string]string, len(env2))
+	for _, e := range env2 {
+		if k, v, ok := strings.Cut(e, "="); ok {
+			kv2[k] = v
+		}
+	}
+	if kv2["OPENAI_API_KEY"] != "explicit-placeholder" {
+		t.Errorf("unexpected openai key value %q, want explicit-placeholder", kv2["OPENAI_API_KEY"])
+	}
+	if _, ok := kv2["ANTHROPIC_API_KEY"]; ok {
+		t.Errorf("anthropic key should not be injected when ANTHROPIC_BASE_URL is unset")
+	}
+}

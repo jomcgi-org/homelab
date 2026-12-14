@@ -154,6 +154,7 @@ func New(cfg Config) (*Server, error) {
 
 	// Internal control-plane API.
 	s.mux.Handle("POST /internal/v1/grants/reserve", internal(s.handleReserveGrant))
+	s.mux.Handle("PUT /internal/v1/grants/{turn_id}/inputs/{name...}", internal(s.handleInternalPutInput))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/activate", internal(s.handleActivateGrant))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/revoke", internal(s.handleRevokeGrant))
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
@@ -206,23 +207,46 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 
 // --- Internal Control API ---
 
+// TurnAssignmentSpec holds actor execution parameters persisted on turn_grant
+// and merged into GET /v1/assignment for turn-agent.
+type TurnAssignmentSpec struct {
+	CLI                string            `json:"cli,omitempty"`
+	CLIVersion         string            `json:"cli_version,omitempty"`
+	Model              string            `json:"model,omitempty"`
+	Prompt             string            `json:"prompt,omitempty"`
+	Command            []string          `json:"command,omitempty"`
+	BaseSHA            string            `json:"base_sha,omitempty"`
+	SessionID          string            `json:"session_id,omitempty"`
+	Resume             bool              `json:"resume,omitempty"`
+	Interactive        bool              `json:"interactive,omitempty"`
+	MaxLifetimeSeconds int               `json:"max_lifetime_seconds,omitempty"`
+	MaxTurns           int               `json:"max_turns,omitempty"`
+	ContextWindow      int               `json:"context_window,omitempty"`
+	StaticConfigPath   string            `json:"static_config_path,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	TargetFiles        []string          `json:"target_files,omitempty"`
+}
+
 type reserveGrantRequest struct {
-	TurnID         string           `json:"turn_id"`
-	WorkflowID     string           `json:"workflow_id"`
-	TurnSeq        int              `json:"turn_seq"`
-	Atespace       string           `json:"atespace"`
-	PoolNamespace  string           `json:"pool_namespace"`
-	PoolName       string           `json:"pool_name"`
-	ActorName      string           `json:"actor_name"`
-	Generation     int64            `json:"generation"`
-	Role           string           `json:"role"`
-	ModelAllowlist []string         `json:"model_allowlist"`
-	TaskPin        string           `json:"task_pin"`
-	InputKeys      []store.InputRef `json:"input_keys"`
-	OutputPrefix   string           `json:"output_prefix"`
-	MaxConcurrency int              `json:"max_concurrency"`
-	MaxSpendMicros int64            `json:"max_spend_micros"`
-	TTLSeconds     int64            `json:"ttl_seconds"`
+	TurnID           string              `json:"turn_id"`
+	WorkflowID       string              `json:"workflow_id"`
+	TurnSeq          int                 `json:"turn_seq"`
+	Atespace         string              `json:"atespace"`
+	PoolNamespace    string              `json:"pool_namespace"`
+	PoolName         string              `json:"pool_name"`
+	ActorName        string              `json:"actor_name"`
+	Generation       int64               `json:"generation"`
+	Role             string              `json:"role"`
+	ModelAllowlist   []string            `json:"model_allowlist"`
+	TaskPin          string              `json:"task_pin"`
+	InputKeys        []store.InputRef    `json:"input_keys"`
+	Assignment       *TurnAssignmentSpec `json:"assignment,omitempty"`
+	OutputPrefix     string              `json:"output_prefix"`
+	MaxConcurrency   int                 `json:"max_concurrency"`
+	MaxSpendMicros   int64               `json:"max_spend_micros"`
+	BudgetMicros     int64               `json:"budget_micros"`
+	TTLSeconds       int64               `json:"ttl_seconds"`
+	ExpiresInSeconds int64               `json:"expires_in_seconds"`
 }
 
 func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
@@ -234,6 +258,12 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 	if !s.atespaceAllowed(req.Atespace) {
 		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
 		return
+	}
+	if strings.TrimSpace(req.WorkflowID) == "" {
+		req.WorkflowID = req.TurnID
+	}
+	if strings.TrimSpace(req.OutputPrefix) == "" && strings.TrimSpace(req.TurnID) != "" {
+		req.OutputPrefix = "turns/" + strings.Trim(req.TurnID, "/")
 	}
 	req.OutputPrefix = strings.Trim(req.OutputPrefix, "/")
 	if err := validateRelativePath(req.OutputPrefix); err != nil {
@@ -255,6 +285,9 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 		seenInputs[req.InputKeys[i].Name] = true
 	}
 	ttl := req.TTLSeconds
+	if ttl == 0 && req.ExpiresInSeconds != 0 {
+		ttl = req.ExpiresInSeconds
+	}
 	if ttl == 0 {
 		ttl = DefaultGrantTTLSeconds
 	}
@@ -262,7 +295,11 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_ttl")
 		return
 	}
-	if req.MaxConcurrency < 0 || req.MaxSpendMicros < 0 {
+	maxSpend := req.MaxSpendMicros
+	if maxSpend == 0 && req.BudgetMicros != 0 {
+		maxSpend = req.BudgetMicros
+	}
+	if req.MaxConcurrency < 0 || maxSpend < 0 {
 		writeJSONError(w, http.StatusBadRequest, "invalid_limits")
 		return
 	}
@@ -271,6 +308,16 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Generation == 0 {
 		req.Generation = 1
+	}
+
+	assignmentRaw := json.RawMessage(`{}`)
+	if req.Assignment != nil {
+		encoded, err := json.Marshal(req.Assignment)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_assignment")
+			return
+		}
+		assignmentRaw = encoded
 	}
 
 	grant, created, err := s.store.ReserveGrant(r.Context(), store.ReserveGrantParams{
@@ -286,9 +333,10 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 		ModelAllowlist: req.ModelAllowlist,
 		TaskPin:        req.TaskPin,
 		InputKeys:      req.InputKeys,
+		Assignment:     assignmentRaw,
 		OutputPrefix:   req.OutputPrefix,
 		MaxConcurrency: req.MaxConcurrency,
-		MaxSpendMicros: req.MaxSpendMicros,
+		MaxSpendMicros: maxSpend,
 		ExpiresAt:      time.Now().UTC().Add(time.Duration(ttl) * time.Second),
 	})
 	switch {
@@ -310,8 +358,104 @@ func (s *Server) handleReserveGrant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, grant)
 }
 
+type putInputResponse struct {
+	Name      string `json:"name"`
+	S3Key     string `json:"s3_key"`
+	SHA256    string `json:"sha256"`
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+func (s *Server) handleInternalPutInput(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	if err := validateRelativePath(turnID); err != nil || strings.Contains(turnID, "/") {
+		writeJSONError(w, http.StatusBadRequest, "invalid_turn_id")
+		return
+	}
+	name := r.PathValue("name")
+	if err := validateRelativePath(name); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_input_name")
+		return
+	}
+	grant, _, _, err := s.store.GetGrant(r.Context(), turnID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case err != nil:
+		s.logger.Error("put input lookup grant failed", "turn_id", turnID, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if !s.atespaceAllowed(grant.Atespace) {
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, s.maxBlobBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read_body_failed")
+		return
+	}
+	if int64(len(body)) > s.maxBlobBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "input_too_large")
+		return
+	}
+	sum := sha256.Sum256(body)
+	gotSHA := hex.EncodeToString(sum[:])
+	if wantSHA := strings.TrimSpace(r.Header.Get("X-Content-SHA256")); wantSHA != "" {
+		if !isValidSHA256(strings.ToLower(wantSHA)) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_content_sha256")
+			return
+		}
+		if !strings.EqualFold(gotSHA, wantSHA) {
+			writeJSONError(w, http.StatusBadRequest, "sha256_mismatch")
+			return
+		}
+	}
+
+	s3Key := "inputs/" + turnID + "/" + name
+	ref := store.InputRef{
+		Name:   name,
+		S3Key:  s3Key,
+		SHA256: gotSHA,
+		Path:   "/v1/inputs/" + name,
+	}
+	contentType := r.Header.Get("Content-Type")
+	_, created, err := s.store.AddInputKey(r.Context(), turnID, ref, func(ctx context.Context) error {
+		return s.objects.Put(ctx, s3Key, body, contentType)
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case errors.Is(err, store.ErrConflict):
+		writeJSONError(w, http.StatusConflict, "input_conflict")
+		return
+	case errors.Is(err, store.ErrInvalidInput):
+		writeJSONError(w, http.StatusBadRequest, "invalid_request")
+		return
+	case err != nil:
+		s.logger.Error("put input failed", "turn_id", turnID, "name", name, "err", err)
+		writeJSONError(w, http.StatusBadGateway, "input_upload_failed")
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, putInputResponse{
+		Name:      ref.Name,
+		S3Key:     ref.S3Key,
+		SHA256:    ref.SHA256,
+		Path:      ref.Path,
+		SizeBytes: int64(len(body)),
+	})
+}
+
 type activateGrantRequest struct {
-	ActorUID string `json:"actor_uid"`
+	ActorUID  string `json:"actor_uid"`
+	ActorName string `json:"actor_name,omitempty"`
 }
 
 func (s *Server) handleActivateGrant(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +465,7 @@ func (s *Server) handleActivateGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "actor_uid_required")
 		return
 	}
-	grant, err := s.store.ActivateGrant(r.Context(), turnID, req.ActorUID)
+	grant, err := s.store.ActivateGrantWithActor(r.Context(), turnID, req.ActorUID, strings.TrimSpace(req.ActorName))
 	switch {
 	case errors.Is(err, store.ErrInvalidInput):
 		writeJSONError(w, http.StatusBadRequest, "actor_uid_required")
@@ -357,9 +501,13 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 type grantStatusResponse struct {
-	Grant  store.Grant   `json:"grant"`
-	Blobs  []store.Blob  `json:"blobs"`
-	Commit *store.Commit `json:"commit,omitempty"`
+	Grant          store.Grant   `json:"grant"`
+	Blobs          []store.Blob  `json:"blobs"`
+	Commit         *store.Commit `json:"commit,omitempty"`
+	Committed      bool          `json:"committed"`
+	ManifestKey    string        `json:"manifest_key,omitempty"`
+	ManifestSHA256 string        `json:"manifest_sha256,omitempty"`
+	Outcome        string        `json:"outcome,omitempty"`
 }
 
 func (s *Server) handleGetGrant(w http.ResponseWriter, r *http.Request) {
@@ -378,11 +526,42 @@ func (s *Server) handleGetGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "grant_not_found")
 		return
 	}
-	writeJSON(w, http.StatusOK, grantStatusResponse{
+	resp := grantStatusResponse{
 		Grant:  grant,
 		Blobs:  blobs,
 		Commit: commit,
-	})
+	}
+	if commit != nil {
+		resp.Committed = true
+		resp.ManifestKey = strings.TrimRight(grant.OutputPrefix, "/") + "/manifest.json"
+		resp.ManifestSHA256 = commit.ManifestSHA256
+		resp.Outcome = outcomeFromManifest(commit.ManifestJSON)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func outcomeFromManifest(raw json.RawMessage) string {
+	var m struct {
+		Outcome  string `json:"outcome"`
+		Status   string `json:"status"`
+		ExitCode *int   `json:"exit_code"`
+		TimedOut bool   `json:"timed_out"`
+	}
+	if err := json.Unmarshal(raw, &m); err == nil {
+		if v := strings.TrimSpace(m.Outcome); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(m.Status); v != "" {
+			return v
+		}
+		if m.TimedOut {
+			return "timed_out"
+		}
+		if m.ExitCode != nil && *m.ExitCode != 0 {
+			return "failed"
+		}
+	}
+	return "succeeded"
 }
 
 func (s *Server) handleInternalGetBlob(w http.ResponseWriter, r *http.Request) {
@@ -575,18 +754,33 @@ type assignmentInput struct {
 }
 
 type assignmentResponse struct {
-	TurnID         string            `json:"turn_id"`
-	WorkflowID     string            `json:"workflow_id"`
-	TurnSeq        int               `json:"turn_seq"`
-	Atespace       string            `json:"atespace"`
-	ActorName      string            `json:"actor_name"`
-	ActorUID       string            `json:"actor_uid"`
-	Role           string            `json:"role"`
-	ModelAllowlist []string          `json:"model_allowlist"`
-	TaskPin        string            `json:"task_pin"`
-	OutputPrefix   string            `json:"output_prefix"`
-	ExpiresAt      time.Time         `json:"expires_at"`
-	Inputs         []assignmentInput `json:"inputs"`
+	TurnID             string            `json:"turn_id"`
+	WorkflowID         string            `json:"workflow_id"`
+	TurnSeq            int               `json:"turn_seq"`
+	Atespace           string            `json:"atespace"`
+	ActorName          string            `json:"actor_name"`
+	ActorUID           string            `json:"actor_uid"`
+	Role               string            `json:"role"`
+	ModelAllowlist     []string          `json:"model_allowlist"`
+	TaskPin            string            `json:"task_pin"`
+	OutputPrefix       string            `json:"output_prefix"`
+	ExpiresAt          time.Time         `json:"expires_at"`
+	Inputs             []assignmentInput `json:"inputs"`
+	CLI                string            `json:"cli,omitempty"`
+	CLIVersion         string            `json:"cli_version,omitempty"`
+	Model              string            `json:"model,omitempty"`
+	Prompt             string            `json:"prompt,omitempty"`
+	Command            []string          `json:"command,omitempty"`
+	BaseSHA            string            `json:"base_sha,omitempty"`
+	SessionID          string            `json:"session_id,omitempty"`
+	Resume             bool              `json:"resume,omitempty"`
+	Interactive        bool              `json:"interactive,omitempty"`
+	MaxLifetimeSeconds int               `json:"max_lifetime_seconds,omitempty"`
+	MaxTurns           int               `json:"max_turns,omitempty"`
+	ContextWindow      int               `json:"context_window,omitempty"`
+	StaticConfigPath   string            `json:"static_config_path,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	TargetFiles        []string          `json:"target_files,omitempty"`
 }
 
 func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
@@ -596,25 +790,48 @@ func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
 	}
 	inputs := make([]assignmentInput, 0, len(grant.InputKeys))
 	for _, in := range grant.InputKeys {
+		path := in.Path
+		if path == "" {
+			path = "/v1/inputs/" + in.Name
+		}
 		inputs = append(inputs, assignmentInput{
 			Name:   in.Name,
 			SHA256: in.SHA256,
-			Path:   "/v1/inputs/" + in.Name,
+			Path:   path,
 		})
 	}
+	var spec TurnAssignmentSpec
+	if len(grant.Assignment) > 0 {
+		_ = json.Unmarshal(grant.Assignment, &spec)
+	}
 	writeJSON(w, http.StatusOK, assignmentResponse{
-		TurnID:         grant.TurnID,
-		WorkflowID:     grant.WorkflowID,
-		TurnSeq:        grant.TurnSeq,
-		Atespace:       grant.Atespace,
-		ActorName:      grant.ActorName,
-		ActorUID:       grant.ActorUID,
-		Role:           grant.Role,
-		ModelAllowlist: grant.ModelAllowlist,
-		TaskPin:        grant.TaskPin,
-		OutputPrefix:   grant.OutputPrefix,
-		ExpiresAt:      grant.ExpiresAt,
-		Inputs:         inputs,
+		TurnID:             grant.TurnID,
+		WorkflowID:         grant.WorkflowID,
+		TurnSeq:            grant.TurnSeq,
+		Atespace:           grant.Atespace,
+		ActorName:          grant.ActorName,
+		ActorUID:           grant.ActorUID,
+		Role:               grant.Role,
+		ModelAllowlist:     grant.ModelAllowlist,
+		TaskPin:            grant.TaskPin,
+		OutputPrefix:       grant.OutputPrefix,
+		ExpiresAt:          grant.ExpiresAt,
+		Inputs:             inputs,
+		CLI:                spec.CLI,
+		CLIVersion:         spec.CLIVersion,
+		Model:              spec.Model,
+		Prompt:             spec.Prompt,
+		Command:            spec.Command,
+		BaseSHA:            spec.BaseSHA,
+		SessionID:          spec.SessionID,
+		Resume:             spec.Resume,
+		Interactive:        spec.Interactive,
+		MaxLifetimeSeconds: spec.MaxLifetimeSeconds,
+		MaxTurns:           spec.MaxTurns,
+		ContextWindow:      spec.ContextWindow,
+		StaticConfigPath:   spec.StaticConfigPath,
+		Env:                spec.Env,
+		TargetFiles:        spec.TargetFiles,
 	})
 }
 
@@ -659,9 +876,12 @@ func (s *Server) handleActorGetInput(w http.ResponseWriter, r *http.Request) {
 }
 
 type progressRequest struct {
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
-	Step    string `json:"step,omitempty"`
+	TurnID    string `json:"turn_id,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Phase     string `json:"phase,omitempty"`
+	Message   string `json:"message,omitempty"`
+	Step      string `json:"step,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
 }
 
 func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
@@ -674,7 +894,14 @@ func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	if req.TurnID != "" && req.TurnID != grant.TurnID {
+		writeJSONError(w, http.StatusBadRequest, "turn_id_mismatch")
+		return
+	}
 	status := strings.TrimSpace(req.Status)
+	if status == "" {
+		status = strings.TrimSpace(req.Phase)
+	}
 	if status == "" {
 		status = "heartbeat"
 	}
@@ -695,9 +922,14 @@ func (s *Server) handleActorProgress(w http.ResponseWriter, r *http.Request) {
 }
 
 type eventRequest struct {
-	Type    string          `json:"type"`
-	Seq     int64           `json:"seq,omitempty"`
-	Payload json.RawMessage `json:"payload,omitempty"`
+	TurnID    string          `json:"turn_id,omitempty"`
+	Type      string          `json:"type"`
+	Seq       int64           `json:"seq,omitempty"`
+	Timestamp string          `json:"timestamp,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	ToolName  string          `json:"tool_name,omitempty"`
+	ToolID    string          `json:"tool_id,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
 func (s *Server) handleActorEvents(w http.ResponseWriter, r *http.Request) {
@@ -710,11 +942,30 @@ func (s *Server) handleActorEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	if req.TurnID != "" && req.TurnID != grant.TurnID {
+		writeJSONError(w, http.StatusBadRequest, "turn_id_mismatch")
+		return
+	}
 	if !sse.AllowedEventTypes[req.Type] {
 		writeJSONError(w, http.StatusBadRequest, "invalid_event_type")
 		return
 	}
-	ev := s.hub.Publish(grant.TurnID, req.Type, req.Seq, req.Payload)
+	var ts time.Time
+	if rawTS := strings.TrimSpace(req.Timestamp); rawTS != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, rawTS); err == nil {
+			ts = parsed
+		}
+	}
+	ev := s.hub.PublishEvent(sse.Event{
+		TurnID:    grant.TurnID,
+		Type:      req.Type,
+		Seq:       req.Seq,
+		Text:      req.Text,
+		ToolName:  req.ToolName,
+		ToolID:    req.ToolID,
+		Payload:   req.Payload,
+		Timestamp: ts,
+	})
 	s.metrics.Events.WithLabelValues(s.mode, req.Type).Inc()
 	writeJSON(w, http.StatusOK, map[string]any{"event_id": ev.ID, "type": ev.Type})
 }
@@ -784,9 +1035,17 @@ func (s *Server) handleActorPutBlob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, blob)
 }
 
+type commitArtifactRef struct {
+	Name      string `json:"name"`
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+}
+
 type commitManifest struct {
-	TurnID string                  `json:"turn_id,omitempty"`
-	Blobs  []store.ManifestBlobRef `json:"blobs"`
+	TurnID    string                  `json:"turn_id,omitempty"`
+	Blobs     []store.ManifestBlobRef `json:"blobs"`
+	Artifacts []commitArtifactRef     `json:"artifacts"`
 }
 
 func (s *Server) handleActorCommit(w http.ResponseWriter, r *http.Request) {
@@ -812,7 +1071,22 @@ func (s *Server) handleActorCommit(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "turn_id_mismatch")
 		return
 	}
-	for _, ref := range manifest.Blobs {
+	requiredBlobs := manifest.Blobs
+	if len(requiredBlobs) == 0 && len(manifest.Artifacts) > 0 {
+		requiredBlobs = make([]store.ManifestBlobRef, 0, len(manifest.Artifacts))
+		for _, a := range manifest.Artifacts {
+			size := a.SizeBytes
+			if size == 0 {
+				size = a.Size
+			}
+			requiredBlobs = append(requiredBlobs, store.ManifestBlobRef{
+				Name:      a.Name,
+				SHA256:    a.SHA256,
+				SizeBytes: size,
+			})
+		}
+	}
+	for _, ref := range requiredBlobs {
 		if err := validateRelativePath(ref.Name); err != nil || !isValidSHA256(strings.ToLower(ref.SHA256)) {
 			writeJSONError(w, http.StatusBadRequest, "invalid_manifest_blob")
 			return
@@ -823,7 +1097,7 @@ func (s *Server) handleActorCommit(w http.ResponseWriter, r *http.Request) {
 	manifestSHA := hex.EncodeToString(sum[:])
 	manifestKey := strings.TrimRight(grant.OutputPrefix, "/") + "/manifest.json"
 
-	commit, created, err := s.store.CommitTurn(r.Context(), grant.TurnID, manifestSHA, raw, manifest.Blobs, func(ctx context.Context) error {
+	commit, created, err := s.store.CommitTurn(r.Context(), grant.TurnID, manifestSHA, raw, requiredBlobs, func(ctx context.Context) error {
 		return s.objects.Put(ctx, manifestKey, raw, "application/json")
 	})
 	switch {

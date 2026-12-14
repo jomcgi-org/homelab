@@ -54,6 +54,10 @@ gets no planner binding.
 {{- if .Values.arbiter.enabled }}
 {{- $atespaces = append $atespaces (include "factory.arbiterNamespace" .) }}
 {{- end }}
+{{- /* Factory v2 Slice 1 Systrap pilot atespace runs turns through the relay. */}}
+{{- if .Values.v2.enabled }}
+{{- $atespaces = append $atespaces "pilot-systrap" | uniq }}
+{{- end }}
 {{- /* The connector's own ServiceAccount fetches connector tokens. */}}
 {{- $connectorSubjects := $b.connectorSubjects }}
 {{- if .Values.connector.enabled }}

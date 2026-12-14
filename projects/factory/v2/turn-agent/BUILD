@@ -25,7 +25,7 @@ go_binary(
     name = "turn-agent",
     embed = [":turn-agent_lib"],
     pure = "on",
-    visibility = ["//projects/factory/v2/seeds:__subpackages__"],
+    visibility = ["//projects/factory/v2:__subpackages__"],
 )
 
 go_test(

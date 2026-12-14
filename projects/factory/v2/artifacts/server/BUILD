@@ -22,15 +22,26 @@ go_library(
 
 go_test(
     name = "server_test",
-    srcs = ["server_test.go"],
-    data = ["@postgres_test//:postgres"],
+    srcs = [
+        "server_test.go",
+        "turn_contract_test.go",
+    ],
+    data = [
+        "//projects/factory/v2/turn-agent",
+        "@postgres_test//:postgres",
+    ],
     embed = [":server"],
+    env = {
+        "TURN_AGENT_BIN": "$(rootpath //projects/factory/v2/turn-agent)",
+    },
     deps = [
         "//projects/factory/broker/actorjwt",
         "//projects/factory/broker/auth",
         "//projects/factory/v2/artifacts/pgtest",
         "//projects/factory/v2/artifacts/s3",
+        "//projects/factory/v2/artifacts/sse",
         "//projects/factory/v2/artifacts/store",
+        "//projects/factory/v2/worker/activities",
         "@com_github_prometheus_client_golang//prometheus",
         "@io_k8s_api//authentication/v1:authentication",
         "@io_k8s_apimachinery//pkg/runtime",

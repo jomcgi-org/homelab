@@ -1268,6 +1268,7 @@ def test_broker_keeps_apps_subjects_and_secret_writes_separate() -> None:
     assert set(config["actorJwt"]["allowedAtespaces"]) == {
         "factory-r-homelab",
         _REVIEW_NS,
+        "pilot-systrap",
     }
     # The deploy values set the bot login, so the broker writes its comment.
     review = _config(docs, "factory-review-broker", "factory-review-broker")

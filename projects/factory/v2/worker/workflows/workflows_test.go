@@ -115,13 +115,20 @@ func TestPilotTurnWorkflowHappyPathAndCleanup(t *testing.T) {
 	env.RegisterActivity(acts)
 
 	actorName := activities.DeterministicActorName("pilot-turn-1", 1)
-	env.OnActivity(acts.ReserveGrant, mock.Anything, mock.Anything).Return(
+	var gotReserve activities.ReserveGrantInput
+	env.OnActivity(acts.ReserveGrant, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		gotReserve = args.Get(1).(activities.ReserveGrantInput)
+	}).Return(
 		activities.ReserveGrantResult{GrantID: "grant-1", ActorName: actorName}, nil,
 	).Once()
 	env.OnActivity(acts.CreateActor, mock.Anything, mock.Anything).Return(
 		activities.CreateActorResult{ActorName: actorName, ActorUID: "uid-abc"}, nil,
 	).Once()
 	env.OnActivity(acts.ActivateGrant, mock.Anything, mock.Anything).Return(nil).Once()
+	env.OnActivity(acts.CreateActorEgressPolicy, mock.Anything, activities.CreateActorEgressPolicyInput{
+		Atespace:  "factory-r-homelab",
+		ActorName: actorName,
+	}).Return(nil).Once()
 	env.OnActivity(acts.ResumeActor, mock.Anything, mock.Anything).Return(
 		activities.ResumeActorResult{Resumed: true, State: "ACTOR_STATE_RUNNING"}, nil,
 	).Once()
@@ -145,15 +152,26 @@ func TestPilotTurnWorkflowHappyPathAndCleanup(t *testing.T) {
 	}).Return(nil).Once()
 
 	env.ExecuteWorkflow(workflows.PilotTurnWorkflow, workflows.PilotTurnInput{
-		TurnID:        "pilot-turn-1",
-		Generation:    1,
-		Atespace:      "factory-r-homelab",
-		ActorTemplate: "coder-v2",
-		Pool:          "coder-v2",
-		InputManifest: "v2/base/homelab/main.bundle",
+		TurnID:         "pilot-turn-1",
+		Generation:     1,
+		Atespace:       "factory-r-homelab",
+		ActorTemplate:  "coder-v2",
+		Pool:           "coder-v2",
+		PoolNamespace:  "substrate-pilot-systrap",
+		PoolName:       "pilot-systrap",
+		InputManifest:  "v2/base/homelab/main.bundle",
+		CLI:            "command",
+		Command:        []string{"echo", "hello"},
+		ModelAllowlist: []string{"claude-sonnet-4-6"},
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatalf("PilotTurnWorkflow: %v", err)
+	}
+	if gotReserve.Assignment == nil || gotReserve.Assignment.CLI != "command" || len(gotReserve.Assignment.Command) != 2 {
+		t.Fatalf("expected PilotTurnWorkflow to forward assignment into ReserveGrant, got %+v", gotReserve.Assignment)
+	}
+	if gotReserve.PoolNamespace != "substrate-pilot-systrap" || gotReserve.PoolName != "pilot-systrap" {
+		t.Fatalf("expected pool fields forwarded, got %+v", gotReserve)
 	}
 	var out workflows.PilotTurnResult
 	if err := env.GetWorkflowResult(&out); err != nil {
@@ -180,6 +198,7 @@ func TestPilotTurnWorkflowCleansUpOnFailure(t *testing.T) {
 		activities.CreateActorResult{ActorName: actorName, ActorUID: "uid-fail"}, nil,
 	).Once()
 	env.OnActivity(acts.ActivateGrant, mock.Anything, mock.Anything).Return(nil).Once()
+	env.OnActivity(acts.CreateActorEgressPolicy, mock.Anything, mock.Anything).Return(nil).Once()
 	env.OnActivity(acts.ResumeActor, mock.Anything, mock.Anything).Return(
 		activities.ResumeActorResult{Resumed: true, State: "ACTOR_STATE_RUNNING"}, nil,
 	).Once()
