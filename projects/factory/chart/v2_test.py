@@ -958,3 +958,129 @@ def test_v2_review_broker_survives_v1_reviewer_disabled() -> None:
     assert not any(d["metadata"]["name"] == "factory-review-broker" for d in off_docs)
     off_tr_crb = _one(off_docs, "ClusterRoleBinding", "factory-broker-tokenreview")
     assert all(s["name"] != "factory-review-broker" for s in off_tr_crb["subjects"])
+
+
+def test_v2_review_live_cutover_with_v1_reviewer_disabled_and_planner_enabled() -> None:
+    docs = _render(
+        "v2.enabled=true",
+        "v2.review.shadowMode=false",
+        "reviewer.enabled=false",
+        "planner.enabled=true",
+        "factoryRun.callers.reviewers=null",
+    )
+
+    # Zero v1 reviewer workloads, runbooks, or kagent reviewer Agents render.
+    assert not any(
+        d["kind"] == "Deployment" and d["metadata"]["name"] == "factory-reviewer"
+        for d in docs
+    )
+    assert not any(d["metadata"]["name"] == "factory-reviewer-runbook" for d in docs)
+    agent_names = {d["metadata"]["name"] for d in docs if d["kind"] == "Agent"}
+    assert "homelab-reviewer" not in agent_names
+    assert "homelab-reviewer-interdiff" not in agent_names
+    assert "tool-guidance" not in agent_names
+    assert "homelab-planner" in agent_names
+
+    # v2 review workloads and factory-review-broker stay rendered and live.
+    assert _one(docs, "Deployment", "factory-review-broker")
+    assert _one(docs, "Deployment", "reviewer-runner")
+    assert _one(docs, "Deployment", "review-apply")
+    ra_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "review-apply-config")["data"]["config.yaml"]
+    )
+    assert ra_cfg["reviewShadowMode"] is False
+
+    # factory-review-broker authorizes review-apply and keeps review + planner bindings.
+    rb_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-review-broker")["data"]["config.yaml"]
+    )
+    assert rb_cfg["tokenReview"]["audience"] == "factory-review-broker"
+    assert rb_cfg["tokenReview"]["reviewerSubjects"] == [
+        "system:serviceaccount:factory:review-apply"
+    ]
+    assert rb_cfg["githubReview"]["installationIdFile"] == (
+        "/etc/factory-review-github-app/installation-id"
+    )
+    assert rb_cfg["githubReview"]["privateKeyFile"] == (
+        "/etc/factory-review-github-app/private-key"
+    )
+    assert {b["namespace"] for b in rb_cfg["reviewBindings"]} == {
+        "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+        "factory-memory-audit",
+    }
+
+    rb_cnp = _one(docs, "CiliumNetworkPolicy", "factory-review-broker")
+    assert rb_cnp["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-v2-worker",
+                        "factory.jomcgi.dev/v2-role": "review-apply",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8081", "protocol": "TCP"}]}],
+        }
+    ]
+    assert rb_cnp["spec"]["egress"] == [
+        {
+            "toEntities": ["kube-apiserver"],
+            "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+        },
+        {
+            "toFQDNs": [{"matchName": "api.github.com"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        },
+    ]
+
+    # factory-broker preserves TokenReview for factory-review-broker, review-apply subject,
+    # and allowedAtespaces for v2 reviewer, planner, and memory-audit.
+    broker_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-broker")["data"]["config.yaml"]
+    )
+    assert broker_cfg["tokenReview"]["reviewerSubjects"] == [
+        "system:serviceaccount:factory:review-apply"
+    ]
+    allowed_atespaces = set(broker_cfg["actorJwt"]["allowedAtespaces"])
+    assert {
+        "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+        "factory-memory-audit",
+    } <= allowed_atespaces
+
+    tr_crb = _one(docs, "ClusterRoleBinding", "factory-broker-tokenreview")
+    assert {
+        "kind": "ServiceAccount",
+        "name": "factory-review-broker",
+        "namespace": "factory-review-broker",
+    } in tr_crb["subjects"]
+
+    # factory-review-broker keeps Secret-minting RBAC for planner and memory-audit.
+    for ns in ("factory-r-homelab-planner", "factory-memory-audit"):
+        rbs = [
+            d
+            for d in docs
+            if d["kind"] == "RoleBinding"
+            and d["metadata"]["name"] == "factory-broker"
+            and d["metadata"].get("namespace") == ns
+        ]
+        assert len(rbs) == 1
+        assert rbs[0]["subjects"] == [
+            {
+                "kind": "ServiceAccount",
+                "name": "factory-review-broker",
+                "namespace": "factory-review-broker",
+            }
+        ]
+
+    # review-apply retains egress to factory-review-broker and factory-broker.
+    ra_cnp = _one(docs, "CiliumNetworkPolicy", "review-apply")
+    assert any(
+        ep.get("matchLabels", {}).get("k8s:io.kubernetes.pod.namespace")
+        == "factory-review-broker"
+        for r in ra_cnp["spec"]["egress"]
+        for ep in r.get("toEndpoints", [])
+    )

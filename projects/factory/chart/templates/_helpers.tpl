@@ -175,7 +175,7 @@ Locally: python3 -m pytest projects/factory/chart/broker_admission_test.py
 */}}
 {{- define "factory.reviewBrokerBindings" -}}
 {{- $out := list -}}
-{{- if .Values.reviewer.enabled -}}
+{{- if or .Values.reviewer.enabled .Values.v2.enabled -}}
 {{- range .Values.repositories -}}
 {{- $out = append $out (dict "name" .name "repository" (printf "%s/%s" .owner .repo) "namespace" (include "factory.reviewerNamespace" (dict "root" $ "binding" .))) -}}
 {{- end -}}

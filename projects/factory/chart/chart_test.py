@@ -766,7 +766,11 @@ def test_broker_runs_one_replica_from_its_config() -> None:
         "issuer": "https://idp.ate-system.svc",
         "audience": "factory-broker",
         "caFile": "/run/substrate-servicedns/trust-bundle.pem",
-        "allowedAtespaces": ["factory-r-homelab", "pilot-systrap"],
+        "allowedAtespaces": [
+            "factory-r-homelab",
+            "pilot-systrap",
+            "factory-r-homelab-review",
+        ],
     }
     assert config["adminJwt"] == {
         "caFile": "/run/factory-auth-ca/ca.crt",
