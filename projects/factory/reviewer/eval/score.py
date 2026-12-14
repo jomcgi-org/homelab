@@ -2,10 +2,14 @@
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_VALID_SPLITS = ("scored", "tuning", "caught")
 
 
 def rate(label, hits, total):
@@ -14,28 +18,56 @@ def rate(label, hits, total):
 
 
 def check_cases(cases):
-    """Return the first problem with the escaped-defect cases, or None.
+    """Return the first problem with the eval manifest cases, or None.
 
-    A case with an "escape" key replays a defect that reached main
-    (HOME-1520). It needs an answer, and one escape has at most one case. A
-    "caught" case records a defect the reviewer already blocks; score.py
-    reads only the scored and tuning splits.
+    Every case needs valid 40-hex base and head commits and a split in
+    ("scored", "tuning", "caught"). A case with an "escape" key replays a
+    defect that reached main (HOME-1520): it needs an answer, and one escape
+    has at most one case. A "caught" case records a defect the reviewer
+    already blocks; score.py reads only the scored and tuning splits. A
+    control case (answer is None) must not set "escape" or split "caught".
     """
     # invariant: HOME-1520-4
-    seen = set()
+    seen_escapes = set()
+    seen_non_escape_heads = set()
     for case in cases:
+        for field in ("base", "head"):
+            sha = case.get(field)
+            if not isinstance(sha, str) or not _HEX40.fullmatch(sha):
+                return f"case has invalid {field} SHA: {sha!r}"
+        base, head = case["base"], case["head"]
+        if base == head:
+            return f"case {head} has identical base and head"
+        split = case.get("split")
         escape = case.get("escape")
-        if escape is None:
+        if split not in _VALID_SPLITS:
+            label = f"escape {escape}" if escape is not None else f"case {head}"
+            return f"{label} has split {split}"
+        if "answer" not in case:
+            return f"case {head} is missing answer"
+        answer = case["answer"]
+        if escape is not None:
+            if escape in seen_escapes:
+                return f"second case for escape {escape}"
+            seen_escapes.add(escape)
+            if not isinstance(answer, str) or not answer.strip():
+                return f"escape {escape} has no answer"
+            if split == "caught" and not case.get("caught_by"):
+                return f"escape {escape} is caught without the blocking finding"
             continue
-        if escape in seen:
-            return f"second case for escape {escape}"
-        seen.add(escape)
-        if not case.get("answer"):
-            return f"escape {escape} has no answer"
-        if case["split"] not in ("scored", "tuning", "caught"):
-            return f"escape {escape} has split {case['split']}"
-        if case["split"] == "caught" and not case.get("caught_by"):
-            return f"escape {escape} is caught without the blocking finding"
+        if "escape" in case:
+            return f"case {head} has null escape"
+        if head in seen_non_escape_heads:
+            return f"duplicate non-escape head {head}"
+        seen_non_escape_heads.add(head)
+        if answer is None:
+            if split == "caught":
+                return f"control {head} cannot have split caught"
+        else:
+            if not isinstance(answer, str) or not answer.strip():
+                return f"case {head} has empty answer"
+            if split == "caught" and not case.get("caught_by"):
+                return f"case {head} is caught without the blocking finding"
     return None
 
 
@@ -101,6 +133,8 @@ def main():
         matched = row["matched_id"]
         findings = {f["id"] for f in row["findings"]}
         blocking = set(row["blocking_ids"])
+        if case["answer"] is None and matched is not None:
+            parser.error(f"control case {head} cannot have matched_id")
         if matched is not None and (not matched or matched not in findings):
             parser.error(f"unknown matched finding on {head}")
         results[key] = row

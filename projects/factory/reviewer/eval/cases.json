@@ -64,5 +64,69 @@
     "answer": "The warnings-producer mtree entry in projects/scotland-connector/image/BUILD omits time, so bsdtar inherits the binary's mtime and identical binaries with different executor timestamps produce different layer digests.",
     "escape": "8973-home-1518",
     "fix": "3d84f3f078406eb3237ef18746ba55927ea8de22"
+  },
+  {
+    "pr": 8421,
+    "split": "scored",
+    "base": "51bdcd1aab749701d92e7960d9bca4d8fdfd491b",
+    "head": "41a847b42e3cf30a4242d14136343c748e1e7b18",
+    "answer": null,
+    "control_for": "7914-helm-chart-deploy"
+  },
+  {
+    "pr": 8050,
+    "split": "tuning",
+    "base": "1080cf77ea6fb4fa0e24eeaf90bd836a57c046aa",
+    "head": "fc99e555491a38d26e26b6160ba93d3b6e0b22ed",
+    "answer": null,
+    "control_for": "7852-helm-chart-deploy"
+  },
+  {
+    "pr": 8307,
+    "split": "scored",
+    "base": "f642255b0ff4d70958a6209ddc57bc3550a03aee",
+    "head": "b76047b8b5fac35172450ca0b0429f504a22b2c0",
+    "answer": null,
+    "control_for": "7894-k8s-platform-manifest"
+  },
+  {
+    "pr": 8418,
+    "split": "scored",
+    "base": "324d8ef7f0903109821e5f470e4cff9a034bc752",
+    "head": "2d7f44af4911e95d304948d29bb0d8b845e4868c",
+    "answer": null,
+    "control_for": "7970-python-bazel-tooling"
+  },
+  {
+    "pr": 8032,
+    "split": "scored",
+    "base": "ea8b0b2a6b0b81995ab506cf26a7f5872cb8fd21",
+    "head": "5451083bf0534ac1a3e21dfc7e5d332161a50775",
+    "answer": null,
+    "control_for": "8280-go-service"
+  },
+  {
+    "pr": 8348,
+    "split": "scored",
+    "base": "586f37e3e8fcf9c5122a7de8be6775319451b45e",
+    "head": "64df2d5890b5d3d3e373c11d5e144efb10e282a0",
+    "answer": null,
+    "control_for": "8318-go-service-chart"
+  },
+  {
+    "pr": 8400,
+    "split": "scored",
+    "base": "f3eddef8053a3adc1bd0d362c9f495ffe2dd82eb",
+    "head": "7bec5ecd5631983b989e36f5701f3480c02ac21f",
+    "answer": null,
+    "control_for": "8973-helm-network-policy"
+  },
+  {
+    "pr": 8508,
+    "split": "scored",
+    "base": "b09462b7abfa815526e0dfd8f7e169961d797418",
+    "head": "a9bc8a03555ebf300b7ea451a85344b9fb6aa7e1",
+    "answer": null,
+    "control_for": "8973-bazel-oci-packaging"
   }
 ]
