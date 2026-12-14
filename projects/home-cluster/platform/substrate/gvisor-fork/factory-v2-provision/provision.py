@@ -91,7 +91,7 @@ ATESPACES: tuple[tuple[str, str], ...] = (
 TEMPLATES: tuple[TemplateSpec, ...] = (
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-r3",
+        name="coder-v2-r4",
         workload="coder-v2",
         filename="coder-v2",
         fork=True,
@@ -103,7 +103,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-claude-r3",
+        name="coder-v2-claude-r4",
         workload="coder-v2",
         filename="coder-v2-claude",
         fork=True,
@@ -115,7 +115,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-r3",
+        name="reviewer-v2-r4",
         workload="reviewer-v2",
         filename="reviewer-v2",
         fork=True,
@@ -127,7 +127,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="pilot-systrap",
-        name="pilot-systrap-v2-r3",
+        name="pilot-systrap-v2-r4",
         workload="pilot-systrap",
         filename="pilot-systrap-v2",
         fork=False,
@@ -139,8 +139,8 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
 )
 
-# Superseded v2 templates replaced blue/green by -r3; retired before creating
-# -r3 so old seeds stop consuming pilot worker slots. Never names any v1 template.
+# Superseded v2 templates replaced blue/green by -r4; retired before creating
+# -r4 so old seeds stop consuming pilot worker slots. Never names any v1 template.
 RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab", "coder-v2"),
     ("factory-r-homelab", "coder-v2-claude"),
@@ -150,6 +150,10 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab", "coder-v2-claude-r2"),
     ("factory-r-homelab-review", "reviewer-v2-r2"),
     ("pilot-systrap", "pilot-systrap-v2-r2"),
+    ("factory-r-homelab", "coder-v2-r3"),
+    ("factory-r-homelab", "coder-v2-claude-r3"),
+    ("factory-r-homelab-review", "reviewer-v2-r3"),
+    ("pilot-systrap", "pilot-systrap-v2-r3"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;

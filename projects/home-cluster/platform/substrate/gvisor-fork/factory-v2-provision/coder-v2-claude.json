@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "factory-r-homelab",
-    "name": "coder-v2-claude-r3"
+    "name": "coder-v2-claude-r4"
   },
   "workerSelector": {
     "matchLabels": {
@@ -11,7 +11,7 @@
   "containers": [
     {
       "name": "coder",
-      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.14.01.19.39-561b3c464@sha256:231b8ae3a6ae57ebe14b5c7cbfa76e7fde82a78c75194fa2fbd36da0ac5bdc7e",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.14.02.32.04-164e0a289@sha256:59b4438511a5e3c01608a6c670750af02222d03390a3f1671be06fdae43c3eb3",
       "command": ["/usr/local/bin/turn-agent", "--mode=seed"],
       "env": [
         {
