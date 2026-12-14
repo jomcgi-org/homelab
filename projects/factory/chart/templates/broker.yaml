@@ -24,7 +24,7 @@ and metrics. This pod holds the provider and author App credentials.
 {{- $atespaces = append $atespaces $reviewNs }}
 {{- end }}
 {{- end }}
-{{- if and .Values.planner.enabled .Values.reviewer.enabled }}
+{{- if and .Values.planner.enabled (or .Values.reviewer.enabled .Values.v2.enabled) }}
 {{- /*
 The planner's model calls use this broker's relay. Its read-only github-git
 comes from the review broker (factory.reviewBrokerBindings), so this broker
@@ -54,9 +54,13 @@ gets no planner binding.
 {{- if .Values.arbiter.enabled }}
 {{- $atespaces = append $atespaces (include "factory.arbiterNamespace" .) }}
 {{- end }}
-{{- /* Factory v2 Slice 1 Systrap pilot atespace runs turns through the relay. */}}
+{{- /* Factory v2 atespaces (pilot-systrap and v2.review.atespace) run turns through the relay. */}}
 {{- if .Values.v2.enabled }}
-{{- $atespaces = append $atespaces "pilot-systrap" | uniq }}
+{{- $atespaces = append $atespaces "pilot-systrap" }}
+{{- with .Values.v2.review.atespace }}
+{{- $atespaces = append $atespaces . }}
+{{- end }}
+{{- $atespaces = $atespaces | uniq }}
 {{- end }}
 {{- /* The connector's own ServiceAccount fetches connector tokens. */}}
 {{- $connectorSubjects := $b.connectorSubjects }}

@@ -469,7 +469,10 @@ def test_codex_planner_render_is_unchanged(on: list[dict]) -> None:
 @pytest.mark.parametrize(
     ("sets", "message"),
     [
-        (["reviewer.enabled=false"], "reviewer.enabled"),
+        (
+            ["reviewer.enabled=false", "v2.enabled=false"],
+            "reviewer.enabled or v2.enabled",
+        ),
         (["connector.enabled=false"], "connector.enabled"),
         (["planner.repository=nope"], "names no repository"),
         (["planner.namespace=factory-r-homelab-review"], "must be separate"),
