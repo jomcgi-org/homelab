@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,43 @@ const (
 
 	NamespaceFactory       = "factory"
 	NamespaceFactoryIntsec = "factory-intsec"
+)
+
+// DefaultHumanGatePaths matches v1 reviewer DefaultHumanGatePaths plus the
+// Factory v2 gate, verdict, and role-default paths so PRs touching any gate
+// rule, verdict path, or default list require human review.
+var (
+	DefaultHumanGatePaths = []string{
+		"REVIEW.md", "**/REVIEW.md", ".github/CODEOWNERS",
+		"projects/factory/reviewer/config/**", "projects/factory/reviewer/review/report.go",
+		"projects/factory/reviewer/review/gate.go", "projects/factory/reviewer/review/rules.go",
+		"projects/factory/reviewer/review/issues.go",
+		"projects/factory/broker/config/**",
+		"projects/factory/reviewer/review/verdict.go",
+		"projects/factory/reviewer/review/verdict_boundary_test.go",
+		"projects/factory/chart/gate/**",
+		".bazelrc", ".bazelignore", "bazel/tools/pytest/**",
+		"projects/factory/reviewer/review/authorapproved.go",
+		"projects/factory/reviewer/cmd/**",
+		"buildbuddy.yaml",
+		"bazel/tools/ci/local-affected-test.sh",
+		"bazel/tools/ci/affected-targets.sh",
+		"bazel/tools/ci/ratchets.sh",
+		"AGENTS.md",
+		"renovate.json",
+		// The Arbiter's authority over coder holds: its contract and hard
+		// limits, the connector's caller, and the goal check's trust in a
+		// relax ruling (ARCHITECTURE.md "Arbiter first on coder holds").
+		"projects/factory/connector/holdruling/**",
+		"projects/factory/connector/dispatch/hold_arbiter.go",
+		"projects/factory/reviewer/review/hold_ruling.go",
+		// Factory v2 gate, verdict, and role-default paths.
+		"projects/factory/v2/worker/review/policy.go",
+		"projects/factory/v2/worker/review/verify.go",
+		"projects/factory/v2/worker/review/activities.go",
+		"projects/factory/v2/worker/roles/**",
+	}
+	DefaultHumanGateLabels = []string{"human", "needs-human"}
 )
 
 // AllRoles returns all six supported worker roles in canonical order.
@@ -176,6 +214,14 @@ func (c *Config) NormalizeAndValidate() error {
 	}
 	if c.CensusMaxAge <= 0 {
 		c.CensusMaxAge = 45 * time.Second
+	}
+	if c.Role == RoleReviewApply {
+		if len(c.HumanGatePaths) == 0 {
+			c.HumanGatePaths = slices.Clone(DefaultHumanGatePaths)
+		}
+		if len(c.HumanGateLabels) == 0 {
+			c.HumanGateLabels = slices.Clone(DefaultHumanGateLabels)
+		}
 	}
 	if strings.TrimSpace(c.TemporalAddress) == "" {
 		return errors.New("worker config: temporalAddress is required")
