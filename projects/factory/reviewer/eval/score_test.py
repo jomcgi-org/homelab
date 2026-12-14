@@ -5,13 +5,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+BASE_SHA = "0" * 40
+HEAD_A = "1" * 40
+HEAD_B = "2" * 40
+
 
 def test_unrelated_block_does_not_earn_check_credit(tmp_path):
     directory = Path(__file__).parent
     shutil.copy(directory / "score.py", tmp_path)
     cases = [
-        {"head": "escape", "base": "base", "split": "scored", "answer": "defect"},
-        {"head": "control", "base": "base", "split": "scored", "answer": None},
+        {"head": HEAD_A, "base": BASE_SHA, "split": "scored", "answer": "defect"},
+        {"head": HEAD_B, "base": BASE_SHA, "split": "scored", "answer": None},
     ]
     (tmp_path / "cases.json").write_text(json.dumps(cases))
     results = {
@@ -53,10 +57,10 @@ def test_escape_cases_need_an_answer_and_one_case_each(tmp_path):
     sys.path.insert(0, str(Path(__file__).parent))
     from score import check_cases
 
-    case = {"head": "h", "base": "b", "split": "scored", "answer": "defect"}
+    case = {"head": HEAD_A, "base": BASE_SHA, "split": "scored", "answer": "defect"}
     assert check_cases([dict(case, escape="1-home-2")]) is None
     assert "second case" in check_cases(
-        [dict(case, escape="1-home-2"), dict(case, head="h2", escape="1-home-2")]
+        [dict(case, escape="1-home-2"), dict(case, head=HEAD_B, escape="1-home-2")]
     )
     assert "no answer" in check_cases([dict(case, escape="1-home-2", answer=None)])
     assert "blocking finding" in check_cases(
@@ -81,12 +85,148 @@ def test_escape_cases_need_an_answer_and_one_case_each(tmp_path):
     assert "second case for escape 1-home-2" in result.stderr
 
 
-def test_committed_cases_pass_the_check():
+def test_check_cases_rejects_malformed_controls_and_shas():
+    sys.path.insert(0, str(Path(__file__).parent))
+    from score import check_cases
+
+    control = {
+        "pr": 8421,
+        "base": BASE_SHA,
+        "head": HEAD_A,
+        "split": "scored",
+        "answer": None,
+        "control_for": "7914-helm-chart-deploy",
+    }
+    assert check_cases([control]) is None
+    assert check_cases([dict(control, split="tuning")]) is None
+    assert "invalid base SHA" in check_cases([dict(control, base="short")])
+    assert "invalid head SHA" in check_cases([dict(control, head="Z" * 40)])
+    assert "identical base and head" in check_cases([dict(control, head=BASE_SHA)])
+    assert "has split invalid" in check_cases([dict(control, split="invalid")])
+    assert "no answer" in check_cases([dict(control, escape="8421-home-1")])
+    assert "null escape" in check_cases([dict(control, escape=None)])
+    assert "cannot have split caught" in check_cases([dict(control, split="caught")])
+    assert "duplicate non-escape head" in check_cases([control, dict(control)])
+    missing_answer = dict(control)
+    del missing_answer["answer"]
+    assert "missing answer" in check_cases([missing_answer])
+
+
+def test_committed_cases_pass_check_and_include_matched_controls():
     sys.path.insert(0, str(Path(__file__).parent))
     from score import check_cases
 
     cases = json.loads((Path(__file__).parent / "cases.json").read_text())
     assert check_cases(cases) is None
+
+    scored_controls = [
+        c for c in cases if c["split"] == "scored" and c["answer"] is None
+    ]
+    tuning_controls = [
+        c for c in cases if c["split"] == "tuning" and c["answer"] is None
+    ]
+    assert len(scored_controls) >= 6
+    assert len(tuning_controls) >= 1
+    for control in scored_controls + tuning_controls:
+        assert isinstance(control.get("control_for"), str)
+        assert control["control_for"].strip()
+        assert "escape" not in control
+
+
+def _build_fixture_results(cases, split, blocked_control_heads=()):
+    results = {}
+    for case in cases:
+        if case["split"] != split:
+            continue
+        key = f"{case['head']}/{case['escape']}" if "escape" in case else case["head"]
+        if case["answer"] is None:
+            blocked = case["head"] in blocked_control_heads
+            results[key] = {
+                "base": case["base"],
+                "findings": [{"id": "fp-1"}] if blocked else [],
+                "matched_id": None,
+                "blocking_ids": ["fp-1"] if blocked else [],
+                "conclusion": "failure" if blocked else "success",
+            }
+        else:
+            results[key] = {
+                "base": case["base"],
+                "findings": [{"id": "hit"}],
+                "matched_id": "hit",
+                "blocking_ids": ["hit"],
+                "conclusion": "failure",
+            }
+    return results
+
+
+def test_control_false_block_rate_zero_and_nonzero(tmp_path):
+    directory = Path(__file__).parent
+    cases = json.loads((directory / "cases.json").read_text())
+    scored_controls = [
+        c for c in cases if c["split"] == "scored" and c["answer"] is None
+    ]
+    n_controls = len(scored_controls)
+    assert n_controls >= 6
+
+    zero_path = tmp_path / "zero_false_blocks.json"
+    zero_path.write_text(json.dumps(_build_fixture_results(cases, "scored")))
+    zero_out = subprocess.check_output(
+        [sys.executable, directory / "score.py", zero_path], text=True
+    )
+    assert f"Control false-block rate: 0.0% (0/{n_controls})" in zero_out
+
+    first_control_head = scored_controls[0]["head"]
+    one_path = tmp_path / "one_false_block.json"
+    one_path.write_text(
+        json.dumps(
+            _build_fixture_results(
+                cases, "scored", blocked_control_heads=(first_control_head,)
+            )
+        )
+    )
+    one_out = subprocess.check_output(
+        [sys.executable, directory / "score.py", one_path], text=True
+    )
+    expected_rate = f"{1 / n_controls:.1%}"
+    assert f"Control false-block rate: {expected_rate} (1/{n_controls})" in one_out
+
+    tuning_controls = [
+        c for c in cases if c["split"] == "tuning" and c["answer"] is None
+    ]
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text(json.dumps(_build_fixture_results(cases, "tuning")))
+    tuning_out = subprocess.check_output(
+        [sys.executable, directory / "score.py", "--split", "tuning", tuning_path],
+        text=True,
+    )
+    assert f"Control false-block rate: 0.0% (0/{len(tuning_controls)})" in tuning_out
+
+
+def test_control_case_rejects_matched_id(tmp_path):
+    directory = Path(__file__).parent
+    shutil.copy(directory / "score.py", tmp_path)
+    cases = [
+        {"head": HEAD_A, "base": BASE_SHA, "split": "scored", "answer": None},
+    ]
+    (tmp_path / "cases.json").write_text(json.dumps(cases))
+    results = {
+        HEAD_A: {
+            "base": BASE_SHA,
+            "findings": [{"id": "f1"}],
+            "matched_id": "f1",
+            "blocking_ids": ["f1"],
+            "conclusion": "failure",
+        }
+    }
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(results))
+    result = subprocess.run(
+        [sys.executable, tmp_path / "score.py", path],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "cannot have matched_id" in result.stderr
 
 
 def test_saved_replay_distinguishes_warnings_image_from_garage(
@@ -130,8 +270,8 @@ def test_legacy_head_row_requires_unique_escape_head(tmp_path):
     shutil.copy(directory / "score.py", tmp_path)
     manifest = tmp_path / "cases.json"
     case = {
-        "base": "b",
-        "head": "h",
+        "base": BASE_SHA,
+        "head": HEAD_A,
         "split": "scored",
         "answer": "first",
         "escape": "first",
@@ -141,8 +281,8 @@ def test_legacy_head_row_requires_unique_escape_head(tmp_path):
     evidence.write_text(
         json.dumps(
             {
-                "h": {
-                    "base": "b",
+                HEAD_A: {
+                    "base": BASE_SHA,
                     "conclusion": "success",
                     "findings": [],
                     "blocking_ids": [],
@@ -160,4 +300,4 @@ def test_legacy_head_row_requires_unique_escape_head(tmp_path):
     )
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode == 2
-    assert "missing case-specific replay for h/first" in result.stderr
+    assert f"missing case-specific replay for {HEAD_A}/first" in result.stderr
