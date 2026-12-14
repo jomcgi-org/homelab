@@ -22,11 +22,11 @@ persistence:
     default:
       sql:
         pluginName: postgres12
-        databaseName: "{{ default \"temporal\" (env \"TEMPORAL_DB\") }}"
-        connectAddr: "{{ default \"%s-rw.%s.svc\" (env \"POSTGRES_HOST\") }}:{{ default \"%d\" (env \"POSTGRES_PORT\") }}"
+        databaseName: '{{ default "temporal" (env "TEMPORAL_DB") }}'
+        connectAddr: '{{ default "%s-rw.%s.svc" (env "POSTGRES_HOST") }}:{{ default "%d" (env "POSTGRES_PORT") }}'
         connectProtocol: tcp
-        user: "{{ default \"temporal\" (env \"POSTGRES_USER\") }}"
-        password: "{{ env \"POSTGRES_PASSWORD\" }}"
+        user: '{{ default "temporal" (env "POSTGRES_USER") }}'
+        password: '{{ env "POSTGRES_PASSWORD" }}'
         maxConns: 20
         maxIdleConns: 10
         maxConnLifetime: 1h
@@ -36,11 +36,11 @@ persistence:
     visibility:
       sql:
         pluginName: postgres12
-        databaseName: "{{ default \"temporal_visibility\" (env \"TEMPORAL_VISIBILITY_DB\") }}"
-        connectAddr: "{{ default \"%s-rw.%s.svc\" (env \"POSTGRES_HOST\") }}:{{ default \"%d\" (env \"POSTGRES_PORT\") }}"
+        databaseName: '{{ default "temporal_visibility" (env "TEMPORAL_VISIBILITY_DB") }}'
+        connectAddr: '{{ default "%s-rw.%s.svc" (env "POSTGRES_HOST") }}:{{ default "%d" (env "POSTGRES_PORT") }}'
         connectProtocol: tcp
-        user: "{{ default \"temporal\" (env \"POSTGRES_USER\") }}"
-        password: "{{ env \"POSTGRES_PASSWORD\" }}"
+        user: '{{ default "temporal" (env "POSTGRES_USER") }}'
+        password: '{{ env "POSTGRES_PASSWORD" }}'
         maxConns: 10
         maxIdleConns: 5
         maxConnLifetime: 1h

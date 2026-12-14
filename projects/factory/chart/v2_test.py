@@ -159,6 +159,11 @@ def test_v2_temporal_server_resources_and_policies() -> None:
         == "podidentity.podcert.ate.dev/identity"
     )
 
+    cm = _one(docs, "ConfigMap", "temporal-server-config")
+    cfg_raw = cm["data"]["config.yaml"]
+    assert '\\"' not in cfg_raw
+    assert "'{{ env \"POSTGRES_PASSWORD\" }}'" in cfg_raw
+
     cnp = _one(docs, "CiliumNetworkPolicy", "temporal-server")
     (ing,) = cnp["spec"]["ingress"]
     ing_peers = {frozenset(p["matchLabels"].items()) for p in ing["fromEndpoints"]}
