@@ -1,0 +1,101 @@
+{
+  "metadata": {
+    "atespace": "factory-r-homelab-review",
+    "name": "reviewer-v2-claude-r5"
+  },
+  "workerSelector": {
+    "matchLabels": {
+      "workload": "reviewer-v2"
+    }
+  },
+  "containers": [
+    {
+      "name": "reviewer",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.14.03.28.26-4b36055ff@sha256:d7f2dc66f3aa750631a44274d597c38dfb236fed61b27d854f6672737d533681",
+      "command": ["/usr/local/bin/turn-agent", "--mode=seed"],
+      "env": [
+        {
+          "name": "ATE_FORK_ROOT_OVERLAY_BYTES",
+          "value": "4294967296"
+        },
+        {
+          "name": "TURN_AGENT_WORKSPACE",
+          "value": "/workspace"
+        },
+        {
+          "name": "TURN_AGENT_WORK",
+          "value": "/work"
+        },
+        {
+          "name": "TURN_AGENT_CLI",
+          "value": "claude"
+        },
+        {
+          "name": "FACTORY_ARTIFACTS_URL",
+          "value": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080"
+        },
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "value": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic"
+        },
+        {
+          "name": "NODE_EXTRA_CA_CERTS",
+          "value": "/etc/substrate/ca/egress-mitm.crt"
+        }
+      ],
+      "volumeMounts": [
+        {
+          "name": "egress-mitm-ca",
+          "mountPath": "/etc/substrate/ca"
+        }
+      ],
+      "wakeupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 80
+        },
+        "timeoutSeconds": 20
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "egress-mitm-ca",
+      "systemInfo": {
+        "dataSources": [
+          {
+            "trustBundle": {
+              "names": ["egress-mitm.ate.dev"],
+              "path": "egress-mitm.crt"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "resources": {
+    "limits": {
+      "cpuMillicores": 2000,
+      "memoryBytes": 3221225472
+    }
+  },
+  "snapshotConfig": {
+    "goldenSnapshotConfig": {
+      "mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"
+    }
+  },
+  "forkConfig": {
+    "mode": "FORK_MODE_SEED_AND_FORK",
+    "seedResources": {
+      "limits": {
+        "cpuMillicores": 1000,
+        "memoryBytes": 1073741824
+      }
+    },
+    "singleUse": true,
+    "maxLifetimeSeconds": 1200,
+    "pidsLimit": 1024,
+    "logBytesLimit": 33554432,
+    "egress": "FORK_EGRESS_GATEWAY"
+  }
+}

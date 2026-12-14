@@ -27,11 +27,13 @@ AccessPolicies, and Systrap ActorTemplates are never deleted or clobbered:
      without drift; templates are replaced blue/green, never edited in place):
        - factory-r-homelab/coder-v2           (Codex 0.169.1 KVM fork)
        - factory-r-homelab/coder-v2-claude    (Claude 2.1.329 KVM fork)
-       - factory-r-homelab-review/reviewer-v2 (Codex 0.169.1 KVM fork)
-       - pilot-systrap/pilot-systrap-v2       (Systrap direct-ATE, no fork)
-  5. Wait for coder-v2, coder-v2-claude, and reviewer-v2 seeds to report
-     ACTOR_STATE_RUNNING on WorkerPool/coder-v2 and WorkerPool/reviewer-v2.
-     Skips seed waiting for pilot-systrap-v2 (scale-to-zero Systrap).
+       - factory-r-homelab-review/reviewer-v2        (Codex 0.169.1 KVM fork)
+       - factory-r-homelab-review/reviewer-v2-claude (Claude 2.1.329 KVM fork)
+       - pilot-systrap/pilot-systrap-v2              (Systrap direct-ATE, no fork)
+  5. Wait for coder-v2, coder-v2-claude, reviewer-v2, and reviewer-v2-claude
+     seeds to report ACTOR_STATE_RUNNING on WorkerPool/coder-v2 and
+     WorkerPool/reviewer-v2. Skips seed waiting for pilot-systrap-v2
+     (scale-to-zero Systrap).
 
 Every result line starts with "PROVISION " and holds key=value pairs, so
 `kubectl -n ate-system logs job/<name> | grep '^PROVISION '` reads the run.
@@ -121,6 +123,18 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         fork=True,
         wait_seed=True,
         expected_cli="codex",
+        expected_overlay_bytes="4294967296",
+        expected_max_lifetime=1200,
+        expected_probe_timeout=20,
+    ),
+    TemplateSpec(
+        atespace="factory-r-homelab-review",
+        name="reviewer-v2-claude-r5",
+        workload="reviewer-v2",
+        filename="reviewer-v2-claude",
+        fork=True,
+        wait_seed=True,
+        expected_cli="claude",
         expected_overlay_bytes="4294967296",
         expected_max_lifetime=1200,
         expected_probe_timeout=20,
