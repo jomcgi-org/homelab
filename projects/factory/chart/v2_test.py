@@ -763,7 +763,7 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     assert cfg["githubApiBaseUrl"] == "https://api.github.com"
     assert cfg["reviewShadowMode"] is True
     assert cfg["reviewCheckName"] == "factory review"
-    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r5"
+    assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r6"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"
     assert cfg["reviewerPool"] == "reviewer-v2"
     assert cfg["reviewerModel"] == "claude-sonnet-5-5"

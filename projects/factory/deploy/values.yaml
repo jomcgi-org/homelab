@@ -1266,7 +1266,7 @@ v2:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
   review:
     shadowMode: true
-    actorTemplate: reviewer-v2-claude-r5
+    actorTemplate: reviewer-v2-claude-r6
     cli: claude
     model: claude-sonnet-5-5
     modelChecks: true
