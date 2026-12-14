@@ -350,7 +350,7 @@ type VerdictResult struct {
 // model-verifier receipts, FACT-11 human gates & Joe exact-head approval,
 // required CI checks, and merge-group state into the final authoritative verdict.
 func ComputeVerdict(in VerdictInput) VerdictResult {
-	if in.AuthorApproved && !in.Gate.ReviewRequired && !in.Semgrep.Configured {
+	if in.AuthorApproved && !in.Gate.ReviewRequired && (!in.Semgrep.Configured || in.Semgrep.Verified) {
 		return VerdictResult{
 			Verdict:    VerdictAuthorApproved,
 			Conclusion: ConclusionSuccess,

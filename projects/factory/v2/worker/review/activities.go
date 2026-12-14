@@ -211,7 +211,7 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 				RefActivity:     refAct,
 				SharedHead:      res.SharedHead,
 				HasGateLabel:    hasGateLabel,
-				SemgrepRequired: a.Policy.Semgrep != nil,
+				SemgrepRequired: a.Policy.Semgrep != nil && !semgrepSt.Verified,
 			})
 		}
 	}
@@ -291,8 +291,8 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 
 	res.TargetFiles = compactTargetFiles(files)
 
-	// Check authorApproved fast-skip path (when no reviewRequired hold and no Semgrep).
-	if authorWaiver && !gateRes.ReviewRequired && a.Policy.Semgrep == nil {
+	// Check authorApproved fast-skip path (when no reviewRequired hold and Semgrep is either disabled or already verified).
+	if authorWaiver && !gateRes.ReviewRequired && (a.Policy.Semgrep == nil || semgrepSt.Verified) {
 		res.Action = ActionAuthorApproved
 		return res, nil
 	}
@@ -717,34 +717,62 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		return VerifyAndPublishResult{}, errors.New("verify and publish review: GitHubWriter not configured for active publisher mode")
 	}
 
-	now := a.now()
-	createdRun, err := a.GitHubWriter.CreateCheckRun(ctx, in.Owner, in.Repo, CheckRunWrite{
-		Name:        a.checkName(),
-		HeadSHA:     pr.HeadSHA,
-		ExternalID:  fmt.Sprintf("%s#%d@%s", repoKey, in.PRNumber, pr.HeadSHA),
-		Status:      "completed",
-		Conclusion:  verdict.Conclusion,
-		StartedAt:   &now,
-		CompletedAt: &now,
-		Title:       verdict.Title,
-		Summary:     verdict.Summary,
-	})
-	if err != nil {
-		return VerifyAndPublishResult{}, fmt.Errorf("publish GitHub check run: %w", err)
+	checkName := a.checkName()
+	var latestExistingRun *CheckRun
+	for i := range checks {
+		c := &checks[i]
+		if c.Name == checkName && c.HeadSHA == pr.HeadSHA && c.Status == "completed" {
+			if latestExistingRun == nil || c.ID > latestExistingRun.ID {
+				latestExistingRun = c
+			}
+		}
 	}
-	if createdRun != nil {
-		out.PublishedCheckRunID = createdRun.ID
+	if latestExistingRun != nil &&
+		latestExistingRun.Conclusion == verdict.Conclusion &&
+		latestExistingRun.Title == verdict.Title &&
+		latestExistingRun.Summary == verdict.Summary {
+		out.PublishedCheckRunID = latestExistingRun.ID
+	} else {
+		now := a.now()
+		createdRun, err := a.GitHubWriter.CreateCheckRun(ctx, in.Owner, in.Repo, CheckRunWrite{
+			Name:        checkName,
+			HeadSHA:     pr.HeadSHA,
+			ExternalID:  fmt.Sprintf("%s#%d@%s", repoKey, in.PRNumber, pr.HeadSHA),
+			Status:      "completed",
+			Conclusion:  verdict.Conclusion,
+			StartedAt:   &now,
+			CompletedAt: &now,
+			Title:       verdict.Title,
+			Summary:     verdict.Summary,
+		})
+		if err != nil {
+			return VerifyAndPublishResult{}, fmt.Errorf("publish GitHub check run: %w", err)
+		}
+		if createdRun != nil {
+			out.PublishedCheckRunID = createdRun.ID
+		}
 	}
 
 	commentBody := fmt.Sprintf("%s\n### %s (`%s`)\n\n%s", reviewCommentMarker, verdict.Title, shortSHA(pr.HeadSHA), verdict.Summary)
-	commentID, err := a.GitHubWriter.UpsertReviewComment(ctx, in.Owner, in.Repo, in.PRNumber, CommentWrite{
-		Marker: reviewCommentMarker,
-		Body:   commentBody,
-	})
-	if err != nil {
-		return VerifyAndPublishResult{}, fmt.Errorf("publish GitHub review comment: %w", err)
+	var existingCommentID int64
+	for _, c := range comments {
+		if strings.Contains(c.Body, reviewCommentMarker) && strings.TrimSpace(c.Body) == strings.TrimSpace(commentBody) {
+			existingCommentID = c.ID
+			break
+		}
 	}
-	out.PublishedCommentID = commentID
+	if existingCommentID != 0 {
+		out.PublishedCommentID = existingCommentID
+	} else {
+		commentID, err := a.GitHubWriter.UpsertReviewComment(ctx, in.Owner, in.Repo, in.PRNumber, CommentWrite{
+			Marker: reviewCommentMarker,
+			Body:   commentBody,
+		})
+		if err != nil {
+			return VerifyAndPublishResult{}, fmt.Errorf("publish GitHub review comment: %w", err)
+		}
+		out.PublishedCommentID = commentID
+	}
 	return out, nil
 }
 
