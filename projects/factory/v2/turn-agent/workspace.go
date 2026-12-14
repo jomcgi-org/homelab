@@ -523,7 +523,7 @@ func isWithinRoot(absRoot, candidate string) bool {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmdArgs := append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
+	cmdArgs := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*"}, args...)
 	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
 	cmd.Dir = dir
 	// Prevent git from consulting host credential helpers or global config.

@@ -74,7 +74,9 @@ def test_seed_config_layer_contains_static_toml_work_dirs_and_path_symlinks() ->
         members = {m.name.removeprefix("./"): m for m in layer.getmembers()}
         assert "etc/factory-v2/codex/config.toml" in members
         assert "workspace" in members and members["workspace"].isdir()
+        assert members["workspace"].uid == 65532 and members["workspace"].gid == 65532
         assert "work" in members and members["work"].isdir()
+        assert members["work"].uid == 65532 and members["work"].gid == 65532
         expected_links = {
             "usr/local/bin/go": "/usr/local/go/bin/go",
             "usr/local/bin/gofmt": "/usr/local/go/bin/gofmt",

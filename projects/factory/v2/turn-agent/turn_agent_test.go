@@ -924,3 +924,49 @@ func TestStreamAccumulatorDoesNotDoubleCountClaudeResultUsage(t *testing.T) {
 		t.Fatalf("claude usage double-counted or wrong: %+v", acc.usage)
 	}
 }
+
+func TestRunTurnLoadsStagedPromptInputWhenInlinePromptEmpty(t *testing.T) {
+	var committedManifest Manifest
+	var sawPromptFetch bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/assignment":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"turn_id": "t-prompt-input",
+				"cli":     "command",
+				"command": []string{"/bin/sh", "-c", "printf 'ok'"},
+				"inputs":  []map[string]string{{"name": "prompt.md", "path": "/v1/inputs/prompt.md"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/inputs/prompt.md":
+			sawPromptFetch = true
+			_, _ = w.Write([]byte("reply with exact checksum ALPHA-99"))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/commit":
+			_ = json.NewDecoder(r.Body).Decode(&committedManifest)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewArtifactsClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		WorkspaceDir:      filepath.Join(t.TempDir(), "workspace"),
+		WorkDir:           filepath.Join(t.TempDir(), "work"),
+		ArtifactsURL:      srv.URL,
+		MaxLifetimeSec:    30,
+		HeartbeatInterval: time.Second,
+	}
+	if err := RunTurn(context.Background(), cfg, client); err != nil {
+		t.Fatalf("RunTurn with staged prompt.md: %v", err)
+	}
+	if !sawPromptFetch {
+		t.Fatal("expected RunTurn to fetch staged prompt.md when assignment.Prompt is empty")
+	}
+	if committedManifest.TurnID != "t-prompt-input" || committedManifest.ExitCode != 0 {
+		t.Fatalf("unexpected committed manifest: %+v", committedManifest)
+	}
+}

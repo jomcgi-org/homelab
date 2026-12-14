@@ -21,8 +21,8 @@ tar(
         "./usr/local/bin/gofmt type=link link=/usr/local/go/bin/gofmt mode=0777 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/python type=link link=/opt/python/bin/python3 mode=0777 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/python3 type=link link=/opt/python/bin/python3 mode=0777 uid=0 gid=0 time=1672560000",
-        "./workspace type=dir mode=0777 uid=0 gid=0 time=1672560000",
-        "./work type=dir mode=0777 uid=0 gid=0 time=1672560000",
+        "./workspace type=dir mode=0777 uid=65532 gid=65532 time=1672560000",
+        "./work type=dir mode=0777 uid=65532 gid=65532 time=1672560000",
     ],
 )
 

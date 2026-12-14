@@ -3,6 +3,7 @@ package activities_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -12,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -31,6 +34,7 @@ type fakeATE struct {
 	egressPolicies    []*ateapi.CreateActorEgressPolicyRequest
 	egressAlreadyOnce atomic.Bool
 	actorState        ateapi.ActorState
+	forkStatus        *ateapi.ActorFork
 }
 
 func (f *fakeATE) checkPreview(ctx context.Context) {
@@ -81,6 +85,7 @@ func (f *fakeATE) GetActor(ctx context.Context, req *ateapi.GetActorRequest) (*a
 	f.checkPreview(ctx)
 	f.mu.Lock()
 	st := f.actorState
+	fork := f.forkStatus
 	f.mu.Unlock()
 	if st == ateapi.ActorState_ACTOR_STATE_UNSPECIFIED {
 		st = ateapi.ActorState_ACTOR_STATE_RUNNING
@@ -91,7 +96,7 @@ func (f *fakeATE) GetActor(ctx context.Context, req *ateapi.GetActorRequest) (*a
 			Name:     req.GetActor().GetName(),
 			Uid:      "actor-uid-reconciled",
 		},
-		Status: &ateapi.ActorStatus{State: st},
+		Status: &ateapi.ActorStatus{State: st, Fork: fork},
 	}, nil
 }
 
@@ -332,5 +337,54 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 	})
 	if !conflict.IsConflict(err) {
 		t.Fatalf("expected non-retryable conflict error on HTTP 409, got %v", err)
+	}
+}
+
+func TestAwaitTurnCommitNonRetryableOnActorExitWithoutCommit(t *testing.T) {
+	ctx := context.Background()
+	ateSrv := &fakeATE{
+		actorState: ateapi.ActorState_ACTOR_STATE_SUSPENDED,
+		forkStatus: &ateapi.ActorFork{
+			ExitCode: 1,
+			ExitTime: timestamppb.Now(),
+		},
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grpcSrv := grpc.NewServer()
+	ateapi.RegisterControlServer(grpcSrv, ateSrv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"grant":     map[string]any{"turn_id": "turn-exited", "state": "active"},
+			"committed": false,
+		})
+	}))
+	defer artSrv.Close()
+
+	acts := &activities.RunnerActivities{
+		ArtifactsURL: artSrv.URL,
+		HTTPClient:   artSrv.Client(),
+		ATEClient:    ateapi.NewControlClient(conn),
+	}
+	_, err = acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{
+		TurnID:       "turn-exited",
+		Atespace:     "factory-r-homelab",
+		ActorName:    "turn-exited-g1",
+		PollInterval: 5 * time.Millisecond,
+	})
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() || appErr.Type() != "ActorExitedWithoutCommit" {
+		t.Fatalf("AwaitTurnCommit err = %v, want NonRetryable ActorExitedWithoutCommit", err)
 	}
 }

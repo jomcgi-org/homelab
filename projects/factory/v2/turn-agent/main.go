@@ -174,6 +174,24 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 		return fmt.Errorf("hydrate workspace: %w", err)
 	}
 
+	// Fetch staged prompt input (prompt.md or prompt.txt) when assignment.Prompt
+	// is empty so Temporal workflow histories never carry raw prompt text.
+	if strings.TrimSpace(assignment.Prompt) == "" {
+		for _, inp := range assignment.Inputs {
+			if inp == "prompt.md" || inp == "prompt.txt" {
+				var buf bytes.Buffer
+				found, err := client.GetInput(ctx, inp, &buf)
+				if err != nil {
+					return fmt.Errorf("fetch %s: %w", inp, err)
+				}
+				if found {
+					assignment.Prompt = buf.String()
+				}
+				break
+			}
+		}
+	}
+
 	// Fetch optional native CLI state for resume.
 	var cliStateGz []byte
 	for _, inp := range assignment.Inputs {
