@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "auth.go",
         "metrics.go",
+        "review.go",
         "server.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/artifacts/server",
@@ -23,6 +24,7 @@ go_library(
 go_test(
     name = "server_test",
     srcs = [
+        "review_test.go",
         "server_test.go",
         "turn_contract_test.go",
     ],
