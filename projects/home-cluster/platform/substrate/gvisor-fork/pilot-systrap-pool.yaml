@@ -52,8 +52,12 @@ spec:
             - port: "8443"
               protocol: TCP
 ---
-# Initial replicas is 0; the HorizontalPodAutoscaler below owns spec.replicas
-# (egress-scan/deploy/application.yaml ignores /spec/replicas for this pool).
+# Initial replicas is 1 (projects/factory/worker-pool-autoscaling.md,
+# "Revive a paused pool"): Kubernetes HPAScaleToZero treats a scale target born
+# at 0 without ScaledToZero=True as manually paused (ScalingDisabled). Starting
+# at 1 lets the HorizontalPodAutoscaler scale the pool down to 0
+# (ScaledToZero=True) and wake it 0 -> 1 on factory_worker_pool_workers_wanted.
+# egress-scan/deploy/application.yaml ignores /spec/replicas for this pool.
 apiVersion: ate.dev/v1
 kind: WorkerPool
 metadata:
@@ -62,7 +66,7 @@ metadata:
   labels:
     workload: pilot-systrap
 spec:
-  replicas: 0
+  replicas: 1
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxClasses:
     - name: gvisor

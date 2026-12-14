@@ -772,7 +772,9 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
     }
     pool = _one(docs, "WorkerPool", "pilot-systrap", ns)
     assert pool["metadata"]["labels"] == {"workload": "pilot-systrap"}
-    assert pool["spec"]["replicas"] == 0
+    # Starts at 1 so HPAScaleToZero scales it down to 0 (ScaledToZero=True)
+    # instead of treating a target born at 0 as manually paused.
+    assert pool["spec"]["replicas"] == 1
     assert pool["spec"]["workerImage"].startswith(
         "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
     )

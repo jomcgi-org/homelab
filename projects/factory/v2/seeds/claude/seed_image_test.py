@@ -35,19 +35,57 @@ def _added(index: int) -> Path:
     return _blob(layout, _layers(layout)[len(base) + index])
 
 
+def _names(layer: Path) -> set[str]:
+    with tarfile.open(layer) as tar:
+        return {m.name.removeprefix("./") for m in tar.getmembers()}
+
+
 def test_seed_keeps_claude_harness_base_and_adds_five_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
+    # python, go, goproxy, seed_config, turn-agent.
     assert len(image) == len(base) + 5
 
 
-def test_seed_config_layer_contains_static_settings_and_work_dirs() -> None:
+def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
+    python_names = _names(_added(0))
+    assert "opt/python/bin/python3" in python_names
+    with tarfile.open(_added(1)) as go_layer:
+        go_names = {m.name.removeprefix("./") for m in go_layer.getmembers()}
+        assert {"usr/local/go/bin/go", "usr/local/go/bin/gofmt"} <= go_names
+        version_member = next(
+            m
+            for m in go_layer.getmembers()
+            if m.name.removeprefix("./") == "usr/local/go/VERSION"
+        )
+        version = go_layer.extractfile(version_member).read().decode("utf-8")
+        assert version.startswith("go1.")
+    proxy_names = _names(_added(2))
+    assert any(
+        n.startswith("opt/go-proxy/") and n.endswith(".zip") for n in proxy_names
+    )
+    assert not any(n.endswith(".lock") for n in proxy_names)
+
+
+def test_seed_config_layer_contains_static_settings_work_dirs_and_path_symlinks() -> (
+    None
+):
     with tarfile.open(_added(3)) as layer:
         members = {m.name.removeprefix("./"): m for m in layer.getmembers()}
         assert "etc/factory-v2/claude/settings.json" in members
         assert "workspace" in members and members["workspace"].isdir()
         assert "work" in members and members["work"].isdir()
+        expected_links = {
+            "usr/local/bin/go": "/usr/local/go/bin/go",
+            "usr/local/bin/gofmt": "/usr/local/go/bin/gofmt",
+            "usr/local/bin/python": "/opt/python/bin/python3",
+            "usr/local/bin/python3": "/opt/python/bin/python3",
+        }
+        for path, target in expected_links.items():
+            assert path in members, path
+            assert members[path].issym(), path
+            assert members[path].linkname == target, path
         raw = layer.extractfile(members["etc/factory-v2/claude/settings.json"]).read()
     settings = json.loads(raw.decode("utf-8"))
     assert settings["autoUpdates"] is False

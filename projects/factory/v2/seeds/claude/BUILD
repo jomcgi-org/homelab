@@ -5,10 +5,11 @@ load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # Factory v2 static-config Claude seed image (pinned Claude Code 2.1.329, Go,
-# Python, goproxy). Layers the pure static turn-agent binary, offline static
-# settings.json (disabling cloud plugin and remote skill sync), and /workspace
-# + /work directories directly onto @claude_harness_linux_amd64 (without the
-# private mandoline layer; v2 runs push-guard and Semgrep outside the sandbox).
+# Python, goproxy). Layers the Go/Python toolchains and /usr/local/bin symlinks,
+# pure static turn-agent binary, offline static settings.json (disabling cloud
+# plugin and remote skill sync), and /workspace + /work directories directly
+# onto @claude_harness_linux_amd64 (without the private mandoline layer; v2
+# runs push-guard and Semgrep outside the sandbox).
 # gazelle:ignore
 
 tar(
@@ -16,6 +17,10 @@ tar(
     srcs = ["settings.json"],
     mtree = [
         "./etc/factory-v2/claude/settings.json type=file mode=0444 content=$(execpath settings.json) uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/go type=link link=/usr/local/go/bin/go mode=0777 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/gofmt type=link link=/usr/local/go/bin/gofmt mode=0777 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/python type=link link=/opt/python/bin/python3 mode=0777 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/python3 type=link link=/opt/python/bin/python3 mode=0777 uid=0 gid=0 time=1672560000",
         "./workspace type=dir mode=0777 uid=0 gid=0 time=1672560000",
         "./work type=dir mode=0777 uid=0 gid=0 time=1672560000",
     ],

@@ -76,6 +76,7 @@ def _impl(rctx):
     visibility = [
         "@@//projects/factory/harness/claude:__pkg__",
         "@@//projects/factory/v2/seeds/claude:__pkg__",
+        "@@//projects/factory/v2/seeds/codex:__pkg__",
     ],
 )
 """)
