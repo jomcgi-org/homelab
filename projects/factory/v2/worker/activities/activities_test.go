@@ -249,6 +249,9 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 	if len(ateSrv.egressPolicies) != 1 {
 		t.Fatalf("expected 1 stored egress policy, got %d", len(ateSrv.egressPolicies))
 	}
+	if gotName := ateSrv.egressPolicies[0].GetEgressPolicy().GetMetadata().GetName(); gotName != "default" {
+		t.Fatalf("egress policy name = %q, want %q", gotName, "default")
+	}
 	rules := ateSrv.egressPolicies[0].GetEgressPolicy().GetRules()
 	if len(rules) != 2 {
 		t.Fatalf("expected 2 egress rules (artifacts + broker), got %d", len(rules))
@@ -258,7 +261,8 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 	}
 	if got := rules[0].GetHttp().GetEffects().GetReplaceHeaders(); len(got) != 1 ||
 		got[0].GetHeader() != "Authorization" || got[0].GetPrefix() != "Bearer " ||
-		got[0].GetActorJwt().GetAudiences()[0] != "factory-artifacts" {
+		got[0].GetActorJwt().GetAudiences()[0] != "factory-artifacts" ||
+		got[0].GetActorJwt().GetExpirationSeconds() != 900 {
 		t.Fatalf("unexpected artifacts replace_headers: %+v", got)
 	}
 	if got := rules[1].GetHttp().GetHostnames(); len(got) != 1 || got[0] != "factory-broker.factory.example.test" {
@@ -266,8 +270,10 @@ func TestRunnerActivitiesLifecycleAndConflict(t *testing.T) {
 	}
 	if got := rules[1].GetHttp().GetEffects().GetReplaceHeaders(); len(got) != 2 ||
 		got[0].GetHeader() != "Authorization" || got[0].GetPrefix() != "Bearer " ||
+		got[0].GetActorJwt().GetExpirationSeconds() != 900 ||
 		got[1].GetHeader() != "x-api-key" || got[1].GetPrefix() != "" ||
-		got[1].GetActorJwt().GetAudiences()[0] != "factory-broker" {
+		got[1].GetActorJwt().GetAudiences()[0] != "factory-broker" ||
+		got[1].GetActorJwt().GetExpirationSeconds() != 900 {
 		t.Fatalf("unexpected broker replace_headers: %+v", got)
 	}
 

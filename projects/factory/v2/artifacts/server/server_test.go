@@ -326,7 +326,8 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 		t.Fatalf("activate status = %d body=%s, want 200", rec.Code, rec.Body.String())
 	}
 
-	// Once active, pending demand returns to 0 (still exported as zero series for owned pool!).
+	// After activate (before the actor is placed and sends its first progress),
+	// pending demand stays 1 so scale-to-zero Systrap pools wake during ResumeActor.
 	mfs, _ = h.reg.Gather()
 	gotPending = -1
 	for _, mf := range mfs {
@@ -336,8 +337,8 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if gotPending != 0 {
-		t.Fatalf("pending demand metric after activate = %v, want 0", gotPending)
+	if gotPending != 1 {
+		t.Fatalf("pending demand metric after activate = %v, want 1", gotPending)
 	}
 
 	actorTok := h.actorToken(t, "factory-r-homelab", "coder-turn-100-g1", "uid-100")
@@ -360,9 +361,21 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 		t.Fatalf("get disallowed input status = %d, want 403", rec.Code)
 	}
 
-	// POST /v1/progress.
+	// POST /v1/progress clears pending demand to 0 (exported as zero series for owned pool).
 	if rec := h.do(t, http.MethodPost, "/v1/progress", actorTok, []byte(`{"status":"running tests"}`), nil); rec.Code != http.StatusOK {
 		t.Fatalf("progress status = %d, want 200", rec.Code)
+	}
+	mfs, _ = h.reg.Gather()
+	gotPending = -1
+	for _, mf := range mfs {
+		if mf.GetName() == "factory_worker_pool_demand" {
+			for _, m := range mf.GetMetric() {
+				gotPending = m.GetGauge().GetValue()
+			}
+		}
+	}
+	if gotPending != 0 {
+		t.Fatalf("pending demand metric after progress = %v, want 0", gotPending)
 	}
 
 	// PUT /v1/blobs/result.json: bad SHA -> 400.

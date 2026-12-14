@@ -872,3 +872,55 @@ func TestBuildCLICommandExplicitCommandOverrideAndBrokerEnvInjection(t *testing.
 		t.Errorf("anthropic key should not be injected when ANTHROPIC_BASE_URL is unset")
 	}
 }
+
+func TestBuildCLICommandCodexFlagsAndBrokerBaseURL(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "http://broker.example.test/v1")
+
+	bin, args, err := BuildCLICommand(&Assignment{
+		CLI:    "codex",
+		Model:  "gpt-6.3-astra",
+		Prompt: "say hi",
+	})
+	if err != nil || bin != "codex" {
+		t.Fatalf("BuildCLICommand codex = (%q, %v, %v)", bin, args, err)
+	}
+	want := []string{
+		"exec", "--json", "--skip-git-repo-check",
+		"-c", `model_providers.broker.base_url="http://broker.example.test/v1"`,
+		"--model", "gpt-6.3-astra",
+		"say hi",
+	}
+	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("codex args = %q, want %q", args, want)
+	}
+
+	bin, args, err = BuildCLICommand(&Assignment{
+		CLI:       "codex",
+		Resume:    true,
+		SessionID: "sess-42",
+		Prompt:    "continue",
+		Env:       map[string]string{"OPENAI_BASE_URL": "http://override.example.test/v1"},
+	})
+	if err != nil || bin != "codex" {
+		t.Fatalf("BuildCLICommand codex resume = (%q, %v, %v)", bin, args, err)
+	}
+	wantResume := []string{
+		"exec", "resume", "--json", "--skip-git-repo-check",
+		"-c", `model_providers.broker.base_url="http://override.example.test/v1"`,
+		"sess-42", "continue",
+	}
+	if strings.Join(args, "\x00") != strings.Join(wantResume, "\x00") {
+		t.Fatalf("codex resume args = %q, want %q", args, wantResume)
+	}
+}
+
+func TestStreamAccumulatorDoesNotDoubleCountClaudeResultUsage(t *testing.T) {
+	acc := newStreamAccumulator(&Assignment{CLI: "claude", Model: "claude-sonnet-5-5", ContextWindow: 200000})
+	acc.ConsumeLine([]byte(`{"type":"assistant","message":{"usage":{"input_tokens":4,"output_tokens":12,"cache_read_input_tokens":27194,"cache_creation_input_tokens":3321},"content":[{"type":"text","text":"hello"}]}}`))
+	acc.ConsumeLine([]byte(`{"type":"result","result":"hello","total_cost_usd":0.018,"usage":{"input_tokens":4,"output_tokens":12,"cache_read_input_tokens":27194,"cache_creation_input_tokens":3321}}`))
+
+	if acc.usage.InputTokens != 4 || acc.usage.OutputTokens != 12 ||
+		acc.usage.CacheReadInputTokens != 27194 || acc.usage.CacheCreationInputTokens != 3321 {
+		t.Fatalf("claude usage double-counted or wrong: %+v", acc.usage)
+	}
+}

@@ -152,14 +152,17 @@ func TestPilotTurnWorkflowHappyPathAndCleanup(t *testing.T) {
 	}).Return(nil).Once()
 
 	env.ExecuteWorkflow(workflows.PilotTurnWorkflow, workflows.PilotTurnInput{
-		TurnID:         "pilot-turn-1",
-		Generation:     1,
-		Atespace:       "factory-r-homelab",
-		ActorTemplate:  "coder-v2",
-		Pool:           "coder-v2",
-		PoolNamespace:  "substrate-pilot-systrap",
-		PoolName:       "pilot-systrap",
-		InputManifest:  "v2/base/homelab/main.bundle",
+		TurnID:        "pilot-turn-1",
+		Generation:    1,
+		Atespace:      "factory-r-homelab",
+		ActorTemplate: "coder-v2",
+		Pool:          "coder-v2",
+		PoolNamespace: "substrate-pilot-systrap",
+		PoolName:      "pilot-systrap",
+		InputManifest: "v2/base/homelab/main.bundle",
+		InputKeys: []activities.InputRef{
+			{Name: "session/cli_state.jsonl.gz", S3Key: "turns/prev/session/cli_state.jsonl.gz", SHA256: "abc123"},
+		},
 		CLI:            "command",
 		Command:        []string{"echo", "hello"},
 		ModelAllowlist: []string{"claude-sonnet-4-6"},
@@ -172,6 +175,9 @@ func TestPilotTurnWorkflowHappyPathAndCleanup(t *testing.T) {
 	}
 	if gotReserve.PoolNamespace != "substrate-pilot-systrap" || gotReserve.PoolName != "pilot-systrap" {
 		t.Fatalf("expected pool fields forwarded, got %+v", gotReserve)
+	}
+	if len(gotReserve.InputKeys) != 1 || gotReserve.InputKeys[0].S3Key != "turns/prev/session/cli_state.jsonl.gz" {
+		t.Fatalf("expected InputKeys forwarded into ReserveGrant, got %+v", gotReserve.InputKeys)
 	}
 	var out workflows.PilotTurnResult
 	if err := env.GetWorkflowResult(&out); err != nil {

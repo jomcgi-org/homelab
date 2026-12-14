@@ -3,8 +3,13 @@
 # offline with zero credentials and fresh ephemeral CODEX_HOME turns avoid
 # prefix drift.
 model_catalog_json = "/etc/codex/models.json"
-disable_response_storage = true
 check_for_update_on_startup = false
+model_provider = "broker"
+
+[model_providers.broker]
+name = "broker"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
 
 [analytics]
 enabled = false

@@ -318,14 +318,15 @@ func ScheduledPassWorkflow(ctx workflow.Context, in ScheduledPassInput) (Schedul
 // PilotTurnInput configures a single end-to-end direct-ATE turn against
 // factory-artifacts and ate-api-server for the Slice 1 Systrap & KVM exit gate.
 type PilotTurnInput struct {
-	TurnID        string `json:"turn_id"`
-	Generation    int    `json:"generation"`
-	Atespace      string `json:"atespace"`
-	ActorTemplate string `json:"actor_template"`
-	Pool          string `json:"pool"`
-	PoolNamespace string `json:"pool_namespace,omitempty"`
-	PoolName      string `json:"pool_name,omitempty"`
-	InputManifest string `json:"input_manifest"`
+	TurnID        string                `json:"turn_id"`
+	Generation    int                   `json:"generation"`
+	Atespace      string                `json:"atespace"`
+	ActorTemplate string                `json:"actor_template"`
+	Pool          string                `json:"pool"`
+	PoolNamespace string                `json:"pool_namespace,omitempty"`
+	PoolName      string                `json:"pool_name,omitempty"`
+	InputManifest string                `json:"input_manifest"`
+	InputKeys     []activities.InputRef `json:"input_keys,omitempty"`
 	// MaxTurnSeconds bounds AwaitTurnCommit (defaults to 600s when <= 0; capped at 3600s).
 	MaxTurnSeconds int `json:"max_turn_seconds,omitempty"`
 
@@ -420,6 +421,7 @@ func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnRe
 		Role:           in.Role,
 		ModelAllowlist: in.ModelAllowlist,
 		InputManifest:  in.InputManifest,
+		InputKeys:      in.InputKeys,
 		Assignment:     pilotTurnAssignment(in),
 	}).Get(ctx, &reserved); err != nil {
 		return PilotTurnResult{}, err
