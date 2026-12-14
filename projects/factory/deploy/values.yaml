@@ -1266,6 +1266,9 @@ v2:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
   review:
     shadowMode: true
+    actorTemplate: reviewer-v2-claude-r5
+    cli: claude
+    model: claude-sonnet-5-5
     modelChecks: true
     modelVerifierImage: ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:78092f432ab5d9bfb426cf05a275ac9127a0b35be5a361ad6b45bafaf083ee77 # ratchet-allow: image-digest (no chart images entry pins model-verifier; matches reviewer.modelVerifierImage)
     authorApproved: true
