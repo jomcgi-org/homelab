@@ -20,6 +20,7 @@ type Metrics struct {
 	Commits             *prometheus.CounterVec
 	Events              *prometheus.CounterVec
 	OTLPSpans           *prometheus.CounterVec
+	ReviewShadowDiffs   *prometheus.CounterVec
 	PendingDemandErrors prometheus.Counter
 }
 
@@ -50,6 +51,10 @@ func NewMetrics() *Metrics {
 			Name: "factory_artifacts_otlp_spans_total",
 			Help: "Allowlisted OTLP spans relayed by outcome (standard mode only).",
 		}, []string{"outcome"}),
+		ReviewShadowDiffs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "factory_v2_review_shadow_diffs_total",
+			Help: "Review shadow diffs recorded by v1/v2 parity outcome.",
+		}, []string{"parity"}),
 		PendingDemandErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factory_artifacts_pending_demand_errors_total",
 			Help: "Failed Postgres queries while scraping pending WorkerPool demand.",
@@ -66,6 +71,7 @@ func (m *Metrics) Register(reg prometheus.Registerer, st *store.Store, ownedPool
 		m.Commits,
 		m.Events,
 		m.OTLPSpans,
+		m.ReviewShadowDiffs,
 		m.PendingDemandErrors,
 	)
 	if st != nil {

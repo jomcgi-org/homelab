@@ -161,6 +161,17 @@ func New(cfg Config) (*Server, error) {
 	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
 	s.mux.Handle("GET /v1/turns/{turn_id}/stream", streamAuth(s.handleTurnStream))
 
+	// Review admission, candidate_review_v1, and shadow-diff API: strictly standard mode only.
+	if s.mode == ModeStandard {
+		s.mux.Handle("POST /internal/v1/review/admission/acquire", internal(s.handleReviewAdmissionAcquire))
+		s.mux.Handle("POST /internal/v1/review/admission/{admission_id}/release", internal(s.handleReviewAdmissionRelease))
+		s.mux.Handle("POST /internal/v1/review/admission/{admission_id}/cancel", internal(s.handleReviewAdmissionCancel))
+		s.mux.Handle("PUT /internal/v1/review/candidates/{basis_hash}", internal(s.handlePutReviewCandidate))
+		s.mux.Handle("GET /internal/v1/review/candidates/{basis_hash}", internal(s.handleGetReviewCandidate))
+		s.mux.Handle("POST /internal/v1/review/shadow-diffs", internal(s.handleRecordReviewShadowDiff))
+		s.mux.Handle("GET /internal/v1/review/shadow-diffs", internal(s.handleListReviewShadowDiffs))
+	}
+
 	// Actor outbound API.
 	s.mux.HandleFunc("GET /v1/assignment", s.handleActorAssignment)
 	s.mux.HandleFunc("GET /v1/inputs/{name...}", s.handleActorGetInput)
