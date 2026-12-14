@@ -1,0 +1,303 @@
+package review_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
+)
+
+type fakeArtifactsStore struct {
+	blobs        map[string][]byte
+	candidates   map[string]*review.CandidateReview
+	stagedInputs map[string][]byte
+	shadowDiffs  []review.ShadowDiffRecord
+}
+
+func newFakeArtifactsStore() *fakeArtifactsStore {
+	return &fakeArtifactsStore{
+		blobs:        map[string][]byte{},
+		candidates:   map[string]*review.CandidateReview{},
+		stagedInputs: map[string][]byte{},
+	}
+}
+
+func (f *fakeArtifactsStore) PutInput(_ context.Context, turnID, name string, data []byte, _ string) (activities.InputRef, error) {
+	f.stagedInputs[turnID+"/"+name] = append([]byte(nil), data...)
+	sum := sha256.Sum256(data)
+	return activities.InputRef{
+		Name:   name,
+		S3Key:  "inputs/" + turnID + "/" + name,
+		SHA256: hex.EncodeToString(sum[:]),
+		Path:   "/v1/inputs/" + name,
+	}, nil
+}
+
+func (f *fakeArtifactsStore) GetBlob(_ context.Context, turnID, name string) ([]byte, error) {
+	data, ok := f.blobs[turnID+"/"+name]
+	if !ok {
+		return nil, http.ErrMissingFile
+	}
+	return data, nil
+}
+
+func (f *fakeArtifactsStore) FetchCandidate(_ context.Context, basisHash string) (*review.CandidateReview, bool, error) {
+	c, ok := f.candidates[basisHash]
+	return c, ok, nil
+}
+
+func (f *fakeArtifactsStore) SaveCandidate(_ context.Context, cand review.CandidateReview) error {
+	cp := cand
+	f.candidates[cand.BasisHash] = &cp
+	return nil
+}
+
+func (f *fakeArtifactsStore) RecordShadowDiff(_ context.Context, rec review.ShadowDiffRecord) (string, error) {
+	f.shadowDiffs = append(f.shadowDiffs, rec)
+	return "sdiff-1", nil
+}
+
+func seedValidBundle(t *testing.T, store *fakeArtifactsStore, turnID string, cov review.CoverageReport, finalText string) string {
+	t.Helper()
+	covBytes, err := json.Marshal(cov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resBytes, err := json.Marshal(review.TurnResult{
+		TurnID:    turnID,
+		Role:      "reviewer",
+		CLI:       "codex",
+		Status:    "succeeded",
+		ExitCode:  0,
+		FinalText: finalText,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	covSum := sha256.Sum256(covBytes)
+	resSum := sha256.Sum256(resBytes)
+	manifestBytes, err := json.Marshal(review.TurnManifest{
+		TurnID:   turnID,
+		Role:     "reviewer",
+		CLI:      "codex",
+		ExitCode: 0,
+		Artifacts: []review.ArtifactEntry{
+			{Name: "coverage.json", SHA256: hex.EncodeToString(covSum[:]), Size: int64(len(covBytes))},
+			{Name: "result.json", SHA256: hex.EncodeToString(resSum[:]), Size: int64(len(resBytes))},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.blobs[turnID+"/coverage.json"] = covBytes
+	store.blobs[turnID+"/result.json"] = resBytes
+	store.blobs[turnID+"/manifest.json"] = manifestBytes
+	manSum := sha256.Sum256(manifestBytes)
+	return hex.EncodeToString(manSum[:])
+}
+
+func TestFACT10VerifyTurnBundleFailClosed(t *testing.T) {
+	ctx := context.Background()
+
+	// Happy path with fenced JSON and complete coverage.
+	store := newFakeArtifactsStore()
+	manSHA := seedValidBundle(t, store, "turn-1", review.CoverageReport{
+		Status:         "complete",
+		TargetFiles:    []string{"a.go", "b.go"},
+		InspectedFiles: []string{"a.go", "b.go"},
+		ToolsExecuted:  []string{"read_file"},
+	}, "Here is my report:\n```json\n{\"summary\":\"looks good\",\"findings\":[{\"id\":\"a.go:nit\",\"severity\":\"low\",\"kind\":\"hold\",\"path\":\"a.go\",\"line\":4,\"title\":\"nit\"}]}\n```")
+
+	bundle, err := review.VerifyTurnBundle(ctx, store, "turn-1", manSHA, []string{"a.go", "b.go"})
+	if err != nil {
+		t.Fatalf("VerifyTurnBundle valid: %v", err)
+	}
+	if len(bundle.Report.Findings) != 1 || bundle.Report.Findings[0].Kind != review.KindDefect {
+		t.Fatalf("expected agent-forged kind=hold to be stripped to defect: %+v", bundle.Report.Findings)
+	}
+
+	// Corrupted manifest SHA fails closed.
+	if _, err := review.VerifyTurnBundle(ctx, store, "turn-1", "0000badsha", []string{"a.go", "b.go"}); err == nil {
+		t.Fatal("expected manifest sha256 mismatch to fail closed")
+	}
+
+	// Corrupted blob bytes fail closed.
+	corruptStore := newFakeArtifactsStore()
+	corruptSHA := seedValidBundle(t, corruptStore, "turn-2", review.CoverageReport{
+		Status:         "complete",
+		TargetFiles:    []string{"a.go"},
+		InspectedFiles: []string{"a.go"},
+	}, `{"summary":"ok","findings":[]}`)
+	corruptStore.blobs["turn-2/result.json"] = append(corruptStore.blobs["turn-2/result.json"], ' ')
+	if _, err := review.VerifyTurnBundle(ctx, corruptStore, "turn-2", corruptSHA, []string{"a.go"}); err == nil {
+		t.Fatal("expected corrupted result.json blob to fail closed")
+	}
+
+	// Partial coverage with child closure_eligible=true MUST still fail closed (FACT-10)!
+	partialStore := newFakeArtifactsStore()
+	partialSHA := seedValidBundle(t, partialStore, "turn-3", review.CoverageReport{
+		Status:          "partial",
+		TargetFiles:     []string{"a.go"},
+		InspectedFiles:  []string{"a.go"},
+		ClosureEligible: true,
+	}, `{"summary":"ok","findings":[]}`)
+	if _, err := review.VerifyTurnBundle(ctx, partialStore, "turn-3", partialSHA, []string{"a.go"}); err == nil {
+		t.Fatal("expected partial coverage with closure_eligible=true to fail closed")
+	}
+
+	// Missing expected target file in inspected_files fails closed even with status=complete.
+	missingTargetStore := newFakeArtifactsStore()
+	missingTargetSHA := seedValidBundle(t, missingTargetStore, "turn-4", review.CoverageReport{
+		Status:          "complete",
+		TargetFiles:     []string{"a.go"},
+		InspectedFiles:  []string{"a.go"},
+		ClosureEligible: true,
+	}, `{"summary":"ok","findings":[]}`)
+	if _, err := review.VerifyTurnBundle(ctx, missingTargetStore, "turn-4", missingTargetSHA, []string{"a.go", "secret.go"}); err == nil {
+		t.Fatal("expected uninspected expected target file to fail closed")
+	}
+}
+
+func TestModelVerifierSidecarIntegration(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req review.ModelVerifyRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		n := calls.Add(1)
+		if req.Config == "busy.cfg" && n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		switch req.Config {
+		case "busy.cfg", "ok.cfg":
+			_ = json.NewEncoder(w).Encode(review.ModelVerifyReceipt{
+				Head:   req.Head,
+				Mode:   req.Mode,
+				Config: req.Config,
+				Status: "ok",
+			})
+		case "viol.cfg":
+			_ = json.NewEncoder(w).Encode(review.ModelVerifyReceipt{
+				Head:      req.Head,
+				Mode:      req.Mode,
+				Config:    req.Config,
+				Status:    "violation",
+				Invariant: "InvSafe",
+				Trace:     "state 1 -> state 2",
+			})
+		case "forged.cfg":
+			_ = json.NewEncoder(w).Encode(review.ModelVerifyReceipt{
+				Head:   "different-head",
+				Mode:   req.Mode,
+				Config: req.Config,
+				Status: "ok",
+			})
+		case "bad_viol.cfg":
+			_ = json.NewEncoder(w).Encode(review.ModelVerifyReceipt{
+				Head:      req.Head,
+				Mode:      req.Mode,
+				Config:    req.Config,
+				Status:    "violation",
+				Invariant: "InvSafe",
+				Trace:     "", // missing trace must fail closed!
+			})
+		}
+	}))
+	defer srv.Close()
+
+	verifier := &review.HTTPModelVerifier{Endpoint: srv.URL, HTTPClient: srv.Client()}
+	ctx := context.Background()
+
+	// Busy 503 retries and succeeds.
+	rec, err := verifier.Verify(ctx, review.ModelVerifyRequest{Head: "h1", Mode: "check", Config: "busy.cfg"})
+	if err != nil || rec.Status != "ok" {
+		t.Fatalf("busy retry Verify = (%+v, %v)", rec, err)
+	}
+
+	// Violation with trace succeeds and returns counterexample.
+	rec, err = verifier.Verify(ctx, review.ModelVerifyRequest{Head: "h1", Mode: "check", Config: "viol.cfg"})
+	if err != nil || rec.Status != "violation" || rec.Invariant != "InvSafe" {
+		t.Fatalf("violation Verify = (%+v, %v)", rec, err)
+	}
+
+	// Mismatched head receipt fails closed.
+	if _, err := verifier.Verify(ctx, review.ModelVerifyRequest{Head: "h1", Mode: "check", Config: "forged.cfg"}); err == nil {
+		t.Fatal("expected mismatched head receipt to fail closed")
+	}
+
+	// Violation without trace fails closed.
+	if _, err := verifier.Verify(ctx, review.ModelVerifyRequest{Head: "h1", Mode: "check", Config: "bad_viol.cfg"}); err == nil {
+		t.Fatal("expected violation without trace to fail closed")
+	}
+}
+
+func TestComputeVerdictAndShadowDiff(t *testing.T) {
+	// Waiting CI when review + gates clean but required CI still pending.
+	vWaitCI := review.ComputeVerdict(review.VerdictInput{
+		Gate:                  review.GateEvalResult{Cleared: true},
+		Semgrep:               review.SemgrepStatus{Verified: true},
+		RequiredChecksGreen:   false,
+		PendingRequiredChecks: []string{"pr-checks"},
+	})
+	if vWaitCI.Verdict != review.VerdictWaitingCI || vWaitCI.Conclusion != review.ConclusionFailure {
+		t.Fatalf("expected waiting_ci, got %+v", vWaitCI)
+	}
+
+	// Waiting human gate when no code defects but human gate uncleared.
+	vGate := review.ComputeVerdict(review.VerdictInput{
+		Gate:                review.GateEvalResult{Needed: true, Cleared: false, HoldReasons: []string{"touches AGENTS.md"}},
+		Semgrep:             review.SemgrepStatus{Verified: true},
+		RequiredChecksGreen: true,
+	})
+	if vGate.Verdict != review.VerdictWaitingHumanGate || !vGate.HumanGatePending {
+		t.Fatalf("expected waiting_human_gate, got %+v", vGate)
+	}
+
+	// Approved when clean and all gates/CI pass.
+	vOK := review.ComputeVerdict(review.VerdictInput{
+		Gate:                review.GateEvalResult{Cleared: true},
+		Semgrep:             review.SemgrepStatus{Verified: true},
+		RequiredChecksGreen: true,
+	})
+	if vOK.Verdict != review.VerdictApproved || vOK.Conclusion != review.ConclusionSuccess {
+		t.Fatalf("expected approved, got %+v", vOK)
+	}
+
+	// Shadow diff parity match against v1 success check run.
+	diffMatch := review.ComputeShadowDiff(review.ShadowComparisonInput{
+		Repository: "jomcgi-org/homelab",
+		PRNumber:   42,
+		HeadSHA:    "sha-1",
+		V2Verdict:  vOK,
+		V1CheckRuns: []review.CheckRun{
+			{ID: 10, Name: review.DefaultCheckName, HeadSHA: "sha-1", Status: "completed", Conclusion: review.ConclusionSuccess, Title: "No blocking findings"},
+		},
+	})
+	if !diffMatch.ParityMatch || len(diffMatch.Differences) != 0 {
+		t.Fatalf("expected parity match, got %+v", diffMatch)
+	}
+
+	// Shadow diff detects verdict mismatch.
+	diffMismatch := review.ComputeShadowDiff(review.ShadowComparisonInput{
+		Repository: "jomcgi-org/homelab",
+		PRNumber:   42,
+		HeadSHA:    "sha-1",
+		V2Verdict:  vGate,
+		V1CheckRuns: []review.CheckRun{
+			{ID: 10, Name: review.DefaultCheckName, HeadSHA: "sha-1", Status: "completed", Conclusion: review.ConclusionSuccess, Title: "No blocking findings"},
+		},
+	})
+	if diffMismatch.ParityMatch || len(diffMismatch.Differences) == 0 {
+		t.Fatalf("expected parity mismatch, got %+v", diffMismatch)
+	}
+}

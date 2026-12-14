@@ -1,0 +1,154 @@
+package review
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// ReviewPromptVersion bumps whenever prompt semantics change in a way not
+// visible to PromptFingerprint alone.
+const ReviewPromptVersion = "v2-1"
+
+// PromptInput provides the PR-independent inputs for a code-review turn.
+// By architecture contract (v2-architecture.md), it intentionally omits PR
+// number, PR URL, and pull ref so pre-push and post-push reviews build the
+// exact same prompt and share prompt cache and candidate_review_v1 basis.
+type PromptInput struct {
+	Repository         string
+	BaseRef            string
+	HeadSHA            string
+	MergeBase          string
+	Title              string
+	Body               string
+	RulesDigest        string
+	RulesExcerpts      []RuleExcerpt
+	ChangedFiles       []PullRequestFile
+	TrustedComments    []BasisComment
+	PriorFindings      []Finding
+	RegressionEvidence string
+}
+
+// RuleExcerpt is one base-branch rule/context document included in the review prompt.
+type RuleExcerpt struct {
+	Path    string
+	Content string
+}
+
+// BuildReviewPrompt renders the deterministic, PR-independent code-review prompt
+// staged to factory-artifacts as prompt.md. It strictly omits PR number, PR URL,
+// and refs/pull/... references.
+func BuildReviewPrompt(in PromptInput) string {
+	var b strings.Builder
+	b.WriteString("# Code Review Assignment\n\n")
+	fmt.Fprintf(&b, "Repository: %s\n", strings.TrimSpace(in.Repository))
+	if in.BaseRef != "" {
+		fmt.Fprintf(&b, "Base branch: %s\n", strings.TrimSpace(in.BaseRef))
+	}
+	if in.MergeBase != "" {
+		fmt.Fprintf(&b, "Merge base: %s\n", strings.TrimSpace(in.MergeBase))
+	}
+	fmt.Fprintf(&b, "Head commit: %s\n", strings.TrimSpace(in.HeadSHA))
+	if in.RulesDigest != "" {
+		fmt.Fprintf(&b, "Base rules digest: %s\n", strings.TrimSpace(in.RulesDigest))
+	}
+	b.WriteString("\n## Change Title\n\n")
+	b.WriteString(normalizeLineEndings(in.Title))
+	b.WriteString("\n\n## Change Description\n\n")
+	b.WriteString(normalizeLineEndings(in.Body))
+	b.WriteString("\n")
+
+	if len(in.ChangedFiles) > 0 {
+		files := append([]PullRequestFile(nil), in.ChangedFiles...)
+		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+		b.WriteString("\n## Changed Files\n\n")
+		for _, f := range files {
+			if f.PreviousPath != "" && f.PreviousPath != f.Path {
+				fmt.Fprintf(&b, "- %s (%s from %s, +%d/-%d)\n", f.Path, f.Status, f.PreviousPath, f.Additions, f.Deletions)
+			} else {
+				fmt.Fprintf(&b, "- %s (%s, +%d/-%d)\n", f.Path, f.Status, f.Additions, f.Deletions)
+			}
+		}
+	}
+
+	if len(in.RulesExcerpts) > 0 {
+		excerpts := append([]RuleExcerpt(nil), in.RulesExcerpts...)
+		sort.Slice(excerpts, func(i, j int) bool { return excerpts[i].Path < excerpts[j].Path })
+		b.WriteString("\n## Authoritative Base-Branch Rules\n\n")
+		for _, ex := range excerpts {
+			fmt.Fprintf(&b, "### %s\n\n%s\n\n", ex.Path, normalizeLineEndings(ex.Content))
+		}
+	}
+
+	if len(in.TrustedComments) > 0 {
+		b.WriteString("\n## Trusted Comments\n\n")
+		for _, c := range in.TrustedComments {
+			fmt.Fprintf(&b, "- [%d] %s:\n%s\n", c.ID, c.Author, normalizeLineEndings(c.Body))
+		}
+	}
+
+	if len(in.PriorFindings) > 0 {
+		prior := append([]Finding(nil), in.PriorFindings...)
+		sort.Slice(prior, func(i, j int) bool { return prior[i].ID < prior[j].ID })
+		b.WriteString("\n## Prior Findings To Account For\n\n")
+		for _, f := range prior {
+			fmt.Fprintf(&b, "- %s [%s] %s (%s:%d)\n", f.ID, f.Severity, f.Title, f.Path, f.Line)
+		}
+	}
+
+	if strings.TrimSpace(in.RegressionEvidence) != "" {
+		b.WriteString("\n## Regression Evidence\n\n")
+		b.WriteString(normalizeLineEndings(in.RegressionEvidence))
+		b.WriteString("\n")
+	}
+
+	b.WriteString("\n## Output Contract\n\n")
+	b.WriteString("Inspect every changed file in the workspace and output a single JSON findings report matching:\n")
+	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
+	b.WriteString("Do not declare an authoritative verdict; review-apply computes the final verdict from findings, coverage, checks, and gates.\n")
+	return b.String()
+}
+
+// PromptFingerprint digests BuildReviewPrompt over canonical fixture inputs so
+// any edit to the prompt builder invalidates candidate_review_v1 basis hashes.
+var PromptFingerprint = sync.OnceValue(func() string {
+	fixtures := []PromptInput{
+		{
+			Repository:  "o/r",
+			BaseRef:     "main",
+			HeadSHA:     "aaaa",
+			MergeBase:   "0000",
+			Title:       "feat: sample",
+			Body:        "body text",
+			RulesDigest: "rules-digest",
+			ChangedFiles: []PullRequestFile{
+				{Path: "a.go", Status: "modified", Additions: 10, Deletions: 2},
+			},
+		},
+		{
+			Repository:         "o/r",
+			BaseRef:            "main",
+			HeadSHA:            "bbbb",
+			MergeBase:          "0000",
+			Title:              "feat: sample 2",
+			Body:               "body 2",
+			RulesDigest:        "rules-digest-2",
+			RegressionEvidence: "TestX: pass",
+			TrustedComments:    []BasisComment{{ID: 1, Author: "joe", Body: "ok"}},
+			PriorFindings:      []Finding{{ID: "a.go:bug", Severity: SeverityHigh, Path: "a.go", Line: 5, Title: "bug"}},
+		},
+	}
+	h := sha256.New()
+	for _, f := range fixtures {
+		h.Write([]byte(BuildReviewPrompt(f)))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+})
+
+func normalizeLineEndings(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+}

@@ -85,76 +85,7 @@ func DrainHandlersAndSignals(ctx workflow.Context, activeUpdates *int, drainFns 
 	return nil
 }
 
-// --- PRReviewWorkflow -------------------------------------------------------
-
-// PRHeadSignal carries a compact head SHA update from factory-github-receiver.
-type PRHeadSignal struct {
-	HeadSHA    string `json:"head_sha"`
-	DeliveryID string `json:"delivery_id"`
-}
-
-// PRReviewInput is the compact state carried across PRReviewWorkflow runs.
-type PRReviewInput struct {
-	Owner        string `json:"owner"`
-	Repo         string `json:"repo"`
-	PRNumber     int    `json:"pr_number"`
-	HeadSHA      string `json:"head_sha"`
-	ReviewRounds int    `json:"review_rounds"`
-	Closed       bool   `json:"closed,omitempty"`
-}
-
-// PRReviewResult is the compact terminal receipt of PRReviewWorkflow.
-type PRReviewResult struct {
-	Owner        string `json:"owner"`
-	Repo         string `json:"repo"`
-	PRNumber     int    `json:"pr_number"`
-	HeadSHA      string `json:"head_sha"`
-	ReviewRounds int    `json:"review_rounds"`
-	Status       string `json:"status"`
-}
-
-// PRReviewWorkflow coordinates head tracking and review rounds for one PR.
-// A newer head SHA supersedes any previous head; history rolls over cleanly via ContinueAsNew.
-func PRReviewWorkflow(ctx workflow.Context, in PRReviewInput) (PRReviewResult, error) {
-	state := in
-	headCh := workflow.GetSignalChannel(ctx, SignalPRHeadUpdated)
-
-	drainHeads := func() bool {
-		var sig PRHeadSignal
-		if !headCh.ReceiveAsync(&sig) {
-			return false
-		}
-		if sig.HeadSHA != "" && sig.HeadSHA != state.HeadSHA {
-			state.HeadSHA = sig.HeadSHA
-			state.ReviewRounds++
-		}
-		return true
-	}
-
-	// Drain any signals already queued on start/ContinueAsNew.
-	for drainHeads() {
-	}
-
-	if ShouldContinueAsNew(ctx) && !state.Closed {
-		if err := DrainHandlersAndSignals(ctx, nil, drainHeads); err != nil {
-			return PRReviewResult{}, err
-		}
-		return PRReviewResult{}, workflow.NewContinueAsNewError(ctx, PRReviewWorkflow, state)
-	}
-
-	if state.HeadSHA != "" && state.ReviewRounds == 0 {
-		state.ReviewRounds = 1
-	}
-
-	return PRReviewResult{
-		Owner:        state.Owner,
-		Repo:         state.Repo,
-		PRNumber:     state.PRNumber,
-		HeadSHA:      state.HeadSHA,
-		ReviewRounds: state.ReviewRounds,
-		Status:       "reviewed",
-	}, nil
-}
+// PRReviewWorkflow and its types live in pr_review.go.
 
 // --- WorkItemWorkflow -------------------------------------------------------
 

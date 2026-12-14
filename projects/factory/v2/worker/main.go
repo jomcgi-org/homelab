@@ -31,6 +31,7 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/census"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/versioning"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
@@ -59,6 +60,20 @@ func main() {
 		ateCAFlag              = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
 		ateTokenFlag           = flag.String("ate-token-file", envOr("FACTORY_V2_ATE_TOKEN_FILE", ""), "Projected SA JWT path for ate-api-server")
 		metricsAddrFlag        = flag.String("metrics-addr", envOr("FACTORY_V2_METRICS_ADDR", ""), "HTTP listen address for /metrics, /healthz, /readyz")
+		reviewBrokerURLFlag    = flag.String("review-broker-url", envOr("FACTORY_V2_REVIEW_BROKER_URL", ""), "factory-review-broker base URL")
+		reviewBrokerTokenFlag  = flag.String("review-broker-token-file", envOr("FACTORY_V2_REVIEW_BROKER_TOKEN_FILE", ""), "Projected SA JWT path for factory-review-broker")
+		brokerURLFlag          = flag.String("broker-url", envOr("FACTORY_V2_BROKER_URL", ""), "factory-broker base URL")
+		brokerTokenFlag        = flag.String("broker-token-file", envOr("FACTORY_V2_BROKER_TOKEN_FILE", ""), "Projected SA JWT path for factory-broker")
+		githubAPIBaseURLFlag   = flag.String("github-api-base-url", envOr("FACTORY_V2_GITHUB_API_BASE_URL", ""), "GitHub REST API base URL")
+		modelVerifierURLFlag   = flag.String("model-verifier-url", envOr("FACTORY_V2_MODEL_VERIFIER_URL", ""), "Loopback model-verifier sidecar URL")
+		reviewShadowModeFlag   = flag.Bool("review-shadow-mode", envBool("FACTORY_V2_REVIEW_SHADOW_MODE"), "Run review-apply in strict zero-write shadow mode")
+		reviewCheckNameFlag    = flag.String("review-check-name", envOr("FACTORY_V2_REVIEW_CHECK_NAME", ""), "GitHub check run name for factory review")
+		reviewerTemplateFlag   = flag.String("reviewer-template", envOr("FACTORY_V2_REVIEWER_TEMPLATE", ""), "Default Substrate actor template for reviewer turns")
+		reviewerAtespaceFlag   = flag.String("reviewer-atespace", envOr("FACTORY_V2_REVIEWER_ATESPACE", ""), "Default Substrate atespace for reviewer turns")
+		reviewerPoolFlag       = flag.String("reviewer-pool", envOr("FACTORY_V2_REVIEWER_POOL", ""), "Default shared admission pool key for reviewer turns")
+		reviewerModelFlag      = flag.String("reviewer-model", envOr("FACTORY_V2_REVIEWER_MODEL", ""), "Default reviewer LLM model")
+		semgrepAPIKeyFileFlag  = flag.String("semgrep-api-key-file", envOr("FACTORY_V2_SEMGREP_API_KEY_FILE", ""), "Optional Semgrep API key file path")
+		semgrepCheckNameFlag   = flag.String("semgrep-check-name", envOr("FACTORY_V2_SEMGREP_CHECK_NAME", ""), "Optional Semgrep GitHub check name")
 	)
 	flag.Parse()
 
@@ -70,26 +85,40 @@ func main() {
 		os.Exit(1)
 	}
 	applyOverrides(&cfg, overrideValues{
-		role:               *roleFlag,
-		namespace:          *namespaceFlag,
-		taskQueue:          *taskQueueFlag,
-		buildID:            *buildIDFlag,
-		useBuildID:         *useBuildIDFlag,
-		temporalAddr:       *temporalAddrFlag,
-		temporalServerName: *temporalServerNameFlag,
-		temporalCert:       *temporalCertFlag,
-		temporalKey:        *temporalKeyFlag,
-		temporalCA:         *temporalCAFlag,
-		artifactsURL:       *artifactsURLFlag,
-		artifactsToken:     *artifactsTokenFlag,
-		artifactsActorHost: *artifactsActorHostFlag,
-		artifactsAudience:  *artifactsAudienceFlag,
-		brokerActorHost:    *brokerActorHostFlag,
-		ateEndpoint:        *ateEndpointFlag,
-		ateServerName:      *ateServerNameFlag,
-		ateCA:              *ateCAFlag,
-		ateToken:           *ateTokenFlag,
-		metricsAddr:        *metricsAddrFlag,
+		role:                  *roleFlag,
+		namespace:             *namespaceFlag,
+		taskQueue:             *taskQueueFlag,
+		buildID:               *buildIDFlag,
+		useBuildID:            *useBuildIDFlag,
+		temporalAddr:          *temporalAddrFlag,
+		temporalServerName:    *temporalServerNameFlag,
+		temporalCert:          *temporalCertFlag,
+		temporalKey:           *temporalKeyFlag,
+		temporalCA:            *temporalCAFlag,
+		artifactsURL:          *artifactsURLFlag,
+		artifactsToken:        *artifactsTokenFlag,
+		artifactsActorHost:    *artifactsActorHostFlag,
+		artifactsAudience:     *artifactsAudienceFlag,
+		brokerActorHost:       *brokerActorHostFlag,
+		ateEndpoint:           *ateEndpointFlag,
+		ateServerName:         *ateServerNameFlag,
+		ateCA:                 *ateCAFlag,
+		ateToken:              *ateTokenFlag,
+		metricsAddr:           *metricsAddrFlag,
+		reviewBrokerURL:       *reviewBrokerURLFlag,
+		reviewBrokerTokenFile: *reviewBrokerTokenFlag,
+		brokerURL:             *brokerURLFlag,
+		brokerTokenFile:       *brokerTokenFlag,
+		githubAPIBaseURL:      *githubAPIBaseURLFlag,
+		modelVerifierURL:      *modelVerifierURLFlag,
+		reviewShadowMode:      *reviewShadowModeFlag,
+		reviewCheckName:       *reviewCheckNameFlag,
+		reviewerTemplate:      *reviewerTemplateFlag,
+		reviewerAtespace:      *reviewerAtespaceFlag,
+		reviewerPool:          *reviewerPoolFlag,
+		reviewerModel:         *reviewerModelFlag,
+		semgrepAPIKeyFile:     *semgrepAPIKeyFileFlag,
+		semgrepCheckName:      *semgrepCheckNameFlag,
 	})
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		logger.Error("invalid worker config", "err", err)
@@ -244,9 +273,64 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
 		w.RegisterActivity(runnerActs)
-	case roles.RoleAuthorApply, roles.RoleReviewApply, roles.RoleIntsecApply:
-		// Slice 1 apply workers poll their role task queues; Slice 2-4 register apply activities.
+	case roles.RoleReviewApply:
+		reviewActs := buildReviewApplyActivities(cfg)
+		w.RegisterActivity(reviewActs)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
+	case roles.RoleAuthorApply, roles.RoleIntsecApply:
+		// Slice 3-4 register author-apply and intsec-apply activities.
+		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
+	}
+}
+
+func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities {
+	var tokenSrc review.TokenSource
+	if strings.TrimSpace(cfg.ReviewBrokerURL) != "" {
+		tokenSrc = &review.BrokerTokenSource{
+			BaseURL:    cfg.ReviewBrokerURL,
+			BearerFile: cfg.ReviewBrokerTokenFile,
+		}
+	}
+	ghClient := &review.HTTPGitHubClient{
+		BaseURL: cfg.GitHubAPIBaseURL,
+		Tokens:  tokenSrc,
+	}
+	var artifactsStore review.ArtifactsStore
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		artifactsStore = &review.HTTPArtifactsStore{
+			BaseURL:   cfg.ArtifactsURL,
+			TokenFile: cfg.ArtifactsTokenFile,
+		}
+	}
+	var modelVerifier review.ModelVerifier
+	if strings.TrimSpace(cfg.ModelVerifierURL) != "" {
+		modelVerifier = &review.HTTPModelVerifier{
+			Endpoint: cfg.ModelVerifierURL,
+		}
+	}
+	var semgrepCfg *review.SemgrepConfig
+	if strings.TrimSpace(cfg.SemgrepCheckName) != "" {
+		semgrepCfg = &review.SemgrepConfig{
+			AppID:     cfg.SemgrepAppID,
+			CheckName: cfg.SemgrepCheckName,
+		}
+	}
+	return &review.ReviewApplyActivities{
+		GitHubReader:      ghClient,
+		GitHubWriter:      ghClient,
+		Artifacts:         artifactsStore,
+		ModelVerifier:     modelVerifier,
+		CheckName:         cfg.ReviewCheckName,
+		DefaultShadowMode: cfg.ReviewShadowMode,
+		Policy: review.GatePolicy{
+			HumanApprovers:        cfg.HumanApprovers,
+			HumanGatePaths:        cfg.HumanGatePaths,
+			HumanGateLabels:       cfg.HumanGateLabels,
+			TrustedCommenters:     cfg.TrustedCommenters,
+			AuthorApprovedEnabled: cfg.AuthorApproved,
+			RequiredChecks:        cfg.RequiredChecks,
+			Semgrep:               semgrepCfg,
+		},
 	}
 }
 
@@ -334,26 +418,40 @@ func dialATE(cfg roles.Config) (*grpc.ClientConn, error) {
 }
 
 type overrideValues struct {
-	role               string
-	namespace          string
-	taskQueue          string
-	buildID            string
-	useBuildID         bool
-	temporalAddr       string
-	temporalServerName string
-	temporalCert       string
-	temporalKey        string
-	temporalCA         string
-	artifactsURL       string
-	artifactsToken     string
-	artifactsActorHost string
-	artifactsAudience  string
-	brokerActorHost    string
-	ateEndpoint        string
-	ateServerName      string
-	ateCA              string
-	ateToken           string
-	metricsAddr        string
+	role                  string
+	namespace             string
+	taskQueue             string
+	buildID               string
+	useBuildID            bool
+	temporalAddr          string
+	temporalServerName    string
+	temporalCert          string
+	temporalKey           string
+	temporalCA            string
+	artifactsURL          string
+	artifactsToken        string
+	artifactsActorHost    string
+	artifactsAudience     string
+	brokerActorHost       string
+	ateEndpoint           string
+	ateServerName         string
+	ateCA                 string
+	ateToken              string
+	metricsAddr           string
+	reviewBrokerURL       string
+	reviewBrokerTokenFile string
+	brokerURL             string
+	brokerTokenFile       string
+	githubAPIBaseURL      string
+	modelVerifierURL      string
+	reviewShadowMode      bool
+	reviewCheckName       string
+	reviewerTemplate      string
+	reviewerAtespace      string
+	reviewerPool          string
+	reviewerModel         string
+	semgrepAPIKeyFile     string
+	semgrepCheckName      string
 }
 
 func applyOverrides(cfg *roles.Config, o overrideValues) {
@@ -416,6 +514,48 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.metricsAddr != "" {
 		cfg.MetricsAddr = o.metricsAddr
+	}
+	if o.reviewBrokerURL != "" {
+		cfg.ReviewBrokerURL = o.reviewBrokerURL
+	}
+	if o.reviewBrokerTokenFile != "" {
+		cfg.ReviewBrokerTokenFile = o.reviewBrokerTokenFile
+	}
+	if o.brokerURL != "" {
+		cfg.BrokerURL = o.brokerURL
+	}
+	if o.brokerTokenFile != "" {
+		cfg.BrokerTokenFile = o.brokerTokenFile
+	}
+	if o.githubAPIBaseURL != "" {
+		cfg.GitHubAPIBaseURL = o.githubAPIBaseURL
+	}
+	if o.modelVerifierURL != "" {
+		cfg.ModelVerifierURL = o.modelVerifierURL
+	}
+	if o.reviewShadowMode {
+		cfg.ReviewShadowMode = true
+	}
+	if o.reviewCheckName != "" {
+		cfg.ReviewCheckName = o.reviewCheckName
+	}
+	if o.reviewerTemplate != "" {
+		cfg.ReviewerTemplate = o.reviewerTemplate
+	}
+	if o.reviewerAtespace != "" {
+		cfg.ReviewerAtespace = o.reviewerAtespace
+	}
+	if o.reviewerPool != "" {
+		cfg.ReviewerPool = o.reviewerPool
+	}
+	if o.reviewerModel != "" {
+		cfg.ReviewerModel = o.reviewerModel
+	}
+	if o.semgrepAPIKeyFile != "" {
+		cfg.SemgrepAPIKeyFile = o.semgrepAPIKeyFile
+	}
+	if o.semgrepCheckName != "" {
+		cfg.SemgrepCheckName = o.semgrepCheckName
 	}
 }
 

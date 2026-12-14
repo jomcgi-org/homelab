@@ -10,6 +10,7 @@ go_library(
         "//projects/factory/v2/worker/activities",
         "//projects/factory/v2/worker/census",
         "//projects/factory/v2/worker/payloadguard",
+        "//projects/factory/v2/worker/review",
         "//projects/factory/v2/worker/roles",
         "//projects/factory/v2/worker/versioning",
         "//projects/factory/v2/worker/workflows",

@@ -69,3 +69,54 @@ censusTargets:
 		t.Errorf("TaskQueue = %q, want intsec-runner", cfg.TaskQueue)
 	}
 }
+
+func TestReviewApplyConfigFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "review-apply.yaml")
+	content := `
+role: review-apply
+temporalAddress: 127.0.0.1:7233
+reviewBrokerUrl: https://review-broker.example.test
+reviewBrokerTokenFile: /var/run/secrets/review-broker/token
+githubApiBaseUrl: https://api.github.com
+modelVerifierUrl: http://127.0.0.1:8085/verify
+reviewShadowMode: true
+reviewCheckName: factory review
+reviewerTemplate: reviewer-v2
+reviewerAtespace: factory-r-homelab
+reviewerPool: reviewer-v2
+reviewerModel: gpt-5.4
+semgrepApiKeyFile: /var/run/secrets/semgrep/api-key
+semgrepCheckName: Semgrep
+semgrepAppId: 12345
+authorApproved: true
+humanApprovers:
+  - jomcgi
+humanGatePaths:
+  - "AGENTS.md"
+  - "**/INVARIANTS.yaml"
+humanGateLabels:
+  - human
+requiredChecks:
+  - pr-checks
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := roles.LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatalf("NormalizeAndValidate: %v", err)
+	}
+	if cfg.TaskQueue != "review-apply" || cfg.Namespace != roles.NamespaceFactory {
+		t.Fatalf("unexpected defaults: ns=%q tq=%q", cfg.Namespace, cfg.TaskQueue)
+	}
+	if !cfg.ReviewShadowMode || !cfg.AuthorApproved || cfg.ModelVerifierURL != "http://127.0.0.1:8085/verify" {
+		t.Fatalf("review config fields not parsed: %+v", cfg)
+	}
+	if cfg.SemgrepAppID != 12345 || len(cfg.HumanApprovers) != 1 || len(cfg.RequiredChecks) != 1 {
+		t.Fatalf("review policy fields not parsed: %+v", cfg)
+	}
+}
