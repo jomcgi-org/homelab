@@ -3,8 +3,9 @@
 # (v2-architecture.md, "Worker pool split: KVM forks vs scale-to-zero Systrap").
 # Dedicated namespace keeps each trust class on its own worker process and seed.
 #
-# Sized for 1 warm seed + 1 active review child against limits of 4 CPU and 6Gi,
-# with conservative scheduling requests (100m CPU, 640Mi memory).
+# Sized for 2 warm seeds (Codex + Claude) + 1 active review child against limits
+# of 4 CPU and 6Gi, with conservative scheduling requests (100m CPU, 640Mi
+# memory).
 apiVersion: v1
 kind: Namespace
 metadata:

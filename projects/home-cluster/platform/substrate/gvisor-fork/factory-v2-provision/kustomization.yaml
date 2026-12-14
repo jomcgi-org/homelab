@@ -3,7 +3,7 @@ kind: Kustomization
 
 # Factory v2 Agent Substrate provisioning (projects/factory/v2-architecture.md,
 # Slice 1): factory-v2-fork-provision-1 Job + CiliumNetworkPolicies + generated
-# ConfigMap holding provision.py and the four v2 ActorTemplates.
+# ConfigMap holding provision.py and the five v2 ActorTemplates.
 resources:
   - network-policy.yaml
   - job.yaml
@@ -19,5 +19,7 @@ configMapGenerator:
       - coder-v2-claude.json=coder-v2-claude.json
       - reviewer-v2.yaml=reviewer-v2.yaml
       - reviewer-v2.json=reviewer-v2.json
+      - reviewer-v2-claude.yaml=reviewer-v2-claude.yaml
+      - reviewer-v2-claude.json=reviewer-v2-claude.json
       - pilot-systrap-v2.yaml=pilot-systrap-v2.yaml
       - pilot-systrap-v2.json=pilot-systrap-v2.json
