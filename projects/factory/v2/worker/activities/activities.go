@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -563,7 +564,11 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 			}, true, nil
 		}
 		if statusResp.Grant.State == "revoked" || statusResp.Grant.State == "expired" {
-			return AwaitTurnCommitResult{}, false, fmt.Errorf("turn %s grant %s before commit", in.TurnID, statusResp.Grant.State)
+			return AwaitTurnCommitResult{}, false, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("turn %s grant %s before commit", in.TurnID, statusResp.Grant.State),
+				"GrantTerminated",
+				nil,
+			)
 		}
 		return AwaitTurnCommitResult{}, false, nil
 	}
@@ -573,8 +578,14 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 		if done {
 			return res, nil
 		}
-		if err != nil && (conflict.IsConflict(err) || strings.Contains(err.Error(), "grant revoked") || strings.Contains(err.Error(), "grant expired")) {
-			return AwaitTurnCommitResult{}, err
+		if err != nil {
+			var appErr *temporal.ApplicationError
+			if errors.As(err, &appErr) && appErr.NonRetryable() {
+				return AwaitTurnCommitResult{}, err
+			}
+			if conflict.IsConflict(err) {
+				return AwaitTurnCommitResult{}, err
+			}
 		}
 		if a.ATEClient != nil && strings.TrimSpace(in.Atespace) != "" && strings.TrimSpace(in.ActorName) != "" {
 			outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")
@@ -584,12 +595,28 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 					Name:     in.ActorName,
 				},
 			})
-			if actorErr == nil && actor.GetStatus().GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED {
-				// Re-check grant once in case commit raced container exit.
-				if finalRes, finalDone, _ := checkGrant(); finalDone {
-					return finalRes, nil
+			if actorErr == nil {
+				st := actor.GetStatus()
+				crashed := st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED
+				exited := st.GetFork() != nil && st.GetFork().GetExitTime() != nil
+				if crashed || exited {
+					// Re-check grant once in case commit raced container exit.
+					if finalRes, finalDone, _ := checkGrant(); finalDone {
+						return finalRes, nil
+					}
+					if crashed {
+						return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
+							fmt.Sprintf("actor %s/%s crashed before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
+							"ActorCrashed",
+							nil,
+						)
+					}
+					return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
+						fmt.Sprintf("actor %s/%s exited (code=%d) before committing turn %s", in.Atespace, in.ActorName, st.GetFork().GetExitCode(), in.TurnID),
+						"ActorExitedWithoutCommit",
+						nil,
+					)
 				}
-				return AwaitTurnCommitResult{}, fmt.Errorf("actor %s/%s crashed before committing turn %s", in.Atespace, in.ActorName, in.TurnID)
 			}
 		}
 		if activity.IsActivity(ctx) {

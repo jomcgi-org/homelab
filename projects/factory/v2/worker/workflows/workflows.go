@@ -504,10 +504,13 @@ func PilotTurnWorkflow(ctx workflow.Context, in PilotTurnInput) (res PilotTurnRe
 		maxWait = time.Hour
 	}
 	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout: maxWait,
-		HeartbeatTimeout:    30 * time.Second,
+		ScheduleToCloseTimeout: maxWait,
+		StartToCloseTimeout:    maxWait,
+		HeartbeatTimeout:       30 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
-			MaximumAttempts: 1,
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 1.5,
+			MaximumInterval:    10 * time.Second,
 		},
 	})
 	var committed activities.AwaitTurnCommitResult
