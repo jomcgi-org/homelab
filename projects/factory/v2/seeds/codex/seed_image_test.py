@@ -88,8 +88,13 @@ def test_seed_config_layer_contains_static_toml_work_dirs_and_path_symlinks() ->
         raw = layer.extractfile(members["etc/factory-v2/codex/config.toml"]).read()
     cfg = tomllib.loads(raw.decode("utf-8"))
     assert cfg["model_catalog_json"] == "/etc/codex/models.json"
-    assert cfg["disable_response_storage"] is True
     assert cfg["check_for_update_on_startup"] is False
+    assert cfg["model_provider"] == "broker"
+    assert cfg["model_providers"]["broker"] == {
+        "name": "broker",
+        "wire_api": "responses",
+        "env_key": "OPENAI_API_KEY",
+    }
     assert cfg["analytics"]["enabled"] is False
 
 

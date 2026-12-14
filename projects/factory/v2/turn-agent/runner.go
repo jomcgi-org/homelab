@@ -97,12 +97,24 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 	case "codex":
 		var args []string
 		if a.Resume && a.SessionID != "" {
-			args = []string{"exec", "resume", a.SessionID, a.Prompt, "--json"}
+			args = []string{"exec", "resume", "--json", "--skip-git-repo-check"}
 		} else {
-			args = []string{"exec", a.Prompt, "--json"}
+			args = []string{"exec", "--json", "--skip-git-repo-check"}
+		}
+		baseURL := strings.TrimSpace(a.Env["OPENAI_BASE_URL"])
+		if baseURL == "" {
+			baseURL = strings.TrimSpace(os.Getenv("OPENAI_BASE_URL"))
+		}
+		if baseURL != "" {
+			args = append(args, "-c", fmt.Sprintf("model_providers.broker.base_url=%q", baseURL))
 		}
 		if a.Model != "" {
 			args = append(args, "--model", a.Model)
+		}
+		if a.Resume && a.SessionID != "" {
+			args = append(args, a.SessionID, a.Prompt)
+		} else {
+			args = append(args, a.Prompt)
 		}
 		return "codex", args, nil
 
@@ -185,13 +197,25 @@ func ExecuteTurnCommand(
 		}
 	}
 
-	// Periodic progress heartbeat while the CLI runs.
+	// Emit an initial progress heartbeat immediately once the actor process
+	// starts so factory-artifacts clears source="pending" demand as soon as
+	// the actor is placed, then continue periodic heartbeats while running.
 	hbCtx, hbCancel := context.WithCancel(ctx)
 	var hbWG sync.WaitGroup
 	if client != nil {
 		hbWG.Add(1)
 		go func() {
 			defer hbWG.Done()
+			sendProgress := func() {
+				pCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = client.PostProgress(pCtx, ProgressReport{
+					TurnID:    assignment.TurnID,
+					Phase:     "running",
+					Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+				})
+				cancel()
+			}
+			sendProgress()
 			ticker := time.NewTicker(heartbeatInterval)
 			defer ticker.Stop()
 			for {
@@ -199,13 +223,7 @@ func ExecuteTurnCommand(
 				case <-hbCtx.Done():
 					return
 				case <-ticker.C:
-					pCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					_ = client.PostProgress(pCtx, ProgressReport{
-						TurnID:    assignment.TurnID,
-						Phase:     "running",
-						Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-					})
-					cancel()
+					sendProgress()
 				}
 			}
 		}()
@@ -387,7 +405,9 @@ func (s *streamAccumulator) ConsumeLine(raw []byte) []StreamEvent {
 			s.usage.CostUSD = cost
 		}
 		if usageMap, ok := obj["usage"].(map[string]any); ok {
-			s.recordUsage(usageMap)
+			// Claude stream-json emits aggregate turn totals on "result" after
+			// per-message "assistant" events; replace instead of double-counting.
+			s.replaceUsage(usageMap)
 			events = append(events, StreamEvent{Type: "usage", Payload: usageMap})
 		}
 
@@ -427,7 +447,9 @@ func (s *streamAccumulator) ConsumeLine(raw []byte) []StreamEvent {
 	case "turn.completed":
 		s.usage.Turns++
 		if usageMap, ok := obj["usage"].(map[string]any); ok {
-			s.recordUsage(usageMap)
+			// Claude stream-json emits aggregate turn totals on "result" after
+			// per-message "assistant" events; replace instead of double-counting.
+			s.replaceUsage(usageMap)
 			events = append(events, StreamEvent{Type: "usage", Payload: usageMap})
 		}
 
@@ -501,6 +523,26 @@ func (s *streamAccumulator) recordUsage(u map[string]any) {
 	}
 	if v, ok := asInt(u["cache_creation_input_tokens"]); ok {
 		s.usage.CacheCreationInputTokens += int64(v)
+	}
+	if util, ok := utilizationFromUsageMap(u, s.usage.ContextWindow); ok && util > s.usage.ContextUtilization {
+		s.usage.ContextUtilization = util
+	}
+}
+
+func (s *streamAccumulator) replaceUsage(u map[string]any) {
+	if v, ok := asInt(u["input_tokens"]); ok {
+		s.usage.InputTokens = int64(v)
+	}
+	if v, ok := asInt(u["output_tokens"]); ok {
+		s.usage.OutputTokens = int64(v)
+	}
+	if v, ok := asInt(u["cache_read_input_tokens"]); ok {
+		s.usage.CacheReadInputTokens = int64(v)
+	} else if v, ok := asInt(u["cached_input_tokens"]); ok {
+		s.usage.CacheReadInputTokens = int64(v)
+	}
+	if v, ok := asInt(u["cache_creation_input_tokens"]); ok {
+		s.usage.CacheCreationInputTokens = int64(v)
 	}
 	if util, ok := utilizationFromUsageMap(u, s.usage.ContextWindow); ok && util > s.usage.ContextUtilization {
 		s.usage.ContextUtilization = util

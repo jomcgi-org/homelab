@@ -354,3 +354,65 @@ func TestBrokerAccountingPrivilegesAndSecurityDefinerFunctions(t *testing.T) {
 		t.Fatalf("unexpected accounting state: active=%d reserved=%d settled=%d", g.ActiveCalls, g.ReservedSpendMicros, g.SettledSpendMicros)
 	}
 }
+
+func TestPendingDemandByPoolCoversUnplacedActiveGrant(t *testing.T) {
+	ctx := context.Background()
+	ownerDB := openTestDB(t)
+	artifactsDB := pgtest.OpenAsRole(t, ownerDB, "factory_v2_artifacts")
+	artifactsStore := &Store{DB: artifactsDB}
+	expires := time.Now().UTC().Add(time.Hour)
+	key := PoolKey{PoolNamespace: "substrate-pilot-systrap", PoolName: "pilot-systrap"}
+
+	if _, _, err := artifactsStore.ReserveGrant(ctx, ReserveGrantParams{
+		TurnID:         "turn-scale-zero-1",
+		WorkflowID:     "wf-scale-zero",
+		TurnSeq:        1,
+		Atespace:       "pilot-systrap",
+		PoolNamespace:  key.PoolNamespace,
+		PoolName:       key.PoolName,
+		ActorName:      "turn-scale-zero-1-g1",
+		Role:           "coder",
+		ModelAllowlist: []string{"claude-sonnet-5-5"},
+		OutputPrefix:   "turns/turn-scale-zero-1",
+		MaxConcurrency: 1,
+		MaxSpendMicros: 50_000,
+		ExpiresAt:      expires,
+	}); err != nil {
+		t.Fatalf("ReserveGrant: %v", err)
+	}
+
+	// 1. Reserved grant counts as pending demand.
+	demand, err := artifactsStore.PendingDemandByPool(ctx)
+	if err != nil {
+		t.Fatalf("PendingDemandByPool(reserved): %v", err)
+	}
+	if demand[key] != 1 {
+		t.Fatalf("reserved pending demand = %d, want 1", demand[key])
+	}
+
+	// 2. Active grant BEFORE first actor progress STILL counts as pending demand
+	// so scale-to-zero Systrap pools wake during ResumeActor retries.
+	if _, err := artifactsStore.ActivateGrant(ctx, "turn-scale-zero-1", "uid-scale-1"); err != nil {
+		t.Fatalf("ActivateGrant: %v", err)
+	}
+	demand, err = artifactsStore.PendingDemandByPool(ctx)
+	if err != nil {
+		t.Fatalf("PendingDemandByPool(active-unplaced): %v", err)
+	}
+	if demand[key] != 1 {
+		t.Fatalf("active unplaced pending demand = %d, want 1", demand[key])
+	}
+
+	// 3. Once the actor starts and posts progress, pending demand clears to 0
+	// so census source="actors" owns the demand without double-counting.
+	if err := artifactsStore.RecordProgress(ctx, "turn-scale-zero-1", "running"); err != nil {
+		t.Fatalf("RecordProgress: %v", err)
+	}
+	demand, err = artifactsStore.PendingDemandByPool(ctx)
+	if err != nil {
+		t.Fatalf("PendingDemandByPool(after-progress): %v", err)
+	}
+	if demand[key] != 0 {
+		t.Fatalf("post-progress pending demand = %d, want 0", demand[key])
+	}
+}

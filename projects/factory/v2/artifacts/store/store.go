@@ -786,13 +786,15 @@ func (s *Store) CommitTurn(ctx context.Context, turnID, manifestSHA256 string, m
 	return committed, true, nil
 }
 
-// PendingDemandByPool returns the count of unexpired, unrevoked reserved grants
-// grouped by (pool_namespace, pool_name) for HPA source="pending" metrics.
+// PendingDemandByPool returns the count of unexpired, unrevoked grants waiting
+// for placement (reserved, or active before the actor reports its first
+// progress heartbeat) grouped by (pool_namespace, pool_name) for HPA
+// source="pending" metrics.
 func (s *Store) PendingDemandByPool(ctx context.Context) (map[PoolKey]int64, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT pool_namespace, pool_name, count(*)
 		FROM factory_v2.turn_grant
-		WHERE state = 'reserved'
+		WHERE (state = 'reserved' OR (state = 'active' AND last_progress_at IS NULL))
 		  AND revoked_at IS NULL
 		  AND expires_at > now()
 		GROUP BY pool_namespace, pool_name`)

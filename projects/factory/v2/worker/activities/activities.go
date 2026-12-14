@@ -414,7 +414,8 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 							Header: "Authorization",
 							Prefix: "Bearer ",
 							ActorJwt: &ateapi.ActorJwtSource{
-								Audiences: []string{artifactsAud},
+								Audiences:         []string{artifactsAud},
+								ExpirationSeconds: 900,
 							},
 						},
 					},
@@ -434,14 +435,16 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 							Header: "Authorization",
 							Prefix: "Bearer ",
 							ActorJwt: &ateapi.ActorJwtSource{
-								Audiences: []string{"factory-broker"},
+								Audiences:         []string{"factory-broker"},
+								ExpirationSeconds: 900,
 							},
 						},
 						{
 							Header: "x-api-key",
 							Prefix: "",
 							ActorJwt: &ateapi.ActorJwtSource{
-								Audiences: []string{"factory-broker"},
+								Audiences:         []string{"factory-broker"},
+								ExpirationSeconds: 900,
 							},
 						},
 					},
@@ -459,7 +462,7 @@ func (a *RunnerActivities) CreateActorEgressPolicy(ctx context.Context, in Creat
 		EgressPolicy: &ateapi.EgressPolicy{
 			Metadata: &ateapi.ResourceMetadata{
 				Atespace: in.Atespace,
-				Name:     "turn-egress",
+				Name:     "default",
 			},
 			Rules: rules,
 		},
