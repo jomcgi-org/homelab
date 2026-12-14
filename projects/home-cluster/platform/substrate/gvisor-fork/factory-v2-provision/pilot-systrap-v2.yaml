@@ -6,13 +6,13 @@
 # Slice 1). No forkConfig: standard Systrap actor on WorkerPool/pilot-systrap.
 metadata:
   atespace: pilot-systrap
-  name: pilot-systrap-v2-r3
+  name: pilot-systrap-v2-r4
 workerSelector:
   matchLabels:
     workload: pilot-systrap
 containers:
   - name: pilot
-    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.14.01.19.39-561b3c464@sha256:193d0a4ae45d35a8f399a4ae25c34c4ffdbed706e51f20b343992e697d539d6f # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
+    image: ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/codex:2026.12.14.02.32.04-164e0a289@sha256:197d75dea352d4241be324dd0664933408ac40872b1be4230ba867b7157f0627 # ratchet-allow: image-digest (kustomize ActorTemplate requires a digest-pinned published v2 seed image)
     command:
       - /usr/local/bin/turn-agent
       - --mode=direct
