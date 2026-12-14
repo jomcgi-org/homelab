@@ -51,8 +51,8 @@ func HydrateWorkspace(ctx context.Context, workspaceDir, workDir string, assignm
 		inputSet[name] = true
 	}
 
-	// Fetch base.bundle if listed or if base_sha is specified.
-	if inputSet["base.bundle"] || assignment.BaseSHA != "" {
+	// Fetch base.bundle only when explicitly listed in turn inputs.
+	if inputSet["base.bundle"] {
 		bundlePath := filepath.Join(workDir, "base.bundle")
 		found, err := fetchToFile(ctx, fetcher, "base.bundle", bundlePath)
 		if err != nil {

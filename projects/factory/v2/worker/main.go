@@ -315,7 +315,7 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 		}
 	}
 	var semgrepCfg *review.SemgrepConfig
-	if strings.TrimSpace(cfg.SemgrepCheckName) != "" {
+	if strings.TrimSpace(cfg.SemgrepCheckName) != "" && cfg.SemgrepAppID > 0 {
 		semgrepCfg = &review.SemgrepConfig{
 			AppID:     cfg.SemgrepAppID,
 			CheckName: cfg.SemgrepCheckName,

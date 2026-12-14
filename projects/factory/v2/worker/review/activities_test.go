@@ -750,3 +750,70 @@ func TestUpsertReviewCommentViaCommentProxy(t *testing.T) {
 		}
 	})
 }
+
+func TestVerifyAndPublishReviewActiveIdempotentSkipsDuplicateWrites(t *testing.T) {
+	headSHA := "abcdef1234567890abcdef1234567890abcdef12"
+	reason := "Joe's approval by authorship: author jomcgi, 1 push, all by jomcgi."
+	expectedCommentBody := "<!-- factory-review-v2 -->\n### Review skipped: author approves (`abcdef123456`)\n\n" + reason
+
+	gh := &fakeGitHubReader{
+		pr: review.PullRequest{
+			Number:   99,
+			State:    "open",
+			Author:   "jomcgi",
+			BaseRef:  "main",
+			BaseSHA:  "1111111111111111111111111111111111111111",
+			HeadRef:  "feat/idempotent",
+			HeadSHA:  headSHA,
+			HeadRepo: "jomcgi-org/homelab",
+		},
+		checks: []review.CheckRun{
+			{
+				ID:         77001,
+				Name:       review.DefaultCheckName,
+				HeadSHA:    headSHA,
+				Status:     "completed",
+				Conclusion: review.ConclusionSuccess,
+				Title:      review.AuthorApprovedNote,
+				Summary:    reason,
+			},
+		},
+		comments: []review.Comment{
+			{
+				ID:   88002,
+				Body: expectedCommentBody,
+			},
+		},
+		comparison: review.CommitComparison{MergeBase: "1111111111111111111111111111111111111111"},
+		treeSHA:    "2222222222222222222222222222222222222222",
+	}
+
+	acts := &review.ReviewApplyActivities{
+		GitHubReader: gh,
+		GitHubWriter: &strictZeroWriteSpy{t: t},
+		Policy: review.GatePolicy{
+			HumanApprovers:        []string{"jomcgi"},
+			AuthorApprovedEnabled: true,
+		},
+	}
+
+	res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+		Owner:                "jomcgi-org",
+		Repo:                 "homelab",
+		PRNumber:             99,
+		ExpectedHeadSHA:      headSHA,
+		TurnID:               "turn-idempotent-1",
+		ShadowMode:           false,
+		AuthorApproved:       true,
+		AuthorApprovedReason: reason,
+	})
+	if err != nil {
+		t.Fatalf("VerifyAndPublishReview(idempotent): %v", err)
+	}
+	if res.PublishedCheckRunID != 77001 {
+		t.Fatalf("PublishedCheckRunID = %d, want 77001", res.PublishedCheckRunID)
+	}
+	if res.PublishedCommentID != 88002 {
+		t.Fatalf("PublishedCommentID = %d, want 88002", res.PublishedCommentID)
+	}
+}

@@ -608,7 +608,6 @@ func executeReviewTurn(
 		Assignment: &activities.TurnAssignment{
 			CLI:         cli,
 			Model:       reviewerModel,
-			BaseSHA:     prep.BaseSHA,
 			TargetFiles: prep.TargetFiles,
 		},
 	}).Get(ctx, &reserved); err != nil {
