@@ -1,10 +1,14 @@
 package review_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -971,5 +975,100 @@ func TestHTTPArtifactsStoreReviewWireContract(t *testing.T) {
 	}
 	if len(fetched.Findings) != 1 || fetched.Findings[0].ID != "a.go:bug" {
 		t.Fatalf("unexpected fetched findings: %+v", fetched.Findings)
+	}
+}
+
+func TestStageReviewInputsStagesWorkspaceArchiveAndPatch(t *testing.T) {
+	headSHA := "feedface1234567890abcdef1234567890abcdef"
+	gh := &fakeGitHubReader{
+		pr: review.PullRequest{
+			Number:  55,
+			State:   "open",
+			Title:   "fix: sample",
+			Body:    "sample body",
+			BaseRef: "main",
+			BaseSHA: "0000111122223333444455556666777788889999",
+			HeadRef: "feat/sample",
+			HeadSHA: headSHA,
+		},
+		files: []review.PullRequestFile{
+			{Path: "pkg/foo.go", Status: "modified", Additions: 2, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"},
+			{Path: "pkg/old.go", Status: "removed", Deletions: 3, Patch: "@@ -1,3 +0,0 @@\n-gone"},
+		},
+		comparison: review.CommitComparison{MergeBase: "0000111122223333444455556666777788889999"},
+		fileData: map[string][]byte{
+			headSHA + ":pkg/foo.go": []byte("package pkg\nfunc New() {}\n"),
+		},
+	}
+
+	staged := map[string][]byte{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/internal/v1/grants/turn-stage-ws/inputs/") {
+			name := strings.TrimPrefix(r.URL.Path, "/internal/v1/grants/turn-stage-ws/inputs/")
+			raw, _ := io.ReadAll(r.Body)
+			staged[name] = raw
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"name": name})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	acts := &review.ReviewApplyActivities{
+		GitHubReader: gh,
+		Artifacts: &review.HTTPArtifactsStore{
+			BaseURL:    srv.URL,
+			HTTPClient: srv.Client(),
+		},
+	}
+
+	res, err := acts.StageReviewInputs(context.Background(), review.StageReviewInputsInput{
+		Owner:           "jomcgi-org",
+		Repo:            "homelab",
+		PRNumber:        55,
+		ExpectedHeadSHA: headSHA,
+		TurnID:          "turn-stage-ws",
+	})
+	if err != nil {
+		t.Fatalf("StageReviewInputs: %v", err)
+	}
+	if len(res.StagedInputs) != 2 {
+		t.Fatalf("StagedInputs = %+v, want prompt.md + untracked.tar.gz", res.StagedInputs)
+	}
+	if !strings.Contains(string(staged["prompt.md"]), "+new") || !strings.Contains(string(staged["prompt.md"]), "/workspace/<path>") {
+		t.Fatalf("prompt.md missing unified diff or workspace instructions:\n%s", string(staged["prompt.md"]))
+	}
+
+	gz, err := gzip.NewReader(bytes.NewReader(staged["untracked.tar.gz"]))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	gotFiles := map[string]string{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar next: %v", err)
+		}
+		content, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("tar read: %v", err)
+		}
+		gotFiles[hdr.Name] = string(content)
+	}
+	if gotFiles["pkg/foo.go"] != "package pkg\nfunc New() {}\n" {
+		t.Fatalf("staged pkg/foo.go = %q", gotFiles["pkg/foo.go"])
+	}
+	if _, exists := gotFiles["pkg/old.go"]; exists {
+		t.Fatalf("removed file pkg/old.go should not be staged in workspace archive")
+	}
+	if !strings.Contains(gotFiles[".factory-review/pr.patch"], "diff --git a/pkg/foo.go b/pkg/foo.go") ||
+		!strings.Contains(gotFiles[".factory-review/pr.patch"], "diff --git a/pkg/old.go b/pkg/old.go") {
+		t.Fatalf("missing unified diffs in .factory-review/pr.patch:\n%s", gotFiles[".factory-review/pr.patch"])
 	}
 }

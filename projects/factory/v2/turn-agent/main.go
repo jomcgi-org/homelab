@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -355,7 +356,7 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	blobs["usage.json"] = usageBytes
 
 	if isCoverageRole(assignment.Role) {
-		cov := buildCoverageReport(assignment, execRes)
+		cov := buildCoverageReport(assignment, execRes, cfg.WorkspaceDir)
 		covBytes, err := json.MarshalIndent(cov, "", "  ")
 		if err != nil {
 			return err
@@ -445,13 +446,55 @@ func isCoverageRole(role string) bool {
 	return strings.Contains(r, "review") || strings.Contains(r, "intsec") || strings.Contains(r, "scan") || strings.Contains(r, "audit")
 }
 
-func buildCoverageReport(a *Assignment, execRes *ExecResult) CoverageReport {
-	inspectedSet := make(map[string]bool, len(execRes.InspectedFiles))
-	for _, f := range execRes.InspectedFiles {
-		inspectedSet[f] = true
+func normalizeCoveragePath(raw, workspaceDir string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
 	}
-	var skipped []string
+	p = filepath.ToSlash(filepath.Clean(p))
+	ws := strings.TrimSpace(workspaceDir)
+	if ws == "" {
+		ws = "/workspace"
+	}
+	ws = strings.TrimRight(filepath.ToSlash(filepath.Clean(ws)), "/")
+	if ws != "" && strings.HasPrefix(p, ws+"/") {
+		p = strings.TrimPrefix(p, ws+"/")
+	}
+	p = strings.TrimPrefix(p, "./")
+	p = strings.TrimPrefix(p, "/")
+	if p == "." || p == "" {
+		return ""
+	}
+	return p
+}
+
+func buildCoverageReport(a *Assignment, execRes *ExecResult, workspaceDir string) CoverageReport {
+	inspectedSet := make(map[string]bool, len(execRes.InspectedFiles))
+	inspected := make([]string, 0, len(execRes.InspectedFiles))
+	for _, f := range execRes.InspectedFiles {
+		norm := normalizeCoveragePath(f, workspaceDir)
+		if norm == "" || inspectedSet[norm] {
+			continue
+		}
+		inspectedSet[norm] = true
+		inspected = append(inspected, norm)
+	}
+	sort.Strings(inspected)
+
+	targetSet := make(map[string]bool, len(a.TargetFiles))
+	targets := make([]string, 0, len(a.TargetFiles))
 	for _, target := range a.TargetFiles {
+		norm := normalizeCoveragePath(target, workspaceDir)
+		if norm == "" || targetSet[norm] {
+			continue
+		}
+		targetSet[norm] = true
+		targets = append(targets, norm)
+	}
+	sort.Strings(targets)
+
+	var skipped []string
+	for _, target := range targets {
 		if !inspectedSet[target] {
 			skipped = append(skipped, target)
 		}
@@ -467,23 +510,15 @@ func buildCoverageReport(a *Assignment, execRes *ExecResult) CoverageReport {
 	}
 
 	status := "complete"
-	if len(a.TargetFiles) > 0 && len(execRes.InspectedFiles) == 0 {
+	if len(targets) > 0 && len(inspected) == 0 {
 		status = "blind"
 	} else if len(skipped) > 0 || len(degraded) > 0 {
 		status = "partial"
 	}
-	if len(a.TargetFiles) == 0 && len(degraded) > 0 {
+	if len(targets) == 0 && len(degraded) > 0 {
 		status = "partial"
 	}
 
-	targets := a.TargetFiles
-	if targets == nil {
-		targets = []string{}
-	}
-	inspected := execRes.InspectedFiles
-	if inspected == nil {
-		inspected = []string{}
-	}
 	if skipped == nil {
 		skipped = []string{}
 	}

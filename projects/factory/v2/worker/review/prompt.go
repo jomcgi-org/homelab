@@ -72,6 +72,26 @@ func BuildReviewPrompt(in PromptInput) string {
 				fmt.Fprintf(&b, "- %s (%s, +%d/-%d)\n", f.Path, f.Status, f.Additions, f.Deletions)
 			}
 		}
+		const maxPromptPatchBytes = 256 * 1024
+		patchBudget := maxPromptPatchBytes
+		wrotePatchHeader := false
+		for _, f := range files {
+			patchText := strings.TrimSpace(normalizeLineEndings(f.Patch))
+			if patchText == "" || patchBudget <= 0 {
+				continue
+			}
+			if !wrotePatchHeader {
+				b.WriteString("\n## Unified Diff\n\n")
+				wrotePatchHeader = true
+			}
+			if len(patchText) > patchBudget {
+				patchText = patchText[:patchBudget] + "\n... (truncated; inspect full file in /workspace and /workspace/.factory-review/pr.patch)"
+				patchBudget = 0
+			} else {
+				patchBudget -= len(patchText)
+			}
+			fmt.Fprintf(&b, "### %s (%s)\n```diff\n%s\n```\n\n", f.Path, f.Status, patchText)
+		}
 	}
 
 	if len(in.RulesExcerpts) > 0 {
@@ -106,7 +126,8 @@ func BuildReviewPrompt(in PromptInput) string {
 	}
 
 	b.WriteString("\n## Output Contract\n\n")
-	b.WriteString("Inspect every changed file in the workspace and output a single JSON findings report matching:\n")
+	b.WriteString("Every non-removed changed file is hydrated at `/workspace/<path>` (with the combined unified diff at `/workspace/.factory-review/pr.patch`).\n")
+	b.WriteString("Use the Read tool to inspect EVERY non-removed changed file in `/workspace/<path>` before finalizing your review, then output a single JSON findings report matching:\n")
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
 	b.WriteString("Do not declare an authoritative verdict; review-apply computes the final verdict from findings, coverage, checks, and gates.\n")
 	return b.String()
