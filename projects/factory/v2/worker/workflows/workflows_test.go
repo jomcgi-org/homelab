@@ -3,6 +3,7 @@ package workflows_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,7 +55,13 @@ func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 	turnID := "pr-review-jomcgi-org-homelab-9001-r1"
 	actorName := activities.DeterministicActorName(turnID, 1)
 
-	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+	var order []string
+	var stageTaskQueue string
+	var sawReserveIn activities.ReserveGrantInput
+
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		order = append(order, "PrepareReview")
+	}).Return(
 		review.PrepareReviewResult{
 			Action:              review.ActionReview,
 			Owner:               "jomcgi-org",
@@ -65,24 +72,43 @@ func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 			BasisHash:           "basis-hash-1",
 			RulesDigest:         "rules-1",
 			InvariantBaseDigest: "inv-1",
-			StagedInputs: []activities.InputRef{
-				{Name: "prompt.md", S3Key: "inputs/" + turnID + "/prompt.md", SHA256: "sha-p"},
-			},
-			TargetFiles:     []string{"pkg/a.go"},
-			PromptInputName: "prompt.md",
+			TargetFiles:         []string{"pkg/a.go"},
 		}, nil,
 	).Once()
 
-	env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Return(
+	env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		order = append(order, "AcquireReviewSlot")
+	}).Return(
 		activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: "adm-" + turnID, State: "admitted"}, nil,
 	).Once()
-	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Return(
+	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		order = append(order, "ReserveGrant")
+		sawReserveIn = args.Get(1).(activities.ReserveGrantInput)
+	}).Return(
 		activities.ReserveGrantResult{GrantID: turnID, ActorName: actorName}, nil,
 	).Once()
-	env.OnActivity(runnerActs.CreateActor, mock.Anything, mock.Anything).Return(
+	env.OnActivity(reviewActs.StageReviewInputs, mock.Anything, mock.MatchedBy(func(in review.StageReviewInputsInput) bool {
+		return in.TurnID == turnID && in.ExpectedHeadSHA == "abc1234" && in.PRNumber == 9001
+	})).Run(func(args mock.Arguments) {
+		order = append(order, "StageReviewInputs")
+		stageTaskQueue = activity.GetInfo(args.Get(0).(context.Context)).TaskQueue
+	}).Return(
+		review.StageReviewInputsResult{
+			HeadSHA: "abc1234",
+			StagedInputs: []activities.InputRef{
+				{Name: "prompt.md", S3Key: "inputs/" + turnID + "/prompt.md", SHA256: "sha-p"},
+			},
+			PromptInputName: "prompt.md",
+		}, nil,
+	).Once()
+	env.OnActivity(runnerActs.CreateActor, mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		order = append(order, "CreateActor")
+	}).Return(
 		activities.CreateActorResult{ActorName: actorName, ActorUID: "uid-rev-1"}, nil,
 	).Once()
-	env.OnActivity(runnerActs.ActivateGrant, mock.Anything, mock.Anything).Return(nil).Once()
+	env.OnActivity(runnerActs.ActivateGrant, mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
+		order = append(order, "ActivateGrant")
+	}).Return(nil).Once()
 	env.OnActivity(runnerActs.CreateActorEgressPolicy, mock.Anything, mock.Anything).Return(nil).Once()
 	env.OnActivity(runnerActs.ResumeActor, mock.Anything, mock.Anything).Return(
 		activities.ResumeActorResult{Resumed: true, State: "ACTOR_STATE_RUNNING"}, nil,
@@ -145,6 +171,16 @@ func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 	if out.Status != "closed" || out.Verdict != review.VerdictApproved || !out.ShadowMode || out.ReviewRounds != 1 {
 		t.Fatalf("unexpected PRReviewResult: %+v", out)
 	}
+	wantOrder := []string{"PrepareReview", "AcquireReviewSlot", "ReserveGrant", "StageReviewInputs", "CreateActor", "ActivateGrant"}
+	if !slices.Equal(order, wantOrder) {
+		t.Fatalf("activity ordering = %v, want %v", order, wantOrder)
+	}
+	if stageTaskQueue != workflows.ReviewApplyTaskQueue {
+		t.Fatalf("StageReviewInputs task queue = %q, want %q", stageTaskQueue, workflows.ReviewApplyTaskQueue)
+	}
+	if len(sawReserveIn.InputKeys) != 0 {
+		t.Fatalf("ReserveGrant should not receive pre-staged InputKeys, got %+v", sawReserveIn.InputKeys)
+	}
 	env.AssertExpectations(t)
 }
 
@@ -170,6 +206,9 @@ func TestPRReviewWorkflowActiveModePublish(t *testing.T) {
 	).Once()
 	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Return(
 		activities.ReserveGrantResult{GrantID: turnID, ActorName: actorName}, nil,
+	).Once()
+	env.OnActivity(reviewActs.StageReviewInputs, mock.Anything, mock.Anything).Return(
+		review.StageReviewInputsResult{HeadSHA: "sha-active", PromptInputName: "prompt.md"}, nil,
 	).Once()
 	env.OnActivity(runnerActs.CreateActor, mock.Anything, mock.Anything).Return(
 		activities.CreateActorResult{ActorName: actorName, ActorUID: "uid-act"}, nil,
@@ -259,6 +298,9 @@ func TestPRReviewWorkflowFACT11HeadRaceCancelsRunningActor(t *testing.T) {
 	).Once()
 	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Return(
 		activities.ReserveGrantResult{GrantID: turn1, ActorName: actor1}, nil,
+	).Once()
+	env.OnActivity(reviewActs.StageReviewInputs, mock.Anything, mock.Anything).Return(
+		review.StageReviewInputsResult{HeadSHA: "head-old", PromptInputName: "prompt.md"}, nil,
 	).Once()
 	env.OnActivity(runnerActs.CreateActor, mock.Anything, mock.Anything).Return(
 		activities.CreateActorResult{ActorName: actor1, ActorUID: "uid-old"}, nil,
@@ -508,6 +550,225 @@ func TestPRReviewWorkflowCandidateReuseSkipsTurn(t *testing.T) {
 	}
 	if out.Verdict != review.VerdictApproved {
 		t.Fatalf("expected approved verdict on reuse, got %+v", out)
+	}
+	env.AssertExpectations(t)
+}
+
+func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.T) {
+	t.Run("uses defaults returned by PrepareReview when PRReviewInput omits them", func(t *testing.T) {
+		env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
+
+		turnID := "pr-review-jomcgi-org-homelab-9011-r1"
+		actorName := activities.DeterministicActorName(turnID, 1)
+
+		env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+			review.PrepareReviewResult{
+				Action:           review.ActionReview,
+				Owner:            "jomcgi-org",
+				Repo:             "homelab",
+				PRNumber:         9011,
+				HeadSHA:          "sha-prep-def",
+				BaseSHA:          "base-1",
+				TargetFiles:      []string{"pkg/x.go"},
+				ReviewerAtespace: "factory-r-homelab-custom",
+				ReviewerTemplate: "reviewer-v2-r9",
+				ReviewerPool:     "reviewer-v2-custom-pool",
+				ReviewerModel:    "gpt-5.4",
+				ReviewerCLI:      "claude",
+			}, nil,
+		).Once()
+
+		var gotAdmit activities.AcquireReviewSlotInput
+		var gotReserve activities.ReserveGrantInput
+		var gotCreate activities.CreateActorInput
+		var gotPublish review.VerifyAndPublishInput
+
+		env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			gotAdmit = args.Get(1).(activities.AcquireReviewSlotInput)
+		}).Return(activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: "adm-" + turnID, State: "admitted"}, nil).Once()
+		env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			gotReserve = args.Get(1).(activities.ReserveGrantInput)
+		}).Return(activities.ReserveGrantResult{GrantID: turnID, ActorName: actorName}, nil).Once()
+		env.OnActivity(reviewActs.StageReviewInputs, mock.Anything, mock.Anything).Return(
+			review.StageReviewInputsResult{HeadSHA: "sha-prep-def", PromptInputName: "prompt.md"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.CreateActor, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			gotCreate = args.Get(1).(activities.CreateActorInput)
+		}).Return(activities.CreateActorResult{ActorName: actorName, ActorUID: "uid-def-1"}, nil).Once()
+		env.OnActivity(runnerActs.ActivateGrant, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.CreateActorEgressPolicy, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.ResumeActor, mock.Anything, mock.Anything).Return(
+			activities.ResumeActorResult{Resumed: true, State: "ACTOR_STATE_RUNNING"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.AwaitTurnCommit, mock.Anything, mock.Anything).Return(
+			activities.AwaitTurnCommitResult{TurnID: turnID, Committed: true, ManifestSHA256: "man-def", Outcome: "succeeded"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.RevokeGrant, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.DeleteActor, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.ReleaseReviewSlot, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			gotPublish = args.Get(1).(review.VerifyAndPublishInput)
+		}).Return(review.VerifyAndPublishResult{HeadSHA: "sha-prep-def", Verdict: review.VerdictApproved, Conclusion: review.ConclusionSuccess}, nil).Once()
+
+		// Simulate minimal github-receiver start payload.
+		env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+			Owner:              "jomcgi-org",
+			Repo:               "homelab",
+			PRNumber:           9011,
+			HeadSHA:            "sha-prep-def",
+			IdleTimeoutSeconds: 5,
+		})
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatalf("PRReviewWorkflow(prep defaults): %v", err)
+		}
+		if gotAdmit.PoolKey != "reviewer-v2-custom-pool" {
+			t.Fatalf("AcquireReviewSlot PoolKey = %q, want reviewer-v2-custom-pool", gotAdmit.PoolKey)
+		}
+		if gotReserve.Atespace != "factory-r-homelab-custom" ||
+			gotReserve.ActorTemplate != "reviewer-v2-r9" ||
+			gotReserve.Pool != "reviewer-v2-custom-pool" ||
+			!slices.Equal(gotReserve.ModelAllowlist, []string{"gpt-5.4"}) ||
+			gotReserve.Assignment == nil ||
+			gotReserve.Assignment.CLI != "claude" ||
+			gotReserve.Assignment.Model != "gpt-5.4" {
+			t.Fatalf("unexpected ReserveGrantInput from prep defaults: %+v", gotReserve)
+		}
+		if gotCreate.Atespace != "factory-r-homelab-custom" || gotCreate.ActorTemplate != "reviewer-v2-r9" {
+			t.Fatalf("unexpected CreateActorInput from prep defaults: %+v", gotCreate)
+		}
+		if gotPublish.PoolKey != "reviewer-v2-custom-pool" || gotPublish.ReviewerModel != "gpt-5.4" {
+			t.Fatalf("unexpected VerifyAndPublishInput from prep defaults: %+v", gotPublish)
+		}
+		env.AssertExpectations(t)
+	})
+
+	t.Run("falls back to safe defaults when both PRReviewInput and PrepareReview omit runtime fields", func(t *testing.T) {
+		env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
+
+		turnID := "pr-review-jomcgi-org-homelab-9012-r1"
+		actorName := activities.DeterministicActorName(turnID, 1)
+
+		env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+			review.PrepareReviewResult{
+				Action:      review.ActionReview,
+				Owner:       "jomcgi-org",
+				Repo:        "homelab",
+				PRNumber:    9012,
+				HeadSHA:     "sha-safe-def",
+				TargetFiles: []string{"pkg/y.go"},
+			}, nil,
+		).Once()
+
+		var gotReserve activities.ReserveGrantInput
+		var gotCreate activities.CreateActorInput
+
+		env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Return(
+			activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: "adm-" + turnID, State: "admitted"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			gotReserve = args.Get(1).(activities.ReserveGrantInput)
+		}).Return(activities.ReserveGrantResult{GrantID: turnID, ActorName: actorName}, nil).Once()
+		env.OnActivity(reviewActs.StageReviewInputs, mock.Anything, mock.Anything).Return(
+			review.StageReviewInputsResult{HeadSHA: "sha-safe-def", PromptInputName: "prompt.md"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.CreateActor, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			gotCreate = args.Get(1).(activities.CreateActorInput)
+		}).Return(activities.CreateActorResult{ActorName: actorName, ActorUID: "uid-safe-1"}, nil).Once()
+		env.OnActivity(runnerActs.ActivateGrant, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.CreateActorEgressPolicy, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.ResumeActor, mock.Anything, mock.Anything).Return(
+			activities.ResumeActorResult{Resumed: true, State: "ACTOR_STATE_RUNNING"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.AwaitTurnCommit, mock.Anything, mock.Anything).Return(
+			activities.AwaitTurnCommitResult{TurnID: turnID, Committed: true, ManifestSHA256: "man-safe", Outcome: "succeeded"}, nil,
+		).Once()
+		env.OnActivity(runnerActs.RevokeGrant, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.DeleteActor, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(runnerActs.ReleaseReviewSlot, mock.Anything, mock.Anything).Return(nil).Once()
+		env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.Anything).Return(
+			review.VerifyAndPublishResult{HeadSHA: "sha-safe-def", Verdict: review.VerdictApproved, Conclusion: review.ConclusionSuccess}, nil,
+		).Once()
+
+		env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+			Owner:              "jomcgi-org",
+			Repo:               "homelab",
+			PRNumber:           9012,
+			HeadSHA:            "sha-safe-def",
+			IdleTimeoutSeconds: 5,
+		})
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatalf("PRReviewWorkflow(safe defaults): %v", err)
+		}
+		if gotReserve.Atespace != "factory-r-homelab-review" ||
+			gotReserve.ActorTemplate != "reviewer-v2-r5" ||
+			gotReserve.Pool != "reviewer-v2" ||
+			gotReserve.Assignment == nil ||
+			gotReserve.Assignment.CLI != "codex" {
+			t.Fatalf("unexpected safe defaults on ReserveGrantInput: %+v", gotReserve)
+		}
+		if gotCreate.Atespace != "factory-r-homelab-review" || gotCreate.ActorTemplate != "reviewer-v2-r5" {
+			t.Fatalf("unexpected safe defaults on CreateActorInput: %+v", gotCreate)
+		}
+		env.AssertExpectations(t)
+	})
+}
+
+func TestPRReviewWorkflowStageReviewInputsSupersededRevokesGrantAndRetries(t *testing.T) {
+	env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
+
+	turn1 := "pr-review-jomcgi-org-homelab-9013-r1"
+	actor1 := activities.DeterministicActorName(turn1, 1)
+
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+		return in.ExpectedHeadSHA == "head-1"
+	})).Return(
+		review.PrepareReviewResult{Action: review.ActionReview, Owner: "jomcgi-org", Repo: "homelab", PRNumber: 9013, HeadSHA: "head-1"}, nil,
+	).Once()
+	env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Return(
+		activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: "adm-" + turn1, State: "admitted"}, nil,
+	).Once()
+	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Return(
+		activities.ReserveGrantResult{GrantID: turn1, ActorName: actor1}, nil,
+	).Once()
+	env.OnActivity(reviewActs.StageReviewInputs, mock.Anything, mock.Anything).Return(
+		review.StageReviewInputsResult{HeadSHA: "head-2", Superseded: true}, nil,
+	).Once()
+	// Must revoke grant and release slot with reason "superseded", and must NOT call CreateActor or DeleteActor!
+	env.OnActivity(runnerActs.RevokeGrant, mock.Anything, mock.MatchedBy(func(in activities.RevokeGrantInput) bool {
+		return in.GrantID == turn1 && in.Reason == "superseded"
+	})).Return(nil).Once()
+	env.OnActivity(runnerActs.ReleaseReviewSlot, mock.Anything, mock.MatchedBy(func(in activities.ReleaseReviewSlotInput) bool {
+		return in.AdmissionID == "adm-"+turn1 && in.Reason == "superseded"
+	})).Return(nil).Once()
+
+	// Next round picks up head-2 cleanly.
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+		return in.ExpectedHeadSHA == "head-2"
+	})).Return(
+		review.PrepareReviewResult{Action: review.ActionAuthorApproved, Owner: "jomcgi-org", Repo: "homelab", PRNumber: 9013, HeadSHA: "head-2", AuthorApproved: true}, nil,
+	).Once()
+	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.MatchedBy(func(in review.VerifyAndPublishInput) bool {
+		return in.ExpectedHeadSHA == "head-2" && in.AuthorApproved
+	})).Return(
+		review.VerifyAndPublishResult{HeadSHA: "head-2", Verdict: review.VerdictAuthorApproved, Conclusion: review.ConclusionSuccess}, nil,
+	).Once()
+
+	env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+		Owner:              "jomcgi-org",
+		Repo:               "homelab",
+		PRNumber:           9013,
+		HeadSHA:            "head-1",
+		IdleTimeoutSeconds: 5,
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("PRReviewWorkflow(stage superseded): %v", err)
+	}
+	var out workflows.PRReviewResult
+	if err := env.GetWorkflowResult(&out); err != nil {
+		t.Fatalf("GetWorkflowResult: %v", err)
+	}
+	if out.HeadSHA != "head-2" || out.Verdict != review.VerdictAuthorApproved || out.ReviewRounds != 2 {
+		t.Fatalf("unexpected result: %+v", out)
 	}
 	env.AssertExpectations(t)
 }

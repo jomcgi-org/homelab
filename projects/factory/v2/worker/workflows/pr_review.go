@@ -128,8 +128,10 @@ func runPRReviewLegacy(ctx workflow.Context, in PRReviewInput) (PRReviewResult, 
 }
 
 type reviewTurnOutcome struct {
-	commit activities.AwaitTurnCommitResult
-	err    error
+	commit         activities.AwaitTurnCommitResult
+	superseded     bool
+	currentHeadSHA string
+	err            error
 }
 
 func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, error) {
@@ -231,7 +233,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			roundNum := state.ReviewRounds
 			turnID := fmt.Sprintf("pr-review-%s-%s-%d-r%d", state.Owner, state.Repo, state.PRNumber, roundNum)
 
-			// 2. Authoritative GitHub reread + policy/gate check + candidate lookup + prompt staging.
+			// 2. Authoritative GitHub reread + policy/gate check + candidate lookup.
 			applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
 			var prep review.PrepareReviewResult
 			if err := workflow.ExecuteActivity(applyCtx, reviewActs.PrepareReview, review.PrepareReviewInput{
@@ -245,6 +247,8 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				PoolKey:              state.PoolKey,
 				Binding:              state.Binding,
 				ReviewerRole:         "reviewer",
+				ReviewerAtespace:     state.Atespace,
+				ReviewerTemplate:     state.ActorTemplate,
 				ReviewerModel:        state.ReviewerModel,
 				ReviewerCLI:          state.ReviewerCLI,
 				LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
@@ -290,8 +294,8 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				doneCh := workflow.NewBufferedChannel(ctx, 1)
 
 				workflow.Go(turnCtx, func(gCtx workflow.Context) {
-					res, err := executeReviewTurn(gCtx, runnerActs, state, workflowID, turnID, roundNum, prep)
-					doneCh.Send(ctx, reviewTurnOutcome{commit: res, err: err})
+					res, turnSup, curHead, err := executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, state, workflowID, turnID, roundNum, prep)
+					doneCh.Send(ctx, reviewTurnOutcome{commit: res, superseded: turnSup, currentHeadSHA: curHead, err: err})
 				})
 
 				var outcome reviewTurnOutcome
@@ -319,7 +323,10 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				}
 				cancelTurn()
 
-				if superseded {
+				if superseded || outcome.superseded {
+					if outcome.currentHeadSHA != "" && outcome.currentHeadSHA != state.HeadSHA {
+						state.HeadSHA = outcome.currentHeadSHA
+					}
 					if state.Closed {
 						return PRReviewResult{
 							Owner:        state.Owner,
@@ -353,7 +360,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				ReviewRound:          roundNum,
 				ShadowMode:           state.ShadowMode,
 				Binding:              state.Binding,
-				PoolKey:              state.PoolKey,
+				PoolKey:              firstNonEmpty(state.PoolKey, prep.ReviewerPool),
 				BasisHash:            prep.BasisHash,
 				RulesDigest:          prep.RulesDigest,
 				InvariantBaseDigest:  prep.InvariantBaseDigest,
@@ -364,7 +371,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				ManifestKey:          commitRes.ManifestKey,
 				ManifestSHA256:       commitRes.ManifestSHA256,
 				TurnOutcome:          commitRes.Outcome,
-				ReviewerModel:        state.ReviewerModel,
+				ReviewerModel:        firstNonEmpty(state.ReviewerModel, prep.ReviewerModel),
 				ReviewerRole:         "reviewer",
 				LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
 				FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
@@ -483,19 +490,21 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 }
 
 // executeReviewTurn acquires a shared admission slot on reviewer-runner, runs
-// the KVM fork review turn (ReserveGrant -> CreateActor -> ActivateGrant ->
-// CreateActorEgressPolicy -> ResumeActor -> AwaitTurnCommit), and guarantees
-// disconnected cleanup of both the actor/grant and the admission slot even when
-// ctx is cancelled by a newer HeadSHA (FACT-11).
+// the KVM fork review turn (ReserveGrant -> StageReviewInputs -> CreateActor ->
+// ActivateGrant -> CreateActorEgressPolicy -> ResumeActor -> AwaitTurnCommit),
+// and guarantees disconnected cleanup of both the actor/grant and the admission
+// slot even when ctx is cancelled by a newer HeadSHA (FACT-11).
 func executeReviewTurn(
 	ctx workflow.Context,
 	acts *activities.RunnerActivities,
+	reviewActs *review.ReviewApplyActivities,
+	reviewApplyAO workflow.ActivityOptions,
 	state PRReviewInput,
 	workflowID string,
 	turnID string,
 	roundNum int,
 	prep review.PrepareReviewResult,
-) (res activities.AwaitTurnCommitResult, retErr error) {
+) (res activities.AwaitTurnCommitResult, turnSuperseded bool, currentHeadSHA string, retErr error) {
 	shortAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
@@ -506,18 +515,11 @@ func executeReviewTurn(
 		},
 	}
 
-	poolKey := strings.TrimSpace(state.PoolKey)
-	if poolKey == "" {
-		poolKey = "reviewer-v2"
-	}
-	atespace := strings.TrimSpace(state.Atespace)
-	if atespace == "" {
-		atespace = "factory-r-homelab"
-	}
-	actorTemplate := strings.TrimSpace(state.ActorTemplate)
-	if actorTemplate == "" {
-		actorTemplate = "reviewer-v2"
-	}
+	poolKey := firstNonEmpty(state.PoolKey, prep.ReviewerPool, "reviewer-v2")
+	atespace := firstNonEmpty(state.Atespace, prep.ReviewerAtespace, "factory-r-homelab-review")
+	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-r5")
+	reviewerModel := firstNonEmpty(state.ReviewerModel, prep.ReviewerModel)
+	cli := firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI, "codex")
 	maxConc := state.MaxConcurrency
 	if maxConc <= 0 {
 		maxConc = defaultReviewMaxConcurrency
@@ -525,10 +527,6 @@ func executeReviewTurn(
 	starveSec := state.StarveAfterSeconds
 	if starveSec <= 0 {
 		starveSec = defaultReviewStarveSeconds
-	}
-	cli := strings.TrimSpace(state.ReviewerCLI)
-	if cli == "" {
-		cli = "codex"
 	}
 
 	admissionID := fmt.Sprintf("adm-%s", turnID)
@@ -539,7 +537,7 @@ func executeReviewTurn(
 		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
 
 		reason := "completed"
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || turnSuperseded {
 			reason = "superseded"
 		} else if retErr != nil {
 			reason = "failed"
@@ -582,7 +580,7 @@ func executeReviewTurn(
 		LeaseSeconds:       defaultReviewLeaseSeconds,
 		WorkflowID:         workflowID,
 	}).Get(ctx, &slot); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
 	admitted = true
 
@@ -590,8 +588,8 @@ func executeReviewTurn(
 	actorName := activities.DeterministicActorName(turnID, roundNum)
 
 	var modelAllowlist []string
-	if strings.TrimSpace(state.ReviewerModel) != "" {
-		modelAllowlist = []string{strings.TrimSpace(state.ReviewerModel)}
+	if reviewerModel != "" {
+		modelAllowlist = []string{reviewerModel}
 	}
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, activities.ReserveGrantInput{
@@ -607,25 +605,25 @@ func executeReviewTurn(
 		PoolName:       poolKey,
 		Role:           "reviewer",
 		ModelAllowlist: modelAllowlist,
-		InputKeys:      prep.StagedInputs,
 		Assignment: &activities.TurnAssignment{
 			CLI:         cli,
-			Model:       state.ReviewerModel,
+			Model:       reviewerModel,
 			BaseSHA:     prep.BaseSHA,
 			TargetFiles: prep.TargetFiles,
 		},
 	}).Get(ctx, &reserved); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
 
 	var actorUID string
+	actorCreateAttempted := false
 	defer func() {
 		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
 		defer cancel()
 		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
 
 		reason := "completed"
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || turnSuperseded {
 			reason = "superseded"
 		} else if retErr != nil {
 			reason = "failed"
@@ -635,20 +633,40 @@ func executeReviewTurn(
 			GrantID: reserved.GrantID,
 			Reason:  reason,
 		}).Get(cleanupCtx, nil)
-		_ = workflow.ExecuteActivity(cleanActCtx, acts.DeleteActor, activities.DeleteActorInput{
-			Atespace:  atespace,
-			ActorName: reserved.ActorName,
-			ActorUID:  actorUID,
-		}).Get(cleanupCtx, nil)
+		if actorCreateAttempted {
+			_ = workflow.ExecuteActivity(cleanActCtx, acts.DeleteActor, activities.DeleteActorInput{
+				Atespace:  atespace,
+				ActorName: reserved.ActorName,
+				ActorUID:  actorUID,
+			}).Get(cleanupCtx, nil)
+		}
 	}()
 
+	// Stage PR-independent prompt.md on review-apply strictly AFTER ReserveGrant
+	// creates the turn_grant row and BEFORE CreateActor/ActivateGrant.
+	applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
+	var staged review.StageReviewInputsResult
+	if err := workflow.ExecuteActivity(applyCtx, reviewActs.StageReviewInputs, review.StageReviewInputsInput{
+		Owner:           state.Owner,
+		Repo:            state.Repo,
+		PRNumber:        state.PRNumber,
+		ExpectedHeadSHA: prep.HeadSHA,
+		TurnID:          turnID,
+	}).Get(ctx, &staged); err != nil {
+		return activities.AwaitTurnCommitResult{}, false, "", err
+	}
+	if staged.Superseded {
+		return activities.AwaitTurnCommitResult{}, true, staged.HeadSHA, nil
+	}
+
+	actorCreateAttempted = true
 	var created activities.CreateActorResult
 	if err := workflow.ExecuteActivity(shortCtx, acts.CreateActor, activities.CreateActorInput{
 		Atespace:      atespace,
 		ActorTemplate: actorTemplate,
 		ActorName:     reserved.ActorName,
 	}).Get(ctx, &created); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
 	actorUID = created.ActorUID
 
@@ -659,14 +677,14 @@ func executeReviewTurn(
 		ActorName: reserved.ActorName,
 		ActorUID:  actorUID,
 	}).Get(ctx, nil); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
 
 	if err := workflow.ExecuteActivity(shortCtx, acts.CreateActorEgressPolicy, activities.CreateActorEgressPolicyInput{
 		Atespace:  atespace,
 		ActorName: reserved.ActorName,
 	}).Get(ctx, nil); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
 
 	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -682,7 +700,7 @@ func executeReviewTurn(
 		Atespace:  atespace,
 		ActorName: reserved.ActorName,
 	}).Get(ctx, nil); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
 
 	maxWait := defaultReviewMaxTurnDuration
@@ -709,7 +727,16 @@ func executeReviewTurn(
 		Atespace:  atespace,
 		ActorName: reserved.ActorName,
 	}).Get(ctx, &committed); err != nil {
-		return activities.AwaitTurnCommitResult{}, err
+		return activities.AwaitTurnCommitResult{}, false, "", err
 	}
-	return committed, nil
+	return committed, false, "", nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

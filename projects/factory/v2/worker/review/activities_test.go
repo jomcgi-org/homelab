@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -179,17 +181,45 @@ func TestShadowModeZeroWritesProof(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareReview: %v", err)
 	}
-	if prep.Action != review.ActionReview || prep.BasisHash == "" || len(prep.StagedInputs) != 1 {
-		t.Fatalf("unexpected PrepareReviewResult: %+v", prep)
+	if prep.Action != review.ActionReview || prep.BasisHash == "" || len(prep.StagedInputs) != 0 {
+		t.Fatalf("unexpected PrepareReviewResult (must not stage inputs before ReserveGrant): %+v", prep)
+	}
+	if len(store.stagedInputs) != 0 {
+		t.Fatalf("PrepareReview must not call PutInput before ReserveGrant, got %d staged inputs", len(store.stagedInputs))
+	}
+	// Verify PrepareReviewResult passes payloadguard (< 16 KiB, zero forbidden keys).
+	if err := payloadguard.ValidateValues(nil, prep); err != nil {
+		t.Fatalf("PrepareReviewResult failed payloadguard: %v", err)
+	}
+
+	stageIn := review.StageReviewInputsInput{
+		Owner:           "jomcgi-org",
+		Repo:            "homelab",
+		PRNumber:        9001,
+		ExpectedHeadSHA: "head-1",
+		TurnID:          "turn-shadow-1",
+	}
+	staged, err := acts.StageReviewInputs(ctx, stageIn)
+	if err != nil {
+		t.Fatalf("StageReviewInputs: %v", err)
+	}
+	if staged.Superseded || staged.PromptInputName != "prompt.md" || len(staged.StagedInputs) != 1 {
+		t.Fatalf("unexpected StageReviewInputsResult: %+v", staged)
 	}
 	// Verify staged prompt omits PR number/URL.
 	stagedPrompt := string(store.stagedInputs["turn-shadow-1/prompt.md"])
 	if strings.Contains(stagedPrompt, "9001") || strings.Contains(stagedPrompt, "/pull/") {
 		t.Fatalf("staged prompt.md leaked PR number or URL: %s", stagedPrompt)
 	}
-	// Verify PrepareReviewResult passes payloadguard (< 16 KiB, zero forbidden keys).
-	if err := payloadguard.ValidateValues(nil, prep); err != nil {
-		t.Fatalf("PrepareReviewResult failed payloadguard: %v", err)
+	// Verify StageReviewInputs payloads are compact (< 2 KiB) and pass payloadguard.
+	if err := payloadguard.ValidateValues(nil, stageIn, staged); err != nil {
+		t.Fatalf("StageReviewInputs failed payloadguard: %v", err)
+	}
+	if rawIn, _ := json.Marshal(stageIn); len(rawIn) >= 2048 {
+		t.Fatalf("StageReviewInputsInput too large: %d bytes", len(rawIn))
+	}
+	if rawOut, _ := json.Marshal(staged); len(rawOut) >= 2048 {
+		t.Fatalf("StageReviewInputsResult too large: %d bytes", len(rawOut))
 	}
 
 	manSHA := seedValidBundle(t, store, "turn-shadow-1", review.CoverageReport{
@@ -344,6 +374,9 @@ func TestActiveModePublishAndCandidateReuse(t *testing.T) {
 	if len(writer.checkRuns) != 1 || writer.checkRuns[0].HeadSHA != "head-active-1" {
 		t.Fatalf("check run not published on exact head: %+v", writer.checkRuns)
 	}
+	if len(writer.comments) != 1 || writer.comments[0].Marker != "<!-- factory-review-v2 -->" || !strings.HasPrefix(writer.comments[0].Body, writer.comments[0].Marker) {
+		t.Fatalf("review comment must start with prefix marker: %+v", writer.comments)
+	}
 
 	// Second PrepareReview on identical inputs hits candidate_review_v1 reuse!
 	prep2, err := acts.PrepareReview(ctx, review.PrepareReviewInput{
@@ -400,4 +433,320 @@ func TestBrokerTokenSourceAndHTTPClients(t *testing.T) {
 	if err != nil || pr.HeadSHA != "h1" || pr.Author != "jomcgi" {
 		t.Fatalf("GetPullRequest = (%+v, %v)", pr, err)
 	}
+}
+
+func TestPrepareReviewConfiguredRuntimeDefaultsAndStageSuperseded(t *testing.T) {
+	reader := &fakeGitHubReader{
+		pr: review.PullRequest{
+			Number:    9010,
+			Title:     "feat: runtime defaults",
+			Body:      "Refs HOME-1",
+			State:     "open",
+			Author:    "jomcgi-factory[bot]",
+			AuthorApp: "jomcgi-factory[bot]",
+			BaseRef:   "main",
+			BaseSHA:   "base-1",
+			HeadRef:   "feat/defaults",
+			HeadSHA:   "head-def-1",
+			HeadRepo:  "jomcgi-org/homelab",
+		},
+		files:      []review.PullRequestFile{{Path: "pkg/b.go", Status: "modified", SHA: "blob-b"}},
+		comparison: review.CommitComparison{MergeBase: "mb-1"},
+		treeSHA:    "tree-def",
+		fileData:   map[string][]byte{"AGENTS.md": []byte("rules")},
+	}
+	store := newFakeArtifactsStore()
+	acts := &review.ReviewApplyActivities{
+		GitHubReader:     reader,
+		Artifacts:        store,
+		ReviewerAtespace: "factory-r-homelab-review",
+		ReviewerTemplate: "reviewer-v2-r5",
+		ReviewerPool:     "reviewer-v2-pool",
+		ReviewerModel:    "gpt-5.4",
+		ReviewerCLI:      "codex",
+	}
+
+	ctx := context.Background()
+	// Empty runtime fields in PrepareReviewInput should fall back to configured defaults.
+	prepDefault, err := acts.PrepareReview(ctx, review.PrepareReviewInput{
+		Owner:           "jomcgi-org",
+		Repo:            "homelab",
+		PRNumber:        9010,
+		ExpectedHeadSHA: "head-def-1",
+		TurnID:          "turn-def-1",
+		ReviewRound:     1,
+	})
+	if err != nil {
+		t.Fatalf("PrepareReview(defaults): %v", err)
+	}
+	if prepDefault.ReviewerAtespace != "factory-r-homelab-review" ||
+		prepDefault.ReviewerTemplate != "reviewer-v2-r5" ||
+		prepDefault.ReviewerPool != "reviewer-v2-pool" ||
+		prepDefault.ReviewerModel != "gpt-5.4" ||
+		prepDefault.ReviewerCLI != "codex" {
+		t.Fatalf("expected configured defaults on PrepareReviewResult, got %+v", prepDefault)
+	}
+	if len(store.stagedInputs) != 0 {
+		t.Fatalf("PrepareReview must not stage inputs before ReserveGrant")
+	}
+
+	// Explicit overrides on PrepareReviewInput win over configured defaults.
+	prepOverride, err := acts.PrepareReview(ctx, review.PrepareReviewInput{
+		Owner:            "jomcgi-org",
+		Repo:             "homelab",
+		PRNumber:         9010,
+		ExpectedHeadSHA:  "head-def-1",
+		TurnID:           "turn-def-2",
+		ReviewRound:      1,
+		ReviewerAtespace: "custom-atespace",
+		ReviewerTemplate: "custom-template",
+		PoolKey:          "custom-pool",
+		ReviewerModel:    "claude-opus-4-6",
+		ReviewerCLI:      "claude",
+	})
+	if err != nil {
+		t.Fatalf("PrepareReview(override): %v", err)
+	}
+	if prepOverride.ReviewerAtespace != "custom-atespace" ||
+		prepOverride.ReviewerTemplate != "custom-template" ||
+		prepOverride.ReviewerPool != "custom-pool" ||
+		prepOverride.ReviewerModel != "claude-opus-4-6" ||
+		prepOverride.ReviewerCLI != "claude" {
+		t.Fatalf("expected explicit overrides on PrepareReviewResult, got %+v", prepOverride)
+	}
+	if prepOverride.BasisHash == prepDefault.BasisHash {
+		t.Fatalf("expected distinct basis_hash when reviewer model changes (%q)", prepOverride.BasisHash)
+	}
+
+	// StageReviewInputs aborts without calling PutInput if PR head moved.
+	staged, err := acts.StageReviewInputs(ctx, review.StageReviewInputsInput{
+		Owner:           "jomcgi-org",
+		Repo:            "homelab",
+		PRNumber:        9010,
+		ExpectedHeadSHA: "head-stale",
+		TurnID:          "turn-def-1",
+	})
+	if err != nil {
+		t.Fatalf("StageReviewInputs(superseded): %v", err)
+	}
+	if !staged.Superseded || staged.HeadSHA != "head-def-1" {
+		t.Fatalf("expected superseded StageReviewInputsResult, got %+v", staged)
+	}
+	if len(store.stagedInputs) != 0 {
+		t.Fatalf("superseded StageReviewInputs must not stage prompt.md")
+	}
+}
+
+func TestUpsertReviewCommentViaCommentProxy(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "sa.jwt")
+	if err := os.WriteFile(tokenFile, []byte("sa-jwt-review-broker\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("find hit patches existing comment", func(t *testing.T) {
+		var calls []string
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/github/reviewer-comments" {
+				http.NotFound(w, r)
+				return
+			}
+			if got := r.Header.Get("Authorization"); got != "Bearer sa-jwt-review-broker" {
+				http.Error(w, "unauthorized: "+got, http.StatusUnauthorized)
+				return
+			}
+			calls = append(calls, r.Method)
+			switch r.Method {
+			case http.MethodGet:
+				q := r.URL.Query()
+				if q.Get("repository") != "jomcgi-org/homelab" || q.Get("number") != "77" || q.Get("prefix") != "<!-- factory-review-v2 -->" {
+					http.Error(w, "bad query: "+r.URL.RawQuery, http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"comment": map[string]any{
+						"id":     4242,
+						"author": "jomcgi-reviewer[bot]",
+						"body":   "<!-- factory-review-v2 -->\nold body",
+					},
+					"complete": true,
+				})
+			case http.MethodPatch:
+				var in struct {
+					Repository string `json:"repository"`
+					ID         int64  `json:"id"`
+					Body       string `json:"body"`
+				}
+				dec := json.NewDecoder(r.Body)
+				dec.DisallowUnknownFields()
+				if err := dec.Decode(&in); err != nil {
+					http.Error(w, "bad patch json: "+err.Error(), http.StatusBadRequest)
+					return
+				}
+				if in.Repository != "jomcgi-org/homelab" || in.ID != 4242 || !strings.HasPrefix(in.Body, "<!-- factory-review-v2 -->") {
+					http.Error(w, "unexpected patch payload", http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":     4242,
+					"author": "jomcgi-reviewer[bot]",
+					"body":   in.Body,
+				})
+			default:
+				http.Error(w, "unexpected method "+r.Method, http.StatusMethodNotAllowed)
+			}
+		}))
+		defer proxySrv.Close()
+
+		ghClient := &review.HTTPGitHubClient{
+			BaseURL:                "http://127.0.0.1:1", // must never be dialed when CommentProxyURL is set
+			CommentProxyURL:        proxySrv.URL + "/github/reviewer-comments",
+			CommentProxyBearerFile: tokenFile,
+			HTTPClient:             proxySrv.Client(),
+		}
+
+		id, err := ghClient.UpsertReviewComment(context.Background(), "jomcgi-org", "homelab", 77, review.CommentWrite{
+			Marker: "<!-- factory-review-v2 -->",
+			Body:   "<!-- factory-review-v2 -->\n### Approved (`abc1234`)\n\nClean.",
+		})
+		if err != nil {
+			t.Fatalf("UpsertReviewComment(patch): %v", err)
+		}
+		if id != 4242 {
+			t.Fatalf("got comment id %d, want 4242", id)
+		}
+		if strings.Join(calls, ",") != "GET,PATCH" {
+			t.Fatalf("calls = %v, want [GET PATCH]", calls)
+		}
+	})
+
+	t.Run("find miss creates new comment", func(t *testing.T) {
+		var calls []string
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/github/reviewer-comments" {
+				http.NotFound(w, r)
+				return
+			}
+			if got := r.Header.Get("Authorization"); got != "Bearer sa-jwt-review-broker" {
+				http.Error(w, "unauthorized: "+got, http.StatusUnauthorized)
+				return
+			}
+			calls = append(calls, r.Method)
+			switch r.Method {
+			case http.MethodGet:
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"comment":  nil,
+					"complete": true,
+				})
+			case http.MethodPost:
+				var in struct {
+					Repository string `json:"repository"`
+					Number     int    `json:"number"`
+					Body       string `json:"body"`
+				}
+				dec := json.NewDecoder(r.Body)
+				dec.DisallowUnknownFields()
+				if err := dec.Decode(&in); err != nil {
+					http.Error(w, "bad post json: "+err.Error(), http.StatusBadRequest)
+					return
+				}
+				if in.Repository != "jomcgi-org/homelab" || in.Number != 78 || !strings.HasPrefix(in.Body, "<!-- factory-review-v2 -->") {
+					http.Error(w, "unexpected post payload", http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":     5151,
+					"author": "jomcgi-reviewer[bot]",
+					"body":   in.Body,
+				})
+			default:
+				http.Error(w, "unexpected method "+r.Method, http.StatusMethodNotAllowed)
+			}
+		}))
+		defer proxySrv.Close()
+
+		ghClient := &review.HTTPGitHubClient{
+			BaseURL:                "http://127.0.0.1:1",
+			CommentProxyURL:        proxySrv.URL + "/github/reviewer-comments",
+			CommentProxyBearerFile: tokenFile,
+			HTTPClient:             proxySrv.Client(),
+		}
+
+		id, err := ghClient.UpsertReviewComment(context.Background(), "jomcgi-org", "homelab", 78, review.CommentWrite{
+			Marker: "<!-- factory-review-v2 -->",
+			Body:   "<!-- factory-review-v2 -->\n### Approved (`def5678`)\n\nFirst comment.",
+		})
+		if err != nil {
+			t.Fatalf("UpsertReviewComment(create): %v", err)
+		}
+		if id != 5151 {
+			t.Fatalf("got comment id %d, want 5151", id)
+		}
+		if strings.Join(calls, ",") != "GET,POST" {
+			t.Fatalf("calls = %v, want [GET POST]", calls)
+		}
+	})
+
+	t.Run("incomplete lookup refuses duplicate create", func(t *testing.T) {
+		var calls []string
+		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls = append(calls, r.Method)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"comment":  nil,
+				"complete": false,
+			})
+		}))
+		defer proxySrv.Close()
+
+		ghClient := &review.HTTPGitHubClient{
+			CommentProxyURL:        proxySrv.URL + "/github/reviewer-comments",
+			CommentProxyBearerFile: tokenFile,
+			HTTPClient:             proxySrv.Client(),
+		}
+
+		if _, err := ghClient.UpsertReviewComment(context.Background(), "jomcgi-org", "homelab", 79, review.CommentWrite{
+			Marker: "<!-- factory-review-v2 -->",
+			Body:   "<!-- factory-review-v2 -->\nbody",
+		}); err == nil {
+			t.Fatal("expected error when CommentProxy find returns complete=false")
+		}
+		if strings.Join(calls, ",") != "GET" {
+			t.Fatalf("calls = %v, want [GET]", calls)
+		}
+	})
+
+	t.Run("direct GitHub API fallback when CommentProxyURL is empty", func(t *testing.T) {
+		var calls []string
+		ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls = append(calls, r.Method+" "+r.URL.Path)
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/jomcgi-org/homelab/issues/88/comments":
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+			case r.Method == http.MethodPost && r.URL.Path == "/repos/jomcgi-org/homelab/issues/88/comments":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"id": 9901})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ghSrv.Close()
+
+		ghClient := &review.HTTPGitHubClient{
+			BaseURL:    ghSrv.URL,
+			HTTPClient: ghSrv.Client(),
+		}
+		id, err := ghClient.UpsertReviewComment(context.Background(), "jomcgi-org", "homelab", 88, review.CommentWrite{
+			Marker: "<!-- factory-review-v2 -->",
+			Body:   "<!-- factory-review-v2 -->\nfallback",
+		})
+		if err != nil {
+			t.Fatalf("UpsertReviewComment(direct fallback): %v", err)
+		}
+		if id != 9901 {
+			t.Fatalf("got id %d, want 9901", id)
+		}
+		if len(calls) != 2 || calls[0] != "GET /repos/jomcgi-org/homelab/issues/88/comments" || calls[1] != "POST /repos/jomcgi-org/homelab/issues/88/comments" {
+			t.Fatalf("unexpected direct GitHub calls: %v", calls)
+		}
+	})
 }

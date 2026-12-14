@@ -72,6 +72,7 @@ func main() {
 		reviewerAtespaceFlag   = flag.String("reviewer-atespace", envOr("FACTORY_V2_REVIEWER_ATESPACE", ""), "Default Substrate atespace for reviewer turns")
 		reviewerPoolFlag       = flag.String("reviewer-pool", envOr("FACTORY_V2_REVIEWER_POOL", ""), "Default shared admission pool key for reviewer turns")
 		reviewerModelFlag      = flag.String("reviewer-model", envOr("FACTORY_V2_REVIEWER_MODEL", ""), "Default reviewer LLM model")
+		reviewerCLIFlag        = flag.String("reviewer-cli", envOr("FACTORY_V2_REVIEWER_CLI", ""), "Default reviewer agent CLI")
 		semgrepAPIKeyFileFlag  = flag.String("semgrep-api-key-file", envOr("FACTORY_V2_SEMGREP_API_KEY_FILE", ""), "Optional Semgrep API key file path")
 		semgrepCheckNameFlag   = flag.String("semgrep-check-name", envOr("FACTORY_V2_SEMGREP_CHECK_NAME", ""), "Optional Semgrep GitHub check name")
 	)
@@ -117,6 +118,7 @@ func main() {
 		reviewerAtespace:      *reviewerAtespaceFlag,
 		reviewerPool:          *reviewerPoolFlag,
 		reviewerModel:         *reviewerModelFlag,
+		reviewerCLI:           *reviewerCLIFlag,
 		semgrepAPIKeyFile:     *semgrepAPIKeyFileFlag,
 		semgrepCheckName:      *semgrepCheckNameFlag,
 	})
@@ -285,15 +287,19 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 
 func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities {
 	var tokenSrc review.TokenSource
-	if strings.TrimSpace(cfg.ReviewBrokerURL) != "" {
+	var commentProxyURL string
+	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.ReviewBrokerURL), "/"); brokerBase != "" {
 		tokenSrc = &review.BrokerTokenSource{
-			BaseURL:    cfg.ReviewBrokerURL,
+			BaseURL:    brokerBase,
 			BearerFile: cfg.ReviewBrokerTokenFile,
 		}
+		commentProxyURL = brokerBase + "/github/reviewer-comments"
 	}
 	ghClient := &review.HTTPGitHubClient{
-		BaseURL: cfg.GitHubAPIBaseURL,
-		Tokens:  tokenSrc,
+		BaseURL:                cfg.GitHubAPIBaseURL,
+		Tokens:                 tokenSrc,
+		CommentProxyURL:        commentProxyURL,
+		CommentProxyBearerFile: cfg.ReviewBrokerTokenFile,
 	}
 	var artifactsStore review.ArtifactsStore
 	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
@@ -322,6 +328,11 @@ func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities 
 		ModelVerifier:     modelVerifier,
 		CheckName:         cfg.ReviewCheckName,
 		DefaultShadowMode: cfg.ReviewShadowMode,
+		ReviewerAtespace:  cfg.ReviewerAtespace,
+		ReviewerTemplate:  cfg.ReviewerTemplate,
+		ReviewerPool:      cfg.ReviewerPool,
+		ReviewerModel:     cfg.ReviewerModel,
+		ReviewerCLI:       cfg.ReviewerCLI,
 		Policy: review.GatePolicy{
 			HumanApprovers:        cfg.HumanApprovers,
 			HumanGatePaths:        cfg.HumanGatePaths,
@@ -450,6 +461,7 @@ type overrideValues struct {
 	reviewerAtespace      string
 	reviewerPool          string
 	reviewerModel         string
+	reviewerCLI           string
 	semgrepAPIKeyFile     string
 	semgrepCheckName      string
 }
@@ -550,6 +562,9 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.reviewerModel != "" {
 		cfg.ReviewerModel = o.reviewerModel
+	}
+	if o.reviewerCLI != "" {
+		cfg.ReviewerCLI = o.reviewerCLI
 	}
 	if o.semgrepAPIKeyFile != "" {
 		cfg.SemgrepAPIKeyFile = o.semgrepAPIKeyFile

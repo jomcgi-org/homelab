@@ -84,7 +84,7 @@ const (
 // --- Compact Activity Payloads (< 4 KiB, payloadguard-safe) -----------------
 
 // PrepareReviewInput requests an authoritative GitHub reread, policy/gate
-// evaluation, candidate_review_v1 lookup, and input staging on review-apply.
+// evaluation, and candidate_review_v1 lookup on review-apply.
 type PrepareReviewInput struct {
 	Owner                string `json:"owner"`
 	Repo                 string `json:"repo"`
@@ -96,6 +96,8 @@ type PrepareReviewInput struct {
 	PoolKey              string `json:"pool_key,omitempty"`
 	Binding              string `json:"binding,omitempty"`
 	ReviewerRole         string `json:"reviewer_role,omitempty"`
+	ReviewerAtespace     string `json:"reviewer_atespace,omitempty"`
+	ReviewerTemplate     string `json:"reviewer_template,omitempty"`
 	ReviewerModel        string `json:"reviewer_model,omitempty"`
 	ReviewerEffort       string `json:"reviewer_effort,omitempty"`
 	ReviewerCLI          string `json:"reviewer_cli,omitempty"`
@@ -156,8 +158,31 @@ type PrepareReviewResult struct {
 	ReusedCandidateID     string `json:"reused_candidate_id,omitempty"`
 	CandidateRejectReason string `json:"candidate_reject_reason,omitempty"`
 
+	StagedInputs     []activities.InputRef `json:"staged_inputs,omitempty"`
+	TargetFiles      []string              `json:"target_files,omitempty"`
+	PromptInputName  string                `json:"prompt_input_name,omitempty"`
+	ReviewerAtespace string                `json:"reviewer_atespace,omitempty"`
+	ReviewerTemplate string                `json:"reviewer_template,omitempty"`
+	ReviewerPool     string                `json:"reviewer_pool,omitempty"`
+	ReviewerModel    string                `json:"reviewer_model,omitempty"`
+	ReviewerCLI      string                `json:"reviewer_cli,omitempty"`
+}
+
+// StageReviewInputsInput requests staging the PR-independent prompt.md
+// artifact into factory-artifacts for an already-reserved turn grant.
+type StageReviewInputsInput struct {
+	Owner           string `json:"owner"`
+	Repo            string `json:"repo"`
+	PRNumber        int    `json:"pr_number"`
+	ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
+	TurnID          string `json:"turn_id"`
+}
+
+// StageReviewInputsResult is the compact (< 2 KiB) receipt returned by StageReviewInputs.
+type StageReviewInputsResult struct {
+	HeadSHA         string                `json:"head_sha,omitempty"`
+	Superseded      bool                  `json:"superseded,omitempty"`
 	StagedInputs    []activities.InputRef `json:"staged_inputs,omitempty"`
-	TargetFiles     []string              `json:"target_files,omitempty"`
 	PromptInputName string                `json:"prompt_input_name,omitempty"`
 }
 
