@@ -485,11 +485,26 @@ func (s *streamAccumulator) consumeContentBlock(m map[string]any) []StreamEvent 
 		if name != "" {
 			s.toolsExecuted[name] = struct{}{}
 		}
-		if input, ok := m["input"].(map[string]any); ok {
+		recordToolInputPaths := func(input map[string]any) {
 			for _, key := range []string{"file_path", "path"} {
 				if p, ok := input[key].(string); ok && p != "" {
 					s.inspectedFiles[p] = struct{}{}
 				}
+			}
+			if rawPaths, ok := input["paths"].([]any); ok {
+				for _, item := range rawPaths {
+					if p, ok := item.(string); ok && p != "" {
+						s.inspectedFiles[p] = struct{}{}
+					}
+				}
+			}
+		}
+		if input, ok := m["input"].(map[string]any); ok {
+			recordToolInputPaths(input)
+		} else if argsStr, ok := m["arguments"].(string); ok && strings.TrimSpace(argsStr) != "" {
+			var parsed map[string]any
+			if err := json.Unmarshal([]byte(argsStr), &parsed); err == nil {
+				recordToolInputPaths(parsed)
 			}
 		}
 		return []StreamEvent{{Type: "tool_call", ToolID: id, ToolName: name}}

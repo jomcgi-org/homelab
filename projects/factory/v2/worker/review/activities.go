@@ -9,6 +9,9 @@
 package review
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -394,11 +397,111 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 	if err != nil {
 		return StageReviewInputsResult{}, fmt.Errorf("stage prompt.md: %w", err)
 	}
+	stagedInputs := []activities.InputRef{ref}
+
+	if wsArchive, err := a.buildReviewWorkspaceArchive(ctx, in.Owner, in.Repo, pr.HeadSHA, files); err == nil && len(wsArchive) > 0 {
+		wsRef, err := a.Artifacts.PutInput(ctx, in.TurnID, "untracked.tar.gz", wsArchive, "application/gzip")
+		if err != nil {
+			return StageReviewInputsResult{}, fmt.Errorf("stage untracked.tar.gz: %w", err)
+		}
+		stagedInputs = append(stagedInputs, wsRef)
+	}
+
 	return StageReviewInputsResult{
 		HeadSHA:         pr.HeadSHA,
-		StagedInputs:    []activities.InputRef{ref},
+		StagedInputs:    stagedInputs,
 		PromptInputName: "prompt.md",
 	}, nil
+}
+
+func (a *ReviewApplyActivities) buildReviewWorkspaceArchive(
+	ctx context.Context,
+	owner, repo, headSHA string,
+	files []PullRequestFile,
+) ([]byte, error) {
+	const (
+		maxFileBytes        = 512 * 1024
+		maxArchiveRawBytes  = 6 * 1024 * 1024
+		maxArchiveGzipBytes = 4 * 1024 * 1024
+	)
+
+	sortedFiles := append([]PullRequestFile(nil), files...)
+	sort.Slice(sortedFiles, func(i, j int) bool { return sortedFiles[i].Path < sortedFiles[j].Path })
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+
+	var totalRaw int
+	written := 0
+	var patchBuf strings.Builder
+
+	addEntry := func(relPath string, data []byte) error {
+		clean := cleanRepoPath(relPath)
+		if clean == "" || strings.HasPrefix(clean, "..") || strings.Contains(clean, "/../") {
+			return nil
+		}
+		if len(data) > maxFileBytes || totalRaw+len(data) > maxArchiveRawBytes {
+			return nil
+		}
+		hdr := &tar.Header{
+			Name:    clean,
+			Mode:    0o644,
+			Size:    int64(len(data)),
+			ModTime: time.Unix(0, 0).UTC(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+		totalRaw += len(data)
+		written++
+		return nil
+	}
+
+	for _, f := range sortedFiles {
+		if p := strings.TrimSpace(normalizeLineEndings(f.Patch)); p != "" {
+			fmt.Fprintf(&patchBuf, "diff --git a/%s b/%s\n%s\n\n", f.Path, f.Path, p)
+		}
+		if f.Status == "removed" {
+			continue
+		}
+		clean := cleanRepoPath(f.Path)
+		if clean == "" {
+			continue
+		}
+		data, err := a.GitHubReader.GetFileContent(ctx, owner, repo, clean, headSHA)
+		if err != nil {
+			continue
+		}
+		if err := addEntry(clean, data); err != nil {
+			_ = tw.Close()
+			_ = gz.Close()
+			return nil, err
+		}
+	}
+
+	if patchBuf.Len() > 0 {
+		if err := addEntry(".factory-review/pr.patch", []byte(patchBuf.String())); err != nil {
+			_ = tw.Close()
+			_ = gz.Close()
+			return nil, err
+		}
+	}
+
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	if written == 0 || buf.Len() > maxArchiveGzipBytes {
+		return nil, nil
+	}
+	return buf.Bytes(), nil
 }
 
 // VerifyAndPublishReview rereads authoritative GitHub head_sha (FACT-11 exact-head

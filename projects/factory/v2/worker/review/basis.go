@@ -257,6 +257,12 @@ func cleanRepoPath(p string) string {
 	if p == "" {
 		return ""
 	}
+	p = path.Clean(p)
+	p = strings.TrimPrefix(p, "/workspace/")
 	p = strings.TrimPrefix(p, "./")
+	p = strings.TrimPrefix(p, "/")
+	if p == "." || p == "" {
+		return ""
+	}
 	return path.Clean(p)
 }

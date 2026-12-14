@@ -970,3 +970,37 @@ func TestRunTurnLoadsStagedPromptInputWhenInlinePromptEmpty(t *testing.T) {
 		t.Fatalf("unexpected committed manifest: %+v", committedManifest)
 	}
 }
+
+func TestBuildCoverageReportNormalizesWorkspacePaths(t *testing.T) {
+	assignment := &Assignment{
+		Role:        "reviewer",
+		TargetFiles: []string{"projects/factory/a.go", "./projects/factory/b.go"},
+	}
+	execRes := &ExecResult{
+		ExitCode: 0,
+		InspectedFiles: []string{
+			"/workspace/projects/factory/a.go",
+			"/workspace/projects/factory/b.go",
+			"/workspace/.factory-review/pr.patch",
+		},
+		ToolsExecuted: []string{"Read"},
+	}
+	cov := buildCoverageReport(assignment, execRes, "/workspace")
+	if cov.Status != "complete" {
+		t.Fatalf("coverage status = %q, want complete (skipped=%v inspected=%v)", cov.Status, cov.SkippedFiles, cov.InspectedFiles)
+	}
+	if len(cov.SkippedFiles) != 0 {
+		t.Fatalf("skipped_files = %v, want empty", cov.SkippedFiles)
+	}
+	if len(cov.InspectedFiles) != 3 || cov.InspectedFiles[1] != "projects/factory/a.go" || cov.InspectedFiles[2] != "projects/factory/b.go" {
+		t.Fatalf("unexpected normalized inspected_files: %v", cov.InspectedFiles)
+	}
+}
+
+func TestStreamAccumulatorParsesCodexArgumentsPaths(t *testing.T) {
+	acc := newStreamAccumulator(&Assignment{CLI: "codex"})
+	acc.ConsumeLine([]byte(`{"type":"function_call","call_id":"c1","name":"read_file","arguments":"{\"file_path\":\"/workspace/pkg/x.go\"}"}`))
+	if _, ok := acc.inspectedFiles["/workspace/pkg/x.go"]; !ok {
+		t.Fatalf("expected /workspace/pkg/x.go in inspectedFiles, got %+v", acc.inspectedFiles)
+	}
+}
